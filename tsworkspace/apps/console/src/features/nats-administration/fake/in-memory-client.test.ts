@@ -18,18 +18,18 @@ async function rejection(promise: Promise<unknown>): Promise<NatsAdministrationF
 describe('in-memory NATS Administration client', () => {
   it('returns a detached read-only inventory for an allowed principal', async () => {
     const client = new InMemoryNatsAdministrationClient({ clock: () => now });
-    const first = await client.loadInventory();
+    const first = await client.loadInventory('production');
     expect(first).toEqual(populateNatsAdministrationInventory(now));
 
     first.resources[0]!.displayName = 'changed by a consumer';
-    expect(await client.loadInventory()).toEqual(populateNatsAdministrationInventory(now));
+    expect(await client.loadInventory('production')).toEqual(populateNatsAdministrationInventory(now));
   });
 
   it.each([{ kind: 'denied', reason: 'unauthenticated' } as const, { kind: 'denied', reason: 'forbidden' } as const])(
     'rejects %s before returning inventory',
     async (authorization) => {
       const client = new InMemoryNatsAdministrationClient({ clock: () => now, authorization });
-      const fault = await rejection(client.loadInventory());
+      const fault = await rejection(client.loadInventory('production'));
       expect(fault.reason).toBe(authorization.reason === 'forbidden' ? 'FORBIDDEN' : 'UNAUTHENTICATED');
     },
   );

@@ -19,7 +19,8 @@ export class InMemoryNatsAdministrationClient implements NatsAdministrationClien
     this.authorization = options.authorization ?? { kind: 'allowed', principal: 'principal-console-reader' };
   }
 
-  async loadInventory(): Promise<NatsAdministrationInventory> {
+  async loadInventory(environmentId: string): Promise<NatsAdministrationInventory> {
+    void environmentId;
     if (this.authorization.kind === 'denied') {
       throw new NatsAdministrationFault(this.authorization.reason === 'forbidden' ? 'FORBIDDEN' : 'UNAUTHENTICATED');
     }

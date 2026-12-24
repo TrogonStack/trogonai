@@ -54,6 +54,19 @@ export type NatsAdministrationResourceState = z.output<typeof natsAdministration
 
 const resourceState = natsAdministrationResourceStateSchema;
 
+export type NatsAdministrationEnvironmentHealthState = 'healthy' | 'degraded' | 'unavailable';
+
+const environmentHealth = z.strictObject({
+  environmentId: identifier,
+  state: z.enum(['healthy', 'degraded', 'unavailable']),
+  serverId: identifier,
+  serverName: identifier,
+  version: z.string().min(1).max(64),
+  cluster: z.string().max(256),
+  domain: z.string().max(256),
+  jetstreamEnabled: z.boolean(),
+});
+
 const resource = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('server'),
@@ -66,6 +79,9 @@ const resource = z.discriminatedUnion('kind', [
     kind: z.literal('operator'),
     id: identifier,
     displayName: identifier,
+    publicKey: z.string().min(1).max(256),
+    issuer: z.string().max(256),
+    expiresAt: instant.optional(),
     state: resourceState,
   }),
   z.strictObject({
@@ -73,6 +89,13 @@ const resource = z.discriminatedUnion('kind', [
     id: identifier,
     displayName: identifier,
     operatorId: identifier,
+    isSystem: z.boolean(),
+    expired: z.boolean(),
+    complete: z.boolean(),
+    jetstreamEnabled: z.boolean(),
+    leafnodeConnections: z.number().int().nonnegative(),
+    clientConnections: z.number().int().nonnegative(),
+    subscriptions: z.number().int().nonnegative(),
     state: resourceState,
   }),
   z.strictObject({
@@ -93,7 +116,7 @@ const resource = z.discriminatedUnion('kind', [
     kind: z.literal('stream'),
     id: identifier,
     displayName: identifier,
-    accountId: identifier,
+    environmentId: identifier,
     subjects: z.array(z.string().min(1).max(512)).max(1_000),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
@@ -121,7 +144,8 @@ const resource = z.discriminatedUnion('kind', [
     kind: z.literal('key_value_bucket'),
     id: identifier,
     displayName: identifier,
-    accountId: identifier,
+    environmentId: identifier,
+    description: z.string().max(1_024),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
     history: z.number().int().nonnegative(),
@@ -134,7 +158,8 @@ const resource = z.discriminatedUnion('kind', [
     kind: z.literal('object_store'),
     id: identifier,
     displayName: identifier,
-    accountId: identifier,
+    environmentId: identifier,
+    description: z.string().max(1_024),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
     maxBytes: z.number().int().nonnegative(),
@@ -147,9 +172,16 @@ const resource = z.discriminatedUnion('kind', [
     id: identifier,
     displayName: identifier,
     serverId: identifier,
+    accountId: identifier,
+    address: z.string().max(256),
+    port: z.number().int().min(0).max(65_535),
+    roundTripTime: z.string().max(64),
+    isSpoke: z.boolean(),
+    isIsolated: z.boolean(),
+    websocket: z.boolean(),
+    compression: z.string().max(64),
     cluster: z.string().max(256),
     domain: z.string().max(256),
-    connections: z.number().int().nonnegative(),
     subscriptions: z.number().int().nonnegative(),
     state: resourceState,
   }),
@@ -162,6 +194,7 @@ export const natsAdministrationInventorySchema = z
     contractVersion: z.literal(NATS_ADMINISTRATION_INVENTORY_CONTRACT_VERSION),
     mode: z.literal('read-only'),
     generatedAt: instant,
+    health: environmentHealth,
     resources: z.array(resource).max(10_000),
   })
   .superRefine((inventory, context) => {
@@ -174,7 +207,7 @@ export const natsAdministrationInventorySchema = z
       inventory.resources.filter((entry) => entry.kind === 'operator').map((entry) => entry.id),
     );
     const accounts = new Set(inventory.resources.filter((entry) => entry.kind === 'account').map((entry) => entry.id));
-    const servers = new Set(inventory.resources.filter((entry) => entry.kind === 'server').map((entry) => entry.id));
+    const servers = new Set([inventory.health.serverId]);
     const streams = new Set(inventory.resources.filter((entry) => entry.kind === 'stream').map((entry) => entry.id));
     for (const [index, entry] of inventory.resources.entries()) {
       if (entry.kind === 'account' && !operators.has(entry.operatorId)) {
@@ -193,12 +226,12 @@ export const natsAdministrationInventorySchema = z
       }
       if (
         (entry.kind === 'stream' || entry.kind === 'key_value_bucket' || entry.kind === 'object_store') &&
-        !accounts.has(entry.accountId)
+        entry.environmentId !== inventory.health.environmentId
       ) {
         context.addIssue({
           code: 'custom',
-          path: ['resources', index, 'accountId'],
-          message: 'resource parent account is missing',
+          path: ['resources', index, 'environmentId'],
+          message: 'resource parent environment is missing',
         });
       }
       if (entry.kind === 'consumer' && !streams.has(entry.streamId)) {

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { DashboardCapabilities } from './components/dashboard-capabilities';
 import { createFakeBackend } from './fake-backend';
 import { CardCaptureProvider } from './features/agent-vault/capture/context';
 import { selectCardCaptureMode } from './features/agent-vault/capture/select';
@@ -11,6 +12,7 @@ import { TenantCustodyClientProvider } from './features/custody/context';
 import { EnvironmentsClientProvider } from './features/environments/context';
 import { SourcesClientProvider } from './features/gateway-sources/context';
 import { HierarchyClientProvider } from './features/hierarchy/context';
+import { NatsAdministrationClientProvider } from './features/nats-administration/context';
 import { ProjectsClientProvider } from './features/projects/context';
 import { ProviderConnectionsClientProvider } from './features/provider-connections/context';
 import { SchedulesClientProvider } from './features/schedules/context';
@@ -44,27 +46,31 @@ export default function Demo() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ProviderConnectionsClientProvider client={backend.providerConnections}>
-        <HierarchyClientProvider client={backend.hierarchy}>
-          <ProjectsClientProvider client={backend.projects}>
-            <EnvironmentsClientProvider clients={backend.environments}>
-              <SecretsClientProvider clients={backend.secrets}>
-                <AgentVaultClientProvider clients={agentVaultClients}>
-                  <CardCaptureProvider mode={cardCaptureMode}>
-                    <SourcesClientProvider clients={backend.gatewaySources}>
-                      <SchedulesClientProvider clients={backend.schedules}>
-                        <TenantCustodyClientProvider client={backend.keyCustody}>
-                          <RouterProvider router={router} />
-                        </TenantCustodyClientProvider>
-                      </SchedulesClientProvider>
-                    </SourcesClientProvider>
-                  </CardCaptureProvider>
-                </AgentVaultClientProvider>
-              </SecretsClientProvider>
-            </EnvironmentsClientProvider>
-          </ProjectsClientProvider>
-        </HierarchyClientProvider>
-      </ProviderConnectionsClientProvider>
+      <DashboardCapabilities value={new Set(['provider-settings', 'nats-administration'])}>
+        <ProviderConnectionsClientProvider client={backend.providerConnections}>
+          <HierarchyClientProvider client={backend.hierarchy}>
+            <ProjectsClientProvider client={backend.projects}>
+              <EnvironmentsClientProvider clients={backend.environments}>
+                <SecretsClientProvider clients={backend.secrets}>
+                  <AgentVaultClientProvider clients={agentVaultClients}>
+                    <CardCaptureProvider mode={cardCaptureMode}>
+                      <SourcesClientProvider clients={backend.gatewaySources}>
+                        <SchedulesClientProvider clients={backend.schedules}>
+                          <TenantCustodyClientProvider client={backend.keyCustody}>
+                            <NatsAdministrationClientProvider client={backend.natsAdministration}>
+                              <RouterProvider router={router} />
+                            </NatsAdministrationClientProvider>
+                          </TenantCustodyClientProvider>
+                        </SchedulesClientProvider>
+                      </SourcesClientProvider>
+                    </CardCaptureProvider>
+                  </AgentVaultClientProvider>
+                </SecretsClientProvider>
+              </EnvironmentsClientProvider>
+            </ProjectsClientProvider>
+          </HierarchyClientProvider>
+        </ProviderConnectionsClientProvider>
+      </DashboardCapabilities>
     </QueryClientProvider>
   );
 }

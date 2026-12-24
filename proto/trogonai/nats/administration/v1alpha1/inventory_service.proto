@@ -1,0 +1,290 @@
+edition = "2024";
+
+package trogonai.nats.administration.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+
+// The authenticated caller determines the tenant. The backend policy binds the
+// caller to one configured environment and never accepts a NATS URL or seed.
+service NatsAdministrationService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Reads live NATS environment health and inventory"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc GetEnvironmentInventory(GetEnvironmentInventoryRequest) returns (GetEnvironmentInventoryResponse);
+}
+
+message GetEnvironmentInventoryRequest {
+  string environment_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+}
+
+message GetEnvironmentInventoryResponse {
+  EnvironmentHealth health = 1 [features.field_presence = LEGACY_REQUIRED];
+  OperatorInventory operators = 2 [features.field_presence = LEGACY_REQUIRED];
+  AccountInventory accounts = 3 [features.field_presence = LEGACY_REQUIRED];
+  StreamInventory streams = 4 [features.field_presence = LEGACY_REQUIRED];
+  ConsumerInventory consumers = 5 [features.field_presence = LEGACY_REQUIRED];
+  KeyValueBucketInventory key_value_buckets = 6 [features.field_presence = LEGACY_REQUIRED];
+  ObjectStoreInventory object_stores = 7 [features.field_presence = LEGACY_REQUIRED];
+  LeafNodeInventory leaf_nodes = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum EnvironmentHealthState {
+  ENVIRONMENT_HEALTH_STATE_UNSPECIFIED = 0;
+  ENVIRONMENT_HEALTH_STATE_HEALTHY = 1;
+  ENVIRONMENT_HEALTH_STATE_DEGRADED = 2;
+  ENVIRONMENT_HEALTH_STATE_UNAVAILABLE = 3;
+}
+
+message EnvironmentHealth {
+  string environment_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  EnvironmentHealthState state = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  string server_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string server_name = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string version = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 64
+    }
+  ];
+  string cluster = 6 [(buf.validate.field).string.max_bytes = 256];
+  string domain = 7 [(buf.validate.field).string.max_bytes = 256];
+  bool jetstream_enabled = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum InventorySectionState {
+  INVENTORY_SECTION_STATE_UNSPECIFIED = 0;
+  INVENTORY_SECTION_STATE_OBSERVED = 1;
+  INVENTORY_SECTION_STATE_OBSERVED_REDACTED = 2;
+  INVENTORY_SECTION_STATE_STALE = 3;
+  INVENTORY_SECTION_STATE_UNAVAILABLE = 4;
+}
+
+message InventorySection {
+  InventorySectionState state = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  string reason = 2 [(buf.validate.field).string.max_bytes = 256];
+}
+
+message OperatorInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Operator operators = 2;
+}
+
+message Operator {
+  string public_key = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string name = 2 [(buf.validate.field).string.max_bytes = 256];
+  string issuer = 3 [(buf.validate.field).string.max_bytes = 256];
+  int64 expires_at_unix_seconds = 4;
+}
+
+message AccountInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Account accounts = 2;
+}
+
+message Account {
+  string account_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string name = 2 [(buf.validate.field).string.max_bytes = 256];
+  bool is_system = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool expired = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool complete = 5 [features.field_presence = LEGACY_REQUIRED];
+  bool jetstream_enabled = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 leafnode_connections = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 client_connections = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 subscriptions = 9 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message StreamInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Stream streams = 2;
+}
+
+message Stream {
+  string name = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  repeated string subjects = 2 [(buf.validate.field).repeated = {
+    unique: true
+    items: {string: {min_bytes: 1, max_bytes: 512}}
+  }];
+  uint64 messages = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 bytes = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint32 consumer_count = 5 [features.field_presence = LEGACY_REQUIRED];
+  string storage = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 32
+    }
+  ];
+  uint32 replicas = 7 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConsumerInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Consumer consumers = 2;
+}
+
+message Consumer {
+  string stream_name = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string name = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  uint64 ack_pending = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 redelivered = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 waiting = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 pending = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 delivered_consumer_sequence = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 delivered_stream_sequence = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 ack_floor_consumer_sequence = 9 [features.field_presence = LEGACY_REQUIRED];
+  uint64 ack_floor_stream_sequence = 10 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message KeyValueBucketInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated KeyValueBucket buckets = 2;
+}
+
+message KeyValueBucket {
+  string bucket = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string description = 2 [(buf.validate.field).string.max_bytes = 1024];
+  uint64 messages = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 bytes = 4 [features.field_presence = LEGACY_REQUIRED];
+  int64 history = 5 [features.field_presence = LEGACY_REQUIRED];
+  int64 max_bytes = 6 [features.field_presence = LEGACY_REQUIRED];
+  string storage = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 32
+    }
+  ];
+  uint32 replicas = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ObjectStoreInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ObjectStore object_stores = 2;
+}
+
+message ObjectStore {
+  string bucket = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string description = 2 [(buf.validate.field).string.max_bytes = 1024];
+  uint64 messages = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 bytes = 4 [features.field_presence = LEGACY_REQUIRED];
+  int64 max_bytes = 5 [features.field_presence = LEGACY_REQUIRED];
+  string storage = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 32
+    }
+  ];
+  uint32 replicas = 7 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message LeafNodeInventory {
+  InventorySection section = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated LeafNode leaf_nodes = 2;
+}
+
+message LeafNode {
+  string account = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string name = 2 [(buf.validate.field).string.max_bytes = 256];
+  string address = 3 [(buf.validate.field).string.max_bytes = 256];
+  uint32 port = 4 [features.field_presence = LEGACY_REQUIRED];
+  string round_trip_time = 5 [(buf.validate.field).string.max_bytes = 64];
+  bool is_spoke = 6 [features.field_presence = LEGACY_REQUIRED];
+  bool is_isolated = 7 [features.field_presence = LEGACY_REQUIRED];
+  bool websocket = 8 [features.field_presence = LEGACY_REQUIRED];
+  string compression = 9 [(buf.validate.field).string.max_bytes = 64];
+  uint64 subscriptions = 10 [features.field_presence = LEGACY_REQUIRED];
+  uint64 inbound_messages = 11 [features.field_presence = LEGACY_REQUIRED];
+  uint64 outbound_messages = 12 [features.field_presence = LEGACY_REQUIRED];
+  uint64 inbound_bytes = 13 [features.field_presence = LEGACY_REQUIRED];
+  uint64 outbound_bytes = 14 [features.field_presence = LEGACY_REQUIRED];
+}

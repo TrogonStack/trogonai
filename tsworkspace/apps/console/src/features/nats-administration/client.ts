@@ -1,36 +1,63 @@
-import { NatsAdministrationFault } from './domain/faults';
-import { parseNatsAdministrationInventory, type NatsAdministrationInventory } from './domain/inventory';
+import { Code, ConnectError, createClient } from '@connectrpc/connect';
+import { createConnectTransport } from '@connectrpc/connect-web';
+import { natsAdministration } from '@trogonai/proto';
 
-export const natsAdministrationInventoryPath = '/api/nats-administration/inventory';
+import { sessionFetch } from '@/lib/console-session';
+
+import { NatsAdministrationFault } from './domain/faults';
+import type { NatsAdministrationInventory } from './domain/inventory';
+import { natsAdministrationInventoryFromProtobuf } from './protobuf';
+
+export const natsAdministrationInventoryPath =
+  '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
 
 export interface NatsAdministrationClient {
-  loadInventory(signal?: AbortSignal): Promise<NatsAdministrationInventory>;
+  loadInventory(environmentId: string, signal?: AbortSignal): Promise<NatsAdministrationInventory>;
 }
 
-export async function fetchNatsAdministrationInventory(signal?: AbortSignal): Promise<NatsAdministrationInventory> {
-  let response: Response;
+const transport = createConnectTransport({
+  baseUrl: window.location.origin,
+  useBinaryFormat: true,
+  fetch: sessionFetch,
+  defaultTimeoutMs: 15_000,
+});
+const inventoryClient = createClient(natsAdministration.NatsAdministrationService, transport);
+
+export async function fetchNatsAdministrationInventory(
+  environmentId: string,
+  signal?: AbortSignal,
+): Promise<NatsAdministrationInventory> {
   try {
-    response = await fetch(natsAdministrationInventoryPath, {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
+    const response = await inventoryClient.getEnvironmentInventory({ environmentId }, { signal, timeoutMs: 15_000 });
+    return natsAdministrationInventoryFromProtobuf(response);
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new NatsAdministrationFault('UNAVAILABLE');
-  }
-  if (response.status === 401) throw new NatsAdministrationFault('UNAUTHENTICATED');
-  if (response.status === 403) throw new NatsAdministrationFault('FORBIDDEN');
-  if (!response.ok) throw new NatsAdministrationFault('UNAVAILABLE');
-  try {
-    return parseNatsAdministrationInventory(await response.json());
-  } catch (error) {
     if (error instanceof NatsAdministrationFault) throw error;
-    throw new NatsAdministrationFault('INVALID_RESPONSE');
+    throw new NatsAdministrationFault(connectFault(error));
   }
 }
 
 export function createNatsAdministrationClient(): NatsAdministrationClient {
   return { loadInventory: fetchNatsAdministrationInventory };
+}
+
+function connectFault(error: unknown): 'UNAUTHENTICATED' | 'FORBIDDEN' | 'UNAVAILABLE' | 'INVALID_RESPONSE' {
+  if (!(error instanceof ConnectError)) return 'UNAVAILABLE';
+  switch (error.code) {
+    case Code.Unauthenticated:
+      return 'UNAUTHENTICATED';
+    case Code.PermissionDenied:
+      return 'FORBIDDEN';
+    case Code.Canceled:
+    case Code.DeadlineExceeded:
+    case Code.Unavailable:
+    case Code.Unknown:
+      return 'UNAVAILABLE';
+    case Code.InvalidArgument:
+    case Code.DataLoss:
+    case Code.Internal:
+      return 'INVALID_RESPONSE';
+    default:
+      return 'UNAVAILABLE';
+  }
 }
