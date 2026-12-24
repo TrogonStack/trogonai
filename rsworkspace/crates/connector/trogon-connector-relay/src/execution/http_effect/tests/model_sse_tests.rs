@@ -297,7 +297,7 @@ async fn a_finite_native_reply_restores_the_ordinary_budget_before_eof() {
             assert!(matches!(*mode.borrow(), ResponseMode::Buffered(_)));
             socket.write_all(b"0\r\n\r\n").await.unwrap();
         };
-        let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+        let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, Some(&credential)));
         assert_eq!(result.unwrap().body(), b"{}\n\n");
         assert!(receiver.is_empty());
     }
@@ -602,7 +602,7 @@ async fn responses_can_complete_after_the_buffered_http_deadline() {
         // A premature relay timeout can close the socket before this write.
         let _ = socket.write_all(last).await;
     };
-    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, Some(&credential)));
     assert!(
         result.is_ok(),
         "model stream cut short at the finite HTTP deadline: {:?}",

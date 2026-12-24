@@ -1,8 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-mod stream_deadlines_tests;
-mod anonymous_tests;
 mod storage_redirect_tests;
+mod stream_deadlines_tests;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;

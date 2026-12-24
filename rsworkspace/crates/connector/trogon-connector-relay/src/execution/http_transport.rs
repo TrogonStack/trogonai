@@ -1447,7 +1447,7 @@ fn validate_uri_bytes(value: &str, query: bool) -> Result<(), TransportError> {
             let high = hex_value(bytes.get(offset + 1).copied()).ok_or(TransportError::InvalidTarget)?;
             let low = hex_value(bytes.get(offset + 2).copied()).ok_or(TransportError::InvalidTarget)?;
             let decoded = (high << 4) | low;
-            if matches!(decoded, b'/' | b'\\' | b'.' | 0x00..=0x1f | 0x7f) {
+            if (!query && matches!(decoded, b'/' | b'\\' | b'.')) || matches!(decoded, 0x00..=0x1f | 0x7f) {
                 return Err(TransportError::InvalidTarget);
             }
             offset += 3;
