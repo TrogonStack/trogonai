@@ -112,6 +112,8 @@ pub(crate) fn promise_get_response(raw: &[u8]) -> serde_json::Result<PromiseServ
         promise: StoredPromise,
         #[serde(default, rename = "journalTail")]
         journal_tail: Vec<StoredPromise>,
+        #[serde(default, rename = "journalComplete")]
+        journal_complete: bool,
     }
 
     // Dropping a malformed tail entry would turn a corrupt reply into a gap.
@@ -123,6 +125,7 @@ pub(crate) fn promise_get_response(raw: &[u8]) -> serde_json::Result<PromiseServ
             .iter()
             .map(stored_promise_to_proto)
             .collect(),
+        journal_complete: data.journal_complete,
         ..Default::default()
     })
 }
@@ -590,11 +593,13 @@ mod tests {
         child["id"] = json!("root/10");
         child["tags"] = json!({"workflow:parent": "root"});
         reply["data"]["journalTail"] = json!([child]);
+        reply["data"]["journalComplete"] = json!(true);
         let batch = decode(&reply).unwrap();
         assert_eq!(batch.promise.as_option().unwrap().id, "root/9");
         assert_eq!(batch.journal_tail.len(), 1);
         assert_eq!(batch.journal_tail[0].id, "root/10");
         assert_eq!(batch.journal_tail[0].tags["workflow:parent"], "root");
+        assert!(batch.journal_complete);
 
         for malformed in [json!([child, null]), json!([{}]), json!({}), json!(null)] {
             reply["data"]["journalTail"] = malformed;

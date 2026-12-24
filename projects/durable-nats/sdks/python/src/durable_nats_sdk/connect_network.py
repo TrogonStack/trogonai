@@ -589,6 +589,10 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
                         [_promise(p) for p in tail] if isinstance(tail, list) else tail
                     )
                     break
+            for key in ("journalComplete", "journal_complete"):
+                if key in http_body:
+                    data["journalComplete"] = http_body[key]
+                    break
 
     elif kind == "promise.search":
         data = {"promises": [_promise(p) for p in http_body.get("promises") or []]}

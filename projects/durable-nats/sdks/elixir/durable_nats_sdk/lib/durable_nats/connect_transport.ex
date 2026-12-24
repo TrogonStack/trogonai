@@ -540,6 +540,12 @@ defmodule DurableNats.ConnectTransport do
       [tail | _] ->
         Map.put(data, :journal_tail, tail)
     end
+    |> then(fn data ->
+      case Map.take(body, ["journalComplete", "journal_complete"]) |> Map.values() do
+        [complete | _] -> Map.put(data, :journal_complete, complete)
+        [] -> data
+      end
+    end)
   end
 
   defp build_response_data(kind, _corr_id, body, _req)
