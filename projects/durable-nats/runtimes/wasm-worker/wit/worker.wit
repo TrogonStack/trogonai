@@ -20,6 +20,11 @@ interface workflow {
     detached: func(name: string, args: string) -> string;
     await-child: func(handle: string) -> result<string, string>;
     external: func(id: string) -> result<string, string>;
+    /// Wait for an external promise or until the absolute Unix-millisecond
+    /// deadline. The losing external promise remains untouched.
+    timed-wait-until: func(id: string, deadline: s64) -> result<string, string>;
+    /// Read the worker's cancellation signal without advancing the journal.
+    is-canceled: func() -> bool;
 
     /// Call immediately before dispatch. Keep this key for subsequent lookups.
     /// Reading it does not advance the workflow sequence.

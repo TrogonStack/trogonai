@@ -240,6 +240,27 @@ impl workflow::Host for HostState {
         Ok(outcome)
     }
 
+    async fn timed_wait_until(
+        &mut self,
+        id: String,
+        deadline: i64,
+    ) -> wasmtime::Result<std::result::Result<String, String>> {
+        let id = PromiseId::new(id);
+        let outcome = timed_wait_for(self, &id, deadline)
+            .await
+            .map_err(|e| self.fail(e))?;
+        self.trace.push(HostValue::TimedWaitUntil {
+            id,
+            deadline,
+            outcome: outcome.clone(),
+        });
+        Ok(outcome)
+    }
+
+    async fn is_canceled(&mut self) -> wasmtime::Result<bool> {
+        Ok(self.ctx.is_canceled())
+    }
+
     async fn next_provider_key(&mut self) -> wasmtime::Result<String> {
         let child = self.ctx.peek_next().await;
         Ok(self.ctx.provider_key_for_step(child.id).to_string())

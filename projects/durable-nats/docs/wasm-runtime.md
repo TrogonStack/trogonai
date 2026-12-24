@@ -523,10 +523,18 @@ for the tested limits.
   that read both orders. An older build that only reads declaration order
   can reject a sorted record even with the correct guest. Route affected
   runs to a compatible worker and keep the journal intact.
-- External waits use the existing promise deadline. Guests have no operation
-  to cancel a wait or choose its deadline. The first settlement wins, even
-  when a late reply arrives after worker replacement. Ending the root does
-  not undo a provider operation.
+- External waits expose `timed-wait-until(id, deadline)` in the WIT workflow
+  interface. `deadline` is an absolute Unix-millisecond `s64`, and the race is
+  recorded by the SDK's durable race choice. A reply, a deadline, or a
+  `rejected_canceled` promise settlement is replayed as the same guest result
+  after worker replacement. A late reply cannot reopen the wait. The losing
+  external promise remains untouched, so ending the root does not undo a
+  provider operation.
+- Guests can call `is-canceled()` to read the current worker cancellation
+  signal without advancing the journal. The operation is deliberately
+  nonblocking. A blocking cancellation wait would depend on a worker-local
+  signal that offline replay cannot reproduce, and a run canceled while
+  suspended is settled by the engine before a replacement executes it.
 - Keep remote children in the caller's group. Inspect the function, subject,
   version and dispatch count in the observed `version_unavailable` reason
   for a parked task. Check the deployment registry and live capacity before

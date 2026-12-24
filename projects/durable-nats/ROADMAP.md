@@ -90,12 +90,15 @@ The guest currently saves and restores one signed 64-bit integer.
 ### Wasm deadlines and cancellation
 
 An [external guest wait](docs/wasm-runtime.md#release-policy-for-this-prototype)
-uses the existing promise deadline. The guest cannot choose it or cancel
-the wait.
+uses the existing promise deadline. The guest can now choose an absolute
+deadline with `timed-wait-until` and inspect the worker's cancellation signal
+with `is-canceled`.
 
-- [ ] Expose both operations to guests. Verify that a reply, deadline and
-  cancellation racing across worker replacement produce one durable
-  outcome. A late reply must not reopen the wait or imply provider rollback.
+- [x] Expose the bounded guest operations. Focused tests verify reply,
+  deadline and canceled-promise races, late replies, and worker replacement
+  replay. Each race produces one durable outcome. A late reply does not reopen
+  the wait or imply provider rollback. Cancellation inspection is nonblocking
+  because the worker-local signal cannot be a replayed blocking operation.
 
 ### Inspector UI
 

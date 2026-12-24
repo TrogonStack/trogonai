@@ -72,6 +72,11 @@ pub enum HostValue {
         id: PromiseId,
         outcome: std::result::Result<String, String>,
     },
+    TimedWaitUntil {
+        id: PromiseId,
+        deadline: i64,
+        outcome: std::result::Result<String, String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -584,6 +589,37 @@ impl Guest<'_> {
             .map_err(wrap)?;
 
         linker
+            .func_wrap_async(
+                IMPORT_MODULE,
+                "timed_wait_until",
+                |mut caller: Caller<'_, HostState>, (ptr, len, deadline): (i32, i32, i64)| {
+                    Box::new(async move {
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        let id = PromiseId::new(name);
+                        let outcome = timed_wait_for(caller.data_mut(), &id, deadline)
+                            .await
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        caller.data_mut().trace.push(HostValue::TimedWaitUntil {
+                            id,
+                            deadline,
+                            outcome: outcome.clone(),
+                        });
+                        Ok(publish(caller.data_mut(), &outcome))
+                    })
+                },
+            )
+            .map_err(wrap)?;
+
+        linker
+            .func_wrap(
+                IMPORT_MODULE,
+                "is_canceled",
+                |caller: Caller<'_, HostState>| i32::from(caller.data().ctx.is_canceled()),
+            )
+            .map_err(wrap)?;
+
+        linker
             .func_wrap(
                 IMPORT_MODULE,
                 "outcome_len",
@@ -911,6 +947,21 @@ async fn wait_for(
         ctx.await_handle(id.as_str()).await
     };
     child_outcome(state, id.as_str(), outcome).await
+}
+
+async fn timed_wait_for(
+    state: &mut HostState,
+    id: &PromiseId,
+    deadline: i64,
+) -> Result<std::result::Result<String, String>> {
+    match state
+        .ctx
+        .timed_wait_until(id.as_str(), EpochMillis::new(deadline))
+        .await
+    {
+        Err(ClientError::PromiseTimedOut { id }) => Ok(Err(format!("promise {id} timed out"))),
+        outcome => child_outcome(state, id.as_str(), outcome).await,
+    }
 }
 
 async fn mark_wait(state: &mut HostState, id: &PromiseId, create: bool) -> Result<()> {

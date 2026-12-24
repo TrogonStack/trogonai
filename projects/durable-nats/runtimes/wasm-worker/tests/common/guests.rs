@@ -13,6 +13,8 @@ pub fn module(function: &str, args: &str, body: &str) -> String {
   (import "durable" "detached" (func $detached (param i32 i32 i32 i32) (result i32)))
   (import "durable" "await_child" (func $await_child (param i32 i32) (result i32)))
   (import "durable" "external" (func $external (param i32 i32) (result i32)))
+  (import "durable" "timed_wait_until" (func $timed_wait_until (param i32 i32 i64) (result i32)))
+  (import "durable" "is_canceled" (func $is_canceled (result i32)))
   (import "durable" "outcome_len" (func $len (result i32)))
   (import "durable" "outcome_read" (func $read (param i32 i32) (result i32)))
   (memory (export "memory") 1)
@@ -91,6 +93,28 @@ pub fn external_guest(id: &str, with_now: bool) -> String {
             "{now} (call $finish (call $external (i32.const 0) (i32.const {})))",
             id.len()
         ),
+    )
+}
+
+pub fn timed_external_guest(id: &str, deadline: i64) -> String {
+    module(
+        id,
+        "",
+        &format!(
+            "(call $finish (call $timed_wait_until (i32.const 0) (i32.const {}) (i64.const {})))",
+            id.len(),
+            deadline
+        ),
+    )
+}
+
+pub fn cancellation_status_guest() -> String {
+    module(
+        "",
+        "",
+        "(if (result i64) (call $is_canceled)
+            (then (i64.const 1))
+            (else (i64.const 0)))",
     )
 }
 
