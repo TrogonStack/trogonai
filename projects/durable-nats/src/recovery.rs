@@ -316,58 +316,40 @@ pub async fn claim_sweep(kv: &Store, clock: &ServerClock) -> bool {
 /// Origins holding outbox entries a request could claim now. Reads every
 /// origin's state, so callers keep it off any hot path.
 pub async fn origins_with_sendable_outbox(kv: &Store, clock: &ServerClock) -> Vec<String> {
-    let keys = match crate::server::collect_kv_keys(kv).await {
-        Ok(keys) => keys,
-        Err(e) => {
-            tracing::error!(err = %e, "outbox scan: kv keys");
-            return Vec::new();
-        }
-    };
+    matching_origins(kv, |state| has_sendable(state, clock.now())).await
+}
+
+pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
+    matching_origins(kv, has_timer_candidates).await
+}
+
+async fn matching_origins(
+    kv: &Store,
+    matches: impl Fn(&crate::store::OriginState) -> bool,
+) -> Vec<String> {
     let mut origins = Vec::new();
-    for key in keys {
-        if crate::constants::is_reserved_key(&key) {
-            continue;
+    if let Err(error) = crate::inventory::scan(kv, |state| {
+        if matches(state) {
+            origins.push(state.origin.clone());
         }
-        match crate::store::load_state_at_key(kv, &key).await {
-            Ok(Some((state, _))) if has_sendable(&state, clock.now()) => origins.push(state.origin),
-            Ok(_) => {}
-            Err(e) => tracing::error!(err = %e, key = %key, "outbox scan: unmarshal"),
-        }
+    })
+    .await
+    {
+        tracing::error!(%error, "incomplete origin scan");
     }
     origins
 }
 
-/// Origins whose retained state has scoped timer candidates but no queued
-/// timer outbox. This scan runs only from the periodic recovery sweep.
-pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
-    let keys = match crate::server::collect_kv_keys(kv).await {
-        Ok(keys) => keys,
-        Err(e) => {
-            tracing::error!(err = %e, "timer scan: kv keys");
-            return Vec::new();
-        }
-    };
-    let mut origins = Vec::new();
-    for key in keys {
-        if crate::constants::is_reserved_key(&key) {
-            continue;
-        }
-        let Ok(Some((state, _))) = crate::store::load_state_at_key(kv, &key).await else {
-            continue;
-        };
-        if !state.timeouts.is_empty()
-            || matches!(
-                &state.timeout_namespace,
-                crate::timer_migration::TimeoutNamespace::Legacy { .. }
-            )
-            || crate::schedules::has_pending_catch_up(&state)
-            || expected_timer_outbox(&state).is_empty()
-        {
-            continue;
-        }
-        origins.push(state.origin);
-    }
-    origins
+fn has_timer_candidates(state: &crate::store::OriginState) -> bool {
+    state.timeouts.is_empty()
+        && !matches!(
+            &state.timeout_namespace,
+            crate::timer_migration::TimeoutNamespace::Legacy { .. }
+        )
+        && !crate::schedules::has_pending_catch_up(state)
+        && (!state.schedules.is_empty()
+            || state.promises.values().any(|promise| promise.is_pending()))
+        && !expected_timer_outbox(state).is_empty()
 }
 
 /// Reconciles scoped timer registrations after an outbox was cleared. A
@@ -611,11 +593,16 @@ async fn sweep(
                 if debug_mode.is_active() || !claim_sweep(&kv, &clock).await {
                     continue;
                 }
-                for origin in origins_with_sendable_outbox(&kv, &clock).await {
-                    recovery.schedule(&origin);
-                }
-                for origin in origins_with_timer_candidates(&kv).await {
-                    recovery.schedule(&origin);
+                let scan = crate::inventory::scan(&kv, |state| {
+                    if has_sendable(state, clock.now()) || has_timer_candidates(state) {
+                        recovery.schedule(&state.origin);
+                    }
+                });
+                tokio::select! {
+                    _ = shutdown(ctx.clone()) => return,
+                    result = scan => if let Err(error) = result {
+                        tracing::error!(%error, "incomplete recovery scan");
+                    }
                 }
             }
             changed = ctx.changed() => {

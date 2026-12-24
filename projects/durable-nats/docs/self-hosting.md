@@ -207,6 +207,32 @@ either command as a complete health probe.
 
 ## Operational visibility
 
+### Check for outstanding work
+
+Pause new submissions and wait for application dispatch to stop. Run
+`durable-nats pending --nats-url "$NATS_URL" --partitions 48`, substituting
+the partition count used at bootstrap. Require exit code zero and both
+`stable` and `idle` true in the JSON response. A successful command can
+report a busy deployment. Retry after the workload drains.
+
+The command streams every retained origin, including records beyond the
+`status --all` page. It counts pending promises (including timers), unfinished
+tasks, schedules, object turns, actor invocations, unsent messages and timer
+operations. Each partition contributes its pending and unacknowledged request
+counts. These categories overlap. A timer can keep a run open while consumer
+backlogs are empty. Retained, expired object turn registrations can conservatively
+keep the result busy until the object is visited.
+
+A missing consumer, wrong routing or unreadable state fails the command.
+Changed workflow stream or origin write positions make the sample unstable.
+Clock probes and sweep leases have separate subjects. The scan costs a read of
+the current state of every origin. Run it between load steps. It cannot fence
+new admissions or detect external operations, quarantined deliveries or work
+already lost through retention. Keep the application check and inspect any
+delivery-limit advisories before declaring a run drained.
+
+### Diagnostic surfaces
+
 | Surface | What it provides | Limits |
 | --- | --- | --- |
 | `durable-nats status --origin <origin> [--json]` | Revision, state size, pending and overdue promises and tasks, queued messages and timeouts, unknown-effect markers, and age gauges for one origin. | The `ready` value means the retained origin record was read. It does not check the engine, stream, scheduler, direct reads, consumer coverage, or permissions. |

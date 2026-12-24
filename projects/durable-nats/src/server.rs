@@ -11,27 +11,6 @@ use crate::protocol::{OutgoingMessage, OutgoingTimeout, RawRequest};
 use crate::recovery::{origins_with_sendable_outbox, OutboxRecovery};
 use crate::stream::{ensure_kv, DEBUG_KEY, STREAM_NAME};
 
-/// Collects string keys from the KV store, filtering out errors and returning
-/// only successfully-resolved keys.
-pub(crate) async fn collect_kv_keys(
-    kv: &async_nats::jetstream::kv::Store,
-) -> Result<Vec<String>, String> {
-    match kv.keys().await {
-        Ok(keys_stream) => {
-            let keys: Vec<Result<String, _>> = keys_stream.collect().await;
-            Ok(keys.into_iter().filter_map(|r| r.ok()).collect())
-        }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("no keys") || msg.contains("not found") {
-                Ok(Vec::new())
-            } else {
-                Err(msg)
-            }
-        }
-    }
-}
-
 /// Subscribes to the specified partitions and processes messages until the watch channel closes.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(

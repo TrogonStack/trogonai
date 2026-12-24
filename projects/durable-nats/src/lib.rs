@@ -12,6 +12,7 @@ pub mod debug;
 pub mod engine;
 pub mod events;
 pub mod handler;
+pub mod inventory;
 mod invocations;
 pub mod journal;
 mod objects;
