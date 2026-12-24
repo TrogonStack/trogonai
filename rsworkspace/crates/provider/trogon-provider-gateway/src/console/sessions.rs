@@ -335,18 +335,6 @@ impl Sessions {
         }
     }
 
-    /// The signed-in person as the JSON the Console web server forwards to its
-    /// Agent Vault bridge: `principalId` for display and `subject` for the NATS
-    /// subject token. `None` when the cookie names no live session.
-    pub(super) fn identity(&self, headers: &HeaderMap) -> Option<String> {
-        let person = self.authenticate(headers)?;
-        serde_json::to_string(&serde_json::json!({
-            "principalId": person.principal_id().as_str(),
-            "subject": person.id().as_str(),
-        }))
-        .ok()
-    }
-
     pub(super) fn logout(&self, headers: &HeaderMap) -> HeaderValue {
         if let Some(browser) = Browser::parse(headers)
             && let Some(mut entries) = self.lock()

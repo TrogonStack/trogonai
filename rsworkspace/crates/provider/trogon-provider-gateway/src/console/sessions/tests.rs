@@ -322,16 +322,3 @@ async fn the_sweep_drops_expired_sessions_without_any_session_operation() {
     }
     assert!(!sweep(&entries), "the sweep ends once the sessions are gone");
 }
-
-#[test]
-fn identity_names_the_signed_in_person_and_nobody_once_signed_out() {
-    let sessions = Sessions::default();
-    let (browser, pending) = exchange(&sessions);
-    assert!(sessions.identity(&browser).is_none());
-    assert!(sessions.identity(&HeaderMap::new()).is_none());
-    let authenticated = headers(&establish(&sessions, pending));
-    let body: serde_json::Value = serde_json::from_str(&sessions.identity(&authenticated).unwrap()).unwrap();
-    assert_eq!(body, serde_json::json!({"principalId": "alice", "subject": "alice"}));
-    let _ = sessions.logout(&authenticated);
-    assert!(sessions.identity(&authenticated).is_none());
-}

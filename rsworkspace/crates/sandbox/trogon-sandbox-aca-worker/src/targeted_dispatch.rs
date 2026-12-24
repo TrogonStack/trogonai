@@ -7,9 +7,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, reject_unsupported_guest,
-    reject_unsupported_privileged,
-    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, reject_unsupported_privileged,
-    reject_unsupported_vault_binding,
+    reject_unsupported_privileged, reject_unsupported_vault_binding,
 };
 
 use crate::constants::CLEANUP_CREDENTIAL_TTL_SECONDS;
