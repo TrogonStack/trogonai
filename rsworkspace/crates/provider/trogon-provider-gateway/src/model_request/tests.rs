@@ -291,6 +291,25 @@ fn managed_drivers_refuse_unreviewed_destinations_and_models() {
         );
     }
 
+    for base_url in ["https://provider.example/v1", "https://api.openai.com/v1/"] {
+        assert!(
+            matches!(
+                configured_uri(
+                    &state(
+                        "openai",
+                        v1alpha1::ProviderProtocol::OpenaiChatCompletions,
+                        base_url,
+                        "gpt-4.1"
+                    ),
+                    "gpt-4.1",
+                    false,
+                ),
+                Err(ModelRequestError::RouteDenied)
+            ),
+            "{base_url}"
+        );
+    }
+
     let legacy = "claude-3-7-sonnet-20250219";
     assert!(matches!(
         configured_uri(
@@ -349,9 +368,19 @@ fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
         ("bedrock", Protocol::BedrockConverse, Scheme::BearerToken),
         ("anthropic", Protocol::AnthropicMessages, Scheme::XApiKey),
         ("google-gemini", Protocol::GeminiGenerateContent, Scheme::XGoogApiKey),
+        ("openai", Protocol::OpenaiChatCompletions, Scheme::BearerToken),
     ] {
         assert!(supports(provider, protocol, reviewed), "{provider}");
-        for scheme in [Scheme::HecToken, Scheme::CloudflareAiGateway] {
+        for scheme in [
+            Scheme::BearerToken,
+            Scheme::XApiKey,
+            Scheme::XGoogApiKey,
+            Scheme::HecToken,
+            Scheme::CloudflareAiGateway,
+        ]
+        .into_iter()
+        .filter(|scheme| *scheme != reviewed)
+        {
             assert!(!supports(provider, protocol, scheme), "{provider} {scheme:?}");
         }
     }

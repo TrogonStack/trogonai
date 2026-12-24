@@ -218,6 +218,7 @@ enum ValidationKind {
     OpenaiResponsesBearerActivationV1,
     OpenaiResponsesBearerActivationV2,
     OpenaiResponsesBearerActivationV3,
+    /// Read compatibility only: carries no credential pin and is never issued.
     OpenaiChatCompletionsBearerActivationV1,
     OpenaiChatCompletionsBearerActivationV2,
     OpenaiChatCompletionsBearerActivationV3,

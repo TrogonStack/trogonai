@@ -5,7 +5,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 
 use super::ProviderValidationReceiptError as Error;
 use super::*;
-use crate::provider_connection::tests::{registered_event, registration, revoked_event};
+use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
 
 fn tenant() -> TenantAccount {
     TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
@@ -291,7 +291,7 @@ fn managed_anthropic_routes_are_pinned_to_the_reviewed_destination_and_models() 
 }
 
 #[test]
-fn managed_x_api_key_and_google_receipts_have_no_unpinned_kind() {
+fn newly_admitted_routes_have_no_unpinned_receipt_kind() {
     for kind in [
         "anthropic_messages_x_api_key_activation_v1",
         "gemini_generate_content_x_goog_api_key_activation_v1",
@@ -301,6 +301,45 @@ fn managed_x_api_key_and_google_receipts_have_no_unpinned_kind() {
             "{kind}"
         );
     }
+}
+
+#[test]
+fn legacy_chat_completions_receipts_stay_readable_and_current_kinds_require_a_pin() {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.open_ai_output_limit_field = Some(v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens.into());
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+    let active = ProviderConnectionState::default()
+        .evolve(&registered_event(&registration))
+        .unwrap()
+        .evolve(&activated_event(&registration))
+        .unwrap();
+    let tenant = tenant();
+    let verify = |record: &ReceiptRecord| {
+        let (bytes, id) = encode(record);
+        verify_active_record(&bytes, &tenant, &active, &id)
+    };
+
+    let mut record = record_for(&tenant, &registration, revision(5), 100);
+    record.kind = serde_json::from_value(serde_json::json!("openai_chat_completions_bearer_activation_v1")).unwrap();
+    assert!(verify(&record).unwrap().is_none());
+
+    record.kind = ValidationKind::OpenaiChatCompletionsBearerActivationV2;
+    assert!(matches!(verify(&record), Err(Error::Malformed)));
+
+    record.credential_pin = Some(CredentialPinRecord {
+        version: 1,
+        credential_sha256: hex::encode(Sha256Digest::of(b"fixture").as_bytes()),
+    });
+    assert!(verify(&record).unwrap().is_some());
+
+    record.kind = ValidationKind::OpenaiChatCompletionsBearerActivationV1;
+    assert!(matches!(verify(&record), Err(Error::Malformed)));
 }
 
 #[test]

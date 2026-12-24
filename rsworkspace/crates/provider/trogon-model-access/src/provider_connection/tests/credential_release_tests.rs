@@ -532,6 +532,112 @@ async fn a_pinned_credential_is_fenced_by_version_digest_expiry_and_revocation()
 }
 
 #[tokio::test]
+async fn a_pinned_credential_is_refused_when_custody_withholds_the_validated_version() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = bearer_registration();
+    let state = active(&registration);
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let digest = mappings.credential_digest(&pinned).unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, mappings);
+    let approved = "https://model-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let version = CredentialVersion::new(3).unwrap();
+    let value = || SecretString::new("provider-key").unwrap();
+    let live = UNIX_EPOCH + Duration::from_secs(NOW + 30);
+    let expired = UNIX_EPOCH + Duration::from_secs(NOW);
+
+    for (exchange, outcome) in [
+        (
+            "expired",
+            FakeOutcome::release_static_version(value(), expired, version),
+        ),
+        ("revoked", FakeOutcome::denied()),
+        ("unversioned", FakeOutcome::release(value(), live, 0)),
+    ] {
+        fake.script(outcome);
+        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let result = service
+            .authorize_pinned_request(
+                &pinned,
+                &state,
+                &approved,
+                correlation_id(),
+                request,
+                (version, &digest),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ModelCredentialReleaseError::Custody(_))),
+            "{exchange}"
+        );
+    }
+    assert_eq!(fake.received().len(), 3);
+}
+
+#[tokio::test]
+async fn a_pinned_credential_never_follows_a_changed_scheme_or_destination() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = bearer_registration();
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let digest = mappings.credential_digest(&pinned).unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, mappings);
+    let version = CredentialVersion::new(3).unwrap();
+
+    for (base_url, scheme) in [
+        (
+            "https://model-provider.example:8443/v1",
+            v1alpha1::AuthorizationScheme::XApiKey,
+        ),
+        (
+            "https://other-provider.example:8443/v1",
+            v1alpha1::AuthorizationScheme::BearerToken,
+        ),
+    ] {
+        let changed = stored_registration(base_url, CUSTODY_REF, scheme);
+        let approved = format!("{base_url}/responses").parse::<Uri>().unwrap();
+        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let result = service
+            .authorize_pinned_request(
+                &pinned,
+                &active(&changed),
+                &approved,
+                correlation_id(),
+                request,
+                (version, &digest),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ModelCredentialReleaseError::MissingMapping)),
+            "{base_url} {scheme:?}"
+        );
+    }
+
+    let approved = "https://other-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+    assert!(matches!(
+        service
+            .authorize_pinned_request(
+                &pinned,
+                &active(&registration),
+                &approved,
+                correlation_id(),
+                request,
+                (version, &digest),
+            )
+            .await,
+        Err(ModelCredentialReleaseError::DestinationMismatch)
+    ));
+    assert!(fake.received().is_empty());
+}
+
+#[tokio::test]
 async fn releases_the_exact_custody_binding_and_never_reuses_material_on_revocation() {
     let tenant = tenant();
     let pinned = pinned_binding(tenant.clone(), "binding-1");
