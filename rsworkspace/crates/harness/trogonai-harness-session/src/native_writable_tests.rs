@@ -16,6 +16,7 @@ use trogonai_harness_types::id::SessionId;
 use trogonai_harness_types::time::UnixMillis;
 
 use crate::durable_state::DurableSessionPreferences;
+use crate::event_log::HistoryTurnCommitted;
 use crate::layout::WorkspaceRoot;
 use crate::log::Options;
 use crate::log_markers::OpenMode;
@@ -84,57 +85,6 @@ fn root(home: &Arc<MemoryPrivateDir>, mode: OpenMode) -> SessionsRoot {
 }
 
 #[test]
-fn event_log_compaction_writes_a_summary_turn() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let sessions = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let options = Options::default();
-    let event_log = block_on(sessions.start_writable_session(state("event-log"), &options, &harness.host()))
-        .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-
-    block_on(native.commit_context_compaction(
-        CompactedSummaryHistoryTurn::new("earlier context", 2, 1),
-        None,
-        None,
-        &harness.host(),
-    ))
-    .expect("a bare summary commits on the event-log format");
-
-    assert!(
-        native
-            .state()
-            .history
-            .turns()
-            .iter()
-            .any(|turn| matches!(turn, HistoryTurn::CompactedSummary(_))),
-        "compaction reaches the in-memory history the event log keeps"
-    );
-}
-
-#[test]
-fn event_log_compaction_refuses_an_active_prefix() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let sessions = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let options = Options::default();
-    let event_log = block_on(sessions.start_writable_session(state("event-log-prefix"), &options, &harness.host()))
-        .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    let prefix = AssistantHistoryTurn::new(UserTurn::new("first question"), "");
-
-    let error = block_on(native.commit_context_compaction(
-        CompactedSummaryHistoryTurn::new("earlier context", 2, 1),
-        Some(prefix),
-        None,
-        &harness.host(),
-    ))
-    .expect_err("a prefix turn needs the conversation format");
-
-    assert_eq!(CommitError::ProjectionsUnwritable, error);
-}
-
-#[test]
 fn conversation_compaction_derives_the_first_title_from_an_active_prefix() {
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let sessions = root(&home, OpenMode::Writable);
@@ -159,13 +109,7 @@ fn conversation_compaction_derives_the_first_title_from_an_active_prefix() {
     ))
     .expect("compaction with a prefix commits");
 
-    let title = block_on(
-        native
-            .into_conversation()
-            .expect("still a conversation session")
-            .conversation_title(),
-    )
-    .expect("metadata reads back");
+    let title = block_on(native.into_conversation().conversation_title()).expect("metadata reads back");
     assert_eq!(Some("name this session".to_owned()), title);
 }
 
@@ -215,13 +159,7 @@ fn a_conversation_tool_turn_commits_once_its_results_are_filed() {
     let mut native = NativeWritableSession::from_conversation(loaded);
     let mut turn = tool_result_turn("TROGONAI_TOOL_OUTPUT");
 
-    let unprepared = block_on(native.append_event(
-        committed(turn.clone()),
-        UnixMillis::new(110),
-        FailedTailDisposition::RollbackBeforeAdapterContinue,
-        &options,
-        &harness.host(),
-    ));
+    let unprepared = block_on(native.append_event(committed(turn.clone()), UnixMillis::new(110), &harness.host()));
     assert!(
         unprepared.is_err(),
         "the conversation log refuses a result no artifact holds"
@@ -238,31 +176,8 @@ fn a_conversation_tool_turn_commits_once_its_results_are_filed() {
             .handle()
             .is_some()
     );
-    block_on(native.append_event(
-        committed(turn),
-        UnixMillis::new(120),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
-        &harness.host(),
-    ))
-    .expect("a prepared tool turn commits");
-}
-
-#[test]
-fn an_event_log_tool_turn_needs_no_preparation() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let sessions = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let event_log =
-        block_on(sessions.start_writable_session(state("event-log-tool-turn"), &Options::default(), &harness.host()))
-            .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    let mut turn = tool_result_turn("TROGONAI_TOOL_OUTPUT");
-    let before = turn.clone();
-
-    block_on(native.prepare_history_turn_for_commit(&mut turn)).expect("the event log keeps results inline");
-
-    assert_eq!(before, turn);
+    block_on(native.append_event(committed(turn), UnixMillis::new(120), &harness.host()))
+        .expect("a prepared tool turn commits");
 }
 
 #[test]
@@ -293,23 +208,6 @@ fn a_parked_conversation_session_refuses_to_confirm_its_writer() {
     ))
     .expect("a fresh conversation session");
     let mut native = NativeWritableSession::from_conversation(loaded);
-    native.log_mut().park();
-
-    let refused = block_on(native.confirm_writer());
-
-    assert!(matches!(refused, Err(LoadedWritableError::WriterParked)));
-}
-
-#[test]
-fn a_parked_event_log_session_refuses_to_confirm_its_writer() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let sessions = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let event_log =
-        block_on(sessions.start_writable_session(state("event-log-parked"), &Options::default(), &harness.host()))
-            .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    block_on(native.confirm_writer()).expect("an unparked event log confirms");
     native.log_mut().park();
 
     let refused = block_on(native.confirm_writer());

@@ -43,3 +43,30 @@ path "secret/metadata/trogonai/+/" {
 path "secret/metadata/trogonai/+/credentials/" {
   capabilities = ["list"]
 }
+
+# OAuth token sets, including staged bundles (ADR#0095 Decision 6). Full
+# control, including undelete, because this is the attended recovery role.
+
+path "secret/data/trogonai/+/token-sets/*" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+
+path "secret/metadata/trogonai/+/token-sets/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+
+path "secret/delete/trogonai/+/token-sets/*" {
+  capabilities = ["update"]
+}
+
+path "secret/undelete/trogonai/+/token-sets/*" {
+  capabilities = ["update"]
+}
+
+path "secret/destroy/trogonai/+/token-sets/*" {
+  capabilities = ["update"]
+}
+
+path "secret/metadata/trogonai/+/token-sets/" {
+  capabilities = ["list"]
+}

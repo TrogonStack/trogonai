@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Decide whether a FOSSA scan can run from the token and event"
+set -euo pipefail
+
+if [ -n "${FOSSA_API_KEY:-}" ]; then
+  echo "present=true" >> "$GITHUB_OUTPUT"
+elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+  echo "::error::FOSSA_API_KEY is not set"
+  exit 1
+else
+  echo "present=false" >> "$GITHUB_OUTPUT"
+  echo "::warning::FOSSA_API_KEY is not set; skipping the FOSSA scan."
+fi

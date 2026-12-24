@@ -82,6 +82,13 @@ impl Guest for Component {
     }
 }
 
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::panic,
+        reason = "the fixture only runs as a Wasm component, where it traps instead; a native call is a test setup error"
+    )
+)]
 fn ordinary_trap() -> ! {
     #[cfg(target_arch = "wasm32")]
     core::arch::wasm32::unreachable();

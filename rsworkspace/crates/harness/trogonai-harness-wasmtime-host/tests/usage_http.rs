@@ -1,5 +1,7 @@
 //! Explicit host authorization for terminal usage without guest credentials.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use async_trait::async_trait;

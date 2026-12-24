@@ -73,6 +73,10 @@ pub fn registry_for_root(
 /// A replacement `registry` does not hold is left out, so rebinding never
 /// offers a child a tool its parent was not offered.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "a name just removed from the registry is free to register again"
+)]
 pub fn replacing(registry: &Registry, replacements: &Registry) -> Registry {
     let mut rebound = registry.clone();
     for tool in replacements.tools() {

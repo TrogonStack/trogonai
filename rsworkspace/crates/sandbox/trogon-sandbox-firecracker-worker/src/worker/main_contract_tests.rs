@@ -1,4 +1,5 @@
 use super::*;
+use trogon_sandbox_contract::WorkerCapabilities;
 
 fn worker() -> anyhow::Result<WorkerId> {
     Ok(WorkerId::new("w1")?)

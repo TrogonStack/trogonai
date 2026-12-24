@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use futures_executor::block_on;
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
+use trogonai_harness_config::context_limits::{Limit, LimitOverride, Limits, Name as LimitName};
 use trogonai_harness_contracts::PermissionAction;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_host::Command;
@@ -45,7 +46,7 @@ use trogonai_harness_mcp::server_runtime::legacy_elicitation::LegacyElicitationH
 use trogonai_harness_mcp::stdio_dispatcher::{DispatcherSeams, Routes};
 use trogonai_harness_mcp::tool_subscription::{FeatureInvalidation, SubscriptionState, Transport};
 
-const ECHO: &str = "mcp_wire_echo_0";
+pub(crate) const ECHO: &str = "mcp_wire_echo_0";
 
 #[derive(Default)]
 struct ScriptedModel {
@@ -287,8 +288,8 @@ fn setup_with_host(
         "/profile/sessions",
         trogonai_harness_session::log_markers::OpenMode::Writable,
     );
-    let writable = block_on(
-        root.start_writable_session(
+    let mut writable = block_on(
+        root.start_conversation_session(
             trogonai_harness_session::DurableSessionState::new(
                 session.session_id.clone(),
                 trogonai_harness_session::WorkspaceRoot::new(
@@ -309,8 +310,12 @@ fn setup_with_host(
         ),
     )
     .unwrap();
+    block_on(
+        trogonai_harness_session::start::attach_loaded_writable_child_capability(root.display_root(), &mut writable),
+    )
+    .expect("a tool result store");
     session.log = crate::active_session::SessionLog::writable(
-        trogonai_harness_session::NativeWritableSession::EventLog(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
     {
         let mut settings = session.settings_mut();
@@ -331,6 +336,11 @@ fn setup_with_host(
         connection.workspace_root = Some(session.settings().workspace_root.clone());
         connection.host_tools_manifest = manifest;
         connection.session_titles = false;
+        // These tests reach their tools by search; offering them up front has a test of its own.
+        connection.context_limits.apply_command_line(&[LimitOverride {
+            name: LimitName::McpUpfrontSchemaBytes,
+            limit: Limit::Bytes(0),
+        }]);
     }
     state.active_session = Some(session);
     (sink, child, state.prompt_handles().unwrap())
@@ -1507,14 +1517,18 @@ fn exported_acp_prompt_once_approval_does_not_authorize_another_selected_call() 
 }
 
 fn request(handles: &PromptHandles<OfflineTransport>) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(
-            json!({"sessionId":handles.session.session_id.as_str(),"prompt":[{"type":"text","text":"Find and select the exact echo tool, then echo."}]}),
-        ),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(
+                json!({"sessionId":handles.session.session_id.as_str(),"prompt":[{"type":"text","text":"Find and select the exact echo tool, then echo."}]}),
+            ),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
+        },
+    )
 }
 
 fn frames(sink: &Collected) -> Vec<Value> {
@@ -1761,12 +1775,23 @@ fn exported_acp_prompt_once_approval_does_not_survive_turn_or_session_reload() {
     assert_eq!(tool_calls(&child).len(), 1);
 
     let (reloaded_sink, reloaded_child, reloaded) = setup(provider.clone(), true, None);
-    for (handles, sink) in [(handles.clone(), &sink), (reloaded, &reloaded_sink)] {
+    // The same session offers the earlier selection again (#2661); a fresh one offers nothing.
+    // Either way the call itself needs a fresh approval.
+    for (handles, sink, offered) in [
+        (handles.clone(), &sink, &[ECHO][..]),
+        (reloaded, &reloaded_sink, &[][..]),
+    ] {
         let previous = provider.requests().len();
         provider.enqueue([call("echo", ECHO, json!({}))]);
         let mut turn = Box::pin(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles)));
         poll_pending(turn.as_mut());
-        assert!(provider.requests()[previous].selected_dynamic.is_empty());
+        let requests = provider.requests();
+        let selected: Vec<_> = requests[previous]
+            .selected_dynamic
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(selected, offered);
         assert_eq!(tool_calls(&child).len(), 1);
         assert!(reloaded_child.written().is_empty());
         let question = frames(sink)
@@ -1796,6 +1821,23 @@ fn exported_acp_prompt_once_approval_does_not_survive_turn_or_session_reload() {
             .count(),
         2
     );
+}
+
+#[test]
+fn exported_acp_prompt_offers_a_small_server_from_the_first_request() {
+    let provider = ScriptedModel::new(Vec::new());
+    let (_sink, _child, mut handles) = setup(provider.clone(), true, None);
+    handles.context_limits = Limits::default();
+
+    block_on(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles))).unwrap();
+
+    let requests = provider.requests();
+    let offered: Vec<_> = requests[0]
+        .selected_dynamic
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(offered, [ECHO]);
 }
 
 #[test]
@@ -2054,9 +2096,15 @@ fn exported_acp_prompt_reports_a_cancelled_approval_wait() {
 /// idempotency key of every call so a test can see what the host would send
 /// as `_meta`.
 #[derive(Default)]
-struct BrokeredEcho {
+pub(crate) struct BrokeredEcho {
     traceparents: std::sync::Mutex<Vec<Option<String>>>,
-    idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    pub(crate) idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    /// The arguments of every call, as the server got them.
+    pub(crate) arguments: std::sync::Mutex<Vec<String>>,
+    /// Whether a call reaches the server and is never answered.
+    pub(crate) never_answers: std::sync::atomic::AtomicBool,
+    /// Arguments whose call reaches the server and is never answered.
+    pub(crate) never_answers_for: std::sync::Mutex<Option<&'static str>>,
 }
 
 #[async_trait(?Send)]
@@ -2133,7 +2181,7 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
     async fn call_cancellable(
         &self,
         _name: &str,
-        _arguments_json: &str,
+        arguments_json: &str,
         meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         _cancel: &trogonai_harness_host::CancelToken,
         _progress: &mut dyn for<'a> FnMut(&'a str),
@@ -2148,8 +2196,16 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
             .lock()
             .expect("not poisoned")
             .push(meta.idempotency_key.map(str::to_owned));
+        self.arguments
+            .lock()
+            .expect("not poisoned")
+            .push(arguments_json.to_owned());
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
+        }
+        let held = *self.never_answers_for.lock().expect("not poisoned") == Some(arguments_json);
+        if held || self.never_answers.load(Ordering::SeqCst) {
+            return std::future::pending().await;
         }
         Ok(Some(trogonai_harness_mcp::call_result::CallResult {
             durable_text: None,

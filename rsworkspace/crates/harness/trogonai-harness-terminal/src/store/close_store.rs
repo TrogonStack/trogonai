@@ -46,6 +46,7 @@ pub(crate) async fn write_close_transaction(
     transaction: &CloseTransaction,
 ) -> Result<(), WriteCloseTransactionError> {
     transaction.validate()?;
+    #[expect(clippy::expect_used, reason = "a close transaction writes down")]
     let bytes = serde_json::to_vec(transaction).expect("a close transaction writes down");
     if bytes.len() > MAX_EVENT_BYTES {
         return Err(CloseTransactionTooLargeError.into());

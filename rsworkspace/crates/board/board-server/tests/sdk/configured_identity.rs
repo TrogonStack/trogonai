@@ -133,22 +133,22 @@ async fn configured_people_remain_consistent_in_schema_creator_views() -> anyhow
             &fixture.board,
             "owner",
             board_runtime::board_schemas::NewSchema {
-                name: "legacy-creator".into(),
+                name: "unattributed-creator".into(),
                 version: 1,
                 description: None,
                 schema: json!({"type":"object"}),
             },
         )
         .await?;
-    let legacy: Value = http
-        .get(format!("{}/schemas/legacy-creator@1", fixture.mount))
+    let unattributed: Value = http
+        .get(format!("{}/schemas/unattributed-creator@1", fixture.mount))
         .bearer_auth(&fixture.auth.owner)
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(legacy["schema"]["by"], "owner");
+    assert_eq!(unattributed["schema"]["by"], "owner");
     Ok(())
 }
 
@@ -200,10 +200,7 @@ async fn configured_people_remain_consistent_in_schedule_creator_and_canceller_v
         .await?;
     let native =
         board_runtime::schedules::Schedules::list_vercel(&fixture.store, &fixture.board, &caller, None, true).await?;
-    let native = native
-        .iter()
-        .find(|schedule| schedule.id == id.replacen("sch_", "sch-", 1))
-        .unwrap();
+    let native = native.iter().find(|schedule| schedule.id == id).unwrap();
     assert_eq!(
         native.owner.principal,
         board_domain::board::Principal::Person("owner".to_owned().try_into()?)

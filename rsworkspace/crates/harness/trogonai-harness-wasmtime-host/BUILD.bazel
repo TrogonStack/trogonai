@@ -1,6 +1,11 @@
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+exports_files(
+    ["tests/support/artifacts.rs"],
+    visibility = ["//rsworkspace/crates/provider/trogon-model-access:__pkg__"],
+)
+
 cargo_build_script(
     name = "trogonai-harness-wasmtime-host_bs",
     srcs = ["build.rs"],
@@ -14,6 +19,8 @@ workspace_crate(
     compile_data = [
         "//rsworkspace:wit",
         "src/storage.rs",
+        # A unit test includes the shared list of the file-tool components.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],
     # The tests that run a guest component read it, and the WIT tree it was
     # built from, relative to the runfiles root. Bazel builds the components

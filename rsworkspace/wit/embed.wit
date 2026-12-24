@@ -24,7 +24,19 @@ interface agent {
   record tool-output { call-id: option<string>, text: option<string> }
   enum tool-outcome { completed, denied, cancelled, failed, deferred, unknown }
   record tool-finished { call-id: string, outcome: tool-outcome, %result: option<string> }
-  record permission-requested { request-id: u64, call-id: string, tool-name: string, arguments-json: string }
+  record permission-requested {
+    request-id: u64,
+    call-id: string,
+    tool-name: string,
+    arguments-json: string,
+    /// The command line the call would run, as the person is shown it.
+    command: option<string>,
+    /// What the repository's git config would make that command run, such
+    /// as its hooks and ssh command, masked and escaped for display.
+    repository-git-programs: list<string>,
+    /// Whether the command may run more than `repository-git-programs` lists.
+    repository-git-programs-incomplete: bool,
+  }
   enum permission-choice { allow-once, allow-always, reject-once }
   variant token-count { estimated(u64), exact(u64) }
   record token-usage { input: token-count, output: token-count }

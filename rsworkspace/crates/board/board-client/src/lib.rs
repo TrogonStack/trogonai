@@ -8,17 +8,51 @@
     )
 )]
 mod generated;
+pub mod live_probe;
 pub mod tasks;
 
-pub use generated::board;
+pub use generated::trogonai;
 
 use anyhow::{Context, Result, bail, ensure};
 use connectrpc::client::{ClientConfig, HttpClient};
 use connectrpc::{Protocol, rustls};
 use http::{HeaderMap, HeaderValue, Uri, header};
 use std::sync::Arc;
+use trogon_std::post_quantum_preferred_provider;
 
-pub type BoardClient = board::v1::BoardServiceClient<HttpClient>;
+pub type BoardClient = trogonai::board::v1alpha1::BoardServiceClient<HttpClient>;
+
+fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
+}
+
+pub fn new_board_id() -> String {
+    new_id("brd")
+}
+
+pub fn new_tenant_definition_id() -> String {
+    new_id("def")
+}
+
+pub fn new_tenant_option_id() -> String {
+    new_id("opt")
+}
+
+pub fn new_thread_id() -> String {
+    new_id("thr")
+}
+
+pub fn new_task_id() -> String {
+    new_id("tsk")
+}
+
+pub fn new_message_id() -> String {
+    new_id("msg")
+}
+
+pub fn new_schedule_id() -> String {
+    new_id("sch")
+}
 
 /// Connect with the host trust store. The server verifies the bearer and any requested profile.
 pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile: Option<&str>) -> Result<BoardClient> {
@@ -43,7 +77,8 @@ pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile:
                 roots.add(certificate)?;
             }
             ensure!(!roots.is_empty(), "host certificate store is empty");
-            let tls = rustls::ClientConfig::builder()
+            let tls = rustls::ClientConfig::builder_with_provider(Arc::new(post_quantum_preferred_provider()))
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             HttpClient::with_tls(Arc::new(tls))
@@ -77,10 +112,10 @@ pub async fn as_handle(
     parent: &BoardClient,
     board_id: &str,
     profile: &str,
-    can: &[board::v1::Permission],
+    can: &[trogonai::board::v1alpha1::Permission],
     ttl_seconds: u32,
 ) -> Result<BoardClient> {
-    let request = board::v1::NarrowHandleRequest {
+    let request = trogonai::board::v1alpha1::NarrowHandleRequest {
         board_id: board_id.into(),
         profile: profile.into(),
         can: can.iter().copied().map(Into::into).collect(),
@@ -98,4 +133,17 @@ pub async fn as_handle(
         Some(&credential.access_token),
         None,
     )
+}
+
+/// Parse `KEY=VALUE` labels, refusing empty or repeated keys.
+pub fn label_map(labels: &[String]) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut result = std::collections::BTreeMap::new();
+    for label in labels {
+        let (k, v) = label.split_once('=').context("label must be KEY=VALUE")?;
+        ensure!(
+            !k.is_empty() && result.insert(k.to_owned(), v.to_owned()).is_none(),
+            "label key is empty or repeated"
+        );
+    }
+    Ok(result)
 }

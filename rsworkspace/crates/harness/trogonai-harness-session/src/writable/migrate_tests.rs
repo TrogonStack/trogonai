@@ -10,9 +10,12 @@ use trogonai_harness_types::config::{EffortName, ReasoningEffort};
 use trogonai_harness_types::{ModelId, SessionId};
 
 use crate::durable_state::DurableSessionPreferences;
+use crate::event_log_session::write_event_log_session;
 use crate::layout::WorkspaceRoot;
-use crate::log::{CrashPoints, NoCrashPoints};
+use crate::log::NoCrashPoints;
+use crate::log_markers::{AUTHORITY_INTENT_FILE, EVENTS_FILE};
 use crate::stored_session::SchemaVersion;
+use crate::writable::MigrationSource;
 
 use trogonai_harness_images::SnapshotUnavailableError;
 
@@ -99,21 +102,17 @@ fn request(settings: &Settings) -> MigrationRequest<'_> {
     }
 }
 
-fn migrate(
-    dir: &Arc<MemoryPrivateDir>,
-    harness: &Harness,
-    crash_points: Arc<dyn CrashPoints>,
-) -> Result<WritableSession, MigrationError> {
-    let settings = Settings;
-    block_on(migrate_legacy(
-        writable(dir),
-        request(&settings),
-        &Options {
-            crash_points,
-            ..Options::default()
-        },
+fn migrate(dir: &Arc<MemoryPrivateDir>, harness: &Harness) -> Result<LoadedWritableSession, MigrationError> {
+    let mut writable = writable(dir);
+    block_on(writable.unpark(harness.clock.as_ref(), &harness.timer, &harness.cancel))
+        .expect("the actual session writer lock");
+    block_on(migrate_legacy_locked(
+        writable,
+        request(&Settings),
+        &Options::default(),
+        std::path::Path::new("/sessions"),
+        &NoRepair,
         &harness.host(),
-        None,
     ))
 }
 
@@ -172,28 +171,26 @@ fn a_legacy_snapshot_becomes_a_conversation_session() {
 }
 
 #[test]
-fn a_snapshot_becomes_a_log_with_the_snapshot_still_beside_it() {
+fn a_snapshot_becomes_a_conversation_and_takes_its_old_files_with_it() {
     let dir = snapshot_dir(SNAPSHOT);
     let harness = Harness::new();
 
-    let session = migrate(&dir, &harness, Arc::new(NoCrashPoints)).expect("a migration");
+    let session = migrate(&dir, &harness).expect("a migration");
 
     assert_eq!(session.state().total_input_tokens, 7);
     assert_eq!(session.state().workspace_root.as_str(), "/kept");
     assert_eq!(
         session.migration_source(),
-        Some(MigrationSource {
+        Some(&MigrationSource {
             schema_version: SchemaVersion::V2.number(),
             bytes: SNAPSHOT.len() as u64,
         })
     );
     let left = names(&dir);
     assert!(left.contains(&EVENTS_FILE.to_owned()));
-    assert!(left.contains(&AUTHORITY_FILE.to_owned()));
-    assert!(left.contains(&CHECKPOINT_FILE.to_owned()));
     assert!(
-        left.contains(&LEGACY_MANIFEST_FILE.to_owned()),
-        "the snapshot the session came from stays where a rollback would look"
+        !left.contains(&LEGACY_MANIFEST_FILE.to_owned()),
+        "a conversation that has been published has no use for the snapshot it came from"
     );
     assert!(
         !left.contains(&AUTHORITY_INTENT_FILE.to_owned()),
@@ -203,14 +200,20 @@ fn a_snapshot_becomes_a_log_with_the_snapshot_still_beside_it() {
 
 #[test]
 fn a_directory_that_already_writes_a_log_is_not_migrated_again() {
-    let dir = snapshot_dir(SNAPSHOT);
+    let dir = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let harness = Harness::new();
-    migrate(&dir, &harness, Arc::new(NoCrashPoints)).expect("a migration");
-
-    assert!(matches!(
-        migrate(&dir, &harness, Arc::new(NoCrashPoints)),
-        Err(MigrationError::AlreadyMigrated)
+    let state = legacy_to_durable_state(
+        parse_stored_session(SNAPSHOT).expect("a snapshot"),
+        &WorkspaceRoot::new("/kept").expect("an absolute root"),
+        block_on(Settings.for_workspace(&WorkspaceRoot::new("/kept").expect("an absolute root"))),
+    );
+    block_on(write_event_log_session(
+        &PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>),
+        &state,
+        &harness.entropy,
     ));
+
+    assert!(matches!(migrate(&dir, &harness), Err(MigrationError::AlreadyMigrated)));
 }
 
 #[test]
@@ -223,10 +226,7 @@ fn a_kept_copy_that_says_something_else_stops_the_migration() {
     );
     let harness = Harness::new();
 
-    assert!(matches!(
-        migrate(&dir, &harness, Arc::new(NoCrashPoints)),
-        Err(MigrationError::Invalid(_))
-    ));
+    assert!(matches!(migrate(&dir, &harness), Err(MigrationError::Invalid(_))));
     assert!(
         !names(&dir).contains(&EVENTS_FILE.to_owned()),
         "nothing is written for a directory that may not be migrated"
@@ -239,45 +239,5 @@ fn a_snapshot_naming_another_session_is_not_this_directorys() {
     let dir = snapshot_dir(&elsewhere);
     let harness = Harness::new();
 
-    assert!(matches!(
-        migrate(&dir, &harness, Arc::new(NoCrashPoints)),
-        Err(MigrationError::Invalid(_))
-    ));
-}
-
-#[test]
-fn a_run_stopped_before_the_marker_leaves_the_snapshot_the_one_that_counts() {
-    struct StopsAt(Boundary);
-
-    impl CrashPoints for StopsAt {
-        fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
-            if point == self.0 {
-                return Err(InterruptedError(point));
-            }
-            Ok(())
-        }
-    }
-
-    let dir = snapshot_dir(SNAPSHOT);
-    let harness = Harness::new();
-
-    assert!(matches!(
-        migrate(&dir, &harness, Arc::new(StopsAt(Boundary::AfterAuthorityIntentSync)),),
-        Err(MigrationError::Interrupted(_))
-    ));
-    let left = names(&dir);
-    assert!(
-        !left.contains(&AUTHORITY_FILE.to_owned()),
-        "nothing says the directory is a log yet"
-    );
-    assert!(left.contains(&AUTHORITY_INTENT_FILE.to_owned()));
-    assert_eq!(read(&dir, MANIFEST_FILE), SNAPSHOT.as_bytes());
-}
-
-fn read(dir: &Arc<MemoryPrivateDir>, name: &str) -> Vec<u8> {
-    let leaf = trogonai_harness_host::private_state::LeafName::new(name).expect("a plain name");
-    let file = block_on(dir.open_child_file(&leaf))
-        .expect("the directory answered")
-        .expect("the file is there");
-    block_on(file.read_all(usize::MAX)).expect("the file reads")
+    assert!(matches!(migrate(&dir, &harness), Err(MigrationError::Invalid(_))));
 }

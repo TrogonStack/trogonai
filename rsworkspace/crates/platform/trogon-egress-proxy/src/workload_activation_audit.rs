@@ -25,6 +25,8 @@ impl<S: AuditSink> ActivationAudit for WorkloadActivationAudit<S> {
             WorkloadRole::EgressProxy => WireRole::EgressProxy,
             WorkloadRole::Agent => WireRole::Agent,
             WorkloadRole::Supervisor => WireRole::Supervisor,
+            WorkloadRole::Files => WireRole::Files,
+            WorkloadRole::LlmGateway => WireRole::LlmGateway,
         };
         let facts = CredentialActivationFacts::try_from(CredentialActivation {
             binding: MessageField::some(RegistrationBinding {

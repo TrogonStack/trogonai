@@ -1,3 +1,4 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
 //! Picker loads cannot adopt or persist an incomplete workspace inventory.
 
 use std::sync::Arc;

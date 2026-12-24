@@ -111,13 +111,13 @@ fn compile(environment: &dyn Environment) -> Result<Arc<CompiledToolRoles>, Stri
             return compile_tool_components(&[path]).map_err(|error| format!("{VARIABLE}: {error:#}"));
         }
     }
-    let bytes = EMBEDDED.ok_or_else(|| {
+    let component = EMBEDDED.ok_or_else(|| {
         format!(
             "checks are declared, but this build carries no {CHECK_COMPONENT}; \
              run `mise run harness:components` and rebuild"
         )
     })?;
-    compile_embedded_tool_components(&[(CHECK_COMPONENT, bytes)], None)
+    compile_embedded_tool_components(&[component], None)
         .map_err(|error| format!("the built-in check component: {error:#}"))
 }
 

@@ -14,7 +14,7 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_mcp::runtime::{Access, DynamicToolCatalog, RuntimeError};
-use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, load_visible_skills_with_authorities};
+use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, SkillHost, load_visible_skills_with_authorities};
 use trogonai_harness_tooling::capability_retrieval::{DEFAULT_LIMIT, Kind, RelevancePolicy, Request};
 use trogonai_harness_tooling::lexical_relevance::{self, PreparedQuery};
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -141,7 +141,7 @@ pub fn combine_projected(skill_output: &str, mcp_output: &str, max_bytes: usize)
                 mcp_context_limit: mcp_object.get("context_limit"),
             },
         )?;
-        let tool = ToolName::new(TOOL).expect("static tool name");
+        let tool = const { ToolName::from_static(TOOL) };
         let projected = prepare_with_truncation(&tool, &raw, OutputLimit { max_bytes });
         let check = check_projection(
             projected.as_str(),
@@ -407,6 +407,7 @@ impl CapabilitySearchTool {
                 .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             managed_skills_dir: managed_skills_dir.into(),
             limits: Limits::default(),
@@ -468,7 +469,7 @@ impl CapabilitySearchTool {
         let (skill_output, skill_notice) = if searches_skills {
             let workspace = context.workspace_roots.first().map(PathBuf::as_path);
             let discovery = load_visible_skills_with_authorities(
-                context.host.files(),
+                SkillHost::from(&context.host),
                 workspace,
                 context.home.as_deref(),
                 &self.managed_skills_dir,

@@ -10,7 +10,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::prompt_section::{ShownSkill, shown_skills};
 
 mod constants;
@@ -44,7 +43,11 @@ pub fn turn_hint(catalog_section: &str, request: &str) -> String {
 
     let mut hint = String::from(LEAD);
     for (_, skill) in &matches {
-        write!(hint, "\n- {}: {}", skill.name, skill.description.trim()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(hint, "\n- {}:", skill.name);
+        // A decoded description can hold line breaks, which would split the bullet.
+        for word in skill.description.split_whitespace() {
+            let _ = write!(hint, " {word}");
+        }
     }
     hint.push('\n');
     hint.push_str(CLOSING);

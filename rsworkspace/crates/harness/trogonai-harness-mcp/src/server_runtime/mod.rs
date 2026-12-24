@@ -78,6 +78,7 @@ pub mod roster;
 pub mod runtime;
 pub mod selected_schema;
 pub mod server;
+pub mod server_config_facts;
 pub mod server_health;
 pub mod server_recovery;
 pub mod server_snapshot;

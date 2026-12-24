@@ -202,14 +202,18 @@ impl Batch {
         let mut user_prompt = format!("Focus:\n{focus}\n\nRequested images:\n");
         for image in healthy {
             let (image_id, media_type) = (image.image_id, &image.media_type);
-            writeln!(user_prompt, "- image_id={image_id} media_type={media_type}")
-                .expect("writing to a string does not fail");
+            let _ = writeln!(user_prompt, "- image_id={image_id} media_type={media_type}");
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "a batch holds between one image and the batch maximum"
+        )]
+        let schema = build_provider_response_schema(healthy.len())
+            .expect("a batch holds between one image and the batch maximum");
         Self {
             ids: healthy.iter().map(|image| image.image_id).collect(),
             user_prompt,
-            schema: build_provider_response_schema(healthy.len())
-                .expect("a batch holds between one image and the batch maximum"),
+            schema,
             snapshots: healthy.iter().map(|image| image.snapshot.clone()).collect(),
         }
     }

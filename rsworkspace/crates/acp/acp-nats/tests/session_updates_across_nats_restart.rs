@@ -14,8 +14,7 @@ use acp_nats::jetstream::provision::provision_selected_streams;
 use acp_nats::nats::AcpStream;
 use acp_nats::{AcpPrefix, AcpSessionId, Bridge, Config, NatsClientProxy, NatsConfig, NatsJetStreamClient};
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
-    SessionUpdate,
+    ContentBlock, ContentChunk, RequestPermissionRequest, RequestPermissionResponse, SessionNotification, SessionUpdate,
 };
 use trogon_nats::test_support::RestartableTestServer;
 use trogon_std::time::SystemClock;
@@ -74,7 +73,10 @@ impl ClientHandler for Transcript {
         Ok(())
     }
 
-    async fn request_permission(&self, _: RequestPermissionRequest) -> agent_client_protocol::Result<RequestPermissionResponse> {
+    async fn request_permission(
+        &self,
+        _: RequestPermissionRequest,
+    ) -> agent_client_protocol::Result<RequestPermissionResponse> {
         Err(agent_client_protocol::Error::method_not_found())
     }
 }
@@ -109,12 +111,7 @@ async fn a_nats_restart_mid_turn_delivers_every_update_once_and_in_order() -> Te
 
     // The agent's side of the session, which keeps trying an update until the
     // stream has stored it.
-    let agent = NatsClientProxy::new(
-        agent_nats,
-        AcpSessionId::new(SESSION)?,
-        prefix,
-        Duration::from_secs(60),
-    );
+    let agent = NatsClientProxy::new(agent_nats, AcpSessionId::new(SESSION)?, prefix, Duration::from_secs(60));
     // The feed reads what is stored after it starts, so "ready" is sent until
     // one copy arrives; that is the point the feed is known to be reading.
     tokio::time::timeout(Duration::from_secs(30), async {

@@ -1,4 +1,5 @@
 use a2a::event::StreamResponse;
+use a2a::jsonrpc::methods;
 use a2a::types::{
     CancelTaskRequest, DeleteTaskPushNotificationConfigRequest, GetTaskPushNotificationConfigRequest, GetTaskRequest,
     ListTaskPushNotificationConfigsRequest, ListTasksRequest, SendMessageRequest, TaskPushNotificationConfig,
@@ -71,7 +72,7 @@ pub async fn dispatch_request<N, J>(
     <<<J as JetStreamGetStream>::Stream as JetStreamCreateConsumer>::Consumer as trogon_nats::jetstream::JetStreamConsumer>::StreamError: std::fmt::Display + Send + 'static,
 {
     let frame = match method {
-        "message/send" => {
+        methods::SEND_MESSAGE => {
             let req: SendMessageRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -85,7 +86,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "message/stream" => {
+        methods::SEND_STREAMING_MESSAGE => {
             let req: SendMessageRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -125,7 +126,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/get" => {
+        methods::GET_TASK => {
             let req: GetTaskRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -139,7 +140,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/list" => {
+        methods::LIST_TASKS => {
             let req: ListTasksRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -153,7 +154,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/cancel" => {
+        methods::CANCEL_TASK => {
             let req: CancelTaskRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -167,7 +168,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/resubscribe" => {
+        methods::SUBSCRIBE_TO_TASK => {
             // Match the A2A wire shape used by sibling task RPCs and
             // `SubscribeToTaskRequest`: `id` is the task id; `lastSeq` is the
             // stdio-bridge-specific resume cursor.
@@ -202,7 +203,7 @@ pub async fn dispatch_request<N, J>(
                 Err(e) => client_err_to_frame(id, e),
                 Ok((snapshot, mut stream)) => {
                     let bootstrap_frame = forward_validated(&id, snapshot);
-                    // Same rationale as message/stream — without the snapshot
+                    // Same rationale as SendStreamingMessage — without the snapshot
                     // landing on stdout, the caller has no anchor to attach
                     // the resubscribe notifications to.
                     if tx.send(bootstrap_frame).await.is_err() {
@@ -228,7 +229,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/pushNotificationConfig/set" => {
+        methods::CREATE_PUSH_CONFIG => {
             let req: TaskPushNotificationConfig = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -242,7 +243,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/pushNotificationConfig/get" => {
+        methods::GET_PUSH_CONFIG => {
             let req: GetTaskPushNotificationConfigRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -256,7 +257,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/pushNotificationConfig/list" => {
+        methods::LIST_PUSH_CONFIGS => {
             let req: ListTaskPushNotificationConfigsRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -270,7 +271,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "tasks/pushNotificationConfig/delete" => {
+        methods::DELETE_PUSH_CONFIG => {
             let req: DeleteTaskPushNotificationConfigRequest = match parse_params(params) {
                 Ok(r) => r,
                 Err(f) => {
@@ -284,7 +285,7 @@ pub async fn dispatch_request<N, J>(
             }
         }
 
-        "agent/getAuthenticatedExtendedCard" => match client.agent_card_validated().await {
+        methods::GET_EXTENDED_AGENT_CARD => match client.agent_card_validated().await {
             Ok(validated) => forward_validated(&id, validated),
             Err(e) => client_err_to_frame(id, e),
         },

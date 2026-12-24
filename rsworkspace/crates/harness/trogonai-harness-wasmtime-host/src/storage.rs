@@ -166,6 +166,10 @@ fn next_store_scope() -> u64 {
     NEXT_STORE_SCOPE.fetch_add(1, Ordering::Relaxed)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed absolute path is always a valid workspace root"
+)]
 pub(crate) fn default_store_scope() -> StoreScope {
     StoreScope::isolated(WorkspaceRoot::new("/workspace").expect("static workspace root"))
 }
@@ -1250,14 +1254,14 @@ impl ConfigProjection {
     pub fn get(&self, id: &str) -> Option<Vec<u8>> {
         self.values
             .read()
-            .expect("config projection lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .cloned()
     }
 
     /// Applies an admitted update to every record it touches.
     pub fn apply(&self, update: &ConfigUpdate) {
-        let mut values = self.values.write().expect("config projection lock poisoned");
+        let mut values = self.values.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         match update {
             ConfigUpdate::Model(model) => {
                 values.insert("model", model.as_bytes().to_vec());
@@ -1270,6 +1274,10 @@ impl ConfigProjection {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON object with one string value always serializes"
+)]
 fn core_record(model: &str) -> Vec<u8> {
     serde_json::to_vec(&object([("defaultModel", serde_json::Value::from(model))]))
         .expect("a model id is JSON encodable")

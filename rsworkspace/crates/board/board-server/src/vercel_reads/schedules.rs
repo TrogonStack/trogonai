@@ -32,7 +32,9 @@ use super::{
     lists::bound_author_matches,
     mentions,
     scope::channel_of,
-    writes::{INVALID, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error},
+    writes::{
+        INVALID, labels, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error,
+    },
 };
 
 use crate::vercel_reads::constants::{
@@ -48,7 +50,7 @@ struct Create {
     re: Option<String>,
     #[serde(default)]
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,
@@ -101,22 +103,31 @@ pub(super) async fn create(
             None,
         ),
         (None, Some(id)) => {
-            let (thread, history) = resolve(&reads, &caller, &id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &id)).await?;
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
-            if history.state.messages[&id].is_deleted() || history.state.root().is_none_or(|root| root.is_deleted()) {
+            if history.state.message(&id).is_none_or(|message| message.is_deleted())
+                || history.state.root().is_none_or(|root| root.is_deleted())
+            {
                 return Err(ReadError::MISSING);
             }
             (ScheduleTarget::Reply { thread }, Some(history))
         }
         _ => return Err(INVALID),
     };
-    let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, history.as_ref()).await?;
-    let scheduler = Schedules::open(&reads.gateway.store)
+    let settled = Box::pin(mentions::settle(
+        &reads,
+        &caller,
+        scope.as_ref(),
+        &mut content,
+        history.as_ref(),
+    ))
+    .await?;
+    let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
-    let id = format!("sch-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let id = format!("sch_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let result = scheduler
         .create_vercel(
             &reads.board,
@@ -160,7 +171,7 @@ pub(super) async fn list(
     };
     let thread = match query.re {
         Some(id) => {
-            let (thread, history) = resolve(&reads, &caller, &id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &id)).await?;
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
@@ -224,13 +235,10 @@ pub(super) async fn cancel(
 ) -> Result<Json<Value>, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let Path(id) = path.map_err(|_| MISSING)?;
-    let suffix = id
-        .strip_prefix("sch_")
-        .or_else(|| id.strip_prefix("sch-"))
-        .ok_or(MISSING)?;
-    let native = Ulid::from_string(suffix).map_err(|_| MISSING)?;
-    let id = format!("sch-{}", native.to_string().to_ascii_lowercase());
-    let scheduler = Schedules::open(&reads.gateway.store)
+    if !board_runtime::valid_schedule_id(&id) {
+        return Err(MISSING);
+    }
+    let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
     let (schedule, canceled) = scheduler
@@ -259,10 +267,6 @@ pub(super) async fn pending_for_thread(
         shown.push(view(reads, schedule).await?);
     }
     Ok(shown)
-}
-
-pub(super) fn wire_id(id: &str) -> String {
-    id.replacen("sch-", "sch_", 1)
 }
 
 #[cfg_attr(
@@ -323,16 +327,22 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         .map(|(_, view)| view)
         .or_else(|| actor_view(&actor, workload, details));
     Ok(json!({
-        "id": wire_id(&schedule.id),
+        "id": schedule.id,
         "channel": schedule.channel,
         "re": match &schedule.spec.target {
             ScheduleTarget::Post { .. } => None,
             ScheduleTarget::Reply { thread } => Some(thread),
         },
         "text": schedule.spec.content.markdown,
-        "labels": schedule.spec.labels,
+        "labels": super::labels_json(Some(&schedule.spec.labels)),
         "noSync": schedule.vercel.as_ref().is_none_or(|metadata| metadata.no_sync),
-        "attachments": schedule.spec.content.attachments,
+        "attachments": schedule
+            .spec
+            .content
+            .attachments
+            .iter()
+            .map(super::attachment_view)
+            .collect::<Vec<_>>(),
         "first": iso(schedule.spec.first_at_ms)?,
         "every": schedule.spec.every_ms,
         "until": schedule.spec.until_ms.map(iso).transpose()?,

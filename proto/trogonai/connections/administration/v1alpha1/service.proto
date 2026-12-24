@@ -1,0 +1,40 @@
+edition = "2024";
+
+package trogonai.connections.administration.v1alpha1;
+
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/connections/administration/v1alpha1/app.proto";
+import "trogonai/connections/administration/v1alpha1/release.proto";
+import "trogonai/connections/resources/v1alpha1/requests.proto";
+
+// Operator control plane. Publishing and deprecation require a catalog maintainer.
+// Blocking a release requires the platform operator permission for that action.
+// Platform app mutations require platform authority. A customer app requires
+// live project administration in the authenticated tenant, including for reads.
+// Route and resource must agree before lookup. Unavailable and hidden
+// resources use the same ControlFailure on the canonical Status channel.
+//
+// Every write targets a single aggregate. Bind the stable ControlMutation ID
+// to tenant or platform namespace, authenticated principal, method and parent.
+// Recover the original command receipt before rechecking the expected revision.
+// Changed target or intent under that key is an idempotency conflict. Observe
+// the Connector control issuance window and retention rules. Only a confirmed
+// append returns a successful write response. For a lost reply retry the same
+// request. Replayed success reports the original revision after a fresh access
+// check. None of these calls contacts a provider or returns credential material.
+service ProviderConfigurationService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Manages reviewed connector releases and provider client registrations"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc PublishConnectorRelease(PublishConnectorReleaseRequest) returns (PublishConnectorReleaseResponse);
+  rpc GetConnectorRelease(trogonai.connections.resources.v1alpha1.GetConnectorReleaseRequest) returns (trogonai.connections.resources.v1alpha1.GetConnectorReleaseResponse);
+  rpc ListConnectorReleases(trogonai.connections.resources.v1alpha1.ListConnectorReleasesRequest) returns (trogonai.connections.resources.v1alpha1.ListConnectorReleasesResponse);
+  rpc ChangeConnectorReleaseStanding(ChangeConnectorReleaseStandingRequest) returns (ChangeConnectorReleaseStandingResponse);
+  rpc CreateProviderApp(CreateProviderAppRequest) returns (CreateProviderAppResponse);
+  rpc UpdateProviderApp(UpdateProviderAppRequest) returns (UpdateProviderAppResponse);
+  rpc GetProviderApp(trogonai.connections.resources.v1alpha1.GetProviderAppRequest) returns (GetProviderAppResponse);
+  rpc ListProviderApps(trogonai.connections.resources.v1alpha1.ListProviderAppsRequest) returns (ListProviderAppsResponse);
+}

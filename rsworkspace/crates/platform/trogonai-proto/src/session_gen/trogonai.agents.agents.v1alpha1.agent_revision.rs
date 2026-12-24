@@ -668,8 +668,4 @@ pub mod agent_revision {
     pub use super::__buffa::oneof::agent_revision::Source;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_revision::ForkOrigin;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_revision::Source as SourceView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_revision::ForkOrigin as ForkOriginView;
 }

@@ -124,6 +124,9 @@ pub const __REQUESTER_XKEY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
 #[serde(default)]
 pub struct SealedAccess {
     /// Sealed by the secrets service to the requester's ephemeral xkey.
+    /// With an explicit bound profile, the authenticated plaintext is the exact
+    /// TrustedUseAccessDeliveryV1 message, not a raw token. Outer generation and
+    /// expiry must equal the authenticated inner values before use.
     ///
     /// Field 1: `xkey_sealed_value`
     #[serde(
@@ -154,6 +157,18 @@ pub struct SealedAccess {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// Historical omission remains readable but has no V1 metadata authority.
+    ///
+    /// Field 4: `delivery_profile`
+    #[serde(
+        rename = "deliveryProfile",
+        alias = "delivery_profile",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub delivery_profile: ::core::option::Option<
+        ::buffa::EnumValue<TrustedAccessDeliveryProfile>,
+    >,
 }
 impl ::core::fmt::Debug for SealedAccess {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -161,6 +176,7 @@ impl ::core::fmt::Debug for SealedAccess {
             .field("xkey_sealed_value", &self.xkey_sealed_value)
             .field("bundle_generation", &self.bundle_generation)
             .field("valid_until", &self.valid_until)
+            .field("delivery_profile", &self.delivery_profile)
             .finish()
     }
 }
@@ -170,6 +186,18 @@ impl SealedAccess {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.SealedAccess";
+}
+impl SealedAccess {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::delivery_profile`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_delivery_profile(
+        mut self,
+        value: impl Into<::buffa::EnumValue<TrustedAccessDeliveryProfile>>,
+    ) -> Self {
+        self.delivery_profile = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(SealedAccess);
 impl ::buffa::MessageName for SealedAccess {
@@ -201,6 +229,9 @@ impl ::buffa::Message for SealedAccess {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.delivery_profile {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -219,6 +250,9 @@ impl ::buffa::Message for SealedAccess {
                 buf,
             );
             self.valid_until.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.delivery_profile {
+            ::buffa::types::put_int32_field(4u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -257,6 +291,15 @@ impl ::buffa::Message for SealedAccess {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.delivery_profile = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -267,6 +310,7 @@ impl ::buffa::Message for SealedAccess {
         self.xkey_sealed_value.clear();
         self.bundle_generation = 0u64;
         self.valid_until = ::buffa::MessageField::none();
+        self.delivery_profile = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SealedAccess {

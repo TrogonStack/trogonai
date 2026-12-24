@@ -49,6 +49,7 @@ impl Described {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             parallel,
             activity_kind,
@@ -213,6 +214,7 @@ fn served(name: &str, effect: HostToolEffect) -> Arc<dyn Tool> {
             input_schema: serde_json::json!({}),
             permission_target: PermissionTarget::ToolName,
             risk: ToolRisk::ReadOnly,
+            permission_category: None,
         },
         policy: HostToolExecutionPolicy::new(effect, HostToolConcurrency::Serial, HostToolReplayPolicy::Never)
             .expect("a serial policy"),

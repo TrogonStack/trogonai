@@ -1,4 +1,30 @@
-import type { OciImageRef } from '@trogonai/sandbox-ws-client';
+import { parseVirtaxNativeOptions, type OciImageRef } from '@trogonai/sandbox-ws-client';
+
+import { readJsonInput } from './json-input.js';
+
+export async function virtaxLeaseOptions(providers: string[], policy?: 'allow-all' | 'deny-all', optionsFile?: string) {
+  if (!providers.includes('virtax')) {
+    if (optionsFile !== undefined) throw new Error('--virtax-options requires --provider virtax');
+    return undefined;
+  }
+  if (providers.some((provider) => provider !== 'virtax')) {
+    throw new Error('--provider virtax cannot be combined with other providers');
+  }
+  const options =
+    optionsFile === undefined
+      ? undefined
+      : parseVirtaxNativeOptions(await readJsonInput(optionsFile, '--virtax-options', 512));
+  if (policy !== undefined && policy !== 'deny-all' && !(policy === 'allow-all' && options?.profile)) {
+    throw new Error('--provider virtax requires --network-policy deny-all unless using an approved network profile');
+  }
+  return {
+    providerPref: ['virtax' as const],
+    networkPolicy: policy ?? 'deny-all',
+    snapshots: false,
+    persistent: false,
+    ...(options === undefined ? {} : { native: { virtax: options } }),
+  };
+}
 
 /**
  * Parses a repeatable `k=v` flag into a `Record<string, string>`. Duplicate
@@ -109,4 +135,36 @@ export function parseImageReference(raw: string): OciImageRef {
     throw new Error(`invalid image reference "${raw}": missing repository`);
   }
   return { registry, repository: remainder, tag: 'latest' };
+}
+
+function parseConfiguredTemplate(raw: string, provider: string): OciImageRef {
+  if (!raw) {
+    throw new Error(`invalid ${provider} template: template must not be empty`);
+  }
+  return { registry: '', repository: raw };
+}
+
+/** InstaBox names a configured template rather than an OCI image. */
+export function parseInstaboxTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'InstaBox');
+}
+
+/** Celesto names a configured template rather than an OCI image. */
+export function parseCelestoTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'Celesto');
+}
+
+export const CELESTO_MEMORY_MIB_TIERS = [1908, 3815, 7630, 15259, 30518] as const;
+export const DEFAULT_CELESTO_MEMORY_MIB = 1908;
+
+/** Celesto's configured computer size must exactly match the lease quota. */
+export function parseCelestoMemoryMib(raw: string | undefined): number {
+  if (raw === undefined) {
+    return DEFAULT_CELESTO_MEMORY_MIB;
+  }
+  const memoryMib = Number(raw);
+  if (!(CELESTO_MEMORY_MIB_TIERS as readonly number[]).includes(memoryMib)) {
+    throw new Error(`invalid Celesto --memory-mib "${raw}": expected one of ${CELESTO_MEMORY_MIB_TIERS.join(', ')}`);
+  }
+  return memoryMib;
 }

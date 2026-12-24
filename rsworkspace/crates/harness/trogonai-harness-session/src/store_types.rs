@@ -457,6 +457,12 @@ pub enum DoctorIssueKind {
     CleanupCandidate,
     /// The session's path escapes the sessions directory.
     UnsafePath,
+    /// A whole copy a recovery made, which no latest pointer names.
+    ///
+    /// A recovery stopped before it wrote the pointer. The next recovery of the same session takes
+    /// the copy up; until then it is listed and nothing points at it. It is only reported, never
+    /// removed.
+    RecoveredCopyUnreferenced,
 }
 
 /// One `doctor` finding.
@@ -516,6 +522,9 @@ impl DoctorDiagnostic {
 pub struct DoctorInspectionResult {
     /// What was found.
     pub diagnostics: Vec<DoctorDiagnostic>,
+    /// Staging directories of session starts that died before publishing, which no live run
+    /// holds. They are not sessions and have no id, so they are named by directory.
+    pub staged_leftovers: Vec<trogonai_harness_host::LeafName>,
     /// How many sessions were looked at.
     pub inspected_count: usize,
     /// Whether the inspection stopped before running out of sessions.

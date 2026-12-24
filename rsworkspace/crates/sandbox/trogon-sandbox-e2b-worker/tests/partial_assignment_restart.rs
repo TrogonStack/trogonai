@@ -135,7 +135,7 @@ async fn partial_restart(bound: bool) -> Result<(), Boxed> {
         .sign_payload(&serde_json::to_vec(&lease.dispatch)?, OP_LEASE_DISPATCH)?;
     let inbox = fixture.nats.client.new_inbox();
     let mut replies = fixture.nats.client.subscribe(inbox.clone()).await?;
-    fixture.nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&fixture.nats.client).await?;
     let subject = lease.dispatch_subject();
     fixture
         .nats

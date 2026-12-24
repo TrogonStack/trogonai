@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 //! The MCP parser must retain useful text independently of its model projection.
 
 use serde_json::{Value, json};

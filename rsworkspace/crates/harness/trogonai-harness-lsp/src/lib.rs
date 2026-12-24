@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! A Language Server Protocol client written against host capabilities.
 //!
 //! It starts the language servers it was configured with through the host's

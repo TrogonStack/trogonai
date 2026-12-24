@@ -66,16 +66,7 @@ pub fn describe_tool_title<'call>(registry: &Registry, call: &'call ToolCall) ->
                 .unwrap_or_else(|_| call.name.to_string()),
         );
     }
-    if call.name.as_str() == "read_tool_result"
-        && registry.get(&call.name).is_some()
-        && let Ok(title) = ActionInput::new(registry, call).plain_label()
-    {
-        return Cow::Owned(title);
-    }
-    if let Some(presentation) = registry.presentation_for_call(call) {
-        return Cow::Owned(presentation.action_label.into_owned());
-    }
-    Cow::Borrowed(call.name.as_str())
+    crate::prompt::tool_title::describe_tool_title(registry, call)
 }
 
 /// Whether `name` is one of the runtime's own discovery or bookkeeping tools rather
@@ -136,13 +127,23 @@ pub fn active_tool_set<Transport>(state: &ServerState<Transport>, cfg: &LaunchCo
             registry: Registry::new(),
         };
     }
-    ActiveToolSet {
-        registry: if cfg.allow_native_tools {
-            cfg.active_tools().clone()
-        } else {
-            Registry::new()
-        },
+    if !cfg.allow_native_tools {
+        return ActiveToolSet {
+            registry: Registry::new(),
+        };
     }
+    // A turn adds `shell` to the launch's tools itself, so a replayed command
+    // needs it here to be titled the way its live card was.
+    let mut registry = cfg.active_tools().clone();
+    if registry.get(&ToolName::from_static("shell")).is_none() {
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
+        )]
+        let shell = std::sync::Arc::new(trogonai_harness_tools::shell::ShellTool::new());
+        registry.register(shell).ok();
+    }
+    ActiveToolSet { registry }
 }
 
 /// What one turn runs with after host tools are resolved.
@@ -173,15 +174,15 @@ pub fn tool_update_content_text<'output>(is_failure: bool, output: &'output str,
 }
 
 /// What a finished `shell` call's update shows: the snapshot fallback notice
-/// on its own line when the result carries one, then what the command printed
-/// under the same preview contract as other tools, marked when the preview or
-/// the shell cut it.
+/// on its own line when the result carries one, a line naming the session when
+/// the command is still running, then what the command printed under the same
+/// preview contract as other tools, marked when the preview or the shell cut it.
 ///
 /// `None` unless `tool_name` is `shell` and `output` is a shell result, so the caller keeps the
 /// generic preview.
 #[must_use]
 pub fn shell_update_content_text(tool_name: &str, output: &str, tracer: &Tracer) -> Option<String> {
-    if tool_name != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool_name) {
         return None;
     }
     let result: serde_json::Value = serde_json::from_str(output).ok()?;
@@ -192,11 +193,16 @@ pub fn shell_update_content_text(tool_name: &str, output: &str, tracer: &Tracer)
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let notice = result.get("notice").and_then(serde_json::Value::as_str);
+    let running = running_session(&result);
     let preview = tool_update_content_text(false, printed, tracer);
     let cut = std::ptr::eq(preview.as_ptr(), printed.as_ptr()) && (shell_cut || preview.len() < printed.len());
     let mut text = String::new();
     if let Some(notice) = notice {
         text.push_str(notice);
+        text.push('\n');
+    }
+    if let Some(session) = running {
+        text.push_str(&still_running_text(session));
         text.push('\n');
     }
     text.push_str(preview);
@@ -207,6 +213,44 @@ pub fn shell_update_content_text(tool_name: &str, output: &str, tracer: &Tracer)
         text.push_str(SHELL_OUTPUT_CUT_MARKER);
     }
     Some(text)
+}
+
+/// The session a `shell` result says its command is still running under.
+///
+/// `None` for any other tool, a result that is not a shell observation, and a
+/// command that ended.
+#[must_use]
+pub fn running_shell_session(tool_name: &str, output: &str) -> Option<String> {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool_name) {
+        return None;
+    }
+    let result: serde_json::Value = serde_json::from_str(output).ok()?;
+    running_session(&result).map(str::to_owned)
+}
+
+/// Whether a shell result observes a run that has ended: a snapshot whose
+/// `state` is no longer `running`. A refused or failed `interact`/`stop`
+/// carries no snapshot, so it says nothing about the command it named.
+#[must_use]
+pub fn shell_run_ended(tool_name: &str, output: &str) -> bool {
+    trogonai_harness_types::command_tool::is_shell_tool(tool_name)
+        && serde_json::from_str::<serde_json::Value>(output)
+            .ok()
+            .and_then(|result| result.get("state")?.as_str().map(|state| state != "running"))
+            .unwrap_or(false)
+}
+
+/// What a client is shown about a command that keeps running under `session`.
+#[must_use]
+pub fn still_running_text(session: &str) -> String {
+    format!("Still running in the background as {session}.")
+}
+
+fn running_session(result: &serde_json::Value) -> Option<&str> {
+    if result.get("state")?.as_str()? != "running" {
+        return None;
+    }
+    result.get("session_id")?.as_str()
 }
 
 fn registry_only_executor() -> std::sync::Arc<dyn HostToolExecutor> {

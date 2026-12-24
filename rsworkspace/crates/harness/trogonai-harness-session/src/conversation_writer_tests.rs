@@ -58,6 +58,7 @@ fn conversation_writer_appends_one_durable_line_per_event() {
                         arguments_json: r#"{"command":"printf done"}"#.to_owned(),
                         argument_integrity: trogonai_harness_types::chat::ArgumentIntegrity::Valid,
                         provisional_id: None,
+                        issued_as: None,
                         provider_result: None,
                         final_identity: FinalToolIdentity::Valid,
                         provenance: ToolExecutionProvenance::TrogonaiLocal,
@@ -112,6 +113,7 @@ fn conversation_writer_flattens_a_canonical_history_turn() {
             .append_history_turn(
                 10,
                 &HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+                    definition: None,
                     user: trogonai_harness_types::UserTurn::new("question"),
                     assistant: "answer".to_owned(),
                     execution: ExecutionMemory {
@@ -139,6 +141,7 @@ fn conversation_writer_repairs_only_a_partial_final_record_and_continues() {
                 .append_history_turn(
                     10,
                     &HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+                        definition: None,
                         user: trogonai_harness_types::UserTurn::new("first"),
                         assistant: "answer".to_owned(),
                         execution: ExecutionMemory::default(),
@@ -173,6 +176,7 @@ fn conversation_writer_repairs_only_a_partial_final_record_and_continues() {
             .append_history_turn(
                 11,
                 &HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+                    definition: None,
                     user: trogonai_harness_types::UserTurn::new("continued"),
                     assistant: "done".to_owned(),
                     execution: ExecutionMemory::default(),
@@ -193,6 +197,7 @@ fn a_writer_whose_log_is_unchanged_confirms_without_writing() {
             .append_history_turn(
                 10,
                 &HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+                    definition: None,
                     user: trogonai_harness_types::UserTurn::new("question"),
                     assistant: "answer".to_owned(),
                     execution: ExecutionMemory::default(),
@@ -287,6 +292,7 @@ fn legacy_batches_refuse_partial_or_premature_coverage() {
         .observe(
             3,
             &ConversationEvent::TurnCompleted(crate::conversation_event::ConversationTurnCompleted {
+                definition: None,
                 files: vec![],
                 turn_summary: None,
             }),

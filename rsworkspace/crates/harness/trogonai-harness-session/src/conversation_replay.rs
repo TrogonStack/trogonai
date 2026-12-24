@@ -3,8 +3,9 @@
 use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, HistoryTurn};
 use trogonai_harness_types::id::WorkId;
 
-use crate::conversation_event::{ConversationCheckpoint, ConversationEvent, decode_conversation_envelope};
+use crate::conversation_event::{ConversationCheckpoint, ConversationEvent};
 use crate::conversation_history::{ConversationHistoryError, ConversationTurnBuilder};
+use crate::log_frames::{FrameUse, LogFrames};
 use crate::replay::{ReplayError, read_line_at};
 
 /// Where a writable open should begin replaying conversation history.
@@ -66,7 +67,8 @@ impl ConversationReplayScan {
         match event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => {
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => {
                 if self.active_user_offset.is_some() {
                     return Err(ConversationHistoryError::InvalidFrame);
                 }
@@ -118,6 +120,15 @@ impl ConversationReplayScan {
     /// Finishes the replay window, retaining exchanges between coverage and the
     /// checkpoint when a checkpoint precedes its coverage.
     pub fn finish(&self, text: &str, length: u64) -> Result<ConversationReplayWindow, ConversationHistoryError> {
+        self.finish_in(&LogFrames::lazy(text), text, length)
+    }
+
+    fn finish_in(
+        &self,
+        frames: &LogFrames<'_>,
+        text: &str,
+        length: u64,
+    ) -> Result<ConversationReplayWindow, ConversationHistoryError> {
         let mut window = self.window;
         if window.checkpoint_offset.is_some() {
             window.offset = 0;
@@ -129,7 +140,7 @@ impl ConversationReplayScan {
                     Some(line) => line,
                     None => break,
                 };
-                let decoded = decode_conversation_envelope(line.bytes)?;
+                let decoded = frames.envelope(line.bytes)?;
                 if decoded.seq > window.coverage {
                     break;
                 }
@@ -142,6 +153,7 @@ impl ConversationReplayScan {
                     ConversationEvent::ComponentPublication
                     | ConversationEvent::ReplyUsage(_)
                     | ConversationEvent::TaskContract(_)
+                    | ConversationEvent::TranscriptAdopted(_)
                     | ConversationEvent::Assistant(_)
                     | ConversationEvent::ToolCall(_)
                     | ConversationEvent::ToolResult(_)
@@ -168,6 +180,14 @@ pub fn find_conversation_replay_window(
     text: &str,
     length: u64,
 ) -> Result<ConversationReplayWindow, ConversationHistoryError> {
+    find_conversation_replay_window_in(&LogFrames::lazy(text), text, length)
+}
+
+fn find_conversation_replay_window_in(
+    frames: &LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<ConversationReplayWindow, ConversationHistoryError> {
     let mut scan = ConversationReplayScan::default();
     let mut offset = 0u64;
     while offset < length {
@@ -177,11 +197,11 @@ pub fn find_conversation_replay_window(
             Err(ReplayError::TruncatedEventFrame) => break,
             Err(error) => return Err(error.into()),
         };
-        let decoded = decode_conversation_envelope(line.bytes)?;
+        let decoded = frames.envelope(line.bytes)?;
         scan.observe(offset, decoded.seq, &decoded.event)?;
         offset = line.next_offset;
     }
-    scan.finish(text, length)
+    scan.finish_in(frames, text, length)
 }
 
 /// Replays conversation history up to `length`, honoring an optional window.
@@ -207,30 +227,36 @@ pub(crate) fn replay_conversation_history_projected(
     length: u64,
     replay_window: Option<ConversationReplayWindow>,
 ) -> Result<(ProjectedHistory, u64, Option<WorkId>), ConversationHistoryError> {
-    replay_projected_history_inner(text, length, replay_window, false)
-}
-
-pub(crate) fn replay_projected_history_for_raw_resume(
-    text: &str,
-    length: u64,
-    replay_window: Option<ConversationReplayWindow>,
-) -> Result<(ProjectedHistory, u64, Option<WorkId>), ConversationHistoryError> {
-    replay_projected_history_inner(text, length, replay_window, true)
-}
-
-fn replay_projected_history_inner(
-    text: &str,
-    length: u64,
-    replay_window: Option<ConversationReplayWindow>,
-    allow_pending_projection: bool,
-) -> Result<(ProjectedHistory, u64, Option<WorkId>), ConversationHistoryError> {
     let prefix = text
         .get(..usize::try_from(length).map_err(|_| ConversationHistoryError::InvalidFrame)?)
         .ok_or(ConversationHistoryError::InvalidFrame)?;
     crate::canonical_checkpoint::Scan::text(prefix)?;
+    replay_projected_history_scanned(
+        &mut LogFrames::lazy(text),
+        text,
+        length,
+        replay_window,
+        false,
+        FrameUse::Last,
+    )
+}
+
+/// Replays the first `length` bytes of `text`, the log `frames` decoded,
+/// for a caller that has already scanned those bytes' canonical checkpoint
+/// frames with [`crate::canonical_checkpoint::Scan::text`] and found them
+/// sound. `allow_pending_projection` keeps projected results still waiting to be read.
+/// `frame_use` says whether another reader still needs the frames.
+pub(crate) fn replay_projected_history_scanned(
+    frames: &mut LogFrames<'_>,
+    text: &str,
+    length: u64,
+    replay_window: Option<ConversationReplayWindow>,
+    allow_pending_projection: bool,
+    frame_use: FrameUse,
+) -> Result<(ProjectedHistory, u64, Option<WorkId>), ConversationHistoryError> {
     let window = match replay_window {
         Some(window) => window,
-        None => find_conversation_replay_window(text, length)?,
+        None => find_conversation_replay_window_in(frames, text, length)?,
     };
     let conversation_seq = window.last_complete_seq;
     let mut offset = window.offset;
@@ -239,23 +265,23 @@ fn replay_projected_history_inner(
     let mut builder = ConversationTurnBuilder::default();
     if let Some(checkpoint_offset) = window.checkpoint_offset {
         let line = read_line_at(text, checkpoint_offset, length)?.ok_or(ConversationHistoryError::InvalidFrame)?;
-        let decoded = decode_conversation_envelope(line.bytes)?;
-        let ConversationEvent::ContextCheckpoint(ConversationCheckpoint { summary, .. }) = decoded.event else {
+        let decoded = frames.envelope(line.bytes)?;
+        let ConversationEvent::ContextCheckpoint(ConversationCheckpoint { summary, .. }) = &decoded.event else {
             return Err(ConversationHistoryError::InvalidFrame);
         };
         history.push(HistoryTurn::CompactedSummary(CompactedSummaryHistoryTurn::new(
-            summary,
+            summary.clone(),
             window.prior_turn_count,
             window.compaction_count,
         )));
     }
     if let Some(user_offset) = window.active_user_offset {
         let line = read_line_at(text, user_offset, length)?.ok_or(ConversationHistoryError::InvalidFrame)?;
-        let decoded = decode_conversation_envelope(line.bytes)?;
-        let ConversationEvent::User(value) = decoded.event else {
+        let decoded = frames.envelope(line.bytes)?;
+        let ConversationEvent::User(value) = &decoded.event else {
             return Err(ConversationHistoryError::InvalidFrame);
         };
-        builder.begin(value)?;
+        builder.begin(value.clone())?;
     }
     let mut checkpoint_turn_open = window.active_user_offset.is_some();
     while offset < length {
@@ -265,11 +291,12 @@ fn replay_projected_history_inner(
             Err(ReplayError::TruncatedEventFrame) => break,
             Err(error) => return Err(error.into()),
         };
-        let (decoded, projection) = crate::logical_read::decode_frame(line.bytes)?;
+        let (decoded, projection) = crate::logical_read::decode_frame(frames, line.bytes, frame_use)?;
         let completed = match decoded.event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => None,
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => None,
             ConversationEvent::ExternalObservation(value) => {
                 builder.observe(ConversationEvent::ExternalObservation(value))?
             }
@@ -352,6 +379,17 @@ pub(crate) fn load_projected_conversation_archive_from_text(
     length: u64,
     close_open_turn: bool,
 ) -> Result<ProjectedHistory, ConversationHistoryError> {
+    load_projected_conversation_archive_in(&mut LogFrames::lazy(text), text, length, close_open_turn)
+}
+
+/// [`load_projected_conversation_archive_from_text`] over `text`, the log
+/// `frames` decoded. It moves the frames out, so a later reader would decode them again.
+pub(crate) fn load_projected_conversation_archive_in(
+    frames: &mut LogFrames<'_>,
+    text: &str,
+    length: u64,
+    close_open_turn: bool,
+) -> Result<ProjectedHistory, ConversationHistoryError> {
     let mut offset = 0u64;
     let mut turns = Vec::new();
     let mut reads = Vec::new();
@@ -365,11 +403,12 @@ pub(crate) fn load_projected_conversation_archive_from_text(
             Err(ReplayError::TruncatedEventFrame) => break,
             Err(error) => return Err(error.into()),
         };
-        let (decoded, projection) = crate::logical_read::decode_frame(line.bytes)?;
+        let (decoded, projection) = crate::logical_read::decode_frame(frames, line.bytes, FrameUse::Last)?;
         let completed = match decoded.event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => None,
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => None,
             ConversationEvent::ExternalObservation(value) => {
                 builder.observe(ConversationEvent::ExternalObservation(value))?
             }
@@ -434,6 +473,7 @@ pub(crate) fn load_projected_conversation_archive_from_text(
             files: Vec::new(),
             turn_summary: None,
             cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+            definition: None,
         })?;
         reads.extend(builder.take_projected_results(turns.len()));
         turns.push(turn);

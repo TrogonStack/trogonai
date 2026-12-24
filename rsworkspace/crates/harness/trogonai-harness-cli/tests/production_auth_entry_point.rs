@@ -35,6 +35,7 @@
 //! real developer's `~/.trogonai-agent`. `TempHome` is a hand-rolled equivalent of
 //! `release_binary_pty.rs`'s own `TempHome`: no `tempfile` crate exists in
 //! this workspace.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -43,6 +44,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -106,7 +109,7 @@ struct Finished {
 /// buffer, so there is no producer/consumer deadlock
 /// to guard against the way `release_binary_pty.rs`'s PTY tests must.
 fn run_trogonai(args: &[&str], home: &Path, env: &[(&str, &str)]) -> Finished {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command.args(args);
     command.env("HOME", home);
     for (key, value) in env {
@@ -161,6 +164,10 @@ fn run_trogonai(args: &[&str], home: &Path, env: &[(&str, &str)]) -> Finished {
 /// `trogonai-agent login codex` under `TROGONAI_AGENT_AUTH_MODE=host-managed` never reaches OAuth:
 /// it prints the host-managed message and exits 0.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_login_under_host_managed_auth_mode_prints_the_host_managed_message_and_exits_zero() {
     let home = TempHome::create("login-host-managed");
     let finished = run_trogonai(
@@ -182,6 +189,10 @@ fn trogonai_login_under_host_managed_auth_mode_prints_the_host_managed_message_a
 /// short-circuit as login, at its own separate check site in
 /// `provider_auth.rs`.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_logout_under_host_managed_auth_mode_prints_the_host_managed_message_and_exits_zero() {
     let home = TempHome::create("logout-host-managed");
     let finished = run_trogonai(
@@ -211,6 +222,10 @@ fn trogonai_logout_under_host_managed_auth_mode_prints_the_host_managed_message_
 /// is the real third site with the same message-and-return shape as
 /// `run_login`/`run_logout`.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_teams_under_host_managed_auth_mode_prints_the_host_managed_message_and_exits_zero() {
     let home = TempHome::create("teams-host-managed");
     let finished = run_trogonai(&["teams"], home.path(), &[("TROGONAI_AGENT_AUTH_MODE", "host-managed")]);
@@ -232,6 +247,10 @@ fn trogonai_teams_under_host_managed_auth_mode_prints_the_host_managed_message_a
 /// is not a short-circuit, so the ordering is not observable here; the
 /// sibling test below is the one that proves the ordering.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_login_with_an_unrecognized_provider_prints_usage_and_exits_one() {
     let home = TempHome::create("login-bad-provider");
     let finished = run_trogonai(&["login", "not-a-real-provider"], home.path(), &[]);
@@ -255,6 +274,10 @@ fn trogonai_login_with_an_unrecognized_provider_prints_usage_and_exits_one() {
 /// discriminator between the two orderings, not a vacuous assertion that
 /// would pass either way.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_login_with_multiple_words_prints_usage_and_exits_one_even_under_host_managed_mode() {
     let home = TempHome::create("login-too-many-words");
     let finished = run_trogonai(
@@ -328,6 +351,10 @@ fn trogonai_help_makes_provider_selection_discoverable() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn trogonai_provider_help_explains_selection_and_the_command_still_dispatches() {
     let home = TempHome::create("provider-command-help");
     let help = run_trogonai(&["provider", "--help"], home.path(), &[]);

@@ -146,6 +146,7 @@ impl WebFetchTool {
                 input_schema: crate::fs::shared_schema(trogonai_harness_tool_text::WEB_FETCH_SCHEMA),
                 risk: WEB_FETCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             transport: None,
             memory: None,
@@ -548,7 +549,7 @@ const fn store_failure_name(error: &StoreError) -> &'static str {
 }
 
 fn tool_name() -> ToolName {
-    ToolName::new("web_fetch").expect("static name")
+    const { ToolName::from_static("web_fetch") }
 }
 
 #[cfg(test)]

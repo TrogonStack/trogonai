@@ -9,6 +9,12 @@ use trogon_sandbox_protocol::tenant_scoped_kv_key;
 
 use super::constants::{COMMAND_CUSTODY_BUCKET, MAX_CUSTODY_RECORD_BYTES};
 
+#[cfg(test)]
+pub(super) mod faults;
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Owner {
@@ -86,6 +92,8 @@ pub(super) enum Phase {
     Bound,
     Running,
     Canceled,
+    /// The launch failed and nothing of it can run. A cancellation still turns it into `Canceled`.
+    Failed,
     Preserved,
 }
 
@@ -102,6 +110,12 @@ pub(super) struct Record {
     pub absence: Option<Absence>,
     pub phase: Phase,
     pub cancel_requested: bool,
+    /// The launch actually started and was settled after its supervisor was destroyed, so its canceled reply
+    /// keeps the exact execution identity it started with even though its native binding is gone. Only a
+    /// destroyed settlement writes the field: every other record stays byte-identical to the format an
+    /// older worker reads, so an ordinary reservation or cancellation intent never blocks a rollback.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destroyed: bool,
 }
 
 impl Record {
@@ -127,6 +141,7 @@ impl Record {
             absence: None,
             phase: if reused { Phase::Preserved } else { Phase::Reserved },
             cancel_requested: false,
+            destroyed: false,
         }
     }
 
@@ -142,7 +157,23 @@ impl Record {
             absence: None,
             phase: Phase::Canceled,
             cancel_requested: true,
+            destroyed: false,
         }
+    }
+
+    /// The record of a canceled bound or running launch whose supervisor the guest destroyed, after its owner
+    /// retired the exact native family. The native identity is dropped because that supervisor is gone and will
+    /// never report an absence of its own; nothing of the launch can still run.
+    pub fn destroyed(mut self) -> anyhow::Result<Self> {
+        ensure!(
+            matches!(self.phase, Phase::Bound | Phase::Running) && self.native.is_some() && self.cancel_requested,
+            "only a canceled live launch whose supervisor is destroyed can be retired by its owner"
+        );
+        self.native = None;
+        self.phase = Phase::Canceled;
+        self.destroyed = true;
+        self.validate()?;
+        Ok(self)
     }
 
     fn validate(&self) -> anyhow::Result<()> {
@@ -198,6 +229,12 @@ impl Record {
             Phase::Bound | Phase::Running => {
                 bound && self.origin == Some(CommandLaunchOrigin::Created) && self.native.is_some()
             }
+            Phase::Failed => {
+                bound
+                    && self.origin == Some(CommandLaunchOrigin::Created)
+                    && self.native.is_none()
+                    && !self.cancel_requested
+            }
             Phase::Preserved => bound && self.origin == Some(CommandLaunchOrigin::Reused) && self.native.is_none(),
             Phase::Canceled => {
                 self.cancel_requested
@@ -211,6 +248,10 @@ impl Record {
         ensure!(
             valid && (self.phase != Phase::Canceled || self.native.is_some() == self.absence.is_some()),
             "command custody phase lacks immutable authority"
+        );
+        ensure!(
+            !self.destroyed || (self.phase == Phase::Canceled && self.native.is_none() && self.cancel_requested),
+            "only a canceled launch whose supervisor is destroyed can carry a destroyed receipt"
         );
         Ok(())
     }
@@ -234,6 +275,8 @@ pub(super) struct Stored {
 pub(super) struct Custody {
     context: jetstream::Context,
     store: OnceCell<kv::Store>,
+    #[cfg(test)]
+    pub faults: faults::Faults,
 }
 
 impl Custody {
@@ -241,6 +284,8 @@ impl Custody {
         Self {
             context,
             store: OnceCell::new(),
+            #[cfg(test)]
+            faults: faults::Faults::default(),
         }
     }
 
@@ -330,17 +375,56 @@ impl Custody {
                     .as_ref()
                     .is_none_or(|absence| next.absence.as_ref() == Some(absence))
                 && (next.phase != Phase::Canceled
-                    || expected.record.phase == Phase::Reserved
+                    || matches!(expected.record.phase, Phase::Reserved | Phase::Failed)
                     || expected.record.native.is_some())
                 && (!expected.record.cancel_requested || next.cancel_requested),
             "immutable command authority changed"
         );
-        match self
+        self.write(expected, next).await
+    }
+
+    /// Ends the record of a launch that left nothing behind, as canceled when a cancellation came first. It also drops
+    /// the native identity a bound launch recorded, because that supervisor is gone and never started the command.
+    pub async fn end_failed(&self, expected: &Stored) -> anyhow::Result<Option<Stored>> {
+        let mut ended = expected.record.clone();
+        ensure!(
+            !matches!(ended.phase, Phase::Canceled | Phase::Preserved),
+            "command custody is already settled"
+        );
+        ended.native = None;
+        ended.phase = if ended.cancel_requested {
+            Phase::Canceled
+        } else {
+            Phase::Failed
+        };
+        self.write(expected, ended).await
+    }
+
+    /// Ends the record of a bound or running launch whose supervisor the guest destroyed, after an owner-side
+    /// retirement proved its exact native family absent. The canceled record drops the native identity, because
+    /// that supervisor is gone and will never report an absence of its own; nothing of the launch can still run.
+    pub async fn end_destroyed(&self, expected: &Stored) -> anyhow::Result<Option<Stored>> {
+        let ended = expected.record.clone().destroyed()?;
+        self.write(expected, ended).await
+    }
+
+    async fn write(&self, expected: &Stored, next: Record) -> anyhow::Result<Option<Stored>> {
+        #[cfg(test)]
+        let fault = self.faults.next().await;
+        #[cfg(test)]
+        match fault {
+            faults::Fault::Conflict => return Ok(None),
+            faults::Fault::Fail => anyhow::bail!("scripted replace failure"),
+            _ => {}
+        }
+        let replaced = self
             .storage()
             .await?
             .update(next.owner.key(&next.launch_key)?, next.bytes()?, expected.revision)
-            .await
-        {
+            .await;
+        #[cfg(test)]
+        ensure!(!matches!(fault, faults::Fault::LoseReply), "scripted lost reply");
+        match replaced {
             Ok(revision) => Ok(Some(Stored { record: next, revision })),
             Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(None),
             Err(error) => Err(error.into()),

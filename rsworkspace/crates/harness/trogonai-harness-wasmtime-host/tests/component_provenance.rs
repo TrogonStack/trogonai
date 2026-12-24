@@ -1,5 +1,7 @@
 //! Refuse stale source and mismatched distributed component provenance.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;

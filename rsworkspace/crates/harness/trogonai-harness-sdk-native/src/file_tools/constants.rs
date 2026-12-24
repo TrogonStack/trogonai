@@ -2,19 +2,18 @@
 
 use std::sync::{Arc, OnceLock};
 
-use trogonai_harness_tool_roles::CompiledToolRoles;
+use trogonai_harness_tool_roles::{CompiledToolRoles, EmbeddedComponent};
 
 /// Components as this crate carries them: each file name and its bytes.
-pub(super) type Embedded = [(&'static str, &'static [u8])];
+pub(super) type Embedded = [EmbeddedComponent<'static>];
 
 /// Embeds each named component from the directory `build.rs` found.
 #[cfg(trogonai_sdk_embedded_file_tools)]
 macro_rules! embedded {
     ($($name:literal),* $(,)?) => {
-        &[$((
+        &[$(EmbeddedComponent::new(
             $name,
-            include_bytes!(concat!(env!("TROGONAI_SDK_EMBEDDED_FILE_TOOLS"), "/", $name))
-                as &[u8],
+            include_bytes!(concat!(env!("TROGONAI_SDK_EMBEDDED_FILE_TOOLS"), "/", $name)),
         )),*]
     };
 }
@@ -34,3 +33,8 @@ pub(super) const EMBEDDED: Option<&Embedded> = None;
 
 /// The carried components, compiled once per process.
 pub(super) static COMPILED: OnceLock<Result<Arc<CompiledToolRoles>, String>> = OnceLock::new();
+
+/// The one list of the file-tool components, which the build scripts of other
+/// crates read too.
+#[cfg(test)]
+pub(super) mod shared;

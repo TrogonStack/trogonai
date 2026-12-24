@@ -536,11 +536,14 @@ pub fn encode_steering_pending(child_id: &SessionId, work_id: &str) -> ManagedEx
 ///
 /// The create path uses [`crate::tool_host::fresh_child_state`] instead because a create
 /// command carries its own configuration.
+///
+/// The child starts with no `last_subagent_work_id`: the session formats rebuild that
+/// field from history turns on reopen, so a value set here would be gone the first time
+/// the child is opened, and nothing reads it while the history is empty.
 #[must_use]
 pub fn fresh_managed_child_state(
     child_id: SessionId,
     workspace_root: WorkspaceRoot,
-    work_id: WorkId,
     defaults: &Defaults,
     now: UnixMillis,
 ) -> DurableSessionState {
@@ -553,7 +556,6 @@ pub fn fresh_managed_child_state(
     };
     let mut state = DurableSessionState::new(child_id, workspace_root, now, preferences);
     state.conversation_language = defaults.conversation_language.clone();
-    state.last_subagent_work_id = Some(work_id);
     state.subagent_child = true;
     state
 }
@@ -662,10 +664,15 @@ pub fn append_feedback_yielded_results(
     max_result_bytes: usize,
 ) -> Vec<YieldedResult> {
     for update in updates {
+        #[expect(
+            clippy::expect_used,
+            reason = "the owner only admits feedback whose operation id is a work id, and updates come from those entries"
+        )]
+        let work_id =
+            WorkId::new(update.operation_id.as_str()).expect("operation ids used for feedback are valid work ids");
         results.push(YieldedResult {
             child_id: update.child_id.clone(),
-            work_id: WorkId::new(update.operation_id.as_str())
-                .expect("operation ids used for feedback are valid work ids"),
+            work_id,
             body: encode_result_alloc(&feedback_result(update.delivery)),
             max_result_bytes,
             delivered: false,
@@ -806,15 +813,10 @@ pub fn admit_managed_work(
             if running == RunningCapacity::Exhausted {
                 return Ok(limit_rejected(None, ChildLimit::RunningChildren));
             }
-            if let Err(error) = registry.append_one_off(new_child_id.as_str(), active) {
-                return capacity_or_error(error);
+            match registry.append_one_off(new_child_id.as_str(), active) {
+                Ok(child_id) => Ok(managed_admission_ready(child_id)),
+                Err(error) => capacity_or_error(error),
             }
-            let child_id = registry
-                .children
-                .last()
-                .map(|child| child.id.clone())
-                .expect("append_one_off adds one child");
-            Ok(managed_admission_ready(child_id))
         }
         ModelRequest::Message {
             agent, instructions, ..
@@ -836,20 +838,15 @@ pub fn admit_managed_work(
             if running == RunningCapacity::Exhausted {
                 return Ok(limit_rejected(None, ChildLimit::RunningChildren));
             }
-            if let Err(error) = registry.append_persistent(
+            match registry.append_persistent(
                 new_child_id.as_str(),
                 agent,
                 instructions.as_deref().unwrap_or(""),
                 active,
             ) {
-                return capacity_or_error(error);
+                Ok(child_id) => Ok(managed_admission_ready(child_id)),
+                Err(error) => capacity_or_error(error),
             }
-            let child_id = registry
-                .children
-                .last()
-                .map(|child| child.id.clone())
-                .expect("append_persistent adds one child");
-            Ok(managed_admission_ready(child_id))
         }
     }
 }
@@ -912,14 +909,14 @@ fn admit_persistent_message(
     };
     match plan(request.clone(), Some(snapshot)) {
         Plan::SteerPersistent => {
-            let Some(active_work) = child.active.as_ref() else {
+            let Some(work_id) = child
+                .active
+                .as_ref()
+                .and_then(|active| WorkId::new(active.id.clone()).ok())
+            else {
                 return Ok(managed_admission_rejected(Some(child_id), "state_unavailable"));
             };
-            return Ok(ManagedAdmission::Feedback {
-                child_id,
-                work_id: WorkId::new(active_work.id.clone())
-                    .unwrap_or_else(|_| WorkId::new("active-work").expect("the fallback work id is valid")),
-            });
+            return Ok(ManagedAdmission::Feedback { child_id, work_id });
         }
         Plan::Reject(code) => {
             return Ok(managed_admission_rejected(Some(child_id), code.as_str()));

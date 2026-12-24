@@ -30,16 +30,10 @@ pub enum SpecAdmissionError {
     Network,
     #[error("platform options are not supported")]
     Platform,
-    #[error("vcpu_millis is not supported")]
-    VcpuMillis,
-    #[error("disk_mib is not supported")]
-    DiskMib,
     #[error("working_dir is not supported")]
     WorkingDir,
     #[error("user is not supported")]
     User,
-    #[error("privileged is not supported")]
-    Privileged,
     #[error("fs_policy is not supported: the guest has no filesystem")]
     FsPolicy,
 }

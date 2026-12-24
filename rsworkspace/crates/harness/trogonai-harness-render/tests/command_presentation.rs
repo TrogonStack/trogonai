@@ -1,4 +1,7 @@
 //! Command presentation preserves semantic distinctions across live and saved output.
+
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_gateway::{Capabilities, GatewayMetadata, ModelFeatures};
 use trogonai_harness_output::tool_activity::ActivityProjection;
 use trogonai_harness_render::facade::RenderTheme;

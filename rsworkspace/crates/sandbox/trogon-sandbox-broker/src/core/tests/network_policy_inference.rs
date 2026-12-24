@@ -2,12 +2,12 @@ use super::*;
 
 use crate::constants::PERSISTENT_RUNTIME_ENV;
 use crate::core::capability_inference::{infer_capability_requirements, wants_persistent_runtime};
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{
     AllowRange, CapabilityNeed, CapabilityRequirements, CredentialInjection, CredentialProvider, CredentialRequest,
     CredentialScope, CredentialTransform, DomainPattern, DomainRule, DomainRuleAction, EgressCapability,
     EgressEnforcementLevel, ForwardUrl, HeaderName, NetworkPolicy, PullSecretId, RequestForward,
 };
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 fn user_defined(rules: Vec<DomainRule>, allow_ranges: Vec<AllowRange>) -> NetworkPolicy {
     NetworkPolicy::UserDefined {

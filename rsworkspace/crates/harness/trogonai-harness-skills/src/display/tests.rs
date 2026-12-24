@@ -13,7 +13,7 @@ fn build_output(name: &str, with_notice: bool, tail: &str) -> String {
         out.push_str(DISCOVERY_MODEL_NOTICE);
     }
     out.push_str(CONTENT_NAME_PREFIX);
-    write!(out, "{}", ModelScalar::encode(name)).expect(crate::WRITE_CANNOT_FAIL);
+    write!(out, "{}", ModelScalar::encode(name)).expect("writing into a String cannot fail");
     out.push_str(tail);
     out
 }

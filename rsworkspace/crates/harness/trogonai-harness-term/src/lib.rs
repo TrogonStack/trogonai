@@ -77,7 +77,6 @@ use trogonai_harness_session::durable_state_codec::decode_state;
 #[cfg(test)]
 use trogonai_harness_session::durable_state_codec::encode_state;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::prompt_history::{
     AppendOutcome as PromptAppendOutcome, PromptHistoryError, PromptHistoryProvider,
 };
@@ -143,6 +142,8 @@ mod rendering;
 mod retained_mutation;
 mod turn;
 mod usage;
+mod workspace_command;
+mod workspace_review;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -1500,7 +1501,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())
@@ -1533,7 +1533,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())
@@ -1665,9 +1664,14 @@ fn hosted_startup_state(runtime: &Runtime) -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: trogonai_harness_config::MaxAgentSteps::default(),
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
+        session_history: false,
+        notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: true,
@@ -1902,6 +1906,7 @@ impl Runtime {
             coverage: result.coverage.map(read_coverage),
             read: result.read.map(tool_read_evidence).transpose()?,
             usage,
+            selected_dynamic_tool: None,
         };
         let mut execution = bounded_execution(&request, result.is_error, text, images, output_fragments, observations);
         execution.inner_usage = usage;
@@ -2029,6 +2034,10 @@ impl AppRuntimeComposition for Runtime {
 
     fn request_full_transcript_frame(&self) {
         self.rendering.borrow_mut().full_transcript.invalidate();
+    }
+
+    fn request_footer_frame(&self) {
+        self.rendering.borrow_mut().request_footer();
     }
     fn question_freeform_selected(&self) -> bool {
         self.interaction.state().question.is_freeform_selected()

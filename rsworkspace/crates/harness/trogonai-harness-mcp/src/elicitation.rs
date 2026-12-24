@@ -10,7 +10,6 @@ use crate::uri;
 
 mod constants;
 pub use constants::LEGACY_URL_REQUIRED_ERROR_CODE;
-use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL};
 
 /// The protocol revision an elicitation request travelled on.
 ///
@@ -1459,7 +1458,7 @@ pub fn canonical_response(request: &Request, response_json: &str, limits: &Limit
             return Err(Error::InvalidResponse);
         };
         out.push_str(",\"content\":");
-        out.push_str(&serde_json::to_string(content).expect(SERIALIZE_CANNOT_FAIL));
+        out.push_str(&crate::json_text::value(content));
     }
     out.push('}');
     if out.len() > limits.max_response_bytes {
@@ -1954,7 +1953,7 @@ fn copy_string(value: &Value, max_bytes: usize, invalid: Error) -> Result<String
 }
 
 fn stringify_bounded(value: &Value, max_bytes: usize) -> Result<String, Error> {
-    let text = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL);
+    let text = crate::json_text::value(value);
     if text.len() > max_bytes {
         return Err(Error::LimitExceeded);
     }
@@ -1976,7 +1975,7 @@ pub enum AcpProjectionScope<'scope> {
 }
 
 fn push_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(value));
 }
 
 /// Projects a validated modern MCP request onto ACP's distinct direct-request
@@ -2072,7 +2071,7 @@ pub fn project_to_acp_create_params(
             return Err(Error::InvalidRequest);
         }
         out.push_str(",\"_meta\":");
-        out.push_str(&serde_json::to_string(metadata).expect(SERIALIZE_CANNOT_FAIL));
+        out.push_str(&crate::json_text::value(metadata));
     }
     out.push('}');
     if out.len() > limits.max_request_bytes {
@@ -2115,7 +2114,7 @@ fn write_acp_schema_value(out: &mut String, schema: &Value, remaining: &mut usiz
             }
             out.push(']');
         }
-        other => out.push_str(&serde_json::to_string(other).expect(SERIALIZE_CANNOT_FAIL)),
+        other => out.push_str(&crate::json_text::value(other)),
     }
     Ok(())
 }

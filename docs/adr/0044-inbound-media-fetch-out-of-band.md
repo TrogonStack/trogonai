@@ -7,6 +7,13 @@ date: 2026-08-02
 
 # ADR#0044: Inbound Media Is Fetched Out of Band by a Dedicated Consumer
 
+> **Superseded in part by [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md)
+> (2026-12-10).** For providers reached through a third-party connection, the
+> Files domain fetches attachments through the connector relay and no
+> downloader holds the provider token. The terminal-record-before-ack rule, the
+> readiness model and the Slack notes of this ADR still apply there. Bot
+> channels such as Telegram remain governed by this ADR.
+
 ## Context
 
 A chat platform does not deliver media inline. It delivers an opaque handle
@@ -112,7 +119,15 @@ URL expires (about a day) and opens the file for whoever holds it, so it is
 read only by the fetcher, never stored or logged, and a link that has expired
 before the downloader reached it is recorded `failed`. Property 3 above holds
 for Telegram's handles, not Discord's URLs, which is one more reason the
-downloader fetches at ingestion rather than on demand.
+downloader fetches at ingestion rather than on demand. For Slack the handle
+is the file id, and the downloader fetches the file's private URL with the
+bot token. That URL does not expire, but the token opens every file the bot
+can see, so it is sent only to Slack's file host. A redirect is followed,
+never down to plain HTTP, but the token is dropped at the first hop to another
+host and not restored, so a file Slack serves from elsewhere still arrives and
+a host that wants the token too is refused it. Slack answers a token without `files:read` with its
+sign-in page rather than an error, so an HTML answer for a file that is not
+HTML is recorded `failed` rather than stored as the file.
 
 ### 3. Readiness is a KV status record, not an object-store lookup
 

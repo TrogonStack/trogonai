@@ -33,7 +33,7 @@ impl SandboxClient {
             idempotency_key,
         };
         let (response, _) = self
-            .ask_until_launched(subjects::LEASE_FORK_REQUEST, &request, FORK_TIMEOUT)
+            .ask_until_launched(subjects::LEASE_FORK_REQUEST, &request, FORK_TIMEOUT, false)
             .await?;
         match response {
             LeaseResponse::Granted(granted) => Ok(granted),

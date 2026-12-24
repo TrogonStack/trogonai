@@ -14,6 +14,7 @@ wasmtime::component::bindgen!({
         "trogonstack:trogonai/result-store": crate::core::trogonstack::trogonai::result_store,
         "trogonstack:trogonai/workspace": crate::core::trogonstack::trogonai::workspace,
         "trogonstack:trogonai/config-store": crate::core::trogonstack::trogonai::config_store,
+        "trogonstack:trogonai/definitions": crate::core::trogonstack::trogonai::definitions,
         "trogonstack:trogonai/prompt-history": crate::core::trogonstack::trogonai::prompt_history,
         "trogonstack:trogonai/session-store": crate::core::trogonstack::trogonai::session_store,
         "trogonstack:trogonai/clipboard": crate::core::trogonstack::trogonai::clipboard,

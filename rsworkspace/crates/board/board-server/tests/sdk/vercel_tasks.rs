@@ -121,8 +121,8 @@ async fn vercel_create_and_claim_commits_readiness_and_lease_together() -> anyho
 async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     }));
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -131,7 +131,7 @@ async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() ->
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -664,8 +664,8 @@ async fn vercel_task_feed_shows_a_claim_leaving_the_ready_filter_without_a_token
 async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     }));
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -674,7 +674,7 @@ async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_l
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -812,8 +812,8 @@ async fn vercel_task_block_clears_the_claim_and_unblocks_ready_work() -> anyhow:
 async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -822,7 +822,7 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -984,8 +984,8 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
 async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -994,7 +994,7 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -1206,5 +1206,105 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
         assert_eq!(rejected["error"]["code"], "invalid_needs");
     }
     server.abort();
+    Ok(())
+}
+
+async fn supervised_task() -> anyhow::Result<(vercel_schemas_tests::Fixture, reqwest::RequestBuilder)> {
+    let fixture = vercel_schemas_tests::Fixture::start_supervised().await?;
+    let http = reqwest::Client::new();
+    let base = format!("{}/v1alpha1/boards/{}", fixture.endpoint, fixture.board);
+    let created: Value = http
+        .post(format!("{base}/tasks:change"))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"create":{"post":{"channel":"dev/tasks","content":{"markdown":"Supervise"}}}}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created["taskId"].as_str().unwrap();
+    let change = http
+        .post(format!("{base}/tasks/{id}:change"))
+        .bearer_auth(&fixture.auth.owner);
+    for body in [
+        json!({"claim":{"leaseMs":"60000"}}),
+        json!({"recordSession":{"epoch":"1","session":"worker"}}),
+    ] {
+        change
+            .try_clone()
+            .unwrap()
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    Ok((fixture, change))
+}
+
+#[tokio::test]
+async fn supervised_task_accepts_omitted_checkout_with_and_without_a_key() -> anyhow::Result<()> {
+    let (_fixture, change) = supervised_task().await?;
+    let mut body =
+        json!({"recordLiveRun":{"epoch":"1","session":"worker","liveRun":{"agent":"agent","liveness":"running"}}});
+    for report in [
+        change.try_clone().unwrap().header("idempotency-key", "report"),
+        change.try_clone().unwrap(),
+    ] {
+        let response = report.json(&body).send().await?;
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "{}", response.text().await?);
+    }
+    body["recordLiveRun"]["liveRun"]["checkout"] = json!(" ");
+    assert!(change.json(&body).send().await?.status().is_client_error());
+    Ok(())
+}
+
+#[tokio::test]
+async fn supervised_task_feed_preserves_request_identity_deadline_and_clears() -> anyhow::Result<()> {
+    let (fixture, change) = supervised_task().await?;
+    let expires = chrono::Utc::now().timestamp_millis() + 30_000;
+    for body in [
+        json!({"requestPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first",
+            "expiresAtMs":expires.to_string(),"options":[{"optionId":"allow","kind":"allow_once","label":"Allow once"}]}}),
+        json!({"answerPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first","optionId":"allow"}}),
+        json!({"clearPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first"}}),
+        json!({"recordLiveRun":{"epoch":"1","session":"worker","liveRun":{"agent":"agent","liveness":"running","checkout":"work"}}}),
+        json!({"clearLiveRun":{"epoch":"1","session":"worker"}}),
+    ] {
+        change
+            .try_clone()
+            .unwrap()
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let feed: Value = reqwest::Client::new()
+        .get(format!("{}/events?channel=dev%2Ftasks&last=5", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let events = feed["events"].as_array().unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "task.permission_requested",
+            "task.permission_answered",
+            "task.permission_cleared",
+            "task.live_run_recorded",
+            "task.live_run_cleared"
+        ]
+    );
+    for event in &events[..3] {
+        assert_eq!(event["payload"]["request_id"], "first");
+    }
+    for event in &events[..2] {
+        assert_eq!(event["payload"]["expires_at_ms"], expires);
+    }
+    assert!(events[2]["payload"].get("expires_at_ms").is_none());
+    assert_eq!(events[3]["payload"]["checkout"], "work");
     Ok(())
 }

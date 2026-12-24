@@ -7,9 +7,10 @@ use board_runtime::{
     pull_watchers::{InboxAck, InboxDisposition, InboxLease, InboxPushInput, PullWatcherError, SyncRegistration},
     test_support::Server,
 };
+use futures_util::future::join_all;
 use serde_json::json;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 #[tokio::test]
 async fn inbox_import_proof_requires_a_current_unexpired_pending_lease() -> anyhow::Result<()> {
@@ -73,7 +74,7 @@ async fn inbox_import_proof_requires_a_current_unexpired_pending_lease() -> anyh
     assert!(matches!(wrong.downcast_ref(), Some(PullWatcherError::StaleLease)));
     assert!(
         queue
-            .verify_inbox_lease("brd-01jd0000000000000000000001", &owner, "fixture", proof(), 101)
+            .verify_inbox_lease("brd_01jd0000000000000000000001", &owner, "fixture", proof(), 101)
             .await
             .is_err()
     );
@@ -162,7 +163,7 @@ async fn inbox_deduplication_and_thread_order_survive_restart() -> anyhow::Resul
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     queue
@@ -245,7 +246,7 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let worker = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
@@ -382,7 +383,7 @@ async fn malformed_inbox_batch_is_refused_atomically_before_deduplication() -> a
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     queue
@@ -558,7 +559,7 @@ async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> any
     );
     assert!(
         queue
-            .snapshot("brd-01jd0000000000000000000001", &owner)
+            .snapshot("brd_01jd0000000000000000000001", &owner)
             .await?
             .inbox_event("fixture", &head.id)
             .is_none()
@@ -695,5 +696,48 @@ async fn inbox_history_accepts_five_hundred_and_exposes_uncapped_borrowed_entrie
             .inbox_history("fixture", None)
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_inbox_pushes_record_each_platform_event_once() -> anyhow::Result<()> {
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let broker = Server::start().await;
+    let first = Store::open(broker.jetstream().await).await?;
+    let second = Store::open(broker.jetstream().await).await?;
+    let sync = vec![SyncRegistration {
+        key: "fixture".into(),
+        platform: "fixture".into(),
+    }];
+    first
+        .pull_watchers()
+        .await?
+        .register_with_sync(BOARD, &access, Default::default(), 0, None, sync)
+        .await?;
+    let queues = [first.pull_watchers().await?, second.pull_watchers().await?];
+    let pushes = (0..6).map(|index| {
+        let batch = vec![
+            event("shared", "fixture:thread"),
+            event(&format!("own-{index}"), "fixture:thread"),
+        ];
+        queues[index % 2].push_inbox(BOARD, &owner, "fixture", batch, 100)
+    });
+    for pushed in join_all(pushes).await {
+        pushed?;
+    }
+    let history = queues[0].read_inbox(BOARD, &owner, "fixture", None, 500).await?;
+    let platform_ids: Vec<_> = history
+        .iter()
+        .map(|item| item.event["message"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(history.len(), 7, "{platform_ids:?}");
+    assert_eq!(platform_ids.iter().filter(|id| *id == "shared").count(), 1);
     Ok(())
 }

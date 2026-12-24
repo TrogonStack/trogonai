@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::future::Future;
 use std::io::{Cursor, Read};
 use std::os::unix::fs::PermissionsExt;
@@ -376,11 +378,15 @@ fn retained_refresh(transport: Transport) {
     };
     assert_eq!(cancelled.status, ToolStatus::Cancelled);
     assert!(cancelled.observations.is_none());
-    wait_until(|| {
-        transcript(&log)
-            .iter()
-            .any(|frame| frame["fixture"] == "retained-refresh-released")
-    });
+    wait_until(
+        "the fixture to release the retained refresh",
+        &[fixture_peer.watch()],
+        || {
+            transcript(&log)
+                .iter()
+                .any(|frame| frame["fixture"] == "retained-refresh-released")
+        },
+    );
     let retry = ToolContext {
         host: handles.host.tool_host(),
         session_id: session_id.clone(),
@@ -440,7 +446,7 @@ fn retained_refresh(transport: Transport) {
     drop(dispatcher);
     drop(handles);
     drop(retained_mcp);
-    drive(Box::pin(state.close_active_session()).as_mut(), "native session close").unwrap();
+    drive(Box::pin(state.close_active_session()).as_mut(), "native session close");
 }
 
 #[test]
@@ -568,11 +574,15 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
     assert!(fixture_peer.child.try_wait().unwrap().is_none());
     std::fs::write(&release, b"release").unwrap();
     let result = drive(dispatch.as_mut(), "settle native failed refresh");
-    wait_until(|| {
-        transcript(&log)
-            .iter()
-            .any(|frame| frame["fixture"] == "retained-refresh-released")
-    });
+    wait_until(
+        "the fixture to release the retained refresh",
+        &[fixture_peer.watch()],
+        || {
+            transcript(&log)
+                .iter()
+                .any(|frame| frame["fixture"] == "retained-refresh-released")
+        },
+    );
     match failure {
         NativeRefreshFailure::SessionCancel => {
             assert_eq!(result.status, ToolStatus::Cancelled);
@@ -612,7 +622,7 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
         assert_eq!(failed.catalog_generation, original.catalog_generation);
         assert!(failed.refresh_attempt > original.refresh_attempt);
         assert!(failed.retry_at_ms > original.retry_at_ms);
-        wait_until(|| {
+        wait_until("the failed refresh retry time", &[], || {
             let now = trogonai_harness_mcp::streamable_http::now_ms(handles.host.clock.as_ref());
             u64::try_from(now).is_ok_and(|now| now >= failed.retry_at_ms)
         });
@@ -668,8 +678,7 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
     drive(
         Box::pin(state.close_active_session()).as_mut(),
         "native failure session close",
-    )
-    .unwrap();
+    );
 }
 
 #[test]
@@ -832,7 +841,9 @@ fn native_wire_cancel_recovery(transport: Transport) {
     .unwrap();
     super::private_json(
         &scratch.0.join(".trogonai-agent/settings.json"),
-        &json!({"session_titles":false}),
+        // The catalog refresh this gates must come from the model's own search, after its
+        // first request, so nothing is offered up front.
+        &json!({"session_titles":false,"context_limits":{"mcp_upfront_schema_bytes":0}}),
     );
     let log = scratch.0.join("wire-cancel-recovery.jsonl");
     let release = scratch.0.join("release-wire-refresh");
@@ -919,7 +930,7 @@ fn native_wire_cancel_recovery(transport: Transport) {
             .count(),
         2
     );
-    wait_until(|| {
+    wait_until("the settled refresh retry time", &[], || {
         let now = trogonai_harness_mcp::streamable_http::now_ms(handles.host.clock.as_ref());
         u64::try_from(now).is_ok_and(|now| now >= settled.retry_at_ms)
     });
@@ -973,8 +984,7 @@ fn native_wire_cancel_recovery(transport: Transport) {
     drive(
         Box::pin(state.close_active_session()).as_mut(),
         "wire native session close",
-    )
-    .unwrap();
+    );
 }
 
 #[test]

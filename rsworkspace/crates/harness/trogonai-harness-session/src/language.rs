@@ -104,7 +104,11 @@ impl Script {
 }
 
 /// One of the tags this module answers with, which are all valid tags.
-fn tag(name: &str) -> ConversationLanguage {
+#[expect(
+    clippy::expect_used,
+    reason = "every tag this module spells is a short non-empty constant, well inside the length a language tag may have"
+)]
+fn tag(name: &'static str) -> ConversationLanguage {
     ConversationLanguage::new(name).expect("a script tag is a valid conversation language")
 }
 

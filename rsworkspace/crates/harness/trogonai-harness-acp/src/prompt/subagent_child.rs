@@ -30,8 +30,8 @@ use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
 use trogonai_harness_permissions::target::WorkspaceTargets;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, explicit_binding_plan, explicit_prompt_section,
-    load_skill,
+    Catalog, LoadEnv, SkillExecution, SkillHost, SkillOutput, SkillRequest, explicit_binding_plan,
+    explicit_prompt_section, load_skill,
 };
 use trogonai_harness_subagent::execution::recovery::RunOutcome;
 use trogonai_harness_subagent::execution::services::ServiceError;
@@ -216,6 +216,8 @@ where
         };
 
         let handles = self.ctx.handles();
+        // The parent session's tally, which the child's replies are charged to.
+        let parent_spent = handles.session.tokens_spent().await;
         // A session with no workspace runs no child, as before; one that has
         // one roots the child's tools at the child's own session root, which
         // is its worktree when it was isolated.
@@ -255,6 +257,7 @@ where
 
         let (
             skills_prompt_section,
+            skills_omitted,
             skills_snapshot,
             diagnostics_snapshot,
             context_enabled,
@@ -265,6 +268,7 @@ where
             let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
             (
                 bounded.text,
+                bounded.omitted_count > 0,
                 connection.skills.skills().to_vec(),
                 connection.skills.diagnostics().to_vec(),
                 connection.context_enabled,
@@ -277,6 +281,7 @@ where
             authorization,
             credential_source,
             agent_step_limit,
+            turn_tokens,
             fast_mode,
             service_tier,
             routing,
@@ -291,6 +296,7 @@ where
                 // whichever is tighter: delegating must not be a way around
                 // either.
                 settings.agent_step_limit.tighter(settings.subagent_step_limit),
+                settings.turn_tokens,
                 settings.fast_mode,
                 settings
                     .service_tier
@@ -317,7 +323,7 @@ where
             };
             let execution = load_skill(
                 LoadEnv {
-                    files: handles.host.files.as_ref(),
+                    host: SkillHost::new(handles.host.files.as_ref(), handles.host.platform.directories()),
                     tracer: &handles.host.tracer,
                     catalog,
                     limits: &limits,
@@ -345,8 +351,8 @@ where
         });
 
         let synthetic_call = ToolCall::local(
-            ToolCallId::new(CHILD_TOOL_WORLD_CALL_ID).expect("a valid call id"),
-            ToolName::new("bash").expect("a valid tool name"),
+            const { ToolCallId::from_static(CHILD_TOOL_WORLD_CALL_ID) },
+            const { ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let tool_machine_parts = self.ctx.tool_machine(&synthetic_call);
@@ -415,19 +421,19 @@ where
             &handles.host.tracer,
             cancel,
         );
+        let prompt_policy = handles
+            .cfg
+            .prompt_policy
+            .for_route(&handles.session.settings().provider, &admission.model);
         let config = Config {
             host,
             tools,
-            system_prompt: handles.cfg.prompt_policy.system_prompt().to_owned(),
-            model_prompt_overlay: handles
-                .cfg
-                .prompt_policy
-                .model_prompt_overlay(admission.model.as_str())
-                .map(str::to_owned),
+            system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
-            turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
-            gateway_tools_json: gateway_tools.gateway_tools_json,
+            turn_guidance: prompt_policy.turn_guidance().to_owned(),
+            definition: Some(prompt_policy.digest()),
             custom_tool_guidance: gateway_tools.custom_tool_guidance,
             context_providers: &[],
             context_enabled,
@@ -450,6 +456,14 @@ where
             gateway_retry_count: handles.cfg.gateway_retry_count,
             gateway_chat_url: handles.cfg.gateway_chat_url.clone(),
             agent_step_limit,
+            turn_tokens,
+            // A child has no ceiling of its own here; it draws on the session's.
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            parent_budget: Some(trogonai_harness_agent::session_spend::SessionBudget::new(
+                parent_spent,
+                handles.connection.borrow().session_tokens,
+                None,
+            )),
             access_scope: Some(handles.workspace_access.scope(project_root.clone())),
             context_limits: limits,
             agent_stream_provider: crate::server::stream_provider_for(
@@ -476,6 +490,8 @@ where
                 turn: std::num::NonZeroU64::new(self.ctx.turn_id().get()),
             }),
             telemetry: self.ctx.child_telemetry(turn.child_id()),
+            // An ACP session has no run time limit to share.
+            run_clock: None,
         };
 
         let parent_prompter =

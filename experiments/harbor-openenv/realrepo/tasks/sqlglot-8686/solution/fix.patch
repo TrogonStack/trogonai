@@ -1,0 +1,29 @@
+diff --git a/sqlglot/parsers/mysql.py b/sqlglot/parsers/mysql.py
+index ef52652672d8b8dac6ee4985b1255a762705a2f2..041558f72a869b5a741c998c083b5b4f9c2d2e1b 100644
+--- a/sqlglot/parsers/mysql.py
++++ b/sqlglot/parsers/mysql.py
+@@ -72,7 +72,6 @@ class MySQLParser(parser.Parser):
+     CONJUNCTION = {
+         **parser.Parser.CONJUNCTION,
+         TokenType.DAMP: exp.And,
+-        TokenType.XOR: exp.Xor,
+     }
+ 
+     DISJUNCTION = {
+@@ -318,6 +317,16 @@ class MySQLParser(parser.Parser):
+     VALUES_FOLLOWED_BY_PAREN = False
+     SUPPORTS_PARTITION_SELECTION = True
+ 
++    def _parse_conjunction(self) -> exp.Expr | None:
++        this = super()._parse_conjunction()
++        while self._match(TokenType.XOR):
++            comments = self._prev_comments
++            this = self.expression(
++                exp.Xor(this=this, expression=super()._parse_conjunction()),
++                comments=comments,
++            )
++        return this
++
+     def _parse_column_constraint(self) -> exp.Expr | None:
+         # SIGNED is the default for numeric types, so MySQL ignores it
+         self._match_text_seq("SIGNED")

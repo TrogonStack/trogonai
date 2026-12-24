@@ -171,18 +171,24 @@ impl Gateway {
             let action = board_domain::thread::ThreadAction::HandoffTask {
                 assignee: target.clone(),
             };
-            if let Err(e) =
-                Box::pin(self.write_from_context(&ctx, &p.board_id, &caller, &issue.id, p.idempotency_key, action))
-                    .await
+            if let Err(e) = Box::pin(self.write_from_context(
+                &ctx,
+                &p.board_id,
+                &caller,
+                &issue.thread_id,
+                p.idempotency_key,
+                action,
+            ))
+            .await
             {
                 if e.code != ErrorCode::FailedPrecondition {
                     return Err(e);
                 }
-                let thread = Box::pin(self.store.read_thread(&p.board_id, &caller, &issue.id))
+                let thread = Box::pin(self.store.read_thread(&p.board_id, &caller, &issue.thread_id))
                     .await
                     .map_err(service_error)?;
                 if !thread
-                    .task
+                    .task()
                     .is_some_and(|task| task.workload_only() && task.assignee() == Some(target.as_str()))
                 {
                     return Err(e);

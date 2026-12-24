@@ -57,7 +57,12 @@ fn digest(history: &[HistoryTurn], context_start: usize, images: &[super::images
     } else {
         serde_json::to_vec(&(context_start, turns, images))
     };
-    ContentHash::of(&bytes.expect("history JSON"))
+    #[expect(
+        clippy::expect_used,
+        reason = "history turns and images are typed values that always serialize"
+    )]
+    let bytes = bytes.expect("history JSON");
+    ContentHash::of(&bytes)
 }
 
 fn canonical_summary(summary: CompactedSummaryHistoryTurn) -> Result<CompactedSummaryHistoryTurn, JournalError> {

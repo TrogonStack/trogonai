@@ -1,0 +1,409 @@
+syntax = "proto3";
+
+package trogonai.verification.v1alpha1;
+
+message LifecycleCommand {
+  oneof action {
+    OpenChange open_change = 1;
+    ApproveDesign approve_design = 2;
+    DeclineDesign decline_design = 3;
+    RequestImplementation request_implementation = 4;
+    LinkIssue link_issue = 5;
+    StartPatchAttempt start_patch_attempt = 6;
+    SubmitPatch submit_patch = 7;
+    EndPatchAttempt end_patch_attempt = 8;
+    ReturnPatch return_patch = 9;
+    AcceptSource accept_source = 10;
+    ConfirmCandidate confirm_candidate = 11;
+    InvalidateCandidate invalidate_candidate = 12;
+    SupersedeChange supersede_change = 13;
+    StopChange stop_change = 14;
+    RequestBuild request_build = 15;
+    RecordBuild record_build = 16;
+    FailBuild fail_build = 17;
+    RequestRollback request_rollback = 18;
+    RecordArtifactChecks record_artifact_checks = 19;
+    ApproveRelease approve_release = 20;
+    DeclineRelease decline_release = 21;
+    WithdrawRelease withdraw_release = 22;
+    StartDeployment start_deployment = 23;
+    AuthorizeApply authorize_apply = 24;
+    RecordActivation record_activation = 25;
+    RecordProbe record_probe = 26;
+    AuthorizeTraffic authorize_traffic = 27;
+    CompleteDeployment complete_deployment = 28;
+    ReportUncertainty report_uncertainty = 29;
+    RecordDrift record_drift = 30;
+    HaltDeployment halt_deployment = 31;
+    ConfirmContainment confirm_containment = 32;
+    RecordFinding record_finding = 33;
+    AddFindingEvidence add_finding_evidence = 34;
+    TriageFinding triage_finding = 35;
+    AuthorizeRemediation authorize_remediation = 36;
+    RevokeRemediation revoke_remediation = 37;
+    ApproveRegression approve_regression = 38;
+    ConfirmFeedback confirm_feedback = 39;
+    ResolveFinding resolve_finding = 40;
+  }
+}
+
+message LifecycleEvent {
+  oneof fact {
+    OpenChange change_opened = 1;
+    ApproveDesign design_approved = 2;
+    DeclineDesign design_declined = 3;
+    RequestImplementation implementation_requested = 4;
+    LinkIssue issue_linked = 5;
+    StartPatchAttempt patch_attempt_started = 6;
+    SubmitPatch patch_submitted = 7;
+    EndPatchAttempt patch_attempt_ended = 8;
+    ReturnPatch patch_returned = 9;
+    AcceptSource source_accepted = 10;
+    ConfirmCandidate candidate_confirmed = 11;
+    InvalidateCandidate candidate_invalidated = 12;
+    SupersedeChange change_superseded = 13;
+    StopChange change_stopped = 14;
+    RequestBuild build_requested = 15;
+    RecordBuild build_recorded = 16;
+    FailBuild build_failed = 17;
+    RequestRollback rollback_requested = 18;
+    RecordArtifactChecks artifact_checks_recorded = 19;
+    ApproveRelease release_approved = 20;
+    DeclineRelease release_declined = 21;
+    WithdrawRelease release_withdrawn = 22;
+    StartDeployment deployment_started = 23;
+    AuthorizeApply apply_authorized = 24;
+    RecordActivation activation_observed = 25;
+    RecordProbe probe_recorded = 26;
+    AuthorizeTraffic traffic_authorized = 27;
+    CompleteDeployment deployment_completed = 28;
+    ReportUncertainty deployment_outcome_unknown = 29;
+    RecordDrift deployment_drift_detected = 30;
+    HaltDeployment deployment_halted = 31;
+    ConfirmContainment containment_confirmed = 32;
+    RecordFinding finding_recorded = 33;
+    AddFindingEvidence finding_evidence_added = 34;
+    TriageFinding finding_triaged = 35;
+    AuthorizeRemediation remediation_authorized = 36;
+    RevokeRemediation remediation_revoked = 37;
+    ApproveRegression regression_approved = 38;
+    ConfirmFeedback feedback_confirmed = 39;
+    ResolveFinding finding_resolved = 40;
+  }
+}
+
+message OpenChange {
+  string design_ref = 1;
+  string gate_ref = 2;
+  string policy_ref = 3;
+  repeated string design_claims = 4;
+  repeated string implementation_claims = 5;
+  string predecessor_id = 6;
+  string finding_id = 7;
+  string example_ref = 8;
+  string issue_ref = 9;
+}
+
+message ApproveDesign {
+  string design_ref = 1;
+  string approval_ref = 2;
+}
+
+message DeclineDesign {
+  string design_ref = 1;
+  string clause = 2;
+  string reason_ref = 3;
+}
+
+message RequestImplementation {
+  string request_key = 1;
+  string base_ref = 2;
+  string contract_ref = 3;
+  string destination = 4;
+  uint64 max_attempts = 5;
+  uint64 deadline = 6;
+}
+
+message LinkIssue {
+  string request_key = 1;
+  string issue_ref = 2;
+  string link_ref = 3;
+}
+
+message StartPatchAttempt {
+  string issue_ref = 1;
+  string board_task_id = 2;
+  uint64 epoch = 3;
+  string principal_id = 4;
+  string claim_ref = 5;
+  string base_ref = 6;
+  string profile_ref = 7;
+  string launch_key = 8;
+  uint64 expires_at = 9;
+}
+
+message SubmitPatch {
+  string board_task_id = 1;
+  uint64 epoch = 2;
+  string principal_id = 3;
+  string launch_key = 4;
+  string completion_ref = 5;
+  string patch_ref = 6;
+  string run_ref = 7;
+  string controls_ref = 8;
+  string source_ref = 9;
+  uint64 accepted_at = 10;
+}
+
+message EndPatchAttempt {
+  string launch_key = 1;
+  string terminal_ref = 2;
+  string reason = 3;
+  string cleanup_ref = 4;
+}
+
+message ReturnPatch {
+  string patch_ref = 1;
+  string review_ref = 2;
+  string reason = 3;
+}
+
+message AcceptSource {
+  string patch_ref = 1;
+  string source_ref = 2;
+  string review_ref = 3;
+  string replay_ref = 4;
+}
+
+message ConfirmCandidate {
+  string candidate_ref = 1;
+  string design_ref = 2;
+  string source_ref = 3;
+  string packet_ref = 4;
+}
+
+message InvalidateCandidate {
+  string candidate_ref = 1;
+  string cause_ref = 2;
+  string reason = 3;
+}
+
+message SupersedeChange {
+  string successor_id = 1;
+  string reason = 2;
+}
+
+message StopChange {
+  string reason = 1;
+}
+
+message RequestBuild {
+  ReleasePlan plan = 1;
+  string build_key = 2;
+}
+
+message RecordBuild {
+  string build_key = 1;
+  string source_ref = 2;
+  string artifact_ref = 3;
+  string provenance_ref = 4;
+}
+
+message FailBuild {
+  string build_key = 1;
+  string diagnostic_ref = 2;
+}
+
+message RequestRollback {
+  ReleasePlan plan = 1;
+  string prior_release_id = 2;
+  string artifact_ref = 3;
+  string provenance_ref = 4;
+  string cause_ref = 5;
+}
+
+message RecordArtifactChecks {
+  string artifact_ref = 1;
+  repeated string checked_items = 2;
+  string results_ref = 3;
+  string compatibility_ref = 4;
+  string checker_ref = 5;
+  bool passed = 6;
+}
+
+message ApproveRelease {
+  string candidate_ref = 1;
+  string plan_ref = 2;
+  string artifact_ref = 3;
+  string packet_ref = 4;
+  string approval_ref = 5;
+  uint64 expires_at = 6;
+  repeated string grant_refs = 7;
+}
+
+message DeclineRelease {
+  string reason = 1;
+}
+
+message WithdrawRelease {
+  string approval_ref = 1;
+  string reason = 2;
+}
+
+message StartDeployment {
+  string release_id = 1;
+  uint64 generation = 2;
+  string approval_ref = 3;
+  string plan_ref = 4;
+  string artifact_ref = 5;
+  string baseline_ref = 6;
+}
+
+message AuthorizeApply {
+  uint64 generation = 1;
+  string authority_ref = 2;
+  string operation = 3;
+}
+
+message RecordActivation {
+  uint64 generation = 1;
+  string operation = 2;
+  string artifact_ref = 3;
+  string deployment_ref = 4;
+  string isolation_ref = 5;
+  repeated string probe_slots = 6;
+}
+
+message RecordProbe {
+  uint64 generation = 1;
+  string deployment_ref = 2;
+  string slot = 3;
+  string operation = 4;
+  bool passed = 5;
+  string evidence_ref = 6;
+}
+
+message AuthorizeTraffic {
+  uint64 generation = 1;
+  string deployment_ref = 2;
+  string authority_ref = 3;
+  string operation = 4;
+}
+
+message CompleteDeployment {
+  uint64 generation = 1;
+  string deployment_ref = 2;
+  string operation = 3;
+  string routing_ref = 4;
+  string health_ref = 5;
+}
+
+message ReportUncertainty {
+  uint64 generation = 1;
+  string operation = 2;
+  string observation_ref = 3;
+  string reason = 4;
+}
+
+message RecordDrift {
+  uint64 generation = 1;
+  string expected_ref = 2;
+  string observed_ref = 3;
+}
+
+message HaltDeployment {
+  uint64 generation = 1;
+  string reason = 2;
+  string cause_ref = 3;
+  string operation = 4;
+}
+
+message ConfirmContainment {
+  uint64 generation = 1;
+  string operation = 2;
+  string settlements_ref = 3;
+  string fence_ref = 4;
+  string baseline_ref = 5;
+}
+
+message RecordFinding {
+  string source_key = 1;
+  string rule = 2;
+  string observation_ref = 3;
+  string assessment_ref = 4;
+  string target_id = 5;
+  string claim_id = 6;
+  bool credible = 7;
+}
+
+message AddFindingEvidence {
+  string source_key = 1;
+  string observation_ref = 2;
+  string assessment_ref = 3;
+  string relationship = 4;
+  bool credible = 5;
+}
+
+message TriageFinding {
+  uint64 revision = 1;
+  string rationale_ref = 2;
+  string owner = 3;
+  uint64 review_by = 4;
+  bool regression_required = 5;
+  bool confirmed = 6;
+}
+
+message AuthorizeRemediation {
+  uint64 revision = 1;
+  string grant_ref = 2;
+  string release_id = 3;
+  string candidate_ref = 4;
+  string artifact_ref = 5;
+  string target_id = 6;
+  uint64 baseline_generation = 7;
+  uint64 expires_at = 8;
+  string rationale_ref = 9;
+}
+
+message RevokeRemediation {
+  string grant_ref = 1;
+  string reason = 2;
+}
+
+message ApproveRegression {
+  uint64 revision = 1;
+  string example_ref = 2;
+  string design_ref = 3;
+  string review_ref = 4;
+  string atlas_operation = 5;
+  string board_operation = 6;
+}
+
+message ConfirmFeedback {
+  uint64 revision = 1;
+  string example_ref = 2;
+  string operation = 3;
+  string acknowledgement_ref = 4;
+  string issue_ref = 5;
+  string next_operation = 6;
+}
+
+message ResolveFinding {
+  uint64 revision = 1;
+  string resolution_ref = 2;
+  repeated string receipt_refs = 3;
+}
+
+message ReleasePlan {
+  string change_id = 1;
+  string candidate_ref = 2;
+  string source_ref = 3;
+  string plan_ref = 4;
+  string target_id = 5;
+  uint64 baseline_generation = 6;
+  string baseline_ref = 7;
+  string builder_id = 8;
+  repeated string check_items = 9;
+  repeated string probe_slots = 10;
+  uint64 deadline = 11;
+}

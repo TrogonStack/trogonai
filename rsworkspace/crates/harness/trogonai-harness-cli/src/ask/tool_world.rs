@@ -32,6 +32,7 @@ use trogonai_harness_agent::permission_ladder::TurnCallPermission;
 use trogonai_harness_agent::runtime_preparation::RuntimeClassifier;
 use trogonai_harness_agent::step_dispatch::ToolDispatchSeams;
 use trogonai_harness_agent::tool_preparation::PreparationConfig;
+use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::Host;
 use trogonai_harness_host::directory::{Directory, DirectoryTree};
 use trogonai_harness_host::fs::FsError;
@@ -43,6 +44,9 @@ use trogonai_harness_tooling::run_command::CommandHost;
 use trogonai_harness_types::ToolCall;
 
 use trogonai_harness_workspace::resolve::PathResolver;
+
+use super::tool_permission::{NonInteractivePermissionRequiredError, UnaskedPermission};
+use constants::NON_INTERACTIVE_PERMISSION_REQUIRED;
 
 /// The host's directory tree, reached through the platform host the run
 /// already carries.
@@ -78,25 +82,37 @@ impl DirectoryTree for AskHostTree {
 /// `AcpCallPermission`, this borrows its prompter rather than owning one:
 /// `AskContext` already implements [`Prompter`] itself, so there is no
 /// transport-typed wrapper to construct or own here.
+///
+/// In [`PermissionMode::Ask`], a call that still needs a person after asking
+/// ends the turn: nobody could be asked, and every further call the model
+/// tries in its place would be refused the same way. `--auto` and full access
+/// keep handing the refusal back to the model.
 pub(crate) struct AskCallPermission<'a> {
     inner: &'a TurnCallPermission<'a>,
     judgement: &'a CallJudgement<'a>,
     prompter: &'a dyn Prompter,
+    unasked: &'a dyn UnaskedPermission,
+    mode: PermissionMode,
     next_request_id: Cell<u64>,
 }
 
 impl<'a> AskCallPermission<'a> {
-    /// A ladder that settles with `inner` and asks through `prompter`.
+    /// A ladder that settles with `inner`, asks through `prompter`, and ends
+    /// the turn through `unasked` when nobody could answer under `mode`.
     #[must_use]
     pub(crate) const fn new(
         inner: &'a TurnCallPermission<'a>,
         judgement: &'a CallJudgement<'a>,
         prompter: &'a dyn Prompter,
+        unasked: &'a dyn UnaskedPermission,
+        mode: PermissionMode,
     ) -> Self {
         Self {
             inner,
             judgement,
             prompter,
+            unasked,
+            mode,
             next_request_id: Cell::new(1),
         }
     }
@@ -121,9 +137,8 @@ impl trogonai_harness_agent::step_run::CallPermission for AskCallPermission<'_> 
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         trogonai_harness_agent::tool_admission::PermissionRequestFailedError,
     > {
-        if change.prepared().is_some() {
-            return self
-                .inner
+        let outcome = if change.prepared().is_some() {
+            self.inner
                 .decide_asking(
                     call,
                     change,
@@ -132,10 +147,12 @@ impl trogonai_harness_agent::step_run::CallPermission for AskCallPermission<'_> 
                     review,
                     Some((self.prompter, self.next_request_id())),
                 )
-                .await;
-        }
-        let settled = self.inner.decide(call, change, authority, revalidation, review).await?;
-        self.ask(settled, self.judgement, call).await
+                .await?
+        } else {
+            let settled = self.inner.decide(call, change, authority, revalidation, review).await?;
+            self.ask(settled, self.judgement, call).await?
+        };
+        self.stop_when_unanswered(call, outcome)
     }
 
     async fn decide_nested<'grant>(
@@ -154,6 +171,23 @@ impl trogonai_harness_agent::step_run::CallPermission for AskCallPermission<'_> 
 }
 
 impl AskCallPermission<'_> {
+    /// Ends the turn on a call that still needs a person after asking, in
+    /// [`PermissionMode::Ask`]; any other outcome passes through.
+    fn stop_when_unanswered<'grant>(
+        &self,
+        call: &ToolCall,
+        outcome: trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
+    ) -> Result<
+        trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
+        trogonai_harness_agent::tool_admission::PermissionRequestFailedError,
+    > {
+        let unanswered = trogonai_harness_tooling::permission_prompt::asks_a_person(&outcome);
+        match (self.mode, unanswered) {
+            (PermissionMode::Ask, true) => self.unasked.finish(call, self.mode, outcome).map_err(to_request_failed),
+            _ => Ok(outcome),
+        }
+    }
+
     /// Puts a refusal a person could answer to them, and returns what they said.
     async fn ask<'grant>(
         &self,
@@ -180,6 +214,15 @@ impl AskCallPermission<'_> {
             trogonai_harness_agent::tool_admission::PermissionRequestFailedError::Unavailable(error.to_string())
         })
     }
+}
+
+/// Names the stop the way a run's result reports it.
+fn to_request_failed(
+    _stopped: NonInteractivePermissionRequiredError,
+) -> trogonai_harness_agent::tool_admission::PermissionRequestFailedError {
+    trogonai_harness_agent::tool_admission::PermissionRequestFailedError::Unavailable(
+        NON_INTERACTIVE_PERMISSION_REQUIRED.to_owned(),
+    )
 }
 
 /// Everything one headless `ask` turn's tool calls are judged, decided, and
@@ -255,10 +298,8 @@ macro_rules! assemble_ask_tool_world {
             .unwrap_or_else(|_| unreachable!("AskContext::mode_id always names a registered mode"));
 
         let admission_call = ::trogonai_harness_types::ToolCall::local(
-            ::trogonai_harness_types::ToolCallId::new($crate::ask::tool_world::ADMISSION_CALL_ID)
-                .unwrap_or_else(|_| unreachable!("ADMISSION_CALL_ID is a fixed, non-empty literal")),
-            ::trogonai_harness_types::ToolName::new("bash")
-                .unwrap_or_else(|_| unreachable!("\"bash\" is a fixed, non-empty literal")),
+            const { ::trogonai_harness_types::ToolCallId::from_static($crate::ask::tool_world::ADMISSION_CALL_ID) },
+            const { ::trogonai_harness_types::ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let machine_parts = match $ctx.tool_machine(&admission_call, &$queued.grants) {
@@ -328,7 +369,8 @@ macro_rules! assemble_ask_tool_world {
             $ctx.tracer.as_ref(),
             ::trogonai_harness_host::trace::TraceContext::default(),
         );
-        let permission = $crate::ask::tool_world::AskCallPermission::new(&ladder, &judgement, $ctx);
+        let permission =
+            $crate::ask::tool_world::AskCallPermission::new(&ladder, &judgement, $ctx, $ctx, $queued.permission.mode);
         let preparation_config = ::trogonai_harness_agent::tool_preparation::PreparationConfig {
             judgement: &judgement,
             mutations: &mutations,

@@ -85,9 +85,15 @@ struct Container {
 impl Container {
     async fn run(network: &str) -> anyhow::Result<Self> {
         let docker = Docker::connect_with_local_defaults()?;
-        docker.info().await?;
+        docker.bounded_info().await?;
+        // The Engine API never pulls on its own, and a fresh daemon starts without the image.
+        trogon_sandbox_providers::DockerEngine::ensure_image(
+            &trogon_sandbox_providers::BollardEngine::connect()?,
+            IMAGE,
+        )
+        .await?;
         let created = docker
-            .create_container(
+            .bounded_create_container(
                 Some(
                     CreateContainerOptionsBuilder::new()
                         .name(&format!("port-forward-{}", fresh_id()))
@@ -107,7 +113,7 @@ impl Container {
         let container = Self { docker, id: created.id };
         if let Err(error) = container
             .docker
-            .start_container(&container.id, None::<StartContainerOptions>)
+            .bounded_start_container(&container.id, None::<StartContainerOptions>)
             .await
         {
             container.remove().await?;
@@ -120,7 +126,7 @@ impl Container {
     async fn exec(&self, script: &str) -> anyhow::Result<i64> {
         let exec = self
             .docker
-            .create_exec(
+            .bounded_create_exec(
                 &self.id,
                 CreateExecOptions::<String> {
                     cmd: Some(vec!["sh".into(), "-c".into(), script.into()]),
@@ -130,13 +136,13 @@ impl Container {
                 },
             )
             .await?;
-        if let StartExecResults::Attached { mut output, .. } = self.docker.start_exec(&exec.id, None).await? {
+        if let StartExecResults::Attached { mut output, .. } = self.docker.bounded_start_exec(&exec.id, None).await? {
             while let Some(chunk) = output.next().await {
                 chunk?;
             }
         }
         self.docker
-            .inspect_exec(&exec.id)
+            .bounded_inspect_exec(&exec.id)
             .await?
             .exit_code
             .context("exec finished without an exit code")
@@ -146,7 +152,7 @@ impl Container {
     async fn exec_detached(&self, script: &str) -> anyhow::Result<()> {
         let exec = self
             .docker
-            .create_exec(
+            .bounded_create_exec(
                 &self.id,
                 CreateExecOptions::<String> {
                     cmd: Some(vec!["sh".into(), "-c".into(), script.into()]),
@@ -155,7 +161,7 @@ impl Container {
             )
             .await?;
         self.docker
-            .start_exec(
+            .bounded_start_exec(
                 &exec.id,
                 Some(StartExecOptions {
                     detach: true,
@@ -172,7 +178,7 @@ impl Container {
 
     async fn remove(self) -> anyhow::Result<()> {
         self.docker
-            .remove_container(&self.id, Some(RemoveContainerOptionsBuilder::new().force(true).build()))
+            .bounded_remove_container(&self.id, Some(RemoveContainerOptionsBuilder::new().force(true).build()))
             .await?;
         Ok(())
     }
@@ -261,5 +267,18 @@ async fn socat_bridges_both_half_closes_too() -> anyhow::Result<()> {
     let (closed, half_closed) = observed?;
     assert_eq!(closed, "bye");
     assert_eq!(half_closed, "eof-seen:ping");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_forward_refuses_connections_at_once() -> TestResult {
+    let docker = Docker::connect_with_local_defaults()?;
+    let forward = PortForward::start(docker, "no-such-container".to_string(), 9).await?;
+    let endpoint = forward.endpoint.clone();
+    TcpStream::connect(&endpoint).await?;
+
+    forward.stop().await;
+
+    assert!(TcpStream::connect(&endpoint).await.is_err());
     Ok(())
 }

@@ -6,6 +6,7 @@
 //! the worktree git makes, not how a host spawns git. The session store stays
 //! in memory; only the repository and the worktrees are on disk.
 
+#![allow(clippy::expect_used, clippy::panic)]
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
 use std::cell::{Cell, RefCell};
@@ -186,6 +187,28 @@ impl ProcessSpawn for Git {
             stderr: output.stderr,
             completeness: OutputCompleteness::Complete,
         })
+    }
+}
+
+/// [`Git`], except that every `worktree list` exits as a git that cannot
+/// list worktrees would, with `stderr`.
+struct ListingRefused {
+    git: Git,
+    stderr: &'static str,
+}
+
+#[async_trait]
+impl ProcessSpawn for ListingRefused {
+    async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
+        if command.args.windows(2).any(|pair| pair == ["worktree", "list"]) {
+            return Ok(ProcessOutput {
+                status: ExitStatus::Code(128),
+                stdout: Vec::new(),
+                stderr: self.stderr.as_bytes().to_vec(),
+                completeness: OutputCompleteness::Complete,
+            });
+        }
+        self.git.run(command).await
     }
 }
 
@@ -581,6 +604,40 @@ fn a_host_that_cannot_run_programs_refuses_isolation_before_any_child_is_saved()
         sessions_before,
         "no child session was made"
     );
+}
+
+#[test]
+fn a_worktree_git_would_not_make_is_refused_with_what_git_said() {
+    let Some(fixture) = Fixture::committed() else {
+        return;
+    };
+    let harness = Harness::rooted_at(fixture.work_root());
+    let host = harness.host();
+    let start = harness.child_session_start();
+    let process = ListingRefused {
+        git: fixture.process(),
+        stderr: "fatal: simulated worktree listing failure",
+    };
+    let runtime = Runtime::new(&harness.store, &host, session(ROOT), &Authority, &start)
+        .with_worktrees(Some(&process), Some(fixture.agent_home()));
+    let runner = Working::default();
+
+    let answer = parse(&block_on(runtime.execute_owned(
+        &runner,
+        &harness.access(&start),
+        &mut command(json!({"create": {
+            "name": "scout", "mode": "one_off", "prompt": "edit things", "isolation": "worktree"
+        }})),
+        options("refused-listing-create"),
+    )));
+
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["error_code"], "isolation_unavailable", "{answer}");
+    let reason = answer["requested"].as_str().expect("a reason");
+    assert!(reason.contains("git_failed"), "{reason}");
+    assert!(reason.contains("list worktrees"), "{reason}");
+    assert!(reason.contains("simulated worktree listing failure"), "{reason}");
+    assert_eq!(runner.turns.get(), 0);
 }
 
 #[test]

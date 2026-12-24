@@ -1,4 +1,5 @@
 //! Manual writable-resume latency probe.
+#![allow(clippy::expect_used)]
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -189,6 +190,7 @@ fn generate_session(home: &Path, target_mb: usize) -> Generated {
                 arguments_json: arguments.clone(),
                 argument_integrity: ArgumentIntegrity::Valid,
                 provisional_id: None,
+                issued_as: None,
                 provider_result: None,
                 final_identity: FinalToolIdentity::Valid,
                 provenance: ToolExecutionProvenance::TrogonaiLocal,
@@ -232,6 +234,7 @@ fn generate_session(home: &Path, target_mb: usize) -> Generated {
                 standalone_response: false,
             }),
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),

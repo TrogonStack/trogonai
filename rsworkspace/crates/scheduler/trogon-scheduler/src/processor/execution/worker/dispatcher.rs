@@ -120,7 +120,33 @@ pub fn spawn_dispatcher<P, U, S, E, M>(
 ) -> (DispatcherHandle<M>, JoinHandle<()>, mpsc::Receiver<DispatchReport>)
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
+    S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
+    E: trogon_decider_runtime::StreamRead<ScheduleId>
+        + trogon_decider_runtime::StreamAppend<ScheduleId>
+        + ::core::marker::Send
+        + ::core::marker::Sync
+        + 'static,
+    <E as trogon_decider_runtime::StreamRead<ScheduleId>>::Error: ::std::error::Error + Send + Sync + 'static,
+    <E as trogon_decider_runtime::StreamAppend<ScheduleId>>::Error: ::std::error::Error + Send + Sync + 'static,
+    M: DeliveredMessage + Sync,
+{
+    let (handle, task, reports) = dispatcher(processor, clock, config);
+    (handle, tokio::spawn(task), reports)
+}
+
+pub(in crate::processor::execution) fn dispatcher<P, U, S, E, M>(
+    processor: Arc<ScheduleProcessor<P, U, S, E>>,
+    clock: Clock,
+    config: DispatcherConfig,
+) -> (
+    DispatcherHandle<M>,
+    impl Future<Output = ()> + Send,
+    mpsc::Receiver<DispatchReport>,
+)
+where
+    P: JetStreamPublisher,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -145,9 +171,9 @@ where
         active_lanes: active_lanes.clone(),
     };
 
-    let join = tokio::spawn(run(processor, clock, config, submit_rx, reports_tx, active_lanes));
+    let task = run(processor, clock, config, submit_rx, reports_tx, active_lanes);
 
-    (handle, join, reports_rx)
+    (handle, task, reports_rx)
 }
 
 async fn run<P, U, S, E, M>(
@@ -159,7 +185,7 @@ async fn run<P, U, S, E, M>(
     active_lanes: Arc<AtomicUsize>,
 ) where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -261,7 +287,7 @@ async fn process_one<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -344,7 +370,7 @@ async fn poison_record<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>

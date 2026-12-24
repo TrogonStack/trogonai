@@ -2,7 +2,7 @@
 //!
 //! Task events on `A2A_EVENTS` are JSON-RPC success responses. They used to be
 //! bare [`StreamResponse`] bodies, and a reader on this release still meets those:
-//! the stream retains by limits for a whole `max_age` window, so `tasks/resubscribe`
+//! the stream retains by limits for a whole `max_age` window, so `SubscribeToTask`
 //! replays them, and a rolling upgrade runs both agent releases at once, so a live
 //! subscription sees them too. Refusing them would end a stream mid-task on every
 //! deploy.

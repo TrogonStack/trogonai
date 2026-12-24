@@ -44,6 +44,7 @@ async fn local_checkpoints_use_the_assigned_workers_capabilities_and_preserve_th
     record.worker_id = Some(WorkerId::new("owner")?);
     record.epoch = Some(LeaseEpoch::new(3)?);
     record.dispatch_attempt = Some(LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: DispatchAttemptId::new("attempt")?,
         epoch: record.epoch,
         idempotency_key: LeaseRequestKey::new("key")?,
@@ -109,6 +110,62 @@ async fn local_checkpoints_use_the_assigned_workers_capabilities_and_preserve_th
     assert_eq!(
         core.handle_reset_lease(reset).await,
         ResetLeaseResponse::Denied(LeaseError::LeaseNotRunning { lease_id: lease })
+    );
+    Ok(())
+}
+
+struct RefusingBus;
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for RefusingBus {
+    async fn request(&self, _: &str, _: Bytes) -> anyhow::Result<Bytes> {
+        Ok(Bytes::from_static(
+            br#"{"error":"dispatch_auth","message":"request is not signed"}"#,
+        ))
+    }
+
+    async fn publish(&self, subject: &str, _: Bytes) -> anyhow::Result<()> {
+        anyhow::bail!("unexpected publish to {subject}")
+    }
+}
+
+#[tokio::test]
+async fn a_refused_checkpoint_or_reset_names_its_own_operation() -> TestResult {
+    let mut core = make_core_with_bus(Arc::new(RefusingBus))?;
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    core.worker_registry = registry.clone();
+    let tenant = TenantId::new("acme")?;
+    let lease = LeaseId::new("counter");
+    let mut record = running_source_record(&tenant, &lease)?;
+    record.worker_id = Some(WorkerId::new("owner")?);
+    record.epoch = Some(LeaseEpoch::new(3)?);
+    core.active_leases.put(&record).await?;
+    let mut profile = default_capability_profile();
+    profile.snapshot.can_checkpoint = CapabilitySupport::Supported;
+    profile.snapshot.can_reset = CapabilitySupport::Supported;
+    registry
+        .inject(worker_heartbeat("owner", record.provider, profile)?)
+        .await;
+    let refused = |operation: &str| LeaseError::Backend {
+        message: format!("worker refused {operation} (dispatch_auth): request is not signed"),
+    };
+
+    assert_eq!(
+        core.handle_checkpoint_lease(CheckpointLeaseRequest {
+            tenant: tenant.clone(),
+            lease_id: lease.clone(),
+        })
+        .await,
+        CheckpointLeaseResponse::Denied(refused("checkpoint"))
+    );
+    assert_eq!(
+        core.handle_reset_lease(ResetLeaseRequest {
+            tenant,
+            lease_id: lease,
+            checkpoint_id: None,
+        })
+        .await,
+        ResetLeaseResponse::Denied(refused("reset"))
     );
     Ok(())
 }

@@ -11,7 +11,7 @@ pub const READ_MAX_BYTES: usize = 64 * 1024;
 
 pub(super) const TOOL: &str = "read_tool_result";
 
-pub(super) const DESCRIPTION: &str = "Read more of a large result from this session that a preview said was stored under a handle, by byte range or literal line query.";
+pub(super) const DESCRIPTION: &str = "Read more of a large tool result that a preview stored under a handle. Pass the handle exactly as the preview printed it; handles belong to this session and are not file paths. Read a byte range with start_byte and byte_count (default 8 KiB, at most 64 KiB), or pass query to find lines containing that literal text. Not for results shown in full or files on disk.";
 
 pub(super) const NO_STORE: &str = "No active session tool-result store is available.";
 

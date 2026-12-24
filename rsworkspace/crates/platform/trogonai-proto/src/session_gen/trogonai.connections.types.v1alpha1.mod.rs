@@ -6,6 +6,12 @@ include!("trogonai.connections.types.v1alpha1.resource_parent.rs");
 include!("trogonai.connections.types.v1alpha1.reference.rs");
 include!("trogonai.connections.types.v1alpha1.proxy.rs");
 include!("trogonai.connections.types.v1alpha1.authority.rs");
+include!("trogonai.connections.types.v1alpha1.discovery.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_binding_id.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_executor_profile.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_tool.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_tool_definition_pin.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_execution_binding.rs");
 include!("trogonai.connections.types.v1alpha1.operation.rs");
 #[allow(
     non_camel_case_types,
@@ -21,23 +27,6 @@ include!("trogonai.connections.types.v1alpha1.operation.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.types.v1alpha1.identity.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.digest.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.resource_parent.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.reference.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.proxy.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.authority.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.connections.types.v1alpha1.resource_parent.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -78,139 +67,14 @@ pub mod __buffa {
         reg.register_json_any(super::__PROVIDER_RESOURCE_REF_JSON_ANY);
         reg.register_json_any(super::__GRANTED_AUTHORITY_JSON_ANY);
         reg.register_json_any(super::__AUTHORITY_CEILING_JSON_ANY);
+        reg.register_json_any(super::__CANONICAL_RESOURCE_URI_JSON_ANY);
+        reg.register_json_any(super::__MCP_SPECIFICATION_REVISION_JSON_ANY);
+        reg.register_json_any(super::__DISCOVERY_SNAPSHOT_JSON_ANY);
+        reg.register_json_any(super::__MCP_BINDING_ID_JSON_ANY);
+        reg.register_json_any(super::__MCP_TOOL_NAME_JSON_ANY);
+        reg.register_json_any(super::__MCP_TOOL_DEFINITION_PIN_JSON_ANY);
+        reg.register_json_any(super::__MCP_EXECUTION_BINDING_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorizationAttemptIdView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorizationAttemptIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountClaimIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountClaimIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialOperationIdView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialOperationIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InvocationIdView;
-#[doc(inline)]
-pub use self::__buffa::view::InvocationIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRoleNameView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRoleNameOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderScopeView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderScopeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssuerView;
-#[doc(inline)]
-pub use self::__buffa::view::IssuerOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalIdView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DigestView;
-#[doc(inline)]
-pub use self::__buffa::view::DigestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectResourceParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectResourceParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PlatformResourceParentView;
-#[doc(inline)]
-pub use self::__buffa::view::PlatformResourceParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialResourceParentView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialResourceParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorReleaseRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorizationAttemptRefView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorizationAttemptRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ApiDestinationIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ApiDestinationIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ProxyBindingRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HttpRequestRuleView;
-#[doc(inline)]
-pub use self::__buffa::view::HttpRequestRuleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HttpRequestRestrictionsView;
-#[doc(inline)]
-pub use self::__buffa::view::HttpRequestRestrictionsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderResourceRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderResourceRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantedAuthorityView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantedAuthorityOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorityCeilingView;
-#[doc(inline)]
-pub use self::__buffa::view::AuthorityCeilingOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

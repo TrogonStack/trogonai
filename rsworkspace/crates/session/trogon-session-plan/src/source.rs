@@ -15,13 +15,24 @@ pub(crate) fn verify<L: PlanSourceLease>(
     source: &L,
 ) -> Result<(), PlanError> {
     live(source)?;
+    if !matches!(
+        decoded.value().model_access.profile,
+        Some(plan::model_access_profile::Profile::NoManagedAccess(_))
+    ) {
+        return Err(PlanError::UnsupportedRuntime);
+    }
+    verify_runtime(decoder, decoded, source).map(|_| ())
+}
+
+pub(crate) fn verify_runtime<L: PlanSourceLease>(
+    decoder: &RegisteredPlanDecoder,
+    decoded: &DecodedPlan,
+    source: &L,
+) -> Result<agent::AgentConfiguration, PlanError> {
+    live(source)?;
     let plan = decoded.value();
     if plan.candidate.is_set()
         || plan.work.is_set()
-        || !matches!(
-            plan.model_access.profile,
-            Some(plan::model_access_profile::Profile::NoManagedAccess(_))
-        )
         || !matches!(
             plan.compaction.profile,
             Some(plan::compaction_profile::Profile::NoPlatformCompaction(_))
@@ -36,7 +47,7 @@ pub(crate) fn verify<L: PlanSourceLease>(
         return Err(PlanError::OriginalSourceMismatch);
     }
     let original = source.original_configuration()?;
-    if original.is_empty() || original.len() > 65536 {
+    if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
         return Err(PlanError::Limit);
     }
     let actual: [u8; 32] = Sha256::digest(original).into();
@@ -73,7 +84,8 @@ pub(crate) fn verify<L: PlanSourceLease>(
     if plan.effective_runtime_configuration.as_option() != Some(&expected) {
         return Err(PlanError::OriginalSourceMismatch);
     }
-    live(source)
+    live(source)?;
+    Ok(configuration)
 }
 
 pub(crate) fn projection(

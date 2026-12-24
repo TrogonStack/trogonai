@@ -13,7 +13,6 @@ use trogonai_harness_contracts::provider::{
 use trogonai_harness_session::title_generation::{
     DEFAULT_TIMEOUT_MS, install_generated_title, prompt_excerpt, sanitize_generated_title,
 };
-use trogonai_harness_session::{DisplayMetadata, NativeWritableSession};
 use trogonai_harness_types::{Message, ModelId, SessionId};
 
 use crate::active_session::ActiveSessionState;
@@ -74,7 +73,7 @@ pub fn maybe_start_acp_title_task(
     if cfg!(test) || cfg!(target_arch = "wasm32") {
         return;
     }
-    if !connection.session_titles || recovery {
+    if !connection.session_titles || recovery || session.title_call_off.get() {
         return;
     }
     if session.title_task.is_running() {
@@ -118,36 +117,7 @@ pub async fn complete_acp_title_task(session: &ActiveSessionState) {
     if writable.active_id() != &task.session_id {
         return;
     }
-    match writable {
-        NativeWritableSession::Conversation(loaded) => {
-            let _ = install_generated_title(loaded, &history, &title).await;
-        }
-        NativeWritableSession::EventLog(loaded) => {
-            let derived = DisplayMetadata::derive_from_history(&history);
-            let Ok(persisted) = DisplayMetadata::read_sidecar_or_fallback(loaded.store()).await else {
-                return;
-            };
-            let Some(replacement) = generated_event_log_metadata(&persisted, &derived, title) else {
-                return;
-            };
-            let _ = replacement.write_sidecar(loaded.store()).await;
-        }
-    }
-}
-
-fn generated_event_log_metadata(
-    persisted: &DisplayMetadata,
-    derived: &DisplayMetadata,
-    title: String,
-) -> Option<DisplayMetadata> {
-    if persisted.is_present() && (!derived.is_present() || persisted.title() != derived.title()) {
-        return None;
-    }
-    Some(DisplayMetadata::Present {
-        title,
-        preview: derived.preview().map(str::to_owned),
-        origin_workspace_root: derived.origin_workspace_root().map(str::to_owned),
-    })
+    let _ = install_generated_title(writable.conversation_mut(), &history, &title).await;
 }
 
 fn spawn_title_task(

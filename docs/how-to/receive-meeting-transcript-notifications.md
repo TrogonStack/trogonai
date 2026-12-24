@@ -2,7 +2,7 @@
 
 Use this procedure to get a NATS message every time a meeting platform
 finishes a transcript, so a consumer can fetch the transcript and act on it.
-`trogon-gateway` only receives the notification and publishes it to JetStream.
+`trogonai-gateway` only receives the notification and publishes it to JetStream.
 It never downloads the transcript; the consumer does that with its own
 credentials against the platform's API.
 
@@ -19,7 +19,7 @@ body.
 
 Confirm you have:
 
-- A running `trogon-gateway` connected to NATS JetStream. See the
+- A running `trogonai-gateway` connected to NATS JetStream. See the
   [gateway README](https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/platform/trogon-gateway)
   for configuration and routes.
 - For Zoom and Microsoft Teams, a public HTTPS URL that reaches the gateway's

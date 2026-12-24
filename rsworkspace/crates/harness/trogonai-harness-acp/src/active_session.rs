@@ -17,7 +17,7 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
 use trogonai_harness_session::NativeWritableSession;
-use trogonai_harness_session::durable_state::DurableSessionState;
+use trogonai_harness_session::durable_state::{DurableSessionState, RecoveryCheckpoint};
 use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -186,6 +186,8 @@ pub struct SessionSettings {
     pub agent_step_limit: MaxAgentSteps,
     /// The cap on one turn of a child session, beside the session's own.
     pub subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use, a child's as well.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How much of a tool's result the model may be shown.
     pub max_tool_result_bytes: OutputLimit,
     /// Whether this session asks for the model's quicker speed.
@@ -242,7 +244,7 @@ pub struct ActiveSessionState {
     /// The request id a running prompt will answer, once it finishes.
     pub pending_prompt_id: Rc<RefCell<Option<RequestId>>>,
     /// Admission and terminal replay for caller-identified prompts.
-    pub execution_policy: Rc<dyn ExecutionPolicy>,
+    pub execution_policy: Rc<MemoryExecutionPolicy>,
     /// Textual guidance accepted while this session's turn is running.
     pub steering: SessionSteering,
     /// Host-owned portable persistence for this session.
@@ -258,6 +260,14 @@ pub struct ActiveSessionState {
     pub kernel_fresh: Cell<bool>,
     /// Turn usage the libtrogonai kernel checkpoint carries, separate from the ledger.
     pub kernel_turn_usage: Rc<RefCell<ProviderUsage>>,
+    /// The tokens this session has spent across all its turns, held against
+    /// its token ceiling. Seeded at the first prompt this process runs for the
+    /// session, from the reply usage the session already persisted, so a
+    /// reloaded or resumed session goes on from what it spent before.
+    pub tokens_spent: Rc<std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>>,
+    /// Model calls tools made in the current turn and not yet saved as reply
+    /// usage, so a resumed session counts them toward its token ceiling.
+    pub unsaved_tool_usage: Rc<RefCell<Vec<ProviderUsage>>>,
     /// How much of the context window the last reported completion used.
     pub context_used: Rc<Cell<ContextUsed>>,
     /// The conversation's images, already fitted to the session's provider.
@@ -294,6 +304,25 @@ pub struct ActiveSessionState {
     /// The MCP prompt hooks the client configured for this session, and what
     /// they delivered so far.
     pub prompt_hooks: Rc<RefCell<Option<Rc<crate::prompt_hooks::PromptHooks>>>>,
+    /// The project's earlier sessions, once a prompt has read them for the
+    /// `session_history` or `notes_review` setting.
+    pub earlier_sessions: Rc<RefCell<Option<crate::prompt::session_history::EarlierSessions>>>,
+    /// The last request one of this session's turns sent its model, so a
+    /// `/compact` can repeat it and let the provider read the conversation
+    /// from its prompt cache. Cleared when a compaction replaces the history.
+    pub last_turn_request: crate::prompt::context_compaction::LastTurnRequest,
+    /// Keeps the provider's prompt cache warm while the session is idle,
+    /// when the `prompt_cache_keepalive` setting asks for it.
+    pub cache_keepalive: crate::prompt::cache_keepalive::CacheKeepAlive,
+    /// The prompt this session's turns are built from in place of the
+    /// launch's, when the host that embeds the session set one.
+    pub prompt_policy: Rc<RefCell<Option<trogonai_harness_config::PromptPolicy>>>,
+    /// What sees, and may replace, this session's model requests in place of
+    /// the launch's hook, when the host that embeds the session set one.
+    pub model_call_hook: Rc<RefCell<Option<Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>>>>,
+    /// Whether the host that embeds this session turned off the call that
+    /// names it, whatever the `session_titles` setting says.
+    pub title_call_off: Rc<Cell<bool>>,
 }
 
 impl std::fmt::Debug for ActiveSessionState {
@@ -372,7 +401,7 @@ impl ActiveSessionState {
         Ok(state)
     }
 
-    fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
+    pub(crate) fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
         let steers = state
             .pending_inputs()
             .filter(|input| input.input.kind == trogonai_harness_agent::portable_journal::InputKind::Steer)
@@ -511,6 +540,20 @@ impl ActiveSessionState {
 
     /// Admits prompts knowing the operations this stored session already ran.
     fn remembering_operations(mut self) -> Self {
+        let kept = self.log.try_lock().and_then(|log| kept_checkpoint(&self, log.as_ref()));
+        self.execution_policy = self.policy_remembering(kept);
+        self
+    }
+
+    /// Admits prompts knowing the operations of `open`, the turn the
+    /// session's journal holds open, as well as those its history ran.
+    pub(crate) fn remember_open_turn(&mut self, open: RecoveryCheckpoint) {
+        self.execution_policy = self.policy_remembering(Some(open));
+    }
+
+    /// A policy knowing the operations the history ran, and those of the
+    /// turn `open` left unfinished.
+    fn policy_remembering(&self, open: Option<RecoveryCheckpoint>) -> Rc<MemoryExecutionPolicy> {
         let mut operations: Vec<TurnOperation> = self
             .runtime
             .borrow()
@@ -524,13 +567,10 @@ impl ActiveSessionState {
         operations.reverse();
         // A turn in the history is over, so nothing is left to resume.
         give_up(&mut operations);
-        if let Some(log) = self.log.try_lock()
-            && let Some(checkpoint) = kept_checkpoint(&self, log.as_ref())
-        {
-            operations.extend(checkpoint.user.operations);
+        if let Some(open) = open {
+            operations.extend(open.user.operations);
         }
-        self.execution_policy = Rc::new(MemoryExecutionPolicy::remembering(operations));
-        self
+        Rc::new(MemoryExecutionPolicy::remembering(operations))
     }
 
     /// Answers a retry of each operation `user`'s turn settled, when another
@@ -589,6 +629,8 @@ impl ActiveSessionState {
             history_turn_committer,
             kernel_fresh: Cell::new(kernel_fresh),
             kernel_turn_usage: Rc::new(RefCell::new(ProviderUsage::default())),
+            tokens_spent: Rc::default(),
+            unsaved_tool_usage: Rc::default(),
             context_used: Rc::new(Cell::new(ContextUsed::NONE)),
             admitted_images: Rc::default(),
             component_image_snapshots: trogonai_harness_host::private_state::memory::MemoryPrivateDir::new(),
@@ -604,6 +646,12 @@ impl ActiveSessionState {
             contract_request: Rc::default(),
             contract_started: Rc::default(),
             prompt_hooks: Rc::default(),
+            earlier_sessions: Rc::default(),
+            last_turn_request: Default::default(),
+            cache_keepalive: Default::default(),
+            prompt_policy: Rc::default(),
+            model_call_hook: Rc::default(),
+            title_call_off: Rc::default(),
         }
     }
 
@@ -633,10 +681,27 @@ impl ActiveSessionState {
         &self,
         in_flight: Option<trogonai_harness_session::durable_state::RecoveryCheckpoint>,
     ) {
+        self.store_kernel_snapshot(in_flight);
+    }
+
+    /// Latest published boundary, or a committed boundary published now.
+    #[must_use]
+    pub fn kernel_snapshot(&self) -> Arc<KernelSnapshot> {
+        if let Some(latest) = self.latest_kernel_snapshot.borrow().as_ref() {
+            return Arc::clone(latest);
+        }
+        self.store_kernel_snapshot(None)
+    }
+
+    /// Builds the next boundary, keeps it as the latest, and hands it back.
+    fn store_kernel_snapshot(
+        &self,
+        in_flight: Option<trogonai_harness_session::durable_state::RecoveryCheckpoint>,
+    ) -> Arc<KernelSnapshot> {
         let revision = self.kernel_snapshot_revision.get().saturating_add(1);
         self.kernel_snapshot_revision.set(revision);
         let runtime = self.runtime.borrow();
-        *self.latest_kernel_snapshot.borrow_mut() = Some(Arc::new(KernelSnapshot {
+        let snapshot = Arc::new(KernelSnapshot {
             lineage: Arc::from(self.session_id.as_str()),
             revision,
             committed: runtime.shared_history(),
@@ -644,20 +709,9 @@ impl ActiveSessionState {
             in_flight,
             steering: self.steering.snapshot(),
             turn_usage: *self.kernel_turn_usage.borrow(),
-        }));
-    }
-
-    /// Latest published boundary, or a committed boundary published now.
-    #[must_use]
-    pub fn kernel_snapshot(&self) -> Arc<KernelSnapshot> {
-        if self.latest_kernel_snapshot.borrow().is_none() {
-            self.publish_kernel_snapshot(None);
-        }
-        self.latest_kernel_snapshot
-            .borrow()
-            .as_ref()
-            .expect("published above")
-            .clone()
+        });
+        *self.latest_kernel_snapshot.borrow_mut() = Some(Arc::clone(&snapshot));
+        snapshot
     }
 
     /// Reads the settings for a moment.

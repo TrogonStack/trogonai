@@ -14,15 +14,13 @@ docker compose -f "$compose_file" down --remove-orphans
 docker compose -f "$compose_file" up -d --build
 
 healthz="http://127.0.0.1:${SANDBOX_NATS_MONITOR_PORT}/healthz"
-for _ in $(seq 1 60); do
-  curl -fsS "$healthz" >/dev/null 2>&1 && break
-  sleep 1
-done
-curl -fsS "$healthz" >/dev/null
+# One passing answer is enough. NATS answers 503 for a moment while the broker
+# creates its buckets, so a second request after a pass can fail.
+curl -fsS --retry 60 --retry-delay 1 --retry-all-errors "$healthz" >/dev/null
 
 # An empty repository variable still arrives set, and would replace the
 # worker's default instead of falling back to it.
-for name in DAYTONA_BASE_URL DAYTONA_ORGANIZATION_ID; do
+for name in DAYTONA_BASE_URL DAYTONA_ORGANIZATION_ID TROGON_SANDBOX_INSTABOX_API_URL; do
   if [[ -z "${!name:-}" ]]; then
     unset "$name"
   fi
@@ -35,8 +33,16 @@ if [[ "$WORKER" == trogon-sandbox-docker-worker ]]; then
   mkdir -p "$SANDBOX_DOCKER_STATE_DIR"
 fi
 
+if [[ "$WORKER" == trogon-sandbox-instabox-worker ]]; then
+  # Keep the owner identity and dispatch ledger for this run so teardown can
+  # finish cleanup through the worker's normal shutdown path.
+  export TROGON_SANDBOX_INSTABOX_STATE_DIR="$RUNNER_TEMP/instabox-worker-state"
+  mkdir -p "$TROGON_SANDBOX_INSTABOX_STATE_DIR"
+fi
+
 target_dir="$(cd rsworkspace && cargo metadata --locked --format-version 1 --no-deps | jq -r .target_directory)"
 export SANDBOX_NATS_URL="nats://127.0.0.1:${SANDBOX_NATS_PORT}"
+export TROGON_SANDBOX_NATS_URL="$SANDBOX_NATS_URL"
 nohup "$target_dir/release/$WORKER" >"$RUNNER_TEMP/worker.log" 2>&1 &
 echo "$!" >"$RUNNER_TEMP/worker.pid"
 

@@ -38,7 +38,7 @@ with open("/workspace/env.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 fn allow_loopback_policy() -> Result<NetworkPolicy, Box<dyn Error>> {
@@ -99,7 +99,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
         workspace_readonly: false,
         egress_policy: EgressPolicy::Relay(RelayEgress {
             proxy_socket: proxy.socket().to_path_buf(),
-            relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
+            relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))?,
         }),
         extra_binds: vec![ca_bind],
         user: None,

@@ -43,10 +43,7 @@ impl CapturingTraceSink {
     /// Every line written so far, in order, newlines included.
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
-        self.lines
-            .lock()
-            .expect("a trace sink's lines outlive any panic that could poison them")
-            .clone()
+        crate::lock(&self.lines).clone()
     }
 
     /// Everything written so far, concatenated.
@@ -58,10 +55,7 @@ impl CapturingTraceSink {
 
 impl TraceSink for CapturingTraceSink {
     fn write_line(&self, line: &str) {
-        self.lines
-            .lock()
-            .expect("a trace sink's lines outlive any panic that could poison them")
-            .push(line.to_owned());
+        crate::lock(&self.lines).push(line.to_owned());
     }
 }
 

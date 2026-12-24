@@ -57,6 +57,7 @@ pub(crate) async fn write_launcher_config(
     path: &Path,
     config: &LauncherConfig,
 ) -> Result<(), WriteLauncherConfigError> {
+    #[expect(clippy::expect_used, reason = "a launcher configuration always serializes")]
     let text = serde_json::to_vec(config).expect("a launcher configuration always serializes");
     if text.len() > super::MAX_LAUNCHER_CONFIG_BYTES {
         return Err(TmuxLauncherConfigTooLargeError.into());
@@ -75,6 +76,7 @@ pub(crate) async fn write_manifest(
     path: &Path,
     manifest: &ManifestWire,
 ) -> Result<(), PrivateFileError> {
+    #[expect(clippy::expect_used, reason = "a tmux manifest always serializes")]
     let text = serde_json::to_vec(manifest).expect("a tmux manifest always serializes");
     seams.private_files.write(path, &text).await
 }
@@ -217,6 +219,7 @@ pub(crate) async fn write_shell_identity(
         pid: u32::try_from(pid).unwrap_or_default(),
         process_token: token.to_string(),
     };
+    #[expect(clippy::expect_used, reason = "a shell identity always serializes")]
     let text = serde_json::to_vec(&wire).expect("a shell identity always serializes");
     seams.private_files.write(path, &text).await?;
     Ok(())

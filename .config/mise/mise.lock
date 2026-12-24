@@ -2,6 +2,31 @@
 
 lockfile_version = 3
 
+[[tools."aqua:FiloSottile/mkcert"]]
+version = "1.4.4"
+backend = "aqua:FiloSottile/mkcert"
+specifiers = ["1.4.4"]
+
+[tools."aqua:FiloSottile/mkcert"."platforms.linux-arm64"]
+checksum = "sha256:b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0"
+url = "https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-linux-arm64"
+url_api = "https://api.github.com/repos/FiloSottile/mkcert/releases/assets/63709957"
+
+[tools."aqua:FiloSottile/mkcert"."platforms.linux-x64"]
+checksum = "sha256:6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52"
+url = "https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-linux-amd64"
+url_api = "https://api.github.com/repos/FiloSottile/mkcert/releases/assets/63709955"
+
+[tools."aqua:FiloSottile/mkcert"."platforms.macos-arm64"]
+checksum = "sha256:c8af0df44bce04359794dad8ea28d750437411d632748049d08644ffb66a60c6"
+url = "https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-darwin-arm64"
+url_api = "https://api.github.com/repos/FiloSottile/mkcert/releases/assets/63709954"
+
+[tools."aqua:FiloSottile/mkcert"."platforms.macos-x64"]
+checksum = "sha256:a32dfab51f1845d51e810db8e47dcf0e6b51ae3422426514bf5a2b8302e97d4e"
+url = "https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-darwin-amd64"
+url_api = "https://api.github.com/repos/FiloSottile/mkcert/releases/assets/63709952"
+
 [[tools."aqua:cli/cli"]]
 version = "2.104.0"
 backend = "aqua:cli/cli"
@@ -81,6 +106,64 @@ url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_amd64
 url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/726219934"
 provenance = "cosign"
 
+[[tools."aqua:nextest-rs/nextest/cargo-nextest"]]
+version = "0.9.152"
+backend = "aqua:nextest-rs/nextest/cargo-nextest"
+specifiers = ["0.9.152"]
+
+[tools."aqua:nextest-rs/nextest/cargo-nextest"."platforms.linux-arm64"]
+checksum = "sha256:ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07"
+checksum_source = "mise-versions"
+url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/nextest-rs/nextest/releases/assets/745394722"
+
+[tools."aqua:nextest-rs/nextest/cargo-nextest"."platforms.linux-x64"]
+checksum = "sha256:d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a"
+checksum_source = "mise-versions"
+url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/nextest-rs/nextest/releases/assets/745393873"
+
+[tools."aqua:nextest-rs/nextest/cargo-nextest"."platforms.macos-arm64"]
+checksum = "sha256:2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76"
+checksum_source = "mise-versions"
+url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-universal-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/nextest-rs/nextest/releases/assets/745423352"
+
+[tools."aqua:nextest-rs/nextest/cargo-nextest"."platforms.macos-x64"]
+checksum = "sha256:2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76"
+checksum_source = "mise-versions"
+url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-universal-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/nextest-rs/nextest/releases/assets/745423352"
+
+[[tools."aqua:openbao/openbao/bao"]]
+version = "2.6.2"
+backend = "aqua:openbao/openbao/bao"
+specifiers = ["2.6.2"]
+
+[tools."aqua:openbao/openbao/bao"."platforms.linux-arm64"]
+checksum = "sha256:1b408e01f3565ac0cbcb88d637dca271d0515148fb72efdeff4473a34fa50c4e"
+url = "https://github.com/openbao/openbao/releases/download/v2.6.2/openbao_2.6.2_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/openbao/openbao/releases/assets/519666990"
+provenance = "cosign"
+
+[tools."aqua:openbao/openbao/bao"."platforms.linux-x64"]
+checksum = "sha256:8dc11cc5fca0b539a9e352727dacb4e2d304daffcf9a66e0718ac325a20d05aa"
+url = "https://github.com/openbao/openbao/releases/download/v2.6.2/openbao_2.6.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/openbao/openbao/releases/assets/519666884"
+provenance = "cosign"
+
+[tools."aqua:openbao/openbao/bao"."platforms.macos-arm64"]
+checksum = "sha256:4e495376174accc0e014d31e9901f518a974f966850c839f626347eaac05fd52"
+url = "https://github.com/openbao/openbao/releases/download/v2.6.2/openbao_2.6.2_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/openbao/openbao/releases/assets/519666655"
+provenance = "cosign"
+
+[tools."aqua:openbao/openbao/bao"."platforms.macos-x64"]
+checksum = "sha256:64fdf1ce8f410bbc1531d2f0ea142d21b4e755b986542025a00294999a8cfaa5"
+url = "https://github.com/openbao/openbao/releases/download/v2.6.2/openbao_2.6.2_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/openbao/openbao/releases/assets/519666639"
+provenance = "cosign"
+
 [[tools."aqua:oras-project/oras"]]
 version = "1.3.0"
 backend = "aqua:oras-project/oras"
@@ -138,6 +221,35 @@ checksum = "sha256:c89fcb30045d8c394c9d93e96cbbee3aaf2448a48326b417e811eb4e528ed
 checksum_source = "mise-versions"
 url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.darwin-amd64.tar.gz"
 url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/662695728"
+
+[[tools."aqua:taiki-e/cargo-llvm-cov"]]
+version = "0.9.4"
+backend = "aqua:taiki-e/cargo-llvm-cov"
+specifiers = ["0.9.4"]
+
+[tools."aqua:taiki-e/cargo-llvm-cov"."platforms.linux-arm64"]
+checksum = "sha256:ec696360f94e7fca7ab941f4ac234edb5e6172c3132eff7fd6458b240f8d22b9"
+url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/841177400"
+provenance = "github-attestations"
+
+[tools."aqua:taiki-e/cargo-llvm-cov"."platforms.linux-x64"]
+checksum = "sha256:d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482"
+url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/841175572"
+provenance = "github-attestations"
+
+[tools."aqua:taiki-e/cargo-llvm-cov"."platforms.macos-arm64"]
+checksum = "sha256:9e913b05b0c9760dd1149be824af3f57aa2f5123d546f6a15f200bd24f48ae21"
+url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/841177591"
+provenance = "github-attestations"
+
+[tools."aqua:taiki-e/cargo-llvm-cov"."platforms.macos-x64"]
+checksum = "sha256:00bd9128d1212c7643f7a9251313999f38d4ffa0dc1de309b8a83e92b7c54683"
+url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/841177816"
+provenance = "github-attestations"
 
 [[tools.bazel]]
 version = "9.3.2"
@@ -274,6 +386,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-macos.tar.gz"
 url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659810"
 
+[[tools."github:bytecodealliance/wac"]]
+version = "0.12.0"
+backend = "github:bytecodealliance/wac"
+specifiers = ["0.12.0"]
+
+[tools."github:bytecodealliance/wac"."platforms.linux-arm64"]
+checksum = "sha256:80fe01c4cbf1e59526069d46f51a8a396be6f8df09ecc060d949181a317c08f5"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-aarch64-unknown-linux-musl"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601406299"
+
+[tools."github:bytecodealliance/wac"."platforms.linux-x64"]
+checksum = "sha256:7cd490edbd452221ef89e6750fc43eacc9b71b1242095eb577cb9a3bf0d3beda"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-x86_64-unknown-linux-musl"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601405555"
+
+[tools."github:bytecodealliance/wac"."platforms.macos-arm64"]
+checksum = "sha256:891af0e6d591481daed3a7c52a3dc20fd34cc326e6e955d4c8fd85c4b1835e3d"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-aarch64-apple-darwin"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601403279"
+
+[tools."github:bytecodealliance/wac"."platforms.macos-x64"]
+checksum = "sha256:805ff57132b81dfcd1f25632e5928eac1d5a1e1a32dead48e73f108571da4e17"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-x86_64-apple-darwin"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601406131"
+
 [[tools."github:bytecodealliance/wasm-tools"]]
 version = "1.261.0"
 backend = "github:bytecodealliance/wasm-tools"
@@ -331,6 +472,17 @@ checksum = "sha256:2c1e5cd3be644005d27543d7d83a32dbba36eb285bc12678818709938a63a
 url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789561"
 provenance = "github-attestations"
+
+[[tools."github:leanprover/lean4"]]
+version = "4.35.0-rc4"
+backend = "github:leanprover/lean4"
+specifiers = ["4.35.0-rc4"]
+
+[tools."github:leanprover/lean4"."platforms.linux-x64"]
+checksum = "sha256:e78e14c54c39a145945833cfcdb219458d650c210847a90dcef8fa8ff05ab51a"
+checksum_source = "mise-versions"
+url = "https://github.com/leanprover/lean4/releases/download/v4.35.0-rc4/lean-4.35.0-rc4-linux.tar.zst"
+url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/615671678"
 
 [[tools."github:mattzcarey/everystate"]]
 version = "0.4.2"
@@ -520,25 +672,31 @@ url = "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform
 url_api = "https://api.github.com/repos/yannh/kubeconform/releases/assets/438612679"
 
 [[tools.node]]
-version = "26.3.0"
+version = "26.15.1"
 backend = "core:node"
-specifiers = ["26.3.0"]
+specifiers = ["26.15.1"]
 
 [tools.node."platforms.linux-arm64"]
-checksum = "sha256:b2e01f65905c24cb5dd19c4cfbfefe0118e0504c170cc18beac343a2abbb59bd"
-url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-linux-arm64.tar.gz"
+checksum = "sha256:445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.gz"
 
 [tools.node."platforms.linux-x64"]
-checksum = "sha256:a6e65cc653e40c1653b77742f9185dbce3ff1f99fa2746d211bddb53530ef206"
-url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-linux-x64.tar.gz"
+checksum = "sha256:1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.gz"
 
 [tools.node."platforms.macos-arm64"]
-checksum = "sha256:77ef7f7a15aa757c2ca19d63cf41c8d9eb3b18590ebc6883871310787d8c6b6c"
-url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-arm64.tar.gz"
+checksum = "sha256:61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz"
 
 [tools.node."platforms.macos-x64"]
-checksum = "sha256:7453bd54a17bdc656e2e784d702f6eeb224fb517965e6f8c5a31a88c83d3804c"
-url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-x64.tar.gz"
+checksum = "sha256:e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz"
+
+[[tools."npm:skills"]]
+version = "1.10.1"
+aube = { path = "locks/npm-skills/1.10.1", digest = "sha256:ba1c271c03579543a79a5f4fe306496018ea6b198ac9827d11584331f124c272" }
+backend = "npm:skills"
+specifiers = ["1.10.1"]
 
 [[tools.pnpm]]
 version = "11.5.1"
@@ -595,7 +753,7 @@ backend = "core:rust"
 specifiers = ["1.100.1"]
 
 [tools.rust.options]
-components = "clippy,llvm-tools-preview,rustfmt"
+components = "clippy,llvm-tools,rustfmt"
 profile = "minimal"
 targets = "wasm32-unknown-unknown,wasm32-wasip2"
 

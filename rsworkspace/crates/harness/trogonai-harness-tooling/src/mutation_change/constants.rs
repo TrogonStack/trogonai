@@ -11,4 +11,4 @@ pub(super) const PREVIEW_TOO_LARGE: &str = "file mutation preparation failed: di
 pub(super) const TOTAL_CONTENT_TOO_LARGE: &str =
     "file mutation preparation failed: content proof exceeds the 32 MiB preparation limit";
 
-pub(super) const POSTIMAGE_TOO_LARGE: &str = "edit_file failed: postimage exceeds the 16 MiB preparation limit";
+pub(super) const POSTIMAGE_TOO_LARGE: &str = "postimage exceeds the 16 MiB preparation limit";

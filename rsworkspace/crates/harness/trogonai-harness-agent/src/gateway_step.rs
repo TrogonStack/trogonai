@@ -15,7 +15,7 @@ use trogonai_harness_gateway::capabilities::Capabilities;
 use trogonai_harness_gateway::{CallOrigin, HttpStatus, TracedNetworkCall};
 use trogonai_harness_host::{CancelToken, Clock};
 use trogonai_harness_text::boundary::prefix_by_bytes;
-use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
+use trogonai_harness_types::completion::{Disposition, ProviderCompletion, ProviderFailureCause};
 use trogonai_harness_types::memory::{StoredOutput, ToolResultMemory};
 use trogonai_harness_types::{FinishReason, Message, ModelFailureDiagnostic, TokenCount, ToolName, TurnTokens};
 
@@ -244,7 +244,9 @@ pub async fn stream_gateway_completion(
         clock: step.telemetry.is_some().then_some(step.clock),
         at: None,
     };
-    let outcome = drive(provider, request, step.cancel, step.interrupt, &mut timed).await;
+    let outcome = drive(provider, request, step.cancel, step.interrupt, &mut timed)
+        .await
+        .and_then(quota_refused_in_stream);
     let first_output_at = timed.at;
     let error = match outcome {
         Ok(completion) => {
@@ -288,6 +290,17 @@ pub async fn stream_gateway_completion(
         error,
         metric: Box::new(metric),
     })
+}
+
+/// A stream the provider ended on a spend cap is the same refusal as a 429
+/// quota body, so it settles as that error and the turn ends the same way
+/// whichever way the refusal arrived.
+pub(crate) fn quota_refused_in_stream(completion: ProviderCompletion) -> Result<ProviderCompletion, ProviderError> {
+    if completion.provider_failure_cause == Some(ProviderFailureCause::QuotaExhausted) {
+        Err(ProviderError::QuotaExhausted)
+    } else {
+        Ok(completion)
+    }
 }
 
 /// Drives one provider stream to its settled completion.
@@ -846,22 +859,13 @@ pub async fn snapshot_dynamic_tools(
                     if definition.name != tool.name || definition.mcp_binding.is_none() {
                         return Err(InvalidDynamicToolSchemaError);
                     }
-                    record_selected_dynamic_tool(
-                        selected,
-                        &SelectedDynamicTool {
-                            name: definition.name,
-                            schema_json: definition.schema_json,
-                            mcp_binding: definition.mcp_binding,
-                        },
-                    )?;
-                    offered.push(
-                        selected
-                            .as_slice()
-                            .iter()
-                            .find(|entry| entry.name == tool.name)
-                            .expect("the updated tool was just recorded")
-                            .clone(),
-                    );
+                    let updated = SelectedDynamicTool {
+                        name: definition.name,
+                        schema_json: definition.schema_json,
+                        mcp_binding: definition.mcp_binding,
+                    };
+                    record_selected_dynamic_tool(selected, &updated)?;
+                    offered.push(updated);
                     continue;
                 }
             }
@@ -1072,13 +1076,13 @@ impl AttemptRecovery {
         self.replay_safe
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()
@@ -1126,9 +1130,9 @@ impl FirstCallToolChoice {
 /// What a step knows when it decides what tools to put in front of the model.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolExposureInput<'first> {
-    /// Whether this step offers the model no tools, because it is a last
+    /// Whether this step lets the model call no tool, because it is a last
     /// word: the one permission recovery allows, or a step-limit wrap-up.
-    pub withholds_tools: bool,
+    pub forbids_tool_calls: bool,
     /// What this attempt is recovering from, when it is recovering from
     /// anything.
     pub recovery: Option<Strategy>,
@@ -1140,12 +1144,8 @@ pub struct ToolExposureInput<'first> {
 
 /// What one request shows the model, and what it asks the model to do with it.
 ///
-/// Getting any one of the four wrong shows tools to a step that may not call them, so all four
-/// are one answer here. The serialized tool list is the same answer once more, and
-/// [`RuntimeConfig::advertised_tools_json`] already gives it.
-///
-/// [`RuntimeConfig::advertised_tools_json`]:
-/// crate::runtime_config::RuntimeConfig::advertised_tools_json
+/// Getting any one of the three wrong lets a step call a tool it may not, or changes the tool
+/// list a cached prompt began with, so all three are one answer here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepToolExposure {
     tools: Vec<ToolSpec>,
@@ -1157,22 +1157,17 @@ impl StepToolExposure {
     /// Settles what this request advertises and what it asks for.
     ///
     /// A step giving the turn its last word, for permission recovery or a
-    /// step-limit wrap-up, advertises nothing and asks for nothing, whatever
-    /// else is true of it. A step re-establishing
-    /// what a tool actually did asks for no call either, because the answer it
-    /// wants is a description rather than another call. Otherwise the turn's
-    /// configured first-call choice applies while it is still unspent, and
-    /// after that the model is left to choose.
+    /// step-limit wrap-up, asks for no call, whatever else is true of it, and
+    /// so does a step re-establishing what a tool actually did, because the
+    /// answer it wants is a description rather than another call. Both still
+    /// advertise the same tools as the steps before them: the tool list leads
+    /// the cached prompt, so dropping it would restart the cache and discard
+    /// every earlier thinking block. Otherwise the turn's configured
+    /// first-call choice applies while it is still unspent, and after that
+    /// the model is left to choose.
     #[must_use]
     pub fn decide(offered: Vec<ToolSpec>, dynamic: &SelectedDynamicTools, input: ToolExposureInput<'_>) -> Self {
-        if input.withholds_tools {
-            return Self {
-                tools: Vec::new(),
-                dynamic: Vec::new(),
-                choice: ToolChoice::None,
-            };
-        }
-        let choice = if input.recovery == Some(Strategy::ReconcileTool) {
+        let choice = if input.forbids_tool_calls || input.recovery == Some(Strategy::ReconcileTool) {
             ToolChoice::None
         } else {
             input.first_call.applying_to(input.vision).unwrap_or(ToolChoice::Auto)
@@ -1200,12 +1195,6 @@ impl StepToolExposure {
     #[must_use]
     pub const fn choice(&self) -> &ToolChoice {
         &self.choice
-    }
-
-    /// The advertised tools, released from the exposure.
-    #[must_use]
-    pub fn into_tools(self) -> Vec<ToolSpec> {
-        self.tools
     }
 }
 
@@ -1377,13 +1366,13 @@ impl RefusedAttempt {
         self.decision
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()
@@ -1497,13 +1486,13 @@ impl UnfinishedAnswer {
         self.showed_text
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()

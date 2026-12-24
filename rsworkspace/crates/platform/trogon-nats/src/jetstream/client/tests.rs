@@ -7,8 +7,6 @@ use async_nats::jetstream::message::OutboundMessage;
 use async_nats::jetstream::{self, AckKind, kv, stream};
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
-use testcontainers_modules::nats::{Nats, NatsServerCmd};
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
 
 use super::NatsJetStreamClient;
 use crate::jetstream::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRef};
@@ -20,31 +18,21 @@ use crate::jetstream::traits::{
     JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher,
     JetStreamSubjectPurger, ProvisionedStreamField, PurgeOutcome,
 };
+use crate::test_support::JetStreamTestServer;
 
 struct Broker {
-    _container: ContainerAsync<Nats>,
+    _server: JetStreamTestServer,
     connection: async_nats::Client,
     client: NatsJetStreamClient,
 }
 
 impl Broker {
     async fn start() -> Self {
-        let container = Nats::default()
-            .with_tag("2.14.2-alpine")
-            .with_cmd(&NatsServerCmd::default().with_jetstream())
-            .start()
-            .await
-            .expect("start NATS with message TTL support");
-        let host = container.get_host().await.expect("NATS host");
-        let port = container.get_host_port_ipv4(4222).await.expect("NATS port");
-        let connection = async_nats::ConnectOptions::new()
-            .connection_timeout(Duration::from_secs(2))
-            .connect(format!("{host}:{port}"))
-            .await
-            .expect("connect NATS");
+        let server = JetStreamTestServer::start().await;
+        let connection = server.client().await;
         let client = NatsJetStreamClient::new(jetstream::new(connection.clone()));
         Self {
-            _container: container,
+            _server: server,
             connection,
             client,
         }

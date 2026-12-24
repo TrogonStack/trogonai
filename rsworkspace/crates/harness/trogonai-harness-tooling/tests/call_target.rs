@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What the rules are read against, for each of the three kinds of call.
 
 use std::path::Path;
@@ -5,9 +7,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    CapturedCommandHost, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
-    ToolSpec,
+    CapturedCommandHost, FileMutationTool, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome,
+    ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_mcp::runtime::{
@@ -15,7 +18,7 @@ use trogonai_harness_mcp::runtime::{
     SearchResult, ToolSchemaResult, ValidationResult,
 };
 use trogonai_harness_permissions::command_effect::TargetOs;
-use trogonai_harness_permissions::target::{CallTarget, CallTargets, TargetRole, WorkspaceTargets};
+use trogonai_harness_permissions::target::{CallTarget, CallTargets, TargetError, TargetRole, WorkspaceTargets};
 use trogonai_harness_tooling::{
     AdvertisedDynamicTools, CallJudgement, CallTargetError, CommandHost, DynamicToolCatalog, NoDynamicTools, Registry,
 };
@@ -26,6 +29,7 @@ use trogonai_harness_workspace::{PathResolver, WorkspaceRoot};
 struct Declared {
     spec: ToolSpec,
     commands: bool,
+    edits: bool,
 }
 
 impl Declared {
@@ -37,13 +41,20 @@ impl Declared {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target,
+                permission_category: None,
             },
             commands: false,
+            edits: false,
         }
     }
 
     const fn running_commands(mut self) -> Self {
         self.commands = true;
+        self
+    }
+
+    const fn editing_files(mut self) -> Self {
+        self.edits = true;
         self
     }
 }
@@ -65,6 +76,27 @@ impl Tool for Declared {
     fn captured_command_host(&self) -> CapturedCommandHost {
         CapturedCommandHost::Native
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.edits.then_some(self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Declared {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let text = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
+        };
+        Ok(MutationInput::edit(
+            text("path")?,
+            text("old_string")?,
+            text("new_string")?,
+        ))
+    }
 }
 
 /// A protocol advertising one tool.
@@ -83,6 +115,8 @@ fn registry() -> Registry {
         Declared::new("run_command", PermissionTarget::CommandCwd).running_commands(),
         Declared::new("read_file", PermissionTarget::PathExisting),
         Declared::new("web_search", PermissionTarget::ToolName),
+        Declared::new("patch_file", PermissionTarget::PathExisting).editing_files(),
+        Declared::new("write_file", PermissionTarget::PathCreateParent),
     ] {
         registry
             .register(Arc::new(tool) as Arc<dyn Tool>)
@@ -94,6 +128,7 @@ fn registry() -> Registry {
 fn files() -> MemoryFileSystem {
     MemoryFileSystem::new()
         .with_directory("/w")
+        .with_directory("/w/q::git log")
         .with_file("/w/src/lib.rs", "")
 }
 
@@ -175,6 +210,43 @@ fn for_live_authority(tool: &str, arguments: &serde_json::Value) -> Result<CallT
     block_on(judgement.live_authority_target(&name(tool), arguments))
 }
 
+fn patching() -> serde_json::Value {
+    serde_json::json!({ "path": "src/lib.rs", "old_string": "a", "new_string": "b" })
+}
+
+#[test]
+fn a_tool_declaring_a_change_under_another_name_is_judged_by_the_change_and_not_a_target() {
+    let refused = judged("patch_file", &patching()).expect_err("a declared change has no target");
+
+    assert!(
+        matches!(
+            &refused,
+            CallTargetError::Target(TargetError::TypedMutationRequired(tool)) if tool.as_str() == "patch_file"
+        ),
+        "{refused:?}"
+    );
+    let inherited =
+        for_live_authority("patch_file", &patching()).expect_err("nor does an inherited authority give one");
+    assert!(
+        matches!(
+            &inherited,
+            CallTargetError::Target(TargetError::TypedMutationRequired(_))
+        ),
+        "{inherited:?}"
+    );
+}
+
+#[test]
+fn a_tool_named_like_a_change_without_declaring_one_is_judged_by_its_path() {
+    let (one, _) = judged(
+        "write_file",
+        &serde_json::json!({ "path": "src/new.rs", "content": "fn main() {}" }),
+    )
+    .expect("an undeclared tool is judged by the path it names");
+
+    assert!(one.as_str().starts_with("/w/src"), "{}", one.as_str());
+}
+
 #[test]
 fn a_call_that_names_a_path_is_judged_by_the_path() {
     let (one, all) = judged("read_file", &serde_json::json!({ "path": "src/lib.rs" })).expect("the file is there");
@@ -191,6 +263,38 @@ fn a_command_is_judged_by_where_it_runs_and_what_it_is() {
     assert_eq!(one.as_str(), "/w::@trogonai-terminal-env:user:8:/bin/zsh::npm test");
     assert_eq!(all.count(), 1);
     assert_eq!(all.primary().target, one);
+}
+
+#[test]
+fn a_command_whose_directory_holds_two_colons_is_not_judged() {
+    // Read back at its first `::`, `/w/q::git log::<identity>` would be
+    // matched against the rules as `git log::...`, which `bash: git *` allows.
+    let judged = judged(
+        "run_command",
+        &serde_json::json!({ "command": "rm -rf x", "cwd": "q::git log" }),
+    );
+
+    assert!(
+        matches!(judged, Err(CallTargetError::AmbiguousCommand(_))),
+        "{judged:?}"
+    );
+}
+
+#[test]
+fn a_command_spelled_like_an_encoded_environment_is_not_judged() {
+    // Stripped as if it were an encoded environment, this is matched against
+    // the rules as `git status`, while the shell runs `rm -rf x`.
+    for command in [
+        "@trogonai-terminal-env:x:11:;rm -rf x;#::git status",
+        "@trogonai-shell-mode:tty:git status",
+    ] {
+        let judged = judged("run_command", &serde_json::json!({ "command": command }));
+
+        assert!(
+            matches!(judged, Err(CallTargetError::AmbiguousCommand(_))),
+            "{command}: {judged:?}"
+        );
+    }
 }
 
 #[test]

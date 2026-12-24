@@ -137,6 +137,7 @@ fn read() -> Arc<Read> {
             }),
             risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
             permission_target: trogonai_harness_contracts::PermissionTarget::PathExisting,
+            permission_category: None,
         },
         calls: AtomicUsize::new(0),
     })

@@ -67,6 +67,10 @@ pub struct SessionJournal {
     attached: Rc<Cell<bool>>,
     fenced: Rc<Cell<bool>>,
     active_input: Rc<RefCell<Option<JournalInputId>>>,
+    /// Names this opening's prompts apart from every earlier one's: a client
+    /// numbers its requests from one again on each connection, so a journal
+    /// reopened by a later connection already holds the same request ids.
+    input_scope: Rc<RefCell<Option<String>>>,
     authority: Rc<RefCell<Option<crate::worker_handoff::WorkerAuthority>>>,
     pub(crate) recorded_read_readmission: Rc<RefCell<Option<crate::recorded_read_resume::RecordedReadReadmission>>>,
     pub(crate) recorded_read_generation: Rc<Cell<u64>>,
@@ -166,6 +170,12 @@ impl SessionJournal {
         Ok(())
     }
 
+    /// Names the prompts accepted from here on with `scope`, as well as their
+    /// request id.
+    pub(crate) fn scope_inputs(&self, scope: String) {
+        *self.input_scope.borrow_mut() = Some(scope);
+    }
+
     /// Whether this session has portable persistence.
     #[must_use]
     pub fn is_attached(&self) -> bool {
@@ -188,12 +198,17 @@ impl SessionJournal {
 
     /// Copies acknowledged state without granting execution authority.
     pub async fn state(&self) -> Option<JournalState> {
+        self.confirmed_state().await.ok()
+    }
+
+    /// [`Self::state`], keeping why the stored journal could not be confirmed.
+    pub(crate) async fn confirmed_state(&self) -> Result<JournalState, JournalError> {
         let mut owner = self.owner.lock().await;
-        let journal = owner.as_mut()?;
-        if self.authority.borrow().is_some() && journal.merge_inputs().await.is_err() {
-            return None;
+        let journal = owner.as_mut().ok_or(JournalError::Invalid)?;
+        if self.authority.borrow().is_some() {
+            journal.merge_inputs().await?;
         }
-        Some(journal.state().clone())
+        Ok(journal.state().clone())
     }
 
     pub(crate) async fn replace_history(
@@ -311,7 +326,7 @@ impl SessionJournal {
         }
         self.ready().await?;
         let meta = &params["_meta"]["trogonai"];
-        let state = self.state().await.ok_or(JournalError::Invalid)?;
+        let state = self.confirmed_state().await?;
         if meta["journalResume"].as_bool() == Some(true) {
             if state.open_turn().is_none() {
                 return Err(JournalError::Invalid);
@@ -329,7 +344,10 @@ impl SessionJournal {
             .map_err(|_| JournalError::Invalid)?;
         let id = match meta["journalInputId"].as_str() {
             Some(id) => JournalInputId::new(id)?,
-            None => JournalInputId::new(format!("prompt/{request_id}"))?,
+            None => match self.input_scope.borrow().as_deref() {
+                Some(scope) => JournalInputId::new(format!("prompt/{scope}/{request_id}"))?,
+                None => JournalInputId::new(format!("prompt/{request_id}"))?,
+            },
         };
         let existing = state.inputs().iter().find(|stored| stored.input.id == id);
         if let Some(existing) = existing {
@@ -560,7 +578,7 @@ impl SessionJournal {
         if !self.is_attached() {
             return Ok(turn);
         }
-        let state = self.state().await.ok_or(JournalError::Invalid)?;
+        let state = self.confirmed_state().await?;
         if let Some(execution) = turn.execution_mut() {
             durable_execution(execution);
         }
@@ -695,6 +713,10 @@ impl trogonai_harness_contracts::provider::StreamProvider for RerunProvider {
         request: trogonai_harness_contracts::provider::ProviderRequest,
     ) -> Result<trogonai_harness_contracts::provider::EventStream, trogonai_harness_contracts::provider::ProviderError>
     {
+        #[expect(
+            clippy::expect_used,
+            reason = "a poisoned lock means another thread already panicked mid-update"
+        )]
         let call = self.call.lock().expect("rerun provider poisoned").take();
         if let Some(call) = call {
             return Ok(Box::pin(futures_util::stream::iter([
@@ -732,6 +754,11 @@ impl trogonai_harness_agent::script_run::ScriptReplayJournal for SessionJournal 
     async fn recorded(&self, call: &ToolCallId) -> Option<trogonai_harness_agent::portable_journal::ScriptRecord> {
         let owner = self.owner.lock().await;
         owner.as_ref()?.state().open_turn()?.script(call).cloned()
+    }
+
+    async fn interrupted(&self, call: &ToolCallId) -> Option<trogonai_harness_agent::portable_journal::ScriptStart> {
+        let owner = self.owner.lock().await;
+        owner.as_ref()?.state().open_turn()?.interrupted_script(call).cloned()
     }
 
     async fn started(&self, start: trogonai_harness_agent::portable_journal::ScriptStart) {

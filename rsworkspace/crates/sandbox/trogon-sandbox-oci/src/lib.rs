@@ -1,6 +1,7 @@
 //! Typed, digest-verifying OCI registry client for sandbox snapshot artifacts.
 
 mod annotations;
+mod artifact_manifest;
 mod artifact_pull_limits;
 mod artifact_type_label;
 mod auth;
@@ -33,6 +34,7 @@ mod push_target;
 mod readiness;
 mod references;
 mod referrers;
+mod registry_client;
 mod registry_credentials;
 mod registry_host;
 mod registry_host_error;
@@ -47,9 +49,11 @@ mod transport;
 mod wasm_component;
 
 pub use annotations::Annotations;
+pub use artifact_manifest::ArtifactManifest;
 pub use artifact_pull_limits::ArtifactPullLimits;
 pub use artifact_type_label::artifact_type_label;
 pub use client::OciClient;
+pub use constants::{MANIFEST_DELETE_TIMEOUT, REGISTRY_IDLE_TIMEOUT};
 pub use container_pull_limits::ContainerPullLimits;
 pub use docker_config_source::DockerConfigSource;
 pub use image_readiness::ImageReadiness;
@@ -62,6 +66,7 @@ pub use oci_metrics::OciMetrics;
 pub use pulled_artifact::PulledArtifact;
 pub use push_receipt::PushReceipt;
 pub use push_target::build_push_target;
+pub use registry_client::RegistryClient;
 pub use registry_credentials::RegistryCredentials;
 pub use registry_host::RegistryHost;
 pub use registry_host_error::RegistryHostError;

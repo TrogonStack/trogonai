@@ -1,5 +1,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/wasm_conformance/mod.rs"]
+pub(crate) mod wasm_conformance;
+#[path = "support/wasm_fixture/mod.rs"]
+mod wasm_fixture;
 use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "support/public_stack.rs"]
@@ -30,6 +34,14 @@ use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, Ve
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // With `harness = false` libtest does not answer `--list`, so test runners such as nextest would run the
+    // whole scenario while listing and read its log lines as test names. Answer it the way libtest does.
+    if std::env::args_os().any(|arg| arg == "--list") {
+        if !std::env::args_os().any(|arg| arg == "--ignored") {
+            writeln!(std::io::stdout().lock(), "signed_worker: test")?;
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new("--auth-fixture-preflight-only")) {
         let scratch = tempfile::tempdir()?;
         public_stack::auth_preflight_only(scratch.path()).await?;
@@ -306,6 +318,16 @@ fn apply_test_max_leases(command: &mut tokio::process::Command, capacity: Option
     }
 }
 
+const PUBLIC_PRELUDE_CPU_SECONDS: u32 = 60;
+const SNAPSHOT_PRELUDE_CPU_SECONDS: u32 = 120;
+
+fn managed_prelude_cpu_seconds(sdk_probe: Option<&OsStr>) -> u32 {
+    match sdk_probe.map(Path::new).and_then(Path::file_name) {
+        Some(name) if name == "darwin-cold.mjs" => SNAPSHOT_PRELUDE_CPU_SECONDS,
+        _ => PUBLIC_PRELUDE_CPU_SECONDS,
+    }
+}
+
 fn validate_test_max_leases(dir: &Path) -> Result<()> {
     ensure!(parse_test_max_leases(None)?.is_none(), "default test capacity changed");
     for value in ["1", "2", "3"] {
@@ -320,7 +342,9 @@ fn validate_test_max_leases(dir: &Path) -> Result<()> {
             "invalid test capacity accepted"
         );
     }
-    let invalid = parse_test_max_leases(Some(OsStr::new("65536"))).unwrap_err();
+    let Err(invalid) = parse_test_max_leases(Some(OsStr::new("65536"))) else {
+        anyhow::bail!("invalid test capacity accepted");
+    };
     ensure!(
         std::error::Error::source(&invalid).is_some_and(|source| source.is::<std::num::ParseIntError>()),
         "test capacity lost typed parse error"
@@ -391,6 +415,20 @@ async fn signed_worker() -> Result<()> {
         None => fixture_manifest(dir)?,
     };
     let manifest_json: Value = serde_json::from_reader(File::open(&manifest)?)?;
+    wasm_fixture::verify_module(
+        &manifest_json,
+        first_party,
+        SystemEnv.var_os("SANDBOX_ARM64_CORE").as_deref(),
+    )?;
+    let conformance_enabled = first_party || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some();
+    let conformance_utils = if conformance_enabled {
+        wasm_conformance::load(
+            wasm_fixture::mode(&manifest_json),
+            SystemEnv.var_os(wasm_conformance::UTILS_ENV).as_deref(),
+        )?
+    } else {
+        None
+    };
     let managed_slots = SystemEnv
         .var_os("TROGON_SANDBOX_TEST_MANAGED_WORKSPACE_SLOTS_CONFIG")
         .map(PathBuf::from);
@@ -434,7 +472,7 @@ async fn signed_worker() -> Result<()> {
     };
     let heartbeat = subjects::worker_heartbeat(provider, &worker);
     let mut heartbeats = client.subscribe(heartbeat).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mut worker_command = tokio::process::Command::new(&worker_program);
     public_stack::nats_role_fixture::worker_connection(&mut worker_command, server.address())?;
     worker_command
@@ -447,6 +485,7 @@ async fn signed_worker() -> Result<()> {
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(key_config.path())
+        .env_remove("TROGON_SANDBOX_WASM_BOOT_DIAGNOSTICS")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("TROGON_SANDBOX_TEST_BOOT_GATE", dir.join("boot-delay"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
@@ -490,7 +529,7 @@ async fn signed_worker() -> Result<()> {
     );
     let target = json!({"worker_id":worker,"attempt_id":scope.attempt_id,"epoch":scope.epoch});
     let identity = json!({"lease_id":lease,"provider":provider,"target":target});
-    let cpu_seconds = 60;
+    let cpu_seconds = managed_prelude_cpu_seconds(SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE").as_deref());
     let payload = json!({"lease_id": lease, "target":target, "request":{
         "tenant":scope.tenant,"provider_pref":[provider],"spec":{
             "image":{"kind":"registry","reference":manifest_json["image"]},"workspace":{"empty":{}},
@@ -568,7 +607,7 @@ async fn signed_worker() -> Result<()> {
             && std::fs::read_dir(state.join("cold-snapshots"))?.next().is_none(),
         "guest state survived cleanup"
     );
-    if first_party || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some() {
+    if conformance_enabled {
         let mut target = trogon_sandbox_conformance::Target::new(client.clone(), provider)
             .for_worker(&serde_json::from_value(advertised.clone())?)?;
         target.timeout = timeout;
@@ -579,6 +618,9 @@ async fn signed_worker() -> Result<()> {
         target.file_root = "/tmp".to_owned();
         target.file_ops = manifest_json["structured_file_ops"].as_bool().unwrap_or(false);
         target.checkpoint_running_unsupported = !manifest_json["cold_disk_snapshots"].is_object();
+        if let Some(utils) = conformance_utils {
+            target = target.with_uploaded_utils(wasm_conformance::GUEST_UTILS_PATH, utils);
+        }
         let failures = trogon_sandbox_conformance::run_suite(&target).await;
         for failure in &failures {
             report_conformance_failure(failure);
@@ -677,7 +719,7 @@ async fn restart_cleanup_scope(
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat(ProviderKind::DarwinVm, worker))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let mut command = tokio::process::Command::new(program);
     public_stack::nats_role_fixture::worker_connection(&mut command, nats_address)?;
     apply_test_max_leases(&mut command, max_leases);
@@ -691,6 +733,7 @@ async fn restart_cleanup_scope(
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(terminal_signer)
+        .env_remove("TROGON_SANDBOX_WASM_BOOT_DIAGNOSTICS")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env("SANDBOX_FENCE_EPOCH", "require")

@@ -1,5 +1,6 @@
 //! Bound-world linking/query and generated host implementation proofs.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -34,7 +35,7 @@ use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::{
 };
 use trogonai_harness_wasmtime_host::durable_bound_embed::trogonstack::trogonai_provider::host_provider_binding as binding;
 use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::agent::{
-    Disposition, Observation, SessionError, SessionEvent, TextOrigin, TurnOutcome,
+    CommandResult, Disposition, Observation, SessionError, SessionEvent, TextOrigin, TurnOutcome,
 };
 use trogonai_harness_wasmtime_host::host_provider_service::DurableProviderRegistration;
 use trogonai_harness_wasmtime_host::provider_component::trogonstack::trogonai_provider::types as wit;
@@ -136,6 +137,8 @@ impl HostPolicy for Policy {
 }
 #[derive(Default)]
 struct Backend {
+    interrupt_after_delta: AtomicBool,
+    withdraw_on_completion: OnceLock<Arc<Policy>>,
     model_reads: AtomicUsize,
     starts: AtomicUsize,
     admissions: AtomicUsize,
@@ -150,6 +153,7 @@ struct StreamObservations {
 }
 struct BackendEvents {
     events: VecDeque<Result<StreamEvent, ProviderError>>,
+    withdraw_on_completion: Option<Arc<Policy>>,
     observations: Arc<StreamObservations>,
 }
 impl Stream for BackendEvents {
@@ -160,6 +164,9 @@ impl Stream for BackendEvents {
             if matches!(completion.finish_reason.as_ref(), Some(FinishReason::Stop)))
         {
             self.observations.stop_yields.fetch_add(1, Ordering::SeqCst);
+            if let Some(policy) = self.withdraw_on_completion.take() {
+                policy.deny_sessions.store(true, Ordering::SeqCst);
+            }
         }
         if event.is_some() {
             self.observations.yielded.fetch_add(1, Ordering::SeqCst);
@@ -190,14 +197,20 @@ impl HostProviderBackend for Backend {
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
         self.admissions.fetch_add(1, Ordering::SeqCst);
+        let terminal = if self.interrupt_after_delta.load(Ordering::SeqCst) {
+            Err(ProviderError::OutcomeUnknown("internal delivery diagnostic".into()))
+        } else {
+            Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+                content: Some("actual bound backend event".to_owned()),
+                finish_reason: Some(FinishReason::Stop),
+                ..ProviderCompletion::default()
+            })))
+        };
         Ok(Box::pin(BackendEvents {
+            withdraw_on_completion: self.withdraw_on_completion.get().cloned(),
             events: VecDeque::from([
                 Ok(StreamEvent::Content("actual bound backend event".to_owned())),
-                Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
-                    content: Some("actual bound backend event".to_owned()),
-                    finish_reason: Some(FinishReason::Stop),
-                    ..ProviderCompletion::default()
-                }))),
+                terminal,
             ]),
             observations: self.observations.clone(),
         }))
@@ -264,6 +277,10 @@ fn state(bound: bool) -> (HostState, Arc<Backend>, Arc<Policy>, Arc<HostProvider
     (state, backend, policy, service)
 }
 impl Fixture {
+    fn withdraw_on_completion(&self) {
+        assert!(self.backend.withdraw_on_completion.set(self.policy.clone()).is_ok());
+    }
+
     async fn new(bound: bool, artifact: &Path) -> Self {
         let (engine, component) = component(artifact);
         let (state, backend, policy, service) = state(bound);
@@ -333,16 +350,7 @@ impl Drop for Collect {
     }
 }
 
-#[cfg_attr(
-    trogonai_skip_component_tests,
-    ignore = "requires official trogonai-durable-bound-embed.wasm"
-)]
-#[tokio::test]
-async fn generated_host_implementation_requires_delivery_after_real_bound_world_links() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
-    let mut fixture = Fixture::new(true, &artifact).await;
+async fn read_bound_reply(fixture: &mut Fixture) -> Vec<Result<wit::StreamEvent, wit::ProviderError>> {
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     fixture.no_backend_delivery();
     let result = fixture
@@ -383,21 +391,50 @@ async fn generated_host_implementation_requires_delivery_after_real_bound_world_
     .await
     .unwrap()
     .unwrap();
-    {
-        let events = events.lock().unwrap();
-        match events.as_slice() {
-            [
-                Ok(wit::StreamEvent::Content(text)),
-                Ok(wit::StreamEvent::Finished(outcome)),
-            ] => {
-                assert_eq!(text, "actual bound backend event");
-                assert_eq!(outcome.content.as_deref(), Some("actual bound backend event"));
-                assert!(matches!(outcome.finish_reason.as_ref(), Some(wit::FinishReason::Stop)));
-            }
-            other => panic!("expected exact Content then Finished, got {other:?}"),
-        }
-    }
     assert_eq!(cancellations.load(Ordering::SeqCst), 0);
+    std::mem::take(&mut *events.lock().unwrap())
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires official trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn bound_import_withholds_the_completion_when_session_access_ends_during_poll() {
+    let artifact = support::required_component(ARTIFACT);
+    let mut fixture = Fixture::new(true, &artifact).await;
+    fixture.withdraw_on_completion();
+    let events = read_bound_reply(&mut fixture).await;
+    assert!(matches!(events.as_slice(), [
+        Ok(wit::StreamEvent::Content(text)),
+        Err(wit::ProviderError::Malformed(code)),
+    ] if text == "actual bound backend event" && code == ProviderError::WIT_OUTCOME_UNKNOWN));
+    assert_eq!(fixture.backend.observations.stop_yields.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.backend.observations.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.backend.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.backend.admissions.load(Ordering::SeqCst), 1);
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires official trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn generated_host_implementation_requires_delivery_after_real_bound_world_links() {
+    let artifact = support::required_component(ARTIFACT);
+    let mut fixture = Fixture::new(true, &artifact).await;
+    let events = read_bound_reply(&mut fixture).await;
+    match events.as_slice() {
+        [
+            Ok(wit::StreamEvent::Content(text)),
+            Ok(wit::StreamEvent::Finished(outcome)),
+        ] => {
+            assert_eq!(text, "actual bound backend event");
+            assert_eq!(outcome.content.as_deref(), Some("actual bound backend event"));
+            assert!(matches!(outcome.finish_reason.as_ref(), Some(wit::FinishReason::Stop)));
+        }
+        other => panic!("expected exact Content then Finished, got {other:?}"),
+    }
     assert_eq!(fixture.backend.starts.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.backend.admissions.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.backend.observations.yielded.load(Ordering::SeqCst), 2);
@@ -433,9 +470,7 @@ async fn generated_host_implementation_requires_delivery_after_real_bound_world_
 )]
 #[tokio::test]
 async fn real_bound_world_with_augmented_linker_opens_using_fresh_metadata() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -463,9 +498,7 @@ async fn real_bound_world_with_augmented_linker_opens_using_fresh_metadata() {
 )]
 #[tokio::test]
 async fn absent_metadata_is_not_an_implicit_bound_factory_fallback() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(false, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), None);
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -489,9 +522,7 @@ async fn absent_metadata_is_not_an_implicit_bound_factory_fallback() {
 )]
 #[tokio::test]
 async fn mismatched_expected_metadata_refuses_in_the_actual_generated_host_implementation() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     let result = fixture
@@ -514,9 +545,7 @@ async fn mismatched_expected_metadata_refuses_in_the_actual_generated_host_imple
 )]
 #[tokio::test]
 async fn real_bound_world_missing_import_is_a_link_failure_not_runtime_red() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let (engine, component) = component(&artifact);
     let (state, backend, _, _) = state(true);
     let mut store = store(engine, state);
@@ -569,10 +598,105 @@ impl Drop for GuestCollect {
 )]
 #[tokio::test]
 async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
-    let mut fixture = Fixture::new(true, &artifact).await;
+    let artifact = support::required_component(ARTIFACT);
+    let (events, status) = run_bound_prompt(&artifact, Delivery::Completed).await;
+    let diagnostic = format!("status={status:?}; events={events:?}");
+    assert!(
+        !events.iter().any(|event| matches!(&event.event, Observation::Error(_))),
+        "guest delivery reported an error: {diagnostic}"
+    );
+    let answer: String = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Observation::TextChunk(chunk) if matches!(&chunk.origin, TextOrigin::Assistant) => {
+                Some(chunk.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        answer, "actual bound backend event",
+        "actual guest must deliver the exact backend answer: {diagnostic}"
+    );
+    let outcomes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Observation::TurnFinished(outcome) => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(outcomes.as_slice(), [TurnOutcome::Completed]),
+        "exactly one completed turn is required: {diagnostic}"
+    );
+    assert!(
+        matches!(
+            events.last().map(|event| &event.event),
+            Some(Observation::TurnFinished(TurnOutcome::Completed))
+        ),
+        "completed turn must be the final observation: {diagnostic}"
+    );
+    assert_eq!(status.disposition, Disposition::Accepted, "{diagnostic}");
+    assert!(status.message.is_none(), "{diagnostic}");
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires official trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn real_bound_guest_does_not_redispatch_uncertain_delivery() {
+    let artifact = support::required_component(ARTIFACT);
+    let (events, status) = run_bound_prompt(&artifact, Delivery::Uncertain).await;
+    assert_uncertain(&events, &status);
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires official trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn real_bound_guest_cannot_confirm_a_reply_after_session_access_ends() {
+    let artifact = support::required_component(ARTIFACT);
+    let (events, status) = run_bound_prompt(&artifact, Delivery::Withdrawn).await;
+    assert_uncertain(&events, &status);
+}
+
+fn assert_uncertain(events: &[SessionEvent], status: &CommandResult) {
+    let diagnostic = format!("status={status:?}; events={events:?}");
+    assert!(!diagnostic.contains("internal delivery diagnostic"));
+    assert!(!diagnostic.contains(ProviderError::WIT_OUTCOME_UNKNOWN));
+    assert!(
+        matches!(
+            events.last().map(|event| &event.event),
+            Some(Observation::TurnFinished(TurnOutcome::Failed))
+        ),
+        "{diagnostic}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.event, Observation::TurnFinished(TurnOutcome::Completed))),
+        "{diagnostic}"
+    );
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Completed,
+    Uncertain,
+    Withdrawn,
+}
+
+async fn run_bound_prompt(artifact: &Path, delivery: Delivery) -> (Vec<SessionEvent>, CommandResult) {
+    let mut fixture = Fixture::new(true, artifact).await;
+    if matches!(delivery, Delivery::Withdrawn) {
+        fixture.withdraw_on_completion();
+    }
+    fixture
+        .backend
+        .interrupt_after_delta
+        .store(matches!(delivery, Delivery::Uncertain), Ordering::SeqCst);
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     fixture.no_backend_delivery();
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -675,42 +799,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         fixture.backend.observations.eof.load(Ordering::SeqCst),
         fixture.backend.observations.drops.load(Ordering::SeqCst)
     );
-    assert!(
-        !events.iter().any(|event| matches!(&event.event, Observation::Error(_))),
-        "guest delivery reported an error: {diagnostic}"
-    );
-    let answer: String = events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Observation::TextChunk(chunk) if matches!(&chunk.origin, TextOrigin::Assistant) => {
-                Some(chunk.text.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        answer, "actual bound backend event",
-        "actual guest must deliver the exact backend answer: {diagnostic}"
-    );
-    let outcomes: Vec<_> = events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Observation::TurnFinished(outcome) => Some(outcome),
-            _ => None,
-        })
-        .collect();
-    assert!(
-        matches!(outcomes.as_slice(), [TurnOutcome::Completed]),
-        "exactly one completed turn is required: {diagnostic}"
-    );
-    assert!(
-        matches!(
-            events.last().map(|event| &event.event),
-            Some(Observation::TurnFinished(TurnOutcome::Completed))
-        ),
-        "completed turn must be the final observation: {diagnostic}"
-    );
-    let turn_id = events.first().expect("completed guest turn has observations").turn_id;
+    let turn_id = events.first().expect("guest turn has observations").turn_id;
     assert!(turn_id > 0);
     for (index, event) in events.iter().enumerate() {
         assert_eq!(event.protocol_version, 1);
@@ -718,8 +807,6 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         assert_eq!(event.session_id, session_id);
         assert_eq!(event.turn_id, turn_id);
     }
-    assert_eq!(status.disposition, Disposition::Accepted, "{diagnostic}");
-    assert!(status.message.is_none(), "{diagnostic}");
     assert_eq!(fixture.backend.starts.load(Ordering::SeqCst), 1, "{diagnostic}");
     assert_eq!(fixture.backend.admissions.load(Ordering::SeqCst), 1, "{diagnostic}");
     assert_eq!(
@@ -729,7 +816,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
     );
     assert_eq!(
         fixture.backend.observations.stop_yields.load(Ordering::SeqCst),
-        1,
+        usize::from(!matches!(delivery, Delivery::Uncertain)),
         "{diagnostic}"
     );
     assert_eq!(
@@ -737,6 +824,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         1,
         "{diagnostic}"
     );
+    (events.clone(), status)
 }
 
 #[cfg_attr(
@@ -745,9 +833,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
 )]
 #[tokio::test]
 async fn metadata_query_error_cannot_fall_back_to_an_unbound_provider() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     fixture.policy.deny_sessions.store(true, Ordering::SeqCst);

@@ -1,5 +1,7 @@
 //! Saved inputs retain manual review without blocking valid native work.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -19,6 +21,10 @@ fn committed(profile: &Profile, count: usize) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_unavailable_saved_skill_is_retained_without_starving_work_across_reopens() {
     const TEST: &str = "an_unavailable_saved_skill_is_retained_without_starving_work_across_reopens";
     const POISON: &str = "missing task";

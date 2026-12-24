@@ -1,0 +1,50 @@
+[package]
+name = "trogon-verification"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+scheduler-target = ["dep:trogon-decider-test", "dep:ssh-key"]
+
+[dependencies]
+axum.workspace = true
+trogon-sandbox-client.workspace = true
+trogon-sandbox-contract.workspace = true
+clap.workspace = true
+trogon-std.workspace = true
+trogon-decider-test = { workspace = true, optional = true }
+chrono.workspace = true
+prost.workspace = true
+anyhow.workspace = true
+async-nats = { workspace = true, features = ["jetstream", "object-store", "server_2_10", "server_2_11", "server_2_12"] }
+bytes.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ssh-key = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "time", "macros", "rt-multi-thread", "sync", "net", "signal", "process", "fs"] }
+trogon-nats.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+reqwest.workspace = true
+ssh-key.workspace = true
+tempfile.workspace = true
+trogon-decider-runtime.workspace = true
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-scheduler.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }
+
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true

@@ -34,25 +34,15 @@ impl BrokerCore {
             return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
         }
 
-        let mut provider_pref: Vec<trogon_sandbox_contract::ProviderKind> = match req.isolation_tier {
-            Some(tier) => {
-                let allowed = tier.providers_supporting();
-                let filtered: Vec<_> = req
-                    .provider_pref
-                    .iter()
-                    .copied()
-                    .filter(|k| allowed.contains(k))
-                    .collect();
-                if filtered.is_empty() {
-                    self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
-                        .await;
-                    warn!(tenant = %tenant, ?tier, "lease request denied: no preferred provider supports isolation tier");
-                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
-                }
-                filtered
+        let mut provider_pref = req.provider_pref.clone();
+        provider_pref.retain(|provider| match provider {
+            ProviderKind::Celesto | ProviderKind::Virtax => {
+                req.provider_pref.len() == 1 && req.isolation_tier.is_none_or(|tier| provider.supports_tier(tier))
             }
-            None => req.provider_pref.clone(),
-        };
+            _ => req
+                .isolation_tier
+                .is_none_or(|tier| tier.providers_supporting().contains(provider)),
+        });
         provider_pref.retain(|provider| {
             drive_records.values().all(|record| {
                 record
@@ -145,6 +135,32 @@ impl BrokerCore {
         } else {
             required.and_then(egress_requirements_only)
         };
+        if !self.config.enforce_worker_registry {
+            // Unless capability selection runs below, the first listed provider gets the lease
+            // unchecked, so pass over one whose live workers are known unable to run it.
+            let mut fit = required.cloned().unwrap_or_default();
+            fit.lease_lifetime_seconds
+                .get_or_insert(crate::core::capability_inference::lease_lifetime_seconds(
+                    req.ttl_seconds,
+                    req.spec.no_ttl(),
+                ));
+            crate::worker_registry::drop_known_unfit(
+                self.worker_registry.as_ref(),
+                &mut provider_pref,
+                &fit,
+                dispatch_req.spec.image(),
+            )
+            .await;
+        } else {
+            crate::worker_registry::try_unlikely_last(
+                self.worker_registry.as_ref(),
+                &mut provider_pref,
+                required,
+                dispatch_req.spec.image(),
+            )
+            .await;
+        }
+        let preferred_provider = provider_pref.first().copied().unwrap_or(preferred_provider);
         let snapshot_digest = tag_resolved_digest
             .as_ref()
             .or_else(|| dispatch_req.spec.image().snapshot_digest());
@@ -193,6 +209,8 @@ impl BrokerCore {
             || targeted_e2b_available
         {
             let pick = self.worker_reservations.begin_pick().await;
+            let virtax = dispatch_req.native.as_ref().and_then(|native| native.get("virtax"));
+            let ceiling = |key: &str| virtax.and_then(|options| options.get(key)?.as_u64());
             let selected = select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
@@ -204,6 +222,8 @@ impl BrokerCore {
                 snapshot_digest,
                 WorkerSelectionConstraints {
                     guest_spec: Some((&req.tenant, &dispatch_req.spec)),
+                    virtax_most_cpus: ceiling("most_cpus"),
+                    virtax_most_memory_mib: ceiling("most_memory_mib"),
                     guest: req.spec.platform().guest,
                     isolation_tier: req.isolation_tier,
                     native_volume_bindings: &native_bindings,
@@ -264,7 +284,7 @@ impl BrokerCore {
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_capabilities");
                     return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements: Box::new(requirements),
+                        requirements,
                     }));
                 }
                 Err(ProviderSelectionError::NoProviderAvailable) => {

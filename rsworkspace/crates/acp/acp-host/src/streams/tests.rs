@@ -1,5 +1,6 @@
 use super::*;
-use acp_nats::nats::AcpStream;
+use acp_nats::nats::{AcpStream, client_ops};
+use acp_nats::{AcpSessionId, ExtMethodName};
 use trogon_nats::jetstream::MockJetStreamContext;
 
 #[tokio::test]
@@ -22,9 +23,6 @@ async fn only_the_streams_the_agent_traffic_needs_are_created() {
 
 #[test]
 fn no_host_stream_captures_a_core_request_subject() {
-    use acp_nats::nats::client_ops;
-    use acp_nats::{AcpSessionId, ExtMethodName};
-
     let prefix = AcpPrefix::new("acp").expect("prefix");
     let session = AcpSessionId::new("s1").expect("session");
     let ext = ExtMethodName::new("vendor.call").expect("ext name");

@@ -1,6 +1,7 @@
 //! Host-authorized activation of bounded, independently queued worker scopes.
 
 use std::cell::RefCell;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
@@ -233,8 +234,7 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
 
     pub(crate) fn admit_operation(&self, scope: &RegisteredScope) -> Result<RegistrationOperation<T>, SchedulerError> {
         let mut state = self.state.borrow_mut();
-        let id = state.resolve(scope)?;
-        let scope = state.scopes.get_mut(&id).expect("registered scope");
+        let (id, scope) = state.resolve_mut(scope)?;
         scope.admitted_operations = scope
             .admitted_operations
             .checked_add(1)
@@ -258,14 +258,18 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
             return Err(SchedulerError::Busy);
         }
         let mut state = self.state.borrow_mut();
+        let state = &mut *state;
         let id = state.resolve(scope)?;
-        if !Rc::ptr_eq(&source, &state.scopes[&id].source) {
+        let Entry::Occupied(entry) = state.scopes.entry(id) else {
+            return Err(SchedulerError::Unregistered);
+        };
+        if !Rc::ptr_eq(&source, &entry.get().source) {
             return Err(SchedulerError::Unregistered);
         }
-        if state.scopes[&id].active || state.scopes[&id].admitted_operations != 0 {
+        if entry.get().active || entry.get().admitted_operations != 0 {
             return Err(SchedulerError::Busy);
         }
-        let scope = state.scopes.remove(&id).expect("registered scope");
+        let scope = entry.remove();
         state.hint_bytes -= hint_bytes(&scope.hints) + hint_bytes(&scope.active_hints);
         state.ready.retain(|queued| *queued != id);
         state.refill();
@@ -315,8 +319,9 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
         if bytes > state.bounds.hint_bytes.get() {
             return Ok(HintDisposition::Deferred(CapacityKind::HintBytes));
         }
+        let (_, record) = state.resolve_mut(scope)?;
+        record.hints.push(hint);
         state.hint_bytes = bytes;
-        state.scopes.get_mut(&id).expect("registered scope").hints.push(hint);
         state.refill();
         Ok(HintDisposition::Queued)
     }
@@ -330,9 +335,8 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
         ready: bool,
     ) -> Result<RescanReport, SchedulerError> {
         let mut state = self.state.borrow_mut();
-        let id = state.resolve(scope)?;
-        state.check_eligible(id)?;
-        let record = state.scopes.get_mut(&id).expect("registered scope");
+        let (id, record) = state.resolve_mut(scope)?;
+        record.eligibility()?;
         if record.active {
             return Ok(RescanReport::default());
         }
@@ -421,13 +425,14 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
         for _ in 0..candidates {
             let reserved = {
                 let mut state = self.state.borrow_mut();
-                if state.ready.is_empty() {
+                let Some(&id) = state.ready.front() else {
                     return Ok(None);
-                }
+                };
                 if state.active >= state.bounds.active_workers.get() {
                     return Err(SchedulerError::Capacity(CapacityKind::ActiveWorkers));
                 }
-                let id = state.ready.pop_front().expect("ready scope");
+                state.ready.pop_front();
+                #[expect(clippy::expect_used, reason = "removing a scope also takes its id out of `ready`")]
                 let scope = state.scopes.get_mut(&id).expect("registered ready scope");
                 scope.queued = false;
                 if scope.status != Status::Eligible || scope.active {
@@ -541,8 +546,7 @@ impl<T: HttpTransport + Clone + 'static> WorkerScheduler<T> {
     fn change_status(&self, scope: &RegisteredScope, status: Status) -> Result<(), SchedulerError> {
         let stop = {
             let mut state = self.state.borrow_mut();
-            let id = state.resolve(scope)?;
-            let scope = state.scopes.get_mut(&id).expect("registered scope");
+            let (id, scope) = state.resolve_mut(scope)?;
             if scope.status == Status::Closed && status != Status::Closed {
                 return Err(SchedulerError::Closed);
             }
@@ -659,6 +663,16 @@ struct Scope<T: HttpTransport + Clone + 'static> {
     stop: Option<CancelToken>,
 }
 
+impl<T: HttpTransport + Clone + 'static> Scope<T> {
+    fn eligibility(&self) -> Result<(), SchedulerError> {
+        match self.status {
+            Status::Eligible => Ok(()),
+            Status::Stopped => Err(SchedulerError::Stopped),
+            Status::Closed => Err(SchedulerError::Closed),
+        }
+    }
+}
+
 pub(crate) struct RemovedRegistration<T: HttpTransport + Clone + 'static> {
     _scope: Scope<T>,
 }
@@ -711,21 +725,29 @@ impl<T: HttpTransport + Clone + 'static> State<T> {
         Ok(scope.id)
     }
 
-    fn check_eligible(&self, id: u64) -> Result<(), SchedulerError> {
-        match self.scopes.get(&id).ok_or(SchedulerError::Unregistered)?.status {
-            Status::Eligible => Ok(()),
-            Status::Stopped => Err(SchedulerError::Stopped),
-            Status::Closed => Err(SchedulerError::Closed),
+    /// The scope `scope` names, with its id, when it is registered here.
+    fn resolve_mut(&mut self, scope: &RegisteredScope) -> Result<(u64, &mut Scope<T>), SchedulerError> {
+        if !Rc::ptr_eq(&scope.owner, &self.owner) {
+            return Err(SchedulerError::Unregistered);
         }
+        let record = self.scopes.get_mut(&scope.id).ok_or(SchedulerError::Unregistered)?;
+        Ok((scope.id, record))
+    }
+
+    fn check_eligible(&self, id: u64) -> Result<(), SchedulerError> {
+        self.scopes.get(&id).ok_or(SchedulerError::Unregistered)?.eligibility()
     }
 
     fn discover(&mut self, id: u64) -> RescanReport {
         let mut report = RescanReport::default();
-        if self.check_eligible(id).is_err() || self.scopes[&id].active {
+        let Some(scope) = self.scopes.get_mut(&id) else {
+            return report;
+        };
+        if scope.eligibility().is_err() || scope.active {
             return report;
         }
-        self.scopes.get_mut(&id).expect("registered scope").discovered = true;
-        if self.scopes[&id].queued {
+        scope.discovered = true;
+        if scope.queued {
             return report;
         }
         if self.queue(id) {
@@ -737,6 +759,10 @@ impl<T: HttpTransport + Clone + 'static> State<T> {
     }
 
     fn queue(&mut self, id: u64) -> bool {
+        #[expect(
+            clippy::expect_used,
+            reason = "callers take `id` from a scope registered here and still held"
+        )]
         let scope = self.scopes.get_mut(&id).expect("registered scope");
         if scope.status != Status::Eligible
             || scope.active
@@ -770,6 +796,10 @@ impl<T: HttpTransport + Clone + 'static> State<T> {
     }
 
     fn release(&mut self, id: u64, restore: bool) {
+        #[expect(
+            clippy::expect_used,
+            reason = "a scope with a live lease is busy, and removing a busy scope is refused"
+        )]
         let scope = self.scopes.get_mut(&id).expect("reserved scope remains registered");
         scope.active = false;
         scope.stop = None;
@@ -813,12 +843,16 @@ pub(crate) struct RegistrationOperation<T: HttpTransport + Clone + 'static> {
 impl<T: HttpTransport + Clone + 'static> Drop for RegistrationOperation<T> {
     fn drop(&mut self) {
         if let Some(state) = self.state.upgrade() {
-            state
-                .borrow_mut()
+            let mut state = state.borrow_mut();
+            #[expect(
+                clippy::expect_used,
+                reason = "a scope with admitted operations is busy, and removing a busy scope is refused"
+            )]
+            let scope = state
                 .scopes
                 .get_mut(&self.id)
-                .expect("admitted operation remains registered")
-                .admitted_operations -= 1;
+                .expect("admitted operation remains registered");
+            scope.admitted_operations -= 1;
         }
     }
 }

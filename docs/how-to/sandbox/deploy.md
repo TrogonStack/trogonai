@@ -13,15 +13,31 @@ This guide installs the sandbox control plane from the umbrella chart at `devops
 
 ### From the published chart
 
-Every push to `main` publishes the chart as `0.0.0-sha-<commit>`, and its default images are the ones built from that commit:
+The canary workflow publishes images for a commit on `main` with the `canary` and `<main-sha>` tags on a schedule and on manual dispatch. It publishes the chart for that commit as `0.0.0-sha-<main-sha>`, with default images built from the same commit:
 
 ```bash
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
 helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
-  --version 0.0.0-sha-<full commit> \
+  --version 0.0.0-sha-<full main commit> \
   --namespace sandbox
 ```
+
+### From a PR preview chart
+
+For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<head-sha>` and charts versioned `0.0.0-pr-<number>-<head-sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains.
+
+```bash
+: "${PR_NUMBER:?Set the pull request number}"
+: "${PR_HEAD_SHA:?Set the full pull request head SHA}"
+kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
+
+helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
+  --version "0.0.0-pr-${PR_NUMBER}-${PR_HEAD_SHA}" \
+  --namespace sandbox
+```
+
+Preview charts default to the images built from the same pull request head SHA. Previews never publish the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version, and they do not set the `canary/published` commit status.
 
 ### From a checkout
 
@@ -29,7 +45,7 @@ The chart in a checkout carries no tag or digest for the images of this reposito
 
 ```bash
 COMMIT=<full commit sha> mise run --skip-tools \
-  github:workflows:canary-container-images:chart-image-pins > /tmp/sandbox-pins.yaml
+  github:workflows:container-artifacts:chart-image-pins > /tmp/sandbox-pins.yaml
 
 helm dependency update devops/helm/charts/trogon-sandbox
 helm lint devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml
@@ -139,6 +155,23 @@ Before upgrading an installation with unlabeled resources, inventory its live le
 `orphanReclaimGraceSecs` (`SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS`) sets how long a no-deadline lease's owning replica must stay absent before another replica reclaims the lease. Unset uses the worker default; `0` turns the reclaim off.
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
+
+### Choose the CPU architecture
+
+By default the Kubernetes scheduler may place a sandbox pod on any node, so the worker does not tell the broker which architecture a sandbox gets, and a lease that names a guest platform (`spec.platform.guest`) is never placed on it. Set `guestArchitecture` (`SANDBOX_K8S_GUEST_ARCHITECTURE`) to `arm64` or `amd64` to pin every sandbox pod, warm ones included, to Linux nodes of that architecture and advertise it:
+
+```yaml
+trogon-sandbox-k8s-worker:
+  guestArchitecture: arm64
+```
+
+In a cluster with both, install one worker release per architecture. They can share a namespace: a worker only claims and counts warm pods of its own architecture. The worker's own pod can run on any node its image supports.
+
+The KubeVirt worker has the same setting, `guestArchitecture` (`SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`). It creates every VM with that `architecture`, and KubeVirt schedules the VM on a matching node. Leave it unset if the cluster enables KubeVirt's `CrossArchitectureVirtualization` feature gate: KubeVirt may then emulate the architecture on another node, and the worker advertises native execution.
+
+The Docker Sandboxes and Daytona workers have a `guestArchitecture` value too. Docker Sandboxes creates every sandbox with it. Daytona only advertises it, because its API takes no architecture. See [Run the Docker Sandboxes worker](./docker-sandboxes-worker.md) and [Run the Daytona worker](./daytona-worker.md).
+
+The broker sends guest leases only to workers with targeted dispatch, so enable `dispatchStorage` and `global.dispatchAuth.verify` as described above.
 
 ### Verify cross-node recovery before rollout
 

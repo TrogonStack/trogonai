@@ -7,6 +7,7 @@ use trogon_identity_types::aauth::person_server::TokenRequest;
 use trogon_identity_types::aauth::{AgentClaims, Cnf, ResourceClaims, TYP_AGENT, TYP_AUTH, TYP_RESOURCE};
 
 use super::*;
+use crate::mint::nest_act;
 
 fn now_unix() -> i64 {
     SystemTimeSource.now()
@@ -77,9 +78,17 @@ fn mint_subagent_jwt(fixture: &KeyFixture, iss: &str, sub: &str, kid: &str, pare
 }
 
 #[allow(clippy::too_many_arguments)]
-fn mint_upstream_auth_jwt(fixture: &KeyFixture, iss: &str, aud: &str, sub: &str, agent: &str, kid: &str) -> String {
+fn mint_upstream_auth_jwt(
+    fixture: &KeyFixture,
+    iss: &str,
+    aud: &str,
+    sub: &str,
+    agent: &str,
+    kid: &str,
+    act: Option<serde_json::Value>,
+) -> String {
     let now = now_unix();
-    let claims = serde_json::json!({
+    let mut claims = serde_json::json!({
         "iss": iss,
         "sub": sub,
         "aud": aud,
@@ -91,6 +100,9 @@ fn mint_upstream_auth_jwt(fixture: &KeyFixture, iss: &str, aud: &str, sub: &str,
         "scope": "calendar.readwrite",
         "cnf": { "jwk": {"kty": "EC"} },
     });
+    if let Some(act) = act {
+        claims["act"] = act;
+    }
     let mut header = Header::new(Algorithm::ES256);
     header.typ = Some(TYP_AUTH.into());
     header.kid = Some(kid.to_string());
@@ -344,7 +356,7 @@ async fn verify_request_rejects_subagent_parent_mismatch() {
 }
 
 #[tokio::test]
-async fn verify_request_rejects_subagent_token_that_is_itself_a_subagent() {
+async fn verify_request_rejects_subagent_token_without_a_parent_agent() {
     let parent_fixture = key_fixture("parent-kid-depth");
     let sub_fixture = key_fixture("sub-kid-depth");
     let resource_fixture = key_fixture("resource-kid-depth");
@@ -360,8 +372,7 @@ async fn verify_request_rejects_subagent_token_that_is_itself_a_subagent() {
         "aauth:parent@agent.example",
         "parent-kid-depth",
     );
-    // subagent_token itself has no parent_agent -- not a sub-agent token,
-    // must be rejected (single-level depth).
+    // subagent_token has no parent_agent, so it is not a sub-agent token.
     let subagent_jwt = mint_agent_jwt(
         &sub_fixture,
         "https://subap.example",
@@ -383,7 +394,7 @@ async fn verify_request_rejects_subagent_token_that_is_itself_a_subagent() {
     let err = verify_request(&verifier, "https://ps.example", &parent_jwt, &req)
         .await
         .unwrap_err();
-    assert!(matches!(err, RequestVerificationError::SubagentTokenIsItselfSubagent));
+    assert!(matches!(err, RequestVerificationError::SubagentTokenWithoutParentAgent));
 }
 
 #[tokio::test]
@@ -480,8 +491,10 @@ async fn verify_request_rejects_resource_token_subagent_key_mismatch() {
     ));
 }
 
-#[tokio::test]
-async fn verify_request_accepts_upstream_token_bound_to_intermediary() {
+/// Verifies a call-chaining request from `aauth:intermediary@agent.example`
+/// whose upstream token, bound to the intermediary's agent provider, carries
+/// `act`.
+async fn verify_with_upstream_act(act: Option<serde_json::Value>) -> Result<VerifiedRequest, RequestVerificationError> {
     let agent_fixture = key_fixture("agent-kid-up");
     let resource_fixture = key_fixture("resource-kid-up");
     let upstream_fixture = key_fixture("upstream-kid-up");
@@ -514,16 +527,57 @@ async fn verify_request_accepts_upstream_token_bound_to_intermediary() {
         "user:alice",
         "aauth:root@agent.example",
         "upstream-kid-up",
+        act,
     );
 
     let mut req = TokenRequest::new(resource_jwt);
     req.upstream_token = Some(upstream_jwt);
-    let verified = verify_request(&verifier, "https://ps.example", &agent_jwt, &req)
-        .await
-        .unwrap();
+    verify_request(&verifier, "https://ps.example", &agent_jwt, &req).await
+}
+
+/// An `act` chain of `hops` valid agents, outermost first.
+fn act_chain(hops: usize) -> serde_json::Value {
+    let chain = (0..hops).fold(None, |inner, hop| {
+        Some(nest_act(format!("aauth:hop{hop}@agent.example"), inner))
+    });
+    serde_json::to_value(chain).unwrap()
+}
+
+#[tokio::test]
+async fn verify_request_accepts_upstream_token_bound_to_intermediary() {
+    let verified = verify_with_upstream_act(None).await.unwrap();
+
     let upstream = verified.upstream.expect("upstream present");
     assert_eq!(upstream.claims.iss, "https://upstream-ps.example");
     assert_eq!(upstream.claims.aud, "https://ap.example");
+}
+
+#[tokio::test]
+async fn an_upstream_act_chain_naming_an_invalid_agent_is_refused() {
+    let act = serde_json::json!({ "agent": "aauth:hop@agent.example", "act": { "agent": "Not An Agent" } });
+
+    let Err(error) = verify_with_upstream_act(Some(act)).await else {
+        panic!("an upstream act chain naming an invalid agent was accepted");
+    };
+
+    assert!(
+        matches!(error, RequestVerificationError::UpstreamActChain(_)),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_upstream_act_chain_the_intermediary_hop_would_make_too_deep_is_refused() {
+    let longest = trogon_aauth_verify::constants::MAX_CHAIN_DEPTH;
+
+    let Err(error) = verify_with_upstream_act(Some(act_chain(longest))).await else {
+        panic!("an upstream act chain at the depth limit was accepted");
+    };
+    assert!(
+        matches!(error, RequestVerificationError::UpstreamActChain(_)),
+        "{error:?}"
+    );
+    assert!(verify_with_upstream_act(Some(act_chain(longest - 1))).await.is_ok());
 }
 
 #[tokio::test]
@@ -564,6 +618,7 @@ async fn verify_request_rejects_upstream_token_wrong_audience_as_upstream_token_
         "user:alice",
         "aauth:root@agent.example",
         "upstream-kid-upx",
+        None,
     );
 
     let mut req = TokenRequest::new(resource_jwt);

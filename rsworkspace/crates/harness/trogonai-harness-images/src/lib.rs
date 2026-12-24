@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Image attachments a turn carries, and the placeholders that stand for them
 //! in text.
 //!
@@ -22,7 +24,6 @@ pub mod media_resize;
 pub mod pasted_paths;
 pub mod path_token;
 pub mod placeholder;
-pub mod provider_limits;
 pub mod snapshot;
 pub mod source;
 pub mod store;
@@ -68,7 +69,6 @@ pub use placeholder::{
     image_placeholder, image_placeholder_span_ending_at, image_placeholder_span_starting_at, match_image_placeholder,
     write_image_placeholder,
 };
-pub use provider_limits::{ImageProviderFamily, ProviderImageLimits, family_for_model, family_for_provider};
 pub use snapshot::{
     NoSnapshots, SnapshotCapturer, SnapshotCopier, SnapshotDiscarder, SnapshotLoader, SnapshotRejectedError,
     SnapshotUnavailableError, SnapshotUnreadableError, VerifiedSnapshot, discard_unreferenced_snapshots,

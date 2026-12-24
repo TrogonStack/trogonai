@@ -1,9 +1,10 @@
+use super::command_readiness::NotReady;
 use super::*;
 use crate::command_launch::{
     CancellationAuthorityClaim, CancellationCustodySupport, CommandCancellationAuthority, CommandLaunchError,
 };
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{CapabilityNeed, CommandExecution, LaunchKey};
+use trogon_sandbox_protocol::ProfileSatisfies;
 use trogon_sandbox_protocol::fit_run_command_response;
 
 mod cancel_launch;
@@ -183,8 +184,7 @@ impl BrokerCore {
         } else {
             None
         };
-        let wait_limit =
-            tokio::time::Instant::now() + run_command_dispatch_timeout(record.deadline, req, SystemTime::now());
+        let wait_limit = tokio::time::Instant::now() + run_command_dispatch_timeout(record, req, SystemTime::now());
         let claimed = loop {
             let claim = match self.command_launches.claim(&req.lease_id, key, &fingerprint).await {
                 Ok(claim) => claim,
@@ -235,7 +235,7 @@ impl BrokerCore {
                 // Nothing finishes a launch whose broker crashed mid-dispatch.
                 // Past any timeout the first dispatch could still be inside,
                 // its outcome is unknown, and that is what every retry replays.
-                LaunchState::Pending if launch_lost(record.deadline, req, &existing, now) => {
+                LaunchState::Pending if launch_lost(record, req, &existing, now) => {
                     let lost = CommandLaunch::new(
                         fingerprint.clone(),
                         LaunchState::Done {
@@ -305,21 +305,25 @@ impl BrokerCore {
                     .map(|heartbeat| heartbeat.profile),
                 None => None,
             };
-            let ready = match profile.as_ref() {
-                Some(profile) => self
-                    .command_readiness(record, req.run_as_user.as_ref(), Some(profile))
-                    .await
-                    .is_some(),
-                None => false,
+            let readiness = match profile.as_ref() {
+                Some(profile) => {
+                    self.command_readiness(record, req.run_as_user.as_ref(), Some(profile))
+                        .await
+                }
+                None => Err(NotReady::Unknown),
             };
-            if !ready {
+            if let Err(not_ready) = readiness {
                 if self.command_launches.forget(&req.lease_id, key).await.is_err() {
                     return RunCommandResponse::Denied(LeaseError::Backend {
                         message: "the undispatched launch reply claim could not be released".into(),
                     });
                 }
-                return RunCommandResponse::Denied(LeaseError::InvalidSpec {
-                    reason: "the exact requested command has no current verified readiness".into(),
+                return RunCommandResponse::Denied(match not_ready {
+                    // The worker named why it would not vouch for the command; its reason beats a generic one.
+                    NotReady::Refused(refusal) => refusal,
+                    NotReady::Unknown => LeaseError::InvalidSpec {
+                        reason: "the exact requested command has no current verified readiness".into(),
+                    },
                 });
             }
             profile
@@ -537,7 +541,7 @@ impl BrokerCore {
         }
         self.touch_activity(record, false).await;
         let subject = trogon_sandbox_protocol::subjects::provider_run_command(record.provider, lease_id);
-        let timeout = run_command_dispatch_timeout(record.deadline, req, started);
+        let timeout = run_command_dispatch_timeout(record, req, started);
         let sent = match (authority, self.dispatch_signer.as_ref()) {
             (Some(authority), Some(signer)) => {
                 let auth = match signer.sign_verb(&subject, &body, &authority.scope()) {
@@ -569,7 +573,7 @@ impl BrokerCore {
         // A foreground command can outlive the idle window; count its end as activity.
         self.touch_activity(record, true).await;
 
-        match serde_json::from_slice::<RunCommandResponse>(&reply) {
+        match decode_worker_reply::<RunCommandResponse>("run_command", &reply) {
             Ok(resp) => {
                 match &resp {
                     RunCommandResponse::Completed(out) => {
@@ -597,9 +601,7 @@ impl BrokerCore {
                 }
                 Dispatched::Reply(resp)
             }
-            Err(e) => Dispatched::Unknown(RunCommandResponse::Denied(LeaseError::Backend {
-                message: format!("run_command reply decode failed: {e}"),
-            })),
+            Err(e) => Dispatched::Unknown(RunCommandResponse::Denied(e)),
         }
     }
 

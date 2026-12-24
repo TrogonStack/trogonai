@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use buffa::{DecodeError, HasMessageView, Message};
+use buffa::{DecodeError, Message};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ fn assert_rejected<M: DeserializeOwned + Debug>(input: &str) {
     assert!(serde_json::from_str::<M>(input).is_err(), "accepted {input}");
 }
 
-fn assert_length_delimited_fields<M: Message + HasMessageView>(fields: &[u8]) {
+fn assert_length_delimited_fields<M: Message>(fields: &[u8]) {
     for &field in fields {
         assert_malformed::<M>(
             &[field << 3, 0],

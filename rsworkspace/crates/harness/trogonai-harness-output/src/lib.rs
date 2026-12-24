@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! What a surface may redraw, and what a person is looking at while it does.
 //!
 //! [`release`] answers which bytes are finished, so a surface can hand them to
@@ -17,6 +18,7 @@ pub mod connected_providers;
 pub mod doctor;
 pub mod entry;
 pub mod full_transcript_metadata;
+mod json;
 pub mod mcp_local;
 pub mod release;
 pub mod session_event;

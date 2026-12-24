@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::isolation::BubblewrapBackend;
 use crate::isolation::PassthroughBackend;
 use crate::isolation::resource_limits::ResourceLimits;
 use crate::launch::EgressPolicy;
@@ -670,12 +672,29 @@ fn the_spec_runs_the_shell_by_default_and_overrides_lease_env() -> TestResult {
         &[],
         &BTreeMap::from([("TERM".to_string(), "vt100".to_string())]),
         None,
+        false,
     );
     assert_eq!(spec.binary, PathBuf::from(DEFAULT_SHELL));
     assert!(spec.args.is_empty());
     let terms: Vec<_> = spec.env.iter().filter(|(k, _)| k == "TERM").collect();
     assert_eq!(terms, vec![&("TERM".to_string(), "vt100".to_string())]);
     Ok(())
+}
+
+#[test]
+fn job_control_is_off_only_in_a_pid_namespace_of_its_own() -> TestResult {
+    let lease = lease_spec(std::path::Path::new("/w"));
+    let shell_args = |own_pid_namespace| terminal_spec(&lease, &[], &BTreeMap::new(), None, own_pid_namespace).args;
+    assert_eq!(shell_args(true), PID_NAMESPACE_SHELL_ARGS);
+    assert!(shell_args(false).is_empty());
+    assert!(!PassthroughBackend::default().runs_in_own_pid_namespace());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bubblewrap_backend_runs_in_its_own_pid_namespace() {
+    assert!(BubblewrapBackend::new(PathBuf::from("/nonexistent/bwrap")).runs_in_own_pid_namespace());
 }
 
 fn reopen(resume_from: Option<u64>) -> Value {
@@ -768,5 +787,26 @@ async fn with_replay_off_a_reattach_that_missed_output_must_resync() -> TestResu
     f.terminals.handle(&request("l1", "t1", reopen(Some(seqs[2])))).await;
     assert_eq!(f.sink.output("t1").len(), live + 1);
     f.terminals.handle(&request("l1", "t1", close())).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn attach_requires_a_live_pty_and_does_not_launch_a_replacement() -> TestResult {
+    let f = fixture_with_replay(&["l1"], 0)?;
+    let attach = || request("l1", "t1", json!({"op":"attach"}));
+    let missing = Some(TerminalResponse::Failed(TerminalError::NotFound));
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
+    f.terminals
+        .handle(&request("l1", "t1", open(&["/bin/sh", "-c", "printf hello; sleep 30"])))
+        .await;
+    f.sink.wait_until("prompt", |s| s.text("t1").contains("hello")).await?;
+    let next = data_seqs(&f.sink, "t1").len() as u64;
+    assert_eq!(f.terminals.handle(&attach()).await, opened("t1"));
+    assert_eq!(
+        f.sink.output("t1").last(),
+        Some(&TerminalOutput::Resync { from_seq: next })
+    );
+    f.terminals.handle(&request("l1", "t1", close())).await;
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
     Ok(())
 }

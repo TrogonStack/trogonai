@@ -148,6 +148,7 @@ pub async fn vision_path_execution_authority(
 /// Returns [`VisionPathsUnusableError`] when the arguments are not a vision request
 /// that names paths, or when they name a different number of files than the
 /// authority does.
+#[expect(clippy::expect_used, reason = "a string and a list of strings are always JSON")]
 pub fn canonical_vision_path_call(
     call: &ToolCall,
     authority: &VisionPathExecutionAuthority,

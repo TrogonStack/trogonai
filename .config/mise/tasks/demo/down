@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Stop the demo's NATS and delete its data"
+set -euo pipefail
+
+exec mise run compose:down demo --volumes

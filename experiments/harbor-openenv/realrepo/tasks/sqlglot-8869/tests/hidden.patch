@@ -1,0 +1,18 @@
+diff --git a/tests/test_jsonpath.py b/tests/test_jsonpath.py
+index d37f89d123e88b60e3ed23164a6559cd1ec423f7..64e169f467187ea35af900526320166ec3f3e850 100644
+--- a/tests/test_jsonpath.py
++++ b/tests/test_jsonpath.py
+@@ -38,6 +38,13 @@ class TestJsonpath(unittest.TestCase):
+                 with self.assertRaises(ParseError):
+                     parse(selector)
+ 
++    def test_non_decimal_index_raises_parse_error(self):
++        # An exponent-form array index must raise ParseError, not ValueError.
++        for selector in ("$[2E]", "$[1e5]", "$[-2E]"):
++            with self.subTest(selector):
++                with self.assertRaises(ParseError):
++                    parse(selector)
++
+     def test_identity(self):
+         for selector, expected in (
+             ("$.select", "$.select"),

@@ -5,7 +5,7 @@ use trogonai_harness_types::lifecycle_id::{StepId, ToolPresentationGroupId};
 use trogonai_harness_types::{ModelId, ToolName, TurnId};
 
 use super::*;
-use crate::loop_state::TurnLoopStart;
+use crate::loop_state::{LastWord, TurnLoopStart};
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
 use crate::request_image_budget::RequestByteLimit;
 use crate::runtime_config::GatewayTarget;
@@ -154,7 +154,7 @@ fn a_state(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
     .expect("a prompt that can be run")
 }
 
-fn an_opening(last_word: Option<crate::loop_state::LastWord>) -> StepOpening {
+fn an_opening(last_word: Option<LastWord>) -> StepOpening {
     StepOpening {
         context: TraceContext::new(),
         presentation_group: ToolPresentationGroupId::new(TurnId::new(1), StepId::new(1)),
@@ -167,6 +167,16 @@ fn a_request(
     job: &QueuedPrompt,
     state: &TurnLoopState,
     opening: StepOpening,
+) -> AttemptRequest {
+    a_request_offering(config, job, state, opening, Vec::new())
+}
+
+fn a_request_offering(
+    config: &RuntimeConfig,
+    job: &QueuedPrompt,
+    state: &TurnLoopState,
+    opening: StepOpening,
+    offered_tools: Vec<ToolSpec>,
 ) -> AttemptRequest {
     AttemptRequest::prepare(AttemptRequestInput {
         config,
@@ -183,7 +193,8 @@ fn a_request(
         ),
         checkpoint_assistant_source: "half an answer",
         vision_tool_registered: false,
-        offered_tools: Vec::new(),
+        offered_tools,
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out")
 }
@@ -246,6 +257,7 @@ fn a_prompt_image_goes_out_on_the_prompt_wherever_the_layout_puts_it() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: vec![a_read_file_tool()],
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let png = b"\x89PNG\r\n\x1a\nbody".to_vec();
@@ -291,6 +303,7 @@ fn a_read_file_tool() -> ToolSpec {
         input_schema: serde_json::json!({"type": "object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }
 }
 
@@ -345,6 +358,7 @@ fn prompt_text_sent(
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools,
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let mut held = VerifiedAttachments::none();
@@ -454,6 +468,7 @@ fn a_text_only_model_shown_an_image_is_offered_the_vision_tool_it_must_call() {
         checkpoint_assistant_source: "",
         vision_tool_registered: true,
         offered_tools,
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
 
@@ -539,34 +554,33 @@ fn a_resumed_attempt_opens_with_what_happened_to_the_one_before_it() {
 }
 
 #[test]
-fn recoverys_last_word_advertises_nothing_and_asks_for_nothing() {
+fn a_last_word_asks_for_no_call_and_keeps_the_tool_list() {
     let config = a_config();
     let job = a_job();
     let state = a_state(&config, &job);
-    let request = a_request(
-        &config,
-        &job,
-        &state,
-        an_opening(Some(crate::loop_state::LastWord::PermissionRecovery)),
-    );
-    assert!(request.exposure().tools().is_empty());
-    assert_eq!(request.exposure().choice(), &ToolChoice::None);
-    assert_eq!(request.mode(), VisionMode::Unavailable);
-}
-
-#[test]
-fn a_wrap_up_step_advertises_nothing_and_asks_for_nothing() {
-    let config = a_config();
-    let job = a_job();
-    let state = a_state(&config, &job);
-    let request = a_request(
-        &config,
-        &job,
-        &state,
-        an_opening(Some(crate::loop_state::LastWord::StepLimitWrapUp)),
-    );
-    assert!(request.exposure().tools().is_empty());
-    assert_eq!(request.exposure().choice(), &ToolChoice::None);
+    let ordinary = a_request_offering(&config, &job, &state, an_opening(None), vec![a_read_file_tool()]);
+    for last_word in [
+        LastWord::PermissionRecovery,
+        LastWord::StepLimitWrapUp,
+        LastWord::ReportDue,
+    ] {
+        let request = a_request_offering(
+            &config,
+            &job,
+            &state,
+            an_opening(Some(last_word)),
+            vec![a_read_file_tool()],
+        );
+        assert_eq!(request.exposure().tools().len(), 1, "{last_word:?}");
+        assert_eq!(request.exposure().tools(), ordinary.exposure().tools(), "{last_word:?}");
+        assert_eq!(
+            request.exposure().dynamic(),
+            ordinary.exposure().dynamic(),
+            "{last_word:?}"
+        );
+        assert_eq!(request.exposure().choice(), &ToolChoice::None, "{last_word:?}");
+        assert_eq!(request.mode(), VisionMode::Unavailable, "{last_word:?}");
+    }
 }
 
 #[test]
@@ -599,6 +613,7 @@ fn a_full_window_catalog_limit_reaches_the_gateway_as_a_bounded_cap() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
 
@@ -745,6 +760,7 @@ fn images_no_request_can_carry_are_never_encoded_into_a_body() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let mut encoded_images = Vec::new();
@@ -814,6 +830,7 @@ fn lean_request_with_suffix(history: &[Message], current: Message, suffix: &[Mes
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("request")
 }
@@ -875,8 +892,8 @@ fn leaner_shell_wire_is_smaller_without_rewriting_canonical_history() {
     assert_eq!(value["state"], "completed");
     assert_eq!(value["exit_code"], 0);
     assert_eq!(value["duration_ms"], 12);
-    assert_eq!(value["output_terminal_safe"], true);
     for key in [
+        "output_terminal_safe",
         "backend",
         "persistence",
         "error",
@@ -1269,4 +1286,291 @@ fn shell_results_are_rewritten_by_what_their_own_command_did() {
     };
     assert!(output(1).as_str().unwrap().contains("passing tests omitted"));
     assert_eq!(output(3), log);
+}
+
+/// A tool that reads and may run beside its peers, as an MCP read the server marks read-only does.
+struct ParallelRead(trogonai_harness_contracts::ToolSpec);
+
+#[async_trait::async_trait(?Send)]
+impl trogonai_harness_contracts::Tool for ParallelRead {
+    fn spec(&self) -> &trogonai_harness_contracts::ToolSpec {
+        &self.0
+    }
+
+    async fn call(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &trogonai_harness_contracts::ToolContext,
+    ) -> Result<trogonai_harness_contracts::ToolOutcome, trogonai_harness_contracts::ToolError> {
+        Ok(trogonai_harness_contracts::ToolOutcome::text(""))
+    }
+
+    fn runs_in_parallel(&self) -> bool {
+        true
+    }
+}
+
+/// The request sent after one step in which the model called `tool`, a
+/// parallel-safe read, once per `(call id, arguments, answer)`.
+fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> AttemptRequest {
+    let job = a_job();
+    let config = a_config();
+    let state = a_state(&config, &job);
+    let tool = ToolName::new(tool).expect("a tool name");
+    let mut registry = trogonai_harness_tooling::Registry::new();
+    registry
+        .register(std::sync::Arc::new(ParallelRead(
+            trogonai_harness_contracts::ToolSpec {
+                name: tool.clone(),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+                permission_category: None,
+            },
+        )))
+        .expect("one tool");
+    let id = |raw: &str| trogonai_harness_types::ToolCallId::new(raw).expect("a call id");
+    let mut history = vec![
+        Message::user("look it up"),
+        Message::assistant(
+            None,
+            calls
+                .iter()
+                .map(|(raw, arguments, _)| {
+                    trogonai_harness_types::ToolCall::local(id(raw), tool.clone(), (*arguments).to_owned())
+                })
+                .collect(),
+        ),
+    ];
+    history.extend(calls.iter().map(|(raw, _, answer)| {
+        Message::tool_result(
+            id(raw),
+            tool.clone(),
+            *answer,
+            trogonai_harness_types::ToolStatus::Success,
+        )
+    }));
+
+    AttemptRequest::prepare(AttemptRequestInput {
+        config: &config,
+        job: &job,
+        state: &state,
+        capabilities: &Capabilities::for_model(job.route.model.as_str()),
+        opening: an_opening(None),
+        messages: GatewayRequestMessages::build(
+            &[Message::system("be careful")],
+            &[],
+            &history,
+            Message::user(&job.prompt),
+            &[],
+        ),
+        checkpoint_assistant_source: "",
+        vision_tool_registered: false,
+        offered_tools: Vec::new(),
+        registry: &registry,
+    })
+    .expect("a request that can be laid out")
+}
+
+fn sent_call_ids(request: &AttemptRequest) -> Vec<&str> {
+    request
+        .messages()
+        .iter()
+        .flat_map(|message| match message {
+            Message::Assistant { tool_calls, .. } => tool_calls.iter().map(|call| call.id.as_str()).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn sent_results(request: &AttemptRequest) -> Vec<(&str, &str)> {
+    request
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult {
+                tool_call_id, content, ..
+            } => Some((tool_call_id.as_str(), content.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
+    let request = a_request_after_one_read_step(
+        "get_iban",
+        &[("c1", "{}", "DE89"), ("c2", "{}", "DE89"), ("c3", "{}", "DE89")],
+    );
+
+    let results = sent_results(&request);
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].1.contains("asked 3 times"), "{results:?}");
+    assert_eq!(sent_call_ids(&request).len(), 1);
+}
+
+#[test]
+fn several_distinct_reads_in_one_step_all_go_out_paired_in_the_order_asked() {
+    // Two ranges of one file and a second file: what a model told to batch its
+    // reads asks for in one step. None of them repeats another.
+    let request = a_request_after_one_read_step(
+        "read_file",
+        &[
+            (
+                "r1",
+                r#"{"path":"src/a.py","start_line":1,"line_count":120}"#,
+                "a 1-120",
+            ),
+            (
+                "r2",
+                r#"{"path":"src/a.py","start_line":121,"line_count":120}"#,
+                "a 121-240",
+            ),
+            ("r3", r#"{"path":"src/b.py"}"#, "b whole"),
+        ],
+    );
+
+    assert_eq!(
+        sent_call_ids(&request),
+        ["r1", "r2", "r3"],
+        "every call of the step is sent, in model order"
+    );
+    assert_eq!(
+        sent_results(&request),
+        [("r1", "a 1-120"), ("r2", "a 121-240"), ("r3", "b whole")],
+        "each read keeps its own answer, paired with its call"
+    );
+}
+
+/// A recovery attempt whose turn ends on a tool result.
+fn a_recovery_after_a_tool_result() -> AttemptRequest {
+    let config = a_config();
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    state.recovery.strategy = Some(Strategy::ContinueResponse);
+    let id = trogonai_harness_types::ToolCallId::new("listing").expect("a call id");
+    let name = ToolName::new("list_files").expect("a tool name");
+    let suffix = [
+        Message::assistant(
+            None,
+            vec![trogonai_harness_types::ToolCall::local(
+                id.clone(),
+                name.clone(),
+                "{}".into(),
+            )],
+        ),
+        Message::tool_result(id, name, "a.txt b.txt", trogonai_harness_types::ToolStatus::Success),
+    ];
+    AttemptRequest::prepare(AttemptRequestInput {
+        config: &config,
+        job: &job,
+        state: &state,
+        capabilities: &Capabilities::for_model(job.route.model.as_str()),
+        opening: an_opening(None),
+        messages: GatewayRequestMessages::build(
+            &[Message::system("be careful")],
+            &[],
+            &[],
+            Message::user(&job.prompt),
+            &suffix,
+        ),
+        checkpoint_assistant_source: "half an answer",
+        vision_tool_registered: false,
+        offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
+    })
+    .expect("a request that can be laid out")
+}
+
+/// Asserts the tool's output went out as its own unaltered JSON string, with
+/// the recovery note after it rather than inside it.
+fn assert_note_beside_result(route: &str, body: &str) {
+    let output = body
+        .find("\"a.txt b.txt\"")
+        .unwrap_or_else(|| unreachable!("{route}: the tool output was altered: {body}"));
+    let note = body
+        .find("context-note")
+        .unwrap_or_else(|| unreachable!("{route}: the recovery note is missing: {body}"));
+    assert!(output < note, "{route}: the note precedes the tool output: {body}");
+}
+
+#[test]
+fn a_recovery_note_rides_beside_the_tool_result_not_inside_it() {
+    let request = a_recovery_after_a_tool_result();
+    let messages = request.messages();
+    let result = messages
+        .iter()
+        .position(|message| matches!(message, Message::ToolResult { .. }))
+        .expect("the tool result is sent");
+    assert_eq!(messages[result].content(), Some("a.txt b.txt"));
+    assert!(matches!(messages[result + 1], Message::User { .. }));
+    assert!(
+        messages[result + 1]
+            .content()
+            .is_some_and(|text| text.contains("<context-note") && text.contains("half an answer"))
+    );
+}
+
+#[test]
+fn a_recovery_note_stays_out_of_the_tool_result_on_every_route() {
+    let request = a_recovery_after_a_tool_result();
+    let sent = request.sent_as(a_model(), &VerifiedAttachments::none());
+
+    let gateway = trogonai_harness_gateway::request_body(&sent).expect("a gateway body");
+    assert_note_beside_result("gateway", &gateway);
+
+    let (instructions, conversation): (Vec<_>, Vec<_>) = sent
+        .messages
+        .iter()
+        .cloned()
+        .partition(|message| matches!(message, Message::System { .. }));
+    let data = trogonai_harness_contracts::provider::RequestData {
+        model: sent.model.clone(),
+        instructions,
+        messages: conversation,
+        tools: trogonai_harness_contracts::provider::ToolSelection::default(),
+        tool_choice: ToolChoice::Auto,
+        options: trogonai_harness_contracts::provider::RequestOptions::default(),
+        images: trogonai_harness_contracts::provider::VerifiedImages::none(),
+    };
+
+    let anthropic = trogonai_harness_gateway::anthropic_messages_protocol::build_request(
+        &data,
+        &trogonai_harness_gateway::anthropic_messages_protocol::Options {
+            provider: ProviderSelection {
+                provider: ProviderId::parse("anthropic").expect("a provider"),
+                model: sent.model.clone(),
+            },
+            supports_vision: false,
+            thinking: trogonai_harness_gateway::ThinkingMode::default(),
+            thinking_binding: trogonai_harness_gateway::ThinkingBinding::default(),
+            refusal_fallback: trogonai_harness_gateway::RefusalFallback::default(),
+            cache_ttl: trogonai_harness_gateway::CacheTtl::default(),
+            model_max_tokens: None,
+            tool_search: false,
+            replay_thinking: true,
+        },
+    )
+    .expect("an anthropic body");
+    assert_note_beside_result("anthropic", &anthropic.body);
+    let wire: serde_json::Value = serde_json::from_str(&anthropic.body).expect("json");
+    let last = wire["messages"]
+        .as_array()
+        .and_then(|turns| turns.last())
+        .expect("a last turn");
+    assert_eq!(last["role"], "user");
+    let blocks = last["content"].as_array().expect("blocks");
+    assert_eq!(blocks.first().map(|block| &block["type"]), Some(&"tool_result".into()));
+    assert_eq!(blocks.last().map(|block| &block["type"]), Some(&"text".into()));
+
+    let chat = trogonai_harness_gateway::chat_completions_protocol::build_request(
+        &data,
+        trogonai_harness_gateway::chat_completions_protocol::Options::default(),
+    )
+    .expect("a chat completions body");
+    assert_note_beside_result("chat-completions", &chat);
+
+    // The Responses encoder is private to the gateway; its own tests cover
+    // a note placed after a tool result.
 }

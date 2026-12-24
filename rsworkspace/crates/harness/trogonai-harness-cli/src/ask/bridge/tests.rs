@@ -5,7 +5,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_session::{DurableHistory, DurableSessionPreferences, DurableSessionState};
+use trogonai_harness_types::execution::UserTurn;
+use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn};
 use trogonai_harness_types::recovery::{Attempt, ModelRecoveryCause, PausedRecovery, RetryProgress};
+use trogonai_harness_types::{ModelId, SessionId, UnixMillis};
 
 use super::*;
 
@@ -636,5 +640,28 @@ fn a_fresh_session_registers_shell_and_no_standalone_terminal_tool() {
             .is_none(),
         "initialize_session_stores registered a standalone terminal tool; \
              register_shell_tool folds terminal wiring into shell instead"
+    );
+}
+
+fn stored_session() -> DurableSessionState {
+    DurableSessionState::new(
+        SessionId::new("earlier").expect("a session name"),
+        WorkspaceRoot::new("/w").expect("an absolute root"),
+        UnixMillis::new(1_700_000_000_000),
+        DurableSessionPreferences::new(ModelId::new("some/model").expect("a model name")),
+    )
+}
+
+#[test]
+fn only_a_session_with_no_turns_yet_has_its_notes_reviewed() {
+    let mut state = stored_session();
+    assert!(notes_reviewed(true, Some(&state)));
+    assert!(!notes_reviewed(false, Some(&state)));
+
+    let answered = AssistantHistoryTurn::new(UserTurn::new("question"), "answer");
+    state.history = DurableHistory::new(vec![HistoryTurn::Assistant(Box::new(answered))]);
+    assert!(
+        !notes_reviewed(true, Some(&state)),
+        "a resumed session is never reviewed"
     );
 }

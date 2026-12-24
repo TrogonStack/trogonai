@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::collections::HashMap;
@@ -201,7 +202,7 @@ async fn observed(rpc: &Rpc, request: &Request) -> anyhow::Result<(Native, Proof
             ..
         } => {
             ensure!(observer_absent, "observer response preceded exact teardown");
-            Ok((native, proof, observer_container))
+            Ok((native, *proof, observer_container))
         }
         Response::Refused { code, .. } => {
             anyhow::bail!("readonly observer refused its bound request: {code:?}")

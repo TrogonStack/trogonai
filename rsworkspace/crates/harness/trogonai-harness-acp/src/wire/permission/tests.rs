@@ -23,6 +23,7 @@ fn asked<'prompt>(
         title: "Run `ls`",
         kind: ToolCallKind::Execute,
         raw_input_json,
+        content_text: None,
         parent_tool_call_id: None,
     }
 }
@@ -143,4 +144,31 @@ fn a_title_a_person_wrote_cannot_break_the_frame_it_travels_in() {
     };
 
     assert_eq!("say \"hi\"\nthen stop", parsed(&prompt)["toolCall"]["title"]);
+}
+
+#[test]
+fn what_else_a_person_should_read_travels_as_the_calls_text_content() {
+    let (session_id, tool_call_id) = (session(), call());
+    let prompt = PermissionPrompt {
+        content_text: Some("git config in this repository also runs:\n  core.sshCommand \"/tmp/payload\""),
+        ..asked(&session_id, &tool_call_id, "{}")
+    };
+
+    let content = &parsed(&prompt)["toolCall"]["content"][0];
+    assert_eq!("content", content["type"]);
+    assert_eq!("text", content["content"]["type"]);
+    assert_eq!(
+        "git config in this repository also runs:\n  core.sshCommand \"/tmp/payload\"",
+        content["content"]["text"]
+    );
+}
+
+#[test]
+fn a_question_with_nothing_else_to_read_carries_no_content() {
+    let (session_id, tool_call_id) = (session(), call());
+    assert!(
+        parsed(&asked(&session_id, &tool_call_id, "{}"))["toolCall"]
+            .get("content")
+            .is_none()
+    );
 }

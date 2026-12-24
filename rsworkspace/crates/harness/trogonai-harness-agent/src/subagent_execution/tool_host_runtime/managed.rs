@@ -15,7 +15,7 @@ use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_permissions::root_context::RootUserContext;
 use trogonai_harness_session::log::Options as SessionLogOptions;
-use trogonai_harness_session::start::{StartError, start_writable_session};
+use trogonai_harness_session::start::{StartError, start_child_session};
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::{ResumeOptions, ResumeTarget};
 use trogonai_harness_session::writable::SessionHost;
@@ -57,7 +57,6 @@ use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{SessionId, WorkId};
 use trogonai_harness_workspace::worktree::{IsolationUnavailableError, WorktreePlan};
 
-use crate::subagent_adapter::CHILD_TURN_ID;
 use crate::subagent_adapter::steering::ChildSteering;
 use crate::subagent_execution::owner::ResumeAccess;
 use crate::subagent_execution::tool_host_runtime::running::RunningChildPermit;
@@ -203,9 +202,7 @@ impl ManagedTurnServices for ManagedServices<'_> {
             // for `admission_input` to read: it never inspects
             // `configuration` at all (confirmed by inspection), so this
             // placeholder carries no behavioral weight.
-            configuration: Configuration::new(
-                SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule"),
-            ),
+            configuration: Configuration::new(managed_placeholder_name()),
             preferences: request.preferences,
         };
         Runtime::capture_admission_with(self.authority_resolver, &capture_request).await
@@ -518,7 +515,7 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
         let ManagedChildStart {
             root_id,
             child_id,
-            work_id,
+            work_id: _,
             defaults,
             timestamp_ms,
             request: _,
@@ -529,14 +526,8 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
             None => self.sessions.workspace_root().clone(),
             Some(worktree) => worktree.workspace_root().ok_or(ManagedRuntimeError::StateUnavailable)?,
         };
-        let state = fresh_managed_child_state(
-            child_id.clone(),
-            workspace_root,
-            WorkId::new(work_id.to_owned()).map_err(|_| ManagedRuntimeError::StateUnavailable)?,
-            defaults,
-            timestamp_ms,
-        );
-        match start_writable_session(self.sessions, state, &self.start.options, self.start.wait.clone(), host).await {
+        let state = fresh_managed_child_state(child_id.clone(), workspace_root, defaults, timestamp_ms);
+        match start_child_session(self.sessions, state, &self.start.options, host).await {
             Ok(mut writable) => writable.log_mut().park(),
             Err(StartError::Start(trogonai_harness_session::writable::SessionStartError::AlreadyExists)) => {}
             Err(_) => return Err(ManagedRuntimeError::StateUnavailable),
@@ -649,7 +640,7 @@ pub async fn run_with_resource(
         .with_live_authority(services.authority_resolver);
 
     let worker = Rc::clone(turn.worker_runtime());
-    worker.borrow_mut().begin_direct_processing(CHILD_TURN_ID);
+    worker.borrow_mut().begin_direct_processing(turn.turn_id());
     let _processing_guard = ProcessingGuard {
         worker: Rc::clone(&worker),
         tracer: Arc::clone(&tracer),
@@ -1364,7 +1355,12 @@ fn managed_child_name(request: &ModelRequest) -> SubagentName {
     };
     agent
         .and_then(|agent| SubagentName::new(agent).ok())
-        .unwrap_or_else(|| SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule"))
+        .unwrap_or_else(managed_placeholder_name)
+}
+
+#[expect(clippy::expect_used, reason = "\"managed\" satisfies every SubagentName rule")]
+fn managed_placeholder_name() -> SubagentName {
+    SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule")
 }
 
 fn publish_progress_sample(

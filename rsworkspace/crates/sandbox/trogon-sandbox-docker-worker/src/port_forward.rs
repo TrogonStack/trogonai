@@ -21,6 +21,8 @@ mod constants;
 pub(crate) use constants::MAX_FORWARDS_PER_LEASE;
 use constants::{ACCEPT_RETRY_DELAY, BRIDGE_SCRIPT, RELAY_BUFFER_BYTES};
 
+use trogon_sandbox_providers::BoundedDocker;
+
 /// The command a bridge exec runs for `port`.
 pub(crate) fn bridge_command(port: u16) -> Vec<String> {
     vec![
@@ -36,12 +38,14 @@ pub(crate) fn bridge_command(port: u16) -> Vec<String> {
 /// accepting; bridges already open end when either side closes.
 pub(crate) struct PortForward {
     pub(crate) endpoint: String,
-    accept_loop: JoinHandle<()>,
+    accept_loop: Option<JoinHandle<()>>,
 }
 
 impl Drop for PortForward {
     fn drop(&mut self) {
-        self.accept_loop.abort();
+        if let Some(accept_loop) = &self.accept_loop {
+            accept_loop.abort();
+        }
     }
 }
 
@@ -68,13 +72,26 @@ impl PortForward {
                 });
             }
         });
-        Ok(Self { endpoint, accept_loop })
+        Ok(Self {
+            endpoint,
+            accept_loop: Some(accept_loop),
+        })
+    }
+
+    /// Stops accepting and returns once the listener is closed. Dropping only
+    /// asks the accept loop to stop, so a connection made right after the drop
+    /// can still be accepted; a released lease must not keep its port open.
+    pub(crate) async fn stop(mut self) {
+        if let Some(accept_loop) = self.accept_loop.take() {
+            accept_loop.abort();
+            let _ = accept_loop.await;
+        }
     }
 }
 
 async fn bridge(docker: &Docker, container_id: &str, port: u16, stream: TcpStream) -> anyhow::Result<()> {
     let exec = docker
-        .create_exec(
+        .bounded_create_exec(
             container_id,
             CreateExecOptions {
                 attach_stdin: Some(true),
@@ -87,7 +104,7 @@ async fn bridge(docker: &Docker, container_id: &str, port: u16, stream: TcpStrea
         )
         .await?;
     let (mut output, mut input) = match docker
-        .start_exec(
+        .bounded_start_exec(
             &exec.id,
             Some(StartExecOptions {
                 detach: false,

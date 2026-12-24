@@ -1,5 +1,6 @@
 //! Public built-guest durable lifecycle contract, with the existing real dispatcher.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -189,6 +190,14 @@ struct Activity {
     remote_dispatches: AtomicUsize,
     admitted: AtomicUsize,
     streams: AtomicUsize,
+    inbox_failures: Mutex<Vec<String>>,
+}
+impl Activity {
+    /// Keeps what the guest cannot be told, so a failed wait can name it.
+    fn inbox_failed(&self, step: &str, error: &dyn std::error::Error) -> host_tools::ToolError {
+        self.inbox_failures.lock().unwrap().push(format!("{step}: {error}"));
+        host_tools::ToolError::Failed
+    }
 }
 struct Pending(Arc<Activity>);
 impl Drop for Pending {
@@ -274,7 +283,7 @@ impl HostPolicy for ToolHost {
                         inbox
                             .register(&claim, operation())
                             .await
-                            .map_err(|_| host_tools::ToolError::Failed)?;
+                            .map_err(|error| activity.inbox_failed("register", &error))?;
                         let service = RemoteService {
                             activity: activity.clone(),
                             producer: producer(),
@@ -282,7 +291,7 @@ impl HostPolicy for ToolHost {
                         let accepted = inbox
                             .dispatch(&claim, &operation().id, &service)
                             .await
-                            .map_err(|_| host_tools::ToolError::Failed)?;
+                            .map_err(|error| activity.inbox_failed("dispatch", &error))?;
                         assert!(matches!(accepted, DispatchState::Accepted(_)));
                         activity.admitted.fetch_add(1, Ordering::SeqCst);
                         Ok::<_, host_tools::ToolError>(())
@@ -339,7 +348,7 @@ impl HostProviderBackend for Provider {
         if support::automatic_review::is_review(&request) {
             return Ok(support::automatic_review::cautious_verdict());
         }
-        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT));
+        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT));
         self.0.requests.lock().unwrap().push(request);
         let completion = if completed {
             ProviderCompletion {
@@ -371,7 +380,7 @@ impl HostProviderBackend for Provider {
 fn component() -> &'static (wasmtime::Engine, Component) {
     static COMPONENT: OnceLock<(wasmtime::Engine, Component)> = OnceLock::new();
     COMPONENT.get_or_init(|| {
-        let path = support::required_component("trogonai-durable-embed.wasm").expect("fresh built component");
+        let path = support::required_component("trogonai-durable-embed.wasm");
         let engine = engine().unwrap();
         let component = Component::from_file(&engine, path).unwrap();
         (engine, component)
@@ -534,13 +543,13 @@ impl Harness {
         let mut tool_started = self.tool_started;
         let mut permission_answered = false;
         tokio::time::timeout(
-            Duration::from_secs(15),
+            support::HANG_GUARD,
             self.store.run_concurrent(async |accessor| {
                 loop {
                     let status = agent.session().call_command_status(accessor, session, "turn".into()).await.unwrap();
                     if status.disposition != Disposition::Pending {
                         let observed: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
-                        panic!("pending tool ended: status={status:?}; source_tool_started={tool_started}; host_calls={:?}; live={}; dropped={}; admitted={}; provider_request_count={}; observations={observed:?}", activity.calls.lock().unwrap(), activity.live.load(Ordering::SeqCst), activity.dropped.load(Ordering::SeqCst), activity.admitted.load(Ordering::SeqCst), activity.requests.lock().unwrap().len());
+                        panic!("pending tool ended: status={status:?}; source_tool_started={tool_started}; host_calls={:?}; live={}; dropped={}; admitted={}; provider_request_count={}; inbox_failures={:?}; observations={observed:?}", activity.calls.lock().unwrap(), activity.live.load(Ordering::SeqCst), activity.dropped.load(Ordering::SeqCst), activity.admitted.load(Ordering::SeqCst), activity.requests.lock().unwrap().len(), activity.inbox_failures.lock().unwrap());
                     }
                     if tool_started && ready(&activity) { break; }
                     tokio::select! {
@@ -816,7 +825,7 @@ async fn pending_approval_explicitly_refuses_suspension_without_dispatch() {
     let agent = harness.instance.trogonstack_trogonai_agent();
     let receive = harness.events.as_mut().expect("tracked pending permission reader");
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         harness.store.run_concurrent(async |accessor| {
             while let Some(event) = receive.recv().await {
                 let status = agent
@@ -881,7 +890,7 @@ fn accept_then_kill(path: &Path) {
             }
         }
     });
-    let ack = receive.recv_timeout(Duration::from_secs(20));
+    let ack = receive.recv_timeout(support::HANG_GUARD);
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
     ack.expect("accepting process must ACK durable result before SIGKILL");
@@ -1021,7 +1030,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     fresh.observe(restored.session).await;
     let agent = fresh.instance.trogonstack_trogonai_agent();
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         fresh.store.run_concurrent(async |accessor| {
             loop {
                 let status = agent
@@ -1048,7 +1057,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     {
         let requests = fresh.activity.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT)).count(), 1);
+        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT)).count(), 1);
     }
     assert!(
         inbox.pending().await.unwrap().is_empty(),
@@ -1069,8 +1078,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
 )]
 #[tokio::test]
 async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_process_loss() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(true, &artifact).await;
 }
 
@@ -1080,8 +1088,7 @@ async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_proce
 )]
 #[tokio::test]
 async fn suspended_remote_work_without_process_loss_has_the_same_once_only_outcome() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(false, &artifact).await;
 }
 
@@ -1364,6 +1371,9 @@ async fn durable_reopen_keeps_canonical_preference_bytes_and_revision() {
 
 #[path = "support/durable_claim_contention.rs"]
 mod durable_claim_contention;
+
+#[path = "support/durable_busy_store_tests.rs"]
+mod durable_busy_store_tests;
 
 #[path = "support/transient_authority_tests.rs"]
 mod transient_authority_tests;

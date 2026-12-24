@@ -8,7 +8,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use acp_nats::jetstream::provision::provision_streams;
-use acp_nats::jetstream::streams::responses_stream_name;
+use acp_nats::nats::AcpStream;
 use acp_nats::wire::{encode_agent_error, encode_success, response_id_from_request_headers};
 use acp_nats::{
     AcpPrefix, AcpSessionId, AgentHandler, Bridge, Config, NatsAuth, NatsConfig, NatsJetStreamClient, ResponseSubject,
@@ -109,7 +109,7 @@ async fn session_requests_leave_no_response_consumers_behind() -> TestResult {
 
     // Deletes run in the background: allow a moment, but far less than the
     // server's 5 s inactivity threshold, which would otherwise hide the leak.
-    let responses = context.get_stream(responses_stream_name(&prefix)).await?;
+    let responses = context.get_stream(AcpStream::Responses.stream_name(&prefix)).await?;
     let deadline = tokio::time::Instant::now() + CLEANUP_GRACE;
     let left = loop {
         let left = responses.consumer_names().collect::<Vec<_>>().await.len();

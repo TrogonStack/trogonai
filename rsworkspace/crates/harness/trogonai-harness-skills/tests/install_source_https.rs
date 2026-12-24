@@ -1,4 +1,5 @@
 //! Public source parsing and installation policy regressions.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::Path;
 use std::sync::Mutex;

@@ -1,47 +1,33 @@
-use super::{Request, Store};
-use crate::access::{AccessError, Caller};
+use super::{Request, Store, triage};
+use crate::{
+    Family,
+    access::{AccessError, Caller},
+};
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{ChannelPath, Permission},
     issue::{Issue, IssueError},
-    issue_form::{IssueForm, Submission, valid_id},
+    issue_form::{
+        IssueForm, Submission,
+        aggregate::{DeleteIssueForm, IssueFormState, SaveIssueForm},
+        valid_id,
+    },
 };
 use futures_util::TryStreamExt;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider_nats::ensure_bucket;
+use std::collections::BTreeSet;
+use trogon_decider::Decider;
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
+use trogonai_proto::board::forms::v1;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Head {
-    revision: u64,
-    channel: ChannelPath,
-    form: Option<IssueForm>,
-}
-
-fn head_key(board: &str, id: &str) -> Result<String> {
+fn form_id(board: &str, id: &str) -> Result<()> {
     crate::board_id(board)?;
     ensure!(valid_id(id), IssueError::Invalid("form ID"));
-    Ok(format!("head.{board}.{id}"))
-}
-fn archived_key(board: &str, id: &str, rev: u64) -> String {
-    format!("archive.{board}.{id}.{rev}")
+    Ok(())
 }
 
 impl Store {
-    async fn form_bucket(&self) -> Result<kv::Store> {
-        Ok(ensure_bucket(
-            &self.js,
-            kv::Config {
-                bucket: "board-issue-forms".into(),
-                history: 1,
-                ..Default::default()
-            },
-        )
-        .await?)
-    }
-
     async fn form_management(&self, board: &str, caller: &Caller) -> Result<()> {
         let grants = self.board_state(board).await?.resolve_board(&caller.access);
         ensure!(
@@ -49,6 +35,33 @@ impl Store {
             AccessError::Denied
         );
         Ok(())
+    }
+
+    /// Runs one command against a single form stream and returns the resulting state.
+    async fn form_command<C>(&self, board: &str, command: &C) -> Result<IssueFormState>
+    where
+        C: Decider<StreamId = str, State = IssueFormState, Event = v1::IssueFormEvent, DecideError = IssueError> + Sync,
+    {
+        let adapter = self.aggregate(board, Family::IssueForm)?;
+        let snapshots = self.family_snapshot(board, Family::IssueForm);
+        let result = Box::pin(
+            snapshots
+                .command(&adapter, command)
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(out) => Ok(out.state),
+            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn form_state(&self, board: &str, id: &str) -> Result<IssueFormState> {
+        form_id(board, id)?;
+        self.state::<IssueFormState, v1::IssueFormEvent>(board, Family::IssueForm, id)
+            .await
     }
 
     pub async fn save_issue_form(
@@ -60,6 +73,7 @@ impl Store {
     ) -> Result<IssueForm> {
         self.form_management(board, caller).await?;
         form.validate()?;
+        form_id(board, &form.id)?;
         for element in &form.elements {
             if let board_domain::issue_form::FormElement::Question(question) = element
                 && let Some(board_domain::issue_form::Answer::Artifacts(artifacts)) = &question.default
@@ -76,112 +90,60 @@ impl Store {
                 .contains(&Permission::Read),
             AccessError::Denied
         );
-        let id = form.id.clone();
-        let head = self.change_form_head(board, &id, expected, Some(form)).await?;
-        head.form.context("saved form descriptor missing")
+        let state = self.form_command(board, &SaveIssueForm { expected, form }).await?;
+        state.form().cloned().context("saved form descriptor missing")
     }
     pub async fn delete_issue_form(&self, board: &str, caller: &Caller, id: &str, expected: u64) -> Result<u64> {
         self.form_management(board, caller).await?;
         self.get_issue_form(board, caller, id).await?;
-        Ok(self.change_form_head(board, id, expected, None).await?.revision)
-    }
-
-    async fn change_form_head(
-        &self,
-        board: &str,
-        id: &str,
-        expected: u64,
-        mut form: Option<IssueForm>,
-    ) -> Result<Head> {
-        let key = head_key(board, id)?;
-        let kv = self.form_bucket().await?;
-        let current = kv.entry(&key).await?;
-        let previous = current
-            .as_ref()
-            .map(|entry| serde_json::from_slice::<Head>(&entry.value))
-            .transpose()?;
-        ensure!(
-            previous.as_ref().map_or(0, |p| p.revision) == expected,
-            IssueError::RevisionConflict
-        );
-        let channel = match (&previous, &form) {
-            (Some(old), Some(new)) if old.channel != new.channel => {
-                return Err(IssueError::Invalid("form channel is immutable").into());
-            }
-            (Some(old), None) if old.form.is_none() => return Err(IssueError::Missing.into()),
-            (Some(old), _) => old.channel.clone(),
-            (None, Some(new)) => new.channel.clone(),
-            (None, None) => return Err(IssueError::Missing.into()),
-        };
-        let revision = expected.checked_add(1).context("form revision overflow")?;
-        if let Some(new) = &mut form {
-            new.revision = revision;
-        }
-        let head = Head {
-            channel,
-            form,
-            revision,
-        };
-        if let Some(entry) = &current {
-            // Archive only the value that won its CAS. A crash before the head update is harmless.
-            match kv.create(archived_key(board, id, expected), entry.value.clone()).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == kv::CreateErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        match kv
-            .update(
-                key,
-                serde_json::to_vec(&head)?.into(),
-                current.map_or(0, |e| e.revision),
+        let state = self
+            .form_command(
+                board,
+                &DeleteIssueForm {
+                    id: id.to_owned(),
+                    expected,
+                },
             )
-            .await
-        {
-            Ok(_) => Ok(head),
-            Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => Err(IssueError::RevisionConflict.into()),
-            Err(e) => Err(e.into()),
-        }
+            .await?;
+        Ok(state.revision())
     }
 
     pub async fn list_issue_forms(&self, board: &str, caller: &Caller) -> Result<Vec<IssueForm>> {
         crate::board_id(board)?;
-        let kv = self.form_bucket().await?;
         let grants = self.board_state(board).await?;
-        let mut forms = Vec::new();
-        let mut keys = kv.keys().await?;
-        let prefix = format!("head.{board}.");
-        while let Some(key) = keys.try_next().await? {
-            if !key.starts_with(&prefix) {
-                continue;
-            }
-            if let Some(bytes) = kv.get(&key).await? {
-                let head: Head = serde_json::from_slice(&bytes)?;
-                if grants
-                    .resolve(&caller.access, &head.channel)
-                    .permissions
-                    .contains(&Permission::Read)
-                    && let Some(form) = head.form
-                {
-                    forms.push(form);
-                }
+        let mut ids = BTreeSet::new();
+        let prefix = format!("trogonai.board.v1.events.{board}.issue_form.");
+        let mut subjects = self.stream.info_with_subjects(format!("{prefix}*")).await?;
+        while let Some((subject, _)) = subjects.try_next().await? {
+            if let Some(id) = subject.strip_prefix(&prefix) {
+                ids.insert(id.to_owned());
             }
         }
-        forms.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut forms = Vec::new();
+        for id in ids.iter().filter(|id| valid_id(id)) {
+            let state = self.form_state(board, id).await?;
+            if let (Some(channel), Some(form)) = (state.channel(), state.form())
+                && grants
+                    .resolve(&caller.access, channel)
+                    .permissions
+                    .contains(&Permission::Read)
+            {
+                forms.push(form.clone());
+            }
+        }
         Ok(forms)
     }
     pub async fn get_issue_form(&self, board: &str, caller: &Caller, id: &str) -> Result<IssueForm> {
-        let key = head_key(board, id)?;
-        let bytes = self.form_bucket().await?.get(key).await?.ok_or(IssueError::Missing)?;
-        let head: Head = serde_json::from_slice(&bytes)?;
+        let state = self.form_state(board, id).await?;
+        let channel = state.channel().ok_or(IssueError::Missing)?;
         ensure!(
-            self.channel_access(board, &caller.access, &head.channel)
+            self.channel_access(board, &caller.access, channel)
                 .await?
                 .permissions
                 .contains(&Permission::Read),
             IssueError::Missing
         );
-        Ok(head.form.ok_or(IssueError::Missing)?)
+        Ok(state.form().cloned().ok_or(IssueError::Missing)?)
     }
 
     async fn check_form_artifact(
@@ -206,10 +168,8 @@ impl Store {
         submission: Submission,
         key: Option<&str>,
     ) -> Result<Issue> {
-        self.submit_issue_form_checked(board, caller, submission, key, async |_, _| {
-            Ok(std::collections::BTreeSet::new())
-        })
-        .await
+        self.submit_issue_form_checked(board, caller, submission, key, async |_, _| Ok(BTreeSet::new()))
+            .await
     }
     pub async fn submit_issue_form_checked<F, Fut>(
         &self,
@@ -220,62 +180,91 @@ impl Store {
         eligible: F,
     ) -> Result<Issue>
     where
-        F: Fn(ChannelPath, std::collections::BTreeSet<String>) -> Fut,
-        Fut: std::future::Future<Output = Result<std::collections::BTreeSet<String>>> + Send,
+        F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
     {
-        let current_key = head_key(board, &submission.form_id)?;
+        self.submit_issue_form_intake(board, caller, submission, key, eligible, |_, _| async { Ok(None) })
+            .await
+            .map(|submitted| submitted.issue)
+    }
+
+    pub async fn submit_issue_form_with_triage<F, Fut, R, RFut>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        submission: Submission,
+        key: Option<&str>,
+        eligible: F,
+        resolve_reviewer: R,
+    ) -> Result<triage::FormSubmission>
+    where
+        F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
+        R: Fn(ChannelPath, String) -> RFut,
+        RFut: std::future::Future<Output = Result<Option<Caller>>> + Send,
+    {
+        self.submit_issue_form_intake(board, caller, submission, key, eligible, resolve_reviewer)
+            .await
+    }
+
+    async fn submit_issue_form_intake<F, Fut, R, RFut>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        submission: Submission,
+        key: Option<&str>,
+        eligible: F,
+        resolve_reviewer: R,
+    ) -> Result<triage::FormSubmission>
+    where
+        F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
+        R: Fn(ChannelPath, String) -> RFut,
+        RFut: std::future::Future<Output = Result<Option<Caller>>> + Send,
+    {
+        form_id(board, &submission.form_id)?;
         ensure!(
             key.is_none_or(|k| !k.trim().is_empty() && k.len() <= 512),
             IssueError::Invalid("idempotency key")
         );
-        let kv = self.form_bucket().await?;
-        let current: Head = serde_json::from_slice(&kv.get(current_key).await?.ok_or(IssueError::Missing)?)?;
-        let rights = self
-            .channel_access(board, &caller.access, &current.channel)
-            .await?
-            .permissions;
+        let current = self.form_state(board, &submission.form_id).await?;
+        let channel = current.channel().ok_or(IssueError::Missing)?;
+        let rights = self.channel_access(board, &caller.access, channel).await?.permissions;
         ensure!(
             rights.contains(&Permission::Read) && rights.contains(&Permission::Post),
             AccessError::Denied
         );
         submission.validate_uploads()?;
         let fingerprint: [u8; 32] = Sha256::digest(serde_json::to_vec(&submission)?).into();
-        let digest = fingerprint.to_vec();
-        let slot = key
+        // The issue ledger receipt under this key is the only submission record.
+        let issue_key = key
             .map(|k| serde_json::to_vec(&(board, caller.actor(), k)))
             .transpose()?
-            .map(|v| format!("submission.{}", URL_SAFE_NO_PAD.encode(Sha256::digest(v))));
-        let prior = if let Some(slot) = &slot {
-            kv.get(slot).await?
-        } else {
-            None
-        };
-        if let Some(prior) = &prior {
-            ensure!(prior.as_ref() == digest, IssueError::KeyConflict);
-        }
-        let form = if current.revision == submission.revision {
-            current.form.ok_or(IssueError::Missing)?
-        } else {
-            ensure!(prior.is_some(), IssueError::RevisionConflict);
-            let bytes = kv
-                .get(archived_key(board, &submission.form_id, submission.revision))
-                .await?
-                .context("submitted form version is missing")?;
-            serde_json::from_slice::<Head>(&bytes)?
-                .form
-                .ok_or(IssueError::Missing)?
-        };
-        let mut rendered = form.render(board, &submission)?;
-        let issue_key = slot.as_ref().map(|s| format!("board.form.{s}"));
-        let committed = if prior.is_some() {
+            .map(|v| format!("board.form.submission.{}", URL_SAFE_NO_PAD.encode(Sha256::digest(v))));
+        let committed = if let Some(issue_key) = &issue_key {
             let book = self.issue_book(board).await?;
             book.receipts
                 .get(&caller.actor())
-                .is_some_and(|keys| issue_key.as_ref().is_some_and(|k| keys.contains_key(k)))
+                .and_then(|keys| keys.get(issue_key))
+                .map(|applied| applied.fingerprint)
         } else {
-            false
+            None
         };
-        if !committed {
+        if let Some(prior) = committed {
+            ensure!(prior == fingerprint, IssueError::KeyConflict);
+        }
+        let form = if committed.is_some() {
+            current
+                .form_at(submission.revision)
+                .cloned()
+                .context("submitted form version is missing")?
+        } else {
+            ensure!(current.revision() == submission.revision, IssueError::RevisionConflict);
+            current.form().cloned().ok_or(IssueError::Missing)?
+        };
+        let mut rendered = form.render(board, &submission)?;
+        let triage_enabled = form.triage.enabled;
+        if committed.is_none() {
             if !rendered.issue.assignees.is_empty() {
                 let workloads = eligible(rendered.issue.channel.clone(), rendered.issue.assignees.clone()).await?;
                 rendered.issue.status.on_assignment(!workloads.is_empty());
@@ -284,21 +273,29 @@ impl Store {
                 self.check_form_artifact(board, caller, &form.channel, artifact).await?;
             }
         }
-        if prior.is_none()
-            && let Some(slot) = slot
-        {
-            match kv.create(&slot, digest.clone().into()).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == kv::CreateErrorKind::AlreadyExists => {
-                    ensure!(
-                        kv.get(slot).await?.is_some_and(|bytes| bytes.as_ref() == digest),
-                        IssueError::KeyConflict
-                    );
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Box::pin(self.mutate_issue(
+        let triage = if triage_enabled && committed.is_none() {
+            let route = form.triage.route(&rendered.issue.labels);
+            let rule_id = route.map(|rule| rule.id.clone());
+            let requested_reviewer = route.map(|rule| rule.reviewer.clone());
+            let reviewer = match route {
+                Some(rule) => resolve_reviewer(rendered.issue.channel.clone(), rule.reviewer.clone())
+                    .await?
+                    .map(|caller| caller.actor()),
+                None => None,
+            };
+            Some(triage::Intake {
+                entry_id: format!("tre_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+                form_id: form.id.clone(),
+                form_revision: form.revision,
+                submission_id: issue_key.clone().unwrap_or_default(),
+                rule_id,
+                requested_reviewer,
+                reviewer,
+            })
+        } else {
+            None
+        };
+        let issue = Box::pin(self.mutate_issue(
             board,
             caller,
             Request::CreateForm {
@@ -306,9 +303,19 @@ impl Store {
                 digest: fingerprint,
                 uploads: rendered.uploads,
                 origin: board.into(),
+                triage,
             },
             issue_key.as_deref(),
         ))
-        .await
+        .await?;
+        let triage_entry = if triage_enabled
+            && super::require_triage(&self.board_state(board).await?, caller, &issue.data.channel, false).is_ok()
+        {
+            let book = self.issue_book(board).await?;
+            book.triage.values().find(|entry| entry.issue_id == issue.id).cloned()
+        } else {
+            None
+        };
+        Ok(triage::FormSubmission { issue, triage_entry })
     }
 }

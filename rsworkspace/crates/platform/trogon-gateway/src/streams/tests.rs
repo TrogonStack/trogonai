@@ -62,6 +62,10 @@ secret_token = "zoom-secret-token"
 client_id = "plaid-client-id"
 secret = "plaid-secret"
 environment = "sandbox"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-api-secret"
 "#
     .to_string()
 }
@@ -102,7 +106,26 @@ async fn provision_all_sources_creates_all_streams() {
 
     provision(&js, &cfg).await.expect("provision should succeed");
 
-    assert_eq!(js.created_streams().len(), 15);
+    assert_eq!(js.created_streams().len(), 16);
+}
+
+#[tokio::test]
+async fn provision_enroute_creates_its_stream() {
+    let toml = r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://example.com/api/enroute/hooks"
+public_keys = ["MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs="]
+"#;
+    let f = write_toml(toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    let js = MockJetStreamContext::new();
+
+    provision(&js, &cfg).await.expect("provision should succeed");
+
+    let streams = js.created_streams();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].name, "ENROUTE_PRIMARY");
+    assert_eq!(streams[0].subjects, vec!["enroute-primary.>"]);
 }
 
 #[tokio::test]

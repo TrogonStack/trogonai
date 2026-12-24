@@ -19,6 +19,7 @@ use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep};
 
 fn dispatched() -> PromptRequest {
     PromptRequest {
+        input: Default::default(),
         id: Some(RequestId::Integer(1)),
         params: None,
         mode: ModeId::new("inspect").expect("valid mode id"),
@@ -543,4 +544,56 @@ fn a_call_no_live_server_publishes_is_announced_as_before() {
     );
     assert_eq!("mcp__gone__tool", sent["params"]["update"]["title"]);
     assert!(context.handles().session.tool_identity_record.borrow().is_empty());
+}
+
+#[test]
+fn a_replayed_native_call_keeps_the_title_its_live_card_had() {
+    for (name, arguments, title) in [
+        ("read_file", r#"{"path":"notes.txt"}"#, "Reading notes.txt"),
+        (
+            "shell",
+            r#"{"command":"python3 -c 'print(6*7)'"}"#,
+            "Running python3 -c 'print(6*7)'",
+        ),
+    ] {
+        let sink = Collected::default();
+        let tools = trogonai_harness_tooling::registry::Registry::new()
+            .with(std::sync::Arc::new(crate::fixture::LabelledReadFile))
+            .expect("one tool registers");
+        let mut state = crate::server::ServerState::new(
+            crate::fixture::launch_config().with_tool_registry(tools),
+            Box::new(sink.clone()),
+            crate::fixture::server_host(),
+        );
+        state.active_session = Some(active_session());
+        let handles = state.prompt_handles().expect("a session to run in");
+        let turn_tools = crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, None).expect("the turn's tools");
+        let mut context =
+            AcpContext::new(handles, CapturedTurnPolicy::captured_from(&dispatched())).with_active_tools(&turn_tools);
+        let call = ToolCall::local(
+            call_id(),
+            trogonai_harness_types::ToolName::new(name).expect("valid tool name"),
+            arguments.to_owned(),
+        );
+
+        context.send_tool_call_pending(&call).expect("the sink takes it");
+        let live: serde_json::Value = serde_json::from_str(&sink.frames()[0]).expect("a frame is one json object");
+        drop(context);
+        let execution = ExecutionMemory {
+            tool_steps: vec![ToolExecutionStep {
+                assistant: None,
+                tool_calls: vec![call],
+                tool_results: Vec::new(),
+                provider_replay: None,
+            }],
+            ..ExecutionMemory::default()
+        };
+        let frames = plan_execution_replay(&state, &state.cfg, &execution);
+        let [ReplayFrame::ToolCall(replayed)] = frames.as_slice() else {
+            panic!("one replayed call, got {frames:?}");
+        };
+
+        assert_eq!(title, live["params"]["update"]["title"], "live {name}");
+        assert_eq!(title, replayed.title, "replayed {name}");
+    }
 }

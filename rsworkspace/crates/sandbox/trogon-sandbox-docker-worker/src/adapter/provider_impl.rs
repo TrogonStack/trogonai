@@ -75,6 +75,8 @@ impl DockerWorkerProvider {
         self.forget_executions(lease_id).await;
         self.rollback_state.forget(lease_id).await;
         self.active.lock().await.remove(lease_id.as_str());
+        // After the lease is gone: the exit watcher reads the mark first.
+        self.tearing_down.lock().await.remove(&active.container_id);
         self.authority_paused
             .lock()
             .await
@@ -86,7 +88,8 @@ impl DockerWorkerProvider {
             digest: receipt.digest.clone(),
             artifact_type: receipt.artifact_type,
         };
-        self.request_warm_pool_refill(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu);
+        self.request_warm_pool_refill_if_needed(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu)
+            .await;
 
         Ok(receipt)
     }

@@ -45,7 +45,7 @@ impl Running {
         let mut beats = client
             .subscribe(subjects::worker_heartbeat(ProviderKind::Hyperlight, &worker_id))
             .await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let stop = CancellationToken::new();
         let worker = HyperlightWorker::new(
             server.client().await,
@@ -99,7 +99,7 @@ async fn serves_leases_cancels_and_redispatches() -> TestResult {
     let provider = running.rig.provider.clone();
 
     let mut lifecycle = running.client.subscribe("sandbox.evidence.l1.lifecycle").await?;
-    running.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&running.client).await?;
     let granted = running.dispatch("l1", "echo").await?;
     assert_eq!(granted["sandbox_id"], "hl-l1");
     let again = running.dispatch("l1", "echo").await?;

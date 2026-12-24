@@ -178,11 +178,11 @@ impl PromptHistoryRuntime {
         if !self.enabled {
             return RecordOutcome::SkippedDisabled;
         }
-        if self.backend.is_none() || !self.writes_available {
+        let Some(backend) = self.backend.as_mut().filter(|_| self.writes_available) else {
             return RecordOutcome::SkippedUnavailable;
-        }
+        };
 
-        let outcome = match self.backend.as_mut().expect("availability checked") {
+        let outcome = match backend {
             Backend::Store(store) => {
                 store
                     .append(

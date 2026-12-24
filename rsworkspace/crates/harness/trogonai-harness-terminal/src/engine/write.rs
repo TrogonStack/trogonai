@@ -68,9 +68,10 @@ impl Grid {
         let width = u8::try_from(unit.cell_width).unwrap_or(u8::MAX);
 
         if width == 0 {
-            if let Some(idx) = self.last_printable_idx {
-                let marks =
-                    core::str::from_utf8(&bytes[start..start + consumed]).expect("a zero-width display unit is text");
+            // A display unit is decoded text, so its bytes are always UTF-8.
+            if let Some(idx) = self.last_printable_idx
+                && let Ok(marks) = core::str::from_utf8(&bytes[start..start + consumed])
+            {
                 self.append_combining_suffix(idx, marks)?;
             }
             return Ok(consumed);
@@ -116,9 +117,9 @@ impl Grid {
                 combining_suffix_id: 0,
                 style: self.current_style,
             };
-            if decoded.len < consumed {
-                let marks = core::str::from_utf8(&bytes[start + decoded.len..start + consumed])
-                    .expect("the tail of a display unit is text");
+            if decoded.len < consumed
+                && let Ok(marks) = core::str::from_utf8(&bytes[start + decoded.len..start + consumed])
+            {
                 self.append_combining_suffix(idx, marks)?;
             }
             self.last_printable_idx = Some(idx);
@@ -186,8 +187,9 @@ impl Grid {
         if unit.byte_len <= known {
             return Ok(None);
         }
-        let added = core::str::from_utf8(&joined[known..unit.byte_len])
-            .expect("the bytes that continue a display unit are text");
+        let Ok(added) = core::str::from_utf8(&joined[known..unit.byte_len]) else {
+            return Ok(None);
+        };
         if unit.cell_width <= usize::from(cell.width) {
             self.append_combining_suffix(idx, added)?;
         } else {

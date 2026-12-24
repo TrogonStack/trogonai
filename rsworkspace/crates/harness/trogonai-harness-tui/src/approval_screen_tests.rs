@@ -74,6 +74,39 @@ fn command_layout_preserves_hard_newlines_and_word_boundaries() {
 }
 
 #[test]
+fn the_full_screen_shows_what_the_repository_makes_git_run_under_the_command() {
+    let programs: Vec<String> = (0..30).map(|index| format!("hook hook-{index:02}")).collect();
+    let request = PermissionRequest::new(1, "shell.run git fetch origin")
+        .expect("a request")
+        .about_a_command("git fetch origin")
+        .showing_repository_git_programs(programs, false);
+    assert!(
+        needs_screen(&request, test_layout(24, 80), 0),
+        "thirty programs do not fit beside the inline question"
+    );
+    with_projection(request, None, |approval| {
+        let mut state = ApprovalScreenState::default();
+        let painted = paint(
+            &RenderTheme::default(),
+            PaintInput {
+                approval,
+                screen_state: &mut state,
+                entries: &[],
+                transcript_styles: Styles::default(),
+                layout: test_layout(60, 80),
+                clear_display: true,
+            },
+        )
+        .expect("paint");
+        let text = visible_text(&painted.bytes);
+        assert!(text.contains("  $ git fetch origin"));
+        assert!(text.contains("    git config in this repository also runs:"));
+        assert!(text.contains("      hook hook-00"));
+        assert!(text.contains("      hook hook-29"));
+    });
+}
+
+#[test]
 fn spaced_file_chrome_separates_header_question_and_choices() {
     assert_eq!(
         file_screen_layout(FILE_SCREEN_SPACED_CONTROLS_MIN_ROWS).chrome_rows,

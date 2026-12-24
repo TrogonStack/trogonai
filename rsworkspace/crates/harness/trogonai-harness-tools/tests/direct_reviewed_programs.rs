@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! The programs the planner reviews for direct runs, planned from the command
 //! line an agent writes and run for real through the direct executor.
 //!

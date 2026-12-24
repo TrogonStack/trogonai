@@ -43,6 +43,48 @@ One JSON object per text frame, tagged by `kind`:
 
 Tool names start with `sandbox_` and cover leases, commands, processes, files, snapshots, tags, drives, entities, operations, terminals, and observability subscriptions. A frame that is not a request is refused with `invalid_frame`.
 
+## Share a terminal between connections
+
+The default `router(state, origins)` creates its own terminal directory. Clone
+that router for multiple listeners. To share persistent terminals across
+separately built routers or custom WebSocket upgrades, construct one
+`TerminalGateway::new(state)` and reuse it or its clones. Call
+`gateway.router(origins)` for each router. For a custom upgrade, check the
+request origin before upgrading and call `gateway.handle_socket(socket, token)`
+with the gateway session token. This method authenticates against the same
+session store and uses the same sandbox backend as the routers. The standalone
+`handle_socket` supports socket-bound terminals only.
+
+Open with `persistent: true` and save the returned terminal ID, the lease ID
+and the last output sequence you displayed. Route connections to the same live
+gateway. Only one attachment can write. Set `read_only: true` for viewers.
+After five minutes without a writer the gateway requests closure. Releasing
+the lease ends the terminal.
+
+### Reconnect after a gateway restart
+
+Use `NatsKvSessionStore` and give the gateway permission to create and use the
+`sandbox-ws-kv-terminal` JetStream KV bucket alongside its session bucket.
+Upgrade the broker and workers to support the `attach` operation before
+relying on recovery. Only persistent terminals opened by an upgraded gateway
+have recovery records. With `InMemorySessionStore`, recovery ends when the
+gateway process stops.
+
+1. Reconnect with a valid session for the same tenant and service account.
+1. Call `sandbox_terminal_attach` with the original `lease_id`, `terminal_id`
+   and the last displayed `seq` as `resume_from`. Omit the cursor if you
+   have no previous output. A crashed gateway can hold its claim for up to
+   eight seconds. Retry after that interval if the ID is still in use.
+1. On a `resync` event, reset the display before consuming output starting
+   at `from_seq`. The worker keeps a bounded replay window. The gateway
+   stores ownership metadata in JetStream and keeps terminal output in memory.
+
+Recovery requires a running lease and the original worker terminal. Attach
+never starts a replacement shell. Reconnect within the five-minute window.
+The gateway binary periodically attempts to close abandoned terminals using
+a still-valid session. If that session has expired, lease cleanup remains
+responsible for the worker process.
+
 ## Run
 
 ```bash

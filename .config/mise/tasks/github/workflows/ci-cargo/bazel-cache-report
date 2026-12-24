@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Report how much the release binary job got from the Bazel remote cache"
+set -euo pipefail
+exec "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/tasks/github/workflows/ci-bazel/cache-report"

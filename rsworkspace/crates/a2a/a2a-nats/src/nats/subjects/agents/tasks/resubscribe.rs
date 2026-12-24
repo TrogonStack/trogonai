@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/resubscribe` — request a JetStream consumer that replays task events from
+/// `SubscribeToTask` — request a JetStream consumer that replays task events from
 /// a client-supplied last seen sequence (carried in the `X-Resubscribe-Start-Seq` header).
 #[derive(Debug)]
 pub struct TasksResubscribeSubject {

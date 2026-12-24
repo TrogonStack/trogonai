@@ -7,7 +7,8 @@ fn groups_and_literal_labels_follow_boolean_precedence() {
         attachment_origin: None,
         pinned: false,
         reopened_at_ms: None,
-        id: "issue".into(),
+        id: "iss_00000000000000000000000001".into(),
+        thread_id: "thr_00000000000000000000000001".into(),
         number: 1,
         revision: 1,
         author: "ada".into(),
@@ -25,6 +26,8 @@ fn groups_and_literal_labels_follow_boolean_precedence() {
             issue_type: None,
             fields: Default::default(),
         },
+        workflow_step_id: None,
+        started_at_ms: None,
     };
     for q in [
         "(label:bug AND \"slow build\") OR is:closed",

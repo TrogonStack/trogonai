@@ -9,6 +9,7 @@ use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_session::TurnAuthority;
 use trogonai_harness_session::durable_state::RecoveryCheckpointDisposition;
 use trogonai_harness_session::layout::WorkspaceRoot as SessionWorkspaceRoot;
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::{
@@ -63,7 +64,7 @@ fn initial_state() -> DurableSessionState {
     DurableSessionState::new(
         SessionId::new("s1").expect("a static session id"),
         SessionWorkspaceRoot::new("/w").expect("an absolute workspace root"),
-        UnixMillis::new(100),
+        UnixMillis::new(0),
         DurableSessionPreferences {
             provider: None,
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
@@ -95,8 +96,8 @@ fn writable_session(harness: &Harness) -> NativeWritableSession {
     let dir = MemoryPrivateDir::with_mode(trogonai_harness_host::Mode::PRIVATE_DIR);
     let store = PrivateStore::new(dir);
     let root = SessionsRoot::over(store, "/home/ada", OpenMode::Writable);
-    NativeWritableSession::from_event_log(
-        block_on(root.start_writable_session(initial_state(), &Options::default(), &harness.host()))
+    NativeWritableSession::from_conversation(
+        block_on(root.start_conversation_session(initial_state(), &Options::default(), &harness.host()))
             .expect("a fresh session starts writable"),
     )
 }
@@ -106,14 +107,11 @@ fn a_checkpoint_small_enough_to_fit_is_kept_as_its_own_frame() {
     let harness = Harness::new();
     let mut writable = writable_session(&harness);
     let active = crate::fixture::active_session();
-    let options = Options::default();
 
     block_on(set_recovery_checkpoint(
         &active,
         &mut writable,
         checkpoint("hello"),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
         &harness.host(),
     ))
     .expect("a small checkpoint is appended");
@@ -124,15 +122,12 @@ fn a_checkpoint_too_large_for_one_frame_is_folded_into_a_state_replacement() {
     let harness = Harness::new();
     let mut writable = writable_session(&harness);
     let active = crate::fixture::active_session();
-    let options = Options::default();
     let oversized = "x".repeat(EVENT_FRAME_MAX_BYTES);
 
     block_on(set_recovery_checkpoint(
         &active,
         &mut writable,
         checkpoint(&oversized),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
         &harness.host(),
     ))
     .expect("the oversized checkpoint is folded into a replacement instead of failing");
@@ -148,14 +143,11 @@ fn clearing_a_replacement_drops_whatever_checkpoint_the_session_carried() {
     let harness = Harness::new();
     let mut writable = writable_session(&harness);
     let active = crate::fixture::active_session();
-    let options = Options::default();
 
     block_on(set_recovery_checkpoint(
         &active,
         &mut writable,
         checkpoint("hello"),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
         &harness.host(),
     ))
     .expect("a small checkpoint is appended");
@@ -164,7 +156,6 @@ fn clearing_a_replacement_drops_whatever_checkpoint_the_session_carried() {
         &active,
         &mut writable,
         true,
-        &options,
         &harness.host(),
     ))
     .expect("the replacement commits");
@@ -181,14 +172,11 @@ fn a_replacement_that_keeps_the_checkpoint_leaves_it_in_place() {
     let harness = Harness::new();
     let mut writable = writable_session(&harness);
     let active = crate::fixture::active_session();
-    let options = Options::default();
 
     block_on(set_recovery_checkpoint(
         &active,
         &mut writable,
         checkpoint("hello"),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
         &harness.host(),
     ))
     .expect("a small checkpoint is appended");
@@ -197,7 +185,6 @@ fn a_replacement_that_keeps_the_checkpoint_leaves_it_in_place() {
         &active,
         &mut writable,
         false,
-        &options,
         &harness.host(),
     ))
     .expect("the replacement commits");
@@ -217,6 +204,7 @@ fn context_over(log: crate::active_session::SessionLog) -> AcpContext<OfflineTra
     AcpContext::new(
         handles,
         CapturedTurnPolicy::captured_from(&PromptRequest {
+            input: Default::default(),
             id: None,
             params: None,
             mode: ModeId::new("inspect").expect("valid mode id"),

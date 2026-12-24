@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The `trogonai-tui` command: every `trogonai-agent` command, plus the
 //! interactive terminal application.
 //!

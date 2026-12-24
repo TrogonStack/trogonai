@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Which directories a session may reach, and where a path really lands.
 //!
 //! [`FileIndex`] is naming from the other end: somebody types two or three
@@ -27,6 +28,7 @@ pub mod file_index;
 pub mod file_index_cache;
 pub mod file_index_load;
 pub mod git;
+pub mod git_programs;
 pub mod glob;
 pub mod glob_output;
 pub mod grep;
@@ -51,7 +53,8 @@ pub use access::{
 };
 pub use bounded::{BoundedResolveError, BoundedResolver, BoundedTarget, MAX_SYMBOLIC_LINK_EXPANSIONS};
 pub use changes::{
-    ChangeTracker, FileChange, MAX_CAPTURED_BYTES, MAX_TRACKED_CHANGES, Preimage, RecordedChange, UndoError, Undone,
+    ChangeTracker, FileChange, MAX_CAPTURED_BYTES, MAX_TRACKED_CHANGES, MovedEntry, Preimage, RecordedChange,
+    UndoError, Undone,
 };
 pub use commands::{
     Action, CommandOutcome, CommittedDirectories, CommittedError, FailurePhase, Mutation, Reconciliation,
@@ -93,6 +96,7 @@ pub use git::{
     GIT_METADATA_FILE_BYTES, GIT_READ_BUDGET, GITHUB_HOST, GitHubRepoIdentity, GitInfo, GitReader, HeadRef,
     WorktreeState,
 };
+pub use git_programs::{RepositoryGitPrograms, repository_git_programs};
 pub use glob::{GlobError, MAX_PATTERN_BYTES, PathGlob};
 pub use grep::{
     COLLECTION_CAP, CandidateSummary, GrepCounts, GrepError, GrepMatches, GrepQuery, GrepSearch, LineNumber, Match,

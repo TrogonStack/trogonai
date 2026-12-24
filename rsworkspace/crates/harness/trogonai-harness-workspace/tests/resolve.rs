@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Resolution against a filesystem that has symlinks.
 //!
 //! The in-memory host has none, so the escapes this crate exists to close

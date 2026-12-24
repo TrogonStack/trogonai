@@ -8,6 +8,17 @@ pub const REPOSITORY_PROGRAMS_OFF: &[&str] = &[
     "core.hooksPath=/dev/null",
     "-c",
     "log.showSignature=false",
+    // A repository's `format.pretty` can ask for `%G?` and so verify a
+    // signature even with `log.showSignature` off, which runs whichever
+    // verifier its config names. Every verifier git can pick is pinned here.
+    "-c",
+    "gpg.program=/usr/bin/false",
+    "-c",
+    "gpg.openpgp.program=/usr/bin/false",
+    "-c",
+    "gpg.ssh.program=/usr/bin/false",
+    "-c",
+    "gpg.x509.program=/usr/bin/false",
 ];
 
 /// Config scopes a filter driver is trusted from.

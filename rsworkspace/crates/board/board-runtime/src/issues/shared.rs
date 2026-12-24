@@ -6,7 +6,8 @@ impl Request {
             Self::Create(data)
             | Self::Clone { data, .. }
             | Self::CreateAssigned { data, .. }
-            | Self::CreateForm { data, .. } => Some(data),
+            | Self::CreateForm { data, .. }
+            | Self::CreateAtStep { data, .. } => Some(data),
             Self::Update { .. } => None,
         }
     }
@@ -60,7 +61,7 @@ impl Store {
             let head = self.stream.get_info().await?.state.last_sequence;
             cmd.caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             cmd.board = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let clone_source = if let Request::Clone { source, data, .. } = &cmd.request {
                 let issue = self
                     .authorized_clone_source(&source.board, &source.id, callers, &cmd.caller)
@@ -72,7 +73,7 @@ impl Store {
             };
             if let Request::Update { id, .. } = &cmd.request {
                 let issue = book.get(id)?;
-                if self.thread_state(board, &issue.id).await?.conversation.locked {
+                if self.thread_state(board, &issue.thread_id).await?.conversation.locked {
                     ensure!(
                         cmd.board
                             .resolve(&cmd.caller.access, &issue.data.channel)
@@ -88,16 +89,7 @@ impl Store {
                 ensure!(source.is_open(), ClosedSource);
             }
             self.validate_tenant_assignment(head, &cmd.request, &book).await?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("board.v1.events.{board}.issue.issues"),
-                    event.kind(),
-                    &event.actor,
-                    event.encode()?,
-                )
-                .await?
-            {
+            if self.commit_at(board, &cmd, &event.actor, at).await? {
                 return Ok(event.issue.clone());
             }
         }

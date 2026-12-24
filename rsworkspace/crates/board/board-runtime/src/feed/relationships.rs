@@ -64,7 +64,7 @@ impl Visibility {
         };
         map_references(&mut change, |id| Ok(IssueRef::parse(origin, id)?.relative(&self.board)))?;
         Ok(Some(FeedPayload::IssueRelationship {
-            thread: issue.id,
+            thread: issue.thread_id,
             channel: issue.data.channel,
             change,
         }))
@@ -86,7 +86,9 @@ impl Visibility {
         ] {
             let Some(target) = target else { continue };
             let target = IssueRef::parse(origin, target)?;
-            if target.board != self.board || (origin == self.board && self.filter.thread.as_deref() != Some(target.id))
+            if target.board != self.board
+                || (origin == self.board
+                    && self.filter.thread.as_ref() != board_domain::board::issue_thread_id(target.id).as_ref())
             {
                 continue;
             }
@@ -107,7 +109,7 @@ impl Visibility {
                 continue;
             }
             return Ok(Some(FeedPayload::DuplicateRelationship {
-                thread: canonical.id.clone(),
+                thread: canonical.thread_id,
                 channel: canonical.data.channel,
                 source: IssueRef {
                     board: origin,

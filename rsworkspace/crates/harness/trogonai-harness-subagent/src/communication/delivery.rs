@@ -279,6 +279,9 @@ impl PageLimit {
     /// The most a page may ever carry.
     pub const MAX: usize = MAX_DELIVERY_PAGE;
 
+    /// A page of one delivery.
+    pub const ONE: Self = Self(1);
+
     /// Reads a limit somebody asked for.
     ///
     /// # Errors

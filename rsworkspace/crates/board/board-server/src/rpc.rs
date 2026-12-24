@@ -3,28 +3,43 @@ use api::grantee::Target as GranteeTarget;
 use api::mutate_board_request::Action as MutateBoardAction;
 use api::write_message_request::Action as WriteMessageAction;
 use board_domain::artifact::ArtifactError;
+use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::task::TaskExt;
+use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
+use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
 mod collaboration;
 mod connector_sources;
 mod enqueue;
+mod gateway_ingress;
+mod github_automation;
+mod inbox;
+mod insights;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
 mod issue_relationships;
 mod issues;
+mod projects;
 mod task_lists;
 mod tenant_definitions;
+#[cfg(test)]
+mod tests;
 mod views;
-use std::{collections::BTreeSet, time::Duration};
+mod workflow;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use crate::Gateway;
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::{board as b, filter::LabelFilter, task as t, thread as th};
 use board_runtime::{
     access::{AccessError, WriteReceipt, can_edit_message, can_label_message},
@@ -32,11 +47,47 @@ use board_runtime::{
     tasks::{ClaimNext, TaskQueue},
 };
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
+use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 
+fn task_error_code(e: &t::TaskError) -> ErrorCode {
+    match e {
+        t::TaskError::InvalidDuration
+        | t::TaskError::InvalidActor
+        | t::TaskError::InvalidReason
+        | t::TaskError::InvalidSession
+        | t::TaskError::InvalidPermission
+        | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+        t::TaskError::InvalidState
+        | t::TaskError::StaleLease
+        | t::TaskError::ClaimHeld
+        | t::TaskError::ClaimAssigned
+        | t::TaskError::ClaimWaiting
+        | t::TaskError::ClaimBlocked
+        | t::TaskError::ClaimFinished
+        | t::TaskError::PermissionPending
+        | t::TaskError::PermissionMismatch
+        | t::TaskError::PermissionOption
+        | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
+    }
+}
+
 fn invalid(message: impl ToString) -> ConnectError {
     ConnectError::new(ErrorCode::InvalidArgument, message.to_string())
+}
+fn can_read_board_itself(board: &b::Board, access: &b::AccessContext) -> bool {
+    board.resolve_board(access).permissions.contains(&b::Permission::Read)
+}
+/// The channels the caller can read.
+fn readable_channels<'a>(
+    board: &'a b::Board,
+    access: &'a b::AccessContext,
+) -> impl Iterator<Item = &'a b::ChannelPath> + 'a {
+    board
+        .channels()
+        .iter()
+        .filter(move |path| board.resolve(access, path).permissions.contains(&b::Permission::Read))
 }
 fn missing(message: &'static str) -> ConnectError {
     ConnectError::new(ErrorCode::NotFound, message)
@@ -47,6 +98,9 @@ fn denied() -> ConnectError {
 
 pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
     for cause in error.chain() {
+        if let Some(e) = cause.downcast_ref::<board_runtime::SupervisionWritesDisabledError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
         if let Some(e) = cause.downcast_ref::<board_runtime::issues::cloning::ClosedSource>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
@@ -57,19 +111,59 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             let code = match e {
                 ArtifactError::Invalid(_) => ErrorCode::InvalidArgument,
                 ArtifactError::Missing => ErrorCode::NotFound,
+                ArtifactError::TransferFenceConflict => ErrorCode::FailedPrecondition,
+                ArtifactError::AlreadyFenced => ErrorCode::AlreadyExists,
                 ArtifactError::RevisionConflict => ErrorCode::Aborted,
                 ArtifactError::KeyConflict => ErrorCode::AlreadyExists,
                 ArtifactError::Applied { .. } => ErrorCode::Internal,
             };
             return ConnectError::new(code, e.to_string());
         }
+        if let Some(error @ board_runtime::issues::RootError::Taken) =
+            cause.downcast_ref::<board_runtime::issues::RootError>()
+        {
+            return ConnectError::new(ErrorCode::AlreadyExists, error.to_string());
+        }
         if let Some(e) = cause.downcast_ref::<board_domain::issue::IssueError>() {
             let code = match e {
                 IssueError::Invalid(_) => ErrorCode::InvalidArgument,
                 IssueError::Missing => ErrorCode::NotFound,
-                IssueError::RevisionConflict => ErrorCode::Aborted,
+                // The lock is visible to the ledger before the caller's channel grant is checked.
+                IssueError::TransferLocked { .. } => {
+                    return ConnectError::new(ErrorCode::NotFound, IssueError::Missing.to_string());
+                }
+                IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<t::TaskError>() {
+            let code = task_error_code(e);
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<WorkflowError>() {
+            let code = match e {
+                WorkflowError::StepNotFound => ErrorCode::NotFound,
+                WorkflowError::StepExists | WorkflowError::DuplicateName => ErrorCode::AlreadyExists,
+                WorkflowError::RevisionConflict | WorkflowError::ReferenceCountMismatch { .. } => ErrorCode::Aborted,
+                WorkflowError::ReplacementRequired { .. } => ErrorCode::FailedPrecondition,
+                _ => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<TriageError>() {
+            let code = match e {
+                TriageError::Missing => ErrorCode::NotFound,
+                TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
+                TriageError::Invalid(_) => ErrorCode::InvalidArgument,
+                TriageError::Denied => ErrorCode::PermissionDenied,
+                TriageError::Issue(IssueError::Invalid(_)) => ErrorCode::InvalidArgument,
+                TriageError::Issue(IssueError::Missing) => ErrorCode::NotFound,
+                TriageError::Issue(IssueError::RevisionConflict | IssueError::AdmissionCancelled) => ErrorCode::Aborted,
+                TriageError::Issue(IssueError::KeyConflict) => ErrorCode::AlreadyExists,
+                TriageError::Issue(IssueError::DuplicateCycle) => ErrorCode::FailedPrecondition,
+                TriageError::Issue(IssueError::TransferLocked { .. }) => ErrorCode::NotFound,
             };
             return ConnectError::new(code, e.to_string());
         }
@@ -81,6 +175,45 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::InvalidRequest>() {
             return invalid(e);
+        }
+        if let Some(e) = cause.downcast_ref::<GatewayIngressError>() {
+            let code = match e {
+                GatewayIngressError::InvalidIntegration
+                | GatewayIngressError::InvalidLocation
+                | GatewayIngressError::InvalidBoard => ErrorCode::InvalidArgument,
+                GatewayIngressError::AlreadyBound => ErrorCode::AlreadyExists,
+                GatewayIngressError::NotBound | GatewayIngressError::NotRecorded => ErrorCode::NotFound,
+                GatewayIngressError::WrongBoard
+                | GatewayIngressError::AlreadyResolved
+                | GatewayIngressError::Expired
+                | GatewayIngressError::NotReplayable
+                | GatewayIngressError::RecordedEventMissing => ErrorCode::FailedPrecondition,
+                GatewayIngressError::ReplayAttemptConflict => ErrorCode::Aborted,
+                GatewayIngressError::StreamMismatch
+                | GatewayIngressError::AlreadyRecorded
+                | GatewayIngressError::NothingExpired
+                | GatewayIngressError::AlreadyLocated
+                | GatewayIngressError::InvalidEvent => ErrorCode::Internal,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::github_automation::GitHubAutomationError>() {
+            let code = match e {
+                board_runtime::github_automation::GitHubAutomationError::RuleConflict
+                | board_runtime::github_automation::GitHubAutomationError::LinkConflict => ErrorCode::Aborted,
+                board_runtime::github_automation::GitHubAutomationError::RuleMissing
+                | board_runtime::github_automation::GitHubAutomationError::LinkMissing
+                | board_runtime::github_automation::GitHubAutomationError::OperationMissing
+                | board_runtime::github_automation::GitHubAutomationError::NotificationMissing => ErrorCode::NotFound,
+                board_runtime::github_automation::GitHubAutomationError::AlreadyApplied => {
+                    ErrorCode::FailedPrecondition
+                }
+                board_runtime::github_automation::GitHubAutomationError::Invalid(_) => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {
@@ -110,6 +243,8 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::Task(error) => task_error_code(error),
+                th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
                 th::ThreadError::ThreadExists | th::ThreadError::MessageExists | th::ThreadError::KeyConflict => {
@@ -119,6 +254,15 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 th::ThreadError::RevisionConflict
                 | th::ThreadError::ReplyConflict
                 | th::ThreadError::LabelConflict(_) => ErrorCode::Aborted,
+                _ => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_domain::inbox::InboxError>() {
+            let code = match e {
+                board_domain::inbox::InboxError::Missing => ErrorCode::NotFound,
+                board_domain::inbox::InboxError::RevisionConflict => ErrorCode::Aborted,
+                board_domain::inbox::InboxError::Invalid(_) => ErrorCode::InvalidArgument,
                 _ => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
@@ -135,6 +279,18 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 )) => Some(error),
                 _ => None,
             });
+        if let Some(b::BoardError::AuthorizationChangePending(change_id)) = board_error {
+            let detail = api::PendingAuthorizationChange {
+                change_id: *change_id,
+                ..Default::default()
+            };
+            return ConnectError::new(ErrorCode::FailedPrecondition, "authorization change pending").with_detail(
+                connectrpc::ErrorDetail::from_message(
+                    <api::PendingAuthorizationChange as buffa::MessageName>::FULL_NAME,
+                    &detail,
+                ),
+            );
+        }
         if let Some(e) = board_error {
             let code = match e {
                 b::BoardError::BoardMissing
@@ -226,7 +382,7 @@ fn content(input: Option<api::Content>) -> RpcResult<th::Content> {
                 .ok_or_else(|| invalid("block data is required"))?;
             Ok(th::Block {
                 schema: block.schema,
-                data: serde_json::to_value(&data).map_err(invalid)?,
+                data_json: serde_json::to_string(&data).map_err(invalid)?,
             })
         })
         .collect::<RpcResult<_>>()?;
@@ -308,6 +464,20 @@ fn message_action(mut input: api::write_message_request::Action) -> RpcResult<Na
     };
     Ok(NativeMessageWrite { action, attachment_ids })
 }
+fn task_thread(id: &str) -> RpcResult<String> {
+    b::task_thread_id(id).ok_or_else(|| invalid("invalid task ID"))
+}
+
+fn task_id(thread: &str) -> RpcResult<String> {
+    b::thread_task_id(thread).ok_or_else(|| invalid("invalid task discussion ID"))
+}
+
+fn task_write_out(receipt: WriteReceipt) -> RpcResult<api::WriteResponse> {
+    let mut response = write_out(receipt);
+    response.task_id = Some(task_id(&response.thread_id)?);
+    Ok(response)
+}
+
 fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessageWrite> {
     let command = match input {
         ChangeTaskAction::Create(c) => {
@@ -318,7 +488,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
                 channel: post.channel,
                 content: content(post.content.into_option())?,
                 labels: post.labels.into_iter().collect(),
-                needs: c.needs.into_iter().collect(),
+                needs: c.needs.iter().map(|id| task_thread(id)).collect::<RpcResult<_>>()?,
             };
             return Ok(NativeMessageWrite { action, attachment_ids });
         }
@@ -328,6 +498,11 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             lease_ms: c.lease_ms,
         },
         ChangeTaskAction::Complete(c) => Cmd::Complete { epoch: c.epoch },
+        ChangeTaskAction::CompleteWithReply(c) => Cmd::CompleteWithReply {
+            epoch: c.epoch,
+            id: String::new(),
+            markdown: c.markdown,
+        },
         ChangeTaskAction::AcceptReview(c) => Cmd::FinishReview {
             epoch: c.epoch,
             accepted: true,
@@ -340,6 +515,62 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             epoch: c.epoch,
             reason: c.reason,
         },
+        ChangeTaskAction::RecordSession(c) => Cmd::RecordSession {
+            epoch: c.epoch,
+            session: c.session,
+        },
+        ChangeTaskAction::RequestPermission(c) => Cmd::RequestPermission {
+            request_id: c.request_id,
+            expires_at_ms: c.expires_at_ms,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            operation: (!c.operation.trim().is_empty()).then_some(c.operation),
+            options: c
+                .options
+                .into_iter()
+                .map(|option| t::v1::TaskPermissionOption {
+                    option_id: option.option_id,
+                    label: option.label,
+                    kind: option.kind,
+                })
+                .collect(),
+        },
+        ChangeTaskAction::AnswerPermission(c) => Cmd::AnswerPermission {
+            request_id: c.request_id,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            option_id: c.option_id,
+            cancelled: c.cancelled,
+        },
+        ChangeTaskAction::ClearPermission(c) => Cmd::ClearPermission {
+            request_id: c.request_id,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+        },
+        ChangeTaskAction::RecordLiveRun(c) => Cmd::RecordLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+            live_run: c
+                .live_run
+                .into_option()
+                .ok_or_else(|| invalid("live_run is required"))
+                .map(|live_run| t::v1::TaskLiveRun {
+                    checkout: (!live_run.checkout.is_empty()).then_some(live_run.checkout),
+                    machine: Some(live_run.machine),
+                    agent: Some(live_run.agent),
+                    liveness: Some(live_run.liveness),
+                    terminal: Some(live_run.terminal),
+                    diff: Some(live_run.diff),
+                    result: Some(live_run.result),
+                })?,
+        },
+        ChangeTaskAction::ClearLiveRun(c) => Cmd::ClearLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+        },
         ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
         ChangeTaskAction::Block(c) => Cmd::Block {
             epoch: c.epoch,
@@ -350,7 +581,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
         ChangeTaskAction::Cancel(_) => Cmd::Cancel,
         ChangeTaskAction::Assign(c) => Cmd::Assign { assignee: c.assignee },
         ChangeTaskAction::Needs(c) => Cmd::SetNeeds {
-            needs: c.needs.into_iter().collect(),
+            needs: c.needs.iter().map(|id| task_thread(id)).collect::<RpcResult<_>>()?,
             completed: BTreeSet::new(),
         },
     };
@@ -362,7 +593,7 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
         .blocks
         .iter()
         .map(|block| {
-            let value = serde_json::from_value(block.data.clone()).map_err(invalid)?;
+            let value = serde_json::from_str(&block.data_json).map_err(invalid)?;
             Ok(api::Block {
                 schema: block.schema.clone(),
                 data: buffa::MessageField::some(value),
@@ -380,7 +611,7 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
                 id: file.id.clone(),
                 name: file.name.clone(),
                 media_type: file.content_type.clone(),
-                size: file.size as u64,
+                size: file.size,
                 ..Default::default()
             })
             .collect(),
@@ -454,20 +685,29 @@ fn schedule_out(view: board_domain::schedule::ScheduleView) -> RpcResult<api::Sc
     })
 }
 fn message_out(input: &th::Message) -> RpcResult<api::Message> {
-    let content = input.content.as_ref().map(content_out).transpose()?;
+    let content = input.content.as_option().map(content_out).transpose()?;
     Ok(api::Message {
         id: input.id.clone(),
         author: input.author.clone(),
         revision: input.revision,
         content: content.into(),
-        labels: input.labels.clone().into_iter().collect(),
-        mentions: input.mentions.iter().cloned().collect(),
+        labels: input
+            .labels
+            .as_option()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        mentions: input
+            .mentions
+            .as_option()
+            .map_or_else(Vec::new, |mentions| mentions.values.clone()),
         ..Default::default()
     })
 }
 fn message_with_reactions(
     message: &th::Message,
-    reactions: Option<&board_domain::conversation::ReactionActors>,
+    reactions: Option<&BTreeMap<String, BTreeSet<String>>>,
     actor: &str,
 ) -> RpcResult<api::Message> {
     let mut message = message_out(message)?;
@@ -481,6 +721,30 @@ fn message_with_reactions(
     }
     Ok(message)
 }
+
+fn thread_reactions(conversation: &th::Conversation, message: &str) -> BTreeMap<String, BTreeSet<String>> {
+    conversation
+        .reactions
+        .iter()
+        .find(|saved| saved.message_id == message)
+        .map(|saved| {
+            saved
+                .reactions
+                .iter()
+                .map(|reaction| {
+                    (
+                        reaction.content.clone(),
+                        reaction
+                            .actors
+                            .as_option()
+                            .map(|actors| actors.values.iter().cloned().collect())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 fn lease_out(lease: &t::Lease) -> api::Lease {
     api::Lease {
         epoch: lease.epoch,
@@ -489,19 +753,60 @@ fn lease_out(lease: &t::Lease) -> api::Lease {
         ..Default::default()
     }
 }
-fn task_out(task: &t::Task) -> api::Task {
-    let (lease, reason) = match task.status() {
-        t::TaskStatus::Claimed { lease } => (Some(lease_out(lease)), None),
-        t::TaskStatus::Failed { reason } | t::TaskStatus::Blocked { reason } => (None, Some(reason.clone())),
+pub(crate) fn task_out(thread: &str, task: &t::Task) -> RpcResult<api::Task> {
+    let (lease, reason) = match task.status().case() {
+        Some(TaskStatusCase::Claimed(claimed)) => (claimed.lease.as_option().map(lease_out), None),
+        Some(TaskStatusCase::Failed(failed)) => (None, Some(failed.reason.clone())),
+        Some(TaskStatusCase::Blocked(blocked)) => (None, Some(blocked.reason.clone())),
         _ => (None, None),
     };
-    api::Task {
+    Ok(api::Task {
+        id: task_id(thread)?,
+        thread_id: thread.to_owned(),
         state: task.status().as_str().into(),
         attempts: task.attempts(),
         assignee: task.assignee().map(str::to_owned),
-        needs: task.needs().iter().cloned().collect(),
+        needs: task.needs().iter().map(|id| task_id(id)).collect::<RpcResult<_>>()?,
         lease: lease.into(),
         reason,
+        session: task.session.clone(),
+        permission: task.permission.as_option().map(task_permission_out).into(),
+        live_run: task.live_run().map(task_live_run_out).into(),
+        ..Default::default()
+    })
+}
+fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermission {
+    api::TaskPermission {
+        request_id: permission.request_id.clone().unwrap_or_default(),
+        expires_at_ms: permission.expires_at_ms.unwrap_or_default(),
+        epoch: permission.epoch,
+        session: permission.session.clone(),
+        tool_call: permission.tool_call.clone(),
+        operation: permission.operation.clone().unwrap_or_default(),
+        options: permission
+            .options
+            .iter()
+            .map(|option| api::TaskPermissionOption {
+                option_id: option.option_id.clone(),
+                label: option.label.clone(),
+                kind: option.kind.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        response_option_id: permission.response_option_id.clone().unwrap_or_default(),
+        response_cancelled: permission.response_cancelled.unwrap_or(false),
+        ..Default::default()
+    }
+}
+fn task_live_run_out(live_run: &t::v1::TaskLiveRun) -> api::TaskLiveRun {
+    api::TaskLiveRun {
+        checkout: live_run.checkout.clone().unwrap_or_default(),
+        machine: live_run.machine.clone().unwrap_or_default(),
+        agent: live_run.agent.clone().unwrap_or_default(),
+        liveness: live_run.liveness.clone().unwrap_or_default(),
+        terminal: live_run.terminal.clone().unwrap_or_default(),
+        diff: live_run.diff.clone().unwrap_or_default(),
+        result: live_run.result.clone().unwrap_or_default(),
         ..Default::default()
     }
 }
@@ -597,6 +902,20 @@ fn status_descriptor(value: board_domain::issue_status::StatusDescriptor) -> api
         ..Default::default()
     }
 }
+
+fn workflow_step_status(value: board_domain::issue_status::StatusStepDescriptor) -> api::WorkflowStepStatus {
+    api::WorkflowStepStatus {
+        id: value.id,
+        name: value.name,
+        base_status: board_domain::workflow_step::WorkflowBaseStatus::from_id(value.base_status)
+            .map(workflow::base_status_out)
+            .unwrap_or(api::IssueStatus::Unspecified)
+            .into(),
+        category: value.category,
+        position: value.position,
+        ..Default::default()
+    }
+}
 fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
     let mut out = api::Event {
         cursor: input.cursor.0,
@@ -612,7 +931,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             kind,
         } => {
-            out.thread_id = Some(issue);
+            out.thread_id = b::issue_thread_id(&issue);
+            out.issue_id = Some(issue);
             out.channel = Some(channel.into());
             out.artifact_number = Some(number);
             out.artifact_revision = Some(revision);
@@ -626,6 +946,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             kind,
         } => {
             out.kind = kind;
+            out.issue_id = b::thread_issue_id(&thread);
             out.thread_id = Some(thread);
             out.channel = Some(channel.into());
             out.relationship = Some(api::IssueRelationshipEvent {
@@ -647,17 +968,13 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
                 ..Default::default()
             };
             out.kind = change.kind().into();
-            if let board_domain::issue_relationships::RelationshipEvent::ChildPlaced {
-                before,
-                previous_parent,
-                ..
-            } = change
-            {
-                detail.before = before;
-                detail.previous_parent = previous_parent;
+            if let Some(board_domain::issue_relationships::RelationshipEventCase::ChildPlaced(event)) = change.event {
+                detail.before = event.before;
+                detail.previous_parent_issue_id = event.previous_parent_issue_id;
             }
             out.relationship = Some(detail).into();
             out.channel = Some(channel.into());
+            out.issue_id = b::thread_issue_id(&thread);
             out.thread_id = Some(thread);
         }
         FeedPayload::IssueMetadata { .. } => {
@@ -671,6 +988,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             status_change,
             current_status,
+            ..
         } => {
             out.current_issue_status = current_status.map(status_descriptor).into();
             out.issue_status_change = status_change
@@ -685,6 +1003,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
                             ..Default::default()
                         })
                         .into(),
+                    from_step: change.from_step.map(workflow_step_status).into(),
+                    to_step: change.to_step.map(workflow_step_status).into(),
                     ..Default::default()
                 })
                 .into();
@@ -692,7 +1012,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.issue_revision = Some(revision);
             out.channel = Some(channel.into());
             out.kind = kind;
-            out.thread_id = Some(id);
+            out.thread_id = b::issue_thread_id(&id);
+            out.issue_id = Some(id);
         }
         FeedPayload::Schedule { id, channel, kind } => {
             out.channel = Some(channel.into());
@@ -700,25 +1021,38 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.schedule_id = Some(id);
         }
         FeedPayload::Thread(e) => {
-            out.kind = e.change.kind().into();
-            if let th::ThreadChange::Collaboration(
-                board_domain::conversation::ConversationAction::AddReaction { content, .. }
-                | board_domain::conversation::ConversationAction::RemoveReaction { content, .. },
-            ) = &e.change
+            out.kind = e.change().map_or("", |change| change.kind()).into();
+            match e
+                .change()
+                .and_then(|change| change.collaboration_action())
+                .and_then(|action| action.action.as_ref())
             {
-                out.reaction_emoji = Some(content.clone());
+                Some(ConversationActionCase::AddReaction(reaction)) => {
+                    out.reaction_emoji = Some(reaction.content.clone());
+                }
+                Some(ConversationActionCase::RemoveReaction(reaction)) => {
+                    out.reaction_emoji = Some(reaction.content.clone());
+                }
+                _ => {}
             }
-            out.message = buffa::MessageField::some(message_out(&e.message)?);
+            out.message = buffa::MessageField::some(message_out(
+                e.message()
+                    .ok_or_else(|| invalid("thread event is missing its message"))?,
+            )?);
             out.effective_labels = e.effective_labels().into_iter().collect();
-            out.actor = e.actor;
-            out.thread_id = Some(e.thread_id);
-            out.channel = Some(e.channel);
-            out.task = e.task.as_ref().map(task_out).into();
+            out.actor = e.actor.clone();
+            out.thread_id = Some(e.thread_id.clone());
+            out.channel = Some(e.channel.clone());
+            out.task = e.task().map(|task| task_out(&e.thread_id, task)).transpose()?.into();
         }
         FeedPayload::Board(e) => {
             out.kind = e.kind().into();
-            if let b::BoardEvent::ChannelCreated { path } = e {
-                out.channel = Some(path.into());
+            if let Some(b::BoardEventCase::ChannelCreated(event)) = e.event {
+                out.channel = event
+                    .path
+                    .as_option()
+                    .and_then(|path| b::ChannelPath::try_from(path).ok())
+                    .map(|path| path.as_str().to_owned());
             }
         }
     }
@@ -772,8 +1106,7 @@ impl Gateway {
         ) {
             thread.to_owned()
         } else {
-            self.store
-                .resolve_thread_id(board, &caller.access, thread)
+            Box::pin(self.store.resolve_thread_id(board, &caller.access, thread))
                 .await
                 .map_err(service_error)?
         };
@@ -893,7 +1226,7 @@ impl Gateway {
         let mut spec = p.spec.into_option().ok_or_else(|| invalid("schedule spec required"))?;
         let attachment_ids = take_attachment_ids(spec.content.as_option_mut());
         let spec = schedule_spec(spec)?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let view = schedules
@@ -909,7 +1242,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -926,7 +1259,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -943,7 +1276,7 @@ impl Gateway {
     ) -> ServiceResult<api::ListSchedulesResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let service = board_runtime::schedules::Schedules::open(&self.store)
+        let service = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let results = service
@@ -1039,6 +1372,46 @@ impl Gateway {
             ..Default::default()
         })
     }
+    async fn handle_list_boards(
+        &self,
+        ctx: RequestContext,
+        _: ServiceRequest<'_, api::ListBoardsRequest>,
+    ) -> ServiceResult<api::ListBoardsResponse> {
+        // Authenticate before the board IDs are looked up, as the other tenant-wide reads do.
+        self.caller(&ctx, "").await?;
+        let mut boards = Vec::new();
+        for id in self.store.tenant_board_ids().await.map_err(service_error)? {
+            // A board the caller has no role on is left out, not an error.
+            let caller = match self.caller(&ctx, &id).await {
+                Ok(caller) => caller,
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::PermissionDenied | ErrorCode::Unauthenticated | ErrorCode::NotFound
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let board = self.store.board_state(&id).await.map_err(service_error)?;
+            let Some(name) = board.name() else { continue };
+            if readable_channels(&board, &caller.access).next().is_some()
+                || can_read_board_itself(&board, &caller.access)
+            {
+                boards.push(api::BoardSummary {
+                    name: name.into(),
+                    id,
+                    ..Default::default()
+                });
+            }
+        }
+        boards.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Response::ok(api::ListBoardsResponse {
+            boards,
+            ..Default::default()
+        })
+    }
     async fn handle_get_board(
         &self,
         ctx: RequestContext,
@@ -1048,23 +1421,10 @@ impl Gateway {
         let id = request.board_id;
         let caller = self.caller(&ctx, &id).await?;
         let board = self.store.board_state(&id).await.map_err(service_error)?;
-        let channels: Vec<_> = board
-            .channels()
-            .iter()
-            .filter(|path| {
-                board
-                    .resolve(&caller.access, path)
-                    .permissions
-                    .contains(&b::Permission::Read)
-            })
+        let channels: Vec<_> = readable_channels(&board, &caller.access)
             .map(|s| s.as_str().to_owned())
             .collect();
-        if channels.is_empty()
-            && !board
-                .resolve_board(&caller.access)
-                .permissions
-                .contains(&b::Permission::Read)
-        {
+        if channels.is_empty() && !can_read_board_itself(&board, &caller.access) {
             return Err(denied());
         }
         let mut response = api::Board {
@@ -1142,9 +1502,7 @@ impl Gateway {
     ) -> ServiceResult<api::Message> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let thread = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        let thread = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let action = th::ThreadAction::React {
@@ -1159,15 +1517,11 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         let message = state
-            .messages
-            .get(&p.message_id)
+            .message(&p.message_id)
             .filter(|message| !message.is_deleted())
             .ok_or_else(|| missing("message not found"))?;
-        Response::ok(message_with_reactions(
-            message,
-            state.conversation.reactions.get(&message.id),
-            &caller.actor(),
-        )?)
+        let reactions = thread_reactions(state.conversation(), &message.id);
+        Response::ok(message_with_reactions(message, Some(&reactions), &caller.actor())?)
     }
     async fn handle_list_threads(
         &self,
@@ -1226,9 +1580,7 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let mut p = p;
-        p.thread_id = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        p.thread_id = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let (state, permissions) = self
@@ -1237,18 +1589,18 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         let actor = caller.actor();
-        let locked = state.conversation.locked;
+        let locked = state.conversation().locked;
         let can_label = can_label_message(&permissions, locked);
         let messages = state
             .message_order
             .iter()
             .map(|id| {
                 state
-                    .messages
-                    .get(id)
+                    .message(id)
                     .ok_or_else(|| ConnectError::new(ErrorCode::Internal, "inconsistent message order"))
                     .and_then(|message| {
-                        let mut out = message_with_reactions(message, state.conversation.reactions.get(id), &actor)?;
+                        let reactions = thread_reactions(state.conversation(), id);
+                        let mut out = message_with_reactions(message, Some(&reactions), &actor)?;
                         if !message.is_deleted() {
                             out.can_edit = can_edit_message(&permissions, locked, &actor, Some(&message.author));
                             out.can_label = can_label;
@@ -1272,16 +1624,25 @@ impl Gateway {
                     can_unblock: access.can_unblock,
                     can_reopen: access.can_reopen,
                     can_cancel: access.can_cancel,
+                    can_answer_permission: access.can_answer_permission,
                     ..Default::default()
                 })
         } else {
             None
         };
         Response::ok(api::Thread {
-            thread_id: p.thread_id,
-            channel: state.channel.ok_or_else(|| missing("thread not found"))?,
+            thread_id: p.thread_id.clone(),
+            channel: state
+                .channel
+                .as_deref()
+                .ok_or_else(|| missing("thread not found"))?
+                .to_owned(),
             messages,
-            task: state.task.as_ref().map(task_out).into(),
+            task: state
+                .task()
+                .map(|task| task_out(&p.thread_id, task))
+                .transpose()?
+                .into(),
             task_access: task_access.into(),
             ..Default::default()
         })
@@ -1294,10 +1655,15 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let action = task_action(p.action.ok_or_else(|| invalid("task action is required"))?)?;
+        let thread = if p.task_id.is_empty() && matches!(action.action, th::ThreadAction::CreateTask { .. }) {
+            String::new()
+        } else {
+            task_thread(&p.task_id)?
+        };
         let receipt = self
-            .write_from_context(&ctx, &p.board_id, &caller, &p.thread_id, p.idempotency_key, action)
+            .write_from_context(&ctx, &p.board_id, &caller, &thread, p.idempotency_key, action)
             .await?;
-        Response::ok(write_out(receipt))
+        Response::ok(task_write_out(receipt)?)
     }
     async fn handle_create_plan(
         &self,
@@ -1319,7 +1685,7 @@ impl Gateway {
                             .ok_or_else(|| invalid("missing plan dependency reference"))?
                         {
                             api::plan_need::Reference::Key(k) => Ok(PlanNeed::Key(k)),
-                            api::plan_need::Reference::ThreadId(id) => Ok(PlanNeed::ThreadId(id)),
+                            api::plan_need::Reference::TaskId(id) => Ok(PlanNeed::ThreadId(task_thread(&id)?)),
                         }
                     })
                     .collect::<RpcResult<_>>()?;
@@ -1338,7 +1704,7 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         Response::ok(api::CreatePlanResponse {
-            thread_ids,
+            task_ids: thread_ids.iter().map(|id| task_id(id)).collect::<RpcResult<_>>()?,
             ..Default::default()
         })
     }
@@ -1349,13 +1715,19 @@ impl Gateway {
     ) -> ServiceResult<api::ClaimNextResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
+        p.channel.parse::<b::ChannelPath>().map_err(invalid)?;
+        if p.lease_ms == 0 {
+            return Err(invalid(
+                "leaseMs is required: how long the claim's lease lasts, in milliseconds",
+            ));
+        }
         let req = ClaimNext {
             actor: caller.actor(),
             channel: p.channel,
             labels: p.labels.into_iter().collect(),
             lease_ms: p.lease_ms,
             wait_ms: p.wait_ms,
-            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::new().to_string()),
+            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::generate().to_string()),
         };
         let queue = TaskQueue::open(&self.store).await.map_err(service_error)?;
         let mut out = api::ClaimNextResponse::default();
@@ -1387,7 +1759,7 @@ impl Gateway {
                 return Err(denied());
             }
             out.lease = receipt.lease.as_ref().map(lease_out).into();
-            out.claimed = buffa::MessageField::some(write_out(receipt));
+            out.claimed = buffa::MessageField::some(task_write_out(receipt)?);
         }
         Response::ok(out)
     }
@@ -1436,7 +1808,7 @@ impl Gateway {
             ))
             .await
         } else {
-            feed.read_scoped(
+            Box::pin(feed.read_scoped(
                 &p.board_id,
                 &caller.access,
                 board_runtime::feed::FeedPage {
@@ -1446,7 +1818,7 @@ impl Gateway {
                 &selector,
                 authenticate,
                 Some(&remote),
-            )
+            ))
             .await
         }
         .map_err(service_error)?;
@@ -1487,9 +1859,7 @@ impl Gateway {
                 .map_err(service_error)?
                 .ok_or_else(|| missing("message not found"))?;
             if let Some(id) = &selector.thread {
-                let requested = self
-                    .store
-                    .resolve_thread_id(&p.board_id, &caller.access, id)
+                let requested = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, id))
                     .await
                     .map_err(service_error)?;
                 if requested != anchor.thread {

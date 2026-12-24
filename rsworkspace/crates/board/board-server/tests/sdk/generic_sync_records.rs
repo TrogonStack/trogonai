@@ -35,18 +35,18 @@ struct Connector {
 
 impl Connector {
     async fn start() -> anyhow::Result<Self> {
-        Self::from_fixture(Fixture::start_profiled().await?).await
+        Box::pin(Self::from_fixture(Box::pin(Fixture::start_profiled()).await?)).await
     }
 
     async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
-        let fixture = Fixture::start_profiled_with_bindings(bindings).await?;
-        Self::from_fixture(fixture).await
+        let fixture = Box::pin(Fixture::start_profiled_with_bindings(bindings)).await?;
+        Box::pin(Self::from_fixture(fixture)).await
     }
 
     async fn from_fixture(fixture: Fixture) -> anyhow::Result<Self> {
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let connector = Self {
-            mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            mutate_url: format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board),
             token: fixture.auth.machine_credential(),
             fixture,
             http: Client::new(),

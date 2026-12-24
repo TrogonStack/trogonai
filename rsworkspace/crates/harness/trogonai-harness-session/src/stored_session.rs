@@ -178,6 +178,7 @@ fn parse_history_turn(value: &Value) -> Result<HistoryTurn, SessionFormatError> 
     match require_str(entry, "kind")? {
         "compacted_summary" => parse_compacted_summary(entry).map(HistoryTurn::CompactedSummary),
         "assistant" => Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: parse_user_turn(entry.get("user").ok_or(SessionFormatError::Malformed)?)?,
             assistant: require_str(entry, "assistant")?.to_owned(),
             execution: parse_execution(entry.get("execution"))?,
@@ -185,6 +186,7 @@ fn parse_history_turn(value: &Value) -> Result<HistoryTurn, SessionFormatError> 
         }))),
         "background_command" => parse_legacy_background_command(entry),
         "interrupted" => Ok(HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: None,
             user: parse_user_turn(entry.get("user").ok_or(SessionFormatError::Malformed)?)?,
             assistant: optional_string(entry.get("assistant"))?,
             tool_call: parse_optional_tool_call(entry.get("tool_call"))?,
@@ -302,6 +304,7 @@ fn parse_legacy_background_command(entry: &serde_json::Map<String, Value>) -> Re
     require_bool(entry, "expect_url")?;
     require_optional_background_record_id(entry.get("background_record_id"))?;
     Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user,
         assistant: crate::durable_turn::legacy_background_assistant(spoken.as_deref(), &log_path, url.as_deref()),
         execution,
@@ -500,10 +503,11 @@ fn parse_tool_call(value: &Value) -> Result<(ToolCall, bool), SessionFormatError
     let arguments = if malformed { "{}" } else { stored_arguments }.to_owned();
     let id = ToolCallId::new(require_str(entry, "id")?).map_err(|_| SessionFormatError::Malformed)?;
     let name = ToolName::new(require_str(entry, "name")?).map_err(|_| SessionFormatError::Malformed)?;
-    let call = match optional_string(entry.get("provider_result"))? {
+    let mut call = match optional_string(entry.get("provider_result"))? {
         None => ToolCall::local(id, name, arguments),
         Some(result) => ToolCall::provider_executed(id, name, arguments, result),
     };
+    call.issued_as = crate::durable_turn::issued_call_id(entry)?;
     Ok((call, malformed))
 }
 

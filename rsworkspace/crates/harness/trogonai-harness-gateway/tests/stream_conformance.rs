@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Cross-implementation conformance for the configured stream protocols.
 //!
 //! The SSE fixtures under `tests/fixtures/conformance` are synthetic streams
@@ -155,6 +156,7 @@ fn tool(name: &str) -> ToolSpec {
         input_schema: json!({"type": "object"}),
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     }
 }
 

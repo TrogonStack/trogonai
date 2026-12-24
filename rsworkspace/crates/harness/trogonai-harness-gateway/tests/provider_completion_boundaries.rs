@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Provider transport completion requires protocol evidence, never just a closed body.
 
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use trogonai_harness_gateway::{
 };
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::memory::{FixedClock, ScriptedReply, ScriptedTransport};
-use trogonai_harness_types::ProviderFailureCause::{self, NonRetryable, RateLimited};
+use trogonai_harness_types::ProviderFailureCause::{self, NonRetryable, QuotaExhausted, RateLimited};
 use trogonai_harness_types::{Credential, FinishReason, Message, ModelId};
 
 struct NoDeadline;
@@ -252,7 +253,7 @@ fn gateway_structured_failure_precedence_is_bounded_and_preserves_finish_authori
     let cases = [
         (
             r#"{"error":{"code":"insufficient_quota"},"statusCode":429}"#,
-            Some(NonRetryable),
+            Some(QuotaExhausted),
         ),
         (r#"{"statusCode":400}"#, Some(NonRetryable)),
         (
@@ -264,6 +265,11 @@ fn gateway_structured_failure_precedence_is_bounded_and_preserves_finish_authori
             r#"{"error":{"type":"error","error":{"type":"invalid_request_error"}}}"#,
             Some(NonRetryable),
         ),
+        (
+            r#"{"error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+            Some(QuotaExhausted),
+        ),
+        (r#"{"error":{"type":"rate_limit_error"}}"#, Some(RateLimited)),
         (r#"{"error":{"code":"rate_limit_exceeded"}}"#, Some(RateLimited)),
         (r#"{"statusCode":429}"#, Some(RateLimited)),
         (r#"{"error":{"type":"AI_APICallError"}}"#, None),
@@ -298,7 +304,7 @@ fn gateway_structured_failure_precedence_is_bounded_and_preserves_finish_authori
             if finish.is_none() {
                 assert_eq!(
                     completion.finish_reason,
-                    (expected == Some(NonRetryable)).then_some(FinishReason::ProviderError)
+                    matches!(expected, Some(NonRetryable | QuotaExhausted)).then_some(FinishReason::ProviderError)
                 );
             }
         }
@@ -369,4 +375,32 @@ fn configured_length_completion_reaches_the_agent_with_its_partial_call() {
     assert_eq!(completion.finish_reason, Some(FinishReason::Length));
     assert_eq!(completion.tool_calls.len(), 1);
     assert_eq!(completion.tool_calls[0].arguments_json, "{");
+}
+
+#[test]
+fn a_chat_completions_quota_refusal_inside_an_open_stream_ends_as_the_http_refusal_does() {
+    for error in [
+        r#"{"code":"insufficient_quota","message":"You exceeded your current quota."}"#,
+        r#"{"code":"organization_spend_limit_exceeded"}"#,
+        r#"{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}"#,
+        // A router that echoes the HTTP status as `code` leaves the quota in `type`.
+        r#"{"type":"insufficient_quota","code":"429","message":"You exceeded your current quota."}"#,
+    ] {
+        let wire = format!("data: {{\"error\":{error}}}\n\ndata: [DONE]\n\n");
+        let events = read(Route::Configured, &wire, 7);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Err(ProviderError::QuotaExhausted))),
+            "{error}: {events:?}"
+        );
+    }
+    let wire = "data: {\"error\":{\"code\":\"rate_limit_exceeded\"}}\n\ndata: [DONE]\n\n";
+    let events = read(Route::Configured, wire, 7);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Err(ProviderError::QuotaExhausted))),
+        "{events:?}"
+    );
 }

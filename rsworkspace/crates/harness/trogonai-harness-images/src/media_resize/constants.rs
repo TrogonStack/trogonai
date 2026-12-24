@@ -2,7 +2,7 @@
 /// buffer is allocated, however the claimed width and height are split
 /// between the two axes.
 ///
-/// [`ImageProviderFamily::Anthropic`] documents the widest per-side ceiling
+/// [`ModelFamily::Anthropic`] documents the widest per-side ceiling
 /// in [`ProviderImageLimits`]'s table, 8000px, which is 64,000,000 pixels at
 /// worst (a square canvas). This is set comfortably above that so a
 /// legitimate oversized-but-decodable photo still reaches the downscale path
@@ -10,7 +10,8 @@
 /// something like 65535x65535 (over four billion pixels) is rejected
 /// outright, long before this module tries to shrink it.
 ///
-/// [`ImageProviderFamily::Anthropic`]: crate::provider_limits::ImageProviderFamily::Anthropic
+/// [`ModelFamily::Anthropic`]: trogonai_harness_types::ModelFamily::Anthropic
+/// [`ProviderImageLimits`]: trogonai_harness_types::ProviderImageLimits
 pub(super) const MAX_DECODED_PIXELS: u64 = 120_000_000;
 
 /// Bytes one decoded pixel occupies in the worst case this module decodes

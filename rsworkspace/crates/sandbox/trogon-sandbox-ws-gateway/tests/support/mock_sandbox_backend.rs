@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "mock_log_events.rs"]
 mod log_events;
 #[path = "mock_terminal_output.rs"]
@@ -6,6 +8,7 @@ mod terminal_output;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use std::time::{Duration, SystemTime};
 use trogon_sandbox_contract::{
     AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
@@ -40,6 +43,7 @@ use trogon_sandbox_ws_gateway::{
 };
 
 type FileStore = BTreeMap<(String, String), Vec<u8>>;
+type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>, u64);
 
 /// A failure the mock reports for every terminal operation.
 #[derive(Clone, Copy)]
@@ -76,7 +80,7 @@ pub struct MockSandboxBackend {
     terminal_ops: Mutex<Vec<TerminalCall>>,
     open_terminals: Mutex<HashMap<String, LeaseId>>,
     terminal_subscriptions: Mutex<Vec<String>>,
-    terminal_outputs: Mutex<HashMap<String, (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>)>>,
+    terminal_outputs: Mutex<HashMap<String, TerminalOutput>>,
     terminal_unsupported: AtomicBool,
     terminal_exit_held: AtomicBool,
     terminal_close_burst: AtomicBool,
@@ -687,6 +691,7 @@ impl SandboxBackend for MockSandboxBackend {
             _ => match open.get(terminal_id.as_str()) {
                 None => TerminalResponse::Failed(TerminalError::NotFound),
                 Some(owner) if owner != lease_id => TerminalResponse::Failed(TerminalError::IdInUse),
+                Some(_) if matches!(op, TerminalOp::Attach { .. }) => TerminalResponse::Opened { terminal_id },
                 Some(_) => {
                     if op == TerminalOp::Close {
                         open.remove(terminal_id.as_str());
@@ -713,8 +718,8 @@ impl SandboxBackend for MockSandboxBackend {
         }
         locked(&self.terminal_subscriptions).push(terminal_id.as_str().to_string());
         let (completed, completion) = tokio::sync::oneshot::channel();
-        locked(&self.terminal_outputs).insert(terminal_id.as_str().to_string(), (tx.clone(), stop, completed));
-        let greeting = json!({"type": "data", "seq": 0, "data": "JCA="});
+        let next = self.subscribe_output(&terminal_id, tx.clone(), stop, completed);
+        let greeting = json!({"type": "data", "seq": next-1, "data": "JCA="});
         let _ = tx.send((terminal_id.as_str().to_string(), greeting)).await;
         Ok(TerminalSubscription::new(completion))
     }

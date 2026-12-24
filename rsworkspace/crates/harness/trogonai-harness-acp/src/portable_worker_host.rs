@@ -69,8 +69,13 @@ impl SnapshotFormat {
     /// The baseline decoder profile, including current and accepted legacy wire formats.
     #[must_use]
     pub fn portable_journal() -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "the fixed name is short, nonempty and free of control characters"
+        )]
+        let name = WorkerId::new("portable-session-journal").expect("fixed format identity");
         Self {
-            name: WorkerId::new("portable-session-journal").expect("fixed format identity"),
+            name,
             version: NonZeroU32::MIN,
         }
     }
@@ -347,7 +352,8 @@ impl<T: HttpTransport + Clone + 'static> PortableWorkerHost<T> {
     }
 
     async fn metadata(&self, id: &JournalId) -> Result<JournalLoad, HostAdapterError> {
-        let load = self.store.load(id, metadata_bounds()).await.map_err(storage)?;
+        let bounds = LoadBounds::new(32 * 1024, 2).map_err(storage)?;
+        let load = self.store.load(id, bounds).await.map_err(storage)?;
         if load.snapshot.is_some() || load.cursor.sequence.get() != load.events.len() as u64 {
             return Err(HostAdapterError::TransferConflict);
         }
@@ -663,10 +669,6 @@ fn profile_value(profile: &HostProfile) -> Value {
     ])
 }
 
-fn metadata_bounds() -> LoadBounds {
-    LoadBounds::new(32 * 1024, 2).expect("finite transfer metadata bounds")
-}
-
 fn transfer_key(binding: &WorkerBinding, transfer: &TransferId) -> JournalId {
     metadata_key("transfer", &binding.journal, transfer.0.as_str())
 }
@@ -675,9 +677,15 @@ fn reservation_key(binding: &WorkerBinding, request: &ClaimRequest) -> JournalId
     metadata_key("invocation", &binding.journal, request.worker.as_str())
 }
 
-fn metadata_key(kind: &str, journal: &JournalId, identity: &str) -> JournalId {
-    let key = serde_json::to_vec(&(kind, journal.as_str(), identity)).expect("string key encoding");
-    JournalId::new(format!("portable-host-{kind}-{}", ContentHash::of(&key))).expect("bounded digest namespace")
+#[expect(
+    clippy::expect_used,
+    reason = "a short fixed kind and a 64-character hex digest stay within the 128-byte journal id limit"
+)]
+fn metadata_key(kind: &'static str, journal: &JournalId, identity: &str) -> JournalId {
+    // Strings always serialize, and the empty fallback is never hashed in practice.
+    let key = serde_json::to_string(&(kind, journal.as_str(), identity)).unwrap_or_default();
+    JournalId::new(format!("portable-host-{kind}-{}", ContentHash::of(key.as_bytes())))
+        .expect("bounded digest namespace")
 }
 
 fn prefix_digest(load: &JournalLoad) -> ContentHash {
@@ -730,3 +738,6 @@ fn admission_error(error: HandoffError) -> HostAdapterError {
         other => HostAdapterError::Handoff(other),
     }
 }
+
+#[cfg(test)]
+mod tests;

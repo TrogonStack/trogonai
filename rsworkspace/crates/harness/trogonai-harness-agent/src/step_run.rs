@@ -17,7 +17,6 @@ use trogonai_harness_tools::result_store::PreparedResult;
 use trogonai_harness_types::{ArgumentIntegrity, Message, ToolCall, ToolName, ToolResultMemory};
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, DenyingRule, PermissionMode, ScopeKind, is_failure};
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::command_admission::{PermissionOutcome, ToolExecutionAuthority};
@@ -378,6 +377,8 @@ pub struct GroupDispatchSeams<'a, 'turn> {
     pub trace_context: TraceContext,
     /// How often each stored rule has refused a call this turn.
     pub identical_failure_escalation: &'a mut crate::tool_admission::IdenticalFailureEscalationState,
+    /// The tools this build has, which say which calls change a file.
+    pub registry: &'a Registry,
 }
 
 /// Asks about every member of a run that still needs running.
@@ -422,7 +423,7 @@ pub async fn dispatchable_group(
         if seams.cancel.is_cancelled() {
             return stopped_dispatch(&mut seams, prepared, group, call);
         }
-        if !defer_visible_lifecycle_until_after_permission(&call.name) {
+        if !defer_visible_lifecycle_until_after_permission(seams.registry, &call.name) {
             open_row(&mut seams, group, index, call)?;
         }
         let review = seams.review.for_call(call);
@@ -432,7 +433,7 @@ pub async fn dispatchable_group(
                 drop(failure);
                 return stopped_dispatch(&mut seams, prepared, group, call);
             }
-            Err(failure) => return Err(failure.into()),
+            Err(failure) => return undecided_dispatch(&mut seams, prepared, group, index, call, failure),
         };
         if seams.cancel.is_cancelled() {
             return stopped_dispatch(&mut seams, prepared, group, call);
@@ -482,9 +483,6 @@ pub struct GroupRunSeams<'a, 'turn, 'clock> {
     /// How much of a result a closed row keeps.
     pub output: OutputPreparation,
     /// The dynamic tools the turn has resolved so far.
-    ///
-    /// The record call stays for the day that stops being true, rather than leaving the two run
-    /// kinds structurally asymmetric.
     pub selected_dynamic_tools: &'a mut SelectedDynamicTools,
 }
 
@@ -555,6 +553,10 @@ pub async fn run_admitted_group(
         attempts,
     )
     .await?;
+    // In call order, so what the next step offers does not depend on which call finished first.
+    for result in attempts.iter().filter_map(ParallelToolAttempt::completed) {
+        seams.selected_dynamic_tools.record(&result.execution);
+    }
     let count = attempts.len();
     trogonai_harness_host::trace_event!(
         seams.recording.tracer,
@@ -1039,6 +1041,34 @@ fn stopped_dispatch(
     Ok(GroupDispatch::Stopped(Box::new(call.clone())))
 }
 
+/// Closes the rows a run had opened when a decision about one member never
+/// came back, then hands the failure on.
+///
+/// The turn ends on that failure, so nothing later closes them: a row left open
+/// here is a call shown as started that never finishes. The member being asked
+/// about ends as refused for want of permission, the rest as never run. A row
+/// never opened stays shut, so nothing new is shown.
+fn undecided_dispatch(
+    seams: &mut GroupDispatchSeams<'_, '_>,
+    prepared: &[PreparedToolCall],
+    group: &mut ParallelGroup,
+    index: usize,
+    call: &ToolCall,
+    failure: PermissionRequestFailedError,
+) -> Result<GroupDispatch, GroupDispatchError> {
+    if settle_undecided_call(seams.rows, seams.statuses, group.start(index), call)? {
+        group.closed(index);
+    }
+    let opened: Vec<BatchCall<'_>> = group.rows(prepared).into_iter().filter(was_opened).collect();
+    finish_pending_parallel_cancelled(seams.statuses, seams.rows, seams.output, &opened)?;
+    Err(failure.into())
+}
+
+/// Whether a member's row was shown as started.
+fn was_opened(row: &BatchCall<'_>) -> bool {
+    row.start == AuthoritativeStart::Published
+}
+
 /// Closes the rows of a run a person stopped before it was dispatched.
 fn stopped(
     seams: GroupAdmissionSeams<'_, '_>,
@@ -1214,7 +1244,7 @@ pub async fn call_freshness(
     preparation: Option<&Preparation>,
     config: &PreparationConfig<'_>,
 ) -> CallFreshness {
-    if is_mutation_tool(call.name.as_str()) {
+    if config.judgement.registry.declares_file_mutation(&call.name) {
         let prepared = match prepare_file_mutation_call(
             config.judgement.registry,
             config.mutations,
@@ -1421,7 +1451,7 @@ pub async fn revalidate_under_live_authority<'mutation>(
         let refreshed = resolve_live_authority(provider, request).await?;
         let generation = refreshed.authority.generation;
         let asked_again = AuthorityRevalidation::of(&refreshed, validated);
-        authority = Some(Box::new(refreshed));
+        let refreshed = &**authority.insert(Box::new(refreshed));
 
         match asked_again {
             AuthorityRevalidation::Stands => break,
@@ -1460,7 +1490,6 @@ pub async fn revalidate_under_live_authority<'mutation>(
                 else {
                     break;
                 };
-                let refreshed = authority.as_deref().expect("a reading was just taken");
                 let Some(next) = ask.ask(refreshed, prepared, approval).await? else {
                     return Ok(Revalidated::Stopped);
                 };
@@ -1711,6 +1740,36 @@ pub fn settle_stopped_call(
 ) -> Result<(), LifecycleDeliveryFailedError> {
     statuses.finish_denied_call(rows, call, start, None, label)?;
     Ok(())
+}
+
+/// Closes the row of a call no permission decision came back about.
+///
+/// The turn ends on that failure instead of settling the call, so nothing else
+/// closes the row: one opened before the asking would stay started with no
+/// ending. It closes as refused for want of permission, because the call never
+/// got one. A row never opened stays shut.
+///
+/// Returns whether a row was closed.
+///
+/// # Errors
+///
+/// Returns [`LifecycleDeliveryFailedError`] when the ending could not be published.
+pub fn settle_undecided_call(
+    rows: &StatusRowContext<'_>,
+    statuses: &mut ProvisionalToolStatuses,
+    start: AuthoritativeStart,
+    call: &ToolCall,
+) -> Result<bool, LifecycleDeliveryFailedError> {
+    match start {
+        AuthoritativeStart::Published => statuses.finish_denied_call(
+            rows,
+            call,
+            start,
+            None,
+            &DeniedStatusLabel::Denied(permission_denied_status_label(DenialReason::PermissionRequired).to_owned()),
+        ),
+        AuthoritativeStart::Withheld => Ok(false),
+    }
 }
 
 /// Everything a step closes when the turn is stopped between two calls.

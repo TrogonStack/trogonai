@@ -39,7 +39,7 @@ async fn publishing_does_not_wait_on_an_unreachable_server() -> TestResult {
     server.restart().await;
     let watcher = async_nats::connect(server.address()).await?;
     let mut arrived = watcher.subscribe("sandbox.egress.violation.after").await?;
-    watcher.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&watcher).await?;
     let delivered = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let _ = sink

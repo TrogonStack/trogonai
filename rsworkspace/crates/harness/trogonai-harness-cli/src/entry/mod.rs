@@ -24,6 +24,7 @@
 
 mod constants;
 
+pub mod embedded;
 pub mod gateway_pool;
 #[cfg(unix)]
 mod native_child_output;
@@ -56,7 +57,6 @@ use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 use trogonai_harness_acp::server::{ProfileHome, ServerHost, ServerState};
 use trogonai_harness_acp::session_backend::SessionBackend;
 use trogonai_harness_acp::stdio::StandardOutput;
-use trogonai_harness_agent::builtin_prompt;
 use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::project_context::DefaultContextProvider;
@@ -94,7 +94,7 @@ use trogonai_harness_host_native::{
 };
 use trogonai_harness_images::SnapshotUnavailableError;
 use trogonai_harness_images::source::ImageReader;
-use trogonai_harness_mcp::authorization::Authorizer;
+use trogonai_harness_mcp::authorization::{Authorizer, CommandGrantSource};
 use trogonai_harness_mcp::command::McpCommands;
 use trogonai_harness_mcp::config_store::StoreError;
 use trogonai_harness_mcp::contract::ProfileConfigDiagnostic;
@@ -121,7 +121,7 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::{
     DurableSessionState, HeldCommitWait, InvalidSessionListLimitError, MigrationOptions, NoLatestSessionError,
     ResumableSessionContinuation, ResumeOptions, SessionListPage, SessionListScope, SessionMigrationResult,
-    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_page,
+    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_resumable_sessions_page,
 };
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_skills::{FetchFailedError, SkillFetcher};
@@ -194,6 +194,10 @@ impl Build {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "only evaluated in a `const`, so an unknown compiled channel stops the build"
+)]
 const fn compiled_update_channel() -> Channel {
     match option_env!("TROGONAI_AGENT_UPDATE_CHANNEL") {
         None => Channel::Stable,
@@ -250,7 +254,7 @@ impl EntryConfigKind {
 
     fn prompt_policy(self) -> PromptPolicy {
         match self {
-            Self::Full => builtin_prompt::policy(),
+            Self::Full => crate::definitions_selection::policy(),
             Self::Local | Self::Empty => PromptPolicy::new(""),
         }
     }
@@ -350,7 +354,7 @@ impl GatewayDefaults {
 }
 
 fn default_model() -> ModelId {
-    ModelId::new(DEFAULT_MODEL).expect("the built-in default model id is valid")
+    const { ModelId::from_static(DEFAULT_MODEL) }
 }
 
 /// Why the entry could not stand the machine up.
@@ -604,6 +608,10 @@ fn register_install_skill(
 }
 
 /// Registers `install_skill` over seams the caller already built.
+#[expect(
+    clippy::expect_used,
+    reason = "install_skill has a shipped name distinct from every other tool's"
+)]
 pub fn register_install_skill_with_seams(registry: &mut Registry, managed_skills_dir: PathBuf, seams: InstallSeams) {
     registry
         .register(Arc::new(InstallSkillTool::new(Some(managed_skills_dir), seams)))
@@ -729,6 +737,10 @@ impl ProfileSeams {
         transport: Arc<dyn OAuthTransport>,
         http: Arc<dyn HttpTransport>,
     ) -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "a selected profile is validated before the entry opens a store on it"
+        )]
         let store = PrivateStore::new(handle.clone())
             .with_profile(&profile)
             .expect("a selected profile is validated");
@@ -1196,6 +1208,8 @@ impl EntryDeps {
                 NativeHttpTransport::new(),
             )),
             Arc::new(self.machine.tracer()),
+            Arc::clone(&self.machine.clock),
+            Arc::clone(&self.machine.timer),
         );
         if let Ok(install_skill_locks) = self.machine.managed_skill_locks() {
             register_install_skill(
@@ -1232,6 +1246,10 @@ impl EntryDeps {
             let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
         }
         // A headless `trogonai-agent ask` run has nobody to ask, so it registers the tool the same unconditional way with nobody handed to `.asking(...)`: [`AskUserQuestionTool::call`] already answers [`trogonai_harness_agent::question_tool::NOT_AVAILABLE_SENTINEL`] for that case without touching the arguments.
+        #[expect(
+            clippy::expect_used,
+            reason = "ask_user_question has a shipped name distinct from every other tool's"
+        )]
         registry
             .register(Arc::new(AskUserQuestionTool::new()))
             .expect("ask_user_question has a distinct shipped name");
@@ -1264,6 +1282,10 @@ impl EntryDeps {
     ) -> Result<Config<'cfg, NativeHttpTransport>, trogonai_harness_config::LoadError> {
         let build = Build::current();
         let app_version = build.version.clone();
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1538,12 +1560,68 @@ impl EntryDeps {
         ))
     }
 
+    /// The host an ACP session runs over: this binary's native seams, the
+    /// profile's home and sign-in ledger, and the search tools sharing
+    /// `credential`.
+    fn server_host(&self, credential: &ResolvedCredential) -> ServerHost {
+        let login_shell = block_on(self.command_shell().command_shell())
+            .configured()
+            .map(Path::to_path_buf);
+        let language = self.acp_language_opener();
+        ServerHost {
+            clock: self.machine.clock.clone(),
+            timer: self.machine.timer.clone(),
+            entropy: self.machine.entropy.clone(),
+            files: self.machine.files.clone(),
+            environment: self.machine.environment.clone(),
+            cancel: CancelToken::new(),
+            tracer: Arc::new(self.machine.tracer()),
+            home: Some(ProfileHome {
+                store: self.profile.store.clone(),
+                path: self.profile.parent.clone(),
+                actual_home: self.profile.actual_home.clone(),
+            }),
+            search: Arc::new(native_web::NativeGatewaySearchProvider::from_seam(
+                Arc::new(credential.clone()),
+                NativeHttpTransport::new(),
+            )),
+            log_options: SessionLogOptions::default(),
+            platform: self.host(),
+            managed_executions: crate::ask::run::new_managed_executions(
+                Some(Arc::new(trogonai_harness_host_native::NativeProcessSpawn::new())),
+                Arc::clone(&self.machine.clock),
+                Arc::clone(&self.machine.timer),
+            ),
+            login_shell,
+            usage_ledger: Some(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
+                self.profile.store.clone(),
+                Arc::clone(&self.machine.clock),
+                Arc::clone(&self.machine.timer),
+                Arc::clone(&self.machine.entropy),
+            ))),
+            language,
+            contract_checker: crate::contract_checker_selection::available().then(|| {
+                std::rc::Rc::new(crate::contract_checker_selection::checker)
+                    as trogonai_harness_acp::server::ContractCheckerOpener
+            }),
+            telemetry: crate::otlp_export_selection::sink(),
+        }
+    }
+
     fn run_acp_server(&self, options: AcpOptions, modifiers: LaunchModifiers) -> RunResult {
         let reader = match self.machine.streams.acp_reader() {
             Ok(reader) => reader,
             Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
         };
-        let backend = match self.native_session_backend() {
+        // Held until the server returns: it keeps the journal's connection open.
+        let journal = match crate::session_journal_selection::select(
+            self.machine.environment.as_ref(),
+            self.machine.clock.clone(),
+        ) {
+            Ok(journal) => journal,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        let backend = match self.native_session_backend(journal.as_ref().map(|journal| journal.store())) {
             Ok(backend) => backend,
             Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
         };
@@ -1581,48 +1659,7 @@ impl EntryDeps {
         if let Some(log_file) = options.log_file {
             cfg = cfg.with_log_file(PathBuf::from(log_file));
         }
-        let login_shell = block_on(self.command_shell().command_shell())
-            .configured()
-            .map(Path::to_path_buf);
-        let language = self.acp_language_opener();
-        let host = ServerHost {
-            clock: self.machine.clock.clone(),
-            timer: self.machine.timer.clone(),
-            entropy: self.machine.entropy.clone(),
-            files: self.machine.files.clone(),
-            environment: self.machine.environment.clone(),
-            cancel: CancelToken::new(),
-            tracer: Arc::new(self.machine.tracer()),
-            home: Some(ProfileHome {
-                store: self.profile.store.clone(),
-                path: self.profile.parent.clone(),
-                actual_home: self.profile.actual_home.clone(),
-            }),
-            search: Arc::new(native_web::NativeGatewaySearchProvider::from_seam(
-                Arc::new(credential.clone()),
-                NativeHttpTransport::new(),
-            )),
-            log_options: SessionLogOptions::default(),
-            platform: self.host(),
-            managed_executions: crate::ask::run::new_managed_executions(
-                Some(Arc::new(trogonai_harness_host_native::NativeProcessSpawn::new())),
-                Arc::clone(&self.machine.clock),
-                Arc::clone(&self.machine.timer),
-            ),
-            login_shell,
-            usage_ledger: Some(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
-                self.profile.store.clone(),
-                Arc::clone(&self.machine.clock),
-                Arc::clone(&self.machine.timer),
-                Arc::clone(&self.machine.entropy),
-            ))),
-            language,
-            contract_checker: crate::contract_checker_selection::available().then(|| {
-                std::rc::Rc::new(crate::contract_checker_selection::checker)
-                    as trogonai_harness_acp::server::ContractCheckerOpener
-            }),
-            telemetry: crate::otlp_export_selection::sink(),
-        };
+        let host = self.server_host(&credential);
         let mut state =
             ServerState::new_with_resolved_credential(cfg, self.machine.streams.acp_writer(), host, credential)
                 .with_libtrogonai_capabilities();
@@ -1653,6 +1690,10 @@ impl EntryDeps {
         current: &WorkspaceAccess,
         action: &Action,
     ) -> Result<CommandOutcome, CommandFailureError> {
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1699,10 +1740,19 @@ impl EntryDeps {
             .iter()
             .map(|path| self.machine.working_directory.join(path))
             .collect();
+        // The directories a run lets linked skills resolve into, from the same
+        // settings and environment, so lint checks the skills a run loads.
+        let authorities = block_on(trogonai_harness_skills::SymlinkAuthorities::resolve(
+            self.machine.files.as_ref(),
+            detailed.settings.skill_symlink_authorities.as_ref(),
+            environment,
+        ));
         Ok(block_on(trogonai_harness_guidance::lint_workspace(
             self.machine.files.as_ref(),
+            &NativeDirectoryTree::new(),
             config.workspace_root(),
             &explicit,
+            &authorities,
             options,
             trogonai_harness_guidance::GatherLimits::default(),
         ))?)
@@ -1714,6 +1764,10 @@ impl EntryDeps {
         default_agent_step_limit: MaxAgentSteps,
         mcp_config_diagnostic: &ProfileConfigDiagnostic,
     ) -> doctor::Snapshot {
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1721,6 +1775,10 @@ impl EntryDeps {
         let profile = self.profile.settings_store(&self.machine);
         let loader = SettingsLoader::new(&paths, self.machine.files.clone());
         let environment = self.machine.environment.as_ref();
+        #[expect(
+            clippy::expect_used,
+            reason = "the entry loaded these same settings moments earlier and stopped on a failure; only an edit in between can fail here"
+        )]
         let detailed = match profile.as_ref() {
             Some(profile) => {
                 let loader = loader.reading_profile(profile);
@@ -1757,6 +1815,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))
         .unwrap_or_else(|_| SessionsRoot::absent(sessions_dir));
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is an absolute path"
+        )]
         let workspace_root = SessionWorkspaceRoot::new(&self.machine.working_directory.to_string_lossy())
             .expect("the working directory resolved at startup is an absolute path");
         let store = trogonai_harness_session::store::SessionStore::new(
@@ -1854,6 +1916,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))
         .unwrap_or_else(|_| SessionsRoot::absent(sessions_dir));
+        #[expect(
+            clippy::expect_used,
+            reason = "the run surface hands over a workspace root it already resolved to an absolute path"
+        )]
         let session_workspace_root = SessionWorkspaceRoot::new(&workspace_root.to_string_lossy())
             .expect("the workspace root the run surface resolved is an absolute path");
         trogonai_harness_session::store::SessionStore::new(sessions_root, session_workspace_root, migration_settings)
@@ -1886,6 +1952,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))?;
         let sessions = sessions_root.require_writable()?.clone();
+        #[expect(
+            clippy::expect_used,
+            reason = "the run surface hands over a workspace root it already resolved to an absolute path"
+        )]
         let session_workspace_root = SessionWorkspaceRoot::new(&workspace_root.to_string_lossy())
             .expect("the workspace root the run surface resolved is an absolute path");
         let store = trogonai_harness_session::store::SessionStore::new(
@@ -2025,7 +2095,7 @@ impl EntryDeps {
         let cancel = CancelToken::new();
         let tracer = Arc::new(self.machine.tracer());
         let host = self.session_host(&cancel, &tracer);
-        block_on(list_page(&store, scope, continuation, limit, &host))
+        block_on(list_resumable_sessions_page(&store, scope, continuation, limit, &host))
     }
 
     /// The production `RunDeps`.
@@ -2161,7 +2231,10 @@ impl EntryDeps {
     /// composes them but over production implementors throughout.
     ///
     /// [`native_sessions::backend`]: trogonai_harness_acp::native_sessions
-    fn native_session_backend(&self) -> Result<Rc<dyn SessionBackend<NativeHttpTransport>>, SessionOpenError> {
+    fn native_session_backend(
+        &self,
+        journal: Option<Arc<dyn trogonai_harness_host::journal::JournalStore>>,
+    ) -> Result<Rc<dyn SessionBackend<NativeHttpTransport>>, SessionOpenError> {
         let host = StoreHost::new(
             self.machine.clock.clone(),
             self.machine.timer.clone(),
@@ -2192,7 +2265,8 @@ impl EntryDeps {
                     self.machine.clock.clone(),
                     self.machine.timer.clone(),
                     self.machine.entropy.clone(),
-                ),
+                )
+                .with_workload_grant_source(Arc::new(CommandGrantSource::new(self.machine.process.clone()))),
                 credentials: CredentialStore::new(
                     self.profile.store.clone(),
                     self.profile.secrets.clone(),
@@ -2206,7 +2280,11 @@ impl EntryDeps {
             reserved: Box::new(NoReservedToolNames),
             diagnostic: Box::new(BareProtocolDiagnostic),
         };
-        Ok(Rc::new(NativeSessionBackend::new(settings, images, mcp)))
+        let backend = NativeSessionBackend::new(settings, images, mcp);
+        Ok(Rc::new(match journal {
+            Some(store) => backend.with_journal(store),
+            None => backend,
+        }))
     }
 }
 
@@ -2559,6 +2637,10 @@ fn run_with_interactive(
         Err(std::env::VarError::NotUnicode(_))
     ) {
         let _ = write_real_stderr("trogonai-agent: TROGONAI_AGENT_EGRESS_POLICY must be valid UTF-8\n");
+        return 1;
+    }
+    if let Err(error) = crate::definitions_selection::select(machine.environment.as_ref()) {
+        let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
         return 1;
     }
     if let Err(error) = crate::script_sandbox_selection::select(machine.environment.as_ref()) {

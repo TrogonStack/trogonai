@@ -9,7 +9,7 @@
 //! nats-server -p 4222
 //! # terminal 2: the worker under test (docker shown; the subprocess worker runs on Linux and macOS)
 //! cargo run -p trogon-sandbox-docker-worker -- --nats-url nats://127.0.0.1:4222 \
-//!   --egress-proxy-image trogon-sandbox-egress-proxyd:dev --owner conformance
+//!   --egress-proxy-image trogon-sandbox-egress-proxy:dev --owner conformance
 //! # terminal 3: the suite
 //! SANDBOX_CONFORMANCE_NATS_URL=nats://127.0.0.1:4222 \
 //!   cargo test -p trogon-sandbox-conformance --test conformance -- --ignored local_docker

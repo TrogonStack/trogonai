@@ -23,6 +23,23 @@ fn load(document: &str) -> Result<StaticTenantOwners, TenantOwnersFileError> {
     StaticTenantOwners::load(Path::new(FILE), &fs)
 }
 
+#[tokio::test]
+async fn broker_tenant_resolution_requires_an_explicit_account_binding() {
+    let first = tenant();
+    let second = tenant();
+    let source = format!("[tenants]\n\"{first}\" = [\"project-a\"]\n\"{second}\" = [\"project-b\"]\n");
+    let directory = load(&format!("{source}[tenant_nodes]\n\"{first}\" = \"node-a\"\n")).unwrap();
+    assert_eq!(directory.tenant_node(&first).await.unwrap().value, "node-a");
+    assert_eq!(directory.tenant_node(&second).await, Err(TenantNodeNotConfigured));
+    assert_eq!(directory.tenant_node(&tenant()).await, Err(TenantNodeNotConfigured));
+    assert!(matches!(
+        load(&format!(
+            "{source}[tenant_nodes]\n\"{first}\" = \"node-a\"\n\"{second}\" = \"node-a\"\n"
+        )),
+        Err(TenantOwnersFileError::SharedNode { .. })
+    ));
+}
+
 #[test]
 fn a_tenant_owners_file_that_cannot_be_read_is_refused() {
     let error = StaticTenantOwners::load(Path::new(FILE), &MemFs::new()).unwrap_err();

@@ -35,6 +35,7 @@ fn declaring(policy: Option<(HostToolEffect, HostToolReplayPolicy)>) -> Declared
             input_schema: serde_json::json!({}),
             permission_target: PermissionTarget::ToolName,
             risk: ToolRisk::ReadOnly,
+            permission_category: None,
         },
         policy: policy.map(|(effect, replay)| {
             HostToolExecutionPolicy::new(effect, HostToolConcurrency::Serial, replay).expect("a serial policy is valid")

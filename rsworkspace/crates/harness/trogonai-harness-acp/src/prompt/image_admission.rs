@@ -21,7 +21,7 @@ use futures_util::future::{self, Either};
 use trogonai_harness_contracts::provider::VerifiedAttachments;
 use trogonai_harness_gateway::{AdmittedTurnImages, LoadedTurnImages};
 use trogonai_harness_host::CancelToken;
-use trogonai_harness_images::ProviderImageLimits;
+use trogonai_harness_types::ProviderImageLimits;
 
 /// How fitting a turn's images ended.
 #[derive(Debug)]

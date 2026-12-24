@@ -1,6 +1,5 @@
 use super::{SlackDecoder, SlackTarget, strip_mentions_of};
-use crate::slack_channel_id::SlackChannelId;
-use crate::slack_ts::SlackTs;
+use channel_slack::{SlackChannelId, SlackTs};
 use trogon_channel::{ChannelAccount, Command, CommandTriggers, PlatformUserId, SafeToken};
 use trogon_std::time::FixedEpochClock;
 
@@ -284,4 +283,43 @@ fn a_direct_message_has_no_thread_unless_one_is_opened() {
         threaded.thread.as_ref().map(trogon_channel::ThreadRef::as_str),
         Some("1700000000000001")
     );
+}
+
+fn shared_file(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": "report.pdf", "mimetype": "application/pdf", "size": 2048, "mode": "hosted",
+        "url_private": format!("https://files.slack.com/files-pri/T1-{id}/report.pdf"),
+        "url_private_download": format!("https://files.slack.com/files-pri/T1-{id}/download/report.pdf"),
+    })
+}
+
+/// A file shared in a direct message, with no words, is still something said
+/// to the bot: it arrives as a `file_share` message and is announced by the
+/// file's id, the handle the downloader records it under.
+#[test]
+fn a_file_alone_in_a_direct_message_is_carried() {
+    let mut dm = direct("U42", "");
+    dm["subtype"] = "file_share".into();
+    dm["files"] = serde_json::json!([shared_file("F0FILE")]);
+    let (event, _) = decode(&event(dm)).expect("carried");
+    assert_eq!(event.text, None);
+    let handles: Vec<_> = event
+        .attachments
+        .iter()
+        .map(|attachment| attachment.platform_ref.as_str().to_string())
+        .collect();
+    assert_eq!(handles, ["F0FILE"]);
+    assert_eq!(event.attachments[0].size, Some(2048));
+}
+
+/// A mention that carries a file keeps both its words and the file.
+#[test]
+fn a_mention_with_a_file_keeps_its_words_and_the_file() {
+    let mention = serde_json::json!({
+        "type": "app_mention", "channel": "C0CHAN", "user": "U42", "text": "<@UBOT> summarize this",
+        "ts": "1700000000.000100", "files": [shared_file("F0FILE")],
+    });
+    let (event, _) = decode(&event(mention)).expect("carried");
+    assert_eq!(event.text.as_deref(), Some("summarize this"));
+    assert_eq!(event.attachments.len(), 1);
 }

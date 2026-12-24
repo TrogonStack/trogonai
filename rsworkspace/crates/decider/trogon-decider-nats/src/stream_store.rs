@@ -479,7 +479,8 @@ pub async fn read_stream(
     read_stream_range(stream, from_sequence, info.state.last_sequence).await
 }
 
-pub(crate) async fn read_subject_stream(
+/// Reads all events for one subject from a JetStream stream in sequence order.
+pub async fn read_subject_stream(
     stream: &jetstream::stream::Stream,
     stream_id: &str,
     subject: &str,
@@ -504,7 +505,9 @@ pub(crate) async fn read_subject_stream(
 /// Bounds the fetch itself rather than the full `[from_sequence, to_sequence]`
 /// range, so a caller that only needs to know whether the subject holds more
 /// than `max_events` events does not pay for reading the rest of the range.
-pub(crate) async fn read_subject_stream_bounded(
+/// Reads at most `max_events` events for one subject from a JetStream stream
+/// in sequence order.
+pub async fn read_subject_stream_bounded(
     stream: &jetstream::stream::Stream,
     stream_id: &str,
     subject: &str,

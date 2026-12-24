@@ -123,9 +123,8 @@ impl Provider {
         assert_eq!(snapshots[0].media_type(), "image/png");
         assert_eq!(snapshots[0].bytes(), png());
         let next = requests.last().unwrap();
-        assert!(
-            matches!(next.messages.last(), Some(Message::User { content, images }) if content == FOLLOWUP && images.is_empty())
-        );
+        assert!(matches!(next.messages.last(), Some(Message::User { content, images })
+                if crate::support::runtime_note::without_note(content) == FOLLOWUP && images.is_empty()));
         if matches!(scenario, Scenario::Success | Scenario::RichTool) {
             let answers: Vec<_> = next
                 .messages

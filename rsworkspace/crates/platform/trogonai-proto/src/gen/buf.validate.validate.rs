@@ -2930,8 +2930,6 @@ pub mod field_rules {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_rules::Type;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_rules::Type as TypeView;
 }
 /// PredefinedRules are custom rules that can be re-used with
 /// multiple fields.
@@ -3787,10 +3785,6 @@ pub mod float_rules {
     pub use super::__buffa::oneof::float_rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::float_rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::float_rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::float_rules::GreaterThan as GreaterThanView;
 }
 /// DoubleRules describes the rules applied to `double` values. These
 /// rules may also be applied to the `google.protobuf.DoubleValue` Well-Known-Type.
@@ -4506,10 +4500,6 @@ pub mod double_rules {
     pub use super::__buffa::oneof::double_rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::double_rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::double_rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::double_rules::GreaterThan as GreaterThanView;
 }
 /// Int32Rules describes the rules applied to `int32` values. These
 /// rules may also be applied to the `google.protobuf.Int32Value` Well-Known-Type.
@@ -5188,10 +5178,6 @@ pub mod int32rules {
     pub use super::__buffa::oneof::int32rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::int32rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::int32rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::int32rules::GreaterThan as GreaterThanView;
 }
 /// Int64Rules describes the rules applied to `int64` values. These
 /// rules may also be applied to the `google.protobuf.Int64Value` Well-Known-Type.
@@ -5870,10 +5856,6 @@ pub mod int64rules {
     pub use super::__buffa::oneof::int64rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::int64rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::int64rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::int64rules::GreaterThan as GreaterThanView;
 }
 /// UInt32Rules describes the rules applied to `uint32` values. These
 /// rules may also be applied to the `google.protobuf.UInt32Value` Well-Known-Type.
@@ -6552,10 +6534,6 @@ pub mod u_int32rules {
     pub use super::__buffa::oneof::u_int32rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::u_int32rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::u_int32rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::u_int32rules::GreaterThan as GreaterThanView;
 }
 /// UInt64Rules describes the rules applied to `uint64` values. These
 /// rules may also be applied to the `google.protobuf.UInt64Value` Well-Known-Type.
@@ -7234,10 +7212,6 @@ pub mod u_int64rules {
     pub use super::__buffa::oneof::u_int64rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::u_int64rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::u_int64rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::u_int64rules::GreaterThan as GreaterThanView;
 }
 /// SInt32Rules describes the rules applied to `sint32` values.
 #[derive(Clone, PartialEq, Default)]
@@ -7915,10 +7889,6 @@ pub mod s_int32rules {
     pub use super::__buffa::oneof::s_int32rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::s_int32rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_int32rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_int32rules::GreaterThan as GreaterThanView;
 }
 /// SInt64Rules describes the rules applied to `sint64` values.
 #[derive(Clone, PartialEq, Default)]
@@ -8596,10 +8566,6 @@ pub mod s_int64rules {
     pub use super::__buffa::oneof::s_int64rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::s_int64rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_int64rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_int64rules::GreaterThan as GreaterThanView;
 }
 /// Fixed32Rules describes the rules applied to `fixed32` values.
 #[derive(Clone, PartialEq, Default)]
@@ -9274,10 +9240,6 @@ pub mod fixed32rules {
     pub use super::__buffa::oneof::fixed32rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::fixed32rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::fixed32rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::fixed32rules::GreaterThan as GreaterThanView;
 }
 /// Fixed64Rules describes the rules applied to `fixed64` values.
 #[derive(Clone, PartialEq, Default)]
@@ -9952,10 +9914,6 @@ pub mod fixed64rules {
     pub use super::__buffa::oneof::fixed64rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::fixed64rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::fixed64rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::fixed64rules::GreaterThan as GreaterThanView;
 }
 /// SFixed32Rules describes the rules applied to `fixed32` values.
 #[derive(Clone, PartialEq, Default)]
@@ -10632,10 +10590,6 @@ pub mod s_fixed32rules {
     pub use super::__buffa::oneof::s_fixed32rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::s_fixed32rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_fixed32rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_fixed32rules::GreaterThan as GreaterThanView;
 }
 /// SFixed64Rules describes the rules applied to `fixed64` values.
 #[derive(Clone, PartialEq, Default)]
@@ -11312,10 +11266,6 @@ pub mod s_fixed64rules {
     pub use super::__buffa::oneof::s_fixed64rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::s_fixed64rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_fixed64rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::s_fixed64rules::GreaterThan as GreaterThanView;
 }
 /// BoolRules describes the rules applied to `bool` values. These rules
 /// may also be applied to the `google.protobuf.BoolValue` Well-Known-Type.
@@ -13438,8 +13388,6 @@ pub mod string_rules {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::string_rules::WellKnown;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::string_rules::WellKnown as WellKnownView;
 }
 /// BytesRules describe the rules applied to `bytes` values. These rules
 /// may also be applied to the `google.protobuf.BytesValue` Well-Known-Type.
@@ -14466,8 +14414,6 @@ pub mod bytes_rules {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::bytes_rules::WellKnown;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::bytes_rules::WellKnown as WellKnownView;
 }
 /// EnumRules describe the rules applied to `enum` values.
 #[derive(Clone, PartialEq, Default)]
@@ -16303,10 +16249,6 @@ pub mod duration_rules {
     pub use super::__buffa::oneof::duration_rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::duration_rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::duration_rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::duration_rules::GreaterThan as GreaterThanView;
 }
 /// FieldMaskRules describe rules applied exclusively to the `google.protobuf.FieldMask` well-known type.
 #[derive(Clone, PartialEq, Default)]
@@ -17277,10 +17219,6 @@ pub mod timestamp_rules {
     pub use super::__buffa::oneof::timestamp_rules::LessThan;
     #[doc(inline)]
     pub use super::__buffa::oneof::timestamp_rules::GreaterThan;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::timestamp_rules::LessThan as LessThanView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::timestamp_rules::GreaterThan as GreaterThanView;
 }
 /// `Violations` is a collection of `Violation` messages. This message type is returned by
 /// Protovalidate when a proto message fails to meet the requirements set by the `Rule` validation rules.
@@ -18603,6 +18541,4 @@ pub mod field_path_element {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_path_element::Subscript;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_path_element::Subscript as SubscriptView;
 }

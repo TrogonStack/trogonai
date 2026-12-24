@@ -9,38 +9,24 @@ mod constants;
 pub use constants::DEFAULT_MODE_ID;
 
 /// The identity of the mode a session starts in.
-///
-/// # Panics
-///
-/// Never: [`DEFAULT_MODE_ID`] is a name a mode may be called.
 #[must_use]
-pub fn default_mode_id() -> ModeId {
-    ModeId::new(DEFAULT_MODE_ID).expect("the shipped default is a name a mode may be called")
+pub const fn default_mode_id() -> ModeId {
+    ModeId::from_static(DEFAULT_MODE_ID)
 }
 
 /// The modes this product ships, in ACP order.
-///
-/// # Panics
-///
-/// Never: the shipped identifiers are names a mode may be called.
 #[must_use]
 pub fn builtin_modes() -> Vec<Mode> {
     vec![
         Mode::new(default_mode_id(), "Auto")
             .described("Check actions with an automatic safety review instead of asking")
             .confirming(PermissionMode::Auto),
-        Mode::new(
-            ModeId::new("ask").expect("a shipped mode is a name a mode may be called"),
-            "Ask",
-        )
-        .described("Request permission before making any changes")
-        .confirming(PermissionMode::Ask),
-        Mode::new(
-            ModeId::new("full-access").expect("a shipped mode is a name a mode may be called"),
-            "Full access",
-        )
-        .described("Run every action without asking, outside the sandbox")
-        .confirming(PermissionMode::Yolo),
+        Mode::new(const { ModeId::from_static("ask") }, "Ask")
+            .described("Request permission before making any changes")
+            .confirming(PermissionMode::Ask),
+        Mode::new(const { ModeId::from_static("full-access") }, "Full access")
+            .described("Run every action without asking, outside the sandbox")
+            .confirming(PermissionMode::Yolo),
     ]
 }
 

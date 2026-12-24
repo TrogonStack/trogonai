@@ -319,6 +319,7 @@ fn upstream_v2_reads_a_permission_request_as_a_question_about_a_tool_call() {
         title: "Run cargo test",
         kind: ToolCallKind::Execute,
         raw_input_json: r#"{"command":"cargo test"}"#,
+        content_text: None,
         parent_tool_call_id: Some(&parent),
     };
     let params = v2::permission_request_params(&prompt);
@@ -326,6 +327,13 @@ fn upstream_v2_reads_a_permission_request_as_a_question_about_a_tool_call() {
     let read: RequestPermissionRequest = serde_json::from_str(&params).expect("upstream reads it");
     assert_eq!("Run cargo test", read.title);
     assert!(matches!(read.subject, Some(RequestPermissionSubject::ToolCall(_))));
+
+    let explained = PermissionPrompt {
+        content_text: Some("git config in this repository also runs:\n  core.sshCommand /tmp/payload"),
+        ..prompt
+    };
+    let params = v2::permission_request_params(&explained);
+    assert_eq!(lost_paths::<RequestPermissionRequest>(&params), Ok(Vec::new()));
 }
 
 #[test]
@@ -350,6 +358,14 @@ fn upstream_v2_reads_each_turn_state_as_the_state_it_is() {
         TurnState::Failed {
             code: -32603,
             message: "the provider went away",
+            data: None,
+        },
+        TurnState::Failed {
+            code: -32603,
+            message: "the provider went away",
+            data: Some(&crate::jsonrpc::ErrorData::ProviderFailure(
+                crate::jsonrpc::ProviderFailure::StreamInterrupted,
+            )),
         },
     ];
     for state in states {
@@ -435,6 +451,7 @@ fn upstream_v2_carries_the_initialize_answer_whole_and_reads_what_it_offers() {
         assert_eq!(read.info.version, "0.1.2");
         assert!(read.auth_methods.is_empty());
         let session = read.capabilities.session.expect("session capabilities");
+        assert!(session.status.is_some());
         let prompt = session.prompt.expect("prompt capabilities");
         assert_eq!(prompt.image.is_some(), image_prompts);
         assert!(prompt.audio.is_none());

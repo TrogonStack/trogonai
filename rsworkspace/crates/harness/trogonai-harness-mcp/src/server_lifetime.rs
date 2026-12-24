@@ -41,7 +41,7 @@ impl Lifetime {
     /// Takes a lease unless this server is retiring.
     #[must_use]
     pub fn acquire(&self) -> bool {
-        let mut state = self.state.lock().expect("lifetime mutex poisoned");
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.retiring.load(Ordering::Acquire) {
             return false;
         }
@@ -55,7 +55,7 @@ impl Lifetime {
     ///
     /// When no lease is outstanding.
     pub fn release(&self) {
-        let mut state = self.state.lock().expect("lifetime mutex poisoned");
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(state.users > 0, "release without acquire");
         state.users -= 1;
         if state.users == 0 {
@@ -75,16 +75,25 @@ impl Lifetime {
     /// When retirement has not been signalled yet.
     pub fn wait(&self) {
         assert!(self.retiring.load(Ordering::Acquire), "wait before retire");
-        let mut state = self.state.lock().expect("lifetime mutex poisoned");
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while state.users > 0 {
-            state = self.settled.wait(state).expect("lifetime mutex poisoned");
+            state = self
+                .settled
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 
     /// Reports whether retirement was signalled and every lease is back.
     #[must_use]
     pub fn settled(&self) -> bool {
-        self.retiring.load(Ordering::Acquire) && self.state.lock().expect("lifetime mutex poisoned").users == 0
+        self.retiring.load(Ordering::Acquire)
+            && self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .users
+                == 0
     }
 }
 

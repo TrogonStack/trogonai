@@ -28,7 +28,7 @@ use trogonai_harness_types::Credential;
 use crate::auth_challenge::Challenge;
 use crate::auth_effects::{AuthEffectAccess, automated_authorization_enabled};
 use crate::authorization::{AuthorizationError, AuthorizationOptions, Authorizer, RefreshControl};
-use crate::contract::McpTransport;
+use crate::contract::{McpTransport, ServerConfig};
 use crate::credential_store::{CredentialQuery, CredentialSnapshot, CredentialStore, RefreshPublication, StoreError};
 use crate::credentials::{AuthorizationResult, ClientConfig, Credentials};
 use crate::feature_cache::Digest;
@@ -139,10 +139,11 @@ pub struct StoredCredentialsSlot {
 
 impl StoredCredentialsSlot {
     async fn get(&mut self, lifecycle: &CredentialLifecycle<'_>) -> Result<&CredentialSnapshot, StoreError> {
-        if self.snapshot.is_none() {
-            self.snapshot = Some(lifecycle.store.snapshot(lifecycle.cancel).await?);
-        }
-        Ok(self.snapshot.as_ref().expect("a snapshot was just kept"))
+        let snapshot = match self.snapshot.take() {
+            Some(snapshot) => snapshot,
+            None => lifecycle.store.snapshot(lifecycle.cancel).await?,
+        };
+        Ok(self.snapshot.insert(snapshot))
     }
 }
 
@@ -371,6 +372,12 @@ pub async fn refresh_shared_credentials(
             _ => {}
         }
         let generation = server.auth_generation;
+        if source.refresh_token.is_none() && server.config.uses_workload_grant() {
+            // Nothing to renew with, and nothing needs renewing: the server
+            // refuses the stale token and that refusal is answered with a
+            // fresh grant, without a person.
+            return Ok(false);
+        }
         if source.refresh_token.is_none() {
             server.fail(&CredentialLoss::Expired.message(&server.config.name));
             mark_reauthentication_required(server, generation, lifecycle.waiters);
@@ -508,6 +515,7 @@ pub async fn authorize_for_challenge(
         .as_ref()
         .map(|credentials| credentials.scope.clone());
 
+    let source = credential_source(&server.config, &endpoint, environment);
     let config = ClientConfig {
         resource: auth.resource,
         issuer: auth.issuer,
@@ -517,18 +525,26 @@ pub async fn authorize_for_challenge(
         scopes: auth.scopes,
         callback_port: auth.callback_port,
     };
-    let granted = lifecycle
-        .authorizer
-        .authorize_automated(
-            &AuthorizationOptions {
-                endpoint: &endpoint,
-                challenge,
-                config: &config,
-                previous_scope: previous_scope.as_deref(),
-            },
-            lifecycle.cancel,
-        )
-        .await?;
+    let options = AuthorizationOptions {
+        endpoint: &endpoint,
+        challenge,
+        config: &config,
+        previous_scope: previous_scope.as_deref(),
+    };
+    let granted = match source {
+        CredentialSource::WorkloadGrant { command } => {
+            lifecycle
+                .authorizer
+                .authorize_workload(&options, command, lifecycle.cancel)
+                .await?
+        }
+        CredentialSource::Browser | CredentialSource::Automated => {
+            lifecycle
+                .authorizer
+                .authorize_automated(&options, lifecycle.cancel)
+                .await?
+        }
+    };
     let credentials = match granted {
         AuthorizationResult::Credentials(credentials) => *credentials,
         AuthorizationResult::IssuerMismatch(_) => return Err(CredentialError::IssuerMismatch),
@@ -567,7 +583,7 @@ pub async fn authorize_pending_challenge_if_automated(
     environment: &dyn Environment,
 ) -> Result<bool, CredentialError> {
     let endpoint = server.config.remote_url().map_err(|_| CredentialError::NotRemote)?;
-    if !automated_authorization_enabled(endpoint, environment) {
+    if !authorizes_without_a_person(server, endpoint, environment) {
         return Ok(false);
     }
     if server.auth_logout_in_progress {
@@ -576,6 +592,48 @@ pub async fn authorize_pending_challenge_if_automated(
     let challenge = server.pending_auth_challenge.clone().unwrap_or_default();
     authorize_for_challenge(server, &challenge, lifecycle, environment).await?;
     Ok(true)
+}
+
+/// How a server's refusal is answered with new credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialSource<'config> {
+    /// A person signs in through the browser, with `/mcp auth`.
+    Browser,
+    /// The runtime follows the browser flow itself, which only an endpoint on
+    /// this machine with the automation switch set allows.
+    Automated,
+    /// A workload authorization grant printed by `command`, which needs no
+    /// person.
+    WorkloadGrant {
+        /// The program, with its arguments, that prints the grant.
+        command: &'config [String],
+    },
+}
+
+/// How `config`'s refusals are answered, reaching it at `endpoint`.
+///
+/// A configured grant command wins over the automation switch: it says how
+/// the server is meant to be reached, while the switch only lets tests stand
+/// in for a person.
+#[must_use]
+pub fn credential_source<'config>(
+    config: &'config ServerConfig,
+    endpoint: &str,
+    environment: &dyn Environment,
+) -> CredentialSource<'config> {
+    match config.auth.as_ref() {
+        Some(auth) if auth.uses_workload_grant() => CredentialSource::WorkloadGrant {
+            command: &auth.workload_grant_command,
+        },
+        _ if automated_authorization_enabled(endpoint, environment) => CredentialSource::Automated,
+        _ => CredentialSource::Browser,
+    }
+}
+
+/// Whether a refusal from `server` may be answered without a person.
+#[must_use]
+pub fn authorizes_without_a_person(server: &McpServer, endpoint: &str, environment: &dyn Environment) -> bool {
+    credential_source(&server.config, endpoint, environment) != CredentialSource::Browser
 }
 
 /// Works out the headers a request to `server` goes out with, having first

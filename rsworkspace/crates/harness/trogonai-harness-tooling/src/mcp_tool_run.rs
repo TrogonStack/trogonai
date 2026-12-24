@@ -300,16 +300,14 @@ fn stale_definition_result(run: &ToolRun<'_, '_>, name: &str) -> CallResult {
 
 /// The failed result a model gets when the tool it called is no longer the
 /// definition it was shown.
-///
-/// # Panics
-///
-/// Panics when `name` is not a valid tool name, which a name the model called
-/// and a catalog published cannot be.
 #[must_use]
 pub fn stale_definition_failure(limit: OutputLimit, name: &str) -> CallResult {
-    let tool = ToolName::new(name).expect("a name the model called is a tool name");
+    let output = stale_definition_output(name);
     CallResult {
-        model_output: prepared(limit, &tool, &stale_definition_output(name)),
+        model_output: match ToolName::new(name) {
+            Ok(tool) => prepared(limit, &tool, &output),
+            Err(_) => output,
+        },
         status: CallStatus::ToolFailure,
         ..CallResult::default()
     }

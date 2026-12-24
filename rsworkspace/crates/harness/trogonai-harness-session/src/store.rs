@@ -14,7 +14,7 @@ use trogonai_harness_types::id::SessionId;
 use crate::authority::{AuthorityClassification, AuthorityError, classify_authority, require_authority_fence_absent};
 use crate::conversation_history::ConversationHistoryError;
 use crate::conversation_storage::{
-    ConversationStorageError, has_conversation_metadata_with_source_length, load_conversation_archive_detail_state,
+    ConversationStorageError, has_conversation_metadata, load_conversation_archive_detail_state,
     load_conversation_archive_state_if_present,
 };
 use crate::discovery::summary_from_state;
@@ -23,7 +23,7 @@ use crate::latest_pointer::{LatestError, LatestPointer, read_latest_pointer, rea
 use crate::layout::{self, WorkspaceRoot};
 use crate::log::{SessionOpenError, open_session_dir};
 use crate::log_markers::{MANIFEST_FILE, OpenMode};
-use crate::migration::{MigrationPreferenceSource, MigrationSettings, SourceLength, legacy_to_durable_state};
+use crate::migration::{MigrationPreferenceSource, MigrationSettings, legacy_to_durable_state};
 use crate::read_boundary::ReadBoundaryError;
 use crate::root::{SessionsRoot, SubagentChildIdentityError};
 use crate::store_types::{AUTOMATIC_LEGACY_MAX_BYTES, ReadOnlyDetail, ResumeOptions, StateSummary, StorageFormat};
@@ -226,24 +226,13 @@ impl SessionStore {
     ) -> Result<ReadOnlyDetail, ReadError> {
         let dir = self.open_session_dir(session_id).await?;
         let store = PrivateStore::new(Arc::clone(&dir));
-        if has_conversation_metadata_with_source_length(
-            &store,
-            if options.allow_large_legacy {
-                SourceLength::AskedForByName
+        if has_conversation_metadata(&store).await? {
+            let state = if classify_history_errors {
+                Some(load_conversation_archive_detail_state(&store, session_id, host.tracer).await?)
             } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await?
-        {
-            let mut state = if classify_history_errors {
-                load_conversation_archive_detail_state(&store, session_id, host.tracer).await?
-            } else {
-                load_conversation_archive_state_if_present(&store, session_id)
-                    .await?
-                    .ok_or(ReadError::MigrationRequired)?
+                load_conversation_archive_state_if_present(&store, session_id).await?
             };
-            resolve_snapshot_locators(state.history.turns_mut(), self.root.display_root(), session_id)?;
+            let state = conversation_state_for_reading(state, self.root.display_root(), session_id)?;
             return Ok(ReadOnlyDetail {
                 summary: summary_from_state(&state),
                 state,
@@ -447,6 +436,27 @@ impl SnapshotLeaf {
             .and_then(|rest| rest.strip_prefix('/'))
             .is_some_and(|leaf| leaf == self.0)
     }
+}
+
+/// What reading a conversation session hands back once its state is loaded:
+/// the state with its snapshot paths resolved, or [`ReadError::MigrationRequired`]
+/// when the session has no state to read.
+///
+/// The read-only detail and `doctor` both end a conversation read here, so
+/// what counts as readable cannot differ between them.
+///
+/// # Errors
+///
+/// [`ReadError::MigrationRequired`] for no state, or the snapshot error
+/// [`resolve_snapshot_locators`] reports.
+pub(crate) fn conversation_state_for_reading(
+    state: Option<DurableSessionState>,
+    sessions_dir: &Path,
+    session_id: &SessionId,
+) -> Result<DurableSessionState, ReadError> {
+    let mut state = state.ok_or(ReadError::MigrationRequired)?;
+    resolve_snapshot_locators(state.history.turns_mut(), sessions_dir, session_id)?;
+    Ok(state)
 }
 
 /// Rewrites every snapshotted image in `history` to where it actually is.

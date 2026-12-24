@@ -82,6 +82,7 @@ fn provider_error_name(error: &ParseError) -> &'static str {
         // hold no case that can produce these.
         ParseError::InvalidAnthropicVersion => "InvalidAnthropicVersion",
         ParseError::InvalidThinkingBinding => "InvalidThinkingBinding",
+        ParseError::InvalidCacheTtl => "InvalidCacheTtl",
         ParseError::AuthNotSupportedByProtocol => "AuthNotSupportedByProtocol",
         // Newer than the reference fixtures, like the two above.
         ParseError::InvalidFallbackModels => "InvalidFallbackModels",

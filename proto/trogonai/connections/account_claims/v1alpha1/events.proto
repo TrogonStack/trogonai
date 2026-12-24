@@ -6,6 +6,7 @@ import "buf/validate/validate.proto";
 import "trogonai/connections/account_claims/v1alpha1/lifecycle.proto";
 import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/provisioning.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
 
 // Each concrete event records immutable resource containment. Replay verifies
@@ -24,7 +25,19 @@ message ProviderAccountClaimEvent {
     ProviderAccountHeld held = 1;
     ProviderAccountBound bound = 2;
     ProviderAccountReleased released = 3;
+    ProvisionedAccountHeld provisioned_held = 4;
   }
+}
+
+message ProvisionedAccountHeld {
+  option (buf.validate.message).cel = {
+    id: "provisioned_account_held.first_generation"
+    message: "only first activation takes a provisioned account hold"
+    expression: "this.provisioning.authorization_generation == 1u"
+  };
+  trogonai.connections.types.v1alpha1.ProviderAccountClaimId claim_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProviderAccountFingerprint fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProvisioningRef provisioning = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // Genesis under NoStream, or appended At revision to a Released stream with the

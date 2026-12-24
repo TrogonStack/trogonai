@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::sync::mpsc::Receiver;
 
 use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject as _};
 use serde_json::json;
@@ -219,7 +220,7 @@ fn tls_request(proxy: &EgressProxy, authority: &str, request: &[u8]) -> String {
     roots
         .add(CertificateDer::from_pem_slice(proxy.ca_pem().as_bytes()).unwrap())
         .unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -252,6 +253,39 @@ fn real_connect_tls_and_upstream_tls_keep_injected_credentials_on_the_host() {
     let received = task.join().unwrap();
     assert_eq!(received.headers["authorization"], "Bearer host-only-test-value");
     assert_eq!(received.body, b"{\"token\":\"host-only-test-value\"}");
+}
+
+#[test]
+fn guest_tls_negotiates_post_quantum_key_exchange() {
+    let authority = CertificateAuthority::new().unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap())
+        .unwrap();
+    // A rustls server takes the first group in the client's order, so the
+    // stand-in guest states its own preference.
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(trogon_std::post_quantum_preferred_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let mut guest =
+        rustls::ClientConnection::new(Arc::new(config), ServerName::try_from("api.example").unwrap()).unwrap();
+    let mut proxy = rustls::ServerConnection::new(authority.server_config("api.example").unwrap()).unwrap();
+    while guest.is_handshaking() {
+        let mut to_proxy = Vec::new();
+        guest.write_tls(&mut to_proxy).unwrap();
+        proxy.read_tls(&mut to_proxy.as_slice()).unwrap();
+        proxy.process_new_packets().unwrap();
+        let mut to_guest = Vec::new();
+        proxy.write_tls(&mut to_guest).unwrap();
+        guest.read_tls(&mut to_guest.as_slice()).unwrap();
+        guest.process_new_packets().unwrap();
+    }
+    assert_eq!(
+        guest.negotiated_key_exchange_group().unwrap().name(),
+        rustls::NamedGroup::X25519MLKEM768
+    );
 }
 
 #[test]
@@ -383,6 +417,8 @@ struct InspectedUpstream {
     address: SocketAddr,
     ca: CertificateAuthority,
     answered: Arc<AtomicU64>,
+    /// The key exchange group of each connection, in arrival order.
+    negotiated: Receiver<Option<rustls::NamedGroup>>,
 }
 
 impl InspectedUpstream {
@@ -393,6 +429,7 @@ impl InspectedUpstream {
         let server_config = ca.server_config("api.example").unwrap();
         let answered = Arc::new(AtomicU64::new(0));
         let counter = answered.clone();
+        let (groups, negotiated) = std::sync::mpsc::channel();
         // Detached: it serves until the test process exits.
         std::thread::spawn(move || {
             for socket in listener.incoming() {
@@ -404,7 +441,9 @@ impl InspectedUpstream {
                 let mut tls = rustls::StreamOwned::new(connection, socket);
                 // A handshake the client refuses surfaces here as a read
                 // error, and the request is never answered.
-                if http::read_request(&mut tls).is_err() {
+                let request = http::read_request(&mut tls);
+                let _ = groups.send(tls.conn.negotiated_key_exchange_group().map(|group| group.name()));
+                if request.is_err() {
                     continue;
                 }
                 let response = http::Response {
@@ -424,6 +463,7 @@ impl InspectedUpstream {
             address,
             ca,
             answered,
+            negotiated,
         }
     }
 
@@ -465,6 +505,23 @@ fn an_upstream_signed_by_an_unknown_ca_is_refused_with_bundled_roots_only() {
     let result = peer.get(&peer.upstream(None));
     assert!(matches!(result, Err(EgressError::Upstream)));
     assert_eq!(peer.answered(), 0);
+}
+
+#[test]
+fn upstream_tls_negotiates_post_quantum_key_exchange() {
+    let peer = InspectedUpstream::start();
+    let roots = peer.roots();
+    // With bundled roots only the upstream refuses this peer's certificate, but
+    // after the group is settled, so both configurations are observed.
+    for extra_roots in [None, Some(&roots)] {
+        let _ = peer.get(&peer.upstream(extra_roots));
+        assert_eq!(
+            peer.negotiated.recv_timeout(Duration::from_secs(10)).unwrap(),
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "extra roots: {}",
+            extra_roots.is_some()
+        );
+    }
 }
 
 #[test]

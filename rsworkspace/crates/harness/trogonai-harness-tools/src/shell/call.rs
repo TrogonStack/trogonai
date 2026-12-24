@@ -3,7 +3,7 @@
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
 use trogonai_harness_tooling::managed_execution::{ManagedExecutionError, PreparedSnapshot, StartCapturedInput};
 use trogonai_harness_tooling::managed_execution_contract::Backend;
-use trogonai_harness_tooling::shell_snapshot::{self, DirtyReason, ShellSnapshots};
+use trogonai_harness_tooling::shell_snapshot::{self, DirtyReason, ShellSnapshots, StartupNotice};
 
 use super::arguments::effective_interact_yield_time;
 use super::call_types::{ShellCallError, ShellCallResult, ShellExecutionContext};
@@ -33,15 +33,30 @@ pub async fn call(
     }
 }
 
+/// Runs a command for the wait it asked for, and passes on a startup notice.
 async fn call_run(
     input: Input,
     ctx: ShellExecutionContext<'_>,
     terminal: Option<&mut ShellTerminalWiring<'_, '_>>,
 ) -> Result<ShellCallResult, ShellCallError> {
-    if input.tty {
+    let (mut result, startup_notice) = if input.tty {
         let wiring = terminal.ok_or_else(|| ShellCallError::Unavailable(unavailable()))?;
-        return call_tty_run(input, ctx, wiring).await;
+        (call_tty_run(input, ctx, wiring).await?, None)
+    } else {
+        call_captured_run(input, ctx).await?
+    };
+    if let Some(notice) = startup_notice {
+        result.body = with_notice(result.body, notice.as_str());
     }
+    Ok(result)
+}
+
+/// Runs a command without a terminal, with the startup-files fallback notice
+/// when this run is the first to learn of it.
+async fn call_captured_run(
+    input: Input,
+    ctx: ShellExecutionContext<'_>,
+) -> Result<(ShellCallResult, Option<StartupNotice>), ShellCallError> {
     let authority = ctx
         .authority
         .clone()
@@ -86,15 +101,13 @@ async fn call_run(
         })
         .await
         .map_err(map_runtime_error)?;
-    let mut result = finish(ctx, prepared, FinishAction::Command)?;
-    if let Some(notice) = shell_snapshot::installed().and_then(ShellSnapshots::take_result_notice) {
-        result.body = with_notice(result.body, notice.as_str());
-    }
-    Ok(result)
+    let result = finish(ctx, prepared, FinishAction::Command)?;
+    let notice = shell_snapshot::installed().and_then(ShellSnapshots::take_result_notice);
+    Ok((result, notice))
 }
 
-/// Adds the fallback notice to a run's JSON body, so the model learns once
-/// that startup files now run for every command.
+/// Adds a notice to a run's JSON body: that startup files now run for every
+/// command, which the model learns once.
 fn with_notice(body: String, notice: &str) -> String {
     let Some(open) = body.strip_suffix('}') else {
         return body;
@@ -116,12 +129,9 @@ async fn call_interact(
     if let Some(wiring) = terminal.as_deref_mut() {
         ensure_owned_tty_indexed(&ctx, wiring, session_id).await?;
     }
-    let yield_time_ms = effective_interact_yield_time(
-        input.chars.as_deref().is_some_and(|text| !text.is_empty()),
-        input.yield_time_ms,
-    );
+    let yield_time_ms = effective_interact_yield_time(input.sends_input(), input.yield_time_ms);
     if ctx.runtime.is_tombstone(session_id) {
-        if input.chars.as_deref().is_some_and(|text| !text.is_empty()) {
+        if input.sends_input() {
             return Err(ShellCallError::Runtime(runtime_failure(
                 &ManagedExecutionError::InvalidBackend,
             )));
@@ -138,7 +148,7 @@ async fn call_interact(
         let wiring = terminal.ok_or_else(|| ShellCallError::Unavailable(unavailable()))?;
         return call_tty_interact(input, ctx, wiring, yield_time_ms).await;
     }
-    if input.chars.as_deref().is_some_and(|text| !text.is_empty()) {
+    if input.sends_input() {
         return Err(ShellCallError::Runtime(runtime_failure(
             &ManagedExecutionError::InvalidBackend,
         )));

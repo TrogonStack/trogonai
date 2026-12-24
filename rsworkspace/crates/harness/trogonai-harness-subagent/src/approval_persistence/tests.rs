@@ -244,6 +244,7 @@ fn tool_approval(id: &str, child_id: &str, root_id: &str, work_id: &str) -> Appr
         subject: ApprovalSubject::Tool {
             work_id: operation(work_id),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: AdmissionGrants::default(),
         },

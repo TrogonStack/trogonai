@@ -1,0 +1,15 @@
+diff --git a/sqlglot/optimizer/simplify.py b/sqlglot/optimizer/simplify.py
+index 901dc0021d1f1bef708179c8e1b1e645e7be9c74..c607a02be2fba5a315598a49188b71f69d9a8b8b 100644
+--- a/sqlglot/optimizer/simplify.py
++++ b/sqlglot/optimizer/simplify.py
+@@ -1056,6 +1056,10 @@ class Simplifier:
+                 else:
+                     return None
+ 
++                if same_direction and left.__class__ is not right.__class__ and l == r:
++                    preferred = (exp.LTE, exp.GTE) if or_ else (exp.LT, exp.GT)
++                    return left if isinstance(left, preferred) else right
++
+                 false = (
+                     exp.false()
+                     if left.meta_get("nonnull") is True and right.meta_get("nonnull") is True

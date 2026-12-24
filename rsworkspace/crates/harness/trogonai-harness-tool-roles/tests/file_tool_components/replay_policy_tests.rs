@@ -8,20 +8,16 @@
 use trogonai_harness_contracts::{HostToolReplayPolicy, ToolRisk};
 use trogonai_harness_host::memory::MemoryFileSystem;
 use trogonai_harness_tool_roles::test_components::FILE_TOOLS;
-use trogonai_harness_types::ToolName;
 
-use crate::support::Fixture;
+use crate::support::{Fixture, tool};
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
-    let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS) else {
-        return;
-    };
+    let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS);
     let mut changing = Vec::new();
     for name in FILE_TOOLS {
-        let tool = registry
-            .get(&ToolName::new(name).expect("a tool name"))
-            .unwrap_or_else(|| panic!("{name} is served"));
+        let tool = tool(&registry, name);
         if tool.spec().risk == ToolRisk::ReadOnly {
             continue;
         }

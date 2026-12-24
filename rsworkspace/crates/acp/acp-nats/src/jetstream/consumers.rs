@@ -3,7 +3,7 @@ use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy};
 
 mod constants;
 
-pub use constants::{COMMANDS_ACK_WAIT, COMMANDS_CONSUMER_DURABLE};
+pub use constants::{COMMANDS_ACK_WAIT, COMMANDS_CONSUMER_DURABLE, COMMANDS_MAX_RUNS};
 
 use crate::acp_prefix::AcpPrefix;
 use crate::session_id::AcpSessionId;

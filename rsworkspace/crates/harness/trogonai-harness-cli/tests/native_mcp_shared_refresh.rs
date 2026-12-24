@@ -1,6 +1,7 @@
 //! Independent native processes must share rotating-grant refresh ownership.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
+#![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -20,12 +21,23 @@ use trogonai_harness_types::Credential;
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
 #[path = "support/fixture_server.rs"]
 mod fixture_server;
 use fixture_server::FixtureServer;
+
+/// Hang guard, not a latency claim, for every wait in this file. Each wait already follows the
+/// fixture's own signal (a wire frame, an open lock file, a process exit, a gate response) and
+/// fails at once when a product exits first; this bound only ends a run in which the signal never
+/// comes. It is sized for a machine loaded far past an idle one: these tests take about 1 s idle but
+/// over 5 s at load 35 to 60 on 16 CPUs (#3201), the failure a fixed 5 s deadline produced.
+const HANG_GUARD: Duration = Duration::from_secs(120);
 
 struct Fixture {
     server: FixtureServer,
@@ -38,7 +50,7 @@ impl Fixture {
         let mut command = Command::new("/usr/bin/python3");
         command
             .args(["-I", "-S"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_refresh_server.py"))
+            .arg(fixture::path("mcp_refresh_server.py"))
             .arg(&wire)
             .arg(if isolate_session_writes {
                 "isolate-session-writes"
@@ -75,7 +87,7 @@ impl Fixture {
     fn release_gate(&self, path: &str) {
         let authority = self.base().strip_prefix("http://").unwrap();
         let mut stream = TcpStream::connect(authority).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
         write!(
             stream,
             "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
@@ -94,7 +106,7 @@ impl Product {
         let workspace = home.join(label);
         std::fs::create_dir(&workspace).unwrap();
         Self(
-            Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+            Command::new(agent_binary::path())
                 .args(["ask", "Use the wire echo tool."])
                 .env_clear()
                 .env("HOME", home)
@@ -118,7 +130,7 @@ impl Product {
     }
 
     fn finish(&mut self) -> std::process::ExitStatus {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + HANG_GUARD;
         loop {
             if let Some(status) = self.0.try_wait().unwrap() {
                 return status;
@@ -141,7 +153,7 @@ fn finish_with_isolated_session_writes(
     a: &mut Product,
     b: &mut Product,
 ) -> (std::process::ExitStatus, std::process::ExitStatus) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + HANG_GUARD;
     let mut statuses = [None, None];
     let mut released = false;
     loop {
@@ -177,32 +189,35 @@ fn assert_durable_turns(home: &Path) {
                 let bytes = std::fs::read(directory.join("session.json")).ok()?;
                 let metadata: Value = serde_json::from_slice(&bytes).unwrap();
                 let root = Path::new(metadata["workspace_root"].as_str().unwrap());
-                (root.canonicalize().unwrap() == workspace).then_some((directory, metadata))
+                (root.canonicalize().unwrap() == workspace).then_some(directory)
             })
             .collect();
         assert_eq!(matching.len(), 1, "one durable session for {label}");
-        let (directory, metadata) = &matching[0];
-        assert_eq!(metadata["history_len"], 1, "complete durable history for {label}");
-        let events = std::fs::read_to_string(directory.join("events.jsonl")).unwrap();
-        let turns: Vec<Value> = events
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|event| event["kind"] == "history_turn_committed")
-            .collect();
+        let directory = &matching[0];
+        let state = terminal_acceptance_tests::saved_session_state(directory);
+        let turns = state.history.turns();
         assert_eq!(turns.len(), 1, "one committed turn for {label}");
         assert!(
-            turns[0]["payload"]["turn"]["assistant"]
-                .as_str()
-                .unwrap()
-                .contains("shared-refresh-ok")
+            turns[0]
+                .assistant_text()
+                .is_some_and(|text| text.contains("shared-refresh-ok"))
         );
     }
 }
 
-fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+/// Waits for the fixture to show `condition`, failing at once if a product in `products` exits
+/// first (then the condition can never come true) and after `HANG_GUARD` if nothing happens.
+fn wait_until(what: &str, products: &mut [&mut Product], mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + HANG_GUARD;
     while !condition() {
-        assert!(Instant::now() < deadline, "fixture observation timed out");
+        for product in products.iter_mut() {
+            let exited = product.0.try_wait().unwrap();
+            assert!(
+                exited.is_none(),
+                "a product exited ({exited:?}) before the fixture showed {what}"
+            );
+        }
+        assert!(Instant::now() < deadline, "fixture never showed {what}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -256,7 +271,7 @@ fn contender_files(pid: u32) -> String {
     {
         let output = Command::new("/usr/bin/python3")
             .args(["-I", "-S"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_refresh_open_files.py"))
+            .arg(fixture::path("mcp_refresh_open_files.py"))
             .arg(pid.to_string())
             .env_clear()
             .output()
@@ -293,22 +308,29 @@ fn native_refresh_scenario(mutation: Option<&str>) {
     std::fs::write(path, settings.to_string()).unwrap();
     configure(profile.home(), fixture.base());
     let mut a = Product::start(profile.home(), "first");
-    wait_until(|| fixture.frames().iter().any(|frame| frame["method"] == "token"));
-    let mut b = Product::start(profile.home(), "second");
-    wait_until(|| {
-        let opened = contender_files(b.0.id());
-        let waiting = opened
-            .lines()
-            .any(|line| line.contains("/refresh-") && line.ends_with(".lock"));
-        if waiting {
-            std::fs::write(
-                profile.home().join("contender-lock.internal.trogonai.md"),
-                format!("first_pid={} second_pid={}\n{opened}", a.0.id(), b.0.id()),
-            )
-            .unwrap();
-        }
-        waiting
+    wait_until("the held token request", &mut [&mut a], || {
+        fixture.frames().iter().any(|frame| frame["method"] == "token")
     });
+    let mut b = Product::start(profile.home(), "second");
+    let (a_pid, b_pid) = (a.0.id(), b.0.id());
+    wait_until(
+        "the second product waiting on the refresh lock",
+        &mut [&mut a, &mut b],
+        || {
+            let opened = contender_files(b_pid);
+            let waiting = opened
+                .lines()
+                .any(|line| line.contains("/refresh-") && line.ends_with(".lock"));
+            if waiting {
+                std::fs::write(
+                    profile.home().join("contender-lock.internal.trogonai.md"),
+                    format!("first_pid={a_pid} second_pid={b_pid}\n{opened}"),
+                )
+                .unwrap();
+            }
+            waiting
+        },
+    );
     let held = fixture.frames();
     assert_eq!(held.iter().filter(|frame| frame["method"] == "token").count(), 1);
     if let Some(mutation) = mutation {

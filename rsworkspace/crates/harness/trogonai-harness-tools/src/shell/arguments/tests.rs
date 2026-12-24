@@ -15,6 +15,7 @@ fn a_run_command_must_be_nonempty_and_bounded() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(
@@ -39,6 +40,7 @@ fn a_zero_timeout_is_refused_before_execution() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(
@@ -57,8 +59,7 @@ fn interact_wait_bounds_empty_observations_without_delaying_writes() {
         (false, 300_000, 300_000),
         (true, 0, 0),
         (true, 1_000, 1_000),
-        (true, 30_000, 30_000),
-        (true, 300_000, 30_000),
+        (true, 300_000, 300_000),
     ];
     for (has_input, requested, expected) in cases {
         assert_eq!(
@@ -87,6 +88,7 @@ fn profile_and_shell_cannot_both_be_named_on_a_run() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(

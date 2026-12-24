@@ -1,0 +1,18 @@
+replicaCount: 3
+
+serviceImage:
+  tag: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+config:
+  existingConfigMap: gateway-settings
+
+envFrom:
+  - secretRef:
+      name: gateway-runtime
+
+env:
+  - name: NATS_URL
+    value: tls://nats.example.invalid:4222
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://collector.example.invalid:4318

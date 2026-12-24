@@ -29,18 +29,18 @@ ts_project(
 
 js_test(
     name = "test",
-    args = ["--test", "app/input.test.ts", "server/sandbox.test.ts", "server/session.test.ts"],
+    args = ["server/sandbox.test.ts", "server/session.test.ts"],
     chdir = package_name(),
     data = ["package.json", ":node_modules", ":sources", ":unit_tests"],
-    entry_point = "run-typescript.mjs",
+    entry_point = "app/input.test.ts",
+    node_options = ["--test"],
 )
 
 js_test(
     name = "smoke_test",
-    args = ["smoke.ts"],
     chdir = package_name(),
     data = ["package.json", ":node_modules", ":sources"],
-    entry_point = "run-typescript.mjs",
+    entry_point = "smoke.ts",
     env = {"SANDBOX_PROVIDER": "memory"},
 )
 
@@ -48,7 +48,11 @@ oxlint_bin.oxlint_test(
     name = "lint",
     args = ["--deny-warnings", "."],
     chdir = package_name(),
-    data = ["run-typescript.mjs", ":sources", ":unit_tests"],
+    data = [
+        ":sources",
+        ":unit_tests",
+        "//tsworkspace:oxlint_config",
+    ],
 )
 
 js_library(

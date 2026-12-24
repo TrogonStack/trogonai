@@ -1,8 +1,8 @@
 use crate::attachments::AttachmentClaims;
 use anyhow::{Context, Result};
 use board_domain::board::{
-    AccessContext, Board, BoardAction, BoardError, BoardEvent, ChannelPattern, Grant, GrantChange, GrantScope,
-    GrantWriteError, Grantee, Permission, Permissions, Principal,
+    AccessContext, Board, BoardAction, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant, GrantBundle,
+    GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
@@ -10,8 +10,6 @@ use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
 
 use crate::{Family, Store};
-
-pub use crate::slack_request::{SlackRootImport, SlackTextEdit};
 
 mod constants;
 pub(crate) use constants::WORKFLOW_REPOSITORY_HEADER;
@@ -50,7 +48,10 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let mut events = Events::one(state.decide(&cmd.action)?);
+                let created = state.decide(&cmd.action)?;
+                let mut next = state.clone();
+                next.apply(&created).map_err(|_| BoardError::InvalidState)?;
+                let mut events = Events::one(created);
                 // The grant belongs to the stable principal even when a delegated profile created the board.
                 let grant = Grant {
                     id: "creator".into(),
@@ -64,7 +65,7 @@ impl Decider for BoardMutation {
                         Permission::React,
                     ]),
                 };
-                events.extend(Events::one(BoardEvent::Granted(grant)));
+                events.extend(Events::one(next.decide(&BoardAction::Grant(grant))?));
                 Ok(Decision::events(events))
             }
             BoardAction::CreateChannel { path } => {
@@ -88,10 +89,22 @@ impl Decider for BoardMutation {
                 }
                 Ok(Decision::event(state.decide(&cmd.action)?))
             }
-            BoardAction::Grant(_)
-            | BoardAction::Revoke { .. }
-            | BoardAction::RegisterWatcher(_)
-            | BoardAction::RevokeWatcher { .. } => {
+            BoardAction::Grant(_) | BoardAction::Revoke { .. } => {
+                let projected = state.after_pending_changes()?;
+                if !projected
+                    .resolve_board(access)
+                    .permissions
+                    .contains(&Permission::Manage)
+                {
+                    return Err(AccessError::Denied);
+                }
+                let proposed = projected.decide(&cmd.action)?;
+                let events = state.stage_authorization_change(vec![proposed])?;
+                Ok(Decision::events(
+                    Events::from_vec(events).ok_or(BoardError::InvalidState)?,
+                ))
+            }
+            BoardAction::RegisterWatcher(_) | BoardAction::RevokeWatcher { .. } => {
                 if !state.resolve_board(access).permissions.contains(&Permission::Manage) {
                     return Err(AccessError::Denied);
                 }
@@ -161,15 +174,17 @@ impl Store {
             allow_lockout,
             at: chrono::Utc::now().timestamp_millis(),
         };
-        let result = self
-            .snapshot(board)
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
             .command(&adapter, &command)
             .with_headers(headers)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await;
+            .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        let result = Box::pin(execution.execute()).await;
         match result {
-            Ok(committed) => Ok(Some(committed)),
+            Ok(committed) => {
+                ensure_change_completed(&committed)?;
+                Ok(Some(committed))
+            }
             Err(error) => {
                 let error: anyhow::Error = error.into();
                 if error.chain().any(|cause| {
@@ -202,9 +217,10 @@ impl Store {
                 continue;
             };
             let position = record.stream_position.as_u64();
-            match &event {
-                BoardEvent::Created { .. } => created = Some(position),
-                BoardEvent::Granted(grant) => {
+            match event.event.as_ref() {
+                Some(BoardEventCase::Created(_)) => created = Some(position),
+                Some(BoardEventCase::Granted(event)) => {
+                    let grant = Grant::try_from(event.grant.as_option().context("granted event missing grant")?)?;
                     let creator =
                         grant.id == "creator" && created.and_then(|position| position.checked_add(1)) == Some(position);
                     let headers = (!creator).then_some(&record.event.headers);
@@ -220,7 +236,10 @@ impl Store {
                         },
                     );
                 }
-                BoardEvent::GrantBundleCreated { grant, at } | BoardEvent::GrantBundleUpdated { grant, at } => {
+                Some(BoardEventCase::GrantBundleCreated(event)) => {
+                    let grant =
+                        GrantBundle::try_from(event.grant.as_option().context("grant bundle event missing grant")?)?;
+                    let at = event.at;
                     let initial = grants.get(&grant.id).map_or(position, |record| record.position);
                     grants.insert(
                         grant.id.clone(),
@@ -232,16 +251,36 @@ impl Store {
                                 .headers
                                 .get_str(WORKFLOW_REPOSITORY_HEADER)
                                 .map(str::to_owned),
-                            at: chrono::DateTime::from_timestamp_millis(*at),
+                            at: chrono::DateTime::from_timestamp_millis(at),
                         },
                     );
                 }
-                BoardEvent::Revoked { grant_id } => {
+                Some(BoardEventCase::GrantBundleUpdated(event)) => {
+                    let grant =
+                        GrantBundle::try_from(event.grant.as_option().context("grant bundle event missing grant")?)?;
+                    let at = event.at;
+                    let initial = grants.get(&grant.id).map_or(position, |record| record.position);
+                    grants.insert(
+                        grant.id.clone(),
+                        GrantRecord {
+                            position: initial,
+                            actor: record.event.headers.get_str("actor").map(str::to_owned),
+                            workflow_repository_id: record
+                                .event
+                                .headers
+                                .get_str(WORKFLOW_REPOSITORY_HEADER)
+                                .map(str::to_owned),
+                            at: chrono::DateTime::from_timestamp_millis(at),
+                        },
+                    );
+                }
+                Some(BoardEventCase::Revoked(event)) => {
+                    let grant_id = &event.grant_id;
                     grants.remove(grant_id);
                 }
                 _ => {}
             }
-            state.apply(&event);
+            state.apply(&event)?;
         }
         Ok((state, grants))
     }
@@ -255,7 +294,7 @@ impl Store {
         let mut action = action;
         if let BoardAction::RegisterWatcher(watcher) = &mut action {
             if let Some(thread) = &mut watcher.filter.thread {
-                *thread = self.resolve_thread_id(board, &caller.access, thread).await?;
+                *thread = Box::pin(self.resolve_thread_id(board, &caller.access, thread)).await?;
                 crate::thread_id(thread)?;
             }
             watcher.owner = caller.owner();
@@ -297,23 +336,43 @@ impl Store {
     async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
-        Ok(self
-            .snapshot(&cmd.board)
+        let snapshots = self.snapshot(&cmd.board);
+        let execution = snapshots
             .command(&adapter, &cmd)
             .with_headers(headers)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await?)
+            .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        let result = Box::pin(execution.execute()).await?;
+        ensure_change_completed(&result)?;
+        Ok(result)
     }
 }
 
 use crate::feed::Cursor;
 use board_domain::board::ChannelPath;
-use board_domain::task::{TaskCommand, TaskStatus, VercelTaskCommand, VercelTaskStart, valid_vercel_assignee};
+use board_domain::task::{
+    Task, TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, v1::TaskPermission,
+    valid_vercel_assignee,
+};
 use board_domain::thread::{
     ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
 };
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+
+pub(crate) fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
+    let permission = task.permission()?;
+    let TaskStatusCase::Claimed(claimed) = task.status().case()? else {
+        return None;
+    };
+    let lease = claimed.lease.as_option()?;
+    (permission.request_id.as_ref().is_some_and(|id| !id.is_empty())
+        && permission.expires_at_ms.is_some_and(|deadline| now_ms < deadline)
+        && lease.epoch == permission.epoch
+        && lease.expires_at_ms > now_ms
+        && task.session() == Some(permission.session.as_str())
+        && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
+        && !permission.response_cancelled.unwrap_or(false))
+    .then_some(permission)
+}
 
 #[derive(Debug, Default)]
 pub struct TaskActionAccess {
@@ -326,6 +385,7 @@ pub struct TaskActionAccess {
     pub can_unblock: bool,
     pub can_reopen: bool,
     pub can_cancel: bool,
+    pub can_answer_permission: bool,
 }
 
 fn native_task_write_access(rights: &Permissions, locked: bool) -> bool {
@@ -356,13 +416,14 @@ pub struct WriteReceipt {
 
 impl WriteReceipt {
     pub(crate) fn from_event(board: &str, event: &ThreadEvent, sequence: u64) -> Self {
+        let message = event.message();
         Self {
             thread_id: event.thread_id.clone(),
-            message_id: event.message.id.clone(),
-            revision: event.message.revision,
+            message_id: message.map_or("", |message| message.id.as_str()).to_owned(),
+            revision: message.map_or(0, |message| message.revision),
             cursor: Cursor::at(board, sequence),
-            lease: event.task.as_ref().and_then(|task| match task.status() {
-                board_domain::task::TaskStatus::Claimed { lease } => Some(lease.clone()),
+            lease: event.task().and_then(|task| match task.status().case() {
+                Some(TaskStatusCase::Claimed(claimed)) => claimed.lease.as_option().cloned(),
                 _ => None,
             }),
         }
@@ -395,14 +456,14 @@ impl Store {
         state: &ThreadState,
         permissions: &Permissions,
     ) -> Result<Option<TaskActionAccess>> {
-        let Some((task, root)) = state.task.as_ref().zip(state.root()) else {
+        let Some((task, root)) = state.task().zip(state.root()) else {
             return Ok(None);
         };
         if root.is_deleted() {
             return Ok(Some(TaskActionAccess::default()));
         }
         let actor = caller.actor();
-        let locked = state.conversation.locked;
+        let locked = state.conversation().locked;
         let workload = matches!(caller.access.principal, Principal::Workload(_));
         let can_write = native_task_write_access(permissions, locked);
         let can_use_lease = can_write && (!task.workload_only() || workload);
@@ -412,12 +473,18 @@ impl Store {
                 .linked_task_claims(board, std::slice::from_ref(&root.id), &actor, workload)
                 .await?
                 .is_empty();
+        let now_ms = crate::tasks::clock_ms()?;
         let can_manage_lease = can_use_lease
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
-            && task.can_manage_native_lease(&actor, crate::tasks::clock_ms()?);
+            && task.can_manage_native_lease(&actor, now_ms);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
-        let can_complete = if let TaskStatus::Claimed { lease } = task.status()
+        let can_answer_permission = can_write
+            && !workload
+            && permissions.contains(&Permission::Manage)
+            && pending_permission(task, now_ms).is_some();
+        let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
+            && let Some(lease) = claimed.lease.as_option()
         {
             match self
                 .authorize_work_finish(board, caller, &root.id, &TaskCommand::Complete { epoch: lease.epoch })
@@ -435,10 +502,7 @@ impl Store {
         } else {
             false
         };
-        let terminal = matches!(
-            task.status(),
-            TaskStatus::Completed | TaskStatus::Failed { .. } | TaskStatus::Canceled
-        );
+        let terminal = task.status().terminal();
         Ok(Some(TaskActionAccess {
             can_claim,
             can_manage_lease,
@@ -446,10 +510,15 @@ impl Store {
             can_edit_needs: can_configure && task.can_edit_needs(),
             can_complete,
             can_block: can_manage_lease
-                || (can_write && matches!(task.status(), TaskStatus::Created | TaskStatus::Ready)),
-            can_unblock: can_write && matches!(task.status(), TaskStatus::Blocked { .. }),
+                || (can_write
+                    && matches!(
+                        task.status().case(),
+                        Some(TaskStatusCase::Created(_) | TaskStatusCase::Ready(_))
+                    )),
+            can_unblock: can_write && matches!(task.status().case(), Some(TaskStatusCase::Blocked(_))),
             can_reopen: can_configure && terminal,
             can_cancel: can_configure && !terminal,
+            can_answer_permission,
         }))
     }
 
@@ -564,7 +633,7 @@ impl Store {
         if let Some(allowed) = &watcher.owner.delegated_cap {
             caller.access = caller.access.narrow(allowed);
         }
-        let key = key.unwrap_or_else(|| ulid::Ulid::new().to_string());
+        let key = key.unwrap_or_else(|| ulid::Ulid::generate().to_string());
         Box::pin(self.write_system_message(
             board,
             &caller,
@@ -687,8 +756,7 @@ impl Store {
                 ThreadAction::Edit { id, .. } | ThreadAction::Delete { id, .. } => {
                     rights.contains(&Permission::Post)
                         && current
-                            .messages
-                            .get(id)
+                            .message(id)
                             .is_some_and(|message| caller.authored_message(&message.author))
                 }
                 ThreadAction::React { .. } => rights.contains(&Permission::React),
@@ -742,18 +810,18 @@ impl Store {
             };
             anyhow::ensure!(permitted, AccessError::Denied);
             if let ThreadAction::React { message, .. } = &action
-                && current
-                    .messages
-                    .get(message)
-                    .is_some_and(|message| message.is_deleted())
+                && current.message(message).is_some_and(|message| message.is_deleted())
             {
                 return Err(ThreadError::Deleted.into());
             }
         }
-        if current.conversation.locked && !rights.contains(&Permission::Manage) {
+        if current.conversation().locked && !rights.contains(&Permission::Manage) {
             return Err(ThreadError::Locked.into());
         }
         let allowed = match &action {
+            ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. } => false,
+            ThreadAction::LinkAttachmentFile { .. } | ThreadAction::MarkAttachmentUnavailable { .. } => false,
+            ThreadAction::RetryAttachment { .. } => rights.contains(&Permission::Read),
             ThreadAction::React { .. } => {
                 rights.contains(&Permission::Read)
                     && rights.contains(&Permission::React)
@@ -771,12 +839,12 @@ impl Store {
             ThreadAction::Post { .. } | ThreadAction::PostWithSync { .. } | ThreadAction::CreateTask { .. } => {
                 rights.contains(&Permission::Post)
             }
-            ThreadAction::Labels { .. } => can_label_message(&rights, current.conversation.locked),
+            ThreadAction::Labels { .. } => can_label_message(&rights, current.conversation().locked),
             ThreadAction::Edit { id, .. } | ThreadAction::Delete { id, .. } => can_edit_message(
                 &rights,
-                current.conversation.locked,
+                current.conversation().locked,
                 &actor,
-                current.messages.get(id).map(|message| message.author.as_str()),
+                current.message(id).map(|message| message.author.as_str()),
             ),
             ThreadAction::AttachTask | ThreadAction::HandoffTask { .. } => {
                 rights.contains(&Permission::Read)
@@ -807,11 +875,25 @@ impl Store {
                 ..
             } => native_task_configuration_access(
                 &rights,
-                current.conversation.locked,
+                current.conversation().locked,
                 current.root().map(|root| root.author.as_str()),
                 &actor,
             ),
-            ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation.locked),
+            ThreadAction::Task {
+                command: TaskCommand::AnswerPermission { cancelled, .. },
+                ..
+            } => {
+                let workload = matches!(caller.access.principal, Principal::Workload(_));
+                let reviewer = !workload && rights.contains(&Permission::Manage);
+                let now_ms = crate::tasks::clock_ms()?;
+                let holder = *cancelled
+                    && current.task().is_some_and(|task| {
+                        task.lease_is_workload.is_none_or(|kind| kind == workload)
+                            && task.can_manage_native_lease(&actor, now_ms)
+                    });
+                native_task_write_access(&rights, current.conversation().locked) && (reviewer || holder)
+            }
+            ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };
         if !matches!(&mode, MessageWrite::Vercel(_)) && !allowed {
             return Err(AccessError::Denied.into());
@@ -837,7 +919,10 @@ impl Store {
             anyhow::ensure!(denied.is_empty(), AccessError::Denied);
         }
         if let ThreadAction::Task {
-            command: command @ (TaskCommand::Complete { .. } | TaskCommand::FinishReview { .. }),
+            command:
+                command @ (TaskCommand::Complete { .. }
+                | TaskCommand::CompleteWithReply { .. }
+                | TaskCommand::FinishReview { .. }),
             ..
         } = &action
         {
@@ -855,6 +940,7 @@ impl Store {
             &action,
             ThreadAction::Task {
                 command: TaskCommand::Complete { .. }
+                    | TaskCommand::CompleteWithReply { .. }
                     | TaskCommand::FinishReview { .. }
                     | TaskCommand::Fail { .. }
                     | TaskCommand::Cancel
@@ -873,9 +959,8 @@ impl Store {
                 for dependency in &start.needs {
                     let state = self.read_thread(board, caller, dependency).await?;
                     if state
-                        .task
-                        .as_ref()
-                        .is_some_and(|task| task.status() == &TaskStatus::Completed)
+                        .task()
+                        .is_some_and(|task| matches!(task.status().case(), Some(TaskStatusCase::Completed(_))))
                     {
                         start.completed.insert(dependency.clone());
                     }
@@ -899,7 +984,7 @@ impl Store {
         if let ThreadAction::Reply { id, .. } = &action
             && !id.is_empty()
         {
-            anyhow::ensure!(super::valid_id(id, "msg-"), "invalid reply message id");
+            anyhow::ensure!(super::valid_reply_id(id), "invalid reply message id");
         }
         if let ThreadAction::Task { now_ms, .. } | ThreadAction::VercelTask { now_ms, .. } = &mut action {
             *now_ms = std::time::SystemTime::now()
@@ -920,8 +1005,8 @@ impl Store {
         let preserve_attachments = if let MessageWrite::Native(attachments) = &mode
             && attachments.ids.is_empty()
             && let ThreadAction::Edit { id, if_revision, .. } = &mut action
-            && let Some(message) = current.messages.get(id)
-            && let Some(original) = &message.content
+            && let Some(message) = current.message(id)
+            && let Some(original) = message.content.as_option()
             && !original.attachments.is_empty()
         {
             *if_revision = Some(if_revision.unwrap_or(message.revision));
@@ -977,7 +1062,7 @@ impl Store {
                 ThreadError::RevisionConflict
             );
             *if_revision = Some(revision);
-            if current.task.is_some() {
+            if current.task().is_some() {
                 let history = Box::pin(self.read_thread_history(board, caller, thread)).await?;
                 anyhow::ensure!(
                     history.state.root().is_some_and(|root| root.revision == revision),
@@ -1061,11 +1146,20 @@ impl Store {
         for record in history.events {
             if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
                 && event.actor == actor
-                && event.receipt.as_ref().is_some_and(|r| r.key == key)
+                && event.receipt().is_some_and(|r| r.key == key)
             {
                 return Ok(WriteReceipt::from_event(board, &event, record.stream_position.as_u64()));
             }
         }
         anyhow::bail!("stored idempotency receipt is missing")
     }
+}
+
+fn ensure_change_completed(result: &ExecutionResult<Board, BoardEvent>) -> Result<(), BoardError> {
+    for event in result.events.iter() {
+        if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
+            return Err(BoardError::AuthorizationChangePending(change.change_id));
+        }
+    }
+    Ok(())
 }

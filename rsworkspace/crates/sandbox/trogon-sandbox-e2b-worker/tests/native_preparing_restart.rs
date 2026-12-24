@@ -98,7 +98,7 @@ async fn preparing_cancellation_after_worker_loss_stays_pending_while_the_native
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &api.url,
@@ -257,7 +257,7 @@ async fn preparing_cancellation_after_worker_loss_stays_pending_while_the_native
         drop(heartbeats);
         api.control.recovered_access.store(true, Ordering::SeqCst);
         let mut recovered = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &api.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let restarted = worker.id();
         let heartbeat = tokio::time::timeout(WAIT, recovered.next())
@@ -332,16 +332,25 @@ async fn preparing_cancellation_after_worker_loss_stays_pending_while_the_native
             native_recovery && authority_held && sentinel_preserved,
             "native recovery, authority or sentinel control failed",
         )?;
+        // Each cancellation asks the guest once whether the launch left anything, without touching the held process.
+        let paths = guest.execution_paths().map_err(|error| error.to_string())?;
+        let detail = format!(
+            "recovered cancellation of an unbound Preparing bootstrap must stay pending without touching the held native process: canceled={canceled:?} replay={replay:?} settled={settled} exact_absent={exact_absent} delta={cancel_native_delta} phase={} bootstraps={} effects={} paths={paths:?} execution_id={}",
+            after["phase"],
+            guest.bootstrap_calls.load(Ordering::SeqCst),
+            effects(&guest, EFFECT)?,
+            before["execution_id"],
+        );
         check(
             matches!(&canceled, CancelCommandLaunchResponse::Pending { .. })
                 && replay == canceled
                 && !settled
                 && !exact_absent
-                && cancel_native_delta == 0
+                && cancel_native_delta <= 2
                 && after["phase"] == "preparing"
                 && guest.bootstrap_calls.load(Ordering::SeqCst) == 3
                 && effects(&guest, EFFECT)? == 0,
-            "recovered cancellation of an unbound Preparing bootstrap must stay pending without touching the held native process",
+            &detail,
         )
     }
     .await;

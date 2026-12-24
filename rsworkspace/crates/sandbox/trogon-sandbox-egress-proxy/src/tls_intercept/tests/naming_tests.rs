@@ -206,3 +206,55 @@ async fn a_hello_without_a_name_gets_the_leaf_for_the_target() -> Result<(), Tes
     assert_eq!(requests_seen, 1);
     Ok(())
 }
+
+struct AllowEveryRequest;
+
+#[async_trait::async_trait]
+impl crate::request_filter::RequestFilter for AllowEveryRequest {
+    async fn decide(
+        &self,
+        _request: &crate::request_filter::RequestView<'_>,
+    ) -> crate::request_filter::RequestDecision {
+        crate::request_filter::RequestDecision::Allow
+    }
+}
+
+#[derive(Debug)]
+struct AcceptAnyCertificate;
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::CryptoProvider::get_default()
+            .map(|provider| provider.signature_verification_algorithms.supported_schemes())
+            .unwrap_or_default()
+    }
+}

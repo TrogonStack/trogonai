@@ -1,4 +1,5 @@
 pub const VERCEL_POST_KEY_PREFIX: &str = "board.vercel.post.";
+pub(crate) const DEFAULT_TASK_STATUS: crate::task::TaskStatus = crate::task::TaskStatus { state: None };
 pub(crate) const CONNECTOR_KEY_MAX: usize = 64;
 pub(crate) const EXTERNAL_CHANNEL_MAX: usize = 300;
 
@@ -118,3 +119,11 @@ pub const MAX_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_UPLOAD_BYTES: usize = 512 * 1024;
 
 pub const GRANT_RECIPIENT_LIMIT: usize = 32;
+
+/// The longest session id a claim holder may record on a task.
+pub(crate) const MAX_SESSION_BYTES: usize = 255;
+
+/// Reference ids with this prefix are owned by GitHub automation. The
+/// public workflow API must not let clients clear or replace them.
+pub const GITHUB_AUTOMATION_REFERENCE_PREFIX: &str = "github-automation:";
+pub const GITHUB_AUTOMATION_REFERENCE_KIND: &str = "github_automation";

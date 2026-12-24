@@ -14,6 +14,7 @@ use super::*;
 
 fn dispatched() -> PromptRequest {
     PromptRequest {
+        input: Default::default(),
         id: Some(RequestId::Integer(1)),
         params: None,
         mode: ModeId::new("inspect").expect("valid mode id"),
@@ -140,6 +141,142 @@ fn a_cancelled_authorized_error_is_reported_as_one_failed_update() {
             .iter()
             .any(|frame| frame.contains("rejected: needs approval"))
     );
+}
+
+fn shell_call(id: &str, arguments: serde_json::Value) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new(id).expect("a call id"),
+        ToolName::new("shell").expect("a tool name"),
+        arguments.to_string(),
+    )
+}
+
+/// Announces a shell call and completes its transport with `body`.
+fn finish_shell_call(turn: &mut AcpContext<OfflineTransport>, call: &ToolCall, body: serde_json::Value) {
+    let acp_id = turn.send_tool_call_pending(call).expect("the call is announced");
+    complete_authorized_tool_call_transport(
+        turn,
+        call,
+        &acp_id,
+        ToolExecutionResult::success(body.to_string()),
+        &Tracer::disabled(),
+    );
+}
+
+fn still_running_body() -> serde_json::Value {
+    serde_json::json!({
+        "session_id": "shell-25",
+        "state": "running",
+        "backend": "captured",
+        "persistence": "session",
+        "output_truncated": false,
+        "note": "The command is still running in the background.",
+        "output_delta": "",
+    })
+}
+
+/// The `(status, frame)` of every update sent about `call_id`.
+fn updates_for(sink: &Collected, call_id: &str) -> Vec<(String, String)> {
+    sink.frames()
+        .into_iter()
+        .filter_map(|frame| {
+            let value: serde_json::Value = serde_json::from_str(&frame).ok()?;
+            let update = &value["params"]["update"];
+            (update["sessionUpdate"] == "tool_call_update" && update["toolCallId"] == call_id)
+                .then(|| (update["status"].as_str().unwrap_or_default().to_owned(), frame))
+        })
+        .collect()
+}
+
+#[test]
+fn a_shell_run_still_running_stays_in_progress_until_a_later_call_sees_it_end() {
+    let (sink, mut turn) = turn_with_sink();
+    let run = shell_call(
+        "run-call",
+        serde_json::json!({"action": "run", "command": "cargo test"}),
+    );
+    finish_shell_call(&mut turn, &run, still_running_body());
+
+    let held = updates_for(&sink, "run-call");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].0, "in_progress", "{held:?}");
+    assert!(
+        held[0].1.contains("Still running in the background as shell-25."),
+        "{held:?}"
+    );
+
+    let wait = shell_call(
+        "wait-call",
+        serde_json::json!({"action": "interact", "session_id": "shell-25", "yield_time_ms": 300000}),
+    );
+    finish_shell_call(
+        &mut turn,
+        &wait,
+        serde_json::json!({"session_id": null, "state": "completed", "exit_code": 0, "output_delta": "test result: ok\n"}),
+    );
+
+    let run_updates = updates_for(&sink, "run-call");
+    let (status, frame) = run_updates.last().expect("the run's card is finished");
+    assert_eq!(status, "completed", "{run_updates:?}");
+    assert!(frame.contains("test result: ok"), "{frame}");
+    let wait_updates = updates_for(&sink, "wait-call");
+    assert_eq!(
+        wait_updates.last().map(|(status, _)| status.as_str()),
+        Some("completed")
+    );
+}
+
+#[test]
+fn a_failed_wait_on_a_running_command_leaves_its_card_in_progress() {
+    let (sink, mut turn) = turn_with_sink();
+    let run = shell_call(
+        "run-call",
+        serde_json::json!({"action": "run", "command": "cargo test"}),
+    );
+    finish_shell_call(&mut turn, &run, still_running_body());
+
+    // The wait itself fails before it observes the command, so it says
+    // nothing about whether the command ended.
+    let wait = shell_call(
+        "wait-call",
+        serde_json::json!({"action": "interact", "session_id": "shell-25", "yield_time_ms": 300000}),
+    );
+    let acp_id = turn.send_tool_call_pending(&wait).expect("the call is announced");
+    complete_authorized_tool_call_transport(
+        &turn,
+        &wait,
+        &acp_id,
+        ToolExecutionResult::failure(r#"{"tool":"shell","error":"terminal_not_ready"}"#),
+        &Tracer::disabled(),
+    );
+
+    let run_updates = updates_for(&sink, "run-call");
+    assert_eq!(
+        run_updates.last().map(|(status, _)| status.as_str()),
+        Some("in_progress"),
+        "{run_updates:?}"
+    );
+}
+
+#[test]
+fn a_shell_command_still_running_when_the_turn_ends_completes_naming_its_session() {
+    let (sink, mut turn) = turn_with_sink();
+    let run = shell_call(
+        "run-call",
+        serde_json::json!({"action": "run", "command": "cargo test"}),
+    );
+    finish_shell_call(&mut turn, &run, still_running_body());
+
+    turn.finish_open_tool_calls("Tool completion was not reported");
+
+    let updates = updates_for(&sink, "run-call");
+    let (status, frame) = updates.last().expect("the run's card is finished");
+    assert_eq!(status, "completed", "{updates:?}");
+    assert!(
+        frame.contains("Still running in the background as shell-25."),
+        "{frame}"
+    );
+    assert!(!frame.contains("Tool completion was not reported"), "{frame}");
 }
 
 #[test]
@@ -288,6 +425,7 @@ fn registered(name: &str) -> std::sync::Arc<dyn trogonai_harness_contracts::Tool
         input_schema: serde_json::json!({}),
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+        permission_category: None,
     }))
 }
 
@@ -385,5 +523,36 @@ fn the_journaled_call_renders_into_the_shared_trace_report_body() {
         !report.contains("## Tool Calls\n(none recorded)"),
         "the tool-calls section specifically must not fall back to \
              empty once a call has been journaled; full report:\n{report}"
+    );
+}
+
+#[test]
+fn a_turn_numbered_by_the_journal_keeps_its_mcp_keys_and_one_numbered_by_the_process_does_not() {
+    let clock = trogonai_harness_host::memory::FixedClock::new();
+    let call = call("approval_probe");
+    let source_of = |turn: AcpContext<OfflineTransport>| {
+        let parts = turn.tool_machine(&call);
+        parts.machine(&clock).turn_source
+    };
+
+    // A session's journal being attached says nothing about where this turn's number came from.
+    assert_eq!(
+        source_of(turn()),
+        trogonai_harness_types::TurnSource::Process,
+        "a turn nobody numbered"
+    );
+    assert_eq!(
+        source_of(turn().with_turn(trogonai_harness_types::SourcedTurn::process(
+            trogonai_harness_types::TurnId::new(2)
+        ))),
+        trogonai_harness_types::TurnSource::Process,
+        "a turn the tracer numbered"
+    );
+    assert_eq!(
+        source_of(turn().with_turn(trogonai_harness_types::SourcedTurn::durable(
+            trogonai_harness_types::TurnId::new(2)
+        ))),
+        trogonai_harness_types::TurnSource::Durable,
+        "a turn the journal numbered"
     );
 }

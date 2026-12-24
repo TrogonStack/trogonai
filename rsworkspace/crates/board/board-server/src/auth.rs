@@ -6,14 +6,20 @@ use std::time::Duration;
 
 use a2a_auth_callout::{
     AudienceAccount,
-    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier},
+    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcRoots, OidcVerifier},
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::board::{AccessContext, Grantee, Permission, Principal, PrincipalId, vercel_projects_group};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
+
+pub use audiences::{AuthorizedParties, accepted_audiences};
 use serde::Deserialize;
+use trogon_dashboard_auth::{
+    DashboardAuthentication,
+    proxy::{ProxyIdentity, TrustedProxy},
+};
 
 mod github;
 
@@ -25,6 +31,24 @@ pub(crate) fn valid_profile(p: &str) -> bool {
 pub trait Authority: Send + Sync {
     fn supports_github_claims(&self) -> bool {
         false
+    }
+
+    /// An ingress bearer is an ambient browser credential, never a workload handle.
+    fn trusted_proxy(&self) -> Option<&TrustedProxy> {
+        None
+    }
+
+    async fn external_caller(
+        &self,
+        _store: &Store,
+        _board: &str,
+        _identity: &ProxyIdentity,
+        _profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        Err(ConnectError::new(
+            ErrorCode::Unauthenticated,
+            "external sessions disabled",
+        ))
     }
 
     async fn caller(
@@ -58,6 +82,32 @@ struct CheckPermission<'a> {
     subject: SubjectReference<'a>,
 }
 
+/// Certificates that verify the SpiceDB endpoint in addition to the bundled public roots.
+pub struct SpiceDbRoots(Vec<reqwest::Certificate>);
+
+impl SpiceDbRoots {
+    pub fn from_pem(pem: &[u8]) -> Result<Self> {
+        let certificates = reqwest::Certificate::from_pem_bundle(pem)?;
+        ensure!(
+            !certificates.is_empty(),
+            "the SpiceDB CA bundle holds no PEM certificates"
+        );
+        Ok(Self(certificates))
+    }
+}
+
+fn graph_client(roots: SpiceDbRoots) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none());
+    Ok(roots
+        .0
+        .into_iter()
+        .fold(builder, reqwest::ClientBuilder::add_root_certificate)
+        .build()?)
+}
+
+#[derive(Clone)]
 pub struct TenantAuthority {
     verifier: Arc<dyn OidcVerifier>,
     github_verifier: Option<Arc<JwksOidcVerifier>>,
@@ -65,6 +115,7 @@ pub struct TenantAuthority {
     graph: reqwest::Client,
     check_url: reqwest::Url,
     graph_token: String,
+    proxy: Option<TrustedProxy>,
 }
 
 #[derive(Deserialize)]
@@ -80,11 +131,34 @@ impl TenantAuthority {
         graph_url: &str,
         graph_token: String,
     ) -> Result<Self> {
+        Self::discover_accepting(
+            issuer,
+            &OidcRoots::default(),
+            accepted_audiences(audience, None)?,
+            account,
+            graph_url,
+            graph_token,
+        )
+        .await
+    }
+
+    /// Like [`Self::discover`], accepting a bearer token minted for any of `audiences`, such as the Console's own
+    /// OIDC client alongside Board's. `issuer_roots` verify the issuer in addition to the bundled public roots.
+    pub async fn discover_accepting(
+        issuer: &str,
+        issuer_roots: &OidcRoots,
+        audiences: Vec<String>,
+        account: &str,
+        graph_url: &str,
+        graph_token: String,
+    ) -> Result<Self> {
         ensure!(
-            !account.trim().is_empty() && !audience.trim().is_empty() && !graph_token.is_empty(),
+            !account.trim().is_empty() && !audiences.is_empty() && !graph_token.is_empty(),
             "tenant, OIDC audience and SpiceDB credential are required"
         );
-        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, vec![audience.into()]).await?;
+        let verifier =
+            JwksOidcVerifier::discover_trusting(OidcIssuerUrl::parse(issuer)?, audiences.clone(), issuer_roots).await?;
+        let verifier = AuthorizedParties::new(Arc::new(verifier), &audiences)?;
         Self::with_verifier(Arc::new(verifier), account, graph_url, graph_token)
     }
 
@@ -103,10 +177,7 @@ impl TenantAuthority {
             check_url.scheme() == "https" || (check_url.scheme() == "http" && local),
             "SpiceDB requires HTTPS or a loopback endpoint"
         );
-        let graph = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let graph = graph_client(SpiceDbRoots(Vec::new()))?;
         Ok(Self {
             verifier,
             github_verifier: None,
@@ -114,6 +185,23 @@ impl TenantAuthority {
             graph,
             check_url,
             graph_token,
+            proxy: None,
+        })
+    }
+
+    /// Trust an ingress to own the browser session, verifying its bearer as the API's own.
+    pub fn with_trusted_proxy(self, config: &DashboardAuthentication) -> Result<Self> {
+        let proxy = TrustedProxy::with_verifier(config, self.account.as_str(), self.verifier.clone())?;
+        Ok(Self {
+            proxy: Some(proxy),
+            ..self
+        })
+    }
+
+    pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
+        Ok(Self {
+            graph: graph_client(roots)?,
+            ..self
         })
     }
 
@@ -173,6 +261,35 @@ impl TenantAuthority {
 
 #[async_trait::async_trait]
 impl Authority for TenantAuthority {
+    fn trusted_proxy(&self) -> Option<&TrustedProxy> {
+        self.proxy.as_ref()
+    }
+
+    async fn external_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        identity: &ProxyIdentity,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        if profile.is_some_and(|p| !valid_profile(p)) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid principal-scoped profile",
+            ));
+        }
+        let subject = identity.credential().claims().caller_id.as_str();
+        let mut caller = self.membership(store, board, subject, profile).await?;
+        if !identity.is_live() {
+            return Err(ConnectError::new(
+                ErrorCode::Unauthenticated,
+                "external session expired",
+            ));
+        }
+        caller.credential_until = Some(identity.session().expires_at_ms / 1000);
+        Ok(caller)
+    }
+
     fn supports_github_claims(&self) -> bool {
         self.github_verifier.is_some()
     }
@@ -296,9 +413,15 @@ impl TenantAuthority {
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError> {
         let account = self.account.as_str();
+        if store.parent() != account {
+            return Err(ConnectError::new(
+                ErrorCode::PermissionDenied,
+                "tenant parent does not match the Board store",
+            ));
+        }
         let (person, workload) = tokio::try_join!(
-            self.check("board_tenant", account, "person", subject),
-            self.check("board_tenant", account, "workload", subject)
+            self.check("board_parent", account, "person", subject),
+            self.check("board_parent", account, "workload", subject)
         )?;
         let id: PrincipalId = subject
             .to_owned()
@@ -315,11 +438,11 @@ impl TenantAuthority {
             }
         };
         let (r, p, l, m, can_create_board) = tokio::try_join!(
-            self.check("board_tenant", account, "read", subject),
-            self.check("board_tenant", account, "post", subject),
-            self.check("board_tenant", account, "label", subject),
-            self.check("board_tenant", account, "manage", subject),
-            self.check("board_tenant", account, "create_board", subject)
+            self.check("board_parent", account, "read", subject),
+            self.check("board_parent", account, "post", subject),
+            self.check("board_parent", account, "label", subject),
+            self.check("board_parent", account, "manage", subject),
+            self.check("board_parent", account, "create_board", subject)
         )?;
         let role_cap = [
             (r, Permission::Read),
@@ -362,5 +485,6 @@ impl TenantAuthority {
     }
 }
 
+mod audiences;
 mod directory;
 mod spicedb;

@@ -1,9 +1,12 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use futures::StreamExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerDispatchProtocol,
@@ -38,9 +41,7 @@ async fn heartbeat(
     sub: &mut async_nats::Subscriber,
     worker: &mut Worker,
 ) -> anyhow::Result<WorkerHeartbeat> {
-    let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, sub.next())
-        .await?
-        .context("actual fault-fixture worker heartbeat absent")?;
+    let message = targeted_process_support::first_heartbeat(sub, "the actual fault-fixture worker").await?;
     let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
     ensure!(
         worker.alive()?
@@ -78,12 +79,12 @@ async fn dispatch(
         .sign_payload(&serde_json::to_vec(payload)?, OP_LEASE_DISPATCH)
         .map_err(anyhow::Error::msg)?;
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("dispatch lease {}", payload.lease_id),
             trogon_sandbox_protocol::subjects::worker_dispatch(ProviderKind::LocalDocker, &target.worker_id),
-            async_nats::Request::new()
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(30))),
+            None,
+            bytes,
+            targeted_process_support::DISPATCH_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)
@@ -121,13 +122,12 @@ async fn cleanup(
         )?,
     );
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("targeted cleanup of lease {}", payload.lease_id),
             subject,
-            async_nats::Request::new()
-                .headers(headers)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(20))),
+            Some(headers),
+            bytes,
+            targeted_process_support::CLEANUP_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)
@@ -152,8 +152,8 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
-    let mut worker = Worker::start(&nats.url, &state, &owner, &signer, Some(&proxy))?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
+    let mut worker = Worker::start(&nats, &state, &owner, &signer, Some(&proxy))?;
     let mut restarted = None;
     let mut stage = "unfaulted_proxy_control";
     let observation = async {
@@ -187,7 +187,8 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
         ensure!(matches!(refused, ProviderDispatchReply::LaunchFailed { .. }),
             "the injected native inspection failure did not cause an explicit provider refusal");
         native.running(&id, fault_lease.as_str()).await?;
-        ensure!(proxy.failed_connections() == 0, "proxy transport or framing failed instead of the intended native fault");
+        let failed = proxy.failed_connections();
+        ensure!(failed.is_empty(), "proxy transport or framing failed instead of the intended native fault: {failed:?}");
         worker.stop()?;
         stage = "durable_ledger_reopen";
         let stored = {
@@ -204,9 +205,9 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
 
         sub.unsubscribe().await?;
         sub = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         stage = "actual_worker_restart";
-        restarted = Some(Worker::start(&nats.url, &state, &owner, &signer, None)?);
+        restarted = Some(Worker::start(&nats, &state, &owner, &signer, None)?);
         let recovered = heartbeat(&nats, &mut sub, restarted.as_mut().context("fixture state not prepared")?).await?;
         ensure!(recovered.worker_id == initial.worker_id, "actual restart changed durable assigned worker identity");
         native.wait_absent(&id).await?;
@@ -216,9 +217,6 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
         ensure!(native.owned().await?.is_empty(), "inspect-fault restart left native assets behind");
         Ok::<_, anyhow::Error>((retained, exact_cleanup))
     }.await;
-    if observation.is_err() {
-        eprintln!("inspect-fault primary observation: stage={stage} status=failed_redacted");
-    }
     let first_stop = worker.stop();
     let restart_stop = restarted.as_mut().map(Worker::stop).transpose();
     let final_raw = proxy.allocation(fault_lease.as_str());
@@ -230,11 +228,11 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
     first_stop?;
     restart_stop?;
     proxy_stop?;
+    let (retained, exact_cleanup) = observation.with_context(|| format!("inspect-fault stage {stage} failed"))?;
     ensure!(
         !cleanup?,
         "fixture reconciliation cannot promote inspect-fault product cleanup to acceptance"
     );
-    let (retained, exact_cleanup) = observation?;
     ensure!(
         retained,
         "MISSING PRODUCT GUARANTEE: an actual allocation followed by inspection failure must retain its complete raw native receipt durably before that fallible check"
@@ -244,4 +242,152 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
         "retained actual allocation could not complete exact signed targeted cleanup after restart"
     );
     Ok(())
+}
+
+async fn fake_upstream(response: Option<&'static [u8]>) -> anyhow::Result<(tempfile::TempDir, PathBuf)> {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("upstream.sock");
+    let listener = UnixListener::bind(&socket)?;
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await?;
+        let mut bytes = Vec::new();
+        loop {
+            let mut buffer = [0u8; 1024];
+            let count = stream.read(&mut buffer).await?;
+            if count == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..count]);
+            if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        if let Some(response) = response {
+            stream.write_all(response).await?;
+        }
+        drop(stream);
+        Ok::<(), anyhow::Error>(())
+    });
+    Ok((directory, socket))
+}
+
+async fn send_large_checkpoint_request(client: &mut UnixStream) -> anyhow::Result<()> {
+    let body = vec![b'x'; 2 * 1024 * 1024];
+    let header = format!(
+        "POST /v1.47/containers/{}/checkpoints HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "0".repeat(64),
+        body.len()
+    );
+    client.write_all(header.as_bytes()).await?;
+    client.write_all(&body).await?;
+    Ok(())
+}
+
+async fn wait_for_failures(proxy: &Proxy) -> Vec<String> {
+    for _ in 0..200 {
+        let failures = proxy.failed_connections();
+        if !failures.is_empty() {
+            return failures;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    proxy.failed_connections()
+}
+
+#[tokio::test]
+async fn proxy_relays_a_complete_engine_response_when_the_engine_closes_before_the_request_body() -> anyhow::Result<()>
+{
+    let response: &'static [u8] =
+        b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot Found\n";
+    let (_upstream_dir, upstream) = fake_upstream(Some(response)).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    client.read_to_end(&mut received).await?;
+    ensure!(received == response, "proxy did not relay the complete engine response");
+    ensure!(
+        proxy.failed_connections().is_empty(),
+        "proxy reported a transport failure after a complete response: {:?}",
+        proxy.failed_connections()
+    );
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn proxy_reports_a_transport_failure_when_the_engine_closes_without_any_response() -> anyhow::Result<()> {
+    let (_upstream_dir, upstream) = fake_upstream(None).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    let _ = client.read_to_end(&mut received).await;
+    ensure!(received.is_empty(), "proxy invented a response the engine never sent");
+    let failures = wait_for_failures(&proxy).await;
+    ensure!(
+        failures.iter().any(|failure| failure.contains("POST /containers/")
+            && (failure.contains("Broken pipe") || failure.contains("Connection reset"))),
+        "proxy did not report the broken pipe: {failures:?}"
+    );
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn proxy_reports_a_transport_failure_for_an_interim_only_engine_reply() -> anyhow::Result<()> {
+    let response: &'static [u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let (_upstream_dir, upstream) = fake_upstream(Some(response)).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    let _ = client.read_to_end(&mut received).await;
+    ensure!(
+        received.is_empty(),
+        "proxy relayed an interim reply as the final response"
+    );
+    let failures = wait_for_failures(&proxy).await;
+    ensure!(
+        failures.iter().any(|failure| failure.contains("POST /containers/")),
+        "proxy did not report the interim-only reply as a transport failure: {failures:?}"
+    );
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn proxy_reports_a_transport_failure_for_a_truncated_engine_reply() -> anyhow::Result<()> {
+    let response: &'static [u8] =
+        b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot";
+    let (_upstream_dir, upstream) = fake_upstream(Some(response)).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    let _ = client.read_to_end(&mut received).await;
+    ensure!(received.is_empty(), "proxy relayed a truncated reply");
+    let failures = wait_for_failures(&proxy).await;
+    ensure!(
+        failures.iter().any(|failure| failure.contains("POST /containers/")),
+        "proxy did not report the truncated reply as a transport failure: {failures:?}"
+    );
+    proxy.stop().await
 }

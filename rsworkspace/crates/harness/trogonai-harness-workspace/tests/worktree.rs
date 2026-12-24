@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Child worktrees made, inspected and removed by the real git.
 //!
 //! The process seam here is a plain `std::process` runner rather than the

@@ -26,7 +26,11 @@ impl BrokerCore {
             return PreviewHttpResult::Unavailable;
         };
         match self.bus.request(&subject, body.into()).await {
-            Ok(reply) => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            // A refusal carries the worker's reason; any other undecodable reply stays unavailable.
+            Ok(reply) => match super::helpers::worker_refusal("preview_http", &reply) {
+                Some(refusal) => PreviewHttpResult::Denied(refusal),
+                None => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            },
             Err(_) => PreviewHttpResult::Unavailable,
         }
     }
@@ -81,12 +85,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<WriteStdinResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => WriteStdinResponse::Denied(LeaseError::Backend {
-                message: format!("write_stdin reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("write_stdin", &reply).unwrap_or_else(WriteStdinResponse::Denied)
     }
 
     /// Tenant policy and shape checks for a lease's `native` payload. The
@@ -187,12 +186,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<NativeHandleResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => NativeHandleResponse::Denied(LeaseError::Backend {
-                message: format!("native_handle reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("native_handle", &reply).unwrap_or_else(NativeHandleResponse::Denied)
     }
 
     /// Mints direct SSH access to a running lease's sandbox via the owning
@@ -243,12 +237,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<SshAccessResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => SshAccessResponse::Denied(LeaseError::Backend {
-                message: format!("ssh_access reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("ssh_access", &reply).unwrap_or_else(SshAccessResponse::Denied)
     }
 
     /// Opens, feeds, resizes or closes an interactive terminal on a running
@@ -272,6 +261,10 @@ impl BrokerCore {
             }
         };
 
+        // Expiry can precede reconciliation. Never forward or wake a lease past its deadline.
+        if record.deadline <= std::time::SystemTime::now() {
+            return TerminalResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
+        }
         if record.status != LeaseStatus::Running {
             warn!(lease_id = %req.lease_id, status = ?record.status, "terminal denied: lease is not running");
             return TerminalResponse::Denied(self.not_running_error(&record).await);
@@ -308,12 +301,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<TerminalResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => TerminalResponse::Denied(LeaseError::Backend {
-                message: format!("terminal reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("terminal", &reply).unwrap_or_else(TerminalResponse::Denied)
     }
 
     /// Resolves a port from an already-running lease's sandbox into a
@@ -362,14 +350,12 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<GetSandboxDomainResponse>(&reply) {
+        match decode_worker_reply::<GetSandboxDomainResponse>("get_sandbox_domain", &reply) {
             Ok(GetSandboxDomainResponse::PreviewOnly { .. }) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
                 message: "only a preview gateway may issue an application URL".into(),
             }),
             Ok(resp) => resp,
-            Err(e) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
-                message: format!("get_sandbox_domain reply decode failed: {e}"),
-            }),
+            Err(e) => GetSandboxDomainResponse::Denied(e),
         }
     }
 }

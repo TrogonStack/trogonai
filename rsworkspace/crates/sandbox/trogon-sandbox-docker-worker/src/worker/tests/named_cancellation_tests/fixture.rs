@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The argument vector that runs `script` as a node ES module with `args`.
+pub(super) fn node_module(script: &str, args: &[&str]) -> Vec<String> {
+    let head = ["node", "--input-type=module", "-e", script];
+    head.iter().chain(args).map(|&argument| argument.to_owned()).collect()
+}
+
 impl Fixture {
     pub(super) async fn new(bound: bool) -> anyhow::Result<Self> {
         Self::with_capabilities(bound, Vec::new()).await
@@ -147,7 +153,7 @@ impl Fixture {
     pub(super) fn request(&self, name: &str, key: &str, marker: &str) -> anyhow::Result<RunCommandRequest> {
         Ok(serde_json::from_value(json!({
             "lease_id": self.lease.as_str(),
-            "command": ["node", "-e", FAMILY, marker],
+            "command": ["node", "--input-type=module", "-e", FAMILY, marker],
             "env": { "SANDBOX_ACCEPTANCE_FAMILY": marker },
             "detached": true,
             "deadline": "lease",
@@ -348,18 +354,35 @@ impl Fixture {
     }
 
     /// One census of the native family for `marker`, tracking `pinned` and the observer anchors seen so far.
+    ///
+    /// A fresh observer snapshot is taken after every unreadable-process denial. An exact helper anchor or a
+    /// transient unknown process may be retried within the bound; the next probe still fails closed if the
+    /// process is persistently unreadable, and PID reuse against any fresh anchor or any denial retained from
+    /// the bounded attempt sequence is refused.
     pub(super) async fn native(&self, marker: &str, pinned: &[Identity]) -> anyhow::Result<Native> {
+        const ATTEMPTS: usize = 4;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         tokio::time::timeout_at(deadline, async {
             let mut anchors = self.anchors.lock().await;
             let mut candidates = self.observer_anchors().await?;
-            for attempt in 0..3 {
+            let mut denied_identities: Vec<DeniedIdentity> = Vec::new();
+            let mut attempt = 0;
+            let mut last_denial = None;
+            loop {
+                if attempt >= ATTEMPTS {
+                    let error = anyhow::anyhow!("native family census could not admit an unreadable process");
+                    return Err(match last_denial {
+                        Some(diagnostic) => error.context(diagnostic),
+                        None => error,
+                    });
+                }
                 let output = self
                     .provider
                     .run_command_for_lease(
                         &self.lease,
                         vec![
                             "node".into(),
+                            "--input-type=module".into(),
                             "-e".into(),
                             PROBE.into(),
                             marker.into(),
@@ -396,17 +419,21 @@ impl Fixture {
                     .observer_anchors()
                     .await
                     .map_err(|_| failure.context("fresh full observer provenance snapshot unavailable"))?;
-                let matching: Vec<Identity> = fresh
+                let fresh_helpers: Vec<Identity> = fresh
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|anchor| serde_json::from_value::<Identity>(anchor["helper"].clone()).ok())
+                    .filter(valid_identity)
+                    .collect();
+                let matching: Vec<Identity> = fresh_helpers
+                    .iter()
                     .filter(|identity| {
-                        valid_identity(identity)
-                            && identity.pid == diagnostic.pid
+                        identity.pid == diagnostic.pid
                             && Some(identity.start.as_str()) == diagnostic.start.as_deref()
                     })
                     .take(8)
+                    .cloned()
                     .collect();
                 eprintln!(
                     "native census permission diagnostic: denied_pid={} denied_start={:?} anchor_class={:?} captured_retained={:?} captured_candidates={:?} captured_verified={:?} retained_count={} candidate_count={} fresh_matching_helpers={:?} attempt={}",
@@ -421,13 +448,26 @@ impl Fixture {
                     matching,
                     attempt
                 );
-                if attempt < 2 && !matching.is_empty() {
-                    candidates = fresh;
-                    continue;
+                match census_retry(
+                    &diagnostic,
+                    &fresh_helpers,
+                    &denied_identities,
+                    ATTEMPTS - 1 - attempt,
+                ) {
+                    CensusRetry::Refuse => {
+                        return Err(anyhow::anyhow!("native family census could not admit an unreadable process").context(diagnostic));
+                    }
+                    CensusRetry::FreshAnchor | CensusRetry::Transient => {
+                        denied_identities.push(DeniedIdentity {
+                            pid: diagnostic.pid,
+                            start: diagnostic.start.clone(),
+                        });
+                        candidates = fresh;
+                        last_denial = Some(diagnostic);
+                        attempt += 1;
+                    }
                 }
-                return Err(anyhow::anyhow!("native family census could not admit an unreadable process").context(diagnostic));
             }
-            anyhow::bail!("native observer retry bound exceeded")
         })
         .await
         .context("native observation exceeded its original total budget")?
@@ -497,3 +537,70 @@ impl Fixture {
         Ok(())
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CensusRetry {
+    /// Fresh observer custody confirms the denied process is an admitted helper anchor.
+    FreshAnchor,
+    /// The denied process is an unreadable process with no anchor identity; retry only within the bounded budget.
+    Transient,
+    /// The denial cannot be retried: budget spent, non-unknown class, or PID reuse of a fresh or denied identity.
+    Refuse,
+}
+
+/// A denial identity retained across the bounded attempt sequence, including an unknown start time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DeniedIdentity {
+    pid: u32,
+    start: Option<String>,
+}
+
+/// Decides whether a census permission denial can be retried with the fresh observer snapshot.
+///
+/// Only an exact helper anchor match or an unknown process with no reused pid may be retried. Any fresh anchor
+/// or earlier denial with the same pid but another start time, or with an unknown start time, is a conflict
+/// and is checked before an exact match is accepted. When the retry budget is exhausted every denial stays
+/// refused, so a persistent unknown non-dumpable process can never be admitted.
+fn census_retry(
+    diagnostic: &CensusPermissionDiagnostic,
+    fresh_anchors: &[Identity],
+    denied_identities: &[DeniedIdentity],
+    retries_left: usize,
+) -> CensusRetry {
+    if retries_left == 0 {
+        return CensusRetry::Refuse;
+    }
+    let mut conflict = false;
+    if fresh_anchors.iter().any(|anchor| {
+        anchor.pid == diagnostic.pid && diagnostic.start.as_deref().is_none_or(|start| anchor.start != start)
+    }) {
+        conflict = true;
+    }
+    if denied_identities.iter().any(|prior| {
+        prior.pid == diagnostic.pid
+            && (diagnostic.start.is_none() || prior.start.as_deref() != diagnostic.start.as_deref())
+    }) {
+        conflict = true;
+    }
+    if conflict {
+        return CensusRetry::Refuse;
+    }
+    let exact_anchor = fresh_anchors
+        .iter()
+        .any(|anchor| anchor.pid == diagnostic.pid && Some(anchor.start.as_str()) == diagnostic.start.as_deref());
+    if exact_anchor {
+        return CensusRetry::FreshAnchor;
+    }
+    let mut transient = false;
+    if matches!(diagnostic.anchor_class, DeniedAnchorClass::Unknown) {
+        transient = true;
+    }
+    if transient {
+        CensusRetry::Transient
+    } else {
+        CensusRetry::Refuse
+    }
+}
+
+#[cfg(test)]
+mod census_retry_tests;

@@ -35,6 +35,7 @@ impl ReviewEntry {
         Self { draft, dirty: false }
     }
 
+    #[expect(clippy::expect_used, reason = "`ReviewEntry::new` gives every entry a visual draft")]
     fn review(&self) -> &QueueReviewDraft {
         self.draft
             .review_draft
@@ -678,6 +679,10 @@ fn skill_token_from_display_span(span: &SkillDisplaySpan) -> SkillToken {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a registered skill token was bound from a valid skill name"
+)]
 fn display_span_from_skill_token(token: &SkillToken) -> SkillDisplaySpan {
     let name =
         trogonai_harness_skills::SkillName::new(token.name()).expect("a registered skill token has a valid skill name");

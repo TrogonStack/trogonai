@@ -19,6 +19,10 @@ struct Args {
     spike: bool,
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "TROGON_SANDBOX_PROXMOX_URL")]
     endpoint: url::Url,
     #[arg(long, env = "TROGON_SANDBOX_PROXMOX_NODE")]
@@ -118,7 +122,7 @@ async fn main() -> anyhow::Result<()> {
         provider.spike(&mut std::io::stdout()).await?;
         return Ok(());
     }
-    let client = nats_connect::connect(&args.nats_url)
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
         .context("connecting to NATS")?;
     ProxmoxWorker::new(

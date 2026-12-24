@@ -11,17 +11,18 @@ use std::fmt::Write as _;
 
 use async_trait::async_trait;
 
+use trogonai_harness_contracts::presentation::{CallPresentation, LabelArgKind};
 use trogonai_harness_contracts::{
     ObservedEntry, PermissionTarget, TargetEntries, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::{FsError, Metadata};
-use trogonai_harness_types::{CivilDateTime, UnixMillis};
+use trogonai_harness_types::{CivilDateTime, ToolActivityKind, UnixMillis};
 use trogonai_harness_workspace::{PathScope, ResolveError, ResolveMode};
 
 use crate::fs::{Fields, describe, locate, resolve_error_name, shown, workspace};
 
 mod constants;
-use constants::{FILE_INFO_DESCRIPTION, FILE_PATH_DESCRIPTION, WRITE_CANNOT_FAIL};
+use constants::{FILE_INFO_DESCRIPTION, FILE_PATH_DESCRIPTION};
 
 /// The body a tool sends when a path argument named nowhere it could reach.
 fn unresolved(what: &str, requested: &str, error: &ResolveError) -> ToolError {
@@ -80,6 +81,7 @@ impl FileInfoTool {
                     .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::PathExisting,
+                permission_category: None,
             },
         }
     }
@@ -93,6 +95,12 @@ impl Tool for FileInfoTool {
 
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    fn presentation(&self) -> CallPresentation {
+        CallPresentation::new(ToolActivityKind::Read)
+            .labelled("Checking", "Checked")
+            .naming(LabelArgKind::Path, "a file")
     }
 
     fn target_entries(&self) -> TargetEntries {
@@ -140,16 +148,16 @@ impl Tool for FileInfoTool {
             })?;
 
         let mut body = String::new();
-        writeln!(body, "path: {relative}").expect(WRITE_CANNOT_FAIL);
-        writeln!(body, "type: {}", kind_label(&metadata)).expect(WRITE_CANNOT_FAIL);
-        writeln!(body, "size: {} bytes", metadata.len).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(body, "path: {relative}");
+        let _ = writeln!(body, "type: {}", kind_label(&metadata));
+        let _ = writeln!(body, "size: {} bytes", metadata.len);
         // A host that does not track modification times reports none, and the
         // line is left out rather than filled with an epoch nothing happened at.
         if let Some(modified) = metadata.modified.and_then(UnixMillis::from_system_time) {
-            writeln!(body, "modified: {}", CivilDateTime::from_unix_millis(modified)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(body, "modified: {}", CivilDateTime::from_unix_millis(modified));
         }
         if let Some(extension) = extension_of(&relative, &metadata) {
-            writeln!(body, "extension: {extension}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(body, "extension: {extension}");
         }
 
         Ok(ToolOutcome::text(body))

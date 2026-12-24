@@ -4,16 +4,15 @@ use trogonai_harness_gateway::capabilities::{Cancelled, CancelledError, Capabili
 use trogonai_harness_host::{TraceContext, Tracer, trace_event};
 use trogonai_harness_permissions::SessionGrants;
 use trogonai_harness_session::history_messages::{
-    HistoryBudget, append_execution_memory_messages_with_steering, append_history_messages_budgeted_with_steering,
+    append_execution_memory_messages_with_steering, append_history_messages_budgeted_with_steering,
 };
 use trogonai_harness_types::Message;
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 
 use crate::interruption::{interrupted_history_count, partial_text_interrupted_closures};
-use crate::prompt_context::history_context_budget_tokens;
 use crate::prompt_queue::QueuedPrompt;
 use crate::request_shape::requires_resolved_request_capabilities;
-use crate::runtime_config::RuntimeConfig;
+use crate::runtime_config::{HistoryStrategy, RuntimeConfig};
 use crate::runtime_deps::SurfaceContext;
 use crate::runtime_execution_memory::restored_steering_message;
 use crate::telemetry::{history_turn_kinds, message_roles};
@@ -40,6 +39,9 @@ pub struct TurnOpening {
     pub stable_prefix: Vec<Message>,
     /// The conversation, fitted to what the model can be shown of it.
     pub history_messages: Vec<Message>,
+    /// The session listing as an earlier turn in `history_messages` sent it, when
+    /// this turn relies on that copy instead of sending its own.
+    pub listing_in_history: Option<Message>,
     /// What a resumed turn had already done, replayed after the prompt.
     pub within_turn_suffix: Vec<Message>,
     /// Surface-owned notes claimed by this opening, excluding restored history.
@@ -199,6 +201,21 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
+        let history_messages =
+            Self::project_history(runtime, job, &capabilities, config.history, &stable_prefix, context);
+        // The listing is the same every turn of a session: an earlier turn still in
+        // history already shows it, and history replays exactly what was sent so the
+        // provider's cached prefix still matches. A shed that drops it puts it back.
+        let mut listing_in_history = None;
+        if let Some(note) = config.session_history_note.as_deref() {
+            listing_in_history = history_messages
+                .iter()
+                .find(|message| is_guidance(message, note))
+                .cloned();
+            if listing_in_history.is_none() {
+                append_turn_guidance(note, &mut within_turn_suffix);
+            }
+        }
         let project_notes = if let Some(notes) = &config.project_notes {
             let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
             append_turn_guidance(&check.opening_note(), &mut within_turn_suffix);
@@ -207,40 +224,21 @@ impl TurnOpening {
             None
         };
 
-        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
-
         let recovered_skill_text = job.recovery.as_ref().and_then(|recovery| {
-            recovery
-                .checkpoint
-                .execution
-                .context_notes
-                .iter()
-                .find_map(|note| match &note.note.kind {
-                    trogonai_harness_types::context_note::ContextNoteKind::SkillUsed { recovery_text } => {
-                        recovery_text.as_deref()
-                    }
-                    _ => None,
-                })
+            trogonai_harness_types::context_note::named_skill_text(&recovery.checkpoint.execution.context_notes)
         });
         let skill_text = recovered_skill_text.unwrap_or(&config.preamble.explicit_skills_section);
         Ok(Self {
             stable_prefix,
             history_messages,
+            listing_in_history,
             within_turn_suffix,
             claimed_context_notes,
             local_grants: job.grants.clone(),
             capabilities,
             project_notes,
             current_user_message: Message::User {
-                content: if skill_text.is_empty() {
-                    job.prompt.clone()
-                } else {
-                    format!(
-                        "{}\n\n{}",
-                        job.prompt,
-                        trogonai_harness_types::context_note::escape_context_tags(skill_text)
-                    )
-                },
+                content: trogonai_harness_types::context_note::prompt_with_skills(&job.prompt, skill_text),
                 images: job.images.clone(),
             },
         })
@@ -278,6 +276,7 @@ impl TurnOpening {
         runtime: &TurnOpeningRuntime<'_>,
         job: &QueuedPrompt,
         capabilities: &Capabilities,
+        strategy: HistoryStrategy,
         stable_prefix: &[Message],
         context: TraceContext,
     ) -> Vec<Message> {
@@ -298,7 +297,7 @@ impl TurnOpening {
         append_history_messages_budgeted_with_steering(
             &mut history_messages,
             &job.history,
-            HistoryBudget::of_tokens(history_context_budget_tokens(capabilities)),
+            strategy.opening_budget(capabilities),
             restored_steering_message,
         );
 
@@ -329,14 +328,7 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
     if guidance.is_empty() {
         return;
     }
-    let present = within_turn_suffix.iter().any(|message| {
-        matches!(
-            message,
-            Message::ContextNote { note }
-                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
-        )
-    });
-    if !present {
+    if !carries_guidance(within_turn_suffix, guidance) {
         within_turn_suffix.push(Message::ContextNote {
             note: ContextNote {
                 kind: ContextNoteKind::RuntimeGuidance,
@@ -345,6 +337,18 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
             },
         });
     }
+}
+
+fn carries_guidance(messages: &[Message], guidance: &str) -> bool {
+    messages.iter().any(|message| is_guidance(message, guidance))
+}
+
+fn is_guidance(message: &Message, guidance: &str) -> bool {
+    matches!(
+        message,
+        Message::ContextNote { note }
+            if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
+    )
 }
 
 #[cfg(test)]

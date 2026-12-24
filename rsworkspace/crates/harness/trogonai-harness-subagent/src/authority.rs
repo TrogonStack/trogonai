@@ -721,10 +721,8 @@ fn map_communication(error: communication_store::LoadError) -> ResolveError {
 
 /// The first eight bytes of a digest, as one number.
 fn leading_u64(digest: &ContentHash) -> u64 {
-    let leading: [u8; 8] = digest.as_bytes()[..8]
-        .try_into()
-        .expect("a digest is thirty-two bytes long");
-    u64::from_le_bytes(leading)
+    let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = digest.as_bytes();
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
 }
 
 /// Text, length first so that two fields cannot run together.

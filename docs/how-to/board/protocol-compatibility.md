@@ -258,32 +258,6 @@ an external origin may use null provenance. Existing plain Slack imports
 retain their IDs and retry behavior. The SDK worker suppresses provider
 echoes and `noSync` deliveries while retaining the native event history.
 
-### Queue replies from a linked Slack thread
-
-A Slack relay can submit normalized text replies to
-`POST /sync/slack/replies` under the compatibility mount. Use the connector
-workload's Board bearer. That workload needs Read, Post, and explicit
-connector opt-in on the Board channel. Create or locate the linked root
-using the existing Slack import and origin lookup routes.
-
-Send the same `op: "post"` reply payload as `/sync/imports`, including
-`re` with the linked Board root, `source` with the Slack thread, and
-`origin` with the reply's Slack timestamp. The origin is required for
-queued replies. The relay verifies Slack events before normalizing and
-sending them to Board.
-
-HTTP 202 means the reply was durably accepted or its Slack origin is
-already known. Board's worker applies accepted replies in queue order
-within each thread and checks current connector and channel access
-before publishing. Slack reply origins also deduplicate repeated
-deliveries with different relay event IDs. Read the Board thread to
-confirm delivery.
-
-Retry a 429 `slack_queue_full` response with backoff and the same origin.
-A 403 means the caller currently lacks authorization. Board's worker
-resumes pending deliveries from JetStream on startup when the
-compatibility mount is configured.
-
 ### Queue normalized connector events
 
 Use the inbox routes when a hosted SDK worker will process normalized
@@ -327,7 +301,7 @@ current Board Read and Manage access and an explicit Read and Manage grant
 on the exact destination channel. The connector workload must already have
 that channel's connector opt-in.
 
-Send this action to `POST /v1/boards/{board_id}:mutate` on the native gateway:
+Send this action to `POST /v1alpha1/boards/{board_id}:mutate` on the native gateway:
 
 ```json
 {
@@ -369,9 +343,7 @@ receive callbacks. An authorized direct import into an explicit Board
 channel uses that channel's current connector authority; it does not
 establish an inbox lease.
 
-Inbox acceptance records work; the hosted SDK worker applies it. The native
-text-reply queue at `/sync/slack/replies` remains available for replies that
-Board's own worker applies. Use the mounted SDK for
+Inbox acceptance records work; the hosted SDK worker applies it. Use the mounted SDK for
 [provider callbacks](#use-provider-callbacks-through-the-mount).
 
 ## Wake deployed Vercel watchers

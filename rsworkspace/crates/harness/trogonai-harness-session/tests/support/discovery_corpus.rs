@@ -185,6 +185,7 @@ fn conversation(
                 standalone_response: true,
             }),
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),

@@ -51,3 +51,38 @@ Migration:
   `user_defined` policy can set `opaque_tunnels: 'allow'`.
 - The `trogon-sandbox-policy-exec` settings key `refuseOpaqueTunnels` keeps its
   own default (`false`), which it writes into the policy explicitly.
+
+## Board public API moves to v1alpha1
+
+**Breaking, API.** Rebuild Board clients and the server together. The public
+contract lives at `proto/trogonai/board/v1alpha1/board.proto`. The server
+does not accept requests on the previous API routes.
+
+- Import `board_client::trogonai::board::v1alpha1::*` in Rust.
+- Send native REST requests to `/v1alpha1/`, for example `GET /v1alpha1/boards`.
+- Use `trogonai.board.v1alpha1.BoardService` for ConnectRPC and gRPC.
+  Generated OpenAPI schemas use the `trogonai.board.v1alpha1` package.
+- Update NATS RPC callers and gateway permissions for
+  `trogonai.board.v1alpha1.*`. Event, schema, snapshot, and watcher subjects
+  keep the `trogonai.board.v1` namespace.
+- Use `iss_` IDs for issues and `tsk_` IDs for tasks. Use the `threadId`
+  returned on each resource to open its discussion. Deployments with
+  hyphenated or shared resource IDs need a data migration before upgrading.
+  No migration is included.
+
+### Moving from the old `board.v1` storage namespace
+
+The following reset applies only to disposable pre-release installations
+using the old storage namespace. It deletes Board data.
+
+- Start from fresh Board JetStream state. Stop Board, then delete the
+  `BOARD_EVENTS`, `BOARD_SCHEMAS`, `BOARD_WATCHER_DLQ`,
+  `BOARD_PULL_WATCHERS`, and `BOARD_SCOPED_SCHEMAS` streams and every
+  Board-owned KV bucket or object store in the tenant account, including
+  `board-snapshots` and the lookup, attachment, and task projection stores.
+  Restart Board to reprovision them.
+- Do not recreate only `BOARD_EVENTS`: an existing stream with the old
+  subjects makes `Store::open` fail, and retaining checkpoint buckets across
+  a replacement stream can skip new events. No old `board.v1` subjects or
+  grants are retained, and no migration is provided for data written under
+  them.

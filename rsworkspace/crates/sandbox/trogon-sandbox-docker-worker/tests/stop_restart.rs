@@ -7,7 +7,9 @@
 
 mod docker_support;
 
-use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
+use docker_support::{
+    TestResult, build_provider, count_processes, fresh_lease_id, lease_request, wait_for_process_count,
+};
 
 use std::time::Duration;
 
@@ -18,6 +20,14 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_protocol::Provider;
+
+const SLEEP_300: &str = "^sleep 300 *$";
+
+/// How long a readiness wait may take to report `Ready` or `Failed`. The wait's clock starts before the engine has
+/// created the process: on a loaded rootless Podman engine, creating an exec alone took up to 12 s and an exec's
+/// first output arrived up to 44 s after creation (#3123), so a 10 s wait could end before the process existed. A
+/// passing wait returns as soon as the probe passes.
+const READY_LIMIT: Duration = Duration::from_secs(60);
 
 async fn start(
     provider: &DockerWorkerProvider,
@@ -49,6 +59,16 @@ async fn leased(provider: &DockerWorkerProvider) -> TestResult<LeaseId> {
     Ok(lease_id)
 }
 
+/// Reports the process ready once its output contains `needle`.
+fn ready_on(needle: &str) -> TestResult<ProcessSpec> {
+    Ok(ProcessSpec {
+        name: None,
+        readiness: Some(ReadinessProbe::OutputContains {
+            needle: ReadinessNeedle::new(needle)?,
+        }),
+    })
+}
+
 fn bare_lease_request() -> TestResult<LeaseRequest> {
     lease_request("stop-restart-test", BootMode::Bare)
 }
@@ -57,8 +77,19 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
-    let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "echo started; sleep 300",
+        Some(ready_on("started")?),
+    )
+    .await?;
+    assert_eq!(
+        provider
+            .wait_ready_for_lease(&lease_id, &execution_id, READY_LIMIT)
+            .await,
+        WaitReadyResponse::Ready
+    );
 
     let response = provider
         .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(10))
@@ -95,14 +126,109 @@ async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
     Ok(())
 }
 
+/// A stop sent before the exec has started waits for the start instead of
+/// reporting the live command as unknown and leaving it running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_sent_right_after_start_ends_the_command() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(10))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Term
+        }
+    );
+    assert_eq!(count_processes(&provider, &lease_id, SLEEP_300).await?, 0);
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_a_child_that_cleared_its_environment_and_leaves_an_unrelated_command_running() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let target = start(&provider, &lease_id, "env -i sleep 3601; true", None).await?;
+    // The sleep appears in the process list only after env -i has cleared its environment.
+    wait_for_process_count(&provider, &lease_id, "^sleep 3601 *$", 1).await?;
+    let sentinel = start(&provider, &lease_id, "sleep 3602", None).await?;
+    wait_for_process_count(&provider, &lease_id, "^sleep 3602 *$", 1).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &target, Duration::from_secs(10))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Term
+        }
+    );
+    wait_for_process_count(&provider, &lease_id, "^sleep 3601 *$", 0).await?;
+    assert_eq!(
+        count_processes(&provider, &lease_id, "^sleep 3602 *$").await?,
+        1,
+        "the unrelated command must be left intact"
+    );
+    assert!(matches!(
+        provider.poll_command_for_lease(&lease_id, &sentinel).await,
+        Some(PollCommandResponse::Running)
+    ));
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_escalates_to_sigkill_for_a_child_with_cleared_environment_that_ignores_sigterm() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "env -i sh -c 'trap \"\" TERM; sleep 3605' & wait",
+        None,
+    )
+    .await?;
+    wait_for_process_count(&provider, &lease_id, "^sleep 3605 *$", 1).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(1))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
+    wait_for_process_count(&provider, &lease_id, "^sleep 3605 *$", 0).await?;
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
     // An ignored SIGTERM disposition is inherited by the children, so only
     // SIGKILL ends this loop.
-    let execution_id = start(&provider, &lease_id, "trap '' TERM; while true; do sleep 1; done", None).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "trap '' TERM; echo trapped; while true; do sleep 1; done",
+        Some(ready_on("trapped")?),
+    )
+    .await?;
+    assert_eq!(
+        provider
+            .wait_ready_for_lease(&lease_id, &execution_id, READY_LIMIT)
+            .await,
+        WaitReadyResponse::Ready
+    );
 
     let started = std::time::Instant::now();
     let response = provider
@@ -128,15 +254,11 @@ async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult
     let lease_id = leased(&provider).await?;
     let spec = ProcessSpec {
         name: Some(ProcessName::new("server")?),
-        readiness: Some(ReadinessProbe::OutputContains {
-            needle: ReadinessNeedle::new("server-is-up")?,
-        }),
+        ..ready_on("server-is-up")?
     };
     let first = start(&provider, &lease_id, "echo server-is-up; sleep 300", Some(spec)).await?;
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &first, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &first, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
 
@@ -150,9 +272,7 @@ async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult
 
     // The new execution is probed again, from its own output.
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &second, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &second, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
     let ListProcessesResponse::Processes { processes } = provider.list_processes_for_lease(&lease_id).await else {

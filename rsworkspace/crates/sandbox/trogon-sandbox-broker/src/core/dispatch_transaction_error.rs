@@ -33,6 +33,14 @@ pub enum DispatchTransactionError {
     CleanupCompletionLost,
     #[error("provider did not confirm exact attempt teardown and intent")]
     TeardownUnconfirmed,
+    /// The worker refused the cleanup on authority grounds instead of answering it, so nothing was torn down. The
+    /// lease stays Cancelling and the reconciler asks again with a fresh signature.
+    #[error("worker refused the cleanup ({code}): {message}")]
+    CleanupRefused { code: String, message: String },
+    /// The worker answered the cleanup for this attempt with `outcome=failed`, so the sandbox may still be running.
+    /// The lease stays Cancelling and the reconciler asks again.
+    #[error("worker failed the cleanup: {message}")]
+    CleanupFailed { message: String },
     #[error("{message}")]
     Bus { message: String },
     #[error("{message}")]

@@ -611,7 +611,7 @@ impl BrokerCore {
         };
         let subject = subjects::provider_purge_named(ProviderKind::Substrate);
         match self.bus.request_with_timeout(&subject, body, PURGE_NAMED_TIMEOUT).await {
-            Ok(reply) => match serde_json::from_slice::<PurgeNamedResponse>(&reply) {
+            Ok(reply) => match decode_worker_reply::<PurgeNamedResponse>("purge_named", &reply) {
                 Ok(PurgeNamedResponse::Purged) => found_anything = true,
                 Ok(PurgeNamedResponse::NotFound) => {}
                 Ok(PurgeNamedResponse::Failed { message }) => {
@@ -620,9 +620,7 @@ impl BrokerCore {
                 }
                 Err(e) => {
                     warn!(tenant = %req.tenant, name = %req.name, error = %e, "delete_named_sandbox denied: provider reply decode failed");
-                    return DeleteNamedSandboxResponse::Denied(LeaseError::Backend {
-                        message: format!("purge_named reply decode failed: {e}"),
-                    });
+                    return DeleteNamedSandboxResponse::Denied(e);
                 }
             },
             Err(e) if is_no_responders(&e) => {

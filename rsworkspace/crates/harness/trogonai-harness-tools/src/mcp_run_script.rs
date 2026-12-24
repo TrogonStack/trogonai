@@ -67,6 +67,7 @@ impl McpRunScriptTool {
                 // again on its own.
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
         }
     }

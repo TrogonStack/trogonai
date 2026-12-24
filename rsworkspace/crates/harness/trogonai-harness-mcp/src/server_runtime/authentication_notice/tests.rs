@@ -118,3 +118,16 @@ fn a_token_variable_is_only_blamed_once_the_server_failed() {
     server.state = ServerState::Disconnected;
     assert!(render_authentication_required(&[server], &guard(), "docs").is_none());
 }
+
+#[test]
+fn a_server_that_refused_a_workload_grant_does_not_send_anyone_to_sign_in() {
+    let mut server = failed("incidents");
+    server.config.auth = Some(AuthConfig {
+        workload_grant_command: vec!["wag_mint".to_owned()],
+        ..AuthConfig::default()
+    });
+    let rendered = render_authentication_required(&[server], &guard(), "incidents").expect("the refusal is reported");
+    assert!(rendered.contains(r#""interactive":false"#), "{rendered}");
+    assert!(rendered.contains("workload authorization grant"), "{rendered}");
+    assert!(!rendered.contains("/mcp auth"), "{rendered}");
+}

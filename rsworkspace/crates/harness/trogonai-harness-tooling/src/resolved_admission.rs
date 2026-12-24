@@ -1,6 +1,5 @@
 //! The whole ladder a call that is not a change to a file goes down.
 
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace_log;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
@@ -8,7 +7,7 @@ use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
 use trogonai_harness_permissions::rule_match::rule_for;
 use trogonai_harness_permissions::session_state::{ConfirmedDecision, SessionPermissions};
-use trogonai_harness_permissions::target::{CallTargets, TargetKind};
+use trogonai_harness_permissions::target::{CallTargets, TargetKind, reaches_outside_the_workspace};
 use trogonai_harness_types::ToolCall;
 use trogonai_harness_workspace::AccessScope;
 
@@ -21,6 +20,8 @@ use crate::command_admission::{
 use crate::ordinary_admission::OrdinaryAdmission;
 use crate::permission_identity::{CallSubject, call_rule_key};
 use crate::permission_outcome::{ordinary_outcome, outcome_for_decision, shell_outcome};
+use crate::proven_bindings::command_runs_repository_programs;
+use crate::read_reach::ReadReach;
 use crate::review_request::ReviewSubject;
 use crate::run_command::run_command_context;
 use crate::shell_snapshot;
@@ -108,6 +109,13 @@ pub struct ResolvedAdmission<'a> {
     /// What a person already answered in this session, when anything was
     /// recorded.
     pub state: Option<&'a SessionPermissions>,
+    /// What a person answered about this very call just now, when the ladder
+    /// is read again to carry their answer.
+    ///
+    /// Kept apart from `grants`: an answer given now was given with this call's
+    /// repository programs in front of them, where one remembered from earlier
+    /// was not.
+    pub answered_now: Option<&'a SessionGrants>,
     /// The reviewer the last rung puts the call to, and where the ladder traces.
     pub review: &'a AutomaticReview<'a>,
     /// What the host does about a command nothing else settled.
@@ -125,8 +133,8 @@ impl ResolvedAdmission<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a change
-    /// to a file, and [`ResolvedAdmissionError::Target`] when the call names
+    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a call
+    /// whose tool declares a change to a file, and [`ResolvedAdmissionError::Target`] when the call names
     /// something that cannot be resolved and the failure is neither a refusal
     /// nor something the model can be told about.
     pub async fn outcome<'mutation>(
@@ -135,10 +143,10 @@ impl ResolvedAdmission<'_> {
         arguments: &serde_json::Value,
         review_turn: Option<ReviewTurnContext<'_>>,
     ) -> Result<PermissionOutcome<'mutation>, ResolvedAdmissionError> {
-        if is_mutation_tool(call.name.as_str()) {
+        let registry = self.judgement.registry;
+        if registry.declares_file_mutation(&call.name) {
             return Err(ResolvedAdmissionError::FileMutationNotPrepared);
         }
-        let registry = self.judgement.registry;
         let admission = CallAdmission::of(registry, &call.name, arguments);
         let dynamic = !admission.is_registered() && self.judgement.dynamic.is_available(&call.name).await;
         let runs_command = admission.identity().is_command();
@@ -146,7 +154,7 @@ impl ResolvedAdmission<'_> {
             return Ok(ordinary_outcome(HumanApprovalProvenance::None));
         }
 
-        let tool = admission.identity().tool_name();
+        let tool = admission.identity();
         let kind = TargetKind::from(admission.identity().target());
         let targets = match self.judgement.targets(&call.name, arguments).await {
             Ok(targets) => targets,
@@ -168,19 +176,28 @@ impl ResolvedAdmission<'_> {
             ));
         }
 
-        let grants = current_grants(self.grants, runs_command, requests_reload(arguments));
+        let command = self.command_context(call, arguments, runs_command).await;
+        let runs_repository_programs = self.runs_repository_programs(command.as_ref()).await;
+        let mut considered = match runs_repository_programs {
+            true => self.grants.current(|_| false),
+            false => self.grants.clone(),
+        };
+        for grant in self.answered_now.map_or(&[][..], SessionGrants::grants) {
+            considered.allow(grant.clone());
+        }
+        let grants = current_grants(&considered, runs_command, requests_reload(arguments));
         let mut configured_ask = false;
         let mut all_by_rule = true;
         let mut used_grant = false;
         for entry in policy_targets.iter() {
-            let matched = rule_for(self.rules, self.scope.primary(), &tool, &entry.target, kind);
+            let matched = rule_for(self.rules, self.scope.primary(), tool, &entry.target, kind);
             match matched.map_or(RuleDecision::None, PermissionRule::decision) {
                 RuleDecision::Deny => {
                     return Ok(PermissionOutcome::refused_by_rule(matched.map(PermissionRule::denying)));
                 }
                 RuleDecision::Allow => {}
                 RuleDecision::Ask => {
-                    if grants.allows(&tool, entry.target.as_str()) {
+                    if grants.allows(tool, entry.target.as_str()) {
                         used_grant = true;
                     } else {
                         configured_ask = true;
@@ -190,12 +207,12 @@ impl ResolvedAdmission<'_> {
             }
         }
 
-        let command = self.command_context(call, arguments, runs_command).await;
         if let Some(decision) = self.confirmed(call, &targets, command.as_ref()) {
             match decision {
                 ConfirmedDecision::Deny => {
                     return Ok(PermissionOutcome::refused(DenialReason::PolicyDenied));
                 }
+                ConfirmedDecision::Allow if runs_repository_programs => {}
                 ConfirmedDecision::Allow => {
                     return Ok(bound_to_vision_paths(
                         self.decided(call, arguments, ShellAuthorizationSource::SessionState)
@@ -229,7 +246,7 @@ impl ResolvedAdmission<'_> {
                 vision,
             ));
         }
-        if grants.allows_all(&tool, policy_targets) {
+        if grants.allows_all(tool, policy_targets) {
             return Ok(bound_to_vision_paths(
                 self.decided(call, arguments, ShellAuthorizationSource::SessionGrant)
                     .await,
@@ -256,7 +273,18 @@ impl ResolvedAdmission<'_> {
             mode: self.mode,
             dynamic,
         };
-        let settled = match ladder.settled_before_review(call, arguments).await {
+        let reach = if reaches_outside_the_workspace(call.name.as_str()) {
+            ReadReach::of(self.scope, policy_targets)
+        } else {
+            ReadReach::Workspace
+        };
+        let before_review = match reach {
+            ReadReach::Secret => Some(PermissionOutcome::refused(DenialReason::PermissionRequired)),
+            ReadReach::Outside => (self.mode != PermissionMode::Auto)
+                .then(|| PermissionOutcome::refused(DenialReason::PermissionRequired)),
+            ReadReach::Workspace => ladder.settled_before_review(call, arguments).await,
+        };
+        let settled = match before_review {
             Some(settled) => settled,
             None => self.reviewed(call, arguments, &targets, review_turn, &ladder).await,
         };
@@ -315,12 +343,13 @@ impl ResolvedAdmission<'_> {
         let Some(review_turn) = self.review.turn_for(review_turn) else {
             return self.review.unavailable(call);
         };
-        let subject = ReviewSubject::of(self.judgement, call, arguments, false).await;
+        let subject = ReviewSubject::of(self.judgement, call, arguments).await;
         let request = match &subject {
-            Ok(subject) => subject
-                .request_with_proven_bindings(call, None, review_turn, targets, self.judgement.context.host.files())
-                .await
-                .ok(),
+            Ok(subject) => Some(
+                subject
+                    .request_with_proven_bindings(call, review_turn, targets, self.judgement.context.host.files())
+                    .await,
+            ),
             Err(_) => None,
         };
         ladder
@@ -366,6 +395,19 @@ impl ResolvedAdmission<'_> {
         run_command_context(self.judgement.registry, &call.name, arguments, self.judgement.command)
             .await
             .ok()
+    }
+
+    /// Whether git, run by this command, would also start programs the
+    /// repository names, so that no answer remembered from earlier covers it.
+    ///
+    /// Asked only when there is a remembered answer it could set aside: it
+    /// reads the repository's config and hooks.
+    async fn runs_repository_programs(&self, command: Option<&CommandContext>) -> bool {
+        let Some(command) = command else {
+            return false;
+        };
+        let remembers = !self.grants.is_empty() || self.state.is_some_and(|state| !state.rules().is_empty());
+        remembers && command_runs_repository_programs(command, self.judgement.context.host.files()).await
     }
 
     /// What this session already answered about this exact call.

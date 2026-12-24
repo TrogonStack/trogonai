@@ -1,5 +1,10 @@
 //! Standard terminal environment values have consistent entry behavior.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use trogonai_harness_host_native::pty;
@@ -13,7 +18,7 @@ use terminal_acceptance_tests as terminal_acceptance;
 
 fn help(no_color: Option<&str>) -> Vec<u8> {
     let pty = pty::open_pty().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command
         .arg("help")
         .env_clear()
@@ -42,6 +47,10 @@ fn help(no_color: Option<&str>) -> Vec<u8> {
     }
     output
 }
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
     for (value, colored) in [(None, true), (Some(""), true), (Some("0"), false), (Some("1"), false)] {
@@ -55,10 +64,15 @@ fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
         );
     }
 }
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     let profile = terminal_acceptance::Profile::new("native-dumb-terminal", None, false);
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    // Absolute, because Bazel's path does not resolve from the workspace.
+    let output = Command::new(terminal_acceptance::agent_binary())
         .arg("tui")
         .env_clear()
         .env("HOME", profile.home())
@@ -78,7 +92,10 @@ fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     assert!(!output.stderr.contains(&0x1b));
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn no_color_tui_commits_monochrome_cells_and_keeps_emphasis() {
     const TEST: &str = "no_color_tui_commits_monochrome_cells_and_keeps_emphasis";

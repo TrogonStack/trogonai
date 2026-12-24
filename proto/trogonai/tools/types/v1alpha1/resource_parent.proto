@@ -1,0 +1,23 @@
+edition = "2024";
+
+package trogonai.tools.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+message PlatformToolDefinitionParent {}
+
+message ProjectToolDefinitionParent {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// The owner namespace is immutable and participates in every store/query key.
+// It is not a permission or a substitute for authenticated tenant context.
+message ToolDefinitionParent {
+  oneof scope {
+    option (buf.validate.oneof).required = true;
+
+    PlatformToolDefinitionParent platform = 1;
+    ProjectToolDefinitionParent project = 2;
+  }
+}

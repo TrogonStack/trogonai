@@ -123,6 +123,9 @@ fn synchronous_authentication_and_unpolled_cancellation_preserve_body_ownership(
 
 #[test]
 fn authenticated_method_and_media_refusals_precede_body_collection() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         for (method, media, status) in [
             ("PUT", vec!["application/json"], StatusCode::METHOD_NOT_ALLOWED),
@@ -176,6 +179,9 @@ impl CallbackVerifier for Revoker {
 
 #[test]
 fn revocation_after_service_call_is_rechecked_before_storage() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let verifier = Arc::new(Revoker {
@@ -213,6 +219,9 @@ fn revocation_after_service_call_is_rechecked_before_storage() {
 
 #[test]
 fn counted_frames_override_size_hint_without_cleanup_drain() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let verifier = verifier();
@@ -238,6 +247,9 @@ fn counted_frames_override_size_hint_without_cleanup_drain() {
 
 #[test]
 fn body_error_and_mid_body_cancellation_fence_before_body_drop() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let verifier = verifier();
@@ -270,6 +282,9 @@ fn body_error_and_mid_body_cancellation_fence_before_body_drop() {
 
 #[test]
 fn trailers_cannot_replace_head_authentication_or_callback_bytes() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = seeded().await;
         let verifier = verifier();
@@ -304,6 +319,9 @@ fn trailers_cannot_replace_head_authentication_or_callback_bytes() {
 
 #[test]
 fn real_tls_wrong_credentials_refuse_before_withheld_body_or_storage() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let admitted = verifier();
@@ -330,6 +348,9 @@ fn real_tls_wrong_credentials_refuse_before_withheld_body_or_storage() {
 
 #[test]
 fn real_tls_duplicate_authorization_never_selects_or_concatenates_credentials() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let admitted = verifier();
@@ -363,6 +384,9 @@ fn real_tls_duplicate_authorization_never_selects_or_concatenates_credentials() 
 
 #[test]
 fn bad_credentials_keep_priority_over_bad_method_and_media() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let admitted = verifier();

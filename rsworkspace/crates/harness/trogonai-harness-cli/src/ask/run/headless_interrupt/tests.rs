@@ -8,7 +8,12 @@ fn a_caught_signal_cancels_the_token_the_run_is_parked_on() {
     let _serialized = lock_process_signal_state();
     let scope = Scope::install(true).expect("the scope installs");
     let cancel = CancelToken::new();
-    let _forwarder = scope.forward_to(cancel.clone()).expect("an installed scope forwards");
+    let forwarder = scope.forward_to(cancel.clone()).expect("an installed scope forwards");
+    forwarder
+        .observed_idle
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the forwarder polls while no signal is pending");
+    assert!(!cancel.is_cancelled(), "idle polling must leave the run active");
 
     SIGTERM_FLAG.store(true, Ordering::SeqCst);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

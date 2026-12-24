@@ -1,6 +1,5 @@
 //! The most recent session of this project that a run may take up again.
 
-use crate::constants::MANIFEST_NAMES_A_PROJECT;
 use crate::constants::MODE;
 use trogonai_harness_host::private_state::{FileKind, PrivateStore};
 use trogonai_harness_types::id::SessionId;
@@ -172,7 +171,7 @@ pub(crate) async fn resolve_writable_candidate_with_scan(
                         .summary
                         .workspace_root
                         .clone()
-                        .expect(MANIFEST_NAMES_A_PROJECT),
+                        .ok_or(WritableCandidateError::Authority(AuthorityError::Malformed))?,
                     updated_at: candidate.summary.updated_at_ms,
                     storage: StorageFormat::SchemaV3,
                     projection_state: ProjectionState::Current,
@@ -190,11 +189,9 @@ pub(crate) async fn resolve_writable_candidate_with_scan(
                     let Some(candidate) = projected.as_ref() else {
                         return Err(error.into());
                     };
-                    let workspace = candidate
-                        .summary
-                        .workspace_root
-                        .clone()
-                        .expect(MANIFEST_NAMES_A_PROJECT);
+                    let Some(workspace) = candidate.summary.workspace_root.clone() else {
+                        return Err(error.into());
+                    };
                     if workspace == *store.workspace_root() {
                         return Err(error.into());
                     }
@@ -248,7 +245,7 @@ async fn ranking_fingerprint_for_before(
     generation: crate::event_log::EventIdentifier,
 ) -> Option<crate::catalog_cache::Fingerprint> {
     let sessions = store.root().sessions()?;
-    let name = trogonai_harness_host::LeafName::new(session_id.as_str()).expect("a session id is a leaf name");
+    let name = crate::own_names::session_dir_leaf(session_id);
     let before = sessions.handle().stat_child(&name).await.ok().flatten()?;
     crate::catalog_cache::ranking_fingerprint_for_open_session(
         sessions,

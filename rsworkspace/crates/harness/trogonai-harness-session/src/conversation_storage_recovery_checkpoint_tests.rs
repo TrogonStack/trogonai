@@ -8,7 +8,7 @@ use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{Clock, Entropy, LeafName, Mode, Timer};
 use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep, UserTurn};
-use trogonai_harness_types::history::AssistantHistoryTurn;
+use trogonai_harness_types::history::{AssistantHistoryTurn, CompactedSummaryHistoryTurn};
 use trogonai_harness_types::id::SessionId;
 use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
@@ -18,6 +18,10 @@ use trogonai_harness_types::{
 };
 
 use crate::authority::read_optional_session_file;
+use crate::conversation_event::{
+    ConversationAssistant, ConversationEnvelope, ConversationEvent, ConversationTurnCompleted, ConversationUser,
+    encode_conversation_frame,
+};
 use crate::durable::DurableBytes;
 use crate::durable_state::{
     DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
@@ -27,10 +31,11 @@ use crate::durable_state_codec::encode_recovery_checkpoint;
 use crate::event_log::{HistoryTurnCommitted, RecoveryCheckpointSet};
 use crate::execution_externalization::spill_recovery_checkpoint_outputs;
 use crate::layout::WorkspaceRoot;
-use crate::loaded_writable::{LoadedWritableSession, SessionUpdate};
+use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
 use crate::log::Options;
 use crate::log_markers::OpenMode;
 use crate::migration::MigrationSettings;
+use crate::replay::CommitPosition;
 use crate::root::SessionsRoot;
 use crate::start::attach_loaded_writable_child_capability;
 use crate::store::SessionStore;
@@ -1056,4 +1061,560 @@ fn context_requirement_preserves_canonical_checkpoint_reader_requirement() {
     .unwrap()
     .unwrap();
     assert!(String::from_utf8(events).unwrap().contains("context_state"));
+}
+
+/// A log another session (or a restore from backup) could have left: whole
+/// turns, no component publication, so it carries no instance evidence.
+fn unpublished_log(turns: u64) -> String {
+    let mut text = String::new();
+    let mut seq = 0;
+    for index in 0..turns {
+        for event in [
+            ConversationEvent::User(ConversationUser {
+                text: format!("seeded turn {index}"),
+                images: Vec::new(),
+                work_id: None,
+                message_id: None,
+                operations: Vec::new(),
+            }),
+            ConversationEvent::Assistant(ConversationAssistant {
+                text: format!("seeded answer {index}"),
+                provider_replay: None,
+                standalone_response: false,
+            }),
+            ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
+                files: Vec::new(),
+                turn_summary: None,
+            }),
+        ] {
+            seq += 1;
+            text.push_str(
+                &encode_conversation_frame(&ConversationEnvelope {
+                    compatibility_usage_totals: None,
+                    schema_version: crate::constants::CONVERSATION_SCHEMA_VERSION,
+                    seq,
+                    timestamp_ms: 1,
+                    event,
+                })
+                .expect("a seeded frame encodes"),
+            );
+        }
+    }
+    text
+}
+
+/// A session with one committed turn, closed cleanly.
+fn session_with_one_turn(home: &Arc<MemoryPrivateDir>, harness: &Harness, id: &str) -> SessionId {
+    let store = store_over(home, OpenMode::Writable);
+    let mut session = started(&store, harness, state(id));
+    block_on(session.append_event(
+        SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
+            conversation_language: ConversationLanguage::default(),
+            total_input_tokens: 1,
+            total_output_tokens: 1,
+            work_id: None,
+            turn: HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+                UserTurn::new("saved request"),
+                "saved answer",
+            ))),
+        }),
+        110,
+        &harness.tracer,
+    ))
+    .expect("the turn commits");
+    session.log().session_id().clone()
+}
+
+#[test]
+fn a_matching_recovery_record_resumes_the_session_as_before() {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "recovery-matches-log");
+    let store = store_over(&home, OpenMode::Writable);
+    let resumed = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect("a record that belongs to its log resumes");
+    assert_eq!(resumed.state().history.turns().len(), 1);
+    assert!(resumed.state().recovery_checkpoint.is_none());
+}
+
+#[test]
+fn a_recovery_record_from_a_newer_log_refuses_the_resume_and_changes_nothing() {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "recovery-from-newer-log");
+    // The record names publication instance 1; the log put in its place has
+    // never had one (a restore from an older copy, or a hand-copied log).
+    assert!(find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE).contains("\"component_generation\":\"instance-"));
+    let foreign = unpublished_log(4);
+    assert!(replace_memory_file(&home, "events.jsonl", foreign.as_bytes()));
+    let record_before = find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE);
+
+    let store = store_over(&home, OpenMode::Writable);
+    let error = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect_err("the stale record is not skipped over");
+    assert!(
+        matches!(
+            error,
+            crate::writable::SessionResumeError::Conversation(ConversationStorageError::ControlRecordAheadOfLog {
+                file: RECOVERY_CHECKPOINT_FILE
+            })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE),
+        record_before,
+        "the record is left as found"
+    );
+    assert_eq!(
+        find_file_bytes(&home, "events.jsonl"),
+        foreign,
+        "the log is left as found"
+    );
+}
+
+/// Stamps a control record with the publication instance after the log's, as
+/// a restore of the record from a newer copy would. The log's own instance is
+/// the one its recovery record carries.
+fn push_control_record_ahead(home: &Arc<MemoryPrivateDir>, name: &str) -> String {
+    let recovery: serde_json::Value =
+        serde_json::from_str(&find_file_bytes(home, RECOVERY_CHECKPOINT_FILE)).expect("the recovery record is JSON");
+    let generation = recovery["component_generation"]
+        .as_str()
+        .expect("the recovery record carries the log's publication instance");
+    let instance: u64 = generation
+        .strip_prefix("instance-")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or_else(|| panic!("a numeric instance: {generation}"));
+    let mut value: serde_json::Value =
+        serde_json::from_str(&find_file_bytes(home, name)).expect("a control record is JSON");
+    value["component_generation"] = serde_json::Value::String(format!("instance-{}", instance + 1));
+    let ahead = serde_json::to_string(&value).expect("a control record encodes");
+    assert!(replace_memory_file(home, name, ahead.as_bytes()));
+    ahead
+}
+
+fn canonical_control_record_ahead_of_log(file: &'static str) {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "canonical-record-ahead");
+    assert!(
+        find_file_bytes(&home, "events.jsonl").contains("\"kind\":\"descriptor\""),
+        "the seeded log is a canonical one"
+    );
+    let record_before = push_control_record_ahead(&home, file);
+    let log_before = find_file_bytes(&home, "events.jsonl");
+
+    let store = store_over(&home, OpenMode::Writable);
+    let error = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect_err("a record from a newer publication is not skipped over");
+    assert!(
+        matches!(
+            &error,
+            crate::writable::SessionResumeError::Conversation(ConversationStorageError::ControlRecordAheadOfLog {
+                file: refused
+            }) if *refused == file
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        find_file_bytes(&home, file),
+        record_before,
+        "the record is left as found"
+    );
+    assert_eq!(
+        find_file_bytes(&home, "events.jsonl"),
+        log_before,
+        "the log is left as found"
+    );
+}
+
+#[test]
+fn a_canonical_log_refuses_a_recovery_record_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(RECOVERY_CHECKPOINT_FILE);
+}
+
+#[test]
+fn a_canonical_log_refuses_a_manifest_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(MANIFEST_FILE);
+}
+
+#[test]
+fn a_canonical_log_refuses_a_permission_state_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(PERMISSION_STATE_FILE);
+}
+
+fn find_file_bytes(dir: &Arc<MemoryPrivateDir>, name: &str) -> String {
+    fn walk(dir: &MemoryPrivateDir, name: &str) -> Option<String> {
+        if let Some(bytes) = dir.read(name) {
+            return String::from_utf8(bytes).ok();
+        }
+        dir.names()
+            .into_iter()
+            .find_map(|child| dir.dir(&child).and_then(|child| walk(child.as_ref(), name)))
+    }
+    walk(dir.as_ref(), name).unwrap_or_else(|| panic!("{name} is somewhere under the home"))
+}
+
+/// A new session holding one recovery checkpoint, as a turn has just before it commits.
+const TURN_COMMIT_SESSION: &str = "conversation-turn-commit";
+
+fn awaiting_commit(
+    home: &Arc<MemoryPrivateDir>,
+    harness: &Harness,
+) -> (SessionStore, LoadedWritableSession, RecoveryCheckpoint) {
+    let store = store_over(home, OpenMode::Writable);
+    let checkpoint = base_checkpoint(ExecutionMemory::default());
+    let mut session = started(&store, harness, state(TURN_COMMIT_SESSION));
+    block_on(session.append_event(
+        SessionUpdate::RecoveryCheckpointSet(RecoveryCheckpointSet {
+            checkpoint: checkpoint.clone(),
+        }),
+        120,
+        &harness.tracer,
+    ))
+    .expect("checkpoint persisted");
+    (store, session, checkpoint)
+}
+
+/// A turn that raises the reader requirement, titles the session, and changes its language.
+fn commit_turn(session: &mut LoadedWritableSession, harness: &Harness) -> Result<CommitPosition, LoadedWritableError> {
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("name the release"), "Done.");
+    turn.definition = Some(trogonai_harness_types::ContentHash::of(b"agent definition"));
+    block_on(session.append_event(
+        SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
+            conversation_language: ConversationLanguage::new("fr").expect("a language tag"),
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            work_id: None,
+            turn: trogonai_harness_types::history::HistoryTurn::Assistant(Box::new(turn)),
+        }),
+        130,
+        &harness.tracer,
+    ))
+}
+
+fn reopen(store: &SessionStore, harness: &Harness) -> LoadedWritableSession {
+    let id = SessionId::new(TURN_COMMIT_SESSION).expect("a session id");
+    block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect("session resumes")
+}
+
+#[test]
+fn a_committed_turn_replaces_each_file_once_and_leaves_the_passed_checkpoint() {
+    let home = home();
+    let harness = Harness::new();
+    let (store, mut session, _) = awaiting_commit(&home, &harness);
+    let checkpoint_bytes = read_recovery_sidecar(&session);
+
+    home.faults().fail_dir_sync_at(u32::MAX);
+    commit_turn(&mut session, &harness).expect("turn committed");
+
+    assert_eq!(
+        home.faults().dir_syncs(),
+        2,
+        "one replace each for session.json and display.json"
+    );
+    assert_eq!(read_recovery_sidecar(&session), checkpoint_bytes);
+    assert!(session.state().recovery_checkpoint.is_none());
+    drop(session);
+
+    let reopened = reopen(&store, &harness);
+    assert!(reopened.state().recovery_checkpoint.is_none());
+    assert_eq!(reopened.state().history.turns().len(), 1);
+    assert_eq!(reopened.state().conversation_language.as_str(), "fr");
+    assert_eq!(
+        block_on(reopened.conversation_title()).expect("metadata").as_deref(),
+        Some("name the release")
+    );
+}
+
+#[test]
+fn a_crash_between_any_two_writes_of_a_turn_commit_recovers() {
+    #[derive(Clone, Copy, Debug)]
+    enum Crash {
+        AfterMetadata,
+        AfterSidecar,
+        MidFrame,
+        BetweenFrames,
+        AfterEvents,
+    }
+
+    for crash in [
+        Crash::AfterMetadata,
+        Crash::AfterSidecar,
+        Crash::MidFrame,
+        Crash::BetweenFrames,
+        Crash::AfterEvents,
+    ] {
+        let home = home();
+        let harness = Harness::new();
+        let (store, mut session, checkpoint) = awaiting_commit(&home, &harness);
+        let before = find_file_bytes(&home, EVENTS_FILE);
+        commit_turn(&mut session, &harness).expect("turn committed");
+        drop(session);
+        let after = find_file_bytes(&home, EVENTS_FILE);
+        let first_frame = before.len() + after[before.len()..].find('\n').expect("a framed event") + 1;
+        assert!(first_frame < after.len(), "the turn appends more than one frame");
+
+        // Put back what the disk held when the process died.
+        let events = match crash {
+            Crash::AfterMetadata | Crash::AfterSidecar => &after[..before.len()],
+            Crash::MidFrame => &after[..first_frame - 2],
+            Crash::BetweenFrames => &after[..first_frame],
+            Crash::AfterEvents => after.as_str(),
+        };
+        assert!(replace_memory_file(&home, EVENTS_FILE, events.as_bytes()));
+        if matches!(crash, Crash::AfterMetadata) {
+            assert!(remove_memory_file(&home, crate::display_metadata::SIDECAR_FILE));
+        }
+
+        let reopened = reopen(&store, &harness);
+        if matches!(crash, Crash::AfterEvents) {
+            assert_eq!(reopened.state().recovery_checkpoint, None, "{crash:?}");
+            assert_eq!(reopened.state().history.turns().len(), 1, "{crash:?}");
+        } else {
+            assert_eq!(
+                reopened.state().recovery_checkpoint.as_ref(),
+                Some(&checkpoint),
+                "{crash:?}"
+            );
+            assert!(reopened.state().history.turns().is_empty(), "{crash:?}");
+        }
+        assert_eq!(
+            block_on(reopened.conversation_title()).expect("metadata").as_deref(),
+            Some("name the release"),
+            "{crash:?}"
+        );
+    }
+}
+
+#[test]
+fn a_turn_appends_nothing_until_its_reader_requirement_is_durable() {
+    let home = home();
+    let harness = Harness::new();
+    let (store, mut session, checkpoint) = awaiting_commit(&home, &harness);
+    let events = find_file_bytes(&home, EVENTS_FILE);
+    let metadata = find_file_bytes(&home, MANIFEST_FILE);
+
+    home.faults().fail_file_sync_at(1);
+    assert!(commit_turn(&mut session, &harness).is_err());
+    drop(session);
+
+    assert_eq!(find_file_bytes(&home, EVENTS_FILE), events);
+    assert_eq!(find_file_bytes(&home, MANIFEST_FILE), metadata);
+    assert_eq!(reopen(&store, &harness).state().recovery_checkpoint, Some(checkpoint));
+}
+
+/// A turn that titles the session and changes nothing else in `session.json`.
+fn commit_titling_turn(
+    session: &mut LoadedWritableSession,
+    harness: &Harness,
+    timestamp_ms: i64,
+) -> Result<CommitPosition, LoadedWritableError> {
+    let turn = AssistantHistoryTurn::new(UserTurn::new("name the release"), "Done.");
+    let conversation_language = session.state().conversation_language.clone();
+    block_on(session.append_event(
+        SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
+            conversation_language,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            work_id: None,
+            turn: trogonai_harness_types::history::HistoryTurn::Assistant(Box::new(turn)),
+        }),
+        timestamp_ms,
+        &harness.tracer,
+    ))
+}
+
+#[test]
+fn a_turn_stamped_before_the_session_was_created_still_commits_and_titles() {
+    let home = home();
+    let harness = Harness::new();
+    let (_, mut session, _) = awaiting_commit(&home, &harness);
+    // The last event leaves the session's own clock behind its creation time.
+    block_on(session.append_event(SessionUpdate::RecoveryCheckpointCleared, 0, &harness.tracer))
+        .expect("checkpoint cleared");
+
+    commit_titling_turn(&mut session, &harness, 0).expect("turn committed");
+
+    assert_eq!(
+        block_on(session.conversation_title()).expect("a title").as_deref(),
+        Some("name the release")
+    );
+}
+
+#[test]
+fn a_title_that_cannot_be_written_does_not_fail_the_turn() {
+    let home = home();
+    let harness = Harness::new();
+    let (store, mut session, _) = awaiting_commit(&home, &harness);
+
+    home.faults().fail_rename();
+    commit_titling_turn(&mut session, &harness, 130).expect("turn committed");
+    home.faults().heal();
+
+    assert_eq!(block_on(session.conversation_title()).expect("metadata reads"), None);
+    drop(session);
+    assert_eq!(reopen(&store, &harness).state().history.turns().len(), 1);
+}
+
+/// A compaction that spills the active prefix, raising the reader requirement when `raises`.
+fn commit_compaction(
+    session: &mut LoadedWritableSession,
+    harness: &Harness,
+    raises: bool,
+) -> Result<CommitPosition, LoadedWritableError> {
+    let mut prefix = AssistantHistoryTurn::new(UserTurn::new("name the release"), "");
+    prefix.definition = raises.then(|| trogonai_harness_types::ContentHash::of(b"agent definition"));
+    block_on(session.commit_context_compaction(
+        CompactedSummaryHistoryTurn::new("the release still needs a name", 1, 1),
+        Some(prefix),
+        None,
+        130,
+        &harness.tracer,
+    ))
+}
+
+#[test]
+fn a_compaction_that_spills_the_prefix_replaces_each_file_once() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+
+    home.faults().fail_dir_sync_at(u32::MAX);
+    commit_compaction(&mut session, &harness, true).expect("compaction committed");
+
+    assert_eq!(
+        home.faults().dir_syncs(),
+        2,
+        "one replace each for session.json and display.json"
+    );
+    drop(session);
+    assert_eq!(
+        block_on(reopen(&store, &harness).conversation_title())
+            .expect("metadata")
+            .as_deref(),
+        Some("name the release")
+    );
+}
+
+#[test]
+fn a_crash_between_the_compaction_metadata_and_its_events_recovers() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let before = find_file_bytes(&home, EVENTS_FILE);
+    commit_compaction(&mut session, &harness, true).expect("compaction committed");
+    drop(session);
+
+    // Put back what the disk held when the process died.
+    assert!(replace_memory_file(&home, EVENTS_FILE, before.as_bytes()));
+    assert!(remove_memory_file(&home, crate::display_metadata::SIDECAR_FILE));
+
+    let mut reopened = reopen(&store, &harness);
+    assert!(reopened.state().history.turns().is_empty());
+    assert_eq!(
+        block_on(reopened.conversation_title()).expect("metadata").as_deref(),
+        Some("name the release")
+    );
+    commit_compaction(&mut reopened, &harness, true).expect("compaction committed again");
+}
+
+#[test]
+fn a_compaction_appends_nothing_until_its_reader_requirement_is_durable() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let events = find_file_bytes(&home, EVENTS_FILE);
+    let metadata = find_file_bytes(&home, MANIFEST_FILE);
+
+    home.faults().fail_file_sync_at(1);
+    assert!(commit_compaction(&mut session, &harness, true).is_err());
+    drop(session);
+
+    assert_eq!(find_file_bytes(&home, EVENTS_FILE), events);
+    assert_eq!(find_file_bytes(&home, MANIFEST_FILE), metadata);
+}
+
+#[test]
+fn a_title_that_cannot_be_written_does_not_fail_the_compaction() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let events = find_file_bytes(&home, EVENTS_FILE);
+
+    home.faults().fail_rename();
+    commit_compaction(&mut session, &harness, false).expect("compaction committed");
+    home.faults().heal();
+
+    assert_eq!(block_on(session.conversation_title()).expect("metadata reads"), None);
+    assert_ne!(find_file_bytes(&home, EVENTS_FILE), events);
+}
+
+#[test]
+fn a_crash_while_replacing_the_log_never_restores_a_passed_checkpoint() {
+    let mut published = false;
+    for sync in 1..=8 {
+        let home = home();
+        let harness = Harness::new();
+        let store = store_over(&home, OpenMode::Writable);
+        let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+        // An earlier replacement, so that the records name a publication.
+        block_on(session.commit_durable_state_replacement(session.state().clone(), 110)).expect("first replacement");
+        for _ in 0..3 {
+            commit_turn(&mut session, &harness).expect("turn committed");
+        }
+        block_on(session.append_event(
+            SessionUpdate::RecoveryCheckpointSet(RecoveryCheckpointSet {
+                checkpoint: base_checkpoint(ExecutionMemory::default()),
+            }),
+            120,
+            &harness.tracer,
+        ))
+        .expect("checkpoint persisted");
+        commit_turn(&mut session, &harness).expect("turn committed");
+        // Shorter than the log the passed checkpoint counted in.
+        let mut replacement = session.state().clone();
+        replacement.history = Default::default();
+        let events = find_file_bytes(&home, EVENTS_FILE);
+
+        home.faults().fail_dir_sync_at(sync);
+        let replaced = block_on(session.commit_durable_state_replacement(replacement, 140));
+        home.faults().heal();
+        drop(session);
+        published |= replaced.is_err() && find_file_bytes(&home, EVENTS_FILE) != events;
+
+        let mut reopened = reopen(&store, &harness);
+        assert_eq!(reopened.state().recovery_checkpoint, None, "sync {sync}");
+        commit_turn(&mut reopened, &harness).expect("turn committed");
+        drop(reopened);
+        assert_eq!(
+            reopen(&store, &harness).state().recovery_checkpoint,
+            None,
+            "sync {sync}"
+        );
+    }
+    assert!(published, "no crash point fell between the new log and its controls");
 }

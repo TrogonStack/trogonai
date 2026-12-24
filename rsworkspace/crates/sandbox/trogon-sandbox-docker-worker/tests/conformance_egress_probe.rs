@@ -2,6 +2,7 @@
 //! fails before any effect, and a Python image without `nc` still earns the check against an owned listener that
 //! witnesses independent connections before and after.
 
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod egress_probe_support;
@@ -22,10 +23,11 @@ use tokio::process::Command;
 use trogon_sandbox_conformance::{CheckFailureError, ConformanceGrant, GrantLedger, NativeCleanupAuthority, Target};
 use trogon_sandbox_contract::ProviderKind;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
+use trogon_std::ContainerFixtureError;
 
 use egress_probe_support::{Process, WAIT, lock};
 
-const EGRESS_IMAGE: &str = "sandbox-egress-proxyd:dev";
+const EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 const LISTENER: &str = r#"import json,socket,sys
 nonce=sys.argv[1].encode()
 listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
@@ -146,42 +148,33 @@ fn denied_connect_check() -> anyhow::Result<trogon_sandbox_conformance::CheckFn>
 
 #[tokio::test]
 async fn invalid_egress_endpoints_are_refused_before_any_dispatch() -> anyhow::Result<()> {
-    let directory = tempfile::tempdir()?;
-    let mut children = Vec::new();
-    let result = async {
-        let (client, _) = egress_probe_support::nats(&mut children, directory.path()).await?;
-        let mut effects = client.subscribe("sandbox.>").await?;
-        client.flush().await?;
-        let ledger = GrantLedger::default();
-        let mut target = Target::new(client.clone(), ProviderKind::LocalDocker).with_grant_ledger(ledger.clone());
-        let check = denied_connect_check()?;
-        for endpoint in ["0.0.0.0:443", "[::]:443", "127.0.0.1:0"] {
-            target.egress_probe_address = endpoint.parse()?;
-            let outcome = tokio::time::timeout(Duration::from_secs(1), check(&target)).await?;
-            ensure!(
-                matches!(&outcome, Err(CheckFailureError::Mismatch { expected, .. })
-                    if expected == "a concrete egress probe endpoint"),
-                "invalid endpoint {endpoint} did not fail before effects: {outcome:?}"
-            );
-        }
-        ensure!(ledger.snapshot().is_empty(), "invalid endpoint acquired a native grant");
+    let (_server, client, _) = egress_probe_support::nats().await?;
+    let mut effects = client.subscribe("sandbox.>").await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
+    let ledger = GrantLedger::default();
+    let mut target = Target::new(client.clone(), ProviderKind::LocalDocker).with_grant_ledger(ledger.clone());
+    let check = denied_connect_check()?;
+    for endpoint in ["0.0.0.0:443", "[::]:443", "127.0.0.1:0"] {
+        target.egress_probe_address = endpoint.parse()?;
+        let outcome = tokio::time::timeout(Duration::from_secs(1), check(&target)).await?;
         ensure!(
-            tokio::time::timeout(Duration::from_millis(100), effects.next())
-                .await
-                .is_err(),
-            "invalid endpoint published a provider request"
+            matches!(&outcome, Err(CheckFailureError::Mismatch { expected, .. })
+                if expected == "a concrete egress probe endpoint"),
+            "invalid endpoint {endpoint} did not fail before effects: {outcome:?}"
         );
-        anyhow::Ok(())
     }
-    .await;
-    for child in children.iter_mut().rev() {
-        child.stop().await?;
-    }
-    result
+    ensure!(ledger.snapshot().is_empty(), "invalid endpoint acquired a native grant");
+    ensure!(
+        tokio::time::timeout(Duration::from_millis(100), effects.next())
+            .await
+            .is_err(),
+        "invalid endpoint published a provider request"
+    );
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "native public egress oracle: SANDBOX_DOCKER_EGRESS_PROBE_TEST=1, existing cached SANDBOX_DOCKER_PYTHON_NO_NC_IMAGE, cached egress image, Docker and nats-server; run with --ignored"]
+#[ignore = "native public egress oracle: SANDBOX_DOCKER_EGRESS_PROBE_TEST=1, existing cached SANDBOX_DOCKER_PYTHON_NO_NC_IMAGE, cached egress image and Docker; run with --ignored"]
 async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyhow::Result<()> {
     let env = trogon_std::env::SystemEnv;
     ensure!(
@@ -238,6 +231,7 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
     let signer = egress_probe_support::signer()?;
     let ledger = GrantLedger::default();
     let mut children = Vec::new();
+    let mut _nats_server = None;
     let mut connection = None;
     let mut worker_id = None;
     let mut listener_id = None;
@@ -249,12 +243,17 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
         "source_binary_binding":"parent_build_receipt_required"});
     let operation = std::panic::AssertUnwindSafe(async {
         tokio::time::timeout(Duration::from_secs(180), async {
-            let (client, nats_url) = egress_probe_support::nats(&mut children, directory.path()).await?;
+            let (server, client, nats_url) = egress_probe_support::nats().await?;
+            _nats_server = Some(server);
             connection = Some(client.clone());
             let mut command = Command::new(&worker_binary);
             egress_probe_support::inherit_runtime(&mut command);
             command
                 .env("SANDBOX_NATS_URL", &nats_url)
+                .env(
+                    trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
+                    trogon_nats::test_support::process_lifeline().await,
+                )
                 .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
                 .env("SANDBOX_DOCKER_STATE_DIR", directory.path().join("worker-state"))
                 .env("SANDBOX_IMAGE", &image)
@@ -277,6 +276,7 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             worker_id = Some(heartbeat.worker_id.clone());
             report["actual_worker"] = serde_json::to_value(&heartbeat)?;
             report["phase"] = "owned_listener".into();
+            let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
             let created = egress_probe_support::successful(Command::new("docker").args([
                 "run",
                 "--detach",
@@ -296,6 +296,8 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
                 &format!("{DOCKER_LABEL_OWNER}={listener_owner}"),
                 "--label",
                 &format!("{DOCKER_LABEL_ROLE}=egress-listener"),
+                "--label",
+                &lifeline_label,
                 "--entrypoint",
                 "python3",
                 &image,
@@ -304,7 +306,8 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
                 LISTENER,
                 &nonce,
             ]))
-            .await?;
+            .await
+            .map_err(|error| ContainerFixtureError::new(format_args!("start the owned listener: {error:#}")))?;
             let id = std::str::from_utf8(&created)?.trim().to_owned();
             ensure!(
                 egress_probe_support::canonical(&id),
@@ -564,8 +567,9 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             && report["worker_binary_stable"] == true
             && report["cached_images_preserved"] == true
             && report["native_denied_network_observed"] == true,
-        "native public egress fixture/provenance failed; primary={}; cleanup={cleanup_errors:?}",
-        report["primary_outcome"]
+        "native public egress fixture/provenance failed; primary={}; error={}; cleanup={cleanup_errors:?}",
+        report["primary_outcome"],
+        report["operation_error"]
     );
     match operation {
         Ok(result) => result,

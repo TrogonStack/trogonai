@@ -1,0 +1,6 @@
+edition = "2024";
+
+package trogonai.scheduler.schedules.queries.v1;
+
+// The bus principal determines the owner.
+message ListSchedulesRequest {}

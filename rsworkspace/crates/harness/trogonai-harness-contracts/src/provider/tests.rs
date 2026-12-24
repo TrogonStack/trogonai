@@ -125,6 +125,7 @@ fn tool_selection_finds_a_registered_tool_by_name() {
         input_schema: serde_json::json!({}),
         risk: crate::tool::ToolRisk::ReadOnly,
         permission_target: crate::tool::PermissionTarget::default(),
+        permission_category: None,
     };
     let selection = ToolSelection {
         advertised: vec![read.clone()],

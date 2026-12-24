@@ -2,7 +2,7 @@
 //! swap limits, process privileges, the proxy's allow and deny behaviour for the workload, and that nothing but TCP
 //! through the proxy leaves the sandbox (no DNS, no other UDP, no ICMP, no IPv6).
 //!
-//! Needs the `sandbox-egress-proxyd:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
+//! Needs the `trogon-sandbox-egress-proxy:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
 //! `SANDBOX_EGRESS_PROXY_IMAGE`) and the cached `busybox:1.36.1` stub image.
 //!
 //! ```text
@@ -13,7 +13,7 @@ mod docker_support;
 
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,11 +28,12 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_protocol::Provider as _;
-use trogon_sandbox_providers::{ContainerHardening, LocalDockerProvider};
+use trogon_sandbox_providers::ContainerHardening;
 use trogon_sandbox_volumes::VolumeRegion;
+use trogon_std::{DockerContainer, docker_stdout};
 
 const STUB_IMAGE: &str = "busybox:1.36.1";
-const DEFAULT_EGRESS_IMAGE: &str = "sandbox-egress-proxyd:dev";
+const DEFAULT_EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 const ALLOWED_PORT: u16 = 18081;
 const DENIED_PORT: u16 = 18082;
 /// UDP port the stub server records datagrams on, so a datagram that left the sandbox is visible on the stub.
@@ -49,11 +50,7 @@ fn egress_image() -> String {
 
 /// Runs the Docker CLI and returns its trimmed stdout, or `None` when it fails.
 fn docker(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("docker")
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = Command::new("docker").args(args).stderr(Stdio::null()).output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -63,50 +60,32 @@ fn image_present(image: &str) -> bool {
     docker(&["image", "inspect", "--format", "{{.Id}}", image]).is_some()
 }
 
-/// Removes the stub server container, by name, when the test ends.
+/// A container that answers on both test ports, removed when the test ends.
 struct StubServer {
-    name: String,
+    container: DockerContainer,
     ip: String,
 }
 
 impl StubServer {
     /// Serves a fixed body on both test ports, so a refused connection can only come from the egress proxy, never
     /// from a closed port.
-    fn start(prefix: &str) -> TestResult<Self> {
-        let name = format!("{prefix}-{}", fresh_id().to_ascii_lowercase());
-        docker(&[
-            "run",
-            "-d",
-            "--name",
-            &name,
-            STUB_IMAGE,
-            "sh",
-            "-c",
-            &format!(
+    async fn start() -> TestResult<Self> {
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
+        let started = Command::new("docker")
+            .args(["run", "--detach", "--label", &lifeline_label, STUB_IMAGE, "sh", "-c"])
+            .arg(format!(
                 "mkdir /www && echo stub-ok > /www/index.html && \
                  (nc -l -u -p {UDP_PROBE_PORT} > {UDP_PROBE_FILE} &) && \
                  httpd -p {ALLOWED_PORT} -h /www && httpd -f -p {DENIED_PORT} -h /www"
-            ),
-        ])
-        .ok_or("start the stub server")?;
-        let mut stub = Self {
-            name,
-            ip: String::new(),
-        };
-        stub.ip = docker(&[
-            "inspect",
-            "--format",
-            "{{.NetworkSettings.Networks.bridge.IPAddress}}",
-            &stub.name,
-        ])
-        .ok_or("inspect the stub server address")?;
-        Ok(stub)
-    }
-}
-
-impl Drop for StubServer {
-    fn drop(&mut self) {
-        let _ = docker(&["rm", "-f", &self.name]);
+            ))
+            .output();
+        let container = DockerContainer::from_run("the stub server", started)?;
+        let address = Command::new("docker")
+            .args(["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}"])
+            .arg(container.id())
+            .output();
+        let ip = docker_stdout("find the stub server address", address)?;
+        Ok(Self { container, ip })
     }
 }
 
@@ -181,7 +160,8 @@ fn lease_request_with_rules(stub_ip: &str, rules: Vec<DomainRule>) -> TestResult
 }
 
 async fn build_provider(server: &JetStreamTestServer) -> TestResult<Arc<DockerWorkerProvider>> {
-    let inner = LocalDockerProvider::with_default_engine(egress_image())?
+    let inner = docker_support::local_provider(egress_image())
+        .await?
         .with_hardening(ContainerHardening::secure())
         .with_owner(format!("egress-sidecar-test-{}", fresh_id()));
     Ok(Arc::new(DockerWorkerProvider::new(
@@ -227,16 +207,13 @@ fn inspect(container: &str, format: &str) -> TestResult<String> {
     Ok(docker(&["inspect", "--format", format, container]).ok_or("docker inspect")?)
 }
 
-/// The sidecar shares the workload's network namespace, so it is the container whose `NetworkMode` names the
-/// workload.
+/// The workload joins the sidecar's network namespace, so the workload's `NetworkMode` names the sidecar.
 fn find_sidecar(workload_id: &str) -> TestResult<String> {
-    let candidates = docker(&["ps", "-q", "--filter", "name=-egress-proxy"]).unwrap_or_default();
-    for id in candidates.lines() {
-        if inspect(id, "{{.HostConfig.NetworkMode}}")?.contains(workload_id) {
-            return Ok(id.to_string());
-        }
-    }
-    Err("no egress sidecar shares the workload's network".into())
+    let mode = inspect(workload_id, "{{.HostConfig.NetworkMode}}")?;
+    mode.strip_prefix("container:")
+        .filter(|sidecar| !sidecar.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "the workload does not share an egress sidecar's network".into())
 }
 
 fn proc_status_field(status: &str, key: &str) -> TestResult<String> {
@@ -249,7 +226,7 @@ fn proc_status_field(status: &str, key: &str) -> TestResult<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {
@@ -257,9 +234,9 @@ async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult 
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-stub")?;
+    let stub = StubServer::start().await?;
     // A second host serving the same port, which the policy never mentions.
-    let unlisted = StubServer::start("egress-unlisted")?;
+    let unlisted = StubServer::start().await?;
 
     let lease_id = fresh_lease_id();
     provider.lease(&lease_request(&stub.ip)?, &lease_id).await?;
@@ -267,7 +244,7 @@ async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult 
     let result = assertions(&provider, &lease_id, &stub.ip, &unlisted.ip).await;
     provider.cancel(&lease_id).await?;
     let sidecar = result?;
-    // Killing the workload must also stop a sidecar that shares its network.
+    // Cancelling the lease must also stop the sidecar that owns the network namespace.
     let running = docker(&["inspect", "--format", "{{.State.Running}}", &sidecar]);
     if running.as_deref() == Some("true") {
         let _ = docker(&["rm", "-f", &sidecar]);
@@ -283,7 +260,7 @@ async fn assertions(
     stub_ip: &str,
     unlisted_ip: &str,
 ) -> TestResult<String> {
-    // The sidecar installs its redirect after the workload starts; wait for it.
+    // The sidecar installs its redirect before the workload starts; wait for the proxy to answer.
     let fetch = |port: u16| format!("wget -q -T 5 -O - http://{stub_ip}:{port}/");
     let mut allowed = (1, String::new());
     for _ in 0..30 {
@@ -386,7 +363,7 @@ async fn assertions(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, internet access, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, internet access, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {
@@ -394,7 +371,7 @@ async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-udp-stub")?;
+    let stub = StubServer::start().await?;
 
     let rules = vec![
         DomainRule {
@@ -467,7 +444,7 @@ async fn egress_bypass_assertions(provider: &DockerWorkerProvider, lease: &Lease
     )
     .await?;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let received = docker(&["exec", &stub.name, "cat", UDP_PROBE_FILE]).unwrap_or_default();
+    let received = docker(&["exec", stub.container.id(), "cat", UDP_PROBE_FILE]).unwrap_or_default();
     assert!(
         !received.contains("udp-probe"),
         "a UDP datagram reached a host outside the sandbox"

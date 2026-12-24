@@ -13,8 +13,8 @@ use trogonai_harness_types::FinishReason;
 use trogonai_harness_types::completion::{ProviderCompletion, ProviderFailureCause};
 
 pub use crate::constants::{
-    BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, PAUSE_RETRY_AFTER,
-    THROTTLED_RETRY_DELAY,
+    BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_WAIT, MAX_RETRY_AFTER,
+    PAUSE_RETRY_AFTER, THROTTLED_RETRY_DELAY,
 };
 
 /// Why the turn did not finish.
@@ -61,9 +61,14 @@ impl FailureCause {
 
     /// Whether recovering from it spends the provider attempt budget, which
     /// then bounds the recovery instead of a stall verdict.
+    ///
+    /// A rate limit is bounded by [`MAX_RATE_LIMIT_WAIT`] instead.
     #[must_use]
     pub const fn spends_provider_attempts(self) -> bool {
-        !matches!(self, Self::ConnectivityLost | Self::ProviderStreamTimeout)
+        !matches!(
+            self,
+            Self::ConnectivityLost | Self::ProviderStreamTimeout | Self::RateLimited
+        )
     }
 
     /// How many times in a row a call may be asked again for it, when that is
@@ -281,6 +286,8 @@ pub enum RetryPacing {
         cause: FailureCause,
         /// How many consecutive failures, counting from one.
         attempt: u32,
+        /// The waits decided so far in this run, before this failure's own.
+        waited: Duration,
     },
 }
 
@@ -293,21 +300,50 @@ impl RetryPacing {
             Self::Implicit {
                 cause: previous,
                 attempt,
+                waited,
             } if matches_cause(previous, cause) => Self::Implicit {
                 cause,
                 attempt: attempt.saturating_add(1),
+                waited,
             },
-            _ => Self::Implicit { cause, attempt: 1 },
+            _ => Self::Implicit {
+                cause,
+                attempt: 1,
+                waited: Duration::ZERO,
+            },
+        }
+    }
+
+    /// The same pacing once `delay` has been waited too.
+    const fn having_waited(self, delay: Duration) -> Self {
+        match self {
+            Self::Idle => Self::Idle,
+            Self::Implicit { cause, attempt, waited } => Self::Implicit {
+                cause,
+                attempt,
+                waited: waited.saturating_add(delay),
+            },
+        }
+    }
+
+    /// How long this run of failures has been waited out.
+    const fn waited(self) -> Duration {
+        match self {
+            Self::Idle => Duration::ZERO,
+            Self::Implicit { waited, .. } => waited,
         }
     }
 
     /// The pacing after one more failure, honoring a positive server hint.
     ///
     /// A zero or missing server hint carries no useful information; a failing
-    /// endpoint saying "retry instantly" must not disable backoff.
+    /// endpoint saying "retry instantly" must not disable backoff. A rate limit
+    /// keeps its run whatever it hints, because the run's total wait is what
+    /// bounds it.
     const fn after_failure(self, cause: FailureCause, retry_after: Option<Duration>) -> Self {
         if let Some(wait) = retry_after
             && !wait.is_zero()
+            && !matches!(cause, FailureCause::RateLimited)
         {
             return Self::Idle;
         }
@@ -524,12 +560,11 @@ impl Decision {
 
     /// Whether the turn keeps working without asking anyone.
     ///
-    /// Probes and connectivity waits transmit nothing, so they recover without
-    /// spending the attempt budget; ordinary retries reserve one.
+    /// Everything but a pause or a stop does, whether or not it spends a
+    /// request from the attempt budget.
     #[must_use]
     pub const fn auto_recovers(self) -> bool {
-        self.reserve_provider_attempt
-            || matches!(self.strategy, Strategy::WaitForConnectivity | Strategy::ProbeLiveness)
+        !matches!(self.strategy, Strategy::Pause | Strategy::Stop)
     }
 
     /// The move for a failure nothing is known about beyond that it happened.
@@ -560,6 +595,9 @@ pub fn decide(evidence: Evidence) -> Decision {
         return Decision::halting(Strategy::Stop, RequiredAction::None);
     }
 
+    let next_pacing = evidence.pacing.after_failure(evidence.cause, evidence.retry_after);
+    let delay = backoff_delay(&evidence, next_pacing);
+
     match evidence.cause {
         FailureCause::ContentFilter => {
             return Decision::halting(Strategy::Stop, RequiredAction::ChangeRequest);
@@ -570,7 +608,8 @@ pub fn decide(evidence: Evidence) -> Decision {
         FailureCause::RateLimited
             if evidence
                 .retry_after
-                .is_some_and(|asked_for| asked_for > PAUSE_RETRY_AFTER) =>
+                .is_some_and(|asked_for| asked_for > PAUSE_RETRY_AFTER)
+                || next_pacing.waited().saturating_add(delay) > MAX_RATE_LIMIT_WAIT =>
         {
             return Decision::halting(Strategy::Pause, RequiredAction::ContinueLater);
         }
@@ -585,9 +624,6 @@ pub fn decide(evidence: Evidence) -> Decision {
     }
 
     if evidence.cause == FailureCause::ConnectivityLost {
-        let next_pacing = evidence
-            .pacing
-            .after_failure(FailureCause::ConnectivityLost, evidence.retry_after);
         let probe_attempt = next_pacing.attempt_number();
         return Decision {
             strategy: Strategy::WaitForConnectivity,
@@ -600,9 +636,6 @@ pub fn decide(evidence: Evidence) -> Decision {
     }
 
     if evidence.cause == FailureCause::ProviderStreamTimeout {
-        let next_pacing = evidence
-            .pacing
-            .after_failure(FailureCause::ProviderStreamTimeout, evidence.retry_after);
         let probe_attempt = next_pacing.attempt_number();
         let required_action = if evidence.tool == ToolEvidence::Uncertain {
             RequiredAction::InspectUncertainTool
@@ -633,10 +666,6 @@ pub fn decide(evidence: Evidence) -> Decision {
         }
     };
 
-    let throttled = evidence
-        .recovery_elapsed
-        .is_some_and(|elapsed| elapsed > BILLABLE_RETRY_WINDOW);
-    let next_pacing = evidence.pacing.after_failure(evidence.cause, evidence.retry_after);
     if evidence
         .cause
         .consecutive_retry_limit()
@@ -644,10 +673,41 @@ pub fn decide(evidence: Evidence) -> Decision {
     {
         return Decision::stopping();
     }
-    let delay = match evidence.retry_after {
+
+    Decision {
+        strategy,
+        delay,
+        next_pacing: next_pacing.having_waited(delay),
+        reserve_provider_attempt: evidence.cause.spends_provider_attempts(),
+        required_action: RequiredAction::None,
+        throttled: is_throttled(&evidence),
+    }
+}
+
+/// Whether recovery has run long enough that billable retries slow down.
+fn is_throttled(evidence: &Evidence) -> bool {
+    evidence
+        .recovery_elapsed
+        .is_some_and(|elapsed| elapsed > BILLABLE_RETRY_WINDOW)
+}
+
+/// The wait before the request `next_pacing` counts goes out again.
+fn backoff_delay(evidence: &Evidence, next_pacing: RetryPacing) -> Duration {
+    let throttled = is_throttled(evidence);
+    match evidence.retry_after {
         Some(asked_for) if asked_for.is_zero() => retry_delay(next_pacing.attempt_number()),
         Some(asked_for) => {
-            let hinted = asked_for.min(MAX_RETRY_AFTER);
+            // A hint on a failure that spends the prompt's requests is capped.
+            // A rate limit has no request budget behind it: its hint is believed
+            // up to the pause threshold checked above, and a short one cannot
+            // undercut the backoff.
+            let hinted = if evidence.cause.spends_provider_attempts() {
+                asked_for.min(MAX_RETRY_AFTER)
+            } else {
+                asked_for
+                    .min(PAUSE_RETRY_AFTER)
+                    .max(retry_delay(next_pacing.attempt_number()))
+            };
             if throttled {
                 hinted.max(THROTTLED_RETRY_DELAY)
             } else {
@@ -656,15 +716,6 @@ pub fn decide(evidence: Evidence) -> Decision {
         }
         None if throttled => THROTTLED_RETRY_DELAY,
         None => retry_delay(next_pacing.attempt_number()),
-    };
-
-    Decision {
-        strategy,
-        delay,
-        next_pacing,
-        reserve_provider_attempt: true,
-        required_action: RequiredAction::None,
-        throttled,
     }
 }
 

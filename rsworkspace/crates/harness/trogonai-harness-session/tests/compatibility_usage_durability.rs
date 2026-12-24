@@ -1,4 +1,5 @@
 //! Compatibility totals survive the public native conversation storage boundary.
+#![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 
@@ -13,15 +14,14 @@ use trogonai_harness_session::conversation_storage::{ConversationStorageError, l
 use trogonai_harness_session::conversation_writer::ConversationWriterError;
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
 use trogonai_harness_session::event_log::{
-    Envelope, Event, EventIdentifier, HistoryTurnCommitted, ReplacementReason, SessionStarted, encode_frame,
-    reduce_jsonl,
+    Envelope, Event, EventIdentifier, HistoryTurnCommitted, SessionStarted, encode_frame, reduce_jsonl,
 };
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::loaded_writable::{
     LoadedWritableError, LoadedWritableSession, SessionUpdate, create_conversation_session,
     open_conversation_writable_session,
 };
-use trogonai_harness_session::log::{FailedTailDisposition, MarkerError, Options, WritableSessionDir};
+use trogonai_harness_session::log::{MarkerError, WritableSessionDir};
 use trogonai_harness_session::log_markers::EVENTS_FILE;
 use trogonai_harness_session::log_markers::MANIFEST_FILE;
 use trogonai_harness_session::native_writable::NativeWritableSession;
@@ -924,10 +924,7 @@ fn archive_visible_files(dir: &MemoryPrivateDir) -> Vec<Option<Vec<u8>>> {
 }
 
 fn archive_loaded(session: &mut NativeWritableSession) -> &mut LoadedWritableSession {
-    match session {
-        NativeWritableSession::Conversation(loaded) => loaded,
-        NativeWritableSession::EventLog(_) => unreachable!("the fixture is a conversation"),
-    }
+    session.conversation_mut()
 }
 
 fn archive_failure_cannot_lose_a_later_acknowledged_write(
@@ -962,8 +959,6 @@ fn archive_failure_cannot_lose_a_later_acknowledged_write(
         cancel: &cancel,
         tracer: &tracer,
     };
-    let options = Options::default();
-    let tail = FailedTailDisposition::RollbackBeforeAdapterContinue;
     dir.faults().fail_dir_sync_at(point.sync_call());
     match caller {
         ArchiveCaller::Loaded => assert_eq!(
@@ -972,13 +967,7 @@ fn archive_failure_cannot_lose_a_later_acknowledged_write(
             "the original storage failure must survive: {point:?} {followup:?}",
         ),
         ArchiveCaller::Native => assert_eq!(
-            block_on(session.commit_state_replacement(
-                replacement,
-                ReplacementReason::LogCompaction,
-                tail,
-                &options,
-                &host,
-            )),
+            block_on(session.commit_state_replacement(replacement, &host)),
             Err(CommitError::ProjectionsUnwritable),
         ),
     }
@@ -1003,11 +992,9 @@ fn archive_failure_cannot_lose_a_later_acknowledged_write(
                 );
             })
             .is_ok(),
-        ArchiveCaller::Native => {
-            block_on(session.append_event(followup.event(), UnixMillis::new(13), tail, &options, &host))
-                .map_err(|error| assert_eq!(error, CommitError::ProjectionsUnwritable))
-                .is_ok()
-        }
+        ArchiveCaller::Native => block_on(session.append_event(followup.event(), UnixMillis::new(13), &host))
+            .map_err(|error| assert_eq!(error, CommitError::ProjectionsUnwritable))
+            .is_ok(),
     };
     if !acknowledged {
         let refused = LoadedWritableError::Writer(ConversationWriterError::SessionCommitFailed);
@@ -1333,8 +1320,6 @@ fn counter_reservation_failure_keeps_old_state81(caller: ArchiveCaller, followup
         cancel: &cancel,
         tracer: &tracer,
     };
-    let options = Options::default();
-    let tail = FailedTailDisposition::RollbackBeforeAdapterContinue;
     dir.faults().fail_dir_sync_at(1);
     match caller {
         ArchiveCaller::Loaded => assert_eq!(
@@ -1344,13 +1329,7 @@ fn counter_reservation_failure_keeps_old_state81(caller: ArchiveCaller, followup
             ))),
         ),
         ArchiveCaller::Native => assert_eq!(
-            block_on(session.commit_state_replacement(
-                replacement.clone(),
-                ReplacementReason::LogCompaction,
-                tail,
-                &options,
-                &host,
-            )),
+            block_on(session.commit_state_replacement(replacement.clone(), &host)),
             Err(CommitError::ProjectionsUnwritable),
         ),
     }
@@ -1387,7 +1366,7 @@ fn counter_reservation_failure_keeps_old_state81(caller: ArchiveCaller, followup
             Err(refused.clone()),
         ),
         ArchiveCaller::Native => assert_eq!(
-            block_on(session.append_event(followup.event(), UnixMillis::new(13), tail, &options, &host,)),
+            block_on(session.append_event(followup.event(), UnixMillis::new(13), &host)),
             Err(CommitError::ProjectionsUnwritable),
         ),
     }
@@ -1415,18 +1394,12 @@ fn counter_reservation_failure_keeps_old_state81(caller: ArchiveCaller, followup
     if matches!(caller, ArchiveCaller::Native) {
         for next in [ArchiveFollowup::History, ArchiveFollowup::Receipt] {
             assert_eq!(
-                block_on(session.append_event(next.event(), UnixMillis::new(16), tail, &options, &host,)),
+                block_on(session.append_event(next.event(), UnixMillis::new(16), &host)),
                 Err(CommitError::ProjectionsUnwritable),
             );
         }
         assert_eq!(
-            block_on(session.commit_state_replacement(
-                replacement.clone(),
-                ReplacementReason::LogCompaction,
-                tail,
-                &options,
-                &host,
-            )),
+            block_on(session.commit_state_replacement(replacement.clone(), &host)),
             Err(CommitError::ProjectionsUnwritable),
         );
     }
@@ -1461,7 +1434,7 @@ fn counter_reservation_failure_keeps_old_state81(caller: ArchiveCaller, followup
             block_on(archive_loaded(&mut resumed).append_event(followup.update(), 17, &tracer)).unwrap();
         }
         ArchiveCaller::Native => {
-            block_on(resumed.append_event(followup.event(), UnixMillis::new(17), tail, &options, &host)).unwrap();
+            block_on(resumed.append_event(followup.event(), UnixMillis::new(17), &host)).unwrap();
         }
     }
     followup.assert_durable_once(&load(&store, &name));

@@ -1,0 +1,19 @@
+[package]
+name = "trogonai_dylint_driver"
+version = "0.1.0"
+description = "Dependency manifest for the Bazel Dylint driver; Cargo never builds it"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The shared lint library's own dependencies, at the versions its tag pins.
+[dependencies]
+clippy_utils = "=0.1.97"
+dylint_linting = "6.0.1"
+
+# A separate workspace root, like trogonai_dylint, so the root workspace never
+# picks it up.
+[workspace]

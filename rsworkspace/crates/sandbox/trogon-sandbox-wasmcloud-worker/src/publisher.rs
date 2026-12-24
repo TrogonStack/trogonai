@@ -1,9 +1,11 @@
-use oci_client::client::{ClientConfig, ClientProtocol, Config, ImageLayer};
+use std::time::Duration;
+
+use oci_client::Reference;
+use oci_client::client::{ClientProtocol, Config, ImageLayer};
 use oci_client::manifest::OciImageManifest;
 use oci_client::secrets::RegistryAuth;
-use oci_client::{Client, Reference};
 use serde::Serialize;
-use trogon_sandbox_oci::is_loopback_registry;
+use trogon_sandbox_oci::{REGISTRY_IDLE_TIMEOUT, RegistryClient, is_loopback_registry};
 
 use crate::constants;
 use crate::constants::{HANDLER_INTERFACE, WASM_CONFIG_MEDIA_TYPE, WASM_LAYER_MEDIA_TYPE};
@@ -18,7 +20,7 @@ use crate::{ComposedComponent, PublishError, PublishedImage};
 #[derive(Clone)]
 pub struct Publisher {
     registry: String,
-    client: Client,
+    client: RegistryClient,
 }
 
 #[derive(Serialize)]
@@ -41,16 +43,17 @@ struct ComponentInfo {
 impl Publisher {
     /// `registry` is `host` or `host:port`.
     pub fn new(registry: impl Into<String>) -> Self {
-        let registry = registry.into();
+        Self::with_idle_timeout(registry.into(), REGISTRY_IDLE_TIMEOUT)
+    }
+
+    /// A publisher that abandons a request that makes no progress for `idle`.
+    fn with_idle_timeout(registry: String, idle: Duration) -> Self {
         let protocol = if is_loopback_registry(&registry) {
             ClientProtocol::HttpsExcept(vec![registry.clone()])
         } else {
             ClientProtocol::Https
         };
-        let client = Client::new(ClientConfig {
-            protocol,
-            ..Default::default()
-        });
+        let client = RegistryClient::new(protocol, idle);
         Self { registry, client }
     }
 
@@ -84,11 +87,12 @@ impl Publisher {
 
         let auth = RegistryAuth::Anonymous;
         self.client
-            .push(&reference, std::slice::from_ref(&layer), config, &auth, Some(manifest))
+            .push(&reference, std::slice::from_ref(&layer), config, &auth, manifest)
             .await
             .map_err(PublishError::Push)?;
         let digest = self
             .client
+            .requests()
             .fetch_manifest_digest(&reference, &auth)
             .await
             .map_err(PublishError::Digest)?;

@@ -1,7 +1,9 @@
 use crate::assignments::Assignments;
 use crate::board::{ChannelPath, Principal};
+use crate::definition_id::valid_definition_id;
 pub use crate::field_value::FieldValue;
 use crate::field_value::valid_date;
+use crate::workflow_step::WorkflowStepId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +85,7 @@ pub struct Issue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_origin: Option<String>,
     pub id: String,
+    pub thread_id: String,
     pub number: u64,
     pub revision: u64,
     #[serde(default)]
@@ -94,6 +97,10 @@ pub struct Issue {
     pub reopened_at_ms: Option<u64>,
     #[serde(flatten)]
     pub data: NewIssue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_step_id: Option<WorkflowStepId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +115,7 @@ pub enum IssueChange {
     Title(String),
     Body(String),
     Status(IssueStatus),
+    WorkflowStep(WorkflowStepId),
     Assignees(BTreeSet<String>),
     VerifiedAssignees {
         ids: BTreeSet<String>,
@@ -126,8 +134,10 @@ pub enum IssueChange {
     },
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IssueError {
+    #[error("issue admission attempt cancelled")]
+    AdmissionCancelled,
     #[error("invalid {0}")]
     Invalid(&'static str),
     #[error("issue not found")]
@@ -136,12 +146,17 @@ pub enum IssueError {
     RevisionConflict,
     #[error("idempotency key belongs to a different issue request")]
     KeyConflict,
+    #[error("issue is locked for transfer {transfer_id}")]
+    TransferLocked { transfer_id: String },
     #[error("duplicate references form a cycle")]
     DuplicateCycle,
 }
 
 impl NewIssue {
     pub fn validate(&self) -> Result<(), IssueError> {
+        if !self.tenant.valid_ids() {
+            return Err(IssueError::Invalid("tenant assignment ID"));
+        }
         if self.issue_type.is_some() && self.tenant.issue_type.is_some() {
             return Err(IssueError::Invalid(
                 "issue has both a board-local and tenant issue type",
@@ -224,6 +239,10 @@ impl Issue {
                     updated.data.status.clone_from(v);
                     "status"
                 }
+                IssueChange::WorkflowStep(id) => {
+                    updated.workflow_step_id = Some(id.clone());
+                    "workflow_step"
+                }
                 IssueChange::Assignees(v) => {
                     updated.data.assignees.clone_from(v);
                     "assignees"
@@ -260,6 +279,9 @@ impl Issue {
                     "issue_type"
                 }
                 IssueChange::TenantField { id, value } => {
+                    if !valid_definition_id(id) {
+                        return Err(IssueError::Invalid("tenant field ID"));
+                    }
                     if !fields.insert(format!("tenant_field:{id}")) {
                         return Err(IssueError::Invalid("repeated tenant field"));
                     }
@@ -312,6 +334,17 @@ impl Issue {
         updated.updated_at_ms = now.max(self.updated_at_ms);
         if !self.is_open() && updated.is_open() {
             updated.reopened_at_ms = Some(updated.updated_at_ms);
+        }
+        let was_started = self.is_open() && self.data.status.category() == "started";
+        let is_started = updated.is_open() && updated.data.status.category() == "started";
+        if is_started {
+            updated.started_at_ms = if was_started {
+                self.started_at_ms.or(Some(self.updated_at_ms))
+            } else {
+                Some(now.max(self.updated_at_ms))
+            };
+        } else if updated.is_open() {
+            updated.started_at_ms = None;
         }
         Ok(updated)
     }

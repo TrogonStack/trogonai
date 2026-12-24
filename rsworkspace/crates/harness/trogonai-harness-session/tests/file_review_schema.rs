@@ -1,4 +1,5 @@
 //! Legacy execution bytes must retain their meaning when captured reviews are added.
+#![allow(clippy::unwrap_used)]
 
 use trogonai_harness_session::durable_turn::{durable_execution_json, parse_durable_execution};
 use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep};

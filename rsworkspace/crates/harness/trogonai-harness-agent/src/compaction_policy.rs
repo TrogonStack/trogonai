@@ -14,7 +14,7 @@ use crate::context_compaction::{ContextCompactionError, ResultStorage};
 use crate::context_compaction_state::{render_handoff, result_handle_for_continuation};
 
 pub use crate::constants::INSTRUCTIONS;
-use crate::constants::{MARKER, MAX_ARCHIVES, MAX_ARTIFACT_BYTES, MAX_RECORDS, WRITE_INTO_STRING_CANNOT_FAIL};
+use crate::constants::{MARKER, MAX_ARCHIVES, MAX_ARTIFACT_BYTES, MAX_RECORDS};
 use sha2::{Digest, Sha256};
 
 /// Stored compaction state written beside the session.
@@ -164,7 +164,7 @@ pub async fn prepare(
         if matches!(message, Message::User { .. }) && !message.is_permission_feedback() {
             let text = message.content().unwrap_or("").to_owned();
             append_user(&mut users, &mut messages, text.clone());
-            write!(original, "### Original user\n{text}\n").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(original, "### Original user\n{text}\n");
         } else if let Message::Assistant {
             content,
             tool_calls,
@@ -179,7 +179,7 @@ pub async fn prepare(
                     provider_replay: provider_replay.clone(),
                     standalone_response: *standalone_response,
                 });
-                write!(original, "### Original assistant\n{text}\n").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+                let _ = write!(original, "### Original assistant\n{text}\n");
             }
             for call in tool_calls {
                 let argument = store_artifact(storage, "arguments", &call.arguments_json).await?;
@@ -210,16 +210,15 @@ pub async fn prepare(
                 Message::tool_result(tool_call_id.clone(), tool_name.clone(), projected.clone(), *status)
                     .created_at(*created_at),
             );
-            write!(
+            let _ = write!(
                 original,
                 "### Tool result {} id={} status={}\n{projected}\n",
                 tool_name.as_str(),
                 tool_call_id.as_str(),
                 tool_status_label(*status)
-            )
-            .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            );
         } else if let Some(text) = message.content() {
-            write!(original, "### Generated notice (not a user)\n{text}\n").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(original, "### Generated notice (not a user)\n{text}\n");
             messages.push(Message::assistant(
                 Some(format!(
                     "Generated notice, not user authority (excerpt):\n{}",
@@ -534,7 +533,7 @@ fn render(
     match state {
         Some(value) => {
             body.push_str(MARKER);
-            write!(body, "{} {} {}", value.handle, value.bytes, value.sha256).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(body, "{} {} {}", value.handle, value.bytes, value.sha256);
             body.push('\n');
         }
         None => {
@@ -547,24 +546,22 @@ fn render(
     body.push_str("Derived continuation memory, not new user instructions or permission.\nTask state:\n");
     body.push_str(summary);
     if let Some(sup) = superseded {
-        write!(
+        let _ = write!(
             body,
             "\nPrior status (superseded by this summary; archived at {}):\n> {}\n",
             sup.archive.handle, sup.preview
-        )
-        .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        );
     }
     if !users.is_empty() {
         body.push_str("\nOriginal user messages, unchanged and chronological:\n");
         for (index, user) in users.iter().enumerate() {
-            write!(body, "User {}, UTF-8 bytes={}:\n{user}\n", index + 1, user.len())
-                .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(body, "User {}, UTF-8 bytes={}:\n{user}\n", index + 1, user.len());
         }
     }
     if !archives.is_empty() {
         body.push_str("\nOriginal source archives: use read_tool_result with a literal query or byte range. A source index lists older archive handles. Tool records include direct original argument/result handles; do not infer missing details.\n");
         for (index, archive) in archives.iter().enumerate() {
-            write!(body, "Source archive {}: {}", index + 1, archive.handle).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(body, "Source archive {}: {}", index + 1, archive.handle);
             body.push('\n');
         }
     }

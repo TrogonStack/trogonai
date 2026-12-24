@@ -1,5 +1,7 @@
 //! URL epochs belong only to admitted manual completion responders.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_mcp::call_result::{InputOrigin, InputRequired};
 use trogonai_harness_mcp::elicitation::Capabilities;
 use trogonai_harness_mcp::runtime::{InputResponder, RuntimeError};

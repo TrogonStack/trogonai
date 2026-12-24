@@ -3,6 +3,8 @@
 //! flow, an approved write lands on disk and a rejected one does not, and
 //! startup refuses what it cannot serve safely.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -81,15 +83,15 @@ impl Drop for Workspace {
 }
 
 fn write_artifact() -> PathBuf {
-    required_component("trogonai-write-tool.wasm").expect("component required")
+    required_component("trogonai-write-tool.wasm")
 }
 
 fn edit_artifact() -> PathBuf {
-    required_component("trogonai-edit-tool.wasm").expect("component required")
+    required_component("trogonai-edit-tool.wasm")
 }
 
 fn create_folder_artifact() -> PathBuf {
-    required_component("trogonai-create-folder-tool.wasm").expect("component required")
+    required_component("trogonai-create-folder-tool.wasm")
 }
 
 async fn folder_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -104,7 +106,7 @@ async fn folder_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> 
 }
 
 fn delete_artifact() -> PathBuf {
-    required_component("trogonai-delete-tool.wasm").expect("component required")
+    required_component("trogonai-delete-tool.wasm")
 }
 
 async fn delete_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -112,11 +114,11 @@ async fn delete_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> 
 }
 
 fn rename_artifact() -> PathBuf {
-    required_component("trogonai-rename-tool.wasm").expect("component required")
+    required_component("trogonai-rename-tool.wasm")
 }
 
 fn copy_artifact() -> PathBuf {
-    required_component("trogonai-copy-tool.wasm").expect("component required")
+    required_component("trogonai-copy-tool.wasm")
 }
 
 async fn move_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -307,7 +309,7 @@ async fn drive_turn_with_parent(
     permission_mode: Option<&str>,
     parent_exists: bool,
 ) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();
@@ -517,6 +519,7 @@ async fn a_staged_component_write_may_create_its_missing_parent() -> anyhow::Res
     // The missing directory is part of what is approved; staging creates nothing.
     let staged = state
         .stage_host_mutation(request.clone())
+        .await
         .map_err(|error| anyhow::anyhow!("missing-parent stage: {error:?}"))?;
     HostStagedMutation::drop(&mut state, staged)?;
     assert!(!workspace.0.join("out").exists());
@@ -524,6 +527,7 @@ async fn a_staged_component_write_may_create_its_missing_parent() -> anyhow::Res
     request.id = "existing-parent".to_owned();
     let staged = state
         .stage_host_mutation(request)
+        .await
         .map_err(|error| anyhow::anyhow!("existing-parent stage: {error:?}"))?;
     HostStagedMutation::drop(&mut state, staged)?;
     assert!(!workspace.0.join(TARGET).exists());

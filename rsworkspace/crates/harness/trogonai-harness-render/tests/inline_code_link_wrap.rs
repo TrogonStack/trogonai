@@ -1,5 +1,7 @@
 //! A link in inline code keeps one identity across the rows it wraps onto.
 
+#![allow(clippy::expect_used)]
+
 use trogonai_harness_render::assistant_wrap::wrap_transcript_assistant_text_interruptible;
 use trogonai_harness_terminal::engine::Grid;
 use trogonai_harness_text::markdown_ansi::Theme;

@@ -81,25 +81,28 @@ pub fn encode(history: &[HistoryTurn], usage: ProviderUsage) -> Result<Vec<u8>, 
 /// [`CheckpointError`] when the blob is truncated, tampered with, or not a
 /// checkpoint this runtime understands.
 pub fn decode(bytes: &[u8]) -> Result<DecodedCheckpoint, CheckpointError> {
-    if bytes.len() < HEADER_BYTES || bytes.len() > MAX_CHECKPOINT_BYTES {
+    if bytes.len() > MAX_CHECKPOINT_BYTES {
         return Err(CheckpointError::CorruptCheckpoint);
     }
-    if bytes.get(..MAGIC.len()) != Some(MAGIC) {
+    let Some((header, payload)) = bytes.split_first_chunk::<HEADER_BYTES>() else {
+        return Err(CheckpointError::CorruptCheckpoint);
+    };
+    let [m0, m1, m2, m3, v0, v1, r0, r1, l0, l1, l2, l3, ref stored_digest @ ..] = *header;
+    if [m0, m1, m2, m3] != *MAGIC {
         return Err(CheckpointError::CorruptCheckpoint);
     }
-    if u16::from_le_bytes(bytes[4..6].try_into().expect("version field")) != VERSION {
+    if u16::from_le_bytes([v0, v1]) != VERSION {
         return Err(CheckpointError::UnsupportedCheckpointVersion);
     }
-    if u16::from_le_bytes(bytes[6..8].try_into().expect("reserved field")) != 0 {
+    if u16::from_le_bytes([r0, r1]) != 0 {
         return Err(CheckpointError::CorruptCheckpoint);
     }
-    let payload_len = u32::from_le_bytes(bytes[8..12].try_into().expect("length field")) as usize;
-    if payload_len != bytes.len() - HEADER_BYTES {
+    let payload_len = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
+    if payload_len != payload.len() {
         return Err(CheckpointError::CorruptCheckpoint);
     }
-    let payload = &bytes[HEADER_BYTES..];
     let digest = Sha256::digest(payload);
-    if digest.as_slice() != &bytes[12..HEADER_BYTES] {
+    if digest.as_slice() != stored_digest {
         return Err(CheckpointError::CorruptCheckpoint);
     }
 

@@ -60,7 +60,7 @@ impl ScriptedContractChecker {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().expect("scripted contract checker poisoned")
+        crate::lock(&self.state)
     }
 }
 

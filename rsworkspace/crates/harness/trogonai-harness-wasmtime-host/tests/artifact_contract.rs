@@ -1,5 +1,7 @@
 //! Scoped artifact and image service contract regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 const ARTIFACTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wit/artifacts.wit"));
 const WORLDS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wit/worlds.wit"));
 const STORAGE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/storage.rs"));

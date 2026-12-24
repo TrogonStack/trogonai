@@ -268,6 +268,15 @@ enum AuthorizedTargets<'c> {
     Prepared(Box<PreparedFileMutation<'c>>),
 }
 
+/// The change an authorization carries: prepared here, or staged by the host.
+#[derive(Debug)]
+pub enum AuthorizedChange<'a, 'c> {
+    /// The guest prepared the change and holds it in full.
+    Prepared(&'a PreparedFileMutation<'c>),
+    /// The host staged the change; the guest knows it by the host's preview.
+    Retained(&'a trogonai_harness_contracts::RetainedMutation),
+}
+
 /// A mutation that has been admitted, with whatever the admission produced.
 #[derive(Debug)]
 pub struct FileExecutionAuthorization<'c> {
@@ -338,13 +347,24 @@ impl<'c> FileExecutionAuthorization<'c> {
         })
     }
 
+    /// The change this authorization carries, if admission got that far.
+    ///
+    /// A change the host staged is the one that lands, so it wins.
+    #[must_use]
+    pub fn change(&self) -> Option<AuthorizedChange<'_, 'c>> {
+        self.retained
+            .as_ref()
+            .map(AuthorizedChange::Retained)
+            .or_else(|| self.prepared().map(AuthorizedChange::Prepared))
+    }
+
     /// The preview shared by native and retained mutations.
     #[must_use]
     pub fn preview(&self) -> Option<&FileChangePreview<String>> {
-        self.retained
-            .as_ref()
-            .map(|r| r.0.preview())
-            .or_else(|| self.prepared().map(PreparedFileMutation::preview))
+        self.change().map(|change| match change {
+            AuthorizedChange::Prepared(prepared) => prepared.preview(),
+            AuthorizedChange::Retained(retained) => retained.0.preview(),
+        })
     }
 
     /// The same authorization, carrying the mutation that was prepared from it.

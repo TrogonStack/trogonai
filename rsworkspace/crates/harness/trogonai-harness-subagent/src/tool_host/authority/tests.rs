@@ -44,6 +44,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             })))
             .expect("distinct tool names");
     }

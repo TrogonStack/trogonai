@@ -32,12 +32,15 @@ use nix::libc;
 use tokio::process::{Child, Command};
 use trogon_sandbox_contract::{NetworkPolicy, TenantId};
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
+use trogon_sandbox_egress_proxy::start_budget::{self, CpuUse};
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+#[cfg(unix)]
+use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 #[cfg(target_os = "linux")]
 use crate::constants::SOCKET_NAME;
-use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL, READY_TIMEOUT};
+use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL};
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
 use crate::network_policy_needs::NetworkPolicyNeeds;
@@ -48,6 +51,8 @@ use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvi
 #[derive(Debug, Clone)]
 pub struct BrokerEndpoint {
     pub nats_url: String,
+    /// The NATS credentials file the proxy authenticates to the broker with.
+    pub nats_creds_file: Option<PathBuf>,
     pub tenant: TenantId,
     /// The committed policy revision the lease's credential fetches carry.
     pub fence: Option<trogon_sandbox_contract::PolicyFence>,
@@ -88,6 +93,7 @@ pub struct LeaseProxy {
     token: LeaseProxyToken,
     ca_file: Option<PathBuf>,
     child: Child,
+    cpu_use: fn(u32) -> CpuUse,
 }
 
 impl LeaseProxy {
@@ -185,14 +191,30 @@ impl LeaseProxy {
             token,
             ca_file: expose_ca.then_some(paths.ca_file),
             child,
+            cpu_use: CpuUse::of,
         };
-        proxy.wait_until_serving().await?;
+        if let Err(error) = proxy.wait_until_serving().await {
+            proxy.stop().await;
+            #[cfg(unix)]
+            if let Some(written) = handoff_written
+                && tokio::time::timeout(HANDOFF_CLEANUP_TIMEOUT, written).await.is_err()
+            {
+                tracing::warn!(
+                    "the secret handoff writer is still blocked after the lease proxy failed to start; leaving it to finish on its own"
+                );
+            }
+            return Err(error);
+        }
         #[cfg(unix)]
         if let Some(written) = handoff_written {
-            written
+            let handoff = written
                 .await
-                .context("the secret handoff task failed")?
-                .context("handing the secrets to the lease proxy")?;
+                .context("the secret handoff task failed")
+                .and_then(|result| result.context("handing the secrets to the lease proxy"));
+            if let Err(error) = handoff {
+                proxy.stop().await;
+                return Err(error);
+            }
         }
         Ok(proxy)
     }
@@ -246,6 +268,16 @@ impl LeaseProxy {
         self.child.wait().await
     }
 
+    /// Kills the proxy and waits for it to be reaped, so a failed start leaves no process behind.
+    async fn stop(&mut self) {
+        if let Err(error) = self.child.start_kill() {
+            tracing::warn!(%error, "stopping the lease proxy failed");
+        }
+        if let Err(error) = self.child.wait().await {
+            tracing::warn!(%error, "waiting for the lease proxy to exit failed");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn is_serving(&self) -> bool {
         socket_is_owner_only(&self.socket)
@@ -257,7 +289,7 @@ impl LeaseProxy {
     }
 
     async fn wait_until_serving(&mut self) -> anyhow::Result<()> {
-        let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+        let started = tokio::time::Instant::now();
         loop {
             if let Some(status) = self.child.try_wait()? {
                 anyhow::bail!("the lease proxy exited before serving: {status}");
@@ -265,10 +297,9 @@ impl LeaseProxy {
             if self.is_serving() {
                 return Ok(());
             }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the lease proxy did not start serving within {READY_TIMEOUT:?}"
-            );
+            start_budget::check(started.elapsed(), || {
+                self.child.id().map(self.cpu_use).unwrap_or_default()
+            })?;
             tokio::time::sleep(READY_POLL).await;
         }
     }
@@ -368,6 +399,9 @@ fn proxy_command(
         command
             .env("EGRESS_PROXY_CREDENTIAL_BROKER_NATS_URL", &broker.nats_url)
             .env("EGRESS_PROXY_CREDENTIAL_BROKER_TENANT_ID", broker.tenant.as_str());
+        if let Some(creds_file) = &broker.nats_creds_file {
+            command.env("EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE", creds_file);
+        }
         if let Some(fence) = &broker.fence {
             command
                 .env("EGRESS_PROXY_CREDENTIAL_BROKER_LEASE_ID", fence.lease_id.as_str())

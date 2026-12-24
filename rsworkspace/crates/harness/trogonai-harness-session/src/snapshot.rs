@@ -3,8 +3,6 @@
 //! Every document is declared as a struct, so the key order is held by the type
 //! rather than by the order of the writes.
 
-use crate::constants::SERIALIZE_CANNOT_FAIL;
-use crate::constants::SNAPSHOT_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 use crate::constants::TERMINAL_SAFE_NO_CEILING;
 use std::fmt::Write as _;
 
@@ -107,9 +105,9 @@ impl<'a> SessionListSnapshot<'a> {
         if self.sessions.is_empty() {
             out.push_str("[sessions] no readable saved sessions\n");
         } else {
-            writeln!(out, "[sessions] {} saved", self.sessions.len()).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[sessions] {} saved", self.sessions.len());
             for entry in self.sessions {
-                write!(out, " - ").expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, " - ");
                 write_terminal_safe(&mut out, entry.display_title());
                 out.push('\n');
                 write_session_list_details(&mut out, entry);
@@ -122,11 +120,10 @@ impl<'a> SessionListSnapshot<'a> {
                     SessionListScope::AllWorkspaces => "--all ",
                     SessionListScope::CurrentWorkspace => "",
                 };
-                writeln!(
+                let _ = writeln!(
                     out,
                     "[sessions] more saved sessions; continue with `trogonai-agent sessions {scope}--cursor {cursor}`"
-                )
-                .expect(WRITE_CANNOT_FAIL);
+                );
             }
             Some(Continuation::Unavailable) => {
                 out.push_str("[sessions] more saved sessions\n");
@@ -136,12 +133,11 @@ impl<'a> SessionListSnapshot<'a> {
 
         if self.skipped_invalid > 0 {
             let plural = if self.skipped_invalid == 1 { "" } else { "s" };
-            writeln!(
+            let _ = writeln!(
                 out,
                 "[sessions] warning: skipped {} unreadable saved session{plural}; run `trogonai-agent doctor` for recovery guidance",
                 self.skipped_invalid
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
 
         out
@@ -158,24 +154,23 @@ impl<'a> SessionListSnapshot<'a> {
             next_cursor: self.more.map(Continuation::cursor),
             sessions: self.sessions.iter().map(SessionEntryJson::of).collect(),
         };
-        serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL)
+        crate::plain_json::plain_text(&document)
     }
 }
 
 /// The second line a listing prints for one session.
 fn write_session_list_details(out: &mut String, entry: &SessionSummary) {
     let turns = if entry.history_len == 1 { "turn" } else { "turns" };
-    write!(out, "   id={} | {} {turns}", entry.id, entry.history_len,).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "   id={} | {} {turns}", entry.id, entry.history_len,);
     if let Some(label) = entry.conversation_language.session_list_label() {
-        write!(out, " | ").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " | ");
         write_terminal_safe(out, &label);
     }
-    writeln!(
+    let _ = writeln!(
         out,
         " | updated {}",
         format_session_list_timestamp(entry.updated_at_ms.as_millis())
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 }
 
 fn write_terminal_safe(out: &mut String, raw: &str) {
@@ -269,7 +264,7 @@ impl<'a> SessionSummarySnapshot<'a> {
     pub fn render_json(&self) -> String {
         let mut document = SessionEntryJson::of(self.summary);
         document.kind = Some("session_summary");
-        serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL)
+        crate::plain_json::plain_text(&document)
     }
 }
 
@@ -304,11 +299,11 @@ impl<'a> SessionDetailSnapshot<'a> {
         let session = self.session;
         let mut out = String::new();
 
-        writeln!(out, "[session] {}", session.id).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "created_at_ms: {}", session.created_at.as_millis()).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "updated_at_ms: {}", session.updated_at.as_millis()).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "language: {}", session.conversation_language).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "history_len: {}", session.history.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[session] {}", session.id);
+        let _ = writeln!(out, "created_at_ms: {}", session.created_at.as_millis());
+        let _ = writeln!(out, "updated_at_ms: {}", session.updated_at.as_millis());
+        let _ = writeln!(out, "language: {}", session.conversation_language);
+        let _ = writeln!(out, "history_len: {}", session.history.len());
 
         if session.history.is_empty() {
             out.push_str("\n(no history yet)\n");
@@ -316,7 +311,7 @@ impl<'a> SessionDetailSnapshot<'a> {
         }
 
         for (index, turn) in session.history.iter().enumerate() {
-            writeln!(out, "\n[turn {}]", index + 1).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "\n[turn {}]", index + 1);
             write_history_turn_text(&mut out, turn);
         }
 
@@ -336,7 +331,7 @@ impl<'a> SessionDetailSnapshot<'a> {
             conversation_language: session.conversation_language.as_str(),
             history: session.history.iter().map(history_turn_report_json).collect(),
         };
-        serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL)
+        crate::plain_json::plain_text(&document)
     }
 }
 
@@ -404,7 +399,7 @@ impl<'a> SessionMigrationSnapshot<'a> {
             source_schema_version: self.result.source_schema_version,
             source_bytes: self.result.source_bytes,
         };
-        serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL)
+        crate::plain_json::plain_text(&document)
     }
 }
 
@@ -502,7 +497,7 @@ impl<'a> SessionRecoverySnapshot<'a> {
             status: recovery_status_label(self.result.status),
             history_turns: self.result.history_len,
         };
-        serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL)
+        crate::plain_json::plain_text(&document)
     }
 }
 

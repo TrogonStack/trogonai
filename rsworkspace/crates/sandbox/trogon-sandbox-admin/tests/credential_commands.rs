@@ -12,7 +12,7 @@ use tokio::process::Command;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_admin::credential;
 use trogon_sandbox_admin::{AdminError, Console};
-use trogon_sandbox_contract::{CredentialId, CredentialProvider, CredentialScope, ShortLivedToken, TenantId, TokenId};
+use trogon_sandbox_contract::{CredentialId, CredentialProvider, CredentialScope, TenantId, TokenId};
 use trogon_sandbox_credential_broker::{
     BrokerService, CredentialBroker, CredentialMaterial, CredentialStore, InMemoryAuditLogger, InMemoryCredentialStore,
     InMemoryTokenStore, InProcessKey, NatsKvCredentialStore, TokenStore,
@@ -210,7 +210,6 @@ async fn revoke_token_invalidates_a_token_through_the_broker() -> TestResult {
             &CredentialScope::RegistryPull {
                 repository_glob: "r/*".to_string(),
             },
-            ShortLivedToken::new("secret-token"),
             std::num::NonZeroU32::new(300).ok_or("zero ttl")?,
         )
         .await?;

@@ -21,6 +21,7 @@ pub enum EgressViolationReason {
     DeciderOverloaded,
     SecretSigv4Unsupported(UnsupportedSigv4Shape),
     SecretSigv4Unsignable,
+    SecretSigv4ForeignKey,
     SecretJwtMalformed,
     SecretJwtClaimsUnmatched,
     OpaqueTunnelRefused,

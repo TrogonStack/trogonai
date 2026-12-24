@@ -1,15 +1,20 @@
 //! Drives the real `trogonai-agent ask` binary against the scripted provider and
 //! reads the first model request: a run with no MCP server configured is told
-//! nothing about MCP and offered none of its tools, while a run with one, or
-//! with skills the catalog had to leave out, keeps what it needs.
+//! nothing about MCP and offered none of its tools, while a run with one keeps
+//! search only when a tool was left out of the first request, and a run with
+//! skills the catalog had to leave out keeps `capability_search`.
+#![allow(clippy::expect_used)]
 
-use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -19,7 +24,7 @@ const MCP_ONLY_TOOLS: [&str; 3] = ["mcp_select_tool", "capability_search", "mcp_
 
 /// `global` goes before `ask`, where global flags such as `--context-limit` belong.
 fn ask(profile: &Profile, global: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .args(global)
         .args(["ask", "--no-save", "--", "Answer the fixture request."])
         .env_clear()
@@ -72,7 +77,7 @@ fn mentions_the_mcp_catalog(request: &Value) -> bool {
 }
 
 fn configure_a_server(profile: &Profile) {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
+    let fixture = fixture::path("mcp_large_text_server.py");
     private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{
@@ -115,15 +120,34 @@ fn a_run_with_no_mcp_server_mentions_no_mcp_and_offers_no_mcp_tools() {
 }
 
 #[test]
-fn a_configured_server_keeps_the_catalog_and_its_tools() {
+fn a_server_whose_tools_all_fit_up_front_needs_no_search() {
     let request = first_request("mcp-present", &[], configure_a_server);
+    let tools = declared_tools(&request);
+
+    assert!(mentions_the_mcp_catalog(&request));
+    assert!(tools.iter().any(|tool| tool == "mcp_bulk_large"), "{tools:?}");
+    for name in ["mcp_select_tool", "capability_search"] {
+        assert!(
+            !tools.iter().any(|tool| tool == name),
+            "{name} is offered with nothing left to find: {tools:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_left_out_of_the_upfront_budget_keeps_search() {
+    let request = first_request(
+        "mcp-present-deferred",
+        &["--context-limit", "mcp_upfront_schema_bytes=0"],
+        configure_a_server,
+    );
     let tools = declared_tools(&request);
 
     assert!(mentions_the_mcp_catalog(&request));
     for name in ["mcp_select_tool", "capability_search"] {
         assert!(
             tools.iter().any(|tool| tool == name),
-            "{name} is missing with a server configured: {tools:?}"
+            "{name} is missing with a server's tools deferred: {tools:?}"
         );
     }
 }

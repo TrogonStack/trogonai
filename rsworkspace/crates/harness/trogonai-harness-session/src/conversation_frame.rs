@@ -21,6 +21,8 @@ pub enum ConversationEventKind {
     ReplyUsage,
     /// The task contract the session is held to.
     TaskContract,
+    /// The transcript an accepted model call was sent in place of the assembled one.
+    TranscriptAdopted,
     /// Trusted execution context retained separately from user speech.
     ContextState,
     /// Provenance-bearing external data, separate from trusted context.
@@ -134,10 +136,10 @@ pub(crate) fn parse_event_kind(
     schema_version: u8,
 ) -> Result<ConversationEventKind, ConversationFrameError> {
     let object = event.as_object().ok_or(ConversationFrameError::InvalidFrame)?;
-    if object.len() != 1 {
+    let mut entries = object.iter();
+    let (Some((name, payload)), None) = (entries.next(), entries.next()) else {
         return Err(ConversationFrameError::InvalidFrame);
-    }
-    let (name, payload) = object.iter().next().expect("one key");
+    };
     match name.as_str() {
         "component_publication"
             if schema_version >= 2 && payload.as_object().is_some_and(serde_json::Map::is_empty) =>
@@ -159,6 +161,11 @@ pub(crate) fn parse_event_kind(
         "task_contract" if schema_version >= 2 => {
             crate::task_contract::TaskContractRecord::parse(payload).ok_or(ConversationFrameError::InvalidFrame)?;
             Ok(ConversationEventKind::TaskContract)
+        }
+        "transcript_adopted" if schema_version >= 2 => {
+            crate::adopted_transcript::AdoptedTranscriptRecord::parse(payload)
+                .ok_or(ConversationFrameError::InvalidFrame)?;
+            Ok(ConversationEventKind::TranscriptAdopted)
         }
         "external_observation" if schema_version == 4 => {
             let value: trogonai_harness_types::external_observation::ExternalObservation =
@@ -272,6 +279,9 @@ fn validate_tool_call(payload: &Value) -> Result<(), ConversationFrameError> {
     if let Some(value) = optional_field(payload, "provisional_id") {
         validate_identity(value.as_str())?;
     }
+    if let Some(issued) = payload.get("issued_as") {
+        validate_issued_call(issued)?;
+    }
     if let Some(value) = optional_field(payload, "provider_result") {
         let text = value.as_str().ok_or(ConversationFrameError::InvalidFrame)?;
         if text.len() > MAX_CONVERSATION_ARGUMENTS_BYTES {
@@ -280,6 +290,20 @@ fn validate_tool_call(payload: &Value) -> Result<(), ConversationFrameError> {
         validate_utf8(text)?;
     }
     Ok(())
+}
+
+/// The provider's own id for a call the runtime renamed: an object naming the id and the route
+/// (provider and model) that issued it, the same shape typed decoding reads.
+fn validate_issued_call(issued: &Value) -> Result<(), ConversationFrameError> {
+    let issued = issued.as_object().ok_or(ConversationFrameError::InvalidFrame)?;
+    validate_identity(issued.get("id").and_then(Value::as_str))?;
+    let source = issued
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or(ConversationFrameError::InvalidFrame)?;
+    let provider = source.get("provider").ok_or(ConversationFrameError::InvalidFrame)?;
+    trogonai_harness_types::provider::parse_saved(provider).map_err(|_| ConversationFrameError::InvalidFrame)?;
+    validate_identity(source.get("model").and_then(Value::as_str))
 }
 
 fn validate_tool_result(payload: &Value) -> Result<(), ConversationFrameError> {

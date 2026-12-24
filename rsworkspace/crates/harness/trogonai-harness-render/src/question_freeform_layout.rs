@@ -44,7 +44,8 @@ pub use constants::OPTION_ROW_INDENT;
 
 /// Width of an option's indentation and one-based ordinal.
 pub fn option_prefix_width(index: usize) -> usize {
-    let ordinal = index.checked_add(1).expect("option ordinal overflow");
+    // Only `usize::MAX` saturates, and its ordinal has as many digits as the one past it.
+    let ordinal = NonZeroUsize::MIN.saturating_add(index);
     let ordinal_width = ordinal.ilog10() as usize + 3;
     OPTION_ROW_INDENT.len() + if ordinal_width <= 16 { ordinal_width } else { 0 }
 }

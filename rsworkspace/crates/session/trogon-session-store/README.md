@@ -1,9 +1,8 @@
-# Session creation and delegation persistence
+# Session creation, delegation and turn messages
 
-This crate owns a bounded Session creation and child-delegation persistence
-profile using the canonical Session protobuf facts and the existing decider
-stream read and append traits. It records creation and dispatch intent. It does
-not start an execution attempt or make a child runnable.
+This crate records Session creation, child delegation, user messages and
+assistant starts and outcomes using the canonical Session protobuf facts
+and decider stream traits. The caller owns launch and child scheduling.
 
 `SessionRuntime` requires a `SessionAdmission` owner and a `SessionFactCodec`.
 The application must supply authenticated caller and current resource policy,
@@ -51,11 +50,85 @@ force. Reauthorization cannot extend an already-held lease or the operation's
 
 The supported history contains Session genesis, optional creation-time parent
 lineage, delegation dispatches, child-delegation reservations, ordinary attempt
-start, Ready and end facts, and Session terminal facts. Attempt fold checks
-preserve the monotonic attempt number, exact predecessor, immutable plan and
-Ready-after-start relationship. Original attempt and Ready bytes are passed to
-the admission owner. A reference claiming Ready is not attestation verification.
+start, Ready and end facts, user messages, assistant starts and outcomes
+after Ready, and Session terminal facts. Attempt fold checks preserve the monotonic attempt number,
+exact predecessor, immutable plan and Ready-after-start relationship. The
+admission owner receives the original attempt and Ready bytes. A Ready
+reference alone cannot establish attestation.
 Checkpoint restoration and other event families are refused by this profile.
+
+`ReadyAttemptEvidence::new_turn_starts()` returns authenticated
+`AssistantMessageStarted` facts for turns first seen in the current Ready
+attempt. Ending an attempt clears its starts from the result. Message IDs
+remain unique across the Session, and another start on a prior turn cannot
+make it a new turn. Use `pending_turn_starts()` for managed dispatch.
+It excludes turns with any start whose authenticated event ID does not
+match the current attempt, even if the fact arrived after replacement.
+It also excludes settled turns and turns with disputed outcomes.
+
+## Record a single text turn
+
+After Ready, call `SessionRuntime::record_user_message` with the authenticated
+principal, Session key, current attempt ID, plan digest and original
+`RecordUserMessage` bytes. The input requires a `UserMessageAuthority`
+lease. Supply one nonempty text block, a user role, a creation timestamp
+and a canonical non-nil message UUID. Omit citations, model and token usage.
+Wait for confirmation before starting the generation with the same turn ID
+and a distinct assistant message UUID.
+
+`ReadyAttemptEvidence::prompt_digest(turn_id)` returns SHA-256 of the
+exact UTF-8 text. The projection preserves whitespace and excludes
+unrecorded turns, prior attempts and competing prompts, even if distinct
+messages carry identical text. Keep this digest inside the authorization
+boundary. A short prompt can be guessed from its digest.
+
+Call `SessionRuntime::start_assistant_message` with the authenticated
+principal, Session key, current attempt ID, plan digest and original
+`StartAssistantMessage` bytes. The single-generation profile accepts a
+fresh turn and a canonical non-nil UUID as the message ID. It requires
+a separate `AssistantStartAuthority` lease alongside live source and
+plan leases. The receipt is the observed stream position. Provider
+access still requires a grant and live policy checks.
+
+The event ID binds the Session subject, command type, issuing attempt,
+message UUID and batch index. The writer appends with `Any` and reads
+back the authenticated bytes under the same leases. Retry an uncertain
+write with the same attempt and exact original bytes. Changed bytes or a
+second message of the same role on a known turn conflict. Concurrent distinct starts
+can both reach storage under `Any`. The single-prompt gateway refuses
+ambiguous turns. Identical deliveries collapse on replay, and a delayed
+write after the attempt ends cannot establish a new generation.
+
+## Record a terminal result
+
+Use `SessionRuntime::record_assistant_outcome` with the authenticated
+outcome writer, Session key, current Ready attempt ID, plan digest and
+one of the following commands.
+
+- `AssistantOutcomeCommand::Complete` takes original
+  `CompleteAssistantMessage` bytes. Supply the same message ID, turn ID
+  and model as the start, the assistant role, one nonempty text block,
+  a creation timestamp and the end-turn finish reason.
+- `AssistantOutcomeCommand::Fail` takes original `FailAssistantMessage`
+  bytes with the same message and turn IDs, a known failure reason and
+  no free-form detail. Only record a failure the runtime can establish.
+
+The outcome owner authorizes the original result independently on every
+attempt, including retries. The writer checks for a matching start and
+confirms the winning result by reading back the sealed history. Concurrent
+completion and failure commands can both append with `Any`. The first
+valid result in stream order wins. `assistant_outcome(message_id)` reports
+that result. `has_outcome_anomaly(message_id)` flags an orphan, mismatch
+or late competitor. An identical redelivery preserves the first result.
+An uncertain provider response alone cannot establish a failure.
+
+This profile does not yet support a full conversation history.
+
+## Storage limits and recovery
+
+Use `SessionStreamProfile::open_writer` for an authorized writer and
+`open_read_only` for a reader. Both require an existing protected stream
+and snapshot bucket. Configure workload permissions separately.
 
 The native resolver validates the current protected stream configuration on
 each access. The lifecycle reader accepts at most 1,024 facts, a 64 MiB aggregate

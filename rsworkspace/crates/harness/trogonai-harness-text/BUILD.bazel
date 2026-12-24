@@ -1,6 +1,9 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    # The checkpoint archive tests hash and re-encode 64 MiB through this crate,
+    # which unoptimized took longer than Bazel allows a test.
+    optimized = True,
     # The parity tests compare against recorded JSON fixtures.
     compile_data = ["tests/parity/*.json"],
 )

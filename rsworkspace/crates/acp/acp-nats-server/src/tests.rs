@@ -977,7 +977,8 @@ async fn streamable_http_allows_one_reader_per_scope_and_delivers_session_update
     let _core = nats_mock.inject_messages();
     // The connection's client proxy reads `session/update` from CLIENT_OPS.
     let js = MockJetStreamClient::new();
-    js.consumer_factory.set_info(trogon_nats::jetstream::mocks::mock_stream_info(0, 0));
+    js.consumer_factory
+        .set_info(trogon_nats::jetstream::mocks::mock_stream_info(0, 0));
     let (update_consumer, stored_updates) = trogon_nats::jetstream::MockJetStreamConsumer::new();
     js.consumer_factory.add_consumer(update_consumer);
     nats_mock.set_response(
@@ -1204,4 +1205,3 @@ async fn draining_closes_an_upstream_transport_connection_cleanly() {
 
     assert!(result.is_ok(), "a drained connection is a clean close: {result:?}");
 }
-

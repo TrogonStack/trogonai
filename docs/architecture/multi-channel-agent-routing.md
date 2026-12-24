@@ -373,8 +373,9 @@ cannot reach the bot token by sending a file. Outbound is not symmetric:
 `send_attachment` keeps its `object_ref`, because the agent produced that file
 and there is nothing to redeem.
 See [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md).
-`channel-downloader-telegram` is that downloader for Telegram, and
-`channel-downloader-discord` for Discord: each stores the bytes in
+`channel-downloader-telegram` is that downloader for Telegram,
+`channel-downloader-discord` for Discord and `channel-downloader-slack` for
+Slack: each stores the bytes in
 `channel_media_objects_{prefix}` and records `ready` or `failed` in
 `channel_media_{prefix}`. The platform-neutral half, the principal check,
 retries and the record, is `channel-downloader`; a platform supplies only how
@@ -382,8 +383,10 @@ to read its messages' files and how to fetch one. Discord files are named by
 their attachment id and fetched from the signed CDN URL the message carries,
 which expires, so they are fetched as the message arrives. Which Discord
 messages count, and which chat they belong to, is `channel-discord`, shared by
-the bridge and the downloader so the two cannot disagree. The Telegram bridge announces each file as an
-attachment, in the prompt text and in `_meta.attachments`, by its media key;
+the bridge and the downloader so the two cannot disagree; `channel-slack` is
+the same for Slack. Slack files are named by their file id (`F…`) and fetched
+from the private URL the event carries, with the bot token, which is sent only
+to Slack's file host. Every bridge announces each file as an attachment, in the prompt text and in `_meta.attachments`, by its media key;
 media without a caption now prompts the agent too. Telegram sends an album as
 a message per file; those sharing a `media_group_id` are answered as one turn,
 with every file and caption in it, once no more of them have come for a moment.
@@ -538,9 +541,8 @@ that skips it does not see an error: it sees an empty body.
 Things this design commits to that the running system does not do yet. None of
 them change the topology above.
 
-- **Inbound media is Telegram's and Discord's.** Slack drops media and has no
-  downloader yet. A file opens only where the agent host has
-  `channel-media-mcp` and its settings file installed; otherwise the agent
+- **Inbound media needs the agent host's help.** A file opens only where the
+  agent host has `channel-media-mcp` and its settings file installed; otherwise the agent
   is told a file arrived and cannot open it.
 - **Tool calls show only as a status line.** While a tool runs, the reply being
   written ends with `Working: {title}…` (the latest running tool's title, its

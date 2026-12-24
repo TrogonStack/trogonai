@@ -1,5 +1,7 @@
 //! A superseded permission question cannot leave an unanswered callback behind.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use futures_util::FutureExt;
 use std::cell::{Cell, RefCell};

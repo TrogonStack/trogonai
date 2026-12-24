@@ -39,6 +39,10 @@ impl TerminalTitle for NativeTerminalTitle {
 
 /// Strips control characters and bounds a label before it reaches the terminal.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "only whole UTF-8 sequences are copied into the buffer, and it is cut on a character boundary"
+)]
 pub fn sanitized_terminal_title_label<'buf>(
     raw: &str,
     buffer: &'buf mut [u8; TERMINAL_TITLE_MAX_LABEL_BYTES],

@@ -77,7 +77,7 @@ pub const PACKAGE_SUPPORT: &[PackageSupport] = &[
     },
     PackageSupport {
         package: ContractPackage::Hook,
-        version: ContractVersion::V0_2_0,
+        version: ContractVersion::V0_3_0,
         activation: PackageActivation::Active,
     },
     PackageSupport {

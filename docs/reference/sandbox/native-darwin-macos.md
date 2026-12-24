@@ -1,6 +1,22 @@
+---
+pageClass: sandbox-darwin-reference wide-page
+aside: false
+---
+
+<script setup>
+import SandboxDarwinShowcase from '../../.vitepress/theme/SandboxDarwinShowcase.vue'
+</script>
+
 # Native Darwin on macOS: capabilities and acceptance
 
 This reference covers ARM64 Darwin guests running through Virtualization.framework on Apple Silicon. Use the [operator guide](../../how-to/sandbox/run-a-darwin-worker.md) for configuration.
+
+## Explore the guest workflow
+
+Step through a native CLI run and see how a configured Apple Silicon worker
+isolates guests, shares files, forks disks, and grants preview access.
+
+<SandboxDarwinShowcase />
 
 ## Evidence boundary
 
@@ -88,3 +104,9 @@ The requested local qualification is complete for the tested candidate. Separate
 - Snapshot portability to a physical second Mac.
 
 A different image, host executable or device/mount configuration needs its own qualified inputs. Trusted services used shared request/reply inboxes; per-service inbox isolation was not established.
+
+<style scoped>
+:global(.sandbox-darwin-reference .vp-doc table) {
+  overflow-wrap: anywhere;
+}
+</style>

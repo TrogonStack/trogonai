@@ -1,4 +1,5 @@
 //! Durable codec round trips must retain every tool-memory value a caller supplies.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_session::conversation_storage::metadata_from_state;

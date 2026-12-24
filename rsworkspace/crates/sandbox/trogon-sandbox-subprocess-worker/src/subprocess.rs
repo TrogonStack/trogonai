@@ -324,9 +324,8 @@ impl SubprocessWorker {
             }
             EgressRoute::ThroughProxy(policy) => {
                 let broker = if policy.requires_secret_substitution() {
-                    let url = self
-                        .credentials
-                        .as_deref()
+                    let credentials = self.credentials.as_deref();
+                    let url = credentials
                         .and_then(CredentialSources::broker_nats_url)
                         .ok_or_else(|| {
                             anyhow::anyhow!(
@@ -335,6 +334,9 @@ impl SubprocessWorker {
                         })?;
                     Some(BrokerEndpoint {
                         nats_url: url.to_string(),
+                        nats_creds_file: credentials
+                            .and_then(CredentialSources::broker_nats_creds_file)
+                            .map(Into::into),
                         tenant: req.tenant.clone(),
                         fence: fence.clone(),
                     })

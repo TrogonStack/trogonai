@@ -172,7 +172,8 @@ pub fn compose_inline_approval_panel_row(
 ) -> String {
     let generic_rows = approval_panel_rows_for_terminal_rows(terminal_rows);
     let request = approval.request();
-    let Some(projection) = project_inline_command(request.label(), request.command(), width) else {
+    let command = approval_command_display(request);
+    let Some(projection) = project_inline_command(request.label(), command.as_deref(), width) else {
         return compose_approval_panel_row(theme, approval, width, row_index, generic_rows);
     };
 
@@ -304,7 +305,9 @@ impl<'a> CommandSegmentIterator<'a> {
             return Ok(Some(""));
         }
 
-        let escaped = Escaped::new(line).expect("projected command text is terminal safe");
+        // Text that still needs escaping must never reach the terminal, so a line
+        // that is not already safe is refused like one that cannot fit.
+        let escaped = Escaped::new(line).ok_or(CommandDoesNotFitError)?;
         let hard_cut = escaped.prefix_by_width(self.content_width);
         if hard_cut.is_empty() {
             return Err(CommandDoesNotFitError);
@@ -762,7 +765,15 @@ fn project_file_approval_path(preview: &FileChangePreview<String>, width: usize)
             ..Default::default()
         };
     }
-    let escaped = Escaped::new(path).expect("preview paths are terminal safe");
+    // A path that is not terminal safe is shown as the ellipsis alone, so
+    // clipping it can never print raw text.
+    let Some(escaped) = Escaped::new(path) else {
+        return FileApprovalPathProjection {
+            start: path.len(),
+            leading_ellipsis: true,
+            ..Default::default()
+        };
+    };
     let suffix = escaped.suffix_by_width(width - visible_width("…"));
     let start = path.len() - suffix.len();
     FileApprovalPathProjection {
@@ -1237,10 +1248,10 @@ pub fn compose_approval_panel_row(
     row_count: u16,
 ) -> String {
     if let Some(choice) = approval_choice_index_for_panel_row(row_index, row_count)
-        && AmendedChoice::for_button(choice)
-            .is_some_and(|amended| approval.decision().amendment().active_choice() == Some(amended))
+        && let Some(amended) = AmendedChoice::for_button(choice)
+        && approval.decision().amendment().active_choice() == Some(amended)
     {
-        return compose_approval_amendment_panel_row(theme, approval, choice, width);
+        return compose_approval_amendment_panel_row(theme, approval, choice, amended, width);
     }
 
     let request = approval.request();
@@ -1353,13 +1364,13 @@ fn compose_approval_amendment_panel_row(
     theme: &RenderTheme,
     approval: ApprovalProjection<'_, '_>,
     choice: u8,
+    amended: AmendedChoice,
     width: u16,
 ) -> String {
     let mut raw = String::from("  ❯ ");
     raw.push_str(&theme.tag_style);
     let prefix = approval_choice_prefix(choice);
     raw.push_str(prefix);
-    let amended = AmendedChoice::for_button(choice).expect("only amendable choices reach here");
     let draft = approval.note_for(amended);
     if draft.is_empty() {
         write_approval_placeholder(&mut raw, theme, approval_amendment_placeholder(choice));
@@ -1742,6 +1753,22 @@ pub fn command_target(label: &str) -> Option<&str> {
     label
         .starts_with("shell.run ")
         .then(|| approval_action_target(approval_target(label)))
+}
+
+/// The command a person is shown for a command approval, with what the
+/// repository's git config would also make it run under it.
+///
+/// The git lines go below the command, after a blank line and a heading, so
+/// that they read as notes about the command rather than as part of it: only
+/// the command's first row is drawn after `$`. The lines arrive masked and
+/// escaped from the request. `None` when the approval is not about a command.
+#[must_use]
+pub fn approval_command_display(request: &PermissionRequest) -> Option<String> {
+    let command = command_target_for_approval(request.label(), request.command())?;
+    Some(match request.repository_git_programs_text() {
+        Some(programs) => format!("{command}\n\n{programs}"),
+        None => command.to_owned(),
+    })
 }
 
 /// Returns the complete command when supplied, otherwise the label target.

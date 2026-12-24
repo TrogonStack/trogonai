@@ -268,17 +268,11 @@ async fn registered_current_host_cannot_upgrade_captured_unbound(direct_host_bin
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-durable-embed.wasm")]
 #[tokio::test]
 async fn guest_suspension_cannot_upgrade_captured_unbound_authority_from_current_registered_host() {
-    let Some(_artifact) = support::required_component("trogonai-durable-embed.wasm") else {
-        return;
-    };
     registered_current_host_cannot_upgrade_captured_unbound(false).await;
 }
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-durable-embed.wasm")]
 #[tokio::test]
 async fn authoritative_host_suspension_cannot_upgrade_captured_unbound_authority_from_current_registered_host() {
-    let Some(_artifact) = support::required_component("trogonai-durable-embed.wasm") else {
-        return;
-    };
     registered_current_host_cannot_upgrade_captured_unbound(true).await;
 }

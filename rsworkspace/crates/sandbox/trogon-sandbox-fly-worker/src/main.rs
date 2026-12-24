@@ -17,6 +17,10 @@ use trogon_std::env::SystemEnv;
 struct Args {
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "TROGON_SANDBOX_FLY_API_URL", default_value = "https://api.machines.dev")]
     endpoint: String,
     #[arg(long, env = "TROGON_SANDBOX_FLY_APP")]
@@ -129,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
     let token = FlyApiToken::new(&args.token)?;
     let api = FlyApi::new(endpoint, app, token)?;
     let nats_url = args.nats_url.clone();
+    let nats_creds_file = args.nats_creds_file.clone();
     let configured_worker = args.worker_id.clone();
     let config = config(args)?;
     register_state_dir(config.state_dir());
@@ -140,7 +145,9 @@ async fn main() -> anyhow::Result<()> {
         configured_worker.is_none_or(|configured| configured == worker_id),
         "configured worker id differs from its durable identity"
     );
-    let client = nats_connect::connect(&nats_url).await.context("connecting to NATS")?;
+    let client = nats_connect::connect_persistent(&nats_url, nats_creds_file.as_deref())
+        .await
+        .context("connecting to NATS")?;
     FlyWorker::new(
         client,
         provider,

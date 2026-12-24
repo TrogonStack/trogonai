@@ -15,7 +15,7 @@ const PARENT: u64 = 6001;
 
 #[derive(Debug, thiserror::Error)]
 #[error("lookup refused")]
-struct LookupRefused;
+struct LookupRefusedError;
 
 /// Says every guild channel is a thread of [`PARENT`], or refuses, counting.
 struct Channels {
@@ -24,12 +24,12 @@ struct Channels {
 }
 
 impl ThreadParent for Channels {
-    type Error = LookupRefused;
+    type Error = LookupRefusedError;
 
     async fn thread_parent(&self, _: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
         self.lookups.set(self.lookups.get() + 1);
         if self.refuse {
-            return Err(LookupRefused);
+            return Err(LookupRefusedError);
         }
         Ok(Some(Id::new(PARENT)))
     }
@@ -154,5 +154,8 @@ async fn what_the_bridge_drops_is_not_fetched() {
 #[tokio::test]
 async fn a_file_that_cannot_be_placed_is_left_for_another_try() {
     let placed = media(true).media(&body(true, true, false, pdf("559"))).await;
-    assert!(matches!(placed, Err(PlaceError::Lookup(LookupRefused))), "{placed:?}");
+    assert!(
+        matches!(placed, Err(PlaceError::Lookup(LookupRefusedError))),
+        "{placed:?}"
+    );
 }

@@ -11,7 +11,7 @@ struct Imported {
 
 impl Imported {
     async fn start() -> anyhow::Result<Self> {
-        let connector = Connector::start().await?;
+        let connector = Box::pin(Connector::start()).await?;
         connector
             .register(&connector.token, KEY, "another-provider")
             .send()

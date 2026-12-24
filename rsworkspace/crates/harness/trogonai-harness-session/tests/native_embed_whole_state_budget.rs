@@ -1,4 +1,5 @@
 //! Checks the raw canonical materialization byte boundary before artifact reads and publication.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

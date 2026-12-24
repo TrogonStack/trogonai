@@ -13,6 +13,12 @@ impl PageLimit {
     /// How many items a page holds when nobody says.
     pub const DEFAULT: Self = Self(DEFAULT_PAGE_LIMIT);
 
+    /// A page of one item.
+    pub const ONE: Self = Self(1);
+
+    /// The largest page anyone may ask for.
+    pub const MAX: Self = Self(MAX_PAGE_LIMIT);
+
     /// The page size, if a page could be that size.
     ///
     /// # Errors

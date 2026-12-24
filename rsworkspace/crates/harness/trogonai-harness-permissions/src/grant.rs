@@ -6,7 +6,7 @@ pub use trogonai_harness_contracts::permission::SessionGrant;
 use trogonai_harness_contracts::permission::SessionGrantTargetMatching;
 use trogonai_harness_types::ToolName;
 
-use crate::rule::{PermissionName, WEB_FETCH_PERMISSION, covers};
+use crate::rule::{PermissionName, PermissionSubject, WEB_FETCH_PERMISSION, covers};
 use crate::target::CallTargets;
 
 mod constants;
@@ -55,7 +55,7 @@ impl<'a> BashTarget<'a> {
 
 /// The target a session grant is keyed by, which is not always the raw target.
 #[must_use]
-pub fn grant_pattern_for<'a>(tool: &ToolName, target: &'a str) -> &'a str {
+pub fn grant_pattern_for<'a>(tool: &impl PermissionSubject, target: &'a str) -> &'a str {
     grant_pattern_under(&PermissionName::for_tool(tool), target)
 }
 
@@ -94,7 +94,7 @@ impl SessionGrants {
     }
 
     /// Records an approval of one call, keyed the way a later call will look it up.
-    pub fn allow_call(&mut self, tool: &ToolName, target: &str) {
+    pub fn allow_call(&mut self, tool: &impl PermissionSubject, target: &str) {
         let permission = PermissionName::for_tool(tool);
         let pattern = grant_pattern_for(tool, target);
         let grant = if permission.as_str() == "bash" {
@@ -141,18 +141,18 @@ impl SessionGrants {
     /// A call that names more than one thing needs all of them covered: a grant given for the
     /// entry a move starts from says nothing about where the move puts it.
     #[must_use]
-    pub fn allows_all(&self, tool: &ToolName, targets: &CallTargets) -> bool {
+    pub fn allows_all(&self, tool: &impl PermissionSubject, targets: &CallTargets) -> bool {
         targets.iter().all(|entry| self.allows(tool, entry.target.as_str()))
     }
 
     /// Whether an approval already covers this call.
     #[must_use]
-    pub fn allows(&self, tool: &ToolName, target: &str) -> bool {
+    pub fn allows(&self, tool: &impl PermissionSubject, target: &str) -> bool {
         let permission = PermissionName::for_tool(tool);
         self.covers_target(
             &permission,
             grant_pattern_for(tool, target),
-            Some(tool),
+            Some(tool.subject_name()),
             SessionGrantTargetMatching::Literal,
         )
     }

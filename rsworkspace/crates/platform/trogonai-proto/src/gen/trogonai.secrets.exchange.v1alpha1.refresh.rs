@@ -725,8 +725,6 @@ pub mod refresh_provider_authority_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::refresh_provider_authority_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::refresh_provider_authority_response::Result as ResultView;
 }
 /// The operation produced bundle_generation. A repeat with the same
 /// operation_id after commit answers the same way.

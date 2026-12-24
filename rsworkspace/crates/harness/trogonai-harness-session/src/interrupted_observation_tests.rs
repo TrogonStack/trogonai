@@ -1,5 +1,6 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 
 use futures_executor::block_on;
@@ -14,6 +15,7 @@ use crate::durable::DurableBytes;
 use crate::durable_state::{
     DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint, RecoveryToolState,
 };
+use crate::event_log_session::write_event_log_session;
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::log_markers::OpenMode;
@@ -98,17 +100,29 @@ impl Harness {
         .unwrap();
         if let Some(checkpoint) = checkpoint {
             block_on(started.session.append_event(
-                crate::event_log::Event::RecoveryCheckpointSet(Box::new(crate::event_log::RecoveryCheckpointSet {
+                crate::loaded_writable::SessionUpdate::RecoveryCheckpointSet(crate::event_log::RecoveryCheckpointSet {
                     checkpoint,
-                })),
-                UnixMillis::new(100),
-                crate::log::FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &Options::default(),
-                &self.host(),
+                }),
+                100,
+                &self.tracer,
             ))
             .unwrap();
         }
         started
+    }
+
+    /// An event-log session, the format only an older runtime still leaves.
+    fn start_event_log(&self, state: &DurableSessionState) -> SessionId {
+        let directory = block_on(
+            self.store
+                .root()
+                .require_writable()
+                .unwrap()
+                .child(&LeafName::new(state.id.as_str()).unwrap()),
+        )
+        .unwrap();
+        block_on(write_event_log_session(&directory, state, self.host().entropy));
+        state.id.clone()
     }
 
     fn state(&self, checkpoint: bool) -> DurableSessionState {
@@ -170,9 +184,7 @@ fn an_idle_checkpoint_is_observed_without_changing_its_journal_or_ownership() {
 #[test]
 fn a_held_commit_boundary_or_cancelled_observer_is_unavailable() {
     let h = Harness::new();
-    let started = h.start(h.state(true));
-    let id = started.session.active_id().clone();
-    drop(started);
+    let id = h.start_event_log(&h.state(true));
     let dir = h
         .home
         .dir(Profile::DIR_NAME)
@@ -209,9 +221,12 @@ fn closed_history_only_wrong_workspace_and_oversized_sessions_do_not_hint() {
             }
             _ => {}
         }
-        let started = h.start(state);
-        let id = started.session.active_id().clone();
-        drop(started);
+        let id = if case == 3 {
+            h.start_event_log(&state)
+        } else {
+            let started = h.start(state);
+            started.session.active_id().clone()
+        };
         let observed = block_on(h.store.observe_interrupted_session(&id, &h.host()));
         assert_eq!(
             observed,
@@ -230,9 +245,7 @@ fn oversized_observation_does_not_read_the_complete_log_before_refusing() {
     let mut state = h.state(true);
     state.recovery_checkpoint.as_mut().unwrap().assistant_source =
         DurableBytes::new("x".repeat(MAX_OBSERVATION_BYTES * 2));
-    let started = h.start(state);
-    let id = started.session.active_id().clone();
-    drop(started);
+    let id = h.start_event_log(&state);
     let counting = CountingPrivateDir::wrap(h.home.clone());
     let root = block_on(SessionsRoot::from_home(
         counting.as_ref(),
@@ -249,6 +262,44 @@ fn oversized_observation_does_not_read_the_complete_log_before_refusing() {
     assert!(
         counting.tally().read.0 <= (MAX_OBSERVATION_BYTES + 64 * 1024) as u64,
         "oversized observation read {} bytes",
+        counting.tally().read.0
+    );
+}
+
+#[test]
+fn a_conversation_log_over_the_bound_is_refused_before_it_is_read() {
+    let h = Harness::new();
+    let started = h.start(h.state(true));
+    let id = started.session.active_id().clone();
+    drop(started);
+    let session_dir = h
+        .home
+        .dir(Profile::DIR_NAME)
+        .unwrap()
+        .dir(Profile::SESSIONS_DIR)
+        .unwrap()
+        .dir(id.as_str())
+        .unwrap();
+    let mut log = session_dir.read("events.jsonl").unwrap();
+    log.resize(MAX_OBSERVATION_BYTES * 2, b'\n');
+    session_dir.put_file("events.jsonl", log, Mode::PRIVATE_FILE);
+    let counting = CountingPrivateDir::wrap(h.home.clone());
+    let root = block_on(SessionsRoot::from_home(
+        counting.as_ref(),
+        "/home/test",
+        OpenMode::ReadOnly,
+    ))
+    .unwrap();
+    let store = SessionStore::new(root, h.store.workspace_root().clone(), Arc::new(Settings));
+    counting.reset();
+
+    assert_eq!(
+        block_on(store.observe_interrupted_session(&id, &h.host())),
+        InterruptedObservation::Unavailable
+    );
+    assert!(
+        counting.tally().read.0 <= 64 * 1024,
+        "an oversized conversation log was read: {} bytes",
         counting.tally().read.0
     );
 }

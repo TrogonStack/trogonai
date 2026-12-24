@@ -46,8 +46,7 @@ use crate::upstream_leg::{AfterDiscard, UpstreamLeg};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use trogon_sandbox_contract::SecretName;
 use trogon_sandbox_contract::{
-    CredentialInjection, CredentialTransform, EgressCredential, HeaderMatcher, MatchRule, OidcToken, QueryMatcher,
-    StringMatcher,
+    CredentialTransform, EgressCredential, HeaderMatcher, MatchRule, OidcToken, QueryMatcher, StringMatcher,
 };
 use url::Url;
 
@@ -67,10 +66,14 @@ use crate::tunnel_deadlines::TunnelEndError;
 
 mod body_scan;
 mod constants;
+mod credential_injection;
 pub(crate) use body_scan::{
     RelayedBody, relay_rechunked_body, relay_rechunked_body_without_trailers, relay_scanned_body,
     relay_scanned_body_without_trailers,
 };
+use credential_injection::inject;
+mod query_string;
+use query_string::{split_target, target_with_query};
 mod request_check;
 pub(crate) use constants::{
     CLIENT_READ_BYTES, FORWARDED_HOST_HEADER, FORWARDED_PATH_HEADER, FORWARDED_PORT_HEADER, FORWARDED_SCHEME_HEADER,
@@ -615,13 +618,17 @@ where
                     .fetch(&injection.transform.credential)
                     .await?;
                 (
-                    inject(to_upstream, &injection.transform.injection, &token),
+                    inject(&request, to_upstream, &injection.transform.injection, Some(&token)),
                     Some(EgressCredential::Transform {
                         pull_secret_id: injection.transform.credential.pull_secret_id.clone(),
                     }),
                 )
             }
-            _ => (to_upstream.raw.clone(), None),
+            Some(injection) => (
+                inject(&request, to_upstream, &injection.transform.injection, None),
+                None,
+            ),
+            None => (to_upstream.raw.clone(), None),
         };
 
         let (upstream_stream, stream_use) = match upstream.stream().await {
@@ -716,6 +723,8 @@ pub(crate) struct ParsedRequest {
     /// The bindings whose real value this copy of the request carries in
     /// place of the sentinel, in its head or held body.
     substituted: BTreeSet<SecretName>,
+    /// The headers as the client sent them, when a filter's edits changed them.
+    client_headers: Option<Arc<[(String, String)]>>,
 }
 
 /// A request body still on the client's connection: `raw` holds the head
@@ -775,11 +784,13 @@ impl ParsedRequest {
     /// attached.
     fn with_allow(mut self, allow: &RequestAllow) -> Result<Self, RefusalError> {
         if !allow.header_edits().is_empty() {
-            let mut headers = self.headers.clone();
+            let mut headers = std::mem::take(&mut self.headers);
+            let client_headers = self.client_headers.take().unwrap_or_else(|| headers.as_slice().into());
             allow.header_edits().apply(&mut headers);
             self = self
                 .with_headers(headers)
                 .ok_or(RefusalError::Unparsed(HeadParseError::HeaderOverflow))?;
+            self.client_headers = Some(client_headers);
         }
         self.response_hook = allow.response_hook().cloned();
         Ok(self)
@@ -1595,6 +1606,7 @@ where
         }),
         substitution,
         substituted: BTreeSet::new(),
+        client_headers: None,
     }))
 }
 
@@ -2736,24 +2748,6 @@ pub(crate) fn find_request_head_end(buf: &[u8]) -> Option<usize> {
     find_header_terminator(buf)
 }
 
-fn split_target(target: &str) -> (String, Vec<(String, String)>) {
-    match target.split_once('?') {
-        Some((path, query)) => (path.to_string(), parse_query_string(query)),
-        None => (target.to_string(), Vec::new()),
-    }
-}
-
-fn parse_query_string(query: &str) -> Vec<(String, String)> {
-    query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| match pair.split_once('=') {
-            Some((key, value)) => (key.to_string(), value.to_string()),
-            None => (pair.to_string(), String::new()),
-        })
-        .collect()
-}
-
 fn render_request(method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 256);
     out.extend_from_slice(format!("{method} {target} HTTP/1.1\r\n").as_bytes());
@@ -2763,47 +2757,6 @@ fn render_request(method: &str, target: &str, headers: &[(String, String)], body
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(body);
     out
-}
-
-fn target_with_query(path: &str, query: &[(String, String)]) -> String {
-    if query.is_empty() {
-        return path.to_string();
-    }
-    let query_string = query
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{path}?{query_string}")
-}
-
-/// Rebuilds the request line + headers + body with the broker-issued token
-/// injected per `injection`, overwriting any existing header/query value of
-/// the same name. The token value itself is never logged: this function's
-/// only output is the byte buffer handed directly to the upstream write.
-fn inject(
-    request: &ParsedRequest,
-    injection: &CredentialInjection,
-    token: &trogon_sandbox_contract::ShortLivedToken,
-) -> Vec<u8> {
-    let body = &request.raw[request.header_block_len..];
-
-    let mut query = request.query.clone();
-    let mut headers = request.headers.clone();
-
-    match injection {
-        CredentialInjection::Header(name) => {
-            headers.retain(|(existing_name, _)| !existing_name.eq_ignore_ascii_case(name.as_str()));
-            headers.push((name.as_str().to_string(), token.expose_secret().to_string()));
-        }
-        CredentialInjection::Query(key) => {
-            query.retain(|(existing_key, _)| existing_key != key);
-            query.push((key.clone(), token.expose_secret().to_string()));
-        }
-    }
-
-    let target = target_with_query(&request.path, &query);
-    render_request(&request.method, &target, &headers, body)
 }
 
 /// Original (SNI-sniffed) destination of a connection carrying a `Forward`

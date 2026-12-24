@@ -1,0 +1,14 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "trogon_dylint_lints",
+    srcs = glob(["crates/trogon_dylint_lints/src/**/*.rs"]),
+    crate_root = "crates/trogon_dylint_lints/src/lib.rs",
+    edition = "2024",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@dylint_crates//:clippy_utils",
+        "@dylint_crates//:dylint_linting",
+    ],
+)

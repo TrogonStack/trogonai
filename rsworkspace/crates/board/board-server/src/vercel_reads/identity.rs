@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{RawQuery, State},
+    response::IntoResponse,
 };
 use board_domain::{
     board::{Board, Grantee, Principal, project_workload_id},
@@ -11,7 +12,10 @@ use board_runtime::{
     access::{Caller, actor_id},
     lookup::Lookups,
 };
-use http::{HeaderMap, StatusCode};
+use http::{
+    HeaderMap, StatusCode,
+    header::{CACHE_CONTROL, VARY},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +44,7 @@ struct IdentityResponse<Can> {
     via: Option<Value>,
 }
 
-pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<Json<Value>, ReadError> {
+pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<impl IntoResponse, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let state = reads
         .gateway
@@ -93,7 +97,11 @@ pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> R
         can,
         via: view.get("via").cloned(),
     };
-    Ok(Json(super::wire::encode(response)?))
+    // The answer depends on the credential, which may be a session cookie, so no cache may keep or share it.
+    Ok((
+        [(CACHE_CONTROL, "private, no-store"), (VARY, "Cookie")],
+        Json(super::wire::encode(response)?),
+    ))
 }
 
 pub(super) fn caller_project<'a>(reads: &'a Reads, caller: &Caller) -> Option<&'a VercelProjectBinding> {
@@ -286,7 +294,7 @@ pub(super) async fn actor_directory(
     caller: &board_runtime::access::Caller,
     scope: Option<&Scope>,
 ) -> Result<ActorDirectory, ReadError> {
-    actor_directory_for(reads, caller, scope, &[]).await
+    Box::pin(actor_directory_for(reads, caller, scope, &[])).await
 }
 
 #[cfg_attr(
@@ -331,7 +339,7 @@ async fn actor_directory_for(
         let workload = if is_own {
             Some(own_workload)
         } else {
-            found.is_workload.or_else(|| legacy_workload(&state, &found.id))
+            found.is_workload.or_else(|| granted_workload_kind(&state, &found.id))
         };
         let projected = (found.connector.is_none() || workload == Some(true))
             .then(|| configured_actor(reads, &found.id, workload, details))
@@ -419,7 +427,7 @@ pub(super) async fn refresh_message_authors<'a>(
                 .collect()
         };
         let native_ids: Vec<_> = native_ids.iter().map(String::as_str).collect();
-        actor_directory_for(reads, caller, scope, &native_ids).await?
+        Box::pin(actor_directory_for(reads, caller, scope, &native_ids)).await?
     };
     for message in messages {
         if let Some(mut author) = message["by"]["actor"]
@@ -442,7 +450,7 @@ pub(super) async fn refresh_message_authors<'a>(
     Ok(())
 }
 
-fn legacy_workload(state: &Board, actor: &str) -> Option<bool> {
+fn granted_workload_kind(state: &Board, actor: &str) -> Option<bool> {
     let (principal, _) = author_parts(actor);
     let mut kinds = state
         .grantees()

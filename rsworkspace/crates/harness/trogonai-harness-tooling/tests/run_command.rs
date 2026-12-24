@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a permission answer about a command is given for.
 
 use std::path::Path;
@@ -32,6 +34,7 @@ impl Shell {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::CommandCwd,
+                permission_category: None,
             },
             captured_host,
             commands: true,

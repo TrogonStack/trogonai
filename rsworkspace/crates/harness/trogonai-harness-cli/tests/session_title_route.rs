@@ -4,6 +4,7 @@
 //! hosted gateway.
 
 #![cfg(unix)]
+#![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -49,7 +52,7 @@ impl Profile {
         )
     )]
     fn ask(&self, gateway: &str, prompt: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        Command::new(agent_binary::path())
             .env_clear()
             .env("HOME", &self.0)
             .env("PATH", std::env::var_os("PATH").unwrap())

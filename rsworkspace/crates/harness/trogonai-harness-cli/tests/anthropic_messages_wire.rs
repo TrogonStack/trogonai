@@ -1,5 +1,6 @@
 //! The Anthropic Messages protocol and the built-in `anthropic` provider,
 //! driven through the real binary against a loopback server.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -12,6 +13,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -272,7 +277,7 @@ impl Profile {
         )
     )]
     fn command(&self, keys: &[(&str, &str)]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .env_clear()
             .env("HOME", &self.0)
@@ -498,9 +503,8 @@ fn a_turn_on_a_model_the_settings_do_not_describe_asks_the_provider_first() {
     assert!(seen[0].head.contains("anthropic-version: 2026-10-21"));
     for request in &seen[1..] {
         assert!(request.head.starts_with("post /v1/messages "));
-        // All three come from what the provider said about the model: its
-        // output limit, an effort level it offers, and caching, which is
-        // only asked for on a model whose capabilities are known.
+        // The output limit and the effort level come from what the provider
+        // said about the model. Caching comes from the protocol.
         assert_eq!(request.body["max_tokens"], 20_000);
         assert_eq!(request.body["output_config"], json!({"effort": "high"}));
         assert_eq!(request.body["cache_control"], json!({"type": "ephemeral"}));
@@ -592,9 +596,43 @@ fn a_provider_that_cannot_describe_the_model_does_not_stop_the_turn() {
     let seen = server.seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(seen[0].head.starts_with("get /v1/models/claude-broken-1 "));
-    // With nothing known about the model, the request falls back to defaults.
-    assert_eq!(seen[1].body["max_tokens"], 64_000);
+    // With nothing known about the model, the reply is capped at the bounded default.
+    assert_eq!(seen[1].body["max_tokens"], 32_768);
     assert!(seen[1].body.get("output_config").is_none());
+}
+
+#[test]
+fn a_model_nothing_describes_still_gets_cache_breakpoints() {
+    let server = Messages::start();
+    let profile = undescribed_profile(&server, "claude-broken-1");
+
+    let output = profile.run(
+        &["ask", "--timeout", "8000", "What does flag.txt say?"],
+        Some(("LOOPBACK_ANTHROPIC_KEY", KEY)),
+    );
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let turns = posts(&server);
+    assert_eq!(turns.len(), 2);
+    let cached = json!({"type": "ephemeral"});
+    for body in &turns {
+        assert_eq!(body["cache_control"], cached);
+        assert_eq!(
+            body["system"].as_array().unwrap().last().unwrap()["cache_control"],
+            cached
+        );
+        // Deferred tools come after the breakpoint: the API refuses one on them.
+        let tools = body["tools"].as_array().unwrap();
+        let loaded = tools.iter().take_while(|tool| tool["defer_loading"] != true).count();
+        assert!(loaded > 0, "{tools:?}");
+        assert_eq!(tools[loaded - 1]["cache_control"], cached);
+        assert!(
+            tools[loaded..]
+                .iter()
+                .all(|tool| tool["defer_loading"] == true && tool.get("cache_control").is_none()),
+            "{tools:?}"
+        );
+    }
 }
 
 #[test]
@@ -902,11 +940,9 @@ fn switching_to_a_configured_provider_with_no_key_leaves_the_session_where_it_wa
         .iter()
         .find(|message| message["id"] == 3)
         .expect("an answer to the switch");
-    assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("No credential")),
-        "{refused}"
+    assert_eq!(
+        refused["error"]["message"],
+        "Provider anthropic has no key. Set ANTHROPIC_API_KEY, or save a key with trogonai-agent setup anthropic."
     );
     let still = messages
         .iter()
@@ -1381,4 +1417,298 @@ fn ask_resumes_on_the_startup_providers_model_when_the_recorded_provider_has_no_
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(turns(&first) > 0, "the resumed turn ran on first");
     assert_eq!(last_turn_model(&first), "claude-loopback-9");
+}
+
+/// A profile on the loopback Anthropic route, with nothing but model turns
+/// posted to it.
+fn cached_profile(server: &Messages) -> Profile {
+    Profile::new(json!({
+        "provider": "claude",
+        "models": {"claude": "claude-opus-5-5"},
+        "session_titles": false,
+        "providers": {"claude": {
+            "protocol": "anthropic-messages",
+            "base_url": format!("{}/v1", server.origin),
+            "auth": {"type": "x-api-key", "env": "LOOPBACK_ANTHROPIC_KEY"},
+            "model_metadata": {"claude-opus-5-5": {}},
+        }},
+    }))
+}
+
+fn initialize() -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+           "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+}
+
+fn prompt(id: u64, session: &str, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+           "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}})
+}
+
+/// One ACP run: opens a new session, or loads `session` when it names one,
+/// then sends `texts` as prompts and asserts each was answered. Leaves the
+/// session's id in `session`.
+fn acp_run(profile: &Profile, session: &mut String, texts: &[&str]) {
+    acp_run_with_mcp(profile, session, &json!([]), texts);
+}
+
+/// Like [`acp_run`], handing the agent `mcp_servers` when it opens or loads
+/// the session, as an ACP client does on every activation.
+fn acp_run_with_mcp(profile: &Profile, session: &mut String, mcp_servers: &Value, texts: &[&str]) {
+    let load = !session.is_empty();
+    let mut step = 0;
+    let messages = profile.acp_with(&[("LOOPBACK_ANTHROPIC_KEY", KEY)], |messages| {
+        if let Some(id) = messages
+            .iter()
+            .find(|message| message["id"] == 2)
+            .and_then(|opened| opened["result"]["sessionId"].as_str())
+        {
+            *session = id.to_owned();
+        }
+        step += 1;
+        Some(match step {
+            1 => initialize(),
+            2 if load => json!({"jsonrpc": "2.0", "id": 2, "method": "session/load",
+                                "params": {"sessionId": session, "cwd": profile.0, "mcpServers": mcp_servers}}),
+            2 => json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+                        "params": {"cwd": profile.0, "mcpServers": mcp_servers}}),
+            n => prompt(n as u64, session, texts.get(n - 3)?),
+        })
+    });
+    for id in 3..3 + texts.len() as u64 {
+        let answer = messages.iter().find(|message| message["id"] == id).unwrap();
+        assert!(answer.get("result").is_some(), "prompt {id}: {answer}");
+    }
+}
+
+/// The blocks of `system`, without the breakpoint that marks the last one.
+fn unmarked(system: &Value) -> Vec<Value> {
+    without_breakpoints(system).as_array().unwrap().clone()
+}
+
+/// Every content block of a request's messages, with the role it was sent
+/// under, in order. The API matches a cached prefix block by block.
+fn blocks(request: &Value) -> Vec<(Value, Value)> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|message| {
+            let content = match &message["content"] {
+                Value::Array(blocks) => blocks.clone(),
+                text => vec![json!({"type": "text", "text": text})],
+            };
+            content.into_iter().map(|block| (message["role"].clone(), block))
+        })
+        .collect()
+}
+
+/// Asserts `later` repeats every block of `earlier` and adds fewer than the
+/// 20 positions the API looks back over for the entry `earlier` wrote. A run
+/// of `tool_use` blocks counts once, and so does a run of `tool_result`.
+fn assert_prefix_kept(earlier: &Value, later: &Value, label: &str) {
+    let (earlier, later) = (blocks(earlier), blocks(later));
+    let shared = earlier.iter().zip(&later).take_while(|(a, b)| a == b).count();
+    assert_eq!(
+        earlier.len(),
+        shared,
+        "{label} drops the cached prefix at block {shared}:\nbefore: {}\nafter: {}",
+        earlier[shared].1,
+        later.get(shared).map(|block| block.1.to_string()).unwrap_or_default()
+    );
+    let added = &later[shared..];
+    let positions = added
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, block))| {
+            let kind = &block["type"];
+            *index == 0 || !(kind == "tool_use" || kind == "tool_result") || added[index - 1].1["type"] != *kind
+        })
+        .count();
+    assert!(positions < 20, "{label} adds {positions} positions");
+}
+
+/// `value` without its `cache_control` markers, at any depth: moving a
+/// breakpoint edits nothing the API checks.
+fn without_breakpoints(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(name, _)| *name != "cache_control")
+                .map(|(name, field)| (name.clone(), without_breakpoints(field)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_breakpoints).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Asserts `later` resends everything `earlier` sent, unchanged, once both
+/// are [`without_breakpoints`]: the same
+/// system blocks, the same tools, and every earlier message byte for byte,
+/// with new messages only after them. This is the rule a thinking block is
+/// checked against on models that bind it to its prefix: a block stays
+/// valid only while nothing sent before it changes. It is stricter than
+/// [`assert_prefix_kept`], which lets a new block join an earlier message.
+fn assert_appended(earlier: &Value, later: &Value, label: &str) {
+    for field in ["system", "tools"] {
+        assert_eq!(earlier[field], later[field], "{label} changed `{field}`");
+    }
+    let (sent, resent) = (
+        earlier["messages"].as_array().unwrap(),
+        later["messages"].as_array().unwrap(),
+    );
+    assert!(resent.len() >= sent.len(), "{label} dropped an already-sent message");
+    assert_eq!(sent[..], resent[..sent.len()], "{label} edited an already-sent message");
+}
+
+#[test]
+fn every_request_extends_the_cached_prefix_across_turns_compaction_and_a_restart() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(
+        &profile,
+        &mut session,
+        &[
+            "What does flag.txt say?",
+            "And what did you read it with?",
+            "/compact",
+            "Is it still on?",
+        ],
+    );
+    let before_restart = posts(&server).len();
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    // Each tool turn takes two requests: the first, and the one after the
+    // compaction, whose history no longer holds a tool result. The follow-up,
+    // the compaction and the turn after the restart take one each.
+    assert_eq!((6, 7), (before_restart, requests.len()));
+    let system = unmarked(&requests[0]["system"]);
+    for (index, request) in requests.iter().enumerate() {
+        for field in ["tools", "model", "thinking", "cache_control"] {
+            assert_eq!(requests[0][field], request[field], "request {index} changed `{field}`");
+        }
+        // A compaction summary joins the system blocks after the ones already
+        // cached, so only the breakpoint moves.
+        assert!(
+            unmarked(&request["system"]).starts_with(&system),
+            "request {index} changed an earlier system block"
+        );
+    }
+    let compaction = 3;
+    for (index, pair) in requests.windows(2).enumerate() {
+        // The turn after a compaction starts the summary's own prefix.
+        if index != compaction {
+            assert_prefix_kept(&pair[0], &pair[1], &format!("request {}", index + 1));
+        }
+    }
+}
+
+#[test]
+fn a_resumed_session_resends_its_cached_prefix_unchanged() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(&profile, &mut session, &["What does flag.txt say?"]);
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    assert_eq!(3, requests.len(), "a tool turn, then one turn after the restart");
+    assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
+}
+
+/// An ACP client that stops an idle agent and loads its session into a fresh
+/// process hands over its MCP server again and repeats its own instructions
+/// on the first prompt. The resumed turn must still extend the cached prefix:
+/// same tools, same system blocks, every earlier message block unchanged.
+#[test]
+fn a_session_loaded_again_with_its_mcp_server_keeps_its_cached_prefix() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let fixture = fixture::path("mcp_wire_server.py");
+    let wire = profile.0.join("mcp-wire.log");
+    let mcp_servers = json!([{"name": "client-tools", "command": "/usr/bin/python3",
+        "args": ["-I", "-S", fixture, "stdio", wire], "env": []}]);
+    let wrapped = |request: &str| {
+        format!(
+            "<client_instructions>\nUse the client's tools only when asked.\n</client_instructions>\n\n<user_request>\n{request}\n</user_request>"
+        )
+    };
+    let mut session = String::new();
+    acp_run_with_mcp(
+        &profile,
+        &mut session,
+        &mcp_servers,
+        &[&wrapped("What does flag.txt say?")],
+    );
+    acp_run_with_mcp(
+        &profile,
+        &mut session,
+        &mcp_servers,
+        &[&wrapped("After the restart, is it still on?")],
+    );
+
+    let requests = posts(&server);
+    assert_eq!(3, requests.len(), "a tool turn, then one turn after the restart");
+    assert!(
+        std::fs::read_to_string(&wire)
+            .unwrap()
+            .contains("\"method\": \"initialize\""),
+        "the agent must start the client's MCP server"
+    );
+    let names: Vec<&str> = requests[2]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"mcp_client-tools_echo_0") && !names.contains(&"capability_search"),
+        "the client's MCP tools must be offered directly, with no search tool: {names:?}"
+    );
+    for field in ["tools", "system", "model", "thinking", "cache_control"] {
+        assert_eq!(
+            requests[1][field], requests[2][field],
+            "the resumed turn changed `{field}`"
+        );
+    }
+    assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
+}
+
+/// Two consecutive requests of one conversation, across tool rounds, plain
+/// follow-ups and a restart: each resends what the one before it sent, byte
+/// for byte, so the cache and every replayed thinking block stay valid.
+#[test]
+fn each_request_resends_everything_the_one_before_it_sent_unchanged() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(
+        &profile,
+        &mut session,
+        &[
+            "What does flag.txt say?",
+            "And what did you read it with?",
+            "Thanks. Is it still on?",
+        ],
+    );
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    assert_eq!(
+        5,
+        requests.len(),
+        "a tool turn, two follow-ups, one turn after the restart"
+    );
+    assert!(
+        requests[1]["messages"].to_string().contains("loopback-signature"),
+        "the tool round must send its thinking back"
+    );
+    let requests: Vec<Value> = requests.iter().map(without_breakpoints).collect();
+    for (index, pair) in requests.windows(2).enumerate() {
+        assert_appended(&pair[0], &pair[1], &format!("request {}", index + 1));
+    }
 }

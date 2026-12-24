@@ -52,7 +52,7 @@ string rather than omitting the key.
 `conversation_language`, `history`, and `history_len`. `parse_stored_session`
 refuses a file whose `history_len` does not equal `history.len()`, so the count
 is part of the record and not a hint. `workspace_root` is load-bearing for
-*where* the session resumes: an absent or unparseable root leaves
+*where* the session resumes: an absent or unparsable root leaves
 `StoredSession::workspace_root` as `None`, and the migration then continues the
 session in the workspace it was opened from
 (`migration::migrated_workspace_root`). Work identifiers are deliberately not
@@ -78,7 +78,8 @@ belongs to even when it cannot load it.
 An append-only log of JSONL frames in `events.jsonl`, with the committed prefix
 named by a watermark file beside it.
 
-Written and read by `trogonai-harness-session/src/event_log.rs`, with the files beside the log
+Nothing writes this generation any more; it is read so that it can be imported.
+It is read by `trogonai-harness-session/src/event_log.rs`, with the files beside the log
 in `trogonai-harness-session/src/log_markers.rs` and `trogonai-harness-session/src/projection.rs`, and
 replay in `trogonai-harness-session/src/replay.rs`.
 
@@ -121,7 +122,7 @@ a reason drawn from `compaction`, `migration`, `recovery`, `log_compaction`.
 **Unknown keys and unknown kinds are refused, not skipped.** `decode_frame`
 checks the root object against an exact key list, so an extra top-level key is
 `EventLogError::InvalidFrame`. `Kind::parse` returns `None` for a label it does
-not know, which is also `InvalidFrame`. A `schema_version` outside 1 to 5 is
+not know, which is also `InvalidFrame`. A `schema_version` outside 1 to 6 is
 `EventLogError::UnsupportedSchema`. The one payload with optional keys is
 `session_started`, which requires `id`, `created_at_ms`,
 `origin_workspace_root`, `workspace_root`, `conversation_language`, and
@@ -150,6 +151,19 @@ schema and stays readable by older readers, which ignore the key.
 
 A session kept by a Wasm session store records a provider switch too, and is
 restored by the same rule when it is loaded or claimed.
+
+**A turn's agent definition.** A finished or stopped turn names the digest of
+the agent definition it ran under: a `definition` key holding the lowercase hex
+SHA-256 that telemetry reports as `gen_ai.agent.version`. It is written only
+when the turn ran under a definition the host served, and is absent when a hook
+replaced the instructions that definition supplied. The key sits on the stored
+turn (`durable_turn.rs`) and on the conversation `turn_completed` and
+`interrupted` records, so it survives a resume that converts the log. A
+`history_turn_committed` frame whose turn names one is written at
+`schema_version` 6, and the session's metadata at schema 10, which also carries
+the tool-memory requirement; a reader older than this refuses either cleanly
+instead of calling the turn corrupt. A turn left open by a crash is closed
+without a digest, because the record that would have named it was never written.
 
 A terminal UI session also writes down a model, effort or fast-mode choice
 made with `/model` or `/effort`, at the next turn that runs under it, so the
@@ -624,34 +638,14 @@ are recovery inputs while the import is unfinished, not a permanent retained
 snapshot contract. Do not remove them manually to turn an incomplete import
 into a settled one.
 
-### Legacy snapshot to event log v3
+### Legacy snapshot to event log v3 (no longer performed)
 
-`trogonai-harness-session/src/migration.rs` holds the earlier migration, from a snapshot to a
-v3 event log. It is no longer the path a session takes on open, because v3 is
-itself import-only, but it is the code that defines the retained-snapshot
-contract and it is still reachable.
-
-`build_migration_canonical` works out everything the migration writes before any
-of it is written: the log (a `session_started` frame at `seq` 1 followed by a
-state replacement with reason `migration`), the watermark, the checkpoint, the
-authority marker, and the in-flight intent record. They are built together
-because a run that stopped between two of them is read back by comparing them.
-
-The snapshot is kept beside the log as `session.legacy.json`, and
-`migration::migrated_source_bytes` and `migrated_source_schema_version` answer
-questions about it afterwards.
-
-**Interruption.** `validate_migration_target` re-reads the authority marker, the
-manifest, the event file's stat fingerprint, the watermark, the log, and the
-checkpoint, and requires all of them to agree. Any disagreement is
-`AuthorityError::MigrationIndeterminate`: a migration that may or may not have
-completed is not resolved by guessing.
-
-**Idempotence.** `replay_migration_events` truncates the log to
-`through_event_log_bytes`, reduces it, and requires the result to match the
-recorded sequence, event identifier, and byte count exactly, with no truncation.
-A directory that already holds a completed migration validates rather than
-migrating again.
+An older runtime carried a snapshot over into a v3 event log and kept the
+snapshot beside the log as `session.legacy.json`. This runtime does not do that:
+both older generations are imported straight into the conversation format. For a
+v3 session that was itself carried over, `migration::migrated_source_bytes` and
+`migrated_source_schema_version` still answer questions about the kept snapshot
+until the import removes it.
 
 ### Event log v3 to conversation format
 
@@ -716,6 +710,7 @@ refused, including a key that belongs to another protocol.
 | `fallback_models` | `openai-chat-completions` | One to eight distinct model ids, in the order to try them. See [fallback models](#fallback-models). |
 | `anthropic_version` | `anthropic-messages` | A `YYYY-MM-DD` API version. Default `2026-10-21`. |
 | `thinking_binding` | `anthropic-messages` | `drop` (default) or `off`. See [saved thinking](/reference/harness/protocols#saved-thinking). |
+| `cache_ttl` | `anthropic-messages` | `5m` (default) or `1h`: how long a prompt cache entry lives after the last request that read or wrote it. Writes cost twice the input price on `1h` and 1.25 times on `5m`, so `1h` pays off when your requests are often more than five minutes apart. |
 
 A `model_metadata` row may hold `context_window`, `max_output_tokens` and
 `supports_tool_use`.
@@ -725,10 +720,12 @@ A `model_metadata` row may hold `context_window`, `max_output_tokens` and
 - On an `anthropic-messages` provider it may also hold `supports_vision`,
   `reasoning_efforts`, a list of at most 16 distinct effort names, and
   `thinking`, which is `adaptive` (default) or `omitted`.
-- On an `openai-responses` provider it may also hold `reasoning_efforts`.
-  Each name is sent as `reasoning.effort` exactly as written, so list the
-  levels the model accepts. `supports_vision` is refused: this protocol does
-  not send attached images yet, and no model on it is offered as seeing one.
+- On an `openai-responses` provider it may also hold `reasoning_efforts` and
+  `supports_vision`. Each effort name is sent as `reasoning.effort` exactly
+  as written, so list the levels the model accepts. Set `supports_vision`
+  to `true` only for models that accept image inputs. The harness sends
+  verified prompt images and attached tool images as `input_image` parts.
+  Models without this setting default to text input.
 
 #### Request pacing
 

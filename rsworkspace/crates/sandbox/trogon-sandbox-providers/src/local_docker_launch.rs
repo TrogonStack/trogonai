@@ -8,6 +8,7 @@ use trogon_sandbox_protocol::{ca_trust_env, run_phase};
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
 use crate::local_docker_egress::{utf8_path, workload_proxy_env};
 use crate::local_docker_policy::{network_mode, requires_tls_intercept};
+use crate::local_docker_sidecar_launch::EgressSidecarPlacement;
 use crate::local_docker_workspace::clone_workspace;
 use crate::{
     ContainerRunSpec, DockerError, EgressProxyToken, LocalDockerHandle, LocalDockerProvider, SandboxError,
@@ -124,7 +125,7 @@ impl LocalDockerProvider {
             &[]
         });
 
-        let run_spec = ContainerRunSpec {
+        let mut run_spec = ContainerRunSpec {
             name: container_name.clone(),
             image: spec.image.as_str().to_string(),
             memory_mib: spec.memory_mib,
@@ -149,47 +150,63 @@ impl LocalDockerProvider {
         };
 
         let image_detail = spec.image.as_str().to_string();
-        let start_result = run_phase(emitter, SandboxPhase::BootRuntime, Some(image_detail), || async {
+        let (start_result, sidecar_launch) = run_phase(emitter, SandboxPhase::BootRuntime, Some(image_detail), || async {
             // The lease passed admission before it reached this provider, so its image may be fetched.
             self.engine
                 .ensure_image(&run_spec.image)
                 .await
                 .map_err(|error| error.during("docker image pull failed"))?;
-            self.engine
-                .create_and_start(run_spec)
-                .await
-                .map_err(|error| error.during("docker run failed"))
+
+            // The sidecar owns the network namespace and installs its firewall
+            // before the workload exists, so the workload's entrypoint can never
+            // run on an unrestricted bridge.
+            let sidecar_launch = match (spec.network_policy.as_ref(), proxy_token.as_ref()) {
+                (Some(policy @ NetworkPolicy::UserDefined { .. }), Some(proxy_token)) => {
+                    let launch = self
+                        .launch_egress_sidecar(
+                            EgressSidecarPlacement {
+                                container_name: &container_name,
+                                network_mode,
+                                exposed_ports: &spec.exposed_ports,
+                            },
+                            policy,
+                            ca_host_path.as_deref(),
+                            spec.lease_id.as_ref(),
+                            proxy_token,
+                        )
+                        .await?;
+                    run_spec.network_mode = format!("container:{}", launch.container_id);
+                    // A container sharing another container's network namespace
+                    // cannot publish ports itself; the sidecar owns the namespace
+                    // and the port bindings.
+                    run_spec.exposed_ports.clear();
+                    Some(launch)
+                }
+                _ => None,
+            };
+
+            match self.engine.create_and_start(run_spec).await {
+                Ok(started) => Ok((started, sidecar_launch)),
+                Err(error) => {
+                    if let Some(sidecar) = &sidecar_launch
+                        && let Err(kill_error) = self.engine.kill(&sidecar.container_id).await
+                    {
+                        tracing::warn!(error = %kill_error, "failed to kill egress sidecar after workload start failure");
+                    }
+                    Err(error.during("docker run failed"))
+                }
+            }
         })
         .await?;
-        let container_id = start_result.container_id;
 
-        let (sidecar_id, policy_file_path) = match (spec.network_policy.as_ref(), proxy_token.as_ref()) {
-            (Some(policy @ NetworkPolicy::UserDefined { .. }), Some(proxy_token)) => {
-                let launch = match self
-                    .launch_egress_sidecar(
-                        &container_name,
-                        &container_id,
-                        policy,
-                        ca_host_path.as_deref(),
-                        spec.lease_id.as_ref(),
-                        proxy_token,
-                    )
-                    .await
-                {
-                    Ok(launch) => launch,
-                    Err(error) => {
-                        // Without its sidecar (or its firewall) the workload has no
-                        // egress policy and nobody holds its id, so it would run
-                        // unreachable, or worse, unconfined.
-                        if let Err(kill_error) = self.engine.kill(&container_id).await {
-                            tracing::warn!(error = %kill_error, "failed to kill workload after sidecar launch failure");
-                        }
-                        return Err(error);
-                    }
-                };
-                (Some(launch.container_id), Some(launch.policy_file_path))
-            }
-            _ => (None, None),
+        let (container_id, workload_port_endpoints) = (start_result.container_id, start_result.port_endpoints);
+        let (sidecar_id, policy_file_path, port_endpoints) = match sidecar_launch {
+            Some(launch) => (
+                Some(launch.container_id),
+                Some(launch.policy_file_path),
+                launch.port_endpoints,
+            ),
+            None => (None, None, workload_port_endpoints),
         };
 
         Ok(LocalDockerHandle {
@@ -197,7 +214,7 @@ impl LocalDockerProvider {
             sidecar_id,
             policy_file_path,
             engine: Arc::clone(&self.engine),
-            port_endpoints: start_result.port_endpoints,
+            port_endpoints,
         })
     }
 }

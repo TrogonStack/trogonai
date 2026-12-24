@@ -13,8 +13,9 @@ use hyper_util::rt::TokioExecutor;
 use hyperlocal::UnixConnector;
 
 use super::BollardEngine;
+use crate::BoundedDocker;
 use crate::docker::constants::REQUEST_TIMEOUT_SECS;
-use crate::{CheckpointRestoreSpec, ContainerRunSpec, DockerEngine, DockerError};
+use crate::{CheckpointRestoreSpec, ContainerRunSpec, DockerEngine, DockerError, LifelineTie};
 
 impl BollardEngine {
     /// Docker accepts a custom capture directory, but starts only by name from the
@@ -33,12 +34,11 @@ impl BollardEngine {
         }
         let client = self
             .client
-            .clone()
-            .negotiate_version()
+            .bounded_negotiate_version()
             .await
             .map_err(DockerError::api("negotiate_version"))?;
         let root = client
-            .info()
+            .bounded_info()
             .await
             .map_err(DockerError::api("info"))?
             .docker_root_dir
@@ -101,7 +101,7 @@ impl BollardEngine {
     async fn enable_checkpoint_loopback(&self, id: &str) -> Result<(), DockerError> {
         let inspect = self
             .client
-            .inspect_container(id, None)
+            .bounded_inspect_container(id, None)
             .await
             .map_err(DockerError::api("inspect restored container"))?;
         if inspect.config.and_then(|c| c.network_disabled) != Some(true) {
@@ -139,7 +139,7 @@ impl BollardEngine {
         }
         let current = self
             .client
-            .inspect_container(id, None)
+            .bounded_inspect_container(id, None)
             .await
             .map_err(DockerError::api("recheck restored task PID"))?;
         if current.state.and_then(|s| s.pid) != Some(pid) {
@@ -166,8 +166,9 @@ impl BollardEngine {
         if self.socket_path.is_none() {
             return Err(DockerError::CheckpointDaemonNotLocal);
         }
+        // A restored process needs a PID namespace of its own, so a restore target never joins the test lifeline's.
         if spec.network_mode != "none" {
-            return self.create_container_stopped(spec).await;
+            return self.create_stopped(spec, LifelineTie::LabelOnly).await;
         }
         let dir = offline_network_files(&self.checkpoint_mount_root).map_err(DockerError::CheckpointNetworkFiles)?;
         let base = dir.path().to_str().ok_or_else(|| DockerError::NonUtf8Path {
@@ -178,13 +179,16 @@ impl BollardEngine {
             spec.binds.push(format!("{base}/{name}:/etc/{name}:ro"));
         }
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-        let mut config = Self::container_config(&spec);
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
         // The restored task has PID zero before Start. Skip libnetwork's pre-start
         // namespace attachment, preserving the runtime's private network namespace.
         config.network_disabled = Some(true);
+        if let Some(lifeline) = &self.test_lifeline {
+            lifeline.tie(&mut config, LifelineTie::LabelOnly);
+        }
         let id = self
             .client
-            .create_container(Some(options), config)
+            .bounded_create_container(Some(options), config)
             .await
             .map_err(DockerError::api("create checkpoint target"))?
             .id;

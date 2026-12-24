@@ -1,5 +1,7 @@
 //! Restart, failure, and replay acceptance for portable host storage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use futures_executor::block_on;
@@ -2368,6 +2370,7 @@ fn hydration_preserves_complete_rich_result_metadata_through_progress_commit_and
                             content_hash: ContentHash::of(b"observed source bytes"),
                         }),
                         usage: None,
+                        selected_dynamic_tool: None,
                     })
                     .saving_images("native-image-artifact-handle")
                     .carrying(vec![images[0].clone()]);
@@ -2498,6 +2501,76 @@ fn a_script_run_keeps_its_start_and_answers_until_its_call_has_a_result() {
         let mut journal = from_snapshot;
         journal.append(finished(&call, "1")).await.unwrap();
         assert_eq!(journal.state().open_turn().unwrap().script(&call.id), None);
+    });
+}
+
+/// The progress a resumed turn writes, with every open call answered.
+fn resumed(journal: &Journal) -> trogonai_harness_agent::portable_journal::JournalProgress {
+    let mut next = progress();
+    next.checkpoint = journal.state().open_turn().unwrap().resume_checkpoint();
+    next
+}
+
+async fn snapshot_open_turn(store: &MemoryJournalStore) -> Value {
+    let bytes = raw(store).await.snapshot.expect("a snapshot");
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    snapshot["open"].clone()
+}
+
+#[test]
+fn a_script_answered_as_interrupted_keeps_its_start_until_the_turn_ends() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        journal.append(script_started(&call)).await.unwrap();
+        journal.append(script_answered(&call, 0)).await.unwrap();
+        assert_eq!(journal.state().open_turn().unwrap().interrupted_script(&call.id), None);
+
+        // Progress is written again after every later step, so the start outlives more than one.
+        for _ in 0..2 {
+            let next = resumed(&journal);
+            journal
+                .append(JournalEvent::TurnProgress(Box::new(next)))
+                .await
+                .unwrap();
+        }
+        let started_at = |journal: &Journal| {
+            let open = journal.state().open_turn().unwrap();
+            assert_eq!(open.script(&call.id), None, "the call has an answer");
+            open.interrupted_script(&call.id).map(|start| start.started_at_ms)
+        };
+        assert_eq!(started_at(&journal), Some(1_795_000_000_000));
+        let restarted = Journal::open(store.clone(), id()).await.unwrap();
+        assert_eq!(started_at(&restarted), Some(1_795_000_000_000));
+        journal.snapshot().await.unwrap();
+        let mut journal = Journal::open(store.clone(), id()).await.unwrap();
+        assert_eq!(started_at(&journal), Some(1_795_000_000_000));
+
+        journal.append(JournalEvent::TurnProgressCleared).await.unwrap();
+        journal
+            .append(JournalEvent::TurnProgress(Box::new(progress())))
+            .await
+            .unwrap();
+        assert_eq!(started_at(&journal), None);
+    });
+}
+
+#[test]
+fn a_script_with_a_result_leaves_no_start_and_no_trace_in_a_snapshot() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        journal.append(script_started(&call)).await.unwrap();
+        journal.append(finished(&call, "1")).await.unwrap();
+        let next = resumed(&journal);
+        journal
+            .append(JournalEvent::TurnProgress(Box::new(next)))
+            .await
+            .unwrap();
+        assert_eq!(journal.state().open_turn().unwrap().interrupted_script(&call.id), None);
+        journal.snapshot().await.unwrap();
+        // A build that does not know the field refuses it, so it is there only when needed.
+        assert_eq!(snapshot_open_turn(&store).await.get("interrupted_scripts"), None);
     });
 }
 

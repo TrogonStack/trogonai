@@ -86,8 +86,8 @@ impl Fixture {
     async fn start(configured: bool) -> anyhow::Result<Self> {
         let broker = test_support::Server::start().await;
         let auth = Arc::new(WorkflowAuthority {
-            owner: Ulid::new().to_string(),
-            workflow: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            workflow: Ulid::generate().to_string(),
         });
         let store = Store::open(broker.jetstream().await).await?;
         let gateway = Gateway {
@@ -97,7 +97,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let bindings = VercelBindings {
             projects: if configured {
                 vec![VercelProjectBinding {
@@ -128,7 +128,7 @@ impl Fixture {
             mount,
             http: Client::new(),
         };
-        let mutate = format!("{origin}/v1/boards/{}:mutate", fixture.board);
+        let mutate = format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board);
         for body in [
             json!({"createName":"Workflow schema creators"}),
             json!({"grant":{"id":"workflow-manager","pattern":"*","grantee":{"workload":SUBJECT},"permissions":["PERMISSION_READ","PERMISSION_MANAGE"]}}),
@@ -265,16 +265,16 @@ async fn assert_workflow_creator(configured: bool) -> anyhow::Result<()> {
             &fixture.board,
             SUBJECT,
             board_runtime::board_schemas::NewSchema {
-                name: "legacy-workflow".into(),
+                name: "unattributed-workflow".into(),
                 version: 1,
                 description: None,
                 schema: json!({"type":"object"}),
             },
         )
         .await?;
-    let legacy: Value = fixture
+    let unattributed: Value = fixture
         .http
-        .get(format!("{schemas}/legacy-workflow@1"))
+        .get(format!("{schemas}/unattributed-workflow@1"))
         .bearer_auth(&fixture.auth.owner)
         .send()
         .await?
@@ -282,13 +282,13 @@ async fn assert_workflow_creator(configured: bool) -> anyhow::Result<()> {
         .json()
         .await?;
     assert_eq!(
-        legacy["schema"]["by"], SUBJECT,
-        "legacy unknown creators must not acquire a project or workflow identity"
+        unattributed["schema"]["by"], SUBJECT,
+        "unknown creators must not acquire a project or workflow identity"
     );
     let stored = fixture
         .store
         .board_schemas
-        .get(&fixture.board, "legacy-workflow@1")
+        .get(&fixture.board, "unattributed-workflow@1")
         .await?;
     assert!(stored.registered_principal.is_none());
     assert!(stored.registered_profile.is_none());

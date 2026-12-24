@@ -260,7 +260,17 @@ pub fn build_request(input: &RequestData, options: Options) -> Result<String, Ch
     };
     let messages = projected.as_deref().unwrap_or(&input.messages);
     validate_history(messages)?;
-    let functions = select_functions(&input.tools, &input.tool_choice)?;
+    // A route that can say `tool_choice: "none"` keeps the tool list on a
+    // last-word step, so the prefix a provider caches is not edited. A route
+    // that cannot say it still drops the tools, the only way it has to turn
+    // tool use off.
+    let says_none = options.tool_choice_mode == ToolChoiceMode::Send && input.tool_choice == ToolChoice::None;
+    let advertised_choice = if says_none {
+        &ToolChoice::Auto
+    } else {
+        &input.tool_choice
+    };
+    let functions = select_functions(&input.tools, advertised_choice)?;
     let projection = ToolCallProjection::new(messages).map_err(map_tool_call_id_error)?;
     let combined;
     let instructions = match options.system_messages {
@@ -284,7 +294,7 @@ pub fn build_request(input: &RequestData, options: Options) -> Result<String, Ch
     });
     if !functions.is_empty() {
         request["tools"] = Value::Array(functions.iter().map(write_tool).collect::<Result<_, _>>()?);
-        if options.tool_choice_mode == ToolChoiceMode::Send && input.tool_choice != ToolChoice::None {
+        if options.tool_choice_mode == ToolChoiceMode::Send {
             request["tool_choice"] = Value::from(tool_choice_label(&input.tool_choice));
         }
         if let Some(parallel) = input.options.provider.parallel_tool_calls {
@@ -412,6 +422,20 @@ fn validate_model_id(id: &str) -> Result<(), ChatCompletionsProtocolError> {
 }
 
 pub(crate) fn validate_history(messages: &[Message]) -> Result<(), ChatCompletionsProtocolError> {
+    validate_history_with_imports(messages, &[])
+}
+
+/// Responses transcripts can carry detached historical calls. Only the
+/// explicit import may cross a call boundary without an answer. Every
+/// result must still answer a pending call with matching identity.
+pub(crate) fn validate_history_with_imports(
+    messages: &[Message],
+    imports: &[trogonai_harness_types::ToolCallId],
+) -> Result<(), ChatCompletionsProtocolError> {
+    let mut detached = std::collections::HashMap::new();
+    for id in imports {
+        detached.insert(id.as_str(), false);
+    }
     let mut pending: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     for message in messages {
         if message.role() == Role::Tool {
@@ -429,11 +453,14 @@ pub(crate) fn validate_history(messages: &[Message]) -> Result<(), ChatCompletio
             }
             continue;
         }
-        if !pending.is_empty() {
+        if pending.keys().any(|id| !detached.contains_key(id)) {
             return Err(ChatCompletionsProtocolError::InvalidToolHistory);
         }
         let calls = message.tool_calls();
-        if calls.len() > MAX_SELECTED_TOOLS {
+        if calls.is_empty() {
+            pending.clear();
+        }
+        if calls.len().saturating_add(pending.len()) > MAX_SELECTED_TOOLS {
             return Err(ChatCompletionsProtocolError::TooManyTools);
         }
         for call in calls {
@@ -449,12 +476,17 @@ pub(crate) fn validate_history(messages: &[Message]) -> Result<(), ChatCompletio
                 return Err(ChatCompletionsProtocolError::ArgumentsTooLarge);
             }
             validate_arguments(arguments)?;
+            if let Some(seen) = detached.get_mut(call.id.as_str())
+                && std::mem::replace(seen, true)
+            {
+                return Err(ChatCompletionsProtocolError::InvalidToolHistory);
+            }
             if pending.insert(call.id.as_str(), call.name.as_str()).is_some() {
                 return Err(ChatCompletionsProtocolError::InvalidToolHistory);
             }
         }
     }
-    if !pending.is_empty() {
+    if pending.keys().any(|id| !detached.contains_key(id)) {
         return Err(ChatCompletionsProtocolError::InvalidToolHistory);
     }
     Ok(())
@@ -533,7 +565,7 @@ fn replay_calls_match(fields: &Map<String, Value>, calls: &[trogonai_harness_typ
     }
     ids.iter()
         .zip(calls)
-        .all(|(id, call)| matches!(id, Value::String(text) if text == call.id.as_str()))
+        .all(|(id, call)| matches!(id, Value::String(text) if text == call.wire_id().as_str()))
 }
 
 /// Joins every instruction into one system message.
@@ -730,11 +762,14 @@ fn write_replay(item: &mut Value, message: &Message) -> Result<(), ChatCompletio
     if !replay_calls_match(&parsed, tool_calls) {
         return Err(ChatCompletionsProtocolError::InvalidProviderState);
     }
+    let Some(object) = item.as_object_mut() else {
+        return Err(ChatCompletionsProtocolError::InvalidProviderPrompt);
+    };
     for (key, value) in parsed {
         if key == ASSOCIATION_FIELD {
             continue;
         }
-        item.as_object_mut().expect("assistant object").insert(key, value);
+        object.insert(key, value);
     }
     Ok(())
 }

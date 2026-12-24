@@ -1,8 +1,11 @@
 //! Docker, Kubernetes microVM and subprocess sandbox providers shared by the sandbox workers.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests drive the daemon directly"))]
+
 mod artifact_ref;
 mod artifact_sink;
 mod artifact_sink_error;
+mod bounded_docker;
 mod clone_cache;
 mod clone_credentials;
 mod commit_sha;
@@ -27,6 +30,7 @@ mod git_command;
 mod git_provider;
 mod git_step;
 mod host_mount;
+mod idle_deadline;
 mod image_label;
 mod image_ref;
 mod k8s_error;
@@ -60,6 +64,7 @@ mod k8s_secrets;
 mod k8s_secrets_error;
 mod lease_spec;
 mod lease_spec_error;
+mod lifeline_tie;
 mod local_docker_egress;
 mod local_docker_handle;
 mod local_docker_launch;
@@ -98,6 +103,7 @@ mod volume_cache_error;
 pub use artifact_ref::ArtifactRef;
 pub use artifact_sink::ArtifactSink;
 pub use artifact_sink_error::ArtifactSinkError;
+pub use bounded_docker::BoundedDocker;
 pub use clone_cache::{clone_credentials, try_clone_with_volume_cache};
 pub use clone_credentials::CloneCredentials;
 pub use commit_sha::CommitSha;
@@ -128,10 +134,12 @@ pub use egress_violation_events::EgressViolationEvents;
 pub use git_provider::GitProvider;
 pub use git_step::GitStep;
 pub use host_mount::HostMount;
-pub use image_ref::ImageRef;
+pub use idle_deadline::next_within_idle;
+pub use image_ref::{ImageRef, is_content_identity};
 pub use k8s_error::K8sError;
 pub use k8s_microvm_config::K8sMicroVmConfig;
 pub use k8s_microvm_provider::K8sMicroVmProvider;
+pub use k8s_microvm_provider_exec::{MarkerSignalOutcome, ProcessIdentity};
 pub use k8s_network_policy::{
     EGRESS_PROXY_CA_MOUNT_PATH, EGRESS_PROXY_CA_VOLUME_NAME, EGRESS_PROXY_IMAGE, build_egress_sidecar,
     build_network_policy_manifest, egress_proxy_configmap_name, network_policy_name,
@@ -172,6 +180,7 @@ pub use k8s_secrets::{build_workspace_tar_secret, resolve_secret_bytes};
 pub use k8s_secrets_error::K8sSecretError;
 pub use lease_spec::{DEFAULT_LEASE_CPUS, lease_cpus, lease_timeout, translate_lease_request_to_sandbox_spec};
 pub use lease_spec_error::LeaseSpecError;
+pub use lifeline_tie::LifelineTie;
 pub use local_docker_handle::LocalDockerHandle;
 pub use local_docker_provider::LocalDockerProvider;
 pub use noop_artifact_sink::NoopArtifactSink;
@@ -194,6 +203,10 @@ pub use subprocess_sandbox_handle::SubprocessSandboxHandle;
 pub use subprocess_sandbox_provider::SubprocessSandboxProvider;
 pub use tool_selector::ToolSelector;
 pub use tool_spec::ToolSpec;
+pub use trogon_std::docker::{
+    TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container,
+    is_removal_in_progress,
+};
 pub use violation_sink_endpoint::ViolationSinkEndpoint;
 pub use violation_sink_endpoint_error::ViolationSinkEndpointError;
 pub use volume_cache_env::VolumeCacheEnv;

@@ -7,8 +7,7 @@
 //! what the sweep at the start of the next one is for.
 
 use crate::constants::RECOVERY_STAGING_TRACE_SCOPE as TRACE_SCOPE;
-use crate::constants::STAGING_DIR;
-use crate::constants::STAGING_LOCK;
+use crate::constants::{STAGED_SESSION_LOCK, STAGING_DIR, STAGING_LOCK};
 use std::time::Duration;
 
 use trogonai_harness_host::private_state::FileKind;
@@ -17,13 +16,14 @@ use trogonai_harness_host::{DurableError, PrivateFileLock, PrivateStore, trace_l
 use trogonai_harness_types::id::SessionId;
 
 use crate::durable_state::DurableSessionState;
+use crate::loaded_writable::LoadedWritableSession;
 use crate::log::{Options, SessionLockError, SessionOpenError, session_leaf};
 use crate::log_markers::OpenMode;
 use crate::pristine::PristineDiscardDisposition;
 use crate::root::SessionsRoot;
-use crate::start::{StartError, attach_writable_child_capability};
+use crate::start::{StartError, attach_loaded_writable_child_capability};
 use crate::store::SessionStore;
-use crate::writable::{SessionHost, WritableSession};
+use crate::writable::SessionHost;
 
 /// What became of a staged session that was asked to be moved into place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +151,7 @@ impl RecoveryStaging {
         &self.root
     }
 
-    /// Brings a recovered session into being inside the staging directory.
+    /// Starts a copied session, in the conversation format, inside the staging directory.
     ///
     /// Nothing is kept in step with its commits: the store's latest pointer is
     /// told about a recovery only once the session has been moved into place,
@@ -165,12 +165,12 @@ impl RecoveryStaging {
         initial_state: DurableSessionState,
         options: &Options,
         host: &SessionHost<'_>,
-    ) -> Result<WritableSession, StartError> {
+    ) -> Result<LoadedWritableSession, StartError> {
         let mut session = self
             .root
-            .start_writable_session_with_lifecycle(initial_state, options, None, host)
+            .start_conversation_session(initial_state, options, host)
             .await?;
-        attach_writable_child_capability(self.root.display_root(), &mut session).await?;
+        attach_loaded_writable_child_capability(self.root.display_root(), &mut session).await?;
         Ok(session)
     }
 
@@ -244,12 +244,10 @@ impl RecoveryStaging {
     /// Throws away a session that was staged and will not be moved into place.
     ///
     /// Takes the session by value for the same reason [a discarded pristine
-    /// session][SessionStore::discard_pristine_started_session] is taken by
-    /// value. A staged session that is keeping something in step with its
-    /// commits is retained rather than removed, because something outside the
-    /// staging directory has been told about it.
-    pub async fn discard(&self, mut session: WritableSession, tracer: &Tracer) -> PristineDiscardDisposition {
-        if !matches!(self.root.mode(), OpenMode::Writable) || session.commit_lifecycle_mut().is_some() {
+    /// session][SessionStore::discard_pristine_native_session] is taken by
+    /// value: a discarded session is not one anybody may go on writing to.
+    pub async fn discard(&self, session: LoadedWritableSession, tracer: &Tracer) -> PristineDiscardDisposition {
+        if !matches!(self.root.mode(), OpenMode::Writable) {
             trace_log!(
                 tracer,
                 TRACE_SCOPE,
@@ -312,11 +310,18 @@ impl RecoveryStaging {
     /// Only an empty one goes: anything still staged is somebody's half-written
     /// recovery, and leaving the directory is what lets the next sweep find it.
     /// A name that would not go is not reported, because the next recovery will
-    /// open the same directory and carry on.
+    /// open the same directory and carry on. The lock its starts took goes
+    /// first: no start is running once the staging directory is being closed.
     pub async fn close(self, tracer: &Tracer) {
         let Ok(name) = session_leaf(STAGING_DIR) else {
             return;
         };
+        if let (Some(staging), Ok(starts)) = (self.root.sessions(), session_leaf(STAGED_SESSION_LOCK))
+            // A tree removal, because one that is not there is no failure.
+            && staging.handle().remove_child_tree(&starts).await.is_err()
+        {
+            return;
+        }
         if self.parent.handle().remove_child(&name).await.is_err() {
             return;
         }

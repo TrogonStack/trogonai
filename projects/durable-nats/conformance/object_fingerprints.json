@@ -1,0 +1,76 @@
+[
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "reset",
+    "fingerprint": "10c7ec763b72ee7b4d43f082dc03ccf8ffe3172ceabcc0d8ee17ef20cf6569f3"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "reset",
+    "input": null,
+    "fingerprint": "13dc0e8585cb2b951a14c63b765d5b40c308ce0ec8f4c5b5b0882bc8cbe243e0"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "deposit",
+    "input": 10,
+    "fingerprint": "b10ec2267c82b2c0ce53e2e4d96a195ff7b7b89d5a127ec500167e814cbfbfb7"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "deposit",
+    "input": {
+      "memo": ">>>???",
+      "amount": 10
+    },
+    "fingerprint": "1433d0f7277c0c2033283a5631bccc7557fb07e8bffd35396e9ba0f3b67d9210"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "deposit",
+    "input": {
+      "amount": 10,
+      "memo": ">>>???"
+    },
+    "fingerprint": "1433d0f7277c0c2033283a5631bccc7557fb07e8bffd35396e9ba0f3b67d9210"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "update",
+    "input": {
+      "Ω": false,
+      "items": [
+        true,
+        null,
+        0,
+        -42,
+        3.125,
+        {
+          "🪶": "東京",
+          "a": "é"
+        }
+      ]
+    },
+    "fingerprint": "9d6b08896a22442e60794f950522567e29fe6f7a361e2b0024c2a9db4f92bce3"
+  },
+  {
+    "name": "سجل",
+    "key": "a/b.α",
+    "method": "更新",
+    "input": "red/green",
+    "fingerprint": "ec97275656aefa430d8b9673c8a4761133a17a0d083720ce1b731f1cffbd18ec"
+  },
+  {
+    "name": "account",
+    "key": "alice",
+    "method": "advance",
+    "input": 9007199254740991,
+    "fingerprint": "5aac28cbf89c05a50e9b9f16cd35f0adeb02e163c3f7665f0e883694c1c77109"
+  }
+]

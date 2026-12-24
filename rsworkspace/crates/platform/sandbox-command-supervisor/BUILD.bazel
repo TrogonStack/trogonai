@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
@@ -9,4 +10,12 @@ workspace_crate(
         "SUPERVISOR_KERNEL_WORKER": "$(rootpath :supervisor-kernel-test-worker)",
     },
     unit_test_data = [":supervisor-kernel-test-worker"],
+)
+
+# ADR 0102 links to this README, and the docs build fails on a link whose target is not one of
+# its inputs, so the file is copied next to the docs build output.
+copy_to_bin(
+    name = "readme",
+    srcs = ["README.md"],
+    visibility = ["//docs:__pkg__"],
 )

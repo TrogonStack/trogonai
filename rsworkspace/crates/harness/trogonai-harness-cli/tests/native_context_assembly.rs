@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary against the scripted provider and reads the
 //! outbound chat-completions requests the provider captured.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -9,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 #[path = "support/turn_guidance.rs"]
@@ -34,7 +37,7 @@ impl AcpClient {
         )
     )]
     fn spawn(profile: &Profile, cwd: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let mut child = Command::new(agent_binary::path())
             .args(["acp", "--model", "pty/model"])
             .env_clear()
             .env("HOME", profile.home())

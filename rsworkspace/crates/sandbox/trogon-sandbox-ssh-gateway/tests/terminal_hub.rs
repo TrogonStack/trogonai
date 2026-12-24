@@ -301,7 +301,7 @@ async fn output_is_published_with_sequence_numbers_and_an_activity_signal() -> T
     let setup = setup().await?;
     let mut output = setup.client.subscribe(terminal_output(&terminal("t1")?)).await?;
     let mut activity = setup.client.subscribe(worker_lease_activity(&lease())).await?;
-    setup.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&setup.client).await?;
     let mut end = open(&setup, "t1").await?;
     end.stdout.write_all(b"first").await?;
     let first = next_output(&mut output).await?;
@@ -322,7 +322,7 @@ async fn output_is_published_with_sequence_numbers_and_an_activity_signal() -> T
 async fn a_shell_that_exits_reports_its_status() -> TestResult {
     let setup = setup().await?;
     let mut output = setup.client.subscribe(terminal_output(&terminal("t1")?)).await?;
-    setup.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&setup.client).await?;
     let end = open(&setup, "t1").await?;
     let GuestEnd { stdout, done, .. } = end;
     drop(stdout);
@@ -342,7 +342,7 @@ async fn a_shell_that_exits_reports_its_status() -> TestResult {
 async fn a_shell_that_exits_without_a_status_reports_none() -> TestResult {
     let setup = setup().await?;
     let mut output = setup.client.subscribe(terminal_output(&terminal("t1")?)).await?;
-    setup.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&setup.client).await?;
     let end = open(&setup, "t1").await?;
     let GuestEnd { stdout, done, .. } = end;
     drop(stdout);
@@ -361,7 +361,7 @@ async fn a_shell_that_exits_without_a_status_reports_none() -> TestResult {
 async fn closing_a_terminal_hangs_up_its_channel_and_reports_exit() -> TestResult {
     let setup = setup().await?;
     let mut output = setup.client.subscribe(terminal_output(&terminal("t1")?)).await?;
-    setup.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&setup.client).await?;
     let end = open(&setup, "t1").await?;
     let closed = setup.hub.handle(&request(&lease(), "t1", TerminalOp::Close)?).await;
     assert_eq!(closed, TerminalResponse::Done);
@@ -387,7 +387,7 @@ async fn an_idle_terminal_is_closed() -> TestResult {
         Duration::from_millis(400),
     ));
     let mut output = client.subscribe(terminal_output(&terminal("t1")?)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     hub.handle(&request(&lease(), "t1", open_op(&[], &[], None)?)?).await;
     let _end = guest.take_end().await?;
     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -426,7 +426,7 @@ async fn output_that_cannot_be_published_is_dropped() -> TestResult {
     hub.handle(&request(&lease(), "t1", open_op(&[], &[], None)?)?).await;
     let mut end = guest.take_end().await?;
     let mut output = client.subscribe(terminal_output(&terminal("t1")?)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     end.stdout.write_all(&[b'x'; 4000]).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     hub.handle(&request(&lease(), "t1", TerminalOp::Close)?).await;

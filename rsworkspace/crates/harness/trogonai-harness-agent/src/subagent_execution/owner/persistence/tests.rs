@@ -628,6 +628,7 @@ fn cancellation_reconciliation(fault: LedgerFault) {
             subject: ApprovalSubject::Tool {
                 work_id: work.clone(),
                 command: None,
+                repository_git_programs: None,
                 file: None,
                 grants: AdmissionGrants::new(vec![trogonai_harness_permissions::SessionGrant::new(
                     "read_file",

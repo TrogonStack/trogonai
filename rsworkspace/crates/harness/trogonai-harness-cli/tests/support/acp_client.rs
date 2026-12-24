@@ -3,6 +3,7 @@
 //! Included by `#[path]` into more than one test binary, each of which only
 //! uses the part of the client its own scenarios need.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -13,6 +14,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::terminal_acceptance_tests::{Profile, Provider};
+
+#[path = "agent_binary.rs"]
+mod agent_binary;
 
 pub const FRAME_WAIT: Duration = Duration::from_secs(30);
 
@@ -37,7 +41,7 @@ impl AcpClient {
         )
     )]
     pub fn command(profile: &Profile, cwd: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .env_clear()
             .env("HOME", profile.home())
@@ -52,7 +56,14 @@ impl AcpClient {
     }
 
     pub fn spawn_version(profile: &Profile, cwd: &Path, version: u16) -> Self {
-        let mut child = Self::command(profile, cwd)
+        Self::spawn_with(profile, cwd, version, |_| {})
+    }
+
+    /// The binary, with `configure` adding to its command before it starts.
+    pub fn spawn_with(profile: &Profile, cwd: &Path, version: u16, configure: impl FnOnce(&mut Command)) -> Self {
+        let mut command = Self::command(profile, cwd);
+        configure(&mut command);
+        let mut child = command
             .args(["acp", "--model", "pty/model"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -119,11 +130,16 @@ impl AcpClient {
     }
 
     pub fn allow_once(&mut self, frame: &Value) {
+        self.answer_permission(frame, "allow_once");
+    }
+
+    /// Answers a `session/request_permission` frame with its option of `kind`.
+    pub fn answer_permission(&mut self, frame: &Value, kind: &str) {
         let option = frame["params"]["options"]
             .as_array()
-            .and_then(|options| options.iter().find(|option| option["kind"] == "allow_once"))
+            .and_then(|options| options.iter().find(|option| option["kind"] == kind))
             .and_then(|option| option["optionId"].as_str())
-            .expect("an allow_once option is offered")
+            .unwrap_or_else(|| panic!("a {kind} option is offered"))
             .to_owned();
         self.send(
             &json!({"jsonrpc":"2.0","id":frame["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}),
@@ -191,6 +207,22 @@ impl AcpClient {
                 return frame;
             }
         }
+    }
+
+    /// Loads `session` into `cwd` and asserts the agent accepted it.
+    pub fn load_session(&mut self, session: &str, cwd: &Path) {
+        let loaded = self.call(
+            "session/load",
+            json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
+        );
+        assert!(loaded.get("error").is_none(), "{loaded}");
+    }
+
+    /// Stops the agent the way a lost host does, with no chance to write
+    /// anything more.
+    pub fn kill(mut self) {
+        self.child.kill().expect("the agent is killed");
+        self.child.wait().expect("the agent exits");
     }
 
     pub fn prompt(&mut self, session: &str, text: &str) -> Value {

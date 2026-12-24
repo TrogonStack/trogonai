@@ -70,6 +70,7 @@ The following binaries initialize `trogon-telemetry`:
 
 - `trogon-gateway`
 - `trogon-provider-gateway`
+- `trogonai-llm-gateway` (also used by `trogon-provider-gateway serve-llm`)
 - `acp-nats-server`
 - `acp-nats-stdio`
 - `mcp-nats-server`

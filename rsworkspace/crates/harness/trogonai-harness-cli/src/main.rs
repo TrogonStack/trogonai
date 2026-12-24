@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The `trogonai` command.
 //!
 //! `launcher` stays a module of this binary, not the library: it is the one

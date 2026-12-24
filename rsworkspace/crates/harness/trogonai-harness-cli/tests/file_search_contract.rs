@@ -1,10 +1,12 @@
 //! Search authorization must survive discovered aliases without losing approved content.
 //!
 //! Each contract runs against the `grep_files` component
-//! `TROGONAI_AGENT_TOOL_COMPONENTS` selects, and skips, saying so, when
-//! `mise run harness:components` has not built the components.
+//! `TROGONAI_AGENT_TOOL_COMPONENTS` selects. Cargo reports it as ignored when
+//! `mise run harness:file-tool-components` has not built the components; Bazel
+//! builds them for this test.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -13,8 +15,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "support/tool_components.rs"]
+mod tool_components;
 
 /// The directory of components that answer the calls.
 ///
@@ -25,23 +31,8 @@ mod terminal_acceptance_tests;
 struct Served(PathBuf);
 
 impl Served {
-    /// The built components, or `None` to skip.
-    fn components() -> Option<Self> {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-        let built = [
-            "trogonai-workspace-read-tool.wasm",
-            "trogonai-list-files-tool.wasm",
-            "trogonai-grep-tool.wasm",
-            "trogonai-glob-tool.wasm",
-            "trogonai-write-tool.wasm",
-            "trogonai-edit-tool.wasm",
-        ]
-        .iter()
-        .all(|name| directory.join(name).is_file());
-        if !built {
-            eprintln!("skipping: needs the tool components; run mise run harness:components");
-        }
-        built.then_some(Self(directory))
+    fn components() -> Self {
+        Self(tool_components::directory())
     }
 }
 
@@ -57,11 +48,11 @@ fn local_command(profile: &terminal_acceptance_tests::Profile, served: &Served, 
     let mut command = {
         let mut command = Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance_tests::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-agent"));
+        command.arg(agent_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(args)
         .env_clear()
@@ -270,11 +261,8 @@ fn run_search_calls(
         .find(|tool| tool["function"]["name"] == "grep_files")
         .expect("the shipped grep tool is offered");
     let description = spec["function"]["description"].as_str().expect("tool description");
-    assert!(description.contains("literal string"), "{spec}");
-    assert!(
-        description.contains("a regular expression when regex is true"),
-        "{spec}"
-    );
+    assert!(description.contains("a regular expression, as rg does"), "{spec}");
+    assert!(description.contains("literal text when regex is false"), "{spec}");
     let recorded = result["tool_calls"].as_array().expect("actual final tool statuses");
     assert_eq!(recorded.len(), calls.len(), "{result}");
     let mut bodies = Vec::new();
@@ -325,10 +313,9 @@ fn corpus(profile: &terminal_acceptance_tests::Profile) {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_keeps_discovered_aliases_inside_the_explicit_narrow_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         ("narrow-walk", json!({"path":"allowed","pattern":"SEARCH_"}), "success"),
         (
@@ -372,10 +359,9 @@ fn component_file_search_keeps_discovered_aliases_inside_the_explicit_narrow_gra
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_retains_cross_subdirectory_aliases_under_a_broad_workspace_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         ("broad-walk", json!({"path":"allowed","pattern":"SEARCH_"}), "success"),
         (
@@ -410,10 +396,9 @@ fn component_file_search_retains_cross_subdirectory_aliases_under_a_broad_worksp
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_retains_internal_aliases_inside_an_explicit_external_root_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         (
             "external-direct",
@@ -460,12 +445,26 @@ impl Drop for RestoreReadable {
     }
 }
 
+/// Whether mode `000` stops this user reading a file. It does not stop root, or
+/// anything else that may override file permissions, which is common in
+/// containers and cloud sandboxes.
+fn mode_000_blocks_reads() -> bool {
+    let probe = tempfile::NamedTempFile::new().expect("a probe file");
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o000)).expect("the probe mode");
+    match std::fs::File::open(probe.path()) {
+        Ok(_) => false,
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{error}");
+            true
+        }
+    }
+}
+
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized_outcomes() {
-    let Some(served) = Served::components() else {
-        return;
-    };
-    let calls = [
+    let served = Served::components();
+    let mut calls = vec![
         (
             "outcome-literal",
             json!({"path":"literal.txt","pattern":"alpha["}),
@@ -477,16 +476,25 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
             "success",
         ),
         (
-            "outcome-unreadable",
-            json!({"path":"unreadable.txt","pattern":"alpha["}),
-            "error",
-        ),
-        (
             "outcome-oversized",
             json!({"path":"oversized.txt","pattern":"alpha["}),
             "success",
         ),
     ];
+    // Last, so that the other calls keep their places when it is left out.
+    let unreadable_case = mode_000_blocks_reads();
+    if unreadable_case {
+        calls.push((
+            "outcome-unreadable",
+            json!({"path":"unreadable.txt","pattern":"alpha["}),
+            "error",
+        ));
+    } else {
+        eprintln!(
+            "SKIPPED: the unreadable-file case of this test cannot run as this user, who reads mode 000 files \
+             (root, for example). The literal, negative and oversized cases still run."
+        );
+    }
     let provider = provider(&calls);
     let profile = terminal_acceptance_tests::Profile::new("file-search-outcomes", Some(provider.url()), false);
     let workspace = profile.home().join("workspace");
@@ -495,12 +503,6 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
     std::fs::write(&unreadable, "alpha[ PRIVATE_UNREADABLE\n").unwrap();
     let _restore_readable = RestoreReadable(unreadable.clone());
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(
-        std::fs::read(&unreadable)
-            .expect_err("the real fixture user cannot read mode000")
-            .kind(),
-        std::io::ErrorKind::PermissionDenied,
-    );
     let mut oversized = vec![b'x'; 10 * 1024 * 1024 + 1];
     let prefix = b"alpha[ PRIVATE_OVERSIZED\n";
     oversized[..prefix.len()].copy_from_slice(prefix);
@@ -510,41 +512,38 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
     assert!(bodies[0].contains("literal.txt:1: alpha[ literal"), "{}", bodies[0]);
     assert!(!bodies[0].contains("alphaX"), "the bracket is literal: {}", bodies[0]);
     assert_eq!(bodies[1], "[grep] no matches for NO_SUCH_LITERAL\n");
-    assert!(
-        bodies[2].contains("Operating system denied filesystem access"),
-        "{}",
-        bodies[2]
-    );
-    assert!(bodies[2].contains("AccessDenied"), "{}", bodies[2]);
-    assert!(
-        !trogonai_harness_contracts::is_permission_denied(&bodies[2]),
-        "this is a real read failure after authorization: {}",
-        bodies[2]
-    );
-    assert!(!bodies[2].contains("no matches"), "{}", bodies[2]);
-    assert!(!bodies[2].contains("PRIVATE_UNREADABLE"), "{}", bodies[2]);
     // The host says only that it skipped content, not which file or why, so
     // the component cannot name the size limit.
     let skipped_note = "... results may be incomplete; the search stopped at a host limit or skipped content";
-    assert!(bodies[3].contains(skipped_note), "{}", bodies[3]);
-    assert!(bodies[3].contains("[grep] no matches for alpha["), "{}", bodies[3]);
+    assert!(bodies[2].contains(skipped_note), "{}", bodies[2]);
+    assert!(bodies[2].contains("[grep] no matches for alpha["), "{}", bodies[2]);
     assert!(
-        !bodies[3].contains("PRIVATE_OVERSIZED"),
+        !bodies[2].contains("PRIVATE_OVERSIZED"),
         "the acquired prefix must be rolled back: {}",
-        bodies[3]
+        bodies[2]
     );
     assert!(
-        !bodies[3].contains("could not be read"),
+        !bodies[2].contains("could not be read"),
         "a size omission is not an unreadable file: {}",
-        bodies[3]
+        bodies[2]
     );
+    if unreadable_case {
+        let denied = &bodies[3];
+        assert!(denied.contains("Operating system denied filesystem access"), "{denied}");
+        assert!(denied.contains("AccessDenied"), "{denied}");
+        assert!(
+            !trogonai_harness_contracts::is_permission_denied(denied),
+            "this is a real read failure after authorization: {denied}"
+        );
+        assert!(!denied.contains("no matches"), "{denied}");
+        assert!(!denied.contains("PRIVATE_UNREADABLE"), "{denied}");
+    }
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_standard_relative_rules_preserve_allows_and_deny_alias_targets() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     for broad in [false, true] {
         // With `broad`, the call names a root the rules allow and a rule denies
         // a directory inside it. The gate admits the call by its root, so the

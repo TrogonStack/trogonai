@@ -4,18 +4,22 @@ use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::{ChannelPath, ConnectorKey},
     thread::{
-        ConnectorCopy, ConnectorDelivery, ConnectorDeliveryAction, ConnectorFiles, ConnectorTarget, ThreadAction,
-        ThreadCommand, ThreadError, ThreadState,
+        ConnectorCopy, ConnectorDelivery, ConnectorFiles, ConnectorTarget, ThreadAction, ThreadCommand, ThreadError,
+        ThreadState,
     },
 };
 use serde::Serialize;
-use trogon_decider_nats::StreamSubjectResolver;
+use trogonai_proto::board::threads::{
+    ConnectorDeliveryActionCase,
+    v1::{self},
+};
 
 use crate::{
-    Family, Store,
+    Store,
     access::{AccessError, Caller},
-    batch::Append,
     connector_authorization::owner,
+    connector_claims::ConnectorClaims,
+    thread_revision::is_revision_conflict,
 };
 
 pub use board_domain::thread::{ConnectorSyncCause, ConnectorTargetKind};
@@ -97,7 +101,7 @@ impl ConnectorLocationLookup {
         let thread: ConnectorTarget = thread.try_into()?;
         ensure!(thread.key() == key.as_str(), ConnectorDeliveryError::Invalid);
         if let Some(message) = &message {
-            ConnectorCopy::new(thread.clone(), message.clone())?;
+            copy(thread.clone(), message.clone())?;
         }
         Ok(Self { key, thread, message })
     }
@@ -117,11 +121,96 @@ pub struct ConnectorCopyRecord {
     pub files: Option<Option<Vec<String>>>,
 }
 
+/// A sync key the caller registered and may sync in the message's channel.
+struct SyncedKey {
+    key: ConnectorKey,
+    /// The key was registered for Slack, so its message copies are Slack timestamps.
+    slack: bool,
+}
+
+impl SyncedKey {
+    fn as_str(&self) -> &str {
+        self.key.as_str()
+    }
+}
+
+/// A Slack message timestamp, such as `1730000000.000001`.
+fn slack_timestamp(value: &str) -> bool {
+    value.split_once('.').is_some_and(|(seconds, fraction)| {
+        (1..=16).contains(&seconds.len())
+            && fraction.len() == 6
+            && seconds
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|byte| byte.is_ascii_digit())
+    })
+}
+
 fn files(input: ConnectorFilesInput) -> Result<ConnectorFiles> {
-    Ok(match input {
-        ConnectorFilesInput::Unspecified => ConnectorFiles::unspecified(),
-        ConnectorFilesInput::Refused => ConnectorFiles::refused(),
-        ConnectorFilesInput::Sent(ids) => ConnectorFiles::sent(ids)?,
+    let files = match input {
+        ConnectorFilesInput::Unspecified => ConnectorFiles {
+            status: v1::connector_files::Status::Unspecified.into(),
+            ids: Vec::new(),
+        },
+        ConnectorFilesInput::Refused => ConnectorFiles {
+            status: v1::connector_files::Status::Refused.into(),
+            ids: Vec::new(),
+        },
+        ConnectorFilesInput::Sent(ids) => {
+            ensure!(
+                ids.len() <= 10
+                    && ids
+                        .iter()
+                        .all(|id| { (1..=300).contains(&id.encode_utf16().count()) && !id.contains('\0') }),
+                ConnectorDeliveryError::Invalid
+            );
+            ConnectorFiles {
+                status: v1::connector_files::Status::Sent.into(),
+                ids,
+            }
+        }
+    };
+    Ok(files)
+}
+
+fn copy(thread: ConnectorTarget, message: String) -> Result<ConnectorCopy> {
+    ensure!(
+        (1..=300).contains(&message.encode_utf16().count()) && !message.contains('\0'),
+        ConnectorDeliveryError::Invalid
+    );
+    Ok(ConnectorCopy {
+        thread: thread.into(),
+        message,
+    })
+}
+
+fn delivery_from(
+    owner: board_domain::board::PrincipalId,
+    target: ConnectorTarget,
+    action: ConnectorDeliveryActionCase,
+) -> Result<ConnectorDelivery> {
+    let target_key = target.key().to_owned();
+    let invalid = match &action {
+        ConnectorDeliveryActionCase::Message(delivered) => delivered
+            .external
+            .as_option()
+            .is_none_or(|external| external.thread().key() != target_key),
+        ConnectorDeliveryActionCase::Files(delivered) => {
+            delivered.files.as_option().is_none_or(ConnectorFiles::is_unspecified)
+        }
+        ConnectorDeliveryActionCase::Failed(failed) => {
+            !(1..=500).contains(&failed.error.encode_utf16().count()) || failed.error.contains('\0')
+        }
+        ConnectorDeliveryActionCase::Thread(_) => false,
+    };
+    ensure!(!invalid, ConnectorDeliveryError::Invalid);
+    Ok(ConnectorDelivery {
+        owner: trogonai_proto::board::v1::PrincipalId {
+            value: owner.as_str().to_owned(),
+        }
+        .into(),
+        target: target.into(),
+        action: Some(action),
     })
 }
 
@@ -132,7 +221,14 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
             target,
             target_kind,
             cause,
-        } => (message, target, ConnectorDeliveryAction::Thread { target_kind, cause }),
+        } => (
+            message,
+            target,
+            ConnectorDeliveryActionCase::Thread(Box::new(v1::ConnectorThreadDelivery {
+                target_kind: target_kind.into(),
+                cause: cause.into(),
+            })),
+        ),
         ConnectorReceiptInput::Message {
             message,
             target,
@@ -141,31 +237,34 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
         } => (
             message,
             target,
-            ConnectorDeliveryAction::Message {
-                external: ConnectorCopy::new(external.thread.try_into()?, external.message)?,
-                files: files(sent)?,
-            },
+            ConnectorDeliveryActionCase::Message(Box::new(v1::ConnectorMessageDelivery {
+                external: copy(external.thread.try_into()?, external.message)?.into(),
+                files: files(sent)?.into(),
+            })),
         ),
         ConnectorReceiptInput::Files {
             message,
             target,
             files: sent,
-        } => (message, target, ConnectorDeliveryAction::Files { files: files(sent)? }),
-        ConnectorReceiptInput::Failed { message, target, error } => {
-            (message, target, ConnectorDeliveryAction::Failed { error })
-        }
+        } => (
+            message,
+            target,
+            ConnectorDeliveryActionCase::Files(Box::new(v1::ConnectorFilesDelivery {
+                files: files(sent)?.into(),
+            })),
+        ),
+        ConnectorReceiptInput::Failed { message, target, error } => (
+            message,
+            target,
+            ConnectorDeliveryActionCase::Failed(Box::new(v1::ConnectorFailedDelivery { error })),
+        ),
     };
-    ensure!(
-        crate::valid_id(&message, "thr-") || crate::valid_id(&message, "msg-"),
-        ConnectorDeliveryError::Invalid
-    );
+    ensure!(crate::valid_message_id(&message), ConnectorDeliveryError::Invalid);
     Ok((
         message,
-        ConnectorDelivery::new(owner(caller)?.clone(), target.try_into()?, action)?,
+        delivery_from(owner(caller)?.clone(), target.try_into()?, action)?,
     ))
 }
-
-pub(crate) use crate::connector_claims::ConnectorLocation;
 
 impl Store {
     pub async fn connector_retained_delivery(
@@ -174,14 +273,17 @@ impl Store {
         caller: &Caller,
         id: &str,
     ) -> Result<ConnectorDeliverySnapshot> {
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let head = self.stream().get_info().await?.state.last_sequence;
             let (root, state, channel, keys) = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
             let link = Self::delivery_view(caller, &root, &state, channel, &keys)?;
             let copies = Self::delivery_copies(caller, &state, id, &keys)?;
+            let delivery_owner = trogonai_proto::board::v1::PrincipalId {
+                value: owner(caller)?.as_str().to_owned(),
+            };
             let undelivered = state
-                .connector_delivery
-                .failures(owner(caller)?, id)
+                .connector_delivery()
+                .failures(&delivery_owner, id)
                 .into_iter()
                 .filter(|(target, _)| keys.iter().any(|key| key.as_str() == target.key()))
                 .map(|(target, error)| (target.into(), error))
@@ -224,7 +326,7 @@ impl Store {
         locations: &[ConnectorLocationLookup],
     ) -> Result<Option<ConnectorLocatedMessage>> {
         ensure!((1..=4096).contains(&locations.len()), ConnectorDeliveryError::Invalid);
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let head = self.stream().get_info().await?.state.last_sequence;
             let mut found = None;
             for location in locations {
@@ -276,7 +378,7 @@ impl Store {
         };
         let root = match &claimed {
             Some(root) => root.clone(),
-            None => crate::slack_import::root_id(caller, external_thread)?,
+            None => crate::connector_identity::root_id(caller, external_thread)?,
         };
         let state = Box::pin(self.thread_state(board, &root)).await?;
         let Some(primary) = state.root() else {
@@ -287,16 +389,20 @@ impl Store {
         self.authorize_connector(board, caller, &channel, key.as_str()).await?;
         let matching = |message: &board_domain::thread::Message, external_message: Option<&str>| {
             caller.authored_message(&message.author)
-                && (message.sync_import.as_ref().is_some_and(|metadata| {
-                    metadata.key == key
-                        && metadata.origin.as_ref().is_some_and(|origin| {
+                && (message.sync_import.as_option().is_some_and(|metadata| {
+                    metadata
+                        .key
+                        .as_option()
+                        .is_some_and(|stored| stored.value == key.as_str())
+                        && metadata.origin.as_option().is_some_and(|origin| {
                             (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
                                 && external_message.is_none_or(|id| origin.message() == id)
                         })
-                }) || message.slack_origin.as_ref().is_some_and(|metadata| {
+                }) || message.slack_origin.as_option().is_some_and(|metadata| {
                     metadata.key == key.as_str()
-                        && metadata.origin.thread == external_thread
-                        && external_message.is_none_or(|id| metadata.origin.message == id)
+                        && metadata.origin.as_option().is_some_and(|origin| {
+                            origin.thread == external_thread && external_message.is_none_or(|id| origin.message == id)
+                        })
                 }))
         };
         if claimed.is_none() && !matching(primary, None) {
@@ -307,20 +413,19 @@ impl Store {
             Some(message) => match message_claim {
                 Some((claimed_root, message)) => {
                     ensure!(
-                        claimed_root == root && state.messages.contains_key(&message),
+                        claimed_root == root && state.message(&message).is_some(),
                         ConnectorDeliveryError::Unavailable
                     );
                     Some(message)
                 }
                 None => state
-                    .messages
-                    .values()
+                    .messages()
                     .find(|candidate| matching(candidate, Some(message)))
                     .map(|message| message.id.clone()),
             },
         };
         Ok(message
-            .filter(|message| state.messages.contains_key(message))
+            .filter(|message| state.message(message).is_some())
             .map(|message| (root, message)))
     }
 
@@ -329,11 +434,11 @@ impl Store {
         board: &str,
         caller: &Caller,
         id: &str,
-    ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
+    ) -> Result<(String, ThreadState, ChannelPath, Vec<SyncedKey>)> {
         let found = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
         ensure!(
             found.1.root().is_some_and(|root| !root.is_deleted())
-                && found.1.messages.get(id).is_some_and(|message| !message.is_deleted()),
+                && found.1.message(id).is_some_and(|message| !message.is_deleted()),
             ThreadError::NoMessage
         );
         Ok(found)
@@ -344,16 +449,13 @@ impl Store {
         board: &str,
         caller: &Caller,
         id: &str,
-    ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
+    ) -> Result<(String, ThreadState, ChannelPath, Vec<SyncedKey>)> {
         owner(caller)?;
-        ensure!(
-            crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
-            ConnectorDeliveryError::Invalid
-        );
-        let root = self.resolve_thread_id(board, &caller.access, id).await?;
+        ensure!(crate::valid_message_id(id), ConnectorDeliveryError::Invalid);
+        let root = Box::pin(self.resolve_thread_id(board, &caller.access, id)).await?;
         let state = self.read_thread(board, caller, &root).await?;
         ensure!(
-            state.root().is_some() && state.messages.contains_key(id),
+            state.root().is_some() && state.message(id).is_some(),
             ThreadError::NoMessage
         );
         let channel: ChannelPath = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
@@ -368,8 +470,13 @@ impl Store {
             .sync()
             .iter()
             .filter(|entry| caller.can_sync(&board_state, &channel, &entry.key))
-            .map(|entry| ConnectorKey::try_from(entry.key.clone()))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .map(|entry| {
+                Ok(SyncedKey {
+                    key: ConnectorKey::try_from(entry.key.clone())?,
+                    slack: entry.platform == crate::constants::SLACK_SYNC_PLATFORM,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         ensure!(!keys.is_empty(), AccessError::Denied);
         Ok((root, state, channel, keys))
     }
@@ -379,37 +486,45 @@ impl Store {
         root: &str,
         state: &ThreadState,
         channel: ChannelPath,
-        keys: &[ConnectorKey],
+        keys: &[SyncedKey],
     ) -> Result<ConnectorThreadLink> {
-        let owner = owner(caller)?;
+        let owner = trogonai_proto::board::v1::PrincipalId {
+            value: owner(caller)?.as_str().to_owned(),
+        };
         let allowed = |target: &ConnectorTarget| keys.iter().any(|key| key.as_str() == target.key());
         let mut targets: std::collections::BTreeSet<String> = state
-            .connector_delivery
-            .targets(owner)
+            .connector_delivery()
+            .targets(&owner)
             .into_keys()
             .filter(allowed)
             .map(String::from)
             .collect();
         let mut external: BTreeMap<String, String> = state
-            .connector_delivery
-            .external(owner)
+            .connector_delivery()
+            .external(&owner)
             .into_iter()
             .filter(|(target, _)| allowed(target))
             .map(|(target, thread)| (target.into(), thread.into()))
             .collect();
         let primary = state.root().filter(|message| caller.authored_message(&message.author));
-        if let Some(metadata) = primary.and_then(|message| message.sync_import.as_ref())
-            && keys.iter().any(|key| key == &metadata.key)
-            && let Some(origin) = &metadata.origin
+        if let Some(metadata) = primary.and_then(|message| message.sync_import.as_option())
+            && keys.iter().any(|key| {
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
+            })
+            && let Some(origin) = metadata.origin.as_option()
         {
             targets.insert(origin.thread().into());
             external.insert(origin.thread().into(), origin.thread().into());
         }
-        if let Some(metadata) = primary.and_then(|message| message.slack_origin.as_ref())
+        if let Some(metadata) = primary.and_then(|message| message.slack_origin.as_option())
             && keys.iter().any(|key| key.as_str() == metadata.key)
+            && let Some(origin) = metadata.origin.as_option()
         {
-            targets.insert(metadata.origin.thread.clone());
-            external.insert(metadata.origin.thread.clone(), metadata.origin.thread.clone());
+            targets.insert(origin.thread.clone());
+            external.insert(origin.thread.clone(), origin.thread.clone());
         }
         Ok(ConnectorThreadLink {
             root: root.into(),
@@ -428,15 +543,22 @@ impl Store {
         caller: &Caller,
         state: &ThreadState,
         id: &str,
-        keys: &[ConnectorKey],
+        keys: &[SyncedKey],
     ) -> Result<BTreeMap<String, ConnectorCopyRecord>> {
-        let owner = owner(caller)?;
+        let owner = trogonai_proto::board::v1::PrincipalId {
+            value: owner(caller)?.as_str().to_owned(),
+        };
         let mut copies = BTreeMap::new();
-        let selected = state.messages.get(id).ok_or(ThreadError::NoMessage)?;
+        let selected = state.message(id).ok_or(ThreadError::NoMessage)?;
         if caller.authored_message(&selected.author) {
-            if let Some(metadata) = &selected.sync_import
-                && keys.iter().any(|key| key == &metadata.key)
-                && let Some(origin) = &metadata.origin
+            if let Some(metadata) = selected.sync_import.as_option()
+                && keys.iter().any(|key| {
+                    metadata
+                        .key
+                        .as_option()
+                        .is_some_and(|stored| stored.value == key.as_str())
+                })
+                && let Some(origin) = metadata.origin.as_option()
             {
                 let target: ConnectorTarget = origin.thread().to_owned().try_into()?;
                 copies.insert(
@@ -445,26 +567,27 @@ impl Store {
                         thread: origin.subthread().unwrap_or(origin.thread()).into(),
                         message: origin.message().into(),
                         files: state
-                            .connector_delivery
-                            .files(owner, id, &target)
+                            .connector_delivery()
+                            .files(&owner, id, &target)
                             .and_then(ConnectorFiles::as_wire),
                     },
                 );
             }
-            if let Some(metadata) = &selected.slack_origin
+            if let Some(metadata) = selected.slack_origin.as_option()
                 && keys.iter().any(|key| key.as_str() == metadata.key)
+                && let Some(origin) = metadata.origin.as_option()
             {
                 copies.insert(
-                    metadata.origin.thread.clone(),
+                    origin.thread.clone(),
                     ConnectorCopyRecord {
-                        thread: metadata.origin.thread.clone(),
-                        message: metadata.origin.message.clone(),
+                        thread: origin.thread.clone(),
+                        message: origin.message.clone(),
                         files: None,
                     },
                 );
             }
         }
-        for (target, (copy, files)) in state.connector_delivery.copies(owner, id) {
+        for (target, (copy, files)) in state.connector_delivery().copies(&owner, id) {
             if keys.iter().any(|key| key.as_str() == target.key()) {
                 copies.insert(
                     target.into(),
@@ -513,29 +636,53 @@ impl Store {
         input: ConnectorReceiptInput,
     ) -> Result<ConnectorReceiptOutcome> {
         let (id, delivery) = delivery(caller, input)?;
-        for _ in 0..16 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let (root, state, channel, keys) = self.delivery_state(board, caller, &id).await?;
+        let mut claims = ConnectorClaims::default();
+        let outcome =
+            Box::pin(self.record_connector_receipt_attempts(board, caller, &id, &delivery, &mut claims)).await;
+        Box::pin(self.settle_connector_claims(board, caller, &claims, &outcome)).await;
+        outcome
+    }
+
+    /// Retries the receipt on revision conflicts, collecting in `claims` every location it claimed
+    /// alone in any attempt.
+    async fn record_connector_receipt_attempts(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+        delivery: &ConnectorDelivery,
+        claims: &mut ConnectorClaims,
+    ) -> Result<ConnectorReceiptOutcome> {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
+            let (root, _, channel, keys) = self.delivery_state(board, caller, id).await?;
+            let seen = self.observe_thread(board, &root).await?;
+            let state = &seen.state;
             let key = self
                 .authorize_connector(board, caller, &channel, delivery.key())
                 .await?;
-            let view = Self::delivery_view(caller, &root, &state, channel, &keys)?;
+            let view = Self::delivery_view(caller, &root, state, channel, &keys)?;
             let is_target = view.targets.iter().any(|target| target == delivery.target().as_str());
             let attached = match delivery.action() {
-                ConnectorDeliveryAction::Thread { .. } if is_target => {
+                Some(ConnectorDeliveryActionCase::Thread(_)) if is_target => {
                     return Ok(ConnectorReceiptOutcome {
                         attached: Some(ConnectorAttachmentOutcome::Existing),
                     });
                 }
-                ConnectorDeliveryAction::Thread { .. } => Some(ConnectorAttachmentOutcome::Attached),
+                Some(ConnectorDeliveryActionCase::Thread(_)) => Some(ConnectorAttachmentOutcome::Attached),
                 _ => {
                     ensure!(is_target, ConnectorDeliveryError::NotTarget);
                     None
                 }
             };
-            if let ConnectorDeliveryAction::Message { external, .. } = delivery.action()
-                && let Some(primary) =
-                    Self::delivery_copies(caller, &state, &id, &keys)?.get(delivery.target().as_str())
+            if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
+                && let Some(external) = delivered.external.as_option()
+                && keys.iter().any(|key| key.slack && key.as_str() == delivery.key())
+            {
+                ensure!(slack_timestamp(external.message()), ConnectorDeliveryError::Invalid);
+            }
+            if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
+                && let Some(external) = delivered.external.as_option()
+                && let Some(primary) = Self::delivery_copies(caller, state, id, &keys)?.get(delivery.target().as_str())
             {
                 ensure!(
                     primary.thread == external.thread().as_str() && primary.message == external.message(),
@@ -550,7 +697,7 @@ impl Store {
                 can_write_locked: true,
                 idempotency_key: None,
                 action: ThreadAction::RecordConnectorDelivery {
-                    message: id.clone(),
+                    message: id.to_owned(),
                     delivery: delivery.clone(),
                 },
             };
@@ -559,75 +706,20 @@ impl Store {
                 Err(ThreadError::NoChange) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) => return Err(error.into()),
             };
-            let physical = self
-                .aggregate(board, Family::Thread)?
-                .0
-                .subject_resolver()
-                .resolve_subject_state(&self.stream, &root)
+            self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
-            let mut batch = Vec::new();
-            match delivery.action() {
-                ConnectorDeliveryAction::Thread {
-                    target_kind: ConnectorTargetKind::Thread,
-                    ..
-                } => {
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: delivery.target(),
-                            external_message: None,
-                            root: &root,
-                            message: None,
-                        },
-                        &mut batch,
-                    )
-                    .await?
-                }
-                ConnectorDeliveryAction::Message { external, .. } => {
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: external.thread(),
-                            external_message: None,
-                            root: &root,
-                            message: None,
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: external.thread(),
-                            external_message: Some(external.message()),
-                            root: &root,
-                            message: Some(&id),
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                }
-                _ => {}
-            }
-            for event in events {
-                batch.push(Append::new(
-                    physical.subject.as_str().into(),
-                    event.change.kind(),
-                    &event,
-                )?);
-            }
-            self.authorize_connector(board, caller, &view.channel, delivery.key())
-                .await?;
-            if self.append_batch_at(head, &caller.actor(), &batch).await? {
-                return Ok(ConnectorReceiptOutcome { attached });
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, claims)).await?;
+            #[cfg(test)]
+            crate::connector_claims::commit_pause_test_hook::wait(&root).await;
+            match Box::pin(self.commit_thread(board, &command, &seen)).await {
+                Ok(_) => return Ok(ConnectorReceiptOutcome { attached }),
+                Err(error) if is_revision_conflict(&error) => {}
+                Err(error) => return Err(error),
             }
         }
         Err(ThreadError::RevisionConflict.into())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

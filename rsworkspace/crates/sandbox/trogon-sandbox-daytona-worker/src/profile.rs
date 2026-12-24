@@ -98,6 +98,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         },
         resources: ResourceCapability {
             vcpu_millis: None,
+            memory_mib: None,
             disk_mib: None,
             reports_usage_gauges: off,
             enforces_cpu_time_limit: off,
@@ -105,7 +106,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         placement: PlacementCapability {
             regions: Vec::new(),
             supports_native_passthrough: on,
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

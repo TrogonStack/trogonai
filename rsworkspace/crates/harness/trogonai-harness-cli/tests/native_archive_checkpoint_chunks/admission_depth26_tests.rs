@@ -1,4 +1,5 @@
 //! Checkpoint admission depth journeys for native checkpoint publication.
+#![allow(clippy::panic, clippy::unwrap_used)]
 use super::*;
 use std::time::Duration;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer};
@@ -276,7 +277,7 @@ fn canonical_consumed_gap_counter_torn_tail_repairs_once() {
     counter_tail(true, "gap");
 }
 
-fn control_tail(canonical: bool, name: &str, future: bool) {
+fn control_tail(canonical: bool, name: &'static str, future: bool) {
     let fixture = if canonical {
         canonical_seed()
     } else {
@@ -294,11 +295,13 @@ fn control_tail(canonical: bool, name: &str, future: bool) {
     }
     put(&fixture, name, &serde_json::to_vec(&control).unwrap());
     append_tail(&fixture, "{\"schema_version\":1,\"seq\":");
-    refuse_loaded(
-        &fixture,
-        ConversationStorageError::InvalidMetadata,
-        "C22B_CONTROL_REFUSAL_PRECEDES_REPAIR",
-    );
+    // A control record from a newer publication names its file; one that is only ahead of the events is opaque.
+    let expected = if future {
+        ConversationStorageError::ControlRecordAheadOfLog { file: name }
+    } else {
+        ConversationStorageError::InvalidMetadata
+    };
+    refuse_loaded(&fixture, expected, "C22B_CONTROL_REFUSAL_PRECEDES_REPAIR");
 }
 #[test]
 fn legacy_current_ahead_recovery_torn_tail_refuses_without_repair() {

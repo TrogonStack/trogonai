@@ -13,6 +13,11 @@ pub enum DockerError {
         #[source]
         source: bollard::errors::Error,
     },
+    #[error("{operation} sent no data for {idle:?}")]
+    StreamStalled {
+        operation: &'static str,
+        idle: std::time::Duration,
+    },
     #[error("container state missing")]
     ContainerStateMissing,
     #[error("wait_container returned no result")]
@@ -105,6 +110,10 @@ pub enum DockerError {
         #[source]
         source: std::io::Error,
     },
+    #[error("image {image} is named by its local content identity and is not on this daemon; no registry can serve it")]
+    LocalImageAbsent { image: String },
+    #[error("the daemon reported no image identity for {image}")]
+    ImageIdentityMissing { image: String },
     /// A multi-step operation failed; `source` is the underlying cause.
     #[error("{operation}")]
     Stage {

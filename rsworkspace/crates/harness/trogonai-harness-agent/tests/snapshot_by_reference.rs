@@ -1,5 +1,7 @@
 //! Snapshots past the inline bound keep history turns in content-addressed blobs.
 
+#![allow(clippy::unwrap_used)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

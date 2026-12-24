@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a command without a terminal accumulates, and what it hands out as it
 //! runs.
 

@@ -299,6 +299,7 @@ fn invalid_event_fields() -> Result<Vec<sandbox_command_supervisor::protocol::Ev
         EventWire::Probe {
             version: VERSION + 1,
             supported: true.into(),
+            reports_family: Some(true),
         },
         EventWire::Hello {
             version: VERSION + 1,
@@ -338,8 +339,21 @@ fn invalid_event_fields() -> Result<Vec<sandbox_command_supervisor::protocol::Ev
         },
         EventWire::Hello {
             version: VERSION,
-            execution_id: execution,
+            execution_id: execution.clone(),
             environment: BTreeMap::from([("BAD=KEY".into(), "value".into())]),
+        },
+        // A family report must name real processes, never PID 1, a zero start time or a forged empty member.
+        EventWire::Family {
+            execution_id: execution.clone(),
+            members: vec![Identity { pid: 1, start_time: 1 }],
+        },
+        EventWire::Family {
+            execution_id: execution.clone(),
+            members: vec![Identity { pid: 2, start_time: 0 }],
+        },
+        EventWire::Family {
+            execution_id: execution,
+            members: vec![Identity { pid: 0, start_time: 1 }],
         },
     ])
 }

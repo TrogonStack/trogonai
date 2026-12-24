@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import copy
+from enum import Enum
 import importlib.util
 import json
 import os
@@ -28,6 +30,30 @@ def fail(message):
     raise SystemExit(1)
 
 
+class FailurePhase(Enum):
+    VALIDATION = "validation"
+    PARSE = "parse"
+
+
+def patch_value(patch):
+    value = patch["value"]
+    if "repeat" not in patch:
+        return copy.deepcopy(value)
+
+    count = patch["repeat"]
+    prefix = patch.get("prefix", "")
+    if type(count) is not int or count < 0 or not isinstance(value, str) or not isinstance(prefix, str):
+        fail(f"Fixture patch {patch['path']} requires a nonnegative repeat count and text.")
+
+    text = prefix + value * count
+    encoding = patch.get("encoding", "text")
+    if encoding == "text":
+        return text
+    if encoding == "base64":
+        return base64.b64encode(text.encode("utf-8")).decode("ascii")
+    fail(f"Unsupported fixture patch encoding: {encoding}")
+
+
 def patched_payload(payload, patches):
     result = copy.deepcopy(payload)
     for patch in patches:
@@ -45,9 +71,9 @@ def patched_payload(payload, patches):
         if isinstance(target, list):
             index = len(target) if key == "-" else int(key)
             if operation == "add":
-                target.insert(index, copy.deepcopy(patch["value"]))
+                target.insert(index, patch_value(patch))
             elif operation == "replace":
-                target[index] = copy.deepcopy(patch["value"])
+                target[index] = patch_value(patch)
             else:
                 del target[index]
         elif operation == "remove":
@@ -55,7 +81,7 @@ def patched_payload(payload, patches):
         else:
             if operation == "replace" and key not in target:
                 fail(f"Fixture patch cannot replace absent field: {patch['path']}")
-            target[key] = copy.deepcopy(patch["value"])
+            target[key] = patch_value(patch)
     return result
 
 
@@ -139,6 +165,7 @@ def load_fixtures(suite_path):
                         "invalid": not case["valid"],
                         "violations": case.get("violations", []),
                         "expectedViolations": case.get("expectedViolations", []),
+                        "failure_phase": case.get("failure_phase", "validation"),
                     }
                 )
             continue
@@ -152,6 +179,20 @@ def load_fixtures(suite_path):
             )
             fixture["invalid"] = bool(fixture.get("violations") or fixture.get("expectedViolations"))
             fixtures.append(fixture)
+    for fixture in fixtures:
+        try:
+            fixture["failure_phase"] = FailurePhase(fixture.get("failure_phase", "validation"))
+        except (ValueError, TypeError):
+            fail(f"Fixture {fixture['name']!r} has an unknown failure_phase.")
+        violations = fixture.get("violations", [])
+        if not isinstance(violations, list) or any(
+            not isinstance(violation, str) or not violation for violation in violations
+        ):
+            fail(f"Fixture {fixture['name']!r} requires nonempty diagnostic strings.")
+        if fixture["failure_phase"] is FailurePhase.PARSE and (
+            not fixture["invalid"] or not violations or fixture.get("expectedViolations")
+        ):
+            fail(f"Fixture {fixture['name']!r} requires explicit parse diagnostics.")
     names = [fixture["name"] for fixture in fixtures]
     if len(set(names)) != len(names):
         fail(f"Fixture names in {suite_path.name} must be unique.")
@@ -250,7 +291,7 @@ def main():
             label = f"{fixture['suite']}/{fixture['name']}"
             unknown = unknown_fields(fixture["payload"], fixture["type"], messages)
             if unknown:
-                return None, f"{label}: unknown fixture fields: {', '.join(unknown)}"
+                return None, [f"{label}: unknown fixture fields: {', '.join(unknown)}"]
             command = [
                 buf,
                 "convert",
@@ -262,17 +303,27 @@ def main():
             ]
             payload = json.dumps(fixture["payload"])
             parsed = run(command, payload)
+            if fixture["failure_phase"] is FailurePhase.PARSE:
+                if not parsed.returncode:
+                    return None, [f"{label}: expected parse rejection, payload parsed"]
+                return None, [
+                    f"{label}: expected {violation!r}: {parsed.stderr}"
+                    for violation in fixture["violations"]
+                    if violation not in parsed.stderr
+                ]
             if parsed.returncode:
-                return None, f"{label}: fixture cannot parse: {parsed.stderr}"
-            return (fixture, command, payload), None
+                return None, [f"{label}: fixture cannot parse: {parsed.stderr}"]
+            return (fixture, command, payload), []
 
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
             parsed = list(pool.map(parse_fixture, fixtures))
         pending = []
-        for item, failure in parsed:
-            if failure:
-                failures.append(failure)
-            else:
+        for fixture, (item, problems) in zip(fixtures, parsed):
+            if fixture["failure_phase"] is FailurePhase.PARSE:
+                invalid += 1
+            if problems:
+                failures.extend(problems)
+            elif item is not None:
                 pending.append(item)
 
         reporter = validation_report_module()

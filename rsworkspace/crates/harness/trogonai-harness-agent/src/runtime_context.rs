@@ -16,8 +16,8 @@ use trogonai_harness_text::ModelScalar;
 use trogonai_harness_types::Message;
 use trogonai_harness_workspace::{AccessScope, ChangeTracker};
 
+use crate::constants::MAX_NAMED_TEST_FILES;
 pub use crate::constants::STALE_SHELL_HANDLES_CONTEXT;
-use crate::constants::{MAX_NAMED_TEST_FILES, WRITE_CANNOT_FAIL};
 
 /// What a permission mode means for the model's own planning.
 ///
@@ -69,7 +69,7 @@ pub fn append_workspace_access_context(scope: Option<&AccessScope>, messages: &m
     );
     for root in additional {
         let path = root.as_path().to_string_lossy();
-        writeln!(note, "- {}", ModelScalar::encode(&path)).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(note, "- {}", ModelScalar::encode(&path));
     }
     messages.push(Message::system(note));
 }
@@ -91,7 +91,7 @@ pub fn append_focused_verification_context(tracker: Option<&ChangeTracker>, mess
     let mut note = String::from(
         "Runtime context: this turn has tracked file changes. Choose focused verification from the touched areas first; do not run generic or expensive verification commands unless the touched paths justify them or the user asked for them. Preserve exact evidence from verification commands in the final summary.\n",
     );
-    writeln!(note, "- tracked_changes={}", tracker.len()).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(note, "- tracked_changes={}", tracker.len());
 
     let mut wrote_zig = false;
     let mut wrote_tests = false;
@@ -114,12 +114,11 @@ pub fn append_focused_verification_context(tracker: Option<&ChangeTracker>, mess
             wrote_evals = true;
         }
         if named_test_files < MAX_NAMED_TEST_FILES && path.ends_with(".test.ts") {
-            writeln!(
+            let _ = writeln!(
                 note,
                 "- touched_test_file={}: run this test file directly before any broad suite.",
                 ModelScalar::encode(&path)
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             named_test_files += 1;
         }
         if !wrote_docs && (path.ends_with(".md") || path.contains("/docs/")) {

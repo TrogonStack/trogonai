@@ -1,0 +1,7 @@
+apiVersion: eventmodel.atlas.trogonstack.com/v1alpha1
+kind: Event
+metadata: {namespace: checkout, name: unsupported}
+spec:
+  metadata:
+  - '@type': type.googleapis.com/example.private.UnsupportedMetadata
+    sourceToken: never-echo-this-input

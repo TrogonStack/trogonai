@@ -1,7 +1,7 @@
-use async_nats::ConnectError;
 use trogon_sandbox_contract::TokenError;
 use trogon_sandbox_cosign::CosignError;
 use trogon_sandbox_oci::RegistryHostError;
+use trogon_sandbox_protocol::NatsConnectError as ConnectError;
 use trogon_sandbox_providers::K8sProviderError;
 
 use crate::{K8sWorkerError, WorkerError};

@@ -1,5 +1,7 @@
 //! Human answers remain deliverable while a server reconnects its event stream.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;

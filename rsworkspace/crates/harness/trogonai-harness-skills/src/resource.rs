@@ -14,54 +14,18 @@
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_config::context_limits::{EMERGENCY_CEILING_BYTES, Resolved};
-use trogonai_harness_host::{CancelToken, FileSystem, FsError};
+use trogonai_harness_host::{CancelToken, FsError, OpenedRegularFile};
 use trogonai_harness_text::boundary::line_safe_prefix;
 use trogonai_harness_types::{ContentHash, ContentHasher, FileKind};
 
 use crate::content::SkillResourceRead;
 use crate::contract::{MAX_FRONTMATTER_BYTES, SkillMetadataResult, parse_skill_file, resolve_metadata};
 use crate::diagnostic::{resource_is_skill_file, skill_resource_segments};
+use crate::resource_error::SkillResourceError;
+use crate::skill_host::{OpenedSkillFile, SkillDirectory, SkillHost};
 
 mod constants;
 use constants::{READ_CHUNK_BYTES, SKILL_FILE_NAME, VALIDATION_CHUNK_BYTES};
-
-/// Why a skill resource could not be handed over.
-///
-/// Each arm says what happened rather than naming the error, because the one
-/// caller that turns this into text is a tool whose text goes to the model. The
-/// reference prints `@errorName`, which reads as `FileNotFound` at the far end
-/// and leaves the model to guess whether the skill, the resource, or the path
-/// was the thing that was wrong.
-#[derive(Debug, thiserror::Error)]
-pub enum SkillResourceError {
-    /// The name does not describe a file inside the skill's own directory.
-    #[error("the resource name does not point inside the skill's own directory")]
-    InvalidPath,
-    /// The name reached something that is not a plain file.
-    #[error("the resource name does not reach a file")]
-    NotAFile,
-    /// The file is larger than this machine can address.
-    #[error("the resource is larger than this machine can address")]
-    TooLarge,
-    /// The file is not text, so relaying it would corrupt the conversation.
-    #[error("the resource is not text")]
-    Binary,
-    /// The skill's primary file changed after it was validated.
-    #[error("the skill resource changed after validation")]
-    ResourceChanged,
-    /// The file system refused or failed.
-    #[error("the resource could not be read: {0}")]
-    Unreadable(FsError),
-    /// The caller stopped the read before it finished.
-    #[error("the call was cancelled while the resource was being read")]
-    Cancelled,
-}
-
-impl From<FsError> for SkillResourceError {
-    fn from(error: FsError) -> Self {
-        Self::Unreadable(error)
-    }
-}
 
 /// Where a resource name points, when it points inside the skill at all.
 ///
@@ -83,26 +47,27 @@ pub fn skill_resource_path(directory: &Path, resource: &str) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// The resource's path, once every step of the way has been shown to be real.
+/// Holds a resource open, once every step of the way has been shown to be real.
 ///
 /// A symlink anywhere along the way is refused rather than followed. Following
 /// one would let a skill point at a file outside its directory while every
-/// segment of the name still looked ordinary.
-pub async fn open_skill_resource(
-    files: &dyn FileSystem,
-    directory: &Path,
+/// segment of the name still looked ordinary. A link put there after its step
+/// was looked at is caught by [`SkillHost::open`], which judges the file it got.
+pub(crate) async fn open_skill_resource(
+    host: SkillHost<'_>,
+    directory: &SkillDirectory,
     resource: &str,
-) -> Result<PathBuf, SkillResourceError> {
+) -> Result<OpenedSkillFile, SkillResourceError> {
     if resource_is_skill_file(resource) {
-        return Ok(directory.join(SKILL_FILE_NAME));
+        return host.open(directory, Path::new(SKILL_FILE_NAME)).await;
     }
 
-    let path = skill_resource_path(directory, resource)?;
-    let mut walked = directory.to_path_buf();
-    let depth = path.components().count() - directory.components().count();
-    for (index, component) in path.components().skip(directory.components().count()).enumerate() {
+    let relative = skill_resource_path(Path::new(""), resource)?;
+    let mut walked = directory.path().to_path_buf();
+    let depth = relative.components().count();
+    for (index, component) in relative.components().enumerate() {
         walked.push(component);
-        let identity = files.entry_identity(&walked).await?;
+        let identity = host.files().entry_identity(&walked).await?;
         let wanted = if index + 1 == depth {
             FileKind::File
         } else {
@@ -115,18 +80,18 @@ pub async fn open_skill_resource(
             });
         }
     }
-    Ok(path)
+    host.open(directory, &relative).await
 }
 
 /// Reads a skill's resource, bounded by what may be held and what may be shown.
 pub async fn read_skill_resource(
-    files: &dyn FileSystem,
-    directory: &Path,
+    host: SkillHost<'_>,
+    directory: &SkillDirectory,
     resource: &str,
     limit: Resolved,
     cancel: Option<&CancelToken>,
 ) -> Result<SkillResourceRead, SkillResourceError> {
-    read_skill_resource_with_ceiling(files, directory, resource, limit, EMERGENCY_CEILING_BYTES, cancel).await
+    read_skill_resource_with_ceiling(host, directory, resource, limit, EMERGENCY_CEILING_BYTES, cancel).await
 }
 
 /// Reads a skill's resource against a stated emergency ceiling.
@@ -134,22 +99,19 @@ pub async fn read_skill_resource(
 /// The ceiling is a parameter so a test can reach the "too large to look at"
 /// path without writing sixty-four megabytes to disk.
 pub async fn read_skill_resource_with_ceiling(
-    files: &dyn FileSystem,
-    directory: &Path,
+    host: SkillHost<'_>,
+    directory: &SkillDirectory,
     resource: &str,
     limit: Resolved,
     safety_ceiling: usize,
     cancel: Option<&CancelToken>,
 ) -> Result<SkillResourceRead, SkillResourceError> {
-    let path = open_skill_resource(files, directory, resource).await?;
-    let metadata = files.metadata(&path).await?;
-    if !metadata.is_file {
-        return Err(SkillResourceError::NotAFile);
-    }
-    let observed_bytes = usize::try_from(metadata.len).map_err(|_| SkillResourceError::TooLarge)?;
+    let OpenedSkillFile { path, file } = open_skill_resource(host, directory, resource).await?;
+    let file = file.as_ref();
+    let observed_bytes = usize::try_from(file.metadata().await?.len).map_err(|_| SkillResourceError::TooLarge)?;
 
     let content_hash =
-        validate_skill_resource_is_text(files, &path, observed_bytes.min(safety_ceiling), observed_bytes, cancel)
+        validate_skill_resource_is_text(file, &path, observed_bytes.min(safety_ceiling), observed_bytes, cancel)
             .await?;
 
     let effective_limit = limit.effective_bytes();
@@ -164,7 +126,7 @@ pub async fn read_skill_resource_with_ceiling(
         }
         let offset = window.len();
         let wanted = READ_CHUNK_BYTES.min(read_len - offset);
-        let chunk = files.read_range(&path, offset as u64, wanted).await?;
+        let chunk = file.read_range(offset as u64, wanted).await?;
         let short = chunk.len() < wanted;
         window.extend(chunk);
         if short {
@@ -185,30 +147,30 @@ pub async fn read_skill_resource_with_ceiling(
 }
 
 /// Checks the skill's primary file still names what the catalog said.
+///
+/// The file is opened again rather than kept from an earlier read, because a
+/// file put in its place is exactly what this looks for.
 pub async fn revalidate_primary_skill_identity(
-    files: &dyn FileSystem,
-    skill_file: &Path,
+    host: SkillHost<'_>,
+    directory: &SkillDirectory,
     expected_name: &str,
 ) -> Result<(), SkillResourceError> {
-    let before = files.metadata(skill_file).await?;
+    let OpenedSkillFile { file, .. } = host.open(directory, Path::new(SKILL_FILE_NAME)).await?;
+    let before = file.metadata().await?;
     let length = before
         .len
         .min((MAX_FRONTMATTER_BYTES + 1) as u64)
         .try_into()
         .map_err(|_| SkillResourceError::TooLarge)?;
-    let bytes = files.read_prefix(skill_file, length).await?;
+    let bytes = file.read_prefix(length).await?;
     if bytes.len() != length {
         return Err(SkillResourceError::ResourceChanged);
     }
-    let after = files.metadata(skill_file).await?;
+    let after = file.metadata().await?;
     if before.len != after.len || before.modified != after.modified {
         return Err(SkillResourceError::ResourceChanged);
     }
-    let file_name = skill_file
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(SKILL_FILE_NAME);
-    let SkillMetadataResult::Valid(metadata) = resolve_metadata(parse_skill_file(&bytes), file_name) else {
+    let SkillMetadataResult::Valid(metadata) = resolve_metadata(parse_skill_file(&bytes), SKILL_FILE_NAME) else {
         return Err(SkillResourceError::ResourceChanged);
     };
     if metadata.name() != expected_name {
@@ -229,7 +191,7 @@ pub async fn revalidate_primary_skill_identity(
 /// that was not read. Only enough of it is looked at to finish the character,
 /// rather than reading on and finding a new one half-begun.
 async fn validate_skill_resource_is_text(
-    files: &dyn FileSystem,
+    file: &dyn OpenedRegularFile,
     path: &Path,
     byte_count: usize,
     observed_bytes: usize,
@@ -243,7 +205,7 @@ async fn validate_skill_resource_is_text(
             return Err(SkillResourceError::Cancelled);
         }
         let wanted = VALIDATION_CHUNK_BYTES.min(byte_count - read_offset);
-        let chunk = files.read_range(path, read_offset as u64, wanted).await?;
+        let chunk = file.read_range(read_offset as u64, wanted).await?;
         if chunk.len() != wanted {
             return Err(SkillResourceError::Unreadable(FsError::Other {
                 path: path.to_path_buf(),
@@ -258,7 +220,7 @@ async fn validate_skill_resource_is_text(
     if !validator.pending.is_empty() && byte_count < observed_bytes {
         let sequence_len = utf8_sequence_len(validator.pending[0])?;
         let lookahead_len = (sequence_len - validator.pending.len()).min(observed_bytes - byte_count);
-        let lookahead = files.read_range(path, byte_count as u64, lookahead_len).await?;
+        let lookahead = file.read_range(byte_count as u64, lookahead_len).await?;
         if lookahead.len() != lookahead_len {
             return Err(SkillResourceError::Unreadable(FsError::Other {
                 path: path.to_path_buf(),

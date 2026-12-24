@@ -14,7 +14,7 @@
 //!   `a2a-auth-callout` so callers only depend on this crate.
 //! - [`config`] — clap-derived [`Args`] + env-resolved [`Config`].
 //! - [`gw_ingress_stream`] — gateway-owned JetStream pull pipe for
-//!   streaming ingress (`message/stream`, `tasks/resubscribe`).
+//!   streaming ingress (`SendStreamingMessage`, `SubscribeToTask`).
 //! - [`gw_pull_backpressure`] — pull consumer for task-event egress
 //!   (`A2A_EVENTS`) with JetStream flow control + per-caller inflight cap.
 //! - [`ingress_identity`]: rejects a forwarded caller JWT that does not name

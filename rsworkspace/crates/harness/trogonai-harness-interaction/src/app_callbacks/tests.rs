@@ -1,5 +1,4 @@
 use super::*;
-use trogonai_harness_text::{PreviewPath, PreviewRow, PreviewSummary};
 use trogonai_harness_types::NoticeVisibility;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,28 +75,6 @@ fn lifecycle_id() -> ToolLifecycleId {
         TurnId::new(11),
         ToolCallId::new("command-output-callback").expect("a call id"),
     )
-}
-
-fn preview() -> FileChangePreview<String> {
-    FileChangePreview::new(
-        PreviewPath::new("tracked.txt".to_owned(), 0, false).expect("a preview path"),
-        vec![
-            PreviewRow::Deletion {
-                old_line: Some(1),
-                text: "before".to_owned(),
-            },
-            PreviewRow::Addition {
-                new_line: Some(1),
-                text: "after".to_owned(),
-            },
-        ],
-        PreviewSummary {
-            additions: 1,
-            deletions: 1,
-            truncated: false,
-        },
-    )
-    .expect("a valid preview")
 }
 
 #[test]
@@ -252,26 +229,4 @@ fn callback_delivery_failures_are_observed_instead_of_silently_discarded() {
     assert_eq!(handler.delivery_errors, vec!["delivery failed"; 2]);
     assert!(handler.lifecycle_events.is_empty());
     assert!(handler.notices.is_empty());
-}
-
-#[test]
-fn prepared_payload_keeps_the_compact_preview_and_complete_review() {
-    let id = lifecycle_id();
-    let payload = prepared_diff_payload(
-        &preview(),
-        Some(b"before\n"),
-        Some(FileChangeFullView {
-            after_content: b"after\n",
-            lifecycle_id: &id,
-        }),
-        &FormatStyles::default().with_marker_accents("\x1b[38;5;71m", "\x1b[38;5;167m"),
-    )
-    .expect("the payload is representable");
-
-    assert!(payload.preview.windows(5).any(|window| window == b"after"));
-    assert_eq!(payload.additions, 1);
-    assert_eq!(payload.deletions, 1);
-    let full = payload.full.expect("a complete review");
-    assert!(full.content().windows(6).any(|window| window == b"before"));
-    assert!(full.content().windows(5).any(|window| window == b"after"));
 }

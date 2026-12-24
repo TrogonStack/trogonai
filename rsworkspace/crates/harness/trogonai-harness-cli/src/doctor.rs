@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use constants::DEFAULT_SESSION_DIAGNOSTICS_LIMIT;
 use trogonai_harness_agent::startup_state::{configured_provider_selection, model_env_override};
-use trogonai_harness_auth::configured_credentials::{ConfiguredCredentialSlot, ConfiguredProviderCredentials};
+use trogonai_harness_auth::configured_credentials::credential_remedy;
 use trogonai_harness_auth::{AuthStatus, CredentialResolver, MissingHelpSurface};
 use trogonai_harness_config::detailed::DetailedSettings;
 use trogonai_harness_config::diagnostics::{ConfigDiagnostic, ConfigDiagnosticCause, ConfigLayer};
@@ -20,7 +20,7 @@ use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_host::{CancelToken, Environment, FileSystem};
 use trogonai_harness_mcp::contract::ProfileConfigDiagnostic;
 use trogonai_harness_output::doctor::{Check, CheckStatus};
-use trogonai_harness_session::doctor::{Inspection, cleanup_for_doctor};
+use trogonai_harness_session::doctor::{Inspection, cleanup_for_doctor, remove_staged_leftover};
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::{DoctorDiagnostic, DoctorIssueKind};
@@ -28,8 +28,8 @@ use trogonai_harness_types::SessionId;
 
 /// The seams `collect` reads the world and the profile's credential through.
 pub struct DoctorSeams<'a> {
-    /// Where `TROGONAI_AGENT_MODEL`, `TROGONAI_AGENT_PERMISSION_MODE`, `TROGONAI_AGENT_MAX_AGENT_STEPS` and `PATH`
-    /// are read from.
+    /// Where `TROGONAI_AGENT_MODEL`, `TROGONAI_AGENT_PERMISSION_MODE`, `TROGONAI_AGENT_MAX_AGENT_STEPS`,
+    /// `TROGONAI_AGENT_MAX_TURN_TOKENS` and `PATH` are read from.
     pub environment: &'a dyn Environment,
     /// Where config files and git metadata are looked for.
     pub files: &'a dyn FileSystem,
@@ -232,21 +232,9 @@ fn append_mcp_config_check(checks: &mut Vec<Check>, diagnostic: &ProfileConfigDi
 /// How to give the selected configured provider its credential, when it
 /// reads one: the variable its definition names, or a key saved for it.
 fn configured_credential_variable(settings: &trogonai_harness_config::settings::Settings) -> Option<String> {
-    let provider = settings.active_provider();
-    if !matches!(provider, trogonai_harness_types::ProviderId::Configured(_)) {
-        return None;
-    }
     let empty = trogonai_harness_config::Registry::default();
     let registry = settings.providers.as_ref().unwrap_or(&empty);
-    match registry.credential_slot(provider.label())? {
-        ConfiguredCredentialSlot::None => None,
-        ConfiguredCredentialSlot::Bearer { env_var } | ConfiguredCredentialSlot::ApiKeyHeader { env_var } => {
-            Some(format!(
-                "Set {env_var}, or save a key with trogonai-agent setup {}.",
-                provider.label()
-            ))
-        }
-    }
+    credential_remedy(settings.active_provider(), registry)
 }
 
 fn append_auth_check(checks: &mut Vec<Check>, auth: &AuthStatus, remedy: Option<&str>) {
@@ -306,14 +294,19 @@ fn append_resolved_startup_check(
         }
     };
 
-    checks.push(Check::new(
-        "startup",
-        CheckStatus::Ok,
-        format!(
-            "resolved model={model}, permission_mode={}, agent_step_limit={agent_step_limit}",
-            permission_mode.label()
-        ),
-    ));
+    let mut resolved = format!(
+        "resolved model={model}, permission_mode={}, agent_step_limit={agent_step_limit}",
+        permission_mode.label()
+    );
+    let turn_tokens = trogonai_harness_config::MaxTurnTokens::resolve(
+        settings.max_turn_tokens,
+        trogonai_harness_config::MaxTurnTokens::Unbounded,
+        environment.var("TROGONAI_AGENT_MAX_TURN_TOKENS").as_deref(),
+    );
+    if turn_tokens != trogonai_harness_config::MaxTurnTokens::Unbounded {
+        resolved.push_str(&format!(", max_turn_tokens={}", turn_tokens.count()));
+    }
+    checks.push(Check::new("startup", CheckStatus::Ok, resolved));
 
     (model, permission_mode, agent_step_limit)
 }
@@ -360,6 +353,7 @@ async fn append_state_checks(checks: &mut Vec<Check>, files: &dyn FileSystem, se
     )
     .await;
     append_session_diagnostic_checks(checks, sessions, &result.diagnostics).await;
+    append_staged_leftover_checks(checks, sessions, &result.staged_leftovers).await;
     if result.truncated {
         append_session_diagnostics_truncated_check(checks, result.inspected_count);
     }
@@ -402,6 +396,35 @@ fn append_sessions_count_check(checks: &mut Vec<Check>, count: usize, latest_id:
     ));
 }
 
+/// Removes the staging directories of session starts that died before publishing.
+///
+/// The library only removes one no live run holds, so a start in progress is left alone and
+/// shows up here as a directory that was not removed.
+async fn append_staged_leftover_checks(
+    checks: &mut Vec<Check>,
+    sessions: &SessionDiagnostics<'_>,
+    leftovers: &[trogonai_harness_host::LeafName],
+) {
+    for name in leftovers {
+        let (status, detail) = match remove_staged_leftover(sessions.cleanup_root, name, sessions.inspection.host).await
+        {
+            Ok(true) => (
+                CheckStatus::Ok,
+                format!("staged session {name}: leftover from a start that died; cleanup_removed=1"),
+            ),
+            Ok(false) => (
+                CheckStatus::Warn,
+                format!("staged session {name}: leftover held by a running start; cleanup_removed=0"),
+            ),
+            Err(error) => (
+                CheckStatus::Warn,
+                format!("staged session {name}: leftover from a start that died; report_only=true error={error}"),
+            ),
+        };
+        checks.push(Check::new("session", status, detail));
+    }
+}
+
 async fn append_session_diagnostic_checks(
     checks: &mut Vec<Check>,
     sessions: &SessionDiagnostics<'_>,
@@ -442,6 +465,10 @@ async fn append_session_diagnostic_checks(
         let status = session_issue_status(diagnostic.kind);
         let recovery = recovery_action_for_session_diagnostic(diagnostic.kind, &diagnostic.session_id);
         let kind_name = session_issue_kind_label(diagnostic.kind);
+        #[expect(
+            clippy::expect_used,
+            reason = "a growth diagnostic always carries the byte count it grew from and a paired frame count"
+        )]
         let detail = if let Some(growth_bytes) = diagnostic.growth_bytes {
             format!(
                 "session {}: {kind_name} bytes={} growth_bytes={growth_bytes} growth_frames={}; recovery={recovery}",
@@ -484,7 +511,8 @@ fn session_issue_status(kind: DoctorIssueKind) -> CheckStatus {
         | DoctorIssueKind::CanonicalLogLarge
         | DoctorIssueKind::CanonicalLogCompactionOverdue
         | DoctorIssueKind::CanonicalLogCompactionFailed
-        | DoctorIssueKind::CleanupCandidate => CheckStatus::Warn,
+        | DoctorIssueKind::CleanupCandidate
+        | DoctorIssueKind::RecoveredCopyUnreferenced => CheckStatus::Warn,
         DoctorIssueKind::InvalidAuthorityTransition
         | DoctorIssueKind::MissingAuthority
         | DoctorIssueKind::InvalidAuthority
@@ -520,6 +548,7 @@ fn session_issue_kind_label(kind: DoctorIssueKind) -> &'static str {
         DoctorIssueKind::CanonicalLogCompactionFailed => "canonical_log_compaction_failed",
         DoctorIssueKind::CleanupCandidate => "cleanup_candidate",
         DoctorIssueKind::UnsafePath => "unsafe_path",
+        DoctorIssueKind::RecoveredCopyUnreferenced => "recovered_copy_unreferenced",
     }
 }
 
@@ -537,6 +566,9 @@ fn recovery_action_for_session_diagnostic(kind: DoctorIssueKind, session_id: &Se
         DoctorIssueKind::CanonicalLogCompactionFailed => {
             "inspect the failed compaction artifact; keep it until no writer is active".to_string()
         }
+        DoctorIssueKind::RecoveredCopyUnreferenced => format!(
+            "keep {session_id}: a stopped recovery left this whole copy and nothing points at it; recovering the same session again takes it up, and doctor never removes it"
+        ),
         DoctorIssueKind::OversizedLegacySnapshot => {
             "rerun migration with --allow-large only after verifying the legacy snapshot".to_string()
         }

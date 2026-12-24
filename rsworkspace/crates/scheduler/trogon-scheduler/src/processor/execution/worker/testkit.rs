@@ -332,6 +332,19 @@ impl JetStreamPublisher for InMemoryExecution {
     }
 }
 
+impl crate::processor::execution::execution_schedules::LatestPayload for InMemoryExecution {
+    async fn latest_payload(
+        &self,
+        subject: &crate::commands::domain::SamplingSubject,
+    ) -> Result<Bytes, crate::processor::execution::execution_schedules::ExecutionScheduleWriteError> {
+        self.payload_for(subject.as_str()).ok_or_else(|| {
+            crate::processor::execution::execution_schedules::ExecutionScheduleWriteError::Sample {
+                source: Box::new(InMemoryError("missing sample".into())),
+            }
+        })
+    }
+}
+
 impl JetStreamSubjectPurger for InMemoryExecution {
     type PurgeResponse = ();
     type Error = InMemoryError;
@@ -361,7 +374,7 @@ pub fn stream_event_with_headers(
     let content = event.encode().expect("schedule event encodes");
     let r#type = event.event_type().expect("schedule event has a type").to_string();
     StreamEvent {
-        stream_id: ScheduleId::parse(schedule_id).unwrap().to_string(),
+        stream_id: ScheduleId::parse(schedule_id).unwrap().storage_key(),
         event: Event {
             id: EventId::new(UuidV7Generator.now_v7()),
             r#type,
@@ -442,6 +455,17 @@ impl MemoryEventStore {
         .events
     }
 
+    /// Stores an already-built event as the next one in its stream, so a test
+    /// can process a hand-built creation and still arm against the aggregate.
+    pub fn seed(&self, stream_event: &StreamEvent) {
+        self.streams
+            .lock()
+            .unwrap()
+            .entry(stream_event.stream_id.clone())
+            .or_default()
+            .push(stream_event.event.clone());
+    }
+
     fn position_for_len(len: usize) -> Option<StreamPosition> {
         (len > 0).then(|| StreamPosition::try_new(len.try_into().unwrap()).unwrap())
     }
@@ -452,7 +476,10 @@ impl StreamRead<ScheduleId> for MemoryEventStore {
 
     async fn read_stream(&self, request: ReadStreamRequest<'_, ScheduleId>) -> Result<ReadStreamResponse, Self::Error> {
         let streams = self.streams.lock().unwrap();
-        let events = streams.get(&request.stream_id.to_string()).cloned().unwrap_or_default();
+        let events = streams
+            .get(&request.stream_id.storage_key())
+            .cloned()
+            .unwrap_or_default();
         let current_position = Self::position_for_len(events.len());
         let from = match request.from {
             ReadFrom::Beginning => 1,
@@ -487,7 +514,7 @@ impl StreamAppend<ScheduleId> for MemoryEventStore {
         request: AppendStreamRequest<'_, ScheduleId>,
     ) -> Result<AppendStreamResponse, Self::Error> {
         let mut streams = self.streams.lock().unwrap();
-        let events = streams.entry(request.stream_id.to_string()).or_default();
+        let events = streams.entry(request.stream_id.storage_key()).or_default();
         let current_position = Self::position_for_len(events.len());
         let precondition_matches = match request.stream_write_precondition {
             StreamWritePrecondition::Any => true,

@@ -121,6 +121,12 @@ EOF
 
 case "$(uname -s)" in
   Linux)
+    # Everything below may remove or rewrite files under $shells_root while it
+    # installs, so only one run may work there at a time. The lock is held until
+    # this script exits.
+    mkdir -p "$shells_root"
+    exec 9>"$shells_root/lock"
+    flock 9
     mapfile -t missing_packages < <(missing)
     if ((${#missing_packages[@]})); then
       if sudo -n true >/dev/null 2>&1; then

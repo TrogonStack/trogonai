@@ -13,3 +13,7 @@ mod test_key;
 mod test_operation;
 mod test_store;
 pub use conformance_case::ConformanceCase;
+mod in_memory_signing_keys;
+pub use in_memory_signing_keys::InMemorySigningKeys;
+mod signing_conformance;
+pub use signing_conformance::{SigningConformanceCase, SigningConformanceError, check_signing_conformance};

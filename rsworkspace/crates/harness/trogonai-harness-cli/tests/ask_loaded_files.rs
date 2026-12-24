@@ -1,19 +1,22 @@
 //! Drives the real `trogonai-agent` binary through `trogonai-agent ask --json` twice
 //! against the scripted provider, changing one skill file in between, and reads
 //! which loaded file the two result objects disagree about.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
 fn ask(profile: &Profile) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .args(["ask", "--json", "--no-save", "--"])
         .arg("Load the deploy and review skills, then answer.")
         .env_clear()

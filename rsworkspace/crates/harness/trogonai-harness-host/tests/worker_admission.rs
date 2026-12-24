@@ -1,5 +1,6 @@
 //! Atomic worker admission through the public memory host contract.
 
+#![allow(clippy::expect_used, clippy::panic)]
 #![cfg(feature = "test-support")]
 
 use std::sync::Arc;

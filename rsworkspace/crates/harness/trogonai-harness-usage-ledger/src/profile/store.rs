@@ -1,17 +1,15 @@
-//! The profile's own append-only account of what every session spent.
+//! The profile's own append-only account of what its sign-ins spent.
 //!
 //! Being append-only means the file is the history, so reading it has to decide
 //! what the history means. A record repeated byte for byte is the same record
 //! seen twice and is dropped. A record that contradicts one already there is
 //! kept, but only once: two accounts of one generation are a disagreement worth
-//! keeping and a third adds nothing, and for a pending marker the disagreement
-//! itself is written down as an incident, because a generation nobody can settle
-//! is exactly what an incomplete window is.
+//! keeping and a third adds nothing.
 //!
-//! Nothing is trusted to be reachable before coverage is: a generation or a
-//! marker that appears before the line saying when the ledger started watching
-//! is refused, because a record outside the watched window would be counted
-//! against a period the ledger never claimed to cover.
+//! Nothing is trusted to be reachable before coverage is: a generation that
+//! appears before the line saying when the ledger started watching is refused,
+//! because a record outside the watched window would be counted against a
+//! period the ledger never claimed to cover.
 //!
 //! Records expire, and compaction is what expiry costs. It happens only when the
 //! file is against a limit and only when there is something expired to drop, so
@@ -22,24 +20,23 @@
 //! mean, what a record looks like and when compaction is worth doing is, and all
 //! of it is pure.
 
+use crate::profile::constants::{
+    COMPACTION_THRESHOLD_BYTES, MAX_FILE_BYTES, MAX_RECORD_BYTES, MAX_RECORDS, RETENTION_MS, TAIL_SAMPLE_BYTES,
+    TAIL_WINDOW_BYTES,
+};
+pub use crate::profile::constants::{LOCK_DEADLINE, USAGE_LOCK_FILE};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::generation::record_codec;
-use crate::report::{Incident, IncidentKind, PendingMarker, ProfileEvent, is_reportable};
+use crate::WRITE_CANNOT_FAIL;
+use crate::event::{ProfileEvent, is_reportable};
+use crate::record_codec;
 use trogonai_harness_host::{
     CancelToken, Clock, DurableError, FileKind, HostFailureError, LeafName, LockError, Mode, PrivateFileHandle,
-    PrivateStore, Stat, Timer, Tracer, trace_log,
+    PrivateStore, Stat, Timer,
 };
 use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{GenerationId, GenerationRecord, Profile};
-
-mod constants;
-pub use constants::{
-    COMPACTION_THRESHOLD_BYTES, LOCK_DEADLINE, LOCK_DEADLINE_MS, MAX_FILE_BYTES, MAX_FILE_INCIDENTS, MAX_RECORD_BYTES,
-    MAX_RECORDS, RETENTION_MS, USAGE_LOCK_FILE,
-};
-use constants::{TAIL_SAMPLE_BYTES, TAIL_WINDOW_BYTES, TRACE_SCOPE, WRITE_CANNOT_FAIL};
 
 /// What appending an event did to the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,34 +73,37 @@ pub struct Loaded {
     pub coverage_started_at: Option<UnixMillis>,
     /// The generations it has the full account of.
     pub facts: Vec<GenerationRecord>,
-    /// The generations it knows only the identity of.
-    pub pending: Vec<PendingMarker>,
-    /// The moments its account broke.
-    pub incidents: Vec<Incident>,
     /// How many lines it took to say all that.
     pub record_count: usize,
 }
 
 /// One line of the ledger.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ParsedRecord {
+pub(crate) enum ParsedRecord {
     /// When the ledger started watching.
     Coverage(UnixMillis),
     /// A generation and what it cost.
     Generation(GenerationRecord),
-    /// A generation seen but not yet settled.
-    Pending(PendingMarker),
-    /// A moment the account broke.
-    Incident(Incident),
 }
 
 /// What appending an event should do, and what it will be called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AppendDecision {
+pub(crate) struct AppendDecision {
     /// What to answer the caller.
     pub outcome: AppendOutcome,
     /// Whether the event still goes on the end of the file.
     pub write: bool,
+}
+
+impl AppendDecision {
+    const APPENDED: Self = Self {
+        outcome: AppendOutcome::Appended,
+        write: true,
+    };
+    const DUPLICATE: Self = Self {
+        outcome: AppendOutcome::Duplicate,
+        write: false,
+    };
 }
 
 /// Where the at most two accounts of one identity ended up.
@@ -116,13 +116,11 @@ struct VariantIndexes {
 /// One durable parse of the usage ledger, kept across appends so steady-state
 /// publication reads only the bytes appended since the last boundary instead
 /// of re-parsing the whole file.
+#[derive(Default)]
 pub(crate) struct RecordIndex {
     coverage_started_at: Option<UnixMillis>,
     facts: Vec<GenerationRecord>,
-    pending: Vec<PendingMarker>,
-    incidents: Vec<Incident>,
     fact_indexes: HashMap<GenerationId, VariantIndexes>,
-    pending_indexes: HashMap<GenerationId, VariantIndexes>,
     record_count: usize,
     boundary: u64,
     tail_sample: [u8; TAIL_SAMPLE_BYTES],
@@ -135,8 +133,6 @@ impl RecordIndex {
         Loaded {
             coverage_started_at: self.coverage_started_at,
             facts: self.facts.clone(),
-            pending: self.pending.clone(),
-            incidents: self.incidents.clone(),
             record_count: self.record_count,
         }
     }
@@ -150,7 +146,7 @@ impl RecordIndex {
 
 /// The moment before which records may be compacted away.
 #[must_use]
-pub const fn retention_cutoff(now_ms: i64) -> i64 {
+pub(crate) const fn retention_cutoff(now_ms: i64) -> i64 {
     match now_ms.checked_sub(RETENTION_MS) {
         Some(cutoff) => cutoff,
         None => 0,
@@ -170,24 +166,6 @@ fn absorb_record(index: &mut RecordIndex, record: ParsedRecord) -> Result<(), St
             }
             keep_variant(&mut index.facts, &mut index.fact_indexes, fact.id.clone(), fact);
         }
-        ParsedRecord::Pending(marker) => {
-            if index.coverage_started_at.is_none() {
-                return Err(StoreError::Invalid);
-            }
-            let observed_at = marker.observed_at;
-            if keep_variant(
-                &mut index.pending,
-                &mut index.pending_indexes,
-                marker.id.clone(),
-                marker,
-            ) {
-                index.incidents.push(Incident {
-                    occurred_at: observed_at,
-                    kind: IncidentKind::Incomplete,
-                });
-            }
-        }
-        ParsedRecord::Incident(incident) => index.incidents.push(incident),
     }
     Ok(())
 }
@@ -211,36 +189,6 @@ fn absorb_bytes(index: &mut RecordIndex, bytes: &[u8]) -> Result<(), StoreError>
 pub(crate) fn has_expired_records(index: &RecordIndex, now_ms: i64) -> bool {
     let cutoff_ms = retention_cutoff(now_ms);
     index.facts.iter().any(|fact| fact.created_at.as_millis() < cutoff_ms)
-        || index
-            .pending
-            .iter()
-            .any(|marker| marker.observed_at.as_millis() < cutoff_ms || pending_resolved(index, &marker.id))
-        || index
-            .incidents
-            .iter()
-            .any(|incident| incident.occurred_at.as_millis() < cutoff_ms)
-}
-
-/// Whether any record is old enough to compact, without treating a resolved
-/// pending marker as expired on its own.
-#[must_use]
-pub(crate) fn has_aged_records(index: &RecordIndex, now_ms: i64) -> bool {
-    let cutoff_ms = retention_cutoff(now_ms);
-    index.facts.iter().any(|fact| fact.created_at.as_millis() < cutoff_ms)
-        || index
-            .pending
-            .iter()
-            .any(|marker| marker.observed_at.as_millis() < cutoff_ms)
-        || index
-            .incidents
-            .iter()
-            .any(|incident| incident.occurred_at.as_millis() < cutoff_ms)
-}
-
-/// Whether a marker's generation has since been fully accounted for.
-#[must_use]
-pub(crate) fn pending_resolved(index: &RecordIndex, id: &GenerationId) -> bool {
-    index.fact_indexes.contains_key(id)
 }
 
 /// How many records the ledger would hold after adding this many.
@@ -248,18 +196,12 @@ pub(crate) fn pending_resolved(index: &RecordIndex, id: &GenerationId) -> bool {
 /// # Errors
 ///
 /// [`StoreError::CapacityExceeded`] when it would hold more than it may.
-pub fn checked_record_count(current: usize, additional: usize) -> Result<usize, StoreError> {
+pub(crate) fn checked_record_count(current: usize, additional: usize) -> Result<usize, StoreError> {
     let next = current.checked_add(additional).ok_or(StoreError::CapacityExceeded)?;
     if next > MAX_RECORDS {
         return Err(StoreError::CapacityExceeded);
     }
     Ok(next)
-}
-
-/// Whether adding this many records would be more than the ledger may hold.
-#[must_use]
-pub fn exceeds_record_capacity(current: usize, additional: usize) -> bool {
-    checked_record_count(current, additional).is_err()
 }
 
 /// How many records a compaction now would keep.
@@ -271,16 +213,6 @@ pub(crate) fn retained_record_count(index: &RecordIndex, now_ms: i64) -> usize {
             .facts
             .iter()
             .filter(|fact| fact.created_at.as_millis() >= cutoff_ms)
-            .count()
-        + index
-            .pending
-            .iter()
-            .filter(|marker| marker.observed_at.as_millis() >= cutoff_ms && !pending_resolved(index, &marker.id))
-            .count()
-        + index
-            .incidents
-            .iter()
-            .filter(|incident| incident.occurred_at.as_millis() >= cutoff_ms)
             .count()
 }
 
@@ -297,7 +229,7 @@ pub(crate) fn should_compact_before_append(
     index: &RecordIndex,
     now_ms: i64,
 ) -> bool {
-    (next_length > MAX_FILE_BYTES as u64 || exceeds_record_capacity(record_count, append_record_count))
+    (next_length > MAX_FILE_BYTES as u64 || checked_record_count(record_count, append_record_count).is_err())
         && has_expired_records(index, now_ms)
 }
 
@@ -312,7 +244,7 @@ pub(crate) fn should_compact_after_append(
 ) -> bool {
     !compacted_before_append
         && next_length > COMPACTION_THRESHOLD_BYTES
-        && (has_aged_records(index, now_ms) || appended_at_ms < retention_cutoff(now_ms))
+        && (has_expired_records(index, now_ms) || appended_at_ms < retention_cutoff(now_ms))
 }
 
 /// Writes out everything a compaction keeps, in the order the ledger reads it.
@@ -326,16 +258,6 @@ pub(crate) fn write_retained_records(out: &mut String, index: &RecordIndex, now_
             write_generation(out, fact);
         }
     }
-    for marker in &index.pending {
-        if marker.observed_at.as_millis() >= cutoff_ms && !pending_resolved(index, &marker.id) {
-            write_pending(out, marker);
-        }
-    }
-    for incident in &index.incidents {
-        if incident.occurred_at.as_millis() >= cutoff_ms {
-            write_incident(out, *incident);
-        }
-    }
 }
 
 /// Whether an event is one the ledger may be told about.
@@ -343,11 +265,9 @@ pub(crate) fn write_retained_records(out: &mut String, index: &RecordIndex, now_
 /// # Errors
 ///
 /// [`StoreError::Invalid`] for an event a report could not account for.
-pub fn validate_event(event: &ProfileEvent) -> Result<(), StoreError> {
+pub(crate) fn validate_event(event: &ProfileEvent) -> Result<(), StoreError> {
     let valid = match event {
         ProfileEvent::Generation(fact) => is_reportable(fact),
-        ProfileEvent::Pending(marker) => marker.is_valid(),
-        ProfileEvent::Incident(incident) => incident.is_valid(),
     };
     if valid { Ok(()) } else { Err(StoreError::Invalid) }
 }
@@ -356,108 +276,34 @@ pub fn validate_event(event: &ProfileEvent) -> Result<(), StoreError> {
 #[must_use]
 pub(crate) fn classify_event(index: &RecordIndex, event: &ProfileEvent) -> AppendDecision {
     match event {
-        ProfileEvent::Generation(fact) => classify_generation(index, fact),
-        ProfileEvent::Pending(marker) => classify_pending(index, marker),
-        ProfileEvent::Incident(incident) => {
-            if index.incidents.len() >= MAX_FILE_INCIDENTS {
-                trace_log!(
-                    Tracer::disabled(),
-                    TRACE_SCOPE,
-                    "usage profile incident dropped reason=cap limit={MAX_FILE_INCIDENTS}"
-                );
-                return AppendDecision {
-                    outcome: AppendOutcome::Duplicate,
-                    write: false,
-                };
-            }
-            if index.incidents.contains(incident) {
-                AppendDecision {
-                    outcome: AppendOutcome::Duplicate,
-                    write: false,
-                }
-            } else {
-                AppendDecision {
-                    outcome: AppendOutcome::Appended,
-                    write: true,
-                }
-            }
-        }
+        ProfileEvent::Generation(fact) => classify_variant(&index.facts, &index.fact_indexes, &fact.id, fact),
     }
 }
 
-/// What appending this account of a generation should do.
-#[must_use]
-pub(crate) fn classify_generation(index: &RecordIndex, fact: &GenerationRecord) -> AppendDecision {
-    let Some(seen) = index.fact_indexes.get(&fact.id) else {
-        return AppendDecision {
-            outcome: AppendOutcome::Appended,
-            write: true,
-        };
+/// What appending this account of an identity should do, given the at most two already kept.
+fn classify_variant<T: PartialEq>(
+    kept: &[T],
+    indexes: &HashMap<GenerationId, VariantIndexes>,
+    id: &GenerationId,
+    candidate: &T,
+) -> AppendDecision {
+    let Some(seen) = indexes.get(id) else {
+        return AppendDecision::APPENDED;
     };
-    if index.facts[seen.first] == *fact {
-        return AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        };
-    }
-    if let Some(second) = seen.second {
-        if index.facts[second] == *fact {
-            return AppendDecision {
-                outcome: AppendOutcome::Duplicate,
-                write: false,
-            };
-        }
-        return AppendDecision {
-            outcome: AppendOutcome::Conflict,
-            write: false,
-        };
+    if kept[seen.first] == *candidate || seen.second.is_some_and(|second| kept[second] == *candidate) {
+        return AppendDecision::DUPLICATE;
     }
     AppendDecision {
         outcome: AppendOutcome::Conflict,
-        write: true,
-    }
-}
-
-/// What appending this marker should do.
-#[must_use]
-pub(crate) fn classify_pending(index: &RecordIndex, marker: &PendingMarker) -> AppendDecision {
-    let Some(seen) = index.pending_indexes.get(&marker.id) else {
-        return AppendDecision {
-            outcome: AppendOutcome::Appended,
-            write: true,
-        };
-    };
-    if index.pending[seen.first] == *marker {
-        return AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        };
-    }
-    if let Some(second) = seen.second {
-        if index.pending[second] == *marker {
-            return AppendDecision {
-                outcome: AppendOutcome::Duplicate,
-                write: false,
-            };
-        }
-        return AppendDecision {
-            outcome: AppendOutcome::Conflict,
-            write: false,
-        };
-    }
-    AppendDecision {
-        outcome: AppendOutcome::Conflict,
-        write: true,
+        write: seen.second.is_none(),
     }
 }
 
 /// When the thing an event describes happened.
 #[must_use]
-pub fn event_timestamp(event: &ProfileEvent) -> UnixMillis {
+pub(crate) fn event_timestamp(event: &ProfileEvent) -> UnixMillis {
     match event {
         ProfileEvent::Generation(fact) => UnixMillis::new(fact.created_at.as_millis()),
-        ProfileEvent::Pending(marker) => marker.observed_at,
-        ProfileEvent::Incident(incident) => incident.occurred_at,
     }
 }
 
@@ -466,12 +312,10 @@ pub fn event_timestamp(event: &ProfileEvent) -> UnixMillis {
 /// # Errors
 ///
 /// [`StoreError::RecordTooLarge`] when the line is longer than a record may be.
-pub fn serialize_event(event: &ProfileEvent) -> Result<String, StoreError> {
+pub(crate) fn serialize_event(event: &ProfileEvent) -> Result<String, StoreError> {
     let mut line = String::new();
     match event {
         ProfileEvent::Generation(fact) => write_generation(&mut line, fact),
-        ProfileEvent::Pending(marker) => write_pending(&mut line, marker),
-        ProfileEvent::Incident(incident) => write_incident(&mut line, *incident),
     }
     if line.len() > MAX_RECORD_BYTES {
         return Err(StoreError::RecordTooLarge);
@@ -480,7 +324,7 @@ pub fn serialize_event(event: &ProfileEvent) -> Result<String, StoreError> {
 }
 
 /// Writes the line saying when the ledger started watching.
-pub fn write_coverage(out: &mut String, started_at: UnixMillis) {
+pub(crate) fn write_coverage(out: &mut String, started_at: UnixMillis) {
     writeln!(
         out,
         "{{\"schema_version\":1,\"kind\":\"coverage\",\"started_at_ms\":{}}}",
@@ -490,40 +334,19 @@ pub fn write_coverage(out: &mut String, started_at: UnixMillis) {
 }
 
 /// Writes the line accounting for one generation.
-pub fn write_generation(out: &mut String, fact: &GenerationRecord) {
+pub(crate) fn write_generation(out: &mut String, fact: &GenerationRecord) {
     out.push_str("{\"schema_version\":1,\"kind\":\"generation\",\"fact\":");
     record_codec::write(out, fact);
     out.push_str("}\n");
-}
-
-/// Writes the line naming a generation nobody has settled yet.
-pub fn write_pending(out: &mut String, marker: &PendingMarker) {
-    out.push_str("{\"schema_version\":1,\"kind\":\"pending\",\"id\":");
-    out.push_str(&serde_json::Value::String(marker.id.as_str().to_owned()).to_string());
-    writeln!(out, ",\"observed_at_ms\":{}}}", marker.observed_at.as_millis()).expect(WRITE_CANNOT_FAIL);
-}
-
-/// Writes the line saying the account broke.
-pub fn write_incident(out: &mut String, incident: Incident) {
-    let completeness = match incident.kind {
-        IncidentKind::Pending => "pending",
-        IncidentKind::Incomplete => "incomplete",
-    };
-    writeln!(
-        out,
-        "{{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":{},\"completeness\":\"{completeness}\"}}",
-        incident.occurred_at.as_millis()
-    )
-    .expect(WRITE_CANNOT_FAIL);
 }
 
 /// Reads one line of the ledger.
 ///
 /// # Errors
 ///
-/// [`StoreError::Invalid`] for anything that is not exactly one of the four
+/// [`StoreError::Invalid`] for anything that is not exactly one of the two
 /// records, with exactly the fields that record has.
-pub fn parse_record(line: &[u8]) -> Result<ParsedRecord, StoreError> {
+pub(crate) fn parse_record(line: &[u8]) -> Result<ParsedRecord, StoreError> {
     let parsed: serde_json::Value = serde_json::from_slice(line).map_err(|_| StoreError::Invalid)?;
     let object = parsed.as_object().ok_or(StoreError::Invalid)?;
     if parse_u64(object.get("schema_version"))? != 1 {
@@ -536,31 +359,6 @@ pub fn parse_record(line: &[u8]) -> Result<ParsedRecord, StoreError> {
 
     match kind {
         "coverage" if object.len() == 3 => Ok(ParsedRecord::Coverage(parse_millis(object.get("started_at_ms"))?)),
-        "pending" if object.len() == 4 => {
-            let id = object
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(StoreError::Invalid)?;
-            let marker = PendingMarker {
-                id: GenerationId::parse(id).map_err(|_| StoreError::Invalid)?,
-                observed_at: parse_millis(object.get("observed_at_ms"))?,
-            };
-            if !marker.is_valid() {
-                return Err(StoreError::Invalid);
-            }
-            Ok(ParsedRecord::Pending(marker))
-        }
-        "incident" if object.len() == 4 => {
-            let kind = match object.get("completeness").and_then(serde_json::Value::as_str) {
-                Some("pending") => IncidentKind::Pending,
-                Some("incomplete") => IncidentKind::Incomplete,
-                _ => return Err(StoreError::Invalid),
-            };
-            Ok(ParsedRecord::Incident(Incident {
-                occurred_at: parse_millis(object.get("occurred_at_ms"))?,
-                kind,
-            }))
-        }
         "generation" if object.len() == 3 => {
             let fact = object.get("fact").ok_or(StoreError::Invalid)?;
             record_codec::parse(fact)
@@ -581,7 +379,7 @@ pub fn parse_record(line: &[u8]) -> Result<ParsedRecord, StoreError> {
 /// [`StoreError::CapacityExceeded`] for a ledger past a limit,
 /// [`StoreError::Incomplete`] for one whose last record was cut off, and
 /// [`StoreError::Invalid`] for one whose records do not describe a ledger.
-pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, StoreError> {
+pub(crate) fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, StoreError> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(StoreError::CapacityExceeded);
     }
@@ -592,36 +390,18 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, StoreError> {
         return Err(StoreError::Incomplete);
     }
 
-    Ok(load_index_from_bytes(bytes)?.to_loaded())
-}
-
-fn load_index_from_bytes(bytes: &[u8]) -> Result<RecordIndex, StoreError> {
-    let mut index = RecordIndex {
-        coverage_started_at: None,
-        facts: Vec::new(),
-        pending: Vec::new(),
-        incidents: Vec::new(),
-        fact_indexes: HashMap::new(),
-        pending_indexes: HashMap::new(),
-        record_count: 0,
-        boundary: 0,
-        tail_sample: [0; TAIL_SAMPLE_BYTES],
-        tail_sample_len: 0,
-        incremental_absorbs: 0,
-    };
+    let mut index = RecordIndex::default();
     absorb_bytes(&mut index, bytes)?;
-    Ok(index)
+    Ok(index.to_loaded())
 }
 
 /// Files one account of an identity, keeping at most two that disagree.
-///
-/// Answers whether this was the second, which is the disagreement itself.
 fn keep_variant<T: PartialEq>(
     kept: &mut Vec<T>,
     indexes: &mut HashMap<GenerationId, VariantIndexes>,
     id: GenerationId,
     candidate: T,
-) -> bool {
+) {
     let Some(seen) = indexes.get_mut(&id) else {
         kept.push(candidate);
         indexes.insert(
@@ -631,18 +411,17 @@ fn keep_variant<T: PartialEq>(
                 second: None,
             },
         );
-        return false;
+        return;
     };
 
     if kept[seen.first] == candidate || seen.second.is_some_and(|second| kept[second] == candidate) {
-        return false;
+        return;
     }
     if seen.second.is_some() {
-        return false;
+        return;
     }
     kept.push(candidate);
     seen.second = Some(kept.len() - 1);
-    true
 }
 
 fn parse_u64(value: Option<&serde_json::Value>) -> Result<u64, StoreError> {
@@ -688,29 +467,6 @@ pub enum LedgerError {
     /// It was written and may not have reached storage.
     #[error("the usage ledger was written but may not have reached storage")]
     Indeterminate,
-}
-
-impl LedgerError {
-    /// Traces name the reason rather than describing it, so that a line read
-    /// from a runtime run and a line read from a reference run say the same thing.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            Self::Store(StoreError::Invalid) => "InvalidUsageStore",
-            Self::Store(StoreError::CapacityExceeded) => "UsageCapacityExceeded",
-            Self::Store(StoreError::Incomplete) => "UsageStoreIncomplete",
-            Self::Store(StoreError::RecordTooLarge) => "UsageRecordTooLarge",
-            Self::Busy => "UsageLockBusy",
-            Self::Cancelled => "UsageLockCancelled",
-            Self::LocksUnsupported => "UsageLockUnsupported",
-            Self::PathUnsafe => "DurablePathUnsafe",
-            Self::PermissionsUnsupported => "PrivateStatePermissionsUnsupported",
-            Self::LayoutFailed => "DurableLayoutFailed",
-            Self::ReadFailed => "UsageReadFailed",
-            Self::NotWritten => "UsageWriteFailed",
-            Self::Indeterminate => "UsageCommitIndeterminate",
-        }
-    }
 }
 
 impl From<LockError> for LedgerError {
@@ -871,21 +627,13 @@ impl Store {
             write_coverage(&mut addition, now);
             added_records += 1;
         }
-        if incomplete_tail {
-            write_incident(
-                &mut addition,
-                Incident {
-                    occurred_at: now,
-                    kind: IncidentKind::Incomplete,
-                },
-            );
-            added_records += 1;
-        }
         if decision.write {
             addition.push_str(&event_line);
             added_records += 1;
         }
-        if addition.is_empty() {
+        // A fragment on the end still has to go even when nothing is added,
+        // or every later read stops at it.
+        if addition.is_empty() && !incomplete_tail {
             return Ok(decision.outcome);
         }
 
@@ -957,56 +705,32 @@ impl Store {
         file: &dyn PrivateFileHandle,
         boundary: u64,
     ) -> Result<&mut RecordIndex, LedgerError> {
-        let mut cache_hit = false;
-        if let Some(index) = self.index.as_ref() {
-            if boundary == index.boundary && verify_tail_sample(index, file).await? {
-                cache_hit = true;
-            } else if boundary > index.boundary {
-                let absorbed = try_absorb_tail(
-                    self.index.as_mut().expect("index was present for absorb"),
-                    file,
-                    boundary,
-                )
-                .await?;
-                if absorbed {
-                    cache_hit = true;
-                } else {
-                    self.invalidate_index();
-                }
-            } else {
-                self.invalidate_index();
-            }
-        }
-        if cache_hit {
-            return Ok(self.index.as_mut().expect("index cache hit"));
-        }
-        if boundary > MAX_FILE_BYTES as u64 {
-            return Err(StoreError::CapacityExceeded.into());
-        }
-        let mut fresh = RecordIndex {
-            coverage_started_at: None,
-            facts: Vec::new(),
-            pending: Vec::new(),
-            incidents: Vec::new(),
-            fact_indexes: HashMap::new(),
-            pending_indexes: HashMap::new(),
-            record_count: 0,
-            boundary: 0,
-            tail_sample: [0; TAIL_SAMPLE_BYTES],
-            tail_sample_len: 0,
-            incremental_absorbs: 0,
+        let cached = match self.index.as_mut() {
+            Some(index) if boundary == index.boundary => verify_tail_sample(index, file).await?,
+            Some(index) if boundary > index.boundary => try_absorb_tail(index, file, boundary).await?,
+            _ => false,
         };
-        if boundary > 0 {
-            let bytes = read_prefix(file, boundary).await?;
-            if bytes.last() != Some(&b'\n') {
-                return Err(StoreError::Incomplete.into());
+        if !cached {
+            self.invalidate_index();
+            if boundary > MAX_FILE_BYTES as u64 {
+                return Err(StoreError::CapacityExceeded.into());
             }
-            absorb_bytes(&mut fresh, &bytes).map_err(LedgerError::from)?;
-            fresh.boundary = boundary;
-            fresh.capture_tail_sample(&bytes);
+            let mut fresh = RecordIndex::default();
+            if boundary > 0 {
+                let bytes = read_prefix(file, boundary).await?;
+                if bytes.last() != Some(&b'\n') {
+                    return Err(StoreError::Incomplete.into());
+                }
+                absorb_bytes(&mut fresh, &bytes)?;
+                fresh.boundary = boundary;
+                fresh.capture_tail_sample(&bytes);
+            }
+            self.index = Some(fresh);
         }
-        self.index = Some(fresh);
-        Ok(self.index.as_mut().expect("index was just installed"))
+        Ok(self
+            .index
+            .as_mut()
+            .expect("the index is either cached or was just installed"))
     }
 
     fn note_appended_records(&mut self, written: &[u8], final_length: u64, content_replaced: bool) {
@@ -1285,12 +1009,6 @@ async fn verify_tail_sample(index: &RecordIndex, file: &dyn PrivateFileHandle) -
         .await
         .map_err(|_| LedgerError::ReadFailed)?;
     Ok(read.len() == index.tail_sample_len && read == index.tail_sample[..index.tail_sample_len])
-}
-
-/// The profile directory's name, which the runtime chose, and which is therefore a name.
-#[cfg(test)]
-fn profile_name() -> LeafName {
-    LeafName::new(Profile::DIR_NAME).expect("a name trogonai chose itself is a leaf name")
 }
 
 /// The ledger's name, which the runtime chose, and which is therefore a name.

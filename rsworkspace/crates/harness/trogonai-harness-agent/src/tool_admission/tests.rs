@@ -52,6 +52,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");
@@ -290,6 +291,58 @@ fn shell_execution_failures_retain_independent_batch_identities() {
 }
 
 #[test]
+fn a_shell_call_with_its_fields_in_another_order_repeats_the_same_failure() {
+    let failed = ToolExecutionResult::failure("exit 7");
+    let mut state = ShellExecutionFailureRetryState::new();
+
+    state.begin_batch();
+    state.observe(&call("c1", "shell", r#"{"action":"run","command":"exit 7"}"#), &failed);
+    assert!(!state.finish_batch());
+
+    state.begin_batch();
+    state.observe(
+        &call("c2", "shell", r#"{ "command" : "exit 7", "action" : "run" }"#),
+        &failed,
+    );
+    assert!(state.finish_batch());
+}
+
+#[test]
+fn a_shell_call_with_another_value_is_a_new_failure() {
+    let failed = ToolExecutionResult::failure("exit 7");
+    let mut state = ShellExecutionFailureRetryState::new();
+
+    state.begin_batch();
+    state.observe(&call("c1", "shell", r#"{"action":"run","command":"exit 7"}"#), &failed);
+    assert!(!state.finish_batch());
+
+    state.begin_batch();
+    state.observe(&call("c2", "shell", r#"{"command":"exit 8","action":"run"}"#), &failed);
+    assert!(!state.finish_batch());
+}
+
+#[test]
+fn the_identical_failure_count_reads_arguments_as_parsed_json() {
+    let mut state = IdenticalFailureEscalationState::default();
+    let mut observe = |name: &str, arguments: &str| state.observe(&call("c", name, arguments), true);
+
+    assert_eq!(observe("read_file", r#"{"path":"x","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(
+        observe(
+            "read_file",
+            r#"{ "range" : { "b" : [1, 2], "a" : 1 }, "path" : "\u0078" }"#
+        ),
+        2
+    );
+    assert_eq!(observe("read_file", r#"{"path":"x","range":{"a":1,"b":[2,1]}}"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"y","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(observe("grep_files", r#"{"path":"x","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"#), 2);
+    assert_eq!(observe("read_file", r#"{ "path":"#), 1);
+}
+
+#[test]
 fn a_command_row_waits_for_the_approval_notice_only_where_one_is_written() {
     let registry = registry();
     let exec = serde_json::json!({"action": "exec", "command": "pwd"});
@@ -327,11 +380,49 @@ fn a_command_row_waits_for_the_approval_notice_only_where_one_is_written() {
 
 #[test]
 fn the_tools_whose_prompt_is_where_the_call_begins_open_no_row_before_it() {
-    assert!(defer_visible_lifecycle_until_after_permission(&tool("web_fetch")));
-    assert!(defer_visible_lifecycle_until_after_permission(&tool("write_file")));
-    assert!(defer_visible_lifecycle_until_after_permission(&tool("edit_file")));
-    assert!(!defer_visible_lifecycle_until_after_permission(&tool("read_file")));
-    assert!(!defer_visible_lifecycle_until_after_permission(&tool("terminal")));
+    let registry = crate::tool_preparation::tests::registry();
+    assert!(defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("web_fetch")
+    ));
+    assert!(defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("write_file")
+    ));
+    assert!(defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("patch_file")
+    ));
+    assert!(!defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("read_file")
+    ));
+    assert!(!defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("terminal")
+    ));
+}
+
+#[test]
+fn a_tool_named_like_a_change_to_a_file_without_declaring_one_opens_its_row_first() {
+    let mut registry = Registry::new();
+    registry
+        .register(Arc::new(Terminal {
+            spec: ToolSpec {
+                name: tool("edit_file"),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: PermissionTarget::PathExisting,
+                risk: ToolRisk::ReadOnly,
+                permission_category: None,
+            },
+        }))
+        .expect("a distinct name");
+
+    assert!(!defer_visible_lifecycle_until_after_permission(
+        &registry,
+        &tool("edit_file")
+    ));
 }
 
 #[test]
@@ -559,11 +650,11 @@ fn source_of(outcome: &PermissionOutcome<'_>, mode: PermissionMode) -> &'static 
 fn a_target_the_workspace_does_not_hold_is_reported_as_being_outside_it() {
     let root = Path::new("/w");
     assert_eq!(
-        classify_permission_target(&tool("read_file"), Ok("/w/src/main.rs"), root),
+        classify_permission_target(Ok("/w/src/main.rs"), root),
         TargetClass::Inside
     );
     assert_eq!(
-        classify_permission_target(&tool("read_file"), Ok("/etc/passwd"), root),
+        classify_permission_target(Ok("/etc/passwd"), root),
         TargetClass::Outside
     );
 }
@@ -571,7 +662,7 @@ fn a_target_the_workspace_does_not_hold_is_reported_as_being_outside_it() {
 #[test]
 fn a_target_that_is_not_a_path_is_not_answered_for_as_though_it_were() {
     assert_eq!(
-        classify_permission_target(&tool("web_fetch"), Ok("example.com"), Path::new("/w")),
+        classify_permission_target(Ok("example.com"), Path::new("/w")),
         TargetClass::NotPath
     );
 }
@@ -579,15 +670,16 @@ fn a_target_that_is_not_a_path_is_not_answered_for_as_though_it_were() {
 #[test]
 fn only_the_path_half_of_a_scoped_target_decides_where_it_lies() {
     assert_eq!(
-        classify_permission_target(&tool("read_file"), Ok("/w/notes.md::heading"), Path::new("/w")),
+        classify_permission_target(Ok("/w/notes.md::heading"), Path::new("/w")),
         TargetClass::Inside
     );
 }
 
 #[test]
 fn a_file_mutation_names_more_than_one_path_so_none_of_them_is_reported() {
+    let refused = TargetError::TypedMutationRequired(tool("patch_file"));
     assert_eq!(
-        classify_permission_target(&tool("write_file"), Ok("/etc/passwd"), Path::new("/w")),
+        classify_permission_target(Err(&refused), Path::new("/w")),
         TargetClass::Unknown
     );
 }
@@ -596,12 +688,12 @@ fn a_file_mutation_names_more_than_one_path_so_none_of_them_is_reported() {
 fn a_target_refused_for_leaving_the_workspace_says_so_without_being_resolved() {
     let outside = TargetError::Resolve(ResolveError::PathOutsideWorkspace("/etc".into()));
     assert_eq!(
-        classify_permission_target(&tool("read_file"), Err(&outside), Path::new("/w")),
+        classify_permission_target(Err(&outside), Path::new("/w")),
         TargetClass::Outside
     );
     let empty = TargetError::Resolve(ResolveError::Empty);
     assert_eq!(
-        classify_permission_target(&tool("read_file"), Err(&empty), Path::new("/w")),
+        classify_permission_target(Err(&empty), Path::new("/w")),
         TargetClass::Unknown
     );
 }

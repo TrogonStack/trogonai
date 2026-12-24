@@ -59,6 +59,7 @@ fn managed_workspace_record(tenant: &TenantId, id: &LeaseId, key: &LeaseRequestK
         parts.retention.snapshots = SnapshotCaptureAccess::Refused;
     })?;
     record.dispatch_attempt = Some(LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: DispatchAttemptId::new(format!("attempt-{}", id.as_str()))?,
         epoch: record.epoch,
         idempotency_key: key.clone(),
@@ -69,6 +70,45 @@ fn managed_workspace_record(tenant: &TenantId, id: &LeaseId, key: &LeaseRequestK
         pending_dispatch: None,
     });
     Ok(record)
+}
+
+#[tokio::test]
+async fn ordinary_delete_observes_provider_cleanup_deadlines() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let core = make_core_with_bus(bus.clone())?;
+    let tenant = TenantId::new("delete-deadline")?;
+    for (provider, label, seconds) in [
+        (ProviderKind::Celesto, "celesto", 100),
+        (ProviderKind::Virtax, "virtax", 100),
+        (ProviderKind::Fly, "fly", 30),
+    ] {
+        let lease_id = LeaseId::new(label);
+        let key = LeaseRequestKey::new(label)?;
+        let mut running = managed_workspace_record(&tenant, &lease_id, &key)?;
+        running.provider = provider;
+        running.spec = with_spec_parts(running.spec, |parts| parts.workspace = WorkspaceSource::empty())?;
+        let mut pending = running.clone();
+        pending.status = LeaseStatus::Pending;
+        pending.sandbox_id.clear();
+        assert!(core.idempotency.begin_attempt(&tenant, &key, &pending).await?);
+        assert!(
+            core.idempotency
+                .replace_attempt(&tenant, &key, &pending, &running)
+                .await?
+        );
+        core.active_leases.put(&running).await?;
+
+        let response = core
+            .handle_delete_lease(DeleteLeaseRequest {
+                tenant: tenant.clone(),
+                lease_id,
+                operation_id: None,
+            })
+            .await;
+        assert!(matches!(response, DeleteLeaseResponse::Deleted { .. }), "{response:?}");
+        assert_eq!(*locked(&bus.last_request_timeout)?, Some(Duration::from_secs(seconds)));
+    }
+    Ok(())
 }
 
 #[tokio::test]

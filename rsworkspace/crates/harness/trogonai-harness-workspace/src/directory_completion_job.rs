@@ -1,7 +1,7 @@
 //! Background directory listing for the inline file picker.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use trogonai_harness_host::{CancelToken, FileSystem};
@@ -223,6 +223,12 @@ struct TaskState {
     failure: Option<DirectoryCompletionFailureError>,
 }
 
+/// Locks a task's shared state, recovering it from a panicked holder the same
+/// way [`crate::runtime::SharedWorkspace::lock`] does.
+fn lock_task(state: &Mutex<TaskState>) -> MutexGuard<'_, TaskState> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 struct RunningTask {
     state: Arc<Mutex<TaskState>>,
     thread: Option<JoinHandle<()>>,
@@ -230,7 +236,7 @@ struct RunningTask {
 
 impl RunningTask {
     fn stop(&mut self) {
-        let mut inner = self.state.lock().expect("directory completion task");
+        let mut inner = lock_task(&self.state);
         if !inner.abandoned {
             inner.abandoned = true;
             inner.cancel.cancel();
@@ -244,25 +250,21 @@ impl RunningTask {
     }
 
     fn is_done(&self) -> bool {
-        self.state
-            .lock()
-            .expect("directory completion task")
-            .done
-            .load(Ordering::Acquire)
+        lock_task(&self.state).done.load(Ordering::Acquire)
     }
 
     fn matches(&self, binding: &dyn DirectoryCompletionBinding) -> bool {
-        let inner = self.state.lock().expect("directory completion task");
+        let inner = lock_task(&self.state);
         inner.request.identity.matches(binding, inner.request.id)
     }
 
     #[cfg(test)]
     fn request_id(&self) -> u64 {
-        self.state.lock().expect("directory completion task").request.id
+        lock_task(&self.state).request.id
     }
 
     fn harvest(&mut self, binding: &mut dyn DirectoryCompletionBinding) {
-        let mut inner = self.state.lock().expect("directory completion task");
+        let mut inner = lock_task(&self.state);
         if inner.abandoned || !inner.request.identity.matches(binding, inner.request.id) {
             return;
         }
@@ -355,11 +357,11 @@ fn default_spawner(
         .name("directory-completion".into())
         .spawn(move || {
             let (cancel, request) = {
-                let inner = worker_state.lock().expect("directory completion task");
+                let inner = lock_task(&worker_state);
                 (inner.cancel.clone(), inner.request.clone())
             };
             let outcome = lookup_directory(&request, &worker_files, &cancel);
-            let mut inner = worker_state.lock().expect("directory completion task");
+            let mut inner = lock_task(&worker_state);
             match outcome {
                 Ok(rows) => {
                     if inner.cancel.is_cancelled() {
@@ -450,14 +452,14 @@ impl DirectoryCompletionJob {
     /// Returns whether a finished worker was joined.
     pub fn harvest(&mut self, binding: &mut dyn DirectoryCompletionBinding, eligible: bool) -> bool {
         self.reconcile(binding, eligible);
-        let Some(task) = self.task.as_mut() else {
+        let Some(mut finished) = self.task.take() else {
             return false;
         };
-        if !task.is_done() {
+        if !finished.is_done() {
+            self.task = Some(finished);
             return false;
         }
-        task.harvest(binding);
-        let finished = self.task.take().expect("task");
+        finished.harvest(binding);
         finished.join();
         if let Some(request) = self.pending.take() {
             let id = request.id;

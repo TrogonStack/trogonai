@@ -15,12 +15,13 @@ use crate::{
 
 /// Connects to NATS and the cluster and serves leases until `cancel` fires.
 pub async fn serve_worker(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeWorkerError> {
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .map_err(|source| ServeWorkerError::Connect {
-            url: args.nats_url.clone(),
-            source,
-        })?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .map_err(|source| ServeWorkerError::Connect {
+                url: trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url),
+                source,
+            })?;
     let kube = kube::Client::try_default().await?;
     let config = args.kube_virt_config()?;
     let namespace = config.namespace.clone();

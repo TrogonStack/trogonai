@@ -1,5 +1,6 @@
 //! The terminal component running through the production native host on a real PTY.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -24,7 +25,10 @@ use trogonai_harness_wasmtime_host::{
     HostState, HostStores, NativeCapabilityOptions, NativeTerminal, run_terminal_with_state,
 };
 
-const PROCESS_TIMEOUT: Duration = Duration::from_secs(20);
+/// Ends a wait on a child that hangs. Every wait returns as soon as the child is ready
+/// or gone, and starting one takes over a second of CPU to compile the component, so a
+/// tighter bound would measure how busy the machine is.
+const HANG_LIMIT: Duration = Duration::from_secs(300);
 const STARTUP_DIAGNOSTIC_ENV: &str = "TROGONAI_AGENT_TERMINAL_STARTUP_DIAGNOSTIC";
 
 fn drain_available(master: &OwnedFd) -> Vec<u8> {
@@ -136,8 +140,9 @@ fn write_master(master: &OwnedFd, bytes: &[u8]) {
     }
 }
 
-fn read_until(master: &OwnedFd, within: Duration, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + within;
+/// Reads until `done` accepts what the child painted, or the child is gone.
+fn read_until(master: &OwnedFd, child: &mut ChildGuard, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let deadline = Instant::now() + HANG_LIMIT;
     let mut collected = Vec::new();
     let mut chunk = [0_u8; 4096];
     while Instant::now() < deadline && !done(&collected) {
@@ -145,6 +150,9 @@ fn read_until(master: &OwnedFd, within: Duration, done: impl Fn(&[u8]) -> bool) 
             Ok(0) => break,
             Ok(count) => collected.extend_from_slice(&chunk[..count]),
             Err(errno) if errno == rustix::io::Errno::AGAIN || errno == rustix::io::Errno::WOULDBLOCK => {
+                if child.exited().is_some() {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(_) => break,
@@ -158,11 +166,14 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn wait_for_raw_mode(probe: &OwnedFd, child: &mut ChildGuard, master: &OwnedFd) -> bool {
-    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    let deadline = Instant::now() + HANG_LIMIT;
     while Instant::now() < deadline {
         child.remember_output(&drain_available(master));
         if rustix::termios::tcgetattr(probe).is_ok_and(|attrs| !attrs.local_modes.contains(LocalModes::ICANON)) {
             return true;
+        }
+        if child.exited().is_some() {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -170,7 +181,7 @@ fn wait_for_raw_mode(probe: &OwnedFd, child: &mut ChildGuard, master: &OwnedFd) 
 }
 
 fn wait_for_exit_while_draining(child: &mut ChildGuard, master: &OwnedFd) -> Option<std::process::ExitStatus> {
-    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    let deadline = Instant::now() + HANG_LIMIT;
     let mut chunk = [0_u8; 4096];
     while Instant::now() < deadline {
         if let Some(status) = child.exited() {
@@ -215,7 +226,7 @@ fn a_retained_component_slave_prevents_hangup_until_its_last_reference_is_closed
 }
 
 fn wait_for_eof(master: &OwnedFd) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HANG_LIMIT;
     let mut chunk = [0_u8; 4096];
     while Instant::now() < deadline {
         let read = rustix::io::read(master, &mut chunk);
@@ -273,9 +284,7 @@ fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, conf
 )]
 #[test]
 fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
@@ -289,30 +298,42 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
             startup_report(&mut child, &master)
         );
     }
-    read_until(&master, Duration::from_millis(800), |_| false);
-
-    const MARKER: &[u8] = b"wasm-terminal-pty-input";
-    write_master(&master, MARKER);
-    let painted = read_until(&master, Duration::from_secs(5), |bytes| contains(bytes, MARKER));
+    // Wraps at 80 columns, so only a frame laid out for the resized terminal paints it whole.
+    let draft = format!("wasm-terminal-pty-input{}end-of-wide-draft", "-".repeat(60));
+    write_master(&master, draft.as_bytes());
+    let painted = read_until(&master, &mut child, |bytes| {
+        contains(bytes, b"wasm-terminal-pty-input") && contains(bytes, b"end-of-wide-draft")
+    });
     assert!(
-        contains(&painted, MARKER),
+        contains(&painted, b"end-of-wide-draft"),
         "input did not reach a component-rendered frame: {:?}",
         String::from_utf8_lossy(&painted)
     );
+    assert!(
+        !contains(&painted, draft.as_bytes()),
+        "the draft was not wrapped at 80 columns"
+    );
+
+    pty::resize_fd(&master, TerminalSize::new(50, 132)).expect("the PTY can be resized");
+    let resized = read_until(&master, &mut child, |bytes| contains(bytes, draft.as_bytes()));
+    assert!(
+        contains(&resized, draft.as_bytes()),
+        "resize did not produce a new component frame: {:?}",
+        String::from_utf8_lossy(&resized)
+    );
 
     write_master(&master, &[0x03]);
-    std::thread::sleep(Duration::from_millis(200));
+    const EXIT_HINT: &[u8] = b"press ctrl+c again to exit";
+    let cancelled = read_until(&master, &mut child, |bytes| contains(bytes, EXIT_HINT));
+    assert!(
+        contains(&cancelled, EXIT_HINT),
+        "cancellation did not repaint the terminal: {:?}",
+        String::from_utf8_lossy(&cancelled)
+    );
     assert!(
         child.exited().is_none(),
         "the first Ctrl-C exited instead of cancelling the active draft"
     );
-    let cancelled = read_until(&master, Duration::from_secs(5), |bytes| !bytes.is_empty());
-    assert!(!cancelled.is_empty(), "cancellation did not repaint the terminal");
-
-    read_until(&master, Duration::from_millis(300), |_| false);
-    pty::resize_fd(&master, TerminalSize::new(50, 132)).expect("the PTY can be resized");
-    let resized = read_until(&master, Duration::from_secs(5), |bytes| !bytes.is_empty());
-    assert!(!resized.is_empty(), "resize did not produce a new component frame");
 
     write_master(&master, &[0x04]);
     let status = wait_for_exit_while_draining(&mut child, &master)
@@ -337,9 +358,7 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
 )]
 #[test]
 fn terminal_component_leaves_the_terminal_cooked_when_startup_fails() {
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
@@ -371,7 +390,7 @@ fn run_interruption_helper() {
     let state = HostState::native(HostStores::in_memory(), capabilities);
     let interruption = state.interruption();
     let watcher = std::thread::spawn(move || {
-        let deadline = Instant::now() + PROCESS_TIMEOUT;
+        let deadline = Instant::now() + HANG_LIMIT;
         while !sentinel.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -402,9 +421,7 @@ fn terminal_component_restores_the_terminal_after_host_interruption() {
         return;
     }
 
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let sentinel = home.0.join("interrupt");
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");

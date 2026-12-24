@@ -9,15 +9,15 @@ import "google/type/datetime.proto";
 // Schedule chooses exactly one scheduling strategy for a schedule definition.
 message Schedule {
   oneof kind {
-    // Delegated to native NATS as an @at schedule.
     At at = 1;
-    // Delegated to native NATS as an @every schedule.
     Every every = 2;
-    // Delegated to native NATS as a cron schedule expression.
     Cron cron = 3;
-    // Expanded by the cron controller because NATS does not understand RRULE.
     RRule rrule = 4;
   }
+
+  // Maximum lateness before a recorded occurrence is marked expired. A zero
+  // duration allows no delay. Omission keeps the five-minute planning grace.
+  google.protobuf.Duration catchup_window = 5;
 
   message At {
     // Single desired fire instant.
@@ -25,20 +25,30 @@ message Schedule {
   }
 
   message Every {
-    // Must be greater than zero; zero cannot be represented as a NATS interval.
+    // Fixed interval between intended occurrences. Must be positive.
     google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
+    // Instant that fixes the phase of the cadence. When present, the intended
+    // occurrences are starts_at + k * every for integer k >= 0. The first
+    // planned occurrence is the earliest of them that is not before the moment
+    // the schedule is created; slots before that moment are never invented.
+    // A start far in the past only defines the phase, and a start in the
+    // future delays the first occurrence until starts_at. Must be within the
+    // protobuf Timestamp range (years 0001 to 9999). When absent, the cadence
+    // is anchored at the moment the schedule is created, so the first
+    // occurrence is one interval later.
+    google.protobuf.Timestamp starts_at = 2;
   }
 
   message Cron {
-    // NATS-compatible cron expression.
+    // Cron expression expanded by the scheduler.
     string expr = 1 [features.field_presence = LEGACY_REQUIRED];
-    // Optional NATS schedule timezone header value; empty omits the header.
+    // IANA timezone for wall-clock expansion. Empty means UTC.
     google.type.TimeZone timezone = 2 [features.field_presence = LEGACY_REQUIRED];
   }
 
   // RRule stores a Trogon-owned recurrence rule.
   //
-  // The controller expands the rule into the next one-shot NATS @at schedule.
+  // The aggregate expands the rule into the next one-shot NATS @at schedule.
   // Consumers must not pass this value through as a native NATS schedule.
   message RRule {
     // Recurrence seed instant.

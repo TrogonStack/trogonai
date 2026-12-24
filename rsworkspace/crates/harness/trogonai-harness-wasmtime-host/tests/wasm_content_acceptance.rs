@@ -1,5 +1,7 @@
 //! Built core/embed content and host credential boundary acceptance.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/wasm_content_fixture.rs"]
 mod content;
 mod support;
@@ -82,10 +84,7 @@ async fn typed(scenario: Scenario) -> anyhow::Result<()> {
 
 async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::Result<()> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("built embed required"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let provider = content::Provider::new(scenario);
     let stores = content::stores();
     let scope = content::scope();
@@ -209,12 +208,21 @@ async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow:
         content::no_canary(format!("{events:?}").as_bytes());
         eprintln!("CONTENT typed turn {index} events: {events:#?}");
         assert!(!events.is_empty());
-        assert_eq!(
-            receipt.disposition,
-            Disposition::Accepted,
-            "the command completed; the source turn event carries provider failure"
-        );
-        assert!(receipt.message.is_none());
+        if succeeded {
+            assert_eq!(receipt.disposition, Disposition::Accepted);
+            assert!(receipt.message.is_none());
+        } else {
+            // The provider failed the turn; the model refused nothing, so the
+            // command fails at the runtime boundary and says why.
+            assert_eq!(receipt.disposition, Disposition::Rejected, "{receipt:?}");
+            assert!(
+                receipt
+                    .message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("model provider")),
+                "{receipt:?}"
+            );
+        }
         if scenario == Scenario::RichTool && index == 0 {
             assert!(events.iter().any(|event| matches!(&event.event, Observation::ToolFinished(result) if result.call_id == "rich-ok" && result.outcome == ToolOutcome::Completed)));
             assert!(events.iter().any(|event| matches!(&event.event, Observation::ToolFinished(result) if result.call_id == "rich-error" && result.outcome == ToolOutcome::Failed)));
@@ -329,10 +337,7 @@ async fn acp(scenario: Scenario) -> anyhow::Result<()> {
 
 async fn acp_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::Result<()> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-core.wasm").expect("built core required"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-core.wasm"))?;
     let provider = content::Provider::new(scenario);
     let stores = content::stores();
     let scope = content::scope();
@@ -391,7 +396,12 @@ async fn acp_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::R
                     assert_eq!(acp_text(&frames[before..], "agent_message_chunk"), ANSWER);
                     assert_eq!(acp_text(&frames[before..], "agent_thought_chunk"), REASONING);
                 } else {
-                    assert_eq!(result["result"]["stopReason"], "refusal", "provider failure must remain a refused ACP turn");
+                    // The provider failed the turn; the model refused nothing.
+                    let failure = &result["error"]["data"]["code"];
+                    assert!(
+                        failure.as_str().is_some_and(|code| code.starts_with("PROVIDER_")),
+                        "a provider failure answers the prompt with a provider error, not a refusal: {result}"
+                    );
                     let displayed = acp_text(&frames[before..], "agent_message_chunk");
                     if scenario == Scenario::StreamFailure {
                         assert_eq!(displayed, PARTIAL);

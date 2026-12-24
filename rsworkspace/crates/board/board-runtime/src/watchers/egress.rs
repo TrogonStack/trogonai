@@ -73,8 +73,6 @@ impl Egress {
     }
     pub(crate) fn permits_subject(&self, subject: &str) -> bool {
         !matches!(subject.split('.').next(),Some(token) if token.starts_with(['$', '_']) || matches!(token,"trogonai"|"a2a"|"scheduler"))
-            && subject != "board.v1"
-            && !subject.starts_with("board.v1.")
             && self
                 .nats_prefixes
                 .iter()

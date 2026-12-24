@@ -88,37 +88,62 @@ pub(crate) struct PendingReadResult {
 }
 
 pub(crate) fn contains_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
+    contains_projection_in(&crate::log_frames::LogFrames::lazy(text), text, length)
+}
+
+/// [`contains_projection`] over `text`, the log `frames` decoded.
+pub(crate) fn contains_projection_in(
+    frames: &crate::log_frames::LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<bool, ConversationEventError> {
     let prefix = text
         .get(..usize::try_from(length).map_err(|_| invalid())?)
         .ok_or_else(invalid)?;
     Ok(prefix
         .split_inclusive('\n')
-        .any(|line| crate::canonical_checkpoint::is_read_projection_frame(line.trim_end_matches('\n'))))
+        .any(|line| frames.read_projection(line.trim_end_matches('\n'))))
 }
 
-pub(crate) fn contains_text_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
+/// Which kinds of projection frame a log holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProjectionFrames {
+    /// A frame a reader of any projection version has to understand.
+    pub(crate) any: bool,
+    /// A frame only a reader that supports text projections understands.
+    pub(crate) text: bool,
+    /// A frame only a reader that supports image projections understands.
+    pub(crate) image: bool,
+}
+
+/// Which kinds of projection frame the first `length` bytes of `text`, the
+/// log `frames` decoded, hold, from one look at each frame.
+///
+/// Both the text and the image schema are projection schemas, so a frame is
+/// only decoded for its schema once the first look has found it to be a
+/// projection frame.
+pub(crate) fn projection_frames(
+    frames: &crate::log_frames::LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<ProjectionFrames, ConversationEventError> {
     let prefix = text
         .get(..usize::try_from(length).map_err(|_| invalid())?)
         .ok_or_else(invalid)?;
-    Ok(prefix.split_inclusive('\n').any(|line| {
-        crate::canonical_checkpoint::decode_json(line.trim_end_matches('\n')).is_ok_and(|value| {
-            value
-                .get("schema_version")
-                .and_then(Value::as_u64)
-                .is_some_and(|schema| schema == u64::from(TEXT_FRAME_SCHEMA) || schema == u64::from(IMAGE_FRAME_SCHEMA))
-        })
-    }))
-}
-
-pub(crate) fn contains_image_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
-    let prefix = text
-        .get(..usize::try_from(length).map_err(|_| invalid())?)
-        .ok_or_else(invalid)?;
-    Ok(prefix.lines().any(|line| {
-        crate::canonical_checkpoint::decode_json(line).is_ok_and(|value| {
-            value.get("schema_version").and_then(Value::as_u64) == Some(u64::from(IMAGE_FRAME_SCHEMA))
-        })
-    }))
+    let mut found = ProjectionFrames::default();
+    for line in prefix.split_inclusive('\n') {
+        let line = line.trim_end_matches('\n');
+        if !frames.read_projection(line) {
+            continue;
+        }
+        found.any = true;
+        let schema = crate::canonical_checkpoint::decode_json(line)
+            .ok()
+            .and_then(|value| value.get("schema_version").and_then(Value::as_u64));
+        found.text |= schema == Some(u64::from(TEXT_FRAME_SCHEMA)) || schema == Some(u64::from(IMAGE_FRAME_SCHEMA));
+        found.image |= schema == Some(u64::from(IMAGE_FRAME_SCHEMA));
+    }
+    Ok(found)
 }
 
 fn has_images(memory: &ToolResultMemory) -> bool {
@@ -691,10 +716,15 @@ pub(crate) fn decode_projection(
     Ok(Some(projection))
 }
 
+/// The line `bytes` of the log `frames` decoded, with its read-result
+/// projection when it is a projection frame. `frame_use` says whether another
+/// reader still needs the frame.
 pub(crate) fn decode_frame(
+    frames: &mut crate::log_frames::LogFrames<'_>,
     bytes: &str,
+    frame_use: crate::log_frames::FrameUse,
 ) -> Result<(ConversationEnvelope, Option<ReadResultProjection>), ConversationEventError> {
-    let envelope = crate::conversation_event::decode_conversation_envelope(bytes)?;
+    let envelope = frames.owned_envelope(bytes, frame_use)?;
     let projection = if is_projection_schema(envelope.schema_version) {
         let value = crate::canonical_checkpoint::strict_json(bytes.trim_end_matches('\n'))?;
         decode_projection(&value, &envelope.event)?
@@ -936,22 +966,33 @@ pub(crate) async fn image_bindings(
             .memory
             .image_handle()
             .ok_or(ConversationStorageError::InvalidMetadata)?;
-        if capability.is_none() {
-            capability = Some(
-                SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                    .await
-                    .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-            );
-        }
         let expected = inline_image_binding(&result.memory, handle)?;
-        let (binding, images) =
-            read_image_artifact(capability.as_mut().expect("initialized"), handle, expected.as_ref()).await?;
+        let (binding, images) = read_image_artifact(
+            read_capability(store, &mut capability).await?,
+            handle,
+            expected.as_ref(),
+        )
+        .await?;
         if !result.memory.images().is_empty() && result.memory.images() != images.as_slice() {
             return Err(ConversationStorageError::InvalidMetadata);
         }
         bindings.insert(handle.to_owned(), binding);
     }
     Ok(bindings)
+}
+
+/// The read-only capability a check reads stored artifacts through, opened the first time one needs it.
+async fn read_capability<'a>(
+    store: &PrivateStore,
+    capability: &'a mut Option<SessionChildCapability>,
+) -> Result<&'a mut SessionChildCapability, ConversationStorageError> {
+    let opened = match capability.take() {
+        Some(opened) => opened,
+        None => SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
+            .await
+            .map_err(|_| ConversationStorageError::InvalidMetadata)?,
+    };
+    Ok(capability.insert(opened))
 }
 
 pub(crate) async fn verify_checkpoint(
@@ -972,14 +1013,7 @@ pub(crate) async fn verify_checkpoint(
             }
         }
         if result.memory.image_handle().is_some() || result.memory.output().handle().is_some() {
-            if capability.is_none() {
-                capability = Some(
-                    SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                        .await
-                        .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                );
-            }
-            let cap = capability.as_mut().expect("initialized");
+            let cap = read_capability(store, &mut capability).await?;
             if let Some(handle) = result.memory.image_handle() {
                 let expected = inline_image_binding(&result.memory, handle)?;
                 let (_, images) = read_image_artifact(cap, handle, expected.as_ref()).await?;
@@ -1013,16 +1047,13 @@ pub(crate) async fn verify_stored(
         };
         for result in execution.tool_steps.iter().flat_map(|step| &step.tool_results) {
             if let Some(handle) = result.memory.image_handle() {
-                if capability.is_none() {
-                    capability = Some(
-                        SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                            .await
-                            .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                    );
-                }
                 let expected = inline_image_binding(&result.memory, handle)?;
-                let (binding, images) =
-                    read_image_artifact(capability.as_mut().expect("initialized"), handle, expected.as_ref()).await?;
+                let (binding, images) = read_image_artifact(
+                    read_capability(store, &mut capability).await?,
+                    handle,
+                    expected.as_ref(),
+                )
+                .await?;
                 if !result.memory.images().is_empty() && result.memory.images() != images.as_slice() {
                     return Err(ConversationStorageError::InvalidMetadata);
                 }
@@ -1034,14 +1065,7 @@ pub(crate) async fn verify_stored(
             let projection = projection(result, &bindings).map_err(|_| ConversationStorageError::InvalidMetadata)?;
             let descriptor = crate::conversation_event::conversation_tool_result(result)
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
-            if capability.is_none() {
-                capability = Some(
-                    SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                        .await
-                        .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                );
-            }
-            let body = read_body(capability.as_mut().expect("initialized"), &descriptor, &projection).await?;
+            let body = read_body(read_capability(store, &mut capability).await?, &descriptor, &projection).await?;
             if body != result.output {
                 return Err(ConversationStorageError::InvalidMetadata);
             }

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use board_client::{
     BoardClient,
-    board::v1::{self as api, change_issue_relationships_request::Action},
+    trogonai::board::v1alpha1::{self as api, change_issue_relationships_request::Action},
 };
 use clap::Subcommand;
 use serde_json::Value;
@@ -89,7 +89,7 @@ impl Operation {
             Self::SetParent { issue, parent, before } => (
                 issue,
                 Action::SetParent(Box::new(api::SetParent {
-                    parent,
+                    parent_issue_id: parent,
                     before,
                     ..Default::default()
                 })),

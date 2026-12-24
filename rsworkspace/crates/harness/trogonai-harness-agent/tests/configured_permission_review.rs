@@ -1,5 +1,7 @@
 //! A bound configured provider retains its reference permission-review capability.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use trogonai_harness_types::ProviderId;
 
 use std::sync::Arc;

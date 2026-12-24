@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use trogonai_harness_agent::startup_skills::{LoadedSkills, load_skills};
 use trogonai_harness_agent::startup_state::StartupState;
 use trogonai_harness_auth::StoredKeyReadStatus;
-use trogonai_harness_core::app::LaunchResumeTarget;
 use trogonai_harness_core::app::{App as InteractiveApp, AppRuntimeComposition};
+use trogonai_harness_core::app::{LaunchResumeTarget, SessionResumeError};
 use trogonai_harness_core::app_bootstrap_runtime::{
     AppBootstrapRuntime, BootstrapApplication, BootstrapConfig, CapabilityProviders, PromptHistoryStartup,
     stored_key_unavailable_notice,
@@ -19,6 +19,7 @@ use trogonai_harness_core::app_session_runtime::{AppSessionRuntime, ResumeViewSu
 use trogonai_harness_core::background_task::BackgroundTask;
 use trogonai_harness_core::session_assembly::SessionAssemblyMcpServer;
 use trogonai_harness_host::terminal_window::TerminalStream;
+use trogonai_harness_host::trace_log;
 use trogonai_harness_interaction::app_session_runtime::ResumeViewStage;
 use trogonai_harness_mcp::server_runtime::runtime::McpTransportRuntime as McpRuntime;
 use trogonai_harness_render::facade::RenderTheme;
@@ -27,6 +28,7 @@ use trogonai_harness_render::transcript_blocks::RawEntryClass;
 use trogonai_harness_session::DurableSessionPreferences;
 use trogonai_harness_session::ResumeTarget;
 use trogonai_harness_session::writable::SessionHost;
+use trogonai_harness_skills::SkillHost;
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_types::SessionId;
 use trogonai_harness_types::{ModelId, SemanticNotice};
@@ -48,11 +50,16 @@ use trogonai_harness_render::transcript_runtime::TranscriptRuntime;
 /// alongside the rest of startup instead of being joined right after it.
 pub(super) struct PendingCredential {
     task: BackgroundTask<StartupCredentialOutcome>,
+    /// A resumed session's interrupted response continues, or asks for sign-in, once the read settles.
+    pub(super) recovery_waits: bool,
 }
 
 impl PendingCredential {
     pub(super) const fn new(task: BackgroundTask<StartupCredentialOutcome>) -> Self {
-        Self { task }
+        Self {
+            task,
+            recovery_waits: false,
+        }
     }
 
     /// Installs the resolution and writes its notices once it finishes.
@@ -65,7 +72,7 @@ impl PendingCredential {
                 app.install_resolved_credential(outcome)?;
                 Ok(None)
             }
-            Err(task) => Ok(Some(Self { task })),
+            Err(task) => Ok(Some(Self { task, ..self })),
         }
     }
 
@@ -186,12 +193,13 @@ impl CapabilityProviders for NativeBootstrapProviders {
     fn load_skills(&mut self, workspace_root: &std::path::Path) -> BackgroundTask<LoadedSkills> {
         let environment = Arc::clone(&self.environment);
         let files = Arc::clone(&self.files);
+        let host = self.host.clone();
         let workspace_root = workspace_root.to_path_buf();
         let authorities = self.startup.skill_symlink_authorities.clone();
         BackgroundTask::spawn(move || {
             futures_executor::block_on(load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), host.directories()),
                 &workspace_root,
                 &ROOT_POLICY,
                 &authorities,
@@ -280,10 +288,10 @@ impl<'app, 'host> NativeBootstrapApplication<'app, 'host> {
         }
     }
 
-    fn app_mut(&mut self) -> &mut InteractiveApp<'host> {
+    fn app_mut(&mut self) -> Result<&mut InteractiveApp<'host>, String> {
         self.app
             .as_deref_mut()
-            .expect("this effect requires bootstrap's InteractiveApp, not a tick-time poll")
+            .ok_or_else(|| "this effect requires bootstrap's InteractiveApp, not a tick-time poll".to_owned())
     }
 
     fn startup(&self) -> Result<Arc<StartupState>, String> {
@@ -330,6 +338,12 @@ impl<'app, 'host> NativeBootstrapApplication<'app, 'host> {
             *guard = Some(Arc::clone(&updated));
             updated
         };
+        trace_log!(
+            *self.runtime.tracer,
+            "auth",
+            "event=stored_credential_resolved found={}",
+            applied.credential.is_some()
+        );
         if applied.credential.is_none() && !applied.credential_onboarding_skipped {
             self.open_auth_onboarding()?;
         }
@@ -368,7 +382,7 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             let preferences = DurableSessionPreferences::new(selected_model.clone());
             persistence.configure_startup_preferences(preferences, state.model_source, selected_model);
         }
-        self.app_mut().set_notification_preferences(
+        self.app_mut()?.set_notification_preferences(
             state.notification_turn_end,
             state.notification_attention_required,
             state.notification_max,
@@ -408,7 +422,7 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
 
     fn start_theme_monitor(&mut self) -> Result<(), Self::Error> {
         let enabled = self.startup()?.theme_monitor_enabled;
-        self.app_mut()
+        self.app_mut()?
             .start_bootstrap_theme_monitor(enabled)
             .map_err(|error| error.to_string())
     }
@@ -458,15 +472,24 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             cancel: &self.runtime.cancel,
             tracer: &self.runtime.tracer,
         };
-        let Some(admission) = self
-            .runtime
-            .session_store
-            .admit_resume_view(&target, &host)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return ResumeViewStage::None;
+        let admission = match self.runtime.session_store.admit_resume_view(&target, &host).await {
+            Ok(Some(admission)) => admission,
+            // The project has never had a session: nothing to paint, and nothing to report.
+            Ok(None) => return ResumeViewStage::None,
+            Err(error) => {
+                // No view is ordinary and the resume rebuilds one. A refusal or a read failure
+                // is not, so it is kept for that resume to return: it reports the outcome once,
+                // and admission is not asked a second time, where the answer could differ.
+                let failure = SessionResumeError::from(error);
+                if !failure.is_nothing_saved() {
+                    *self
+                        .runtime
+                        .resume_view_refusal
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failure);
+                }
+                return ResumeViewStage::None;
+            }
         };
         let (rows, cols) = self
             .runtime
@@ -633,12 +656,10 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
     fn sync_terminal_title(&mut self) {
         let workspace_root = self.runtime.workspace_root.clone();
         let trogonai_version = self.trogonai_version;
-        sync_terminal_title(
-            None,
-            workspace_root.as_path(),
-            trogonai_version,
-            self.app_mut().terminal_title(),
-        );
+        let Ok(app) = self.app_mut() else {
+            return;
+        };
+        sync_terminal_title(None, workspace_root.as_path(), trogonai_version, app.terminal_title());
     }
 
     fn publish_staged_resume_view(&mut self, entry_id: u32) -> Result<(), Self::Error> {

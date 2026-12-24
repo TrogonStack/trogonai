@@ -4,5 +4,5 @@ mod recurrence;
 mod schedule_occurrence_sequence;
 
 pub use recurrence::RecurrenceError;
-pub(crate) use recurrence::{RRuleCursor, Recurrence, RecurrenceStep};
+pub(crate) use recurrence::{OccurrenceCursor, Recurrence, RecurrenceStep};
 pub use schedule_occurrence_sequence::{ScheduleOccurrenceSequence, ScheduleOccurrenceSequenceError};

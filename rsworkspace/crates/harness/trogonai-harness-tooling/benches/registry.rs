@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! Registry lookup and MCP catalog resolution for a large tool list.
 #![allow(missing_docs)]
 
@@ -63,6 +65,7 @@ fn spec(index: usize) -> ToolSpec {
         input_schema: empty_object_schema(),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

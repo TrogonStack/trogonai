@@ -17,7 +17,7 @@ impl Native {
     async fn start() -> anyhow::Result<Self> {
         let fixture = Fixture::start().await?;
         let origin = fixture.mount.strip_suffix("/compat/vercel").unwrap();
-        let board_url = format!("{origin}/v1/boards/{}", fixture.board);
+        let board_url = format!("{origin}/v1alpha1/boards/{}", fixture.board);
         let native = Self {
             fixture,
             http: Client::new(),

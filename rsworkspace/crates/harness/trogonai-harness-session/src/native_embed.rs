@@ -283,7 +283,10 @@ async fn commit_loaded(
     } else if crate::logical_read::validate_state(&state).map_err(|_| NativeEmbedSessionStoreError::Malformed)?
         || retained_projection
     {
-        if !state.reply_usage.retains(&current.reply_usage) || !state.task_contract.retains(&current.task_contract) {
+        if !state.reply_usage.retains(&current.reply_usage)
+            || !state.task_contract.retains(&current.task_contract)
+            || !state.adopted_transcript.retains(&current.adopted_transcript)
+        {
             return Err(NativeEmbedSessionStoreError::Malformed);
         }
         crate::conversation_storage::admit_raw_result_bodies(
@@ -586,11 +589,10 @@ impl NativeEmbedSessionStore {
             .map_err(|_| NativeEmbedSessionStoreError::Malformed)?;
         let position = crate::replay::CommitPosition {
             log_generation: crate::event_log::EventIdentifier::generate(host.entropy),
-            through_seq: std::num::NonZeroU64::new(conversation_writer.last_seq().max(1))
-                .expect("conversation seq is never zero"),
+            through_seq: std::num::NonZeroU64::new(conversation_writer.last_seq()).unwrap_or(std::num::NonZeroU64::MIN),
             through_event_id: crate::event_log::EventIdentifier::generate(host.entropy),
-            through_event_log_bytes: std::num::NonZeroU64::new(conversation_writer.committed_bytes().max(1))
-                .expect("committed bytes are never zero"),
+            through_event_log_bytes: std::num::NonZeroU64::new(conversation_writer.committed_bytes())
+                .unwrap_or(std::num::NonZeroU64::MIN),
         };
         let mut loaded = crate::loaded_writable::LoadedWritableSession::opened(
             writable,
@@ -842,8 +844,8 @@ impl NativeEmbedSessionStore {
     pub async fn start_component_child(
         &self,
         state: DurableSessionState,
-    ) -> Result<crate::writable::WritableSession, crate::start::StartError> {
-        crate::start::start_writable_session(&self.store, state, &Options::default(), self.wait(), &self.host()).await
+    ) -> Result<crate::loaded_writable::LoadedWritableSession, crate::start::StartError> {
+        crate::start::start_child_session(&self.store, state, &Options::default(), &self.host()).await
     }
 
     /// Retain the canonical native writer for a component turn.

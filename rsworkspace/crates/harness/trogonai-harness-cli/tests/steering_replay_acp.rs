@@ -1,6 +1,7 @@
 //! Drives the real `trogonai-agent acp` binary: a correction steered into a running turn
 //! is replayed to the model in every later request in the envelope it first
 //! arrived in.
+#![allow(clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 
@@ -65,7 +66,7 @@ fn user_texts_after_ending_a_steered_tool(label: &str, end: fn(&mut AcpClient)) 
         // outlast on a slow disk: the turn would reach the model before `end`.
         Reply::Tool {
             id: "call_held",
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo started > started.log; sleep 30",
                 "profile": "clean", "yield_time_ms": 30_000,

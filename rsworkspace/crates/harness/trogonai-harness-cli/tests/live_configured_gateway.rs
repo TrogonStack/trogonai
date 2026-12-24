@@ -1,6 +1,7 @@
 //! Explicitly approved configured-provider acceptance against a retained profile.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

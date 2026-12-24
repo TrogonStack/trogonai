@@ -21,22 +21,20 @@ ts_project(
 js_test(
     name = "test",
     args = [
-        "--test",
-        "examples/coding-agent/cli.test.ts",
         "examples/coding-agent/git-fixture.test.ts",
         "examples/coding-agent/model.test.ts",
     ],
     chdir = package_name(),
     data = ["package.json", ":node_modules", ":sources", ":unit_tests"],
-    entry_point = "run-typescript.mjs",
+    entry_point = "examples/coding-agent/cli.test.ts",
+    node_options = ["--test"],
 )
 
 js_test(
     name = "smoke_test",
-    args = ["examples/multi-provider/index.ts"],
     chdir = package_name(),
     data = ["package.json", ":node_modules", ":sources"],
-    entry_point = "run-typescript.mjs",
+    entry_point = "examples/multi-provider/index.ts",
     env = {
         "SANDBOX_EXAMPLE_MODEL": "scripted",
         "SANDBOX_PROVIDER": "memory",
@@ -46,14 +44,13 @@ js_test(
 js_test(
     name = "coding_agent_smoke_test",
     args = [
-        "examples/coding-agent/index.ts",
         "Greet the world",
         "--repo",
         "https://example.invalid/demo.git",
     ],
     chdir = package_name(),
     data = ["package.json", ":node_modules", ":sources"],
-    entry_point = "run-typescript.mjs",
+    entry_point = "examples/coding-agent/index.ts",
     env = {
         "SANDBOX_EXAMPLE_MODEL": "scripted",
         "SANDBOX_PROVIDER": "memory",
@@ -64,7 +61,11 @@ oxlint_bin.oxlint_test(
     name = "lint",
     args = ["--deny-warnings", "."],
     chdir = package_name(),
-    data = ["run-typescript.mjs", ":sources", ":unit_tests"],
+    data = [
+        ":sources",
+        ":unit_tests",
+        "//tsworkspace:oxlint_config",
+    ],
 )
 
 js_library(

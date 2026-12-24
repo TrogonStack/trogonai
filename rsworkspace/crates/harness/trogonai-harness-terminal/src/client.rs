@@ -470,6 +470,10 @@ async fn connect_and_handshake_once(host: &ClientHost<'_>) -> Result<Connected, 
 
     let mut connection = connect_or_start(host, &paths).await?;
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the client's own hello is built from constants that are always consistent"
+    )]
     let hello = ProtocolHello::new(
         ProtocolRange::LOCAL,
         ProtocolCapabilities::KNOWN,
@@ -893,7 +897,8 @@ impl<'host> Runtime<'host> {
         if self.next_correlation_value == 0 {
             self.next_correlation_value = 1;
         }
-        CorrelationId::new(NonZeroU64::new(value).expect("value starts at 1 and never becomes 0"))
+        // The value starts at 1 and skips 0 when it wraps.
+        CorrelationId::new(NonZeroU64::new(value).unwrap_or(NonZeroU64::MIN))
     }
 
     fn run_state(&self) -> RunState {

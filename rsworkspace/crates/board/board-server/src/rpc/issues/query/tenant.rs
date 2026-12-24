@@ -21,20 +21,21 @@ impl Gateway {
             Scope::All | Scope::Unspecified => true,
             Scope::Assigned => issue.data.assignees.contains(&principal_id(caller)),
             Scope::Created => issue.author == caller.actor(),
-            Scope::Subscribed => Box::pin(self.store.subscription(board, caller, &issue.id))
+            Scope::Subscribed => Box::pin(self.store.subscription(board, caller, &issue.thread_id))
                 .await
                 .map_err(service_error)?
                 .is_some(),
             Scope::Mentioned => {
                 let actor = caller.actor();
-                let thread = Box::pin(self.store.read_thread(board, caller, &issue.id))
+
+                let thread = Box::pin(self.store.read_thread(board, caller, &issue.thread_id))
                     .await
                     .map_err(service_error)?;
                 (!issue.silent_mentions.contains(&actor)
                     && (board_domain::thread::mentioned_handles(&issue.data.body).contains(&actor)
                         || board_domain::thread::mentioned_handles(&issue.data.title).contains(&actor)))
-                    || thread.messages.values().any(|message| {
-                        message.id != issue.id && !message.is_deleted() && message.mentions.contains(&actor)
+                    || thread.messages().any(|message| {
+                        message.id != issue.thread_id && !message.is_deleted() && message.mentions.contains(&actor)
                     })
             }
         })
@@ -58,8 +59,16 @@ impl Gateway {
         };
         let mut records = Vec::new();
         let mut names = BTreeMap::new();
+        let mut workflows = BTreeMap::new();
         for board in self.store.tenant_board_ids().await.map_err(service_error)? {
             let caller = self.caller(&ctx, &board).await?;
+            workflows.insert(
+                board.clone(),
+                self.store
+                    .board_workflow(&board, &caller)
+                    .await
+                    .map_err(service_error)?,
+            );
             let visible = Box::pin(self.store.list_issues(&board, &caller))
                 .await
                 .map_err(service_error)?;
@@ -69,7 +78,13 @@ impl Gateway {
                 }
             }
         }
-        let page = selection.select_located("", &principal.actor(), &format!("discover:{inbox:?}"), records)?;
+        let page = selection.select_located_with_workflows(
+            "",
+            &principal.actor(),
+            &format!("discover:{inbox:?}"),
+            records,
+            &workflows,
+        )?;
         let mut issues = Vec::with_capacity(page.issues.len());
         for (board_id, issue) in page.issues {
             if !names.contains_key(&board_id) {

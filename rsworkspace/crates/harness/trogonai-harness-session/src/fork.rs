@@ -25,7 +25,6 @@ use crate::recover_copy::{
     image_snapshot_storage_dir, rebase_recovered_image_snapshots, recovery_initial_state,
 };
 use crate::recovery_staging::{RecoveryPromotionStatus, RecoveryStaging};
-use crate::start::attach_loaded_writable_child_capability;
 use crate::store::{ReadError, SessionStore, resolve_snapshot_locators};
 use crate::store_types::ResumeOptions;
 use crate::writable::SessionHost;
@@ -155,7 +154,7 @@ impl SessionStore {
         if crate::conversation_storage::read_conversation_metadata(&PrivateStore::new(Arc::clone(&source_dir)))
             .await
             .map_err(|_| SessionRecoveryError::BoundaryInvalid)?
-            .is_some_and(|metadata| metadata.schema_version >= crate::logical_read::METADATA_SCHEMA)
+            .is_some_and(|metadata| metadata.needs_logical_reader())
         {
             return Err(SessionRecoveryError::BoundaryInvalid.into());
         }
@@ -249,11 +248,8 @@ impl SessionStore {
         let final_images = image_snapshot_storage_dir(self.root().display_root(), &recovered.id);
 
         let mut staged = staging
-            .root()
-            .start_conversation_session(recovery_initial_state(&recovered), options, host)
-            .await
-            .map_err(|_| SessionRecoveryError::Indeterminate)?;
-        attach_loaded_writable_child_capability(staging.root().display_root(), &mut staged).await?;
+            .start_session(recovery_initial_state(&recovered), options, host)
+            .await?;
         copy_recovered_image_snapshots(&mut recovered.history, &staged_images, support.snapshots)?;
         rebase_recovered_image_snapshots(&mut recovered.history, &staged_images, &final_images)?;
         copy_recovered_managed_children(

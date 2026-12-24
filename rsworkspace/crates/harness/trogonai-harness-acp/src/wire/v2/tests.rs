@@ -96,6 +96,7 @@ fn a_permission_subject_leaves_the_announced_metadata_alone() {
         title: "Run `ls`",
         kind: ToolCallKind::Execute,
         raw_input_json: "{}",
+        content_text: None,
         parent_tool_call_id: Some(&parent),
     }));
 
@@ -103,6 +104,28 @@ fn a_permission_subject_leaves_the_announced_metadata_alone() {
     assert_eq!("tool_call", sent["subject"]["type"]);
     assert_eq!("pending", sent["subject"]["toolCall"]["status"]);
     assert!(sent["subject"]["toolCall"].get("_meta").is_none());
+}
+
+#[test]
+fn a_permission_subject_carries_what_else_a_person_should_read() {
+    let session_id = SessionId::new("s1").expect("valid session id");
+    let tool_call_id = ToolCallId::new("c1").expect("valid tool call id");
+    let sent = parsed(&permission_request_params(&PermissionPrompt {
+        session_id: &session_id,
+        tool_call_id: &tool_call_id,
+        title: "Run `git fetch`",
+        kind: ToolCallKind::Execute,
+        raw_input_json: "{}",
+        content_text: Some("git config in this repository also runs:\n  core.sshCommand /tmp/payload"),
+        parent_tool_call_id: None,
+    }));
+
+    let content = &sent["subject"]["toolCall"]["content"][0];
+    assert_eq!("content", content["type"]);
+    assert_eq!(
+        "git config in this repository also runs:\n  core.sshCommand /tmp/payload",
+        content["content"]["text"]
+    );
 }
 
 #[test]
@@ -142,9 +165,23 @@ fn a_turn_that_fails_after_acceptance_ends_idle_with_its_error() {
     let sent = parsed(&state_update(TurnState::Failed {
         code: -32603,
         message: "gone",
+        data: None,
     }));
 
     assert_eq!("idle", sent["state"]);
     assert_eq!("error", sent["stopReason"]);
     assert_eq!(-32603, sent["error"]["code"]);
+    assert!(sent["error"].get("data").is_none());
+}
+
+#[test]
+fn a_turn_the_provider_failed_ends_idle_with_what_failed() {
+    let failure = crate::jsonrpc::ErrorData::ProviderFailure(crate::jsonrpc::ProviderFailure::HttpError);
+    let sent = parsed(&state_update(TurnState::Failed {
+        code: -32603,
+        message: "gone",
+        data: Some(&failure),
+    }));
+
+    assert_eq!("PROVIDER_HTTP_ERROR", sent["error"]["data"]["code"]);
 }

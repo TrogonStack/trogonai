@@ -47,7 +47,7 @@ impl Harness {
         let mut beats = client
             .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Modal))
             .await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let worker = ModalWorker::new(
             nats.client().await?,

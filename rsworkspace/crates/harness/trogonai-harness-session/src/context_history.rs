@@ -54,21 +54,15 @@ pub fn context_history_range(
         } else {
             0
         };
-        let partial_end = end.is_some_and(|limit| index == limit.turns);
-        let last_step = if partial_end {
-            end.expect("partial_end implies end").tool_steps
-        } else {
-            execution.tool_steps.len()
-        };
-        let last_steering = if partial_end {
-            end.expect("partial_end implies end").steering
-        } else {
-            execution.steering.len()
-        };
-        let last_external = if partial_end {
-            end.expect("partial_end implies end").external_observations
-        } else {
-            execution.external_observations.len()
+        let partial_limit = end.filter(|limit| index == limit.turns);
+        let partial_end = partial_limit.is_some();
+        let (last_step, last_steering, last_external) = match partial_limit {
+            Some(limit) => (limit.tool_steps, limit.steering, limit.external_observations),
+            None => (
+                execution.tool_steps.len(),
+                execution.steering.len(),
+                execution.external_observations.len(),
+            ),
         };
         if first_step > last_step
             || last_step > execution.tool_steps.len()
@@ -146,6 +140,49 @@ pub fn raw_history_turn_count(history: &[HistoryTurn]) -> usize {
         .iter()
         .filter(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
         .count()
+}
+
+/// How much older context a compaction may drop while keeping about
+/// `keep_recent` recent tokens.
+///
+/// Walks raw turns from the newest until the estimated tokens reach
+/// `keep_recent`. A history whose whole estimate stays under that budget has
+/// nothing older to compact. A `keep_recent` of zero keeps only the last raw
+/// turn, which is the cut a requested compaction still uses.
+#[must_use]
+pub fn keep_recent_history_cut(history: &[HistoryTurn], keep_recent: u32) -> Option<ContextHistoryCut> {
+    let raw: Vec<&HistoryTurn> = history
+        .iter()
+        .filter(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
+        .collect();
+    if raw.len() < 2 {
+        return None;
+    }
+    if keep_recent == 0 {
+        return Some(cut_from(raw.len() - 1));
+    }
+    let mut accumulated = 0usize;
+    let mut kept_from = 0usize;
+    for (index, turn) in raw.iter().enumerate().rev() {
+        accumulated += crate::compaction::estimate_history_turn_tokens(turn);
+        if accumulated >= keep_recent as usize {
+            kept_from = index;
+            break;
+        }
+    }
+    if kept_from == 0 {
+        return None;
+    }
+    Some(cut_from(kept_from))
+}
+
+fn cut_from(turns: usize) -> ContextHistoryCut {
+    ContextHistoryCut {
+        turns,
+        tool_steps: 0,
+        steering: 0,
+        external_observations: 0,
+    }
 }
 
 #[cfg(test)]

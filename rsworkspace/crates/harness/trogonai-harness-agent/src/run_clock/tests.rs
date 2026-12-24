@@ -103,3 +103,42 @@ fn only_the_step_that_enters_the_wind_down_counts_as_entering_it() {
         Some(RunPhase::Halfway)
     ));
 }
+
+#[test]
+fn a_subagent_is_due_when_its_parent_starts_winding_down() {
+    let parent = RunClock::new(Duration::ZERO, HOUR);
+    let child = parent.for_subagent();
+    assert_eq!(parent.phase(minute(45)), RunPhase::WindingDown);
+    let said = child.guidance(minute(20));
+    assert!(said.contains("needs your report in about 25 minutes"), "{said}");
+    assert_eq!(child.phase(minute(33)), RunPhase::Halfway);
+    assert_eq!(child.phase(minute(34)), RunPhase::WindingDown);
+    assert!(
+        child
+            .guidance(minute(50))
+            .contains("Your report is due in less than a minute.")
+    );
+}
+
+#[test]
+fn a_subagent_is_reminded_to_report_not_to_run_the_suite() {
+    let child = RunClock::new(Duration::ZERO, HOUR).for_subagent();
+    let mut told = Some(RunPhase::WindingDown);
+    let later = child.step_guidance(&mut told, minute(40)).expect("a reminder");
+    assert_eq!(
+        later,
+        "Your report is due in about 5 minutes. No new changes: check what you have and report it."
+    );
+}
+
+#[test]
+fn only_a_subagent_has_a_report_fall_due() {
+    let parent = RunClock::new(Duration::ZERO, HOUR);
+    let child = parent.for_subagent();
+    assert!(!child.report_due(minute(44)));
+    assert!(child.report_due(minute(45)));
+    assert!(
+        !parent.report_due(HOUR * 2),
+        "a run's own limit is enforced by cancelling it"
+    );
+}

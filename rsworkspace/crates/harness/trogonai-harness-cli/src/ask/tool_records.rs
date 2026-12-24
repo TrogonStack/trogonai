@@ -33,7 +33,7 @@ impl RecordedStatus {
 
 /// Reads a shell call's action from its JSON arguments.
 fn shell_action_for_call(call: &ToolCall) -> Option<ShellAction> {
-    if call.name.as_str() != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()) {
         return None;
     }
     let parsed = serde_json::from_str::<serde_json::Value>(&call.arguments_json).ok()?;
@@ -117,7 +117,7 @@ fn shell_tool_failure_code(result: Option<&ToolExecutionResult>) -> String {
     let Some(tool) = failure.get("tool").and_then(serde_json::Value::as_str) else {
         return "tool_failed".to_owned();
     };
-    if tool != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool) {
         return "tool_failed".to_owned();
     }
     let Some(code) = failure.get("code").and_then(serde_json::Value::as_str) else {
@@ -151,26 +151,19 @@ fn append_tool_call_record(
     error_category: Option<ToolCallOutcome>,
     explicit_error_code: Option<&str>,
 ) {
-    let is_shell = call.name.as_str() == "shell";
-    let action = if is_shell && error_category.is_some() {
-        shell_action_for_call(call)
-    } else {
-        None
-    };
-    let error_code = if is_shell && error_category.is_some() {
-        Some(
-            explicit_error_code
-                .map(str::to_owned)
-                .unwrap_or_else(|| shell_failure_code(error_category.expect("checked above"), result)),
-        )
-    } else {
-        None
-    };
+    let is_shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str());
+    let shell_failure = error_category.filter(|_| is_shell);
+    let action = shell_failure.and_then(|_| shell_action_for_call(call));
+    let error_code = shell_failure.map(|category| {
+        explicit_error_code
+            .map(str::to_owned)
+            .unwrap_or_else(|| shell_failure_code(category, result))
+    });
     records.borrow_mut().push(ToolCallRecord {
         name: call.name.as_str().to_owned(),
         status: status.as_str().to_owned(),
         action,
-        error_category: if is_shell { error_category } else { None },
+        error_category: shell_failure,
         error_code,
         command_result_json: result.and_then(|result| result.command_result_json.clone()),
         ask_question_text: question_text_for_ask_call(call),
@@ -240,9 +233,9 @@ pub(crate) fn capture_tool_execution_error(
 /// produces a [`ToolExecutionResult`] and never reaches this function at
 /// all. The two `Rejected` producers sit on either side of "did dispatch
 /// run for this call" and are mutually exclusive by construction, not by
-/// current wiring; `record_tool_call_rejected`'s other caller,
-/// `finish_cli_permission_outcome`, is unwired in production today, but that
-/// has no bearing on this disjointness.
+/// current wiring. `record_tool_call_rejected`'s other caller,
+/// `finish_cli_permission_outcome`, ends the turn instead of settling the
+/// call, so it never reaches `settle_denied_call` or this function either.
 pub(crate) fn capture_tool_execution_result(
     records: &RefCell<Vec<ToolCallRecord>>,
     captures_json: bool,

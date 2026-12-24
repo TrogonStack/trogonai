@@ -14,7 +14,6 @@ use trogonai_harness_text::ascii::is_whitespace;
 
 mod constants;
 pub use constants::MAX_URL_BYTES;
-use constants::WRITE_CANNOT_FAIL;
 
 /// Why a URL or a redirect was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -628,7 +627,7 @@ fn retrieval_url(scheme: Scheme, host: &str, explicit_port: Option<u16>, path_qu
         out.push_str(host);
     }
     if let Some(port) = explicit_port {
-        write!(&mut out, ":{port}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(&mut out, ":{port}");
     }
     out.push_str(path_query);
     out
@@ -750,6 +749,15 @@ fn ipv4_in_cidr(address: Ipv4Addr, prefix: Ipv4Addr, bits: u32) -> bool {
 }
 
 fn is_public_ipv6(address: Ipv6Addr) -> bool {
+    // DNS64 puts a host's IPv4 address in the last 32 bits of the NAT64
+    // well-known prefix 64:ff9b::/96 (RFC 6052), and the gateway forwards the
+    // packet there, so the IPv4 rule decides. The local-use prefix
+    // 64:ff9b:1::/48 (RFC 8215) stays non-public: the network chooses where it
+    // translates. Mirrors `is_globally_routable_ipv6` in `trogon-aauth-verify`.
+    if let [0x0064, 0xff9b, 0, 0, 0, 0, high, low] = address.segments() {
+        return is_public_ipv4(Ipv4Addr::from_bits((u32::from(high) << 16) | u32::from(low)));
+    }
+
     let bytes = address.octets();
     let global_unicast = bytes[0] & 0xe0 == 0x20;
 

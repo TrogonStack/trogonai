@@ -100,6 +100,7 @@ impl<R> RuntimeEntry<R> {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "a published runtime is retired exactly once")]
     fn retire_and_take(&self) -> R {
         self.retiring.store(true, Ordering::Release);
         let mut runtime = lock(&self.runtime);
@@ -123,12 +124,20 @@ pub struct Lease<R> {
 
 impl<R> Lease<R> {
     /// Runs a read against the leased runtime.
+    #[expect(
+        clippy::expect_used,
+        reason = "retiring waits for every lease to return, so a live lease always sees its runtime"
+    )]
     pub fn read<T>(&self, read: impl FnOnce(&R) -> T) -> T {
         let runtime = lock(&self.entry.runtime);
         read(runtime.as_ref().expect("a lease keeps its runtime from being retired"))
     }
 
     /// Runs an exclusive operation against the leased runtime.
+    #[expect(
+        clippy::expect_used,
+        reason = "retiring waits for every lease to return, so a live lease always sees its runtime"
+    )]
     pub fn write<T>(&self, write: impl FnOnce(&mut R) -> T) -> T {
         let mut runtime = lock(&self.entry.runtime);
         write(runtime.as_mut().expect("a lease keeps its runtime from being retired"))
@@ -281,7 +290,7 @@ where
             pending.thread = Some(thread);
         } else {
             drop(inner);
-            thread.join().expect("reload worker must not panic");
+            join_reload_worker(thread);
         }
     }
 
@@ -292,11 +301,7 @@ where
     pub fn take_reload_completion(&self) -> Option<ReloadCompletion<E>> {
         let mut pending = {
             let mut inner = lock(&self.shared.inner);
-            let current = inner.pending.as_ref()?;
-            if !current.done.load(Ordering::Acquire) {
-                return None;
-            }
-            inner.pending.take().expect("the pending reload was present")
+            inner.pending.take_if(|current| current.done.load(Ordering::Acquire))?
         };
         join(&mut pending);
         lock(&pending.result).take()
@@ -346,7 +351,7 @@ where
     L: FnOnce(&AtomicBool) -> Result<Option<R>, E>,
     P: FnOnce(&mut R, &AtomicBool) -> Result<PreparedCandidate, E>,
 {
-    let mut candidate = loader(cancel)?;
+    let candidate = loader(cancel)?;
     if cancel.load(Ordering::Acquire) {
         if let Some(runtime) = candidate {
             (shared.dispose)(runtime);
@@ -354,15 +359,15 @@ where
         return Ok(ReloadOutcome::RetainedRequiredFailure(String::new()));
     }
 
-    let prepared = match candidate.as_mut() {
-        Some(runtime) => match prepare(runtime, cancel) {
-            Ok(prepared) => prepared,
+    let (candidate, prepared) = match candidate {
+        Some(mut runtime) => match prepare(&mut runtime, cancel) {
+            Ok(prepared) => (Some(runtime), prepared),
             Err(error) => {
-                (shared.dispose)(candidate.take().expect("the candidate is present"));
+                (shared.dispose)(runtime);
                 return Err(error);
             }
         },
-        None => PreparedCandidate::accepted(None, StartupDecision::Ready),
+        None => (None, PreparedCandidate::accepted(None, StartupDecision::Ready)),
     };
     if let Some(failure) = prepared.required_failure {
         if let Some(runtime) = candidate {
@@ -410,7 +415,14 @@ fn dispose_entry<R>(dispose: &Arc<dyn Fn(R) + Send + Sync>, entry: Arc<RuntimeEn
 
 fn join<E>(pending: &mut PendingReload<E>) {
     if let Some(thread) = pending.thread.take() {
-        thread.join().expect("reload worker must not panic");
+        join_reload_worker(thread);
+    }
+}
+
+/// Waits for a reload worker, and carries on its panic if it had one.
+fn join_reload_worker(thread: JoinHandle<()>) {
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
     }
 }
 

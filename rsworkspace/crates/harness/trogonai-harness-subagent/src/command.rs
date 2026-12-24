@@ -396,7 +396,9 @@ impl Command {
         if let Some(configure) = input.configure {
             return Ok(Self::Configure(ConfigureCommand::validated(configure)?));
         }
-        let lifecycle = input.lifecycle.expect("one branch is set and the others were taken");
+        let Some(lifecycle) = input.lifecycle else {
+            return Err(ValidationError::InvalidBranchSelection);
+        };
         Ok(Self::Lifecycle(LifecycleCommand::validated(lifecycle)?))
     }
 }

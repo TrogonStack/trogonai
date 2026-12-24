@@ -7,6 +7,7 @@
 //! [`trogonai_harness_interaction`]: https://docs.rs/trogonai-harness-interaction
 //! [`trogonai_harness_output`]: https://docs.rs/trogonai-harness-output
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![forbid(unsafe_code)]
 
 pub mod approval_screen;

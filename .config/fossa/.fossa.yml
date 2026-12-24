@@ -1,0 +1,8 @@
+version: 3
+
+# Keep the scan on the dependency graphs the repository ships. FOSSA's default
+# filters already skip docs/, tests/ and examples/; these helper manifests are
+# the remaining local automation rather than product dependencies.
+paths:
+  exclude:
+    - rsworkspace/crates/platform/trogon-claude-agent-sdk/.config

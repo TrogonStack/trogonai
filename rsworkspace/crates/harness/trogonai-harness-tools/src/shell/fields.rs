@@ -8,6 +8,10 @@ use trogonai_harness_tooling::tool_args::is_null_placeholder_text;
 
 use super::input::{Action, PUBLIC_FIELD_NAMES};
 
+mod constants;
+
+pub use constants::{INTERACTIVE_FIELDS, SESSION_FIELDS};
+
 /// Which fields one action uses, and which of them it cannot do without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldContract {
@@ -19,7 +23,92 @@ pub struct FieldContract {
     pub conflicts: &'static [(&'static str, &'static str)],
 }
 
-/// What one action does with the tool's fields.
+/// Which of the two shell tools a call was made through.
+///
+/// Both run on one runtime and share sessions, so a session `shell_session` started can be
+/// observed and stopped through `shell`. They differ only in the fields they take: `shell`
+/// leaves out [`INTERACTIVE_FIELDS`], which keeps the schema sent on every request small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShellSurface {
+    /// `shell`: `run`, `interact` and `stop` without the interactive fields.
+    Shell,
+    /// `shell_session`: a TTY run, typed input and stopping what it started.
+    Session,
+}
+
+impl ShellSurface {
+    /// Both surfaces, `shell` first.
+    pub const ALL: [Self; 2] = [Self::Shell, Self::Session];
+
+    /// The name of the tool that offers this surface.
+    #[must_use]
+    pub const fn tool_name(self) -> &'static str {
+        match self {
+            Self::Shell => trogonai_harness_types::command_tool::SHELL_TOOL_NAME,
+            Self::Session => trogonai_harness_types::command_tool::SHELL_SESSION_TOOL_NAME,
+        }
+    }
+
+    /// The actions this surface advertises. `shell_session` leaves observing to `shell` but stops
+    /// the sessions it opened: models do, and guess `force`'s type when it is not advertised
+    /// (#2835).
+    #[must_use]
+    pub const fn actions(self) -> &'static [Action] {
+        match self {
+            Self::Shell => &Action::ALL,
+            Self::Session => &[Action::Run, Action::Interact, Action::Stop],
+        }
+    }
+}
+
+/// What one action does with the fields the tool offering `surface` advertises.
+///
+/// `shell_session` decodes against the whole runtime [`contract`], so a call to it may also send
+/// what this leaves out. Its `stop` reads as `shell`'s.
+#[must_use]
+pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContract {
+    match surface {
+        ShellSurface::Session => match action {
+            Action::Run => FieldContract {
+                allowed: &["action", "command", "cwd", "tty", "yield_time_ms"],
+                required: &["action", "command"],
+                conflicts: &[],
+            },
+            Action::Interact => FieldContract {
+                allowed: &["action", "session_id", "chars", "keys", "yield_time_ms"],
+                required: &["action", "session_id"],
+                conflicts: &[],
+            },
+            Action::Stop => contract(action),
+        },
+        ShellSurface::Shell => match action {
+            Action::Run => FieldContract {
+                allowed: &["action", "command", "cwd", "yield_time_ms", "timeout_ms"],
+                required: &["action", "command"],
+                conflicts: &[],
+            },
+            Action::Interact => FieldContract {
+                allowed: &["action", "session_id", "yield_time_ms"],
+                required: &["action", "session_id"],
+                conflicts: &[],
+            },
+            Action::Stop => contract(action),
+        },
+    }
+}
+
+/// Whether a call to `shell` named one of the fields only `shell_session` takes.
+///
+/// Fields sent as null or as the text `null` are not named.
+#[must_use]
+pub fn names_interactive_field(object: &Map<String, Value>) -> bool {
+    INTERACTIVE_FIELDS
+        .iter()
+        .any(|name| object.get(*name).is_some_and(|value| !is_absent(value)))
+}
+
+/// What one action does with the tool's fields: everything the runtime accepts, which is what
+/// `shell_session` offers. [`contract_for`] narrows it for `shell`.
 #[must_use]
 pub const fn contract(action: Action) -> FieldContract {
     match action {
@@ -39,7 +128,7 @@ pub const fn contract(action: Action) -> FieldContract {
             conflicts: &[("profile", "shell")],
         },
         Action::Interact => FieldContract {
-            allowed: &["action", "session_id", "chars", "yield_time_ms"],
+            allowed: &["action", "session_id", "chars", "keys", "yield_time_ms"],
             required: &["action", "session_id"],
             conflicts: &[],
         },

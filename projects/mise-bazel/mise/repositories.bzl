@@ -18,6 +18,13 @@ _RUST_HOSTS = {
         # Stripping proc-macro dylibs corrupts LINKEDIT on macOS.
         strip_level = {"dbg": "none", "fastbuild": "none", "opt": "none"},
     ),
+    ("linux", "aarch64"): struct(
+        triple = "aarch64-unknown-linux-gnu",
+        constraints = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+        dylib_ext = ".so",
+        stdlib_linkflags = ["-ldl", "-lpthread"],
+        strip_level = None,
+    ),
     ("linux", "x86_64"): struct(
         triple = "x86_64-unknown-linux-gnu",
         constraints = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -57,7 +64,7 @@ rust_toolchain(
     binary_ext = "{binary_ext}",
     cargo = "bin/cargo",
     cargo_clippy = "bin/cargo-clippy",
-    channel = "stable",
+    channel = "{channel}",
     clippy_driver = "bin/clippy-driver",
     default_edition = "2024",
     dylib_ext = "{dylib_ext}",
@@ -78,12 +85,15 @@ rust_toolchain(
     target_triple = "{triple}",
     version = "{version}",
 )
+"""
 
+_RUST_TARGET_TOOLCHAIN_TEMPLATE = """
 toolchain(
     name = "rust_toolchain_{triple}",
     exec_compatible_with = {exec_constraints},
     target_compatible_with = {target_constraints},
-    toolchain = ":rust_impl_{triple}",
+    target_settings = {target_settings},
+    toolchain = "{implementation}",
     toolchain_type = "@rules_rust//rust:toolchain_type",
 )
 """
@@ -171,7 +181,7 @@ def _mise_rust_impl(rctx):
     version = rctx.attr.version
     host = _RUST_HOSTS.get((rctx.os.name, _ARCH_ALIASES.get(rctx.os.arch, rctx.os.arch)))
     if host == None:
-        fail("The mise Rust toolchain supports macOS ARM64 and Linux x86-64 only")
+        fail("The mise Rust toolchain supports macOS ARM64, Linux ARM64, and Linux x86-64 only")
 
     # mise installs Rust through rustup; the real sysroot lives under RUSTUP_HOME.
     # Resolve it the way mise does instead of asking `mise env`, which installs
@@ -196,17 +206,22 @@ def _mise_rust_impl(rctx):
         if target == None:
             fail("The mise Rust toolchain does not support the {} target".format(triple))
         if not source.get_child("lib/rustlib/{}/lib".format(triple)).exists:
-            fail("rust@{} lacks the {} target; run `mise install rust`".format(version, triple))
+            fail("rust@{} lacks the {} target; run `rustup target add {} --toolchain {}`".format(version, triple, triple, version))
         targets.append(_RUST_TARGET_TEMPLATE.format(
             triple = triple,
             host_triple = host.triple,
             version = version,
+            channel = rctx.attr.channel,
             binary_ext = target.binary_ext,
             dylib_ext = target.dylib_ext,
             staticlib_ext = target.staticlib_ext,
             stdlib_linkflags = repr(target.stdlib_linkflags),
+        ) + _RUST_TARGET_TOOLCHAIN_TEMPLATE.format(
+            triple = triple,
             exec_constraints = repr(host.constraints),
             target_constraints = repr(target.constraints),
+            target_settings = repr(["@rules_rust//rust/toolchain/channel:" + rctx.attr.channel]),
+            implementation = ":rust_impl_" + triple,
         ))
     for entry in source.readdir():
         if entry.basename not in _SKIPPED:
@@ -214,6 +229,8 @@ def _mise_rust_impl(rctx):
     rctx.file("ROOT", "rust{}\n".format(version))
     rctx.template("BUILD.bazel", rctx.attr._build, substitutions = {
         "%{rust_version}": version,
+        "%{channel}": rctx.attr.channel,
+        "%{target_settings}": repr([] if rctx.attr.channel == "stable" else ["@rules_rust//rust/toolchain/channel:" + rctx.attr.channel]),
         "%{rust_triple}": host.triple,
         "%{constraints}": repr(host.constraints),
         "%{dylib_ext}": host.dylib_ext,
@@ -221,6 +238,49 @@ def _mise_rust_impl(rctx):
         "%{strip_level}": repr(host.strip_level),
         "%{targets}": "".join(targets),
     })
+
+def _mise_rust_toolchains_impl(rctx):
+    host = _RUST_HOSTS.get((rctx.os.name, _ARCH_ALIASES.get(rctx.os.arch, rctx.os.arch)))
+    if host == None:
+        fail("The mise Rust toolchain supports macOS ARM64, Linux ARM64, and Linux x86-64 only")
+
+    targets = []
+    for triple in rctx.attr.targets:
+        target = _RUST_TARGETS.get(triple)
+        if target == None:
+            fail("The mise Rust toolchain does not support the {} target".format(triple))
+        targets.append(_RUST_TARGET_TOOLCHAIN_TEMPLATE.format(
+            triple = triple,
+            exec_constraints = repr(host.constraints),
+            target_constraints = repr(target.constraints),
+            target_settings = repr(["@rules_rust//rust/toolchain/channel:" + rctx.attr.channel]),
+            implementation = "@{}//:rust_impl_{}".format(rctx.attr.rust, triple),
+        ))
+
+    # Only this repository is loaded to resolve toolchains. The install behind
+    # `rust` is fetched when one of these is selected, so a build that never
+    # selects the channel never needs it installed.
+    rctx.file("BUILD.bazel", """\
+package(default_visibility = ["//visibility:public"])
+
+toolchain(
+    name = "rust_toolchain",
+    exec_compatible_with = {constraints},
+    target_compatible_with = {constraints},
+    target_settings = ["@rules_rust//rust/toolchain/channel:{channel}"],
+    toolchain = "@{rust}//:rust_impl",
+    toolchain_type = "@rules_rust//rust:toolchain_type",
+)
+
+toolchain(
+    name = "cargo_toolchain",
+    exec_compatible_with = {constraints},
+    target_compatible_with = {constraints},
+    target_settings = ["@rules_rust//rust/toolchain/channel:{channel}"],
+    toolchain = "@{rust}//:cargo_impl",
+    toolchain_type = "@rules_rust//cargo:toolchain_type",
+)
+""".format(constraints = repr(host.constraints), channel = rctx.attr.channel, rust = rctx.attr.rust) + "".join(targets))
 
 def _mise_hub_impl(rctx):
     rctx.file("BUILD.bazel", "")
@@ -262,10 +322,20 @@ mise_node = repository_rule(
     configure = True,
 )
 
+mise_rust_toolchains = repository_rule(
+    implementation = _mise_rust_toolchains_impl,
+    attrs = {
+        "channel": attr.string(mandatory = True, values = ["beta", "nightly"]),
+        "rust": attr.string(mandatory = True, doc = "The mise_rust repository that holds the install."),
+        "targets": attr.string_list(),
+    },
+)
+
 mise_rust = repository_rule(
     implementation = _mise_rust_impl,
     attrs = _INSTALLED | {
         "targets": attr.string_list(),
+        "channel": attr.string(default = "stable", values = ["stable", "beta", "nightly"]),
         "_build": attr.label(default = Label("//mise/private:rust.BUILD.bazel.tpl")),
     },
     environ = _ENVIRON,

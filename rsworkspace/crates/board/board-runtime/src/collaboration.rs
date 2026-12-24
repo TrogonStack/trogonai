@@ -1,18 +1,18 @@
 use crate::{Store, access::Caller, feed::Cursor};
 use anyhow::{Result, ensure};
-use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_domain::thread::ThreadState;
+use board_domain::{
+    subscription::{Subscribe, SubscriptionError, SubscriptionState, Unsubscribe},
+    thread::ThreadState,
+};
 use sha2::{Digest, Sha256};
+use trogon_decider::Decider;
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogonai_proto::board::subscriptions::v1;
 
 impl Store {
-    /// Ordinary threads and issue discussions share one lock and comment history.
     pub async fn discussion(&self, board: &str, caller: &Caller, reference: &str) -> Result<(String, ThreadState)> {
-        let id = if reference.bytes().all(|c| c.is_ascii_digit()) {
-            Box::pin(self.get_issue(board, caller, reference)).await?.id
-        } else {
-            Box::pin(self.resolve_thread_id(board, &caller.access, reference)).await?
-        };
+        let id = Box::pin(self.get_issue(board, caller, reference)).await?.thread_id;
         let state = Box::pin(self.read_thread(board, caller, &id)).await?;
         Ok((id, state))
     }
@@ -20,42 +20,71 @@ impl Store {
         let binding = serde_json::to_vec(&(board, &caller.access.principal, &caller.profile, thread))?;
         Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(binding)))
     }
+    /// Runs one command on a single subscription subject. Domain rejections come back in the inner result.
+    async fn run_subscription<C>(&self, command: &C) -> Result<Result<SubscriptionState, SubscriptionError>>
+    where
+        C: Decider<
+                StreamId = str,
+                State = SubscriptionState,
+                Event = v1::SubscriptionEvent,
+                DecideError = SubscriptionError,
+            > + Sync,
+    {
+        let store = self.subscriptions.store()?;
+        let result = Box::pin(
+            CommandExecution::new(&store, command)
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(out) => Ok(Ok(out.state)),
+            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn subscription_state(&self, key: &str) -> Result<SubscriptionState> {
+        self.subscriptions
+            .state::<SubscriptionState, v1::SubscriptionEvent>(key)
+            .await
+    }
+
     pub async fn subscription(&self, board: &str, caller: &Caller, thread: &str) -> Result<Option<Cursor>> {
         Box::pin(self.read_thread(board, caller, thread)).await?;
-        let key = Self::subscription_key(board, caller, thread)?;
-        self.subscriptions
-            .get(key)
-            .await?
-            .map(|data| Ok(serde_json::from_slice(&data)?))
-            .transpose()
+        self.subscription_floor(board, caller, thread).await
     }
+
+    /// Read the subscription floor after the caller's access to the issue has
+    /// already been established by the enclosing operation.
+    pub(crate) async fn subscription_floor(
+        &self,
+        board: &str,
+        caller: &Caller,
+        thread: &str,
+    ) -> Result<Option<Cursor>> {
+        let key = Self::subscription_key(board, caller, thread)?;
+        let state = self.subscription_state(&key).await?;
+        Ok(state.position().map(|position| Cursor::at(board, position)))
+    }
+
     pub async fn set_subscription(&self, board: &str, caller: &Caller, thread: &str, subscribed: bool) -> Result<()> {
         Box::pin(self.read_thread(board, caller, thread)).await?;
         let key = Self::subscription_key(board, caller, thread)?;
-        let bucket = &self.subscriptions;
-        loop {
-            let previous = bucket.entry(&key).await?;
-            let active = previous.as_ref().is_some_and(|e| e.operation == kv::Operation::Put);
-            if active == subscribed {
-                return Ok(());
-            }
-            let revision = previous.map_or(0, |e| e.revision);
-            if subscribed {
-                let stream = self.js.get_stream("BOARD_EVENTS").await?;
-                let cursor = Cursor::at(board, stream.cached_info().state.last_sequence);
-                let result = bucket.update(&key, serde_json::to_vec(&cursor)?.into(), revision).await;
-                match result {
-                    Ok(_) => return Ok(()),
-                    Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => {}
-                    Err(e) => return Err(e.into()),
-                }
-            } else {
-                match bucket.delete_expect_revision(&key, Some(revision)).await {
-                    Ok(()) => return Ok(()),
-                    Err(e) if e.kind() == kv::DeleteErrorKind::WrongLastRevision => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
+        let result = if subscribed {
+            // The notification floor is a board feed position, not a write guard.
+            let stream = self.js.get_stream("BOARD_EVENTS").await?;
+            let command = Subscribe {
+                subscription: key,
+                position: stream.cached_info().state.last_sequence,
+            };
+            self.run_subscription(&command).await?
+        } else {
+            self.run_subscription(&Unsubscribe { subscription: key }).await?
+        };
+        match result {
+            Ok(_) | Err(SubscriptionError::AlreadySubscribed | SubscriptionError::NotSubscribed) => Ok(()),
+            Err(error) => Err(error.into()),
         }
     }
     pub async fn notification_cursor(

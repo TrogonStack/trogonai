@@ -17,12 +17,14 @@ use super::{IssuedCertificate, SERVER_NAMES, TestServer, image};
 use crate::{ClientCertificate, Location, NatsAuth, NatsConfig, NatsTls, NatsToken, connect_once};
 
 mod constants;
+mod node;
 mod quorum;
 
 #[cfg(test)]
 mod tests;
 
 use constants::{ADMIN, NATS_CLUSTER_IMAGE_TAG, QUORUM_STREAM, WAIT};
+use node::start_node;
 use quorum::wait_for_quorum;
 
 /// A three-node file-backed JetStream cluster. Client certificates are mapped
@@ -109,27 +111,28 @@ impl TlsJetStreamCluster {
                 "authorization": {"users": authorization},
                 "cluster": {
                     "name": network, "listen": "0.0.0.0:6222", "routes": routes,
+                    "no_advertise": true,
                     "tls": {
                         "cert_file": "/tls/route.pem", "key_file": "/tls/route.key",
                         "ca_file": "/tls/route-ca.pem", "verify": true, "min_version": "1.3"
                     }
                 }
             });
-            let request = image(["--config", "/nats.conf"])
-                .with_tag(NATS_CLUSTER_IMAGE_TAG)
-                .with_network(&network)
-                .with_container_name(name)
-                .with_copy_to(
-                    "/nats.conf",
-                    serde_json::to_vec(&config).expect("encode cluster configuration"),
-                )
-                .with_copy_to("/tls/client-ca.pem", client_ca_pem.as_bytes().to_vec())
-                .with_copy_to("/tls/client-server.pem", client.cert.into_bytes())
-                .with_copy_to("/tls/client-server.key", client.key.into_bytes())
-                .with_copy_to("/tls/route-ca.pem", route_ca_pem.as_bytes().to_vec())
-                .with_copy_to("/tls/route.pem", route.cert.into_bytes())
-                .with_copy_to("/tls/route.key", route.key.into_bytes());
-            nodes.push(TestServer::start(request).await);
+            let config = serde_json::to_vec(&config).expect("encode cluster configuration");
+            let request = || {
+                image(["--config", "/nats.conf"])
+                    .with_tag(NATS_CLUSTER_IMAGE_TAG)
+                    .with_network(&network)
+                    .with_container_name(name)
+                    .with_copy_to("/nats.conf", config.clone())
+                    .with_copy_to("/tls/client-ca.pem", client_ca_pem.as_bytes().to_vec())
+                    .with_copy_to("/tls/client-server.pem", client.cert.as_bytes().to_vec())
+                    .with_copy_to("/tls/client-server.key", client.key.as_bytes().to_vec())
+                    .with_copy_to("/tls/route-ca.pem", route_ca_pem.as_bytes().to_vec())
+                    .with_copy_to("/tls/route.pem", route.cert.as_bytes().to_vec())
+                    .with_copy_to("/tls/route.key", route.key.as_bytes().to_vec())
+            };
+            nodes.push(start_node(request).await);
         }
         let cluster = Self {
             nodes,

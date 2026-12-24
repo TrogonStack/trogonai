@@ -52,6 +52,7 @@ impl Session {
             mutations: None,
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Durable,
             subagent: None,
         }
     }

@@ -80,6 +80,9 @@ impl Classified for LeaseError {
             }
             Self::LeaseNotFound { .. } => ErrorClass::permanent("the lease does not exist or already ended"),
             Self::LeaseNotRunning { .. } => ErrorClass::permanent("the lease is not running; resume or recreate it"),
+            Self::IdempotencyKeyLeaseEnded { .. } => ErrorClass::permanent(
+                "the idempotency key already created a lease that has ended; lease again with a new key",
+            ),
             Self::InvalidTags { .. } => ErrorClass::permanent("the tags are invalid; fix keys and values"),
             Self::WouldExceedMaxLifetime { .. } => {
                 ErrorClass::permanent("the extension would pass the maximum lease lifetime; ask for less")

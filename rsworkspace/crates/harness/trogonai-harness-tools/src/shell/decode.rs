@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use trogonai_harness_tooling::tool_args::ToolArguments;
 
 use super::arguments::{argument_problem, bounded_yield_time};
-use super::fields::{correction, elide_known_nulls, infer_action};
+use super::fields::{ShellSurface, correction, elide_known_nulls, infer_action, names_interactive_field};
 use super::input::{Action, Input};
 
 mod constants;
@@ -45,11 +45,39 @@ pub fn try_decode(arguments: &Value) -> Result<Input, DecodeError> {
     Ok(input)
 }
 
+/// Reads the arguments of one call to the tool offering `surface`.
+///
+/// `shell_session` takes everything [`try_decode`] does. `shell` also refuses a call that names
+/// one of the fields only `shell_session` takes.
+///
+/// # Errors
+///
+/// As [`try_decode`], and for `shell` a call naming an interactive field.
+pub fn try_decode_for(surface: ShellSurface, arguments: &Value) -> Result<Input, DecodeError> {
+    let input = try_decode(arguments)?;
+    if surface == ShellSurface::Shell && arguments.as_object().is_some_and(names_interactive_field) {
+        return Err(DecodeError);
+    }
+    Ok(input)
+}
+
 /// Reads one call, or returns the correction document the model should see.
 pub fn decode(arguments: &Value, supports_tty: bool) -> Result<Input, String> {
     match try_decode(arguments) {
         Ok(input) => Ok(input),
         Err(DecodeError) => Err(super::correction::request_correction(arguments, supports_tty)),
+    }
+}
+
+/// [`decode`] for the tool offering `surface`.
+pub fn decode_for(surface: ShellSurface, arguments: &Value, supports_tty: bool) -> Result<Input, String> {
+    match try_decode_for(surface, arguments) {
+        Ok(input) => Ok(input),
+        Err(DecodeError) => Err(super::correction::request_correction_for(
+            surface,
+            arguments,
+            supports_tty,
+        )),
     }
 }
 

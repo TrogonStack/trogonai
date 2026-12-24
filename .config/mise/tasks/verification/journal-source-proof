@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Verify journal implementation projections, laws and source freshness"
+#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec python3 projects/scheduler-journal-proof/verify.py "$@"

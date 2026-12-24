@@ -13,26 +13,25 @@ fn builtin_registry() -> Registry {
     trogonai_harness_tools::builtin_registry("/nonexistent/managed-skills")
 }
 
-/// The directory `mise run harness:components` builds into, when it has been run.
-fn built_components() -> Option<PathBuf> {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    TOOL_COMPONENTS
-        .iter()
-        .all(|name| directory.join(name).is_file())
-        .then_some(directory)
+/// The directory of built components, the one the build script checked.
+fn built_components() -> PathBuf {
+    option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+        PathBuf::from,
+    )
 }
 
 /// Bytes no engine accepts, standing in for a built-in set that must not
 /// be compiled when something else is selected.
-const NOT_A_COMPONENT: &Embedded = &[("trogonai-write-tool.wasm", b"not a component")];
+const NOT_A_COMPONENT: &Embedded = &[EmbeddedComponent::new("trogonai-write-tool.wasm", b"not a component")];
 
 /// The built components, read as a binary that embedded them would carry.
 fn built_in_components(directory: &Path) -> &'static Embedded {
-    let components: Vec<(&'static str, &'static [u8])> = TOOL_COMPONENTS
+    let components: Vec<EmbeddedComponent<'static>> = TOOL_COMPONENTS
         .iter()
         .map(|name| {
             let bytes = std::fs::read(directory.join(name)).expect("a built component");
-            (*name, &*Box::leak(bytes.into_boxed_slice()))
+            EmbeddedComponent::new(name, Box::leak(bytes.into_boxed_slice()))
         })
         .collect();
     Box::leak(components.into_boxed_slice())
@@ -86,11 +85,14 @@ fn a_refused_built_in_component_fails_the_launch() {
 }
 
 /// A scratch directory for one cache case, removed first so a rerun starts clean.
+///
+/// The path is resolved, because the cache refuses a profile reached through
+/// a link and the temp directory can sit behind one (`/var` on macOS).
 fn scratch(case: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("trogonai-tool-component-cache-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a scratch directory");
-    root
+    root.canonicalize().expect("a resolved scratch directory")
 }
 
 #[test]
@@ -162,11 +164,9 @@ fn the_isolated_backend_serves_no_components_even_when_the_binary_carries_them()
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn built_in_components_serve_every_file_tool_when_nothing_is_selected() {
-    let Some(directory) = built_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let directory = built_components();
     let compiled = load_selected(&MapEnvironment::new(), Some(built_in_components(&directory)))
         .expect("the built-in components load")
         .expect("the built-in components are selected");
@@ -178,8 +178,33 @@ fn built_in_components_serve_every_file_tool_when_nothing_is_selected() {
 #[cfg(trogonai_embedded_tool_components)]
 #[test]
 fn the_embedded_components_are_the_listed_components() {
-    let embedded: Vec<&str> = EMBEDDED.expect("embedded").iter().map(|(name, _)| *name).collect();
+    let embedded: Vec<&str> = EMBEDDED
+        .expect("embedded")
+        .iter()
+        .map(EmbeddedComponent::name)
+        .collect();
     assert_eq!(embedded, TOOL_COMPONENTS);
+}
+
+/// A release's precompiled code runs on this binary's own engine, so a
+/// launch loads it as it is: with nothing left to compile from, each
+/// component still loads.
+#[cfg(trogonai_embedded_precompiled_tool_components)]
+#[allow(unsafe_code, reason = "the code is the release's own, as `embedded!` vouches")]
+#[test]
+fn a_release_loads_its_precompiled_components_without_compiling() {
+    let precompiled_only: Vec<EmbeddedComponent<'static>> = EMBEDDED
+        .expect("embedded")
+        .iter()
+        .map(|component| {
+            let code = component.precompiled().expect("precompiled code");
+            // SAFETY: the release's own code, as `embedded!` vouches.
+            unsafe { EmbeddedComponent::new(component.name(), b"not a component").with_precompiled(code) }
+        })
+        .collect();
+    let compiled = compile_embedded_tool_components(&precompiled_only, None).expect("the precompiled code loads");
+    let names: Vec<&str> = compiled.names().map(ToolName::as_str).collect();
+    assert_eq!(names, FILE_TOOLS);
 }
 
 #[test]
@@ -217,11 +242,9 @@ fn the_isolated_backend_registers_nothing_and_leaves_the_registry_to_it() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn selected_components_serve_the_file_tools_under_their_names() {
-    let Some(directory) = built_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let directory = built_components();
     let compiled =
         compile(&Source::Directory(paths(&directory).expect("the components are there"))).expect("the components load");
     let workspace = std::env::temp_dir().canonicalize().expect("a canonical temp directory");

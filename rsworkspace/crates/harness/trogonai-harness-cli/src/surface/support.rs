@@ -543,7 +543,11 @@ pub(crate) fn workflow_config<'cfg, 'skill, T: HttpTransport + Clone + 'static>(
     crate::ask::run::Config {
         command_usage: cfg.command_catalog.usage(TopLevelKind::Ask).unwrap_or_default(),
         default_model: cfg.launch.default_model.as_str(),
-        default_agent_step_limit: cfg.launch.default_agent_step_limit,
+        // Nobody watches a headless run, so it never goes uncapped by default.
+        default_agent_step_limit: cfg
+            .launch
+            .default_agent_step_limit
+            .tighter(trogonai_harness_config::DEFAULT_HEADLESS_STEPS),
         gateway_retry_count: cfg.launch.gateway_retry_count,
         gateway_chat_url: cfg.launch.gateway_chat_url.as_str(),
         gateway_models_path: cfg.launch.gateway_models_path.as_str(),

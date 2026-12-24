@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What the session remembers about the files a call read.
 
 use std::sync::{Arc, Mutex};
@@ -27,6 +29,7 @@ impl Reader {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             read,
             coverage,

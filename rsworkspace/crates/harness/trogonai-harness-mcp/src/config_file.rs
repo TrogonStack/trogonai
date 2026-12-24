@@ -23,7 +23,7 @@ use crate::contract::{
 use crate::endpoint::{validate_endpoint, validate_static_headers};
 
 mod constants;
-use constants::{MAX_PROFILE_CHILD_SCAN_ENTRIES, MAX_PROFILE_ROOT_SCAN_ENTRIES, WRITE_CANNOT_FAIL};
+use constants::{MAX_PROFILE_CHILD_SCAN_ENTRIES, MAX_PROFILE_ROOT_SCAN_ENTRIES};
 
 /// What a profile document holds after parsing, including any warning.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,8 +296,7 @@ pub fn parse_profile_document(json_text: &str) -> Result<ProfileParseResult, Con
 
     let canonical = root.get("mcp");
     let alias = root.get("mcpServers");
-    if canonical.is_some() || alias.is_some() {
-        let servers = canonical.or(alias).expect("checked above");
+    if let Some(servers) = canonical.or(alias) {
         let ParsedProfileServers {
             configs,
             entries,
@@ -637,18 +636,17 @@ pub fn render_config_json(configs: &[ServerConfig]) -> Result<String, InvalidSer
             }
         }
 
-        write!(out, ",\"enabled\":{}", config.enabled).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ",\"enabled\":{}", config.enabled);
         if config.required {
             out.push_str(",\"required\":true");
         }
-        write!(
+        let _ = write!(
             out,
             ",\"startup_timeout_ms\":{},\"operation_timeout_ms\":{}",
             config.startup_timeout_ms, config.operation_timeout_ms
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if config.transport == McpTransport::Stdio {
-            write!(out, ",\"restart_limit\":{}", config.restart_limit).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, ",\"restart_limit\":{}", config.restart_limit);
         }
         if !config.headers.is_empty() {
             out.push_str(",\"headers\":{");
@@ -714,27 +712,36 @@ fn render_auth(out: &mut String, auth: &AuthConfig) {
             write_optional_json_field(out, &mut first, key, value);
         }
     }
-    if !auth.scopes.is_empty() {
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        out.push_str("\"scopes\":[");
-        for (scope_index, scope) in auth.scopes.iter().enumerate() {
-            if scope_index > 0 {
-                out.push(',');
-            }
-            write_json_string(out, scope);
-        }
-        out.push(']');
-    }
+    write_json_string_array(out, &mut first, "scopes", &auth.scopes);
     if let Some(port) = auth.callback_port {
         if !first {
             out.push(',');
         }
-        write!(out, "\"callback_port\":{port}").expect(WRITE_CANNOT_FAIL);
+        first = false;
+        let _ = write!(out, "\"callback_port\":{port}");
     }
+    write_json_string_array(out, &mut first, "workload_grant_command", &auth.workload_grant_command);
     out.push('}');
+}
+
+/// Writes `"key":[...]`, or nothing for an empty list.
+fn write_json_string_array(out: &mut String, first: &mut bool, key: &str, items: &[String]) {
+    if items.is_empty() {
+        return;
+    }
+    if !*first {
+        out.push(',');
+    }
+    *first = false;
+    write_json_string(out, key);
+    out.push_str(":[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_json_string(out, item);
+    }
+    out.push(']');
 }
 
 fn write_optional_json_field(out: &mut String, first: &mut bool, key: &str, value: &str) {
@@ -749,7 +756,7 @@ fn write_optional_json_field(out: &mut String, first: &mut bool, key: &str, valu
 
 fn write_json_string(out: &mut String, value: &str) {
     let encoded = Value::String(value.to_owned());
-    write!(out, "{encoded}").expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{encoded}");
 }
 
 fn parse_remote_headers(
@@ -825,9 +832,15 @@ fn parse_profile_auth(object: &Map<String, Value>) -> Result<Option<AuthConfig>,
         client_metadata_url: parse_optional_owned_string(entries, "client_metadata_url")?,
         scopes: Vec::new(),
         callback_port: parse_optional_port(entries, "callback_port")?,
+        workload_grant_command: Vec::new(),
     };
     if let Some(scopes) = entries.get("scopes") {
         auth.scopes = parse_string_array(scopes).ok_or(ConfigError::InvalidOAuth)?;
+    }
+    if let Some(command) = entries.get("workload_grant_command") {
+        auth.workload_grant_command = parse_string_array(command)
+            .filter(|words| words.first().is_some_and(|program| !program.is_empty()))
+            .ok_or(ConfigError::InvalidOAuth)?;
     }
 
     if let Some(env_name) = &auth.client_secret_env

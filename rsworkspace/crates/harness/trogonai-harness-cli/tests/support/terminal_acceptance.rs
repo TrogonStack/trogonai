@@ -2,6 +2,7 @@
 //! exercises the subset of this toolkit its own scenarios need; unused-item
 //! warnings are therefore per-binary noise, not a sign of actual dead code.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -23,6 +24,11 @@ pub mod private_modes;
 
 pub const ARGS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_ARGS";
 const WAIT: Duration = Duration::from_secs(8);
+/// How long the fixture waits for a connection that has not started a request before treating it as idle.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Ends a hung fixture test instead of leaving it to run forever. It proves nothing about speed, so it is far
+/// longer than any delay a loaded machine adds; what a test claims must come from its own assertions.
+const HANG_GUARD: Duration = Duration::from_secs(120);
 static PROFILE_ORDINAL: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(target_os = "macos")]
@@ -74,6 +80,7 @@ pub fn isolated_command_with_fixture_policy(args_json: &str, fixture_policy: Opt
         "NO_COLOR",
         "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_POINT",
         "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_CORRELATION",
+        "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH",
         "TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS",
         "TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE",
         "TROGONAI_AGENT_TRACE_LOG",
@@ -121,6 +128,27 @@ const BUILT_AGENT_BINARY: &str = match option_env!("CARGO_BIN_EXE_trogonai-tui")
 /// directory is no longer the one the test started in.
 pub const AGENT_BINARY_ENV: &str = "TROGONAI_AGENT_TEST_BINARY";
 
+/// Fails at once, with the reason, a test that launches the binary when the
+/// build has no file-tool components.
+///
+/// A binary built without them exits at start-up, so a test that launches it
+/// would wait out its screen timeout and report a dead pane. The tests that
+/// launch it are marked
+/// `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`; one that is
+/// not fails here. A test that re-executes itself as a shepherd calls this in
+/// the parent too, because a panic in the re-executed child only shows up
+/// after the parent has waited for it.
+pub fn require_tool_components() {
+    if cfg!(trogonai_missing_tool_components) {
+        panic!(
+            "this test launches the binary, which needs the file-tool components: run \
+             `mise run harness:file-tool-components`, and mark the test \
+             `#[cfg_attr(trogonai_missing_tool_components, ignore = \"needs the tool components\")]` \
+             so a build without them skips it"
+        );
+    }
+}
+
 /// The binary under test: `trogonai-tui` in the test crate that builds it,
 /// which runs every command plus the interactive application, and
 /// `trogonai-agent` otherwise.
@@ -137,6 +165,7 @@ pub const AGENT_BINARY_ENV: &str = "TROGONAI_AGENT_TEST_BINARY";
     )
 )]
 pub fn agent_binary() -> String {
+    require_tool_components();
     if let Some(named) = std::env::var_os(AGENT_BINARY_ENV) {
         return named.to_string_lossy().into_owned();
     }
@@ -213,11 +242,16 @@ impl Profile {
     }
 
     pub fn enable_project_context(&self) {
+        self.set_setting("context", json!(true));
+    }
+
+    /// Sets one top-level key in the profile's settings.
+    pub fn set_setting(&self, key: &str, value: Value) {
         let path = self.home.join(".trogonai-agent/settings.json");
         let mut settings: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("retained settings are readable"))
                 .expect("retained settings are JSON");
-        settings["context"] = json!(true);
+        settings[key] = value;
         std::fs::write(path, settings.to_string()).expect("retained settings are writable");
     }
 
@@ -234,45 +268,109 @@ impl Profile {
             .expect("a generated session ID is text")
     }
 
+    pub fn events_path(&self, session: &str) -> PathBuf {
+        self.home
+            .join(".trogonai-agent/sessions")
+            .join(session)
+            .join("events.jsonl")
+    }
+
     pub fn has_committed_turn(&self) -> bool {
         self.committed_turn_count() > 0
     }
 
     pub fn recovery_checkpoint(&self) -> Option<trogonai_harness_session::RecoveryCheckpoint> {
-        let path = self
-            .home
-            .join(".trogonai-agent/sessions")
-            .join(self.only_session_id())
-            .join("events.jsonl");
-        let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
-        let mut checkpoint = None;
-        for line in events.split_inclusive('\n') {
-            match trogonai_harness_session::event_log::decode_frame(line)
-                .expect("the native event frame is valid")
-                .event
-            {
-                trogonai_harness_session::event_log::Event::RecoveryCheckpointSet(payload) => {
-                    checkpoint = Some(payload.checkpoint);
-                }
-                trogonai_harness_session::event_log::Event::RecoveryCheckpointCleared => checkpoint = None,
-                _ => {}
-            }
-        }
-        checkpoint
+        self.saved_state().recovery_checkpoint
     }
 
+    /// How many turns the only saved session holds; none while no session
+    /// has been saved yet or a write is still landing.
     pub fn committed_turn_count(&self) -> usize {
-        let path = self
-            .home
-            .join(".trogonai-agent/sessions")
-            .join(self.only_session_id())
-            .join("events.jsonl");
-        let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
-        events
-            .lines()
-            .filter(|line| line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\""))
-            .count()
+        self.saved_turns().len()
     }
+
+    /// The turns the only saved session holds; none while no session has
+    /// been saved yet or a write is still landing.
+    ///
+    /// An event-log fixture that holds committed turns without the frames
+    /// that start a session still yields those turns, read frame by frame.
+    pub fn saved_turns(&self) -> Vec<trogonai_harness_types::HistoryTurn> {
+        let Some(directory) = only_saved_session_dir(&self.home.join(".trogonai-agent/sessions")) else {
+            return Vec::new();
+        };
+        match load_saved_session_state(&directory) {
+            Ok(state) => state.history.turns().to_vec(),
+            Err(_) => committed_event_log_turns(&directory),
+        }
+    }
+
+    /// The only saved session's durable state, as the product reads it back.
+    pub fn saved_state(&self) -> trogonai_harness_session::DurableSessionState {
+        saved_session_state(&self.home.join(".trogonai-agent/sessions").join(self.only_session_id()))
+    }
+}
+
+/// Reads a saved session's durable state through the production loaders, in
+/// whichever format the session was written: the conversation format new
+/// sessions use, or the older event log.
+pub fn saved_session_state(directory: &Path) -> trogonai_harness_session::DurableSessionState {
+    load_saved_session_state(directory).unwrap_or_else(|error| panic!("{}: {error}", directory.display()))
+}
+
+fn load_saved_session_state(directory: &Path) -> Result<trogonai_harness_session::DurableSessionState, String> {
+    let id = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| trogonai_harness_types::SessionId::new(name).ok())
+        .ok_or("a session directory is named for its id")?;
+    let store = trogonai_harness_host::private_state::PrivateStore::new(
+        trogonai_harness_host_native::private_state::open_private_dir(directory)
+            .map_err(|error| format!("the session directory opens: {error:?}"))?,
+    );
+    let conversation = futures_executor::block_on(
+        trogonai_harness_session::conversation_storage::load_conversation_state_if_present(&store, &id),
+    )
+    .map_err(|error| format!("the conversation loader accepts it: {error:?}"))?;
+    if let Some(state) = conversation {
+        return Ok(state);
+    }
+    let log = std::fs::read_to_string(directory.join("events.jsonl"))
+        .map_err(|error| format!("the event log reads: {error}"))?;
+    trogonai_harness_session::event_log::reduce_jsonl(&log, None)
+        .map(|reduction| reduction.state)
+        .map_err(|error| format!("the event-log reducer accepts it: {error:?}"))
+}
+
+/// The state of the only session saved under `sessions`, or `None` while
+/// there is none or it does not read back yet.
+/// The only directory under `sessions` with a session manifest in it.
+fn only_saved_session_dir(sessions: &Path) -> Option<std::path::PathBuf> {
+    let mut saved = std::fs::read_dir(sessions)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.join("session.json").is_file());
+    let directory = saved.next()?;
+    saved.next().is_none().then_some(directory)
+}
+
+/// The turns committed in an event log's whole frames, skipping any frame
+/// that does not decode.
+fn committed_event_log_turns(directory: &Path) -> Vec<trogonai_harness_types::HistoryTurn> {
+    let log = std::fs::read_to_string(directory.join("events.jsonl")).unwrap_or_default();
+    log.split_inclusive('\n')
+        .filter_map(|line| trogonai_harness_session::event_log::decode_frame(line).ok())
+        .filter_map(|frame| match frame.event {
+            trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload) => Some(payload.turn),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether an event log line commits a turn, in either the live or the
+/// reopened log format.
+pub fn is_turn_commit(line: &str) -> bool {
+    line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\"")
 }
 
 /// One `read_tool_result` call inside a [`Reply::ReadsStored`] turn.
@@ -303,6 +401,9 @@ pub enum Reply {
     Error(&'static str),
     Refusal(&'static str),
     RateLimited(&'static str),
+    /// A rate limit whose `Retry-After` is a quota window, not congestion, so
+    /// the turn pauses instead of waiting it out.
+    RateLimitedForHours(&'static str),
     QuotaExhausted,
     QuotaRefusal(Value),
     TextWithUsage(&'static str),
@@ -397,7 +498,7 @@ impl Reply {
         if let Self::Error(message) = self {
             return format!("data: {}\n\n", json!({"error":{"message":message}}));
         }
-        if let Self::Refusal(message) | Self::RateLimited(message) = self {
+        if let Self::Refusal(message) | Self::RateLimited(message) | Self::RateLimitedForHours(message) = self {
             return json!({"error":{"message":message}}).to_string();
         }
         if let Self::PendingStream(text) | Self::HeldText(text) | Self::HeldTextWithDelayedCompletion { text, .. } =
@@ -414,7 +515,11 @@ impl Reply {
                 (json!({"content":text}), "stop")
             }
             Self::Error(_) => unreachable!("error streams have no completion frame"),
-            Self::Refusal(_) | Self::RateLimited(_) | Self::QuotaExhausted | Self::QuotaRefusal(_) => {
+            Self::Refusal(_)
+            | Self::RateLimited(_)
+            | Self::RateLimitedForHours(_)
+            | Self::QuotaExhausted
+            | Self::QuotaRefusal(_) => {
                 unreachable!("refusals have no stream")
             }
             Self::PendingStream(_) | Self::HeldText(_) | Self::HeldTextWithDelayedCompletion { .. } => {
@@ -535,7 +640,7 @@ impl Reply {
             Self::Shell { id, command } | Self::DelayedShell { id, command, .. } => (
                 json!({"tool_calls":[{
                     "index":0, "id":id, "type":"function", "function":{
-                        "name":"shell", "arguments":json!({
+                        "name":"shell_session", "arguments":json!({
                             "action":"run", "command":command,
                             "profile":"clean", "yield_time_ms":1000
                         }).to_string()
@@ -722,6 +827,8 @@ impl Provider {
                     Reply::RateLimited(_) | Reply::QuotaExhausted | Reply::QuotaRefusal(_)
                 ) {
                     write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture rate limit");
+                } else if matches!(reply, Reply::RateLimitedForHours(_)) {
+                    write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 7200\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture quota-window rate limit");
                 } else if matches!(reply, Reply::Refusal(_)) {
                     write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture refusal");
                 } else {
@@ -813,15 +920,16 @@ impl Drop for Provider {
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Value> {
+    read_request_with_deadlines(stream, IDLE_TIMEOUT, HANG_GUARD)
+}
+
+fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guard: Duration) -> Option<Value> {
     stream
         .set_nonblocking(false)
         .expect("accepted fixture streams use bounded blocking I/O");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .expect("bounded reads");
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .expect("bounded writes");
+    let mut read_timeout = idle;
+    stream.set_read_timeout(Some(read_timeout)).expect("bounded idle reads");
+    stream.set_write_timeout(Some(hang_guard)).expect("bounded writes");
     let mut header = Vec::new();
     let mut byte = [0_u8; 1];
     while !header.ends_with(b"\r\n\r\n") {
@@ -836,8 +944,15 @@ fn read_request(stream: &mut TcpStream) -> Option<Value> {
             {
                 return None;
             }
-            Ok(1) => {}
-            other => panic!("fixture request headers: {other:?}"),
+            Ok(1) => {
+                if header.is_empty() {
+                    read_timeout = hang_guard;
+                    stream
+                        .set_read_timeout(Some(read_timeout))
+                        .expect("a started request gets the hang guard");
+                }
+            }
+            other => panic!("fixture request headers after {read_timeout:?}: {other:?}"),
         }
         header.push(byte[0]);
         assert!(header.len() < 64 * 1024, "bounded request headers");
@@ -862,6 +977,81 @@ fn read_request(stream: &mut TcpStream) -> Option<Value> {
     Some(request)
 }
 
+/// Sends the request in one write, so the fixture's bounded reads never wait for a client that lost its CPU
+/// between two fragments.
+fn send_chat_request(stream: &mut TcpStream, body: &str) {
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).expect("the request is written");
+}
+
+#[test]
+fn a_request_that_started_may_pause_longer_than_the_idle_timeout() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback fixture binds");
+    let mut client = TcpStream::connect(listener.local_addr().expect("fixture address")).expect("client connects");
+    let (mut accepted, _) = listener.accept().expect("fixture accepts the client");
+    let request = json!({"model":"pty/model","stream":true,"messages":[{"role":"user","content":"paused request"}]});
+    let body = request.to_string();
+    let header = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let (first, remaining) = body.as_bytes().split_at(body.len() / 2);
+    let mut prefix = header.into_bytes();
+    prefix.extend_from_slice(first);
+    client.write_all(&prefix).expect("the first fragment is sent");
+    let remaining = remaining.to_vec();
+    let delay = Duration::from_millis(200);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        client.write_all(&remaining).expect("the remaining fragment is sent");
+    });
+    let received = read_request_with_deadlines(&mut accepted, Duration::from_millis(50), Duration::from_secs(5))
+        .expect("a started request is not idle");
+    writer.join().expect("the fragment writer finishes");
+    assert_eq!(received, request);
+}
+
+#[test]
+fn a_request_that_started_that_never_finishes_ends_at_the_hang_guard() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback fixture binds");
+    let mut client = TcpStream::connect(listener.local_addr().expect("fixture address")).expect("client connects");
+    let (mut accepted, _) = listener.accept().expect("fixture accepts the client");
+    client
+        .write_all(b"POST /v1/chat/completions HTTP/1.1\r\n")
+        .expect("the request starts without finishing its headers");
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        drop(client);
+    });
+    let idle = Duration::from_millis(50);
+    let hang_guard = Duration::from_millis(300);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read_request_with_deadlines(&mut accepted, idle, hang_guard)
+    }));
+    let _ = release_tx.send(());
+    client.join().expect("the client holder finishes");
+    let panic = outcome.expect_err("a started request that never finishes must fail at the hang guard");
+    let panic = if let Some(message) = panic.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = panic.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else {
+        "a non-string panic payload".to_owned()
+    };
+    assert!(
+        panic.contains("WouldBlock") || panic.contains("TimedOut"),
+        "the started request must fail on a read timeout, not EOF or another error: {panic}"
+    );
+    assert!(
+        panic.contains(&format!("after {hang_guard:?}")),
+        "the started request used the idle timeout instead of the hang guard: {panic}"
+    );
+}
+
 #[test]
 fn an_idle_provider_connection_does_not_block_an_actual_request() {
     let provider = Provider::new(vec![Reply::Text("TROGONAI_ACTIVE_CONNECTION")]);
@@ -871,22 +1061,24 @@ fn an_idle_provider_connection_does_not_block_an_actual_request() {
         .expect("loopback HTTP")
         .strip_suffix("/v1")
         .expect("fixture API path");
-    let _idle = TcpStream::connect(address).expect("an idle connection opens first");
+    let idle = TcpStream::connect(address).expect("an idle connection opens first");
     let mut active = TcpStream::connect(address).expect("the actual client connects");
-    active
-        .set_read_timeout(Some(Duration::from_secs(1)))
-        .expect("bounded response");
+    active.set_read_timeout(Some(HANG_GUARD)).expect("bounded response");
     let body = json!({"model":"pty/model", "stream":true, "messages":[]}).to_string();
-    write!(
-        active,
-        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .expect("the request is written");
+    send_chat_request(&mut active, &body);
     let mut response = Vec::new();
     active
         .read_to_end(&mut response)
-        .expect("an idle peer cannot delay the actual response");
+        .expect("the actual request is answered while the idle connection stays open");
+    // A fixture that waits on the idle peer gives up after its own read timeout, drops that peer and only then
+    // answers this request. A longer deadline here would accept that, so check the order instead: the idle
+    // connection must still be open once the answer is in.
+    idle.set_nonblocking(true)
+        .expect("the idle connection is probed without waiting");
+    match idle.peek(&mut [0_u8; 1]) {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the fixture waited on the idle connection before it answered: {other:?}"),
+    }
     assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(provider.requests().len(), 1);
 }
@@ -946,9 +1138,9 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     let mut client =
         TcpStream::connect(listener.local_addr().expect("fixture address")).expect("actual loopback client connects");
     client
-        .set_write_timeout(Some(Duration::from_secs(2)))
+        .set_write_timeout(Some(HANG_GUARD))
         .expect("bounded client writes");
-    let accept_deadline = Instant::now() + Duration::from_secs(2);
+    let accept_deadline = Instant::now() + HANG_GUARD;
     let mut accepted = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
@@ -973,7 +1165,7 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     client
         .write_all(&prefix)
         .expect("the first actual request fragment is sent");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + HANG_GUARD;
     let mut available = vec![0; prefix.len()];
     loop {
         match accepted.peek(&mut available) {
@@ -988,9 +1180,7 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     let remaining = remaining.to_vec();
     let (start, started) = std::sync::mpsc::sync_channel(0);
     let writer = std::thread::spawn(move || {
-        started
-            .recv_timeout(Duration::from_secs(2))
-            .expect("the bounded parser starts");
+        started.recv_timeout(HANG_GUARD).expect("the bounded parser starts");
         std::thread::sleep(Duration::from_millis(100));
         client
             .write_all(&remaining)
@@ -1014,15 +1204,10 @@ fn an_exhausted_provider_retains_its_request_before_rethrowing_failure() {
         .strip_suffix("/v1")
         .unwrap();
     let mut request = TcpStream::connect(address).unwrap();
-    request.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    request.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let payload = json!({"model":"pty/model", "stream":true, "messages":[]});
     let body = payload.to_string();
-    write!(
-        request,
-        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
+    send_chat_request(&mut request, &body);
     let mut response = Vec::new();
     match request.read_to_end(&mut response) {
         Ok(_) => {}

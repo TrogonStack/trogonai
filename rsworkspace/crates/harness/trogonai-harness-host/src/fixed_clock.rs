@@ -20,17 +20,16 @@ impl FixedClock {
 
     /// Moves time forward.
     pub fn advance(&self, by: Duration) {
-        let mut offset = self.offset.lock().expect("clock poisoned");
-        *offset += by;
+        *crate::lock(&self.offset) += by;
     }
 }
 
 impl Clock for FixedClock {
     fn now(&self) -> SystemTime {
-        SystemTime::UNIX_EPOCH + *self.offset.lock().expect("clock poisoned")
+        SystemTime::UNIX_EPOCH + *crate::lock(&self.offset)
     }
 
     fn elapsed(&self) -> Duration {
-        *self.offset.lock().expect("clock poisoned")
+        *crate::lock(&self.offset)
     }
 }

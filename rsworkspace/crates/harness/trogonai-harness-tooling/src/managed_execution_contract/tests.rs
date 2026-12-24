@@ -53,7 +53,7 @@ fn capacity_and_zero_yield_decisions_happen_before_effects() {
 
 #[test]
 fn managed_execution_defaults_preserve_ordinary_and_interactive_observation_windows() {
-    assert_eq!(DEFAULT_YIELD_TIME_MS, 30_000);
+    assert_eq!(DEFAULT_YIELD_TIME_MS, 120_000);
     assert_eq!(DEFAULT_WAIT_CEILING_MS, 5_000);
 }
 
@@ -100,8 +100,10 @@ fn tombstones_contain_terminal_facts_without_authority() {
             reservation: None,
         })
         .expect("terminal state without delivery can be compacted");
-    assert_eq!(tombstone.terminal_state, TerminalState::Completed);
-    assert_eq!(tombstone.status, Some(CommandStatus::ExitCode(0)));
+    assert_eq!(
+        tombstone.terminal_state,
+        TerminalState::Completed(CommandStatus::ExitCode(0))
+    );
     assert_eq!(tombstone.delivered_output_end, 17);
     assert_eq!(
         State::Completed(CommandStatus::ExitCode(0)).to_tombstone(DeliveryState {

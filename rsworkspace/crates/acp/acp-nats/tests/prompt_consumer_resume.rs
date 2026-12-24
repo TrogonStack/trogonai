@@ -9,7 +9,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use acp_nats::jetstream::provision::provision_streams;
-use acp_nats::jetstream::streams::responses_stream_name;
+use acp_nats::nats::AcpStream;
 use acp_nats::nats::commands::PromptSubject;
 use acp_nats::wire::{encode_success, response_id_from_request_headers};
 use acp_nats::{
@@ -56,7 +56,7 @@ async fn prompt_returns_the_runner_answer_published_while_its_response_consumer_
     let request_id = response_id_from_request_headers(&request.headers.unwrap_or_default());
 
     // Simulate the stall outcome: the server drops the ephemeral consumer...
-    let responses = context.get_stream(responses_stream_name(&prefix)).await?;
+    let responses = context.get_stream(AcpStream::Responses.stream_name(&prefix)).await?;
     let consumer_names = responses.consumer_names().collect::<Vec<_>>().await;
     let [Ok(consumer_name)] = consumer_names.as_slice() else {
         return Err(format!("expected the prompt's one response consumer, found {consumer_names:?}").into());

@@ -141,8 +141,8 @@ impl HostResolver for StoredHostResolver {
                     .into_iter()
                     .filter_map(|name| ToolName::new(name).ok())
                     .collect();
-                let mcp_features = ToolName::new(trogonai_harness_tooling::mcp_features::MCP_FEATURES)
-                    .expect("the shipped mcp_features name is a valid tool name");
+                let mcp_features =
+                    const { ToolName::from_static(trogonai_harness_tooling::mcp_features::MCP_FEATURES) };
                 let features_visible = mode_registry.admits(&self.tool_registry, &mode_id, &mcp_features)
                     && !rules.denies_all_targets_for_tool(&mcp_features);
                 let viewer = Viewer {
@@ -303,8 +303,8 @@ impl SubagentHostBundle {
         invocation_id: &ToolCallId,
         progress: Option<&'call dyn ProgressSink>,
     ) -> ExecuteOptions<'call> {
-        let model = ModelId::new(ctx.model.clone())
-            .unwrap_or_else(|_| ModelId::new("anthropic/claude-sonnet-4").expect("fallback model name"));
+        let model =
+            ModelId::new(ctx.model.clone()).unwrap_or(const { ModelId::from_static("anthropic/claude-sonnet-4") });
         let catalog_ids = ctx.capability_resolver.catalog_ids();
         ExecuteOptions {
             caller_id,

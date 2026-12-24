@@ -15,7 +15,7 @@ use trogonai_harness_contracts::provider::VisionMode;
 use super::pending::VisionRoute;
 use super::result::NATIVE_ROUTE_UNAVAILABLE_MESSAGE;
 
-use crate::vision::constants::{VISION_TOOL_NAME, WRITE_CANNOT_FAIL};
+use crate::vision::constants::VISION_TOOL_NAME;
 
 /// Why a catalog cannot be projected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -60,7 +60,7 @@ pub fn project_image_references(catalog: &[ImageAttachment]) -> Result<String, P
             return Err(ProjectionError::InvalidImageId);
         }
         out.push('\n');
-        write_image_placeholder(&mut out, attachment.id).expect(WRITE_CANNOT_FAIL);
+        let _ = write_image_placeholder(&mut out, attachment.id);
     }
     if !catalog.is_empty() {
         out.push('\n');
@@ -102,9 +102,9 @@ pub struct RequestProjectionInput<'input> {
     pub tool_result_text_limit: usize,
     /// Whether a Vision tool is registered at all.
     pub vision_tool_registered: bool,
-    /// Whether this request offers the model no tools, so it can call no
+    /// Whether this request lets the model call no tool, so it can call no
     /// Vision tool either: recovery's last word, or a step-limit wrap-up.
-    pub withholds_tools: bool,
+    pub forbids_tool_calls: bool,
 }
 
 /// What one request is showing the model, and how it is showing it.
@@ -149,18 +149,18 @@ impl ProjectedRequest {
 /// takes image bytes is handed them. Anything else goes out as ids, and the
 /// model is asked to call Vision to look.
 ///
-/// A step that is recovery's last word asks for nothing either way. The
-/// reference decides the mode twice, and its second decision does not look at
-/// whether tools are allowed, so a final response with an unlooked-at image
-/// re-adds the Vision tool to a request whose registry it has already emptied
-/// and fails to build at all.
+/// A last-word step may call no tool, Vision included, so it neither requires
+/// nor suggests a look: asking would demand a call the model may not make.
+/// That choice only sets the returned [`VisionMode`]; the projected messages
+/// do not depend on it, so a last-word step does not change the request bytes
+/// the provider's prompt cache keys on.
 ///
 /// # Errors
 ///
 /// [`RequestProjectionError`] when a turn with images has no catalog naming
 /// them, or when the text-only view cannot be built.
 pub fn project_request(input: RequestProjectionInput<'_>) -> Result<ProjectedRequest, RequestProjectionError> {
-    let asks_for_vision = !input.withholds_tools && input.vision_tool_registered;
+    let asks_for_vision = !input.forbids_tool_calls && input.vision_tool_registered;
     let native = |messages: Vec<Message>| ProjectedRequest {
         messages,
         route: VisionRoute::NativeImages,
@@ -286,7 +286,7 @@ pub fn project_text_only_messages(
     if content.is_empty() {
         *content = references;
     } else {
-        write!(content, "\n\n{references}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(content, "\n\n{references}");
     }
     Ok(projected)
 }

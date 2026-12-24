@@ -55,8 +55,27 @@ pub struct FlattenedActEntry {
 /// comparison against the expected upstream agent identifier at the call
 /// site, since the identifier a resource expects is only known there.
 pub fn verify_act_chain(act: &Act) -> Result<(), DelegationError> {
+    verify_act_chain_from(act, 0)
+}
+
+/// Validates the `act` chain an intermediary mints when it nests the
+/// upstream token's `upstream_act` under its own `intermediary_agent`
+/// (#upstream-token-verification step 4), without building it: the
+/// intermediary and every upstream entry must be valid agent identifiers,
+/// and the extended chain must stay within [`MAX_CHAIN_DEPTH`].
+pub fn verify_extended_act_chain(intermediary_agent: &str, upstream_act: Option<&Act>) -> Result<(), DelegationError> {
+    if !is_valid_agent_identifier(intermediary_agent) {
+        return Err(DelegationError::InvalidAgentIdentifier {
+            depth: 0,
+            agent: intermediary_agent.to_owned(),
+        });
+    }
+    upstream_act.map_or(Ok(()), |act| verify_act_chain_from(act, 1))
+}
+
+/// Walks `act`, whose root sits at `depth` in the chain being validated.
+fn verify_act_chain_from(act: &Act, mut depth: usize) -> Result<(), DelegationError> {
     let mut current = act;
-    let mut depth = 0usize;
     loop {
         if !is_valid_agent_identifier(&current.agent) {
             return Err(DelegationError::InvalidAgentIdentifier {

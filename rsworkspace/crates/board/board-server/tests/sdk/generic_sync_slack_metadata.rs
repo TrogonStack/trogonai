@@ -17,7 +17,7 @@ fn plain_post(id: &str, stamp: &str) -> Value {
 }
 
 async fn registered() -> anyhow::Result<Connector> {
-    let connector = Connector::start().await?;
+    let connector = Box::pin(Connector::start()).await?;
     connector
         .register(&connector.token, KEY, "slack")
         .send()
@@ -146,7 +146,7 @@ async fn registered_slack_rich_replies_keep_the_existing_legacy_root_and_its_met
         .store
         .thread_state(&connector.fixture.board, root)
         .await?;
-    assert!(state.root().context("retained root")?.slack_origin.is_some());
+    assert!(state.root().context("retained root")?.sync_import.is_set());
     Ok(())
 }
 
@@ -232,6 +232,6 @@ async fn registered_slack_null_origin_posts_distinguish_fresh_callbacks_from_leg
         .store
         .thread_state(&connector.fixture.board, root)
         .await?;
-    assert!(state.root().context("old root")?.slack_origin.is_some());
+    assert!(state.root().context("old root")?.sync_import.is_set());
     Ok(())
 }

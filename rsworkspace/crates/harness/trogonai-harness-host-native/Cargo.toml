@@ -21,7 +21,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-trogon-std = { workspace = true }
+tracing = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
+trogonai-harness-agent-definition = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-lsp = { workspace = true }
@@ -60,8 +62,11 @@ signal-hook = { workspace = true, features = ["iterator"] }
 
 [dev-dependencies]
 rcgen = { workspace = true }
-rustls = { workspace = true, features = ["ring", "tls12"] }
+rustls = { workspace = true, features = ["tls12"] }
+tempfile = { workspace = true }
+wat = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "time", "io-util"] }
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
@@ -74,3 +79,6 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

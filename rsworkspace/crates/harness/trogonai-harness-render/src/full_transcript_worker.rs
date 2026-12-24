@@ -9,7 +9,7 @@ use crate::build_checkpoint::{BuildCheckpoint, BuildCheckpointError};
 use crate::command_output_runtime::CommandOutputBlock;
 use crate::frame_layout::TranscriptFlowPreview;
 use crate::full_transcript_screen::{
-    FullDiffResolver, Projection, ProjectionMeasurement, ProjectionRenderError, build_projection,
+    FullDiffResolver, Projection, ProjectionError, ProjectionMeasurement, ProjectionRenderError, build_projection,
     build_projection_with_diff_resolver, measure_projection_interruptible,
     render_projection_viewport_source_interruptible,
 };
@@ -25,6 +25,15 @@ use crate::full_transcript_page::{Request, SourceRange, same_request, same_surfa
 
 mod constants;
 pub use constants::PREPARED_CACHE_OVERSCAN_MAX_ROWS;
+
+/// Takes a lock the caller shares with a worker thread.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().expect("a lock poisoned by an earlier panic")
+}
 
 /// Row window to prepare around a full-transcript scroll target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,16 +267,13 @@ impl WindowTask {
     /// Takes the failure when the worker finished unsuccessfully.
     #[must_use]
     pub fn take_failure(&mut self) -> Option<PrepareWindowError> {
-        self.failure.lock().expect("window task failure mutex poisoned").take()
+        lock(&self.failure).take()
     }
 
     /// Takes the prepared window when the worker finished successfully.
     #[must_use]
     pub fn take_prepared_window(&mut self) -> Option<PreparedWindow> {
-        self.prepared_window
-            .lock()
-            .expect("prepared window mutex poisoned")
-            .take()
+        lock(&self.prepared_window).take()
     }
 
     /// Whether the worker finished, successfully or not.
@@ -295,10 +301,8 @@ impl WindowTask {
             let cancel_requested = Arc::clone(&cancel_requested);
             move || cancel_requested.load(Ordering::Acquire)
         });
-        let mut projection = projection.lock().expect("projection mutex poisoned");
-        let mut capability = capability
-            .as_ref()
-            .map(|capability| capability.lock().expect("capability mutex poisoned"));
+        let mut projection = lock(&projection);
+        let mut capability = capability.as_ref().map(|capability| lock(capability));
         let result = prepare_window_interruptible(
             &mut projection,
             capability.as_deref_mut(),
@@ -307,10 +311,10 @@ impl WindowTask {
         );
         match result {
             Ok(window) => {
-                *prepared_window.lock().expect("prepared window mutex poisoned") = Some(window);
+                *lock(&prepared_window) = Some(window);
             }
             Err(error) => {
-                *failure.lock().expect("window task failure mutex poisoned") = Some(error);
+                *lock(&failure) = Some(error);
             }
         }
         done.store(true, Ordering::Release);
@@ -459,31 +463,25 @@ impl Task {
     /// Takes the failure when the worker finished unsuccessfully.
     #[must_use]
     pub fn take_failure(&mut self) -> Option<PageBuildError> {
-        self.failure.lock().expect("page task failure mutex poisoned").take()
+        lock(&self.failure).take()
     }
 
     /// Takes the built projection when the worker finished successfully.
     #[must_use]
     pub fn take_projection(&mut self) -> Option<Projection> {
-        self.projection.lock().expect("page projection mutex poisoned").take()
+        lock(&self.projection).take()
     }
 
     /// Moves installable detail and capability state out of the page source.
     #[must_use]
     pub fn take_installed_source(&mut self) -> InstalledSource {
-        self.source
-            .lock()
-            .expect("page source mutex poisoned")
-            .take_installed_source()
+        lock(&self.source).take_installed_source()
     }
 
     /// Takes the prepared window when the worker finished successfully.
     #[must_use]
     pub fn take_prepared_window(&mut self) -> Option<PreparedWindow> {
-        self.prepared_window
-            .lock()
-            .expect("page prepared window mutex poisoned")
-            .take()
+        lock(&self.prepared_window).take()
     }
 
     /// Whether the worker finished, successfully or not.
@@ -501,7 +499,7 @@ impl Task {
     /// Returns the page request the worker was building.
     #[must_use]
     pub fn page_request(&self) -> Request {
-        self.source.lock().expect("page source mutex poisoned").request
+        lock(&self.source).request
     }
 
     fn run(
@@ -516,12 +514,20 @@ impl Task {
             let cancel_requested = Arc::clone(&cancel_requested);
             move || cancel_requested.load(Ordering::Acquire)
         });
-        let mut built_projection = {
-            let source = source.lock().expect("page source mutex poisoned");
+        let built_projection = {
+            let source = lock(&source);
             build_projection_from_source(&source)
         };
+        let mut built_projection = match built_projection {
+            Ok(built_projection) => built_projection,
+            Err(error) => {
+                *lock(&failure) = Some(PageBuildError::Render(error.into()));
+                done.store(true, Ordering::Release);
+                return;
+            }
+        };
         let measurement = {
-            let mut source = source.lock().expect("page source mutex poisoned");
+            let mut source = lock(&source);
             let cols = source.request.cols;
             block_on(measure_projection_interruptible(
                 &mut built_projection,
@@ -534,19 +540,19 @@ impl Task {
         let measurement = match measurement {
             Ok(measurement) => measurement,
             Err(error) => {
-                *failure.lock().expect("page task failure mutex poisoned") = Some(PageBuildError::Render(error));
+                *lock(&failure) = Some(PageBuildError::Render(error));
                 done.store(true, Ordering::Release);
                 return;
             }
         };
         let window_request = {
-            let source = source.lock().expect("page source mutex poisoned");
+            let source = lock(&source);
             let visible_rows = source.visible_rows.max(1);
             let selected_offset = source.select_visual_offset(&measurement);
             prepared_window_request(source.request, measurement.total_rows, selected_offset, visible_rows)
         };
         let prepared = {
-            let mut source = source.lock().expect("page source mutex poisoned");
+            let mut source = lock(&source);
             prepare_window_interruptible(
                 &mut built_projection,
                 source.capability.as_mut(),
@@ -556,11 +562,11 @@ impl Task {
         };
         match prepared {
             Ok(window) => {
-                *projection.lock().expect("page projection mutex poisoned") = Some(built_projection);
-                *prepared_window.lock().expect("page prepared window mutex poisoned") = Some(window);
+                *lock(&projection) = Some(built_projection);
+                *lock(&prepared_window) = Some(window);
             }
             Err(error) => {
-                *failure.lock().expect("page task failure mutex poisoned") = Some(PageBuildError::Prepare(error));
+                *lock(&failure) = Some(PageBuildError::Prepare(error));
             }
         }
         done.store(true, Ordering::Release);
@@ -664,7 +670,7 @@ impl Load {
         if task.cancel_requested.load(Ordering::Acquire) {
             return false;
         }
-        let source = task.source.lock().expect("page source mutex poisoned");
+        let source = lock(&task.source);
         same_request(source.request, request)
     }
 
@@ -677,12 +683,12 @@ impl Load {
         if task.cancel_requested.load(Ordering::Acquire) {
             return false;
         }
-        let source = task.source.lock().expect("page source mutex poisoned");
+        let source = lock(&task.source);
         same_surface(source.request, request)
     }
 }
 
-fn build_projection_from_source(source: &Source) -> Projection {
+fn build_projection_from_source(source: &Source) -> Result<Projection, ProjectionError> {
     if source.full_diffs.is_empty() && source.full_diff_lifecycles.is_empty() {
         build_projection(
             &source.entries,
@@ -730,8 +736,7 @@ where
     let mut source = indexed_full_transcript_window_source(request.page_request.cols, bytes);
     source.ensure_line_index_interruptible(checkpoint)?;
     let total_rows = source.transcript_visual_row_offsets.last().copied().unwrap_or(0);
-    source.preview.natural_visual_rows =
-        u16::try_from(total_rows.min(u32::from(u16::MAX))).expect("natural visual rows fit in u16");
+    source.preview.natural_visual_rows = u16::try_from(total_rows).unwrap_or(u16::MAX);
     Ok(PreparedWindow {
         source,
         start_row: request.start_row,

@@ -6,7 +6,7 @@ use trogon_nats::jetstream::JetStreamPublisher;
 use trogon_semconv::span::A2A_SERVER_MESSAGE_STREAM;
 
 use crate::a2a_prefix::A2aPrefix;
-use crate::constants::{MESSAGE_STREAM_METHOD as METHOD, REQ_ID_HEADER};
+use crate::constants::REQ_ID_HEADER;
 use crate::nats::subjects::tasks::TaskEventsSubject;
 use crate::req_id::ReqId;
 use crate::server::handler::{A2aError, A2aExecutor};
@@ -15,8 +15,9 @@ use crate::server::wire::{
 };
 use crate::task_id::A2aTaskId;
 use crate::wire::merge_jsonrpc_headers;
+use a2a::jsonrpc::methods::SEND_STREAMING_MESSAGE as METHOD;
 
-/// Handles `message/stream`.
+/// Handles `SendStreamingMessage`.
 ///
 /// Replies with the initial task envelope as the JSON-RPC bootstrap response and then
 /// pumps the handler's [`TaskEventStream`](crate::server::handler::TaskEventStream) onto
@@ -51,7 +52,7 @@ pub async fn handle<H, N, J>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("message/stream received without reply subject; dropping");
+        warn!("SendStreamingMessage received without reply subject; dropping");
         return;
     };
 
@@ -64,7 +65,7 @@ pub async fn handle<H, N, J>(
                 nats,
                 &reply,
                 encode_error_reply(headers, err.code, err.message, None),
-                "message/stream error reply",
+                "SendStreamingMessage error reply",
             )
             .await;
             return;
@@ -79,7 +80,7 @@ pub async fn handle<H, N, J>(
                 nats,
                 &reply,
                 encode_error_reply(headers, err.code, err.message, None),
-                "message/stream error reply",
+                "SendStreamingMessage error reply",
             )
             .await;
             return;
@@ -91,7 +92,7 @@ pub async fn handle<H, N, J>(
         nats,
         &reply,
         encode_success_reply(headers, &bootstrap_envelope),
-        "message/stream bootstrap reply",
+        "SendStreamingMessage bootstrap reply",
     )
     .await
     {
@@ -109,8 +110,8 @@ pub async fn handle<H, N, J>(
             }
         };
         // Each event is a full JSON-RPC success response repeating the request id,
-        // which is the shape the A2A spec puts on the wire for `message/stream` and
-        // `tasks/resubscribe`. Every hop downstream (gateway pump, bridge, stdio,
+        // which is the shape the A2A spec puts on the wire for `SendStreamingMessage` and
+        // `SubscribeToTask`. Every hop downstream (gateway pump, bridge, stdio,
         // SSE) forwards these bytes verbatim, so encoding once here is what keeps
         // the edges from each inventing their own envelope.
         let encoded = match encode_success_reply(headers, &event) {
@@ -154,7 +155,7 @@ async fn prepare_bootstrap<H: A2aExecutor>(
         _ => {
             return Err(A2aError::new(
                 -32602,
-                "Invalid params: message/stream requires a string JSON-RPC id (client req_id)",
+                "Invalid params: SendStreamingMessage requires a string JSON-RPC id (client req_id)",
             ));
         }
     };
@@ -177,7 +178,7 @@ async fn publish_wire_reply<N: trogon_nats::PublishClient>(
     let encoded = match encoded {
         Ok(v) => v,
         Err(e) => {
-            warn!(error = %e, label, "failed to encode message/stream payload");
+            warn!(error = %e, label, "failed to encode SendStreamingMessage payload");
             return false;
         }
     };
@@ -187,7 +188,7 @@ async fn publish_wire_reply<N: trogon_nats::PublishClient>(
     {
         Ok(()) => true,
         Err(e) => {
-            warn!(error = %e, label, "failed to publish message/stream payload");
+            warn!(error = %e, label, "failed to publish SendStreamingMessage payload");
             false
         }
     }

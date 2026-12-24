@@ -26,6 +26,7 @@ load("//.config/bazel:decider.bzl", "decider_component")
 load("//.config/bazel:harness_components.bzl", "harness_guest")
 
 _RUSTC_FLAGS = ["-Dwarnings"]
+_OPTIMIZED_RUSTC_FLAGS = ["-Copt-level=3"]
 
 _TARGET_KEYS = {
     "binaries": ["compile_data", "rustc_env", "tags", "test_args"],
@@ -48,12 +49,14 @@ def crate_sources(under):
         if package.startswith(under + "/")
     ]
 
-def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
+def workspace_compile_fail_library(crate_features, compile_data = [], dependency_overrides = {}, tags = []):
     """Isolates a fixture's feature set without reconfiguring its dependency graph.
 
     Args:
         crate_features: The library features used by the diagnostic goldens.
+        compile_data: Files read by procedural macros while compiling the library.
         dependency_overrides: Workspace dependencies requiring fixture libraries.
+        tags: Tags for the library target.
     """
     crate = CRATES[native.package_name()]
     library = crate["library"]
@@ -61,6 +64,7 @@ def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
         name = crate["name"] + "_compile_fail",
         srcs = native.glob(["src/**/*.rs"]),
         aliases = crate_aliases(normal = True, proc_macro = True) | crate["aliases"],
+        compile_data = compile_data,
         crate_features = crate_features,
         crate_name = library["crate_name"],
         crate_root = library["root"],
@@ -69,6 +73,7 @@ def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
         rustc_env = {"CARGO_PKG_NAME": crate["name"]},
         lint_config = ":" + crate["name"] + "_lints",
         rustc_flags = _RUSTC_FLAGS,
+        tags = tags,
         version = crate["version"],
         visibility = ["//visibility:public"],
         deps = all_crate_deps(normal = True) + [dependency_overrides.get(dep, dep) for dep in crate["deps"]],
@@ -137,6 +142,14 @@ def _files(entries):
     patterns = [entry for entry in entries if entry not in labels]
     return labels + (native.glob(patterns) if patterns else [])
 
+# The board and harness tests drive whole agents on one thread, deeper than the
+# 2 MiB default of a spawned thread once `bazel coverage` instruments them, which
+# enlarges every frame. They aborted with a stack overflow; the Cargo jobs already
+# give the release binary tests this stack through RUST_MIN_STACK (ci-cargo.yml).
+# Bazel does not read rsworkspace/.cargo/config.toml, which gives Cargo the same
+# stack.
+_TEST_ENV = {"RUST_MIN_STACK": "67108864"}
+
 def _env(env):
     return {key: value.replace("{package}", native.package_name()) for key, value in env.items()}
 
@@ -191,6 +204,7 @@ def workspace_crate(
         examples = {},
         feature_variants = {},
         guest_components = {},
+        optimized = False,
         build_script = None):
     """Declares the library, binaries, tests, doctests, and examples Cargo builds for this package.
 
@@ -213,6 +227,8 @@ def workspace_crate(
             `rustc_env`, `tags`, `target_compatible_with`, and `use_libtest_harness`. Set the latter to False
             for a Cargo test with `harness = false`.
         examples: Maps an example name to `compile_data`, `rustc_env`, and `tags`.
+        optimized: Compiles the library at `opt-level=3`, as `profile.dev.package` does for Cargo,
+            which Bazel does not read. For a crate on the hot path of a test over megabytes of data.
         feature_variants: Maps a variant name to another set of Cargo features.
             Each variant declares every target again with those features, named
             with a `_<variant>` suffix, for feature sets Cargo checks separately.
@@ -241,7 +257,7 @@ def workspace_crate(
     compile_data = _files(compile_data)
     data = _files(data)
     unit_test_data = _files(unit_test_data)
-    test_env = _env(env)
+    test_env = _TEST_ENV | _env(env)
     rustc_env = _env(rustc_env)
 
     # crate_aliases may return a select, which only `|` can merge into.
@@ -294,6 +310,7 @@ def workspace_crate(
             integration_tests = integration_tests,
             examples = examples,
             guest_components = guest_components,
+            library_rustc_flags = _RUSTC_FLAGS + (_OPTIMIZED_RUSTC_FLAGS if optimized else []),
         )
 
 def _crate_targets(
@@ -317,7 +334,8 @@ def _crate_targets(
         binaries,
         integration_tests,
         examples,
-        guest_components):
+        guest_components,
+        library_rustc_flags):
     """Declares every target of one feature set, with `suffix` on each name."""
     name = crate["name"]
     version = crate["version"]
@@ -450,7 +468,7 @@ def _crate_targets(
         proc_macro_deps = normal_proc_macro_deps,
         rustc_env = rustc_env,
         lint_config = lint_config,
-        rustc_flags = _RUSTC_FLAGS,
+        rustc_flags = library_rustc_flags,
         tags = library_tags,
         version = version,
         visibility = ["//visibility:public"],

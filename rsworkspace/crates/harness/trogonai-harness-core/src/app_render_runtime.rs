@@ -209,26 +209,10 @@ pub fn pending_card_leading_advance_rows(cursor_row: u16, cursor_col: u16, conte
 /// Converts logical card bytes into terminal wire bytes with CRLF line endings.
 #[must_use]
 pub fn pending_card_terminal_wire_bytes(logical: &str) -> String {
-    let mut logical_end = logical.len();
-    while logical_end > 0 && matches!(logical.as_bytes()[logical_end - 1], b'\n' | b'\r') {
-        logical_end -= 1;
-    }
-    let source = &logical.as_bytes()[..logical_end];
-    let missing_carriage_returns = source
-        .iter()
-        .enumerate()
-        .filter(|(index, byte)| **byte == b'\n' && (*index == 0 || source[index - 1] != b'\r'))
-        .count();
-    let wire_len = source.len() + missing_carriage_returns;
-    let mut wire = Vec::with_capacity(wire_len);
-    for (index, byte) in source.iter().copied().enumerate() {
-        if byte == b'\n' && (index == 0 || source[index - 1] != b'\r') {
-            wire.push(b'\r');
-        }
-        wire.push(byte);
-    }
-    debug_assert_eq!(wire.len(), wire_len);
-    String::from_utf8(wire).expect("pending card wire bytes are ASCII")
+    logical
+        .trim_end_matches(['\n', '\r'])
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
 }
 
 /// Returns whether pending-card activity should remain visible.

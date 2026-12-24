@@ -20,12 +20,17 @@ message Schedule {
     RRule rrule = 4;
   }
 
+  // Maximum lateness before a recorded occurrence is marked expired. A zero
+  // duration allows no delay. Omission keeps the five-minute planning grace.
+  google.protobuf.Duration catchup_window = 5;
+
   message At {
     google.protobuf.Timestamp at = 1 [features.field_presence = LEGACY_REQUIRED];
   }
 
   message Every {
     google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
+    google.protobuf.Timestamp starts_at = 2;
   }
 
   message Cron {

@@ -1,5 +1,5 @@
 mod consumer;
-mod dispatcher;
+pub(super) mod dispatcher;
 mod dispatcher_stopped_error;
 mod processor;
 #[cfg(test)]

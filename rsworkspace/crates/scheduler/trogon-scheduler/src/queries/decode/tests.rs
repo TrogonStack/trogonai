@@ -12,7 +12,7 @@ fn ts(seconds: i64) -> Timestamp {
 
 fn view() -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
-        schedule_id: "orders/created".to_string(),
+        schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c01".to_string(),
         status: MessageField::some(projections_v1::ScheduleStatus {
             kind: Some(projections_v1::schedule_status::Paused {}.into()),
         }),
@@ -20,6 +20,7 @@ fn view() -> projections_v1::ScheduleProjection {
         next_occurrence_at: MessageField::some(ts(1_700_000_100)),
         last_occurrence_at: MessageField::some(ts(1_700_000_000)),
         schedule: MessageField::some(projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::some(Duration {
@@ -27,6 +28,7 @@ fn view() -> projections_v1::ScheduleProjection {
                         nanos: 500_000_000,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -63,7 +65,10 @@ fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
 
 fn with_schedule(kind: projections_v1::__buffa::oneof::schedule::Kind) -> projections_v1::ScheduleProjection {
     let mut view = view();
-    view.schedule = MessageField::some(projections_v1::Schedule { kind: Some(kind) });
+    view.schedule = MessageField::some(projections_v1::Schedule {
+        kind: Some(kind),
+        ..Default::default()
+    });
     view
 }
 
@@ -71,15 +76,16 @@ fn with_schedule(kind: projections_v1::__buffa::oneof::schedule::Kind) -> projec
 fn decodes_every_field_of_the_view() {
     let schedule = schedule_from_view(&view()).unwrap();
 
-    assert_eq!(schedule.id, "orders/created");
+    assert_eq!(schedule.id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
     assert_eq!(schedule.status, ScheduleEventStatus::Paused);
     assert!(schedule.completed);
-    assert!(schedule.next_occurrence_at.is_some());
+    assert!(schedule.next_occurrence_at.is_none());
     assert!(schedule.last_occurrence_at.is_some());
     assert_eq!(
         schedule.schedule,
         ScheduleEventSchedule::Every {
             every: std::time::Duration::from_millis(1500),
+            starts_at: None,
         }
     );
     assert_eq!(schedule.message.content.content_type(), "text/plain");
@@ -90,7 +96,7 @@ fn decodes_every_field_of_the_view() {
 fn decode_schedule_round_trips_encoded_bytes() {
     let bytes = buffa::Message::encode_to_vec(&view());
     let schedule = decode_schedule(&bytes).unwrap();
-    assert_eq!(schedule.id, "orders/created");
+    assert_eq!(schedule.id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
 }
 
 #[test]
@@ -224,7 +230,10 @@ fn rejects_schedule_and_delivery_without_a_case() {
 
 fn with_schedule_none() -> projections_v1::ScheduleProjection {
     let mut view = view();
-    view.schedule = MessageField::some(projections_v1::Schedule { kind: None });
+    view.schedule = MessageField::some(projections_v1::Schedule {
+        kind: None,
+        ..Default::default()
+    });
     view
 }
 
@@ -266,4 +275,53 @@ fn message_without_content_defaults_to_empty() {
     });
     let schedule = schedule_from_view(&view).unwrap();
     assert_eq!(schedule.message.content.as_str(), "");
+}
+
+#[test]
+fn pending_time_is_visible_only_while_the_schedule_can_run() {
+    let mut view = view();
+    view.status = MessageField::some(projections_v1::ScheduleStatus {
+        kind: Some(projections_v1::schedule_status::Scheduled {}.into()),
+    });
+    assert!(schedule_from_view(&view).unwrap().next_occurrence_at.is_none());
+    view.completed = Some(false);
+    let schedule = schedule_from_view(&view).unwrap();
+    assert_eq!(
+        schedule.next_occurrence_at,
+        Some(timestamp_to_datetime(&ts(1_700_000_100)))
+    );
+}
+
+#[test]
+fn catchup_window_distinguishes_omission_zero_and_fractional_seconds() {
+    let mut view = view();
+    assert_eq!(schedule_from_view(&view).unwrap().catchup_window, None);
+    for (seconds, nanos) in [(0, 0), (600, 42)] {
+        view.schedule.get_or_insert_default().catchup_window =
+            MessageField::some(Duration::from_secs_nanos(seconds, nanos));
+        assert_eq!(
+            schedule_from_view(&view).unwrap().catchup_window,
+            Some(std::time::Duration::new(seconds as u64, nanos as u32)),
+        );
+    }
+    view.schedule.get_or_insert_default().catchup_window = MessageField::some(Duration::from_secs_nanos(-1, 0));
+    assert!(schedule_from_view(&view).is_err());
+}
+
+#[test]
+fn decodes_every_starts_at_when_present() {
+    let mut projection = view();
+    let Some(projections_v1::schedule::Kind::Every(every)) =
+        projection.schedule.as_option_mut().and_then(|s| s.kind.as_mut())
+    else {
+        panic!("expected every")
+    };
+    every.starts_at = MessageField::some(ts(1_700_000_000));
+
+    let schedule = schedule_from_view(&projection).unwrap();
+
+    let ScheduleEventSchedule::Every { starts_at, .. } = schedule.schedule else {
+        panic!("expected every")
+    };
+    assert_eq!(starts_at.unwrap().timestamp(), 1_700_000_000);
 }

@@ -4,9 +4,7 @@ on:
   push:
     tags:
       - "acp-nats-stdio@v*"
-      # trogonai-agent releases carry no component prefix: the self-upgrade
-      # only accepts a tag that is a bare version.
-      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "trogonai-agent@v*"
 
 env:
   CARGO_TERM_COLOR: always
@@ -43,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
 
@@ -60,7 +58,7 @@ jobs:
 
       - name: Install cross
         if: ${{ matrix.use-cross }}
-        uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2.87.21
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cross
 
@@ -84,7 +82,7 @@ jobs:
           subject-path: ${{ env.ASSET }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ASSET }}
@@ -103,13 +101,13 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
           cache: false
 
       - name: Download all artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
@@ -122,14 +120,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: mise run --skip-tools github:workflows:release-artifacts:release-upload
 
-      - name: Keep trogonai-agent the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release
-
   agent-build:
     name: Build trogonai-agent (${{ matrix.platform }})
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'trogonai-agent@v')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -167,9 +160,9 @@ jobs:
       # No caches: a published binary should come only from the tagged tree
       # and the pinned tools, never from state another run saved.
       - name: Install mise tools
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: rust python cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
+          install_args: rust python cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
           cache: false
 
       - name: Check the tag names the agent version
@@ -195,7 +188,7 @@ jobs:
           subject-path: ${{ env.AGENT_ASSETS }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trogonai-agent-${{ matrix.platform }}
           path: ${{ runner.temp }}/agent-dist/
@@ -204,7 +197,7 @@ jobs:
   agent-upload:
     name: Upload trogonai-agent to release
     needs: agent-build
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'trogonai-agent@v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -216,13 +209,13 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
           cache: false
 
       - name: Download all artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: trogonai-agent-*
           path: artifacts
@@ -232,8 +225,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise run --skip-tools github:workflows:release-artifacts:agent-release-upload
-
-      - name: Mark the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release

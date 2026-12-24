@@ -374,6 +374,10 @@ struct Entry {
 }
 
 impl Entry {
+    #[expect(
+        clippy::expect_used,
+        reason = "a panic while holding the lock already broke the registry"
+    )]
     fn lock(&self) -> MutexGuard<'_, EntryData> {
         self.data.lock().expect("managed entry lock poisoned")
     }
@@ -422,6 +426,14 @@ impl Runtime {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a panic while holding the lock already broke the registry"
+    )]
+    fn lock(&self) -> MutexGuard<'_, RuntimeData> {
+        self.data.lock().expect("managed runtime lock poisoned")
+    }
+
     /// Whether a captured process backend was configured for this runtime.
     #[must_use]
     pub fn has_captured_backend(&self) -> bool {
@@ -430,7 +442,7 @@ impl Runtime {
 
     /// Generates a provider-independent shell identity.
     pub fn generated_id(&self) -> String {
-        let mut data = self.data.lock().expect("managed runtime lock poisoned");
+        let mut data = self.lock();
         let value = data.next_generated_id;
         data.next_generated_id = data.next_generated_id.wrapping_add(1).max(1);
         format!("shell-{value}")
@@ -438,12 +450,12 @@ impl Runtime {
 
     /// Admits and starts a captured execution, or observes the existing identical one.
     pub async fn start_captured(&self, input: StartCapturedInput) -> Result<PreparedSnapshot, ManagedExecutionError> {
-        if input.yield_time_ms > contract::MAX_YIELD_TIME_MS {
+        if input.yield_time_ms > contract::MAX_WAIT_CEILING_MS {
             return Err(ManagedExecutionError::InvalidYieldTime);
         }
         let presentation = contract::initial_presentation(input.yield_time_ms);
         let existing = {
-            let data = self.data.lock().expect("managed runtime lock poisoned");
+            let data = self.lock();
             if data.shutting_down {
                 return Err(ManagedExecutionError::RuntimeStopping);
             }
@@ -473,7 +485,7 @@ impl Runtime {
             .map_err(|error| ManagedExecutionError::Route(error.to_string()))?;
 
         let entry = {
-            let mut data = self.data.lock().expect("managed runtime lock poisoned");
+            let mut data = self.lock();
             let live = live_count(&data) + data.pending_admissions;
             if contract::decide_admission(live) == Admission::CapacityExhausted {
                 return Err(ManagedExecutionError::ExecutionCapacityExceeded);
@@ -558,7 +570,7 @@ impl Runtime {
                         }
                         self.drive_worker_to_completion(&entry).await;
                         let identity = entry.lock().execution_id.clone();
-                        let mut runtime = self.data.lock().expect("managed runtime lock poisoned");
+                        let mut runtime = self.lock();
                         if runtime
                             .entries
                             .get(&identity)
@@ -588,7 +600,7 @@ impl Runtime {
     pub async fn register_tty(&self, input: TtyUpdate) -> Result<PreparedSnapshot, ManagedExecutionError> {
         input.next_cursor.unwrap_or_default().validate()?;
         let existing = {
-            let mut data = self.data.lock().expect("managed runtime lock poisoned");
+            let mut data = self.lock();
             if data.shutting_down {
                 return Err(ManagedExecutionError::RuntimeStopping);
             }
@@ -607,7 +619,7 @@ impl Runtime {
         }
 
         {
-            let mut data = self.data.lock().expect("managed runtime lock poisoned");
+            let mut data = self.lock();
             if input.capacity_reserved {
                 if data.pending_admissions == 0 {
                     return Err(ManagedExecutionError::InvalidCapacityReservation);
@@ -668,7 +680,7 @@ impl Runtime {
             }),
         });
         {
-            let mut data = self.data.lock().expect("managed runtime lock poisoned");
+            let mut data = self.lock();
             if data.shutting_down {
                 data.pending_admissions = data.pending_admissions.saturating_sub(1);
                 return Err(ManagedExecutionError::RuntimeStopping);
@@ -685,7 +697,7 @@ impl Runtime {
 
     /// Reserves one future TTY admission.
     pub fn reserve_tty_capacity(&self) -> Result<(), ManagedExecutionError> {
-        let mut data = self.data.lock().expect("managed runtime lock poisoned");
+        let mut data = self.lock();
         if data.shutting_down {
             return Err(ManagedExecutionError::RuntimeStopping);
         }
@@ -698,7 +710,7 @@ impl Runtime {
 
     /// Returns one unused TTY capacity reservation.
     pub fn release_tty_capacity(&self) {
-        let mut data = self.data.lock().expect("managed runtime lock poisoned");
+        let mut data = self.lock();
         data.pending_admissions = data.pending_admissions.saturating_sub(1);
     }
 
@@ -707,6 +719,26 @@ impl Runtime {
         let entry = self.entry(&input.execution_id)?;
         self.apply_tty_update(&entry, &input).await?;
         self.prepare_snapshot_for_entry(&entry)
+    }
+
+    /// Forgets a TTY execution that was registered but never published, as when the run that
+    /// registered it fails before returning.
+    pub async fn discard_unpublished_tty(&self, execution_id: &str) {
+        let entry = {
+            let mut data = self.lock();
+            let unpublished = data.entries.get(execution_id).is_some_and(|entry| {
+                let entry = entry.lock();
+                entry.backend == Backend::Tty && !entry.published_running
+            });
+            if !unpublished {
+                return;
+            }
+            data.entries.remove(execution_id)
+        };
+        let capture = entry.and_then(|entry| entry.lock().capture.take());
+        if let Some(mut capture) = capture {
+            capture.discard().await;
+        }
     }
 
     /// Updates only the lifecycle observation of a TTY execution.
@@ -880,14 +912,7 @@ impl Runtime {
     /// Lists live runs and TTY terminal runs whose authority has not been compacted.
     #[must_use]
     pub fn list(&self) -> Vec<ListItem> {
-        let entries: Vec<_> = self
-            .data
-            .lock()
-            .expect("managed runtime lock poisoned")
-            .entries
-            .values()
-            .cloned()
-            .collect();
+        let entries: Vec<_> = self.lock().entries.values().cloned().collect();
         entries
             .into_iter()
             .filter_map(|entry| {
@@ -947,7 +972,7 @@ impl Runtime {
     /// Stops accepting work, cancels every live run, then awaits every worker.
     pub async fn shutdown(&self) {
         let entries = {
-            let mut data = self.data.lock().expect("managed runtime lock poisoned");
+            let mut data = self.lock();
             if data.shutting_down {
                 return;
             }
@@ -968,9 +993,7 @@ impl Runtime {
     }
 
     fn entry(&self, execution_id: &str) -> Result<Arc<Entry>, ManagedExecutionError> {
-        self.data
-            .lock()
-            .expect("managed runtime lock poisoned")
+        self.lock()
             .entries
             .get(execution_id)
             .cloned()
@@ -978,16 +1001,14 @@ impl Runtime {
     }
 
     fn next_reservation_id(&self) -> u64 {
-        let mut data = self.data.lock().expect("managed runtime lock poisoned");
+        let mut data = self.lock();
         let value = data.next_reservation_id;
         data.next_reservation_id = data.next_reservation_id.wrapping_add(1).max(1);
         value
     }
 
     fn entry_for_reservation(&self, reservation_id: u64) -> Result<Arc<Entry>, ManagedExecutionError> {
-        self.data
-            .lock()
-            .expect("managed runtime lock poisoned")
+        self.lock()
             .entries
             .values()
             .find(|entry| {
@@ -1083,7 +1104,7 @@ impl Runtime {
 
     fn commit_entry_delivery(&self, entry: &Arc<Entry>, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let tombstone_sequence = {
-            let mut runtime = self.data.lock().expect("managed runtime lock poisoned");
+            let mut runtime = self.lock();
             let sequence = runtime.next_tombstone_sequence;
             runtime.next_tombstone_sequence = runtime.next_tombstone_sequence.wrapping_add(1).max(1);
             sequence
@@ -1113,11 +1134,7 @@ impl Runtime {
         let identity = data.execution_id.clone();
         drop(data);
         if remove {
-            self.data
-                .lock()
-                .expect("managed runtime lock poisoned")
-                .entries
-                .remove(&identity);
+            self.lock().entries.remove(&identity);
         }
         Ok(())
     }
@@ -1221,7 +1238,7 @@ impl Runtime {
 
 impl Drop for Runtime {
     fn drop(&mut self) {
-        let mut data = self.data.lock().expect("managed runtime lock poisoned");
+        let mut data = self.lock();
         for entry in data.entries.values() {
             let mut entry = entry.lock();
             entry.cancel.cancel();
@@ -1415,10 +1432,8 @@ fn snapshot_state(state: State) -> SnapshotState {
 
 fn snapshot_state_from_tombstone(tombstone: Tombstone) -> SnapshotState {
     match tombstone.terminal_state {
-        TerminalState::Completed => {
-            SnapshotState::Completed(tombstone.status.expect("a completed tombstone retains its status"))
-        }
-        TerminalState::Stopped => SnapshotState::Stopped(tombstone.status),
+        TerminalState::Completed(status) => SnapshotState::Completed(status),
+        TerminalState::Stopped(status) => SnapshotState::Stopped(status),
         TerminalState::Lost => SnapshotState::Lost,
     }
 }

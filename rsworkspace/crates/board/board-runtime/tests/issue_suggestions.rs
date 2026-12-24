@@ -17,7 +17,7 @@ use board_runtime::{
     issues::suggestions::{Action, CloseReason, Command, Confidence, Proposal, State, Suggestion},
 };
 use std::collections::BTreeSet;
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 struct Scope(Caller);
 #[tokio::test]
@@ -56,6 +56,17 @@ async fn typed_field_suggestions_follow_catalog_changes_and_dismiss_leaves_the_i
     };
     assert!(command(&store, &owner, propose_value(11.0), None).await.is_err());
     let first = command(&store, &owner, propose_value(3.0), None).await?;
+    assert!(board_domain::board::valid_prefixed_ulid(&first.id, "sug_"));
+    for invalid in [
+        Command::Approve(issue.id.clone()),
+        Command::Dismiss(first.id[4..].into()),
+    ] {
+        let error = command(&store, &owner, invalid, None).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<IssueError>(),
+            Some(IssueError::Invalid("suggestion id"))
+        ));
+    }
     let next = command(&store, &owner, propose_value(6.0), None).await?;
     assert_eq!(
         store
@@ -145,7 +156,7 @@ async fn command(store: &Store, caller: &Scope, action: Command, key: Option<&st
 
 #[tokio::test]
 async fn suggestion_permissions_competition_manual_changes_and_operator_retry_survive_restart() -> Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let owner = caller("owner");
     let reviewer = caller("reviewer");

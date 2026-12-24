@@ -18,23 +18,45 @@ fn cli_supports_scoped_handles_and_reference_entry_points() {
     .unwrap();
     assert_eq!(request.can.len(), 2);
     assert!(Cli::try_parse_from(["board", "--can", "read", "channels"]).is_err());
-    assert!(Cli::try_parse_from(["board", "wait", "msg-anchor"]).is_ok());
+    assert!(matches!(
+        Cli::try_parse_from(["board", "boards"]).unwrap().command,
+        Command::Boards
+    ));
+    assert!(Cli::try_parse_from(["board", "wait", "msg_01hzx3k5m7n9p1q3r5s7t9v0w2"]).is_ok());
+}
+
+#[test]
+fn generated_write_ids_use_underscores_and_lowercase_ulids() {
+    let create = Command::Create { name: "work".into() };
+    for (id, prefix) in [
+        (select_board(None, &create).unwrap(), "brd_"),
+        (write_id(None, new_thread_id, None), "thr_"),
+        (write_id(None, new_task_id, None), "tsk_"),
+        (write_id(None, new_message_id, None), "msg_"),
+        (new_schedule_id(), "sch_"),
+    ] {
+        let payload = id.strip_prefix(prefix).unwrap();
+        assert_eq!(
+            payload.parse::<Ulid>().unwrap().to_string().to_ascii_lowercase(),
+            payload
+        );
+    }
 }
 
 #[test]
 fn retryable_creates_request_server_assigned_ids() {
-    assert_eq!(write_id(None, "thr", Some("post")), "");
-    assert_eq!(write_id(None, "msg", Some("reply")), "");
-    assert!(write_id(None, "thr", None).starts_with("thr-"));
-    assert_eq!(write_id(Some("chosen".into()), "thr", Some("post")), "chosen");
+    assert_eq!(write_id(None, new_thread_id, Some("post")), "");
+    assert_eq!(write_id(None, new_message_id, Some("reply")), "");
+    let supplied = "thr_01hzx3k5m7n9p1q3r5s7t9v0w2";
+    assert_eq!(write_id(Some(supplied.into()), new_thread_id, Some("post")), supplied);
     let cli = Cli::try_parse_from(["board", "--idempotency-key", "task", "tasks", "create", "dev", "work"]).unwrap();
     let Command::Tasks { task } = cli.command else {
         panic!("expected tasks")
     };
     assert!(
-        task.request("brd-1", cli.idempotency_key.as_deref())
+        task.request("brd_1", cli.idempotency_key.as_deref())
             .unwrap()
-            .thread_id
+            .task_id
             .is_empty()
     );
 }
@@ -42,14 +64,16 @@ fn retryable_creates_request_server_assigned_ids() {
 #[test]
 fn common_task_flags_produce_a_typed_protobuf_oneof() {
     let task = TaskOp::Renew {
-        thread: "thr-1".into(),
+        task: "tsk_1".into(),
         epoch: 4,
         lease_ms: 8000,
     };
-    let request = task.request("brd-1", Some("renew")).unwrap();
-    assert_eq!(request.thread_id, "thr-1");
+    let request = task.request("brd_1", Some("renew")).unwrap();
+    assert_eq!(request.task_id, "tsk_1");
     assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
     let wire = serde_json::to_value(request).unwrap();
+    assert_eq!(wire["taskId"], "tsk_1");
+    assert!(wire.get("threadId").is_none());
     assert_eq!(wire["renew"]["epoch"], "4");
     assert_eq!(wire["renew"]["leaseMs"], "8000");
 }

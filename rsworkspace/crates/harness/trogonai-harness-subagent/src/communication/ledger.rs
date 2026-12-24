@@ -747,10 +747,14 @@ impl Ledger {
         }
         let next_generation = self.next_generation()?;
         let more = matches!(&expected.payload, ParentDeliveryPayload::Message(message) if message.more);
-        let partial = more.then(|| PartialMessage {
-            sequence: NonZeroU64::new(acknowledgement.sequence).expect("a sequence past zero was checked above"),
-            offset: NonZeroU64::new(acknowledgement.end_offset).expect("a message part ends past where it began"),
-        });
+        let partial = if more {
+            Some(PartialMessage {
+                sequence: NonZeroU64::new(acknowledgement.sequence).ok_or(MutationError::InvalidCursor)?,
+                offset: NonZeroU64::new(acknowledgement.end_offset).ok_or(MutationError::InvalidCursor)?,
+            })
+        } else {
+            None
+        };
         if let Some(index) = index {
             let cursor = &mut self.cursors[index];
             if more {
@@ -1280,7 +1284,9 @@ impl Ledger {
 
     /// One past the current generation, as a revision to write on an answer.
     fn next_revision(&self) -> Result<NonZeroU64, MutationError> {
-        Ok(NonZeroU64::new(self.next_generation()?).expect("one past a generation is never zero"))
+        NonZeroU64::MIN
+            .checked_add(self.generation)
+            .ok_or(MutationError::GenerationExhausted)
     }
 }
 

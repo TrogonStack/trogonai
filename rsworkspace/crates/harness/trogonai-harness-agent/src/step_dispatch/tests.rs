@@ -260,6 +260,9 @@ impl CallPermission for Allows {
 #[derive(Default)]
 pub(crate) struct Ran {
     calls: Mutex<Vec<String>>,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    /// What the catalog serves now, for a name asked about outside search.
+    catalog: Vec<SelectedDynamicTool>,
 }
 
 impl Ran {
@@ -270,6 +273,17 @@ impl Ran {
 
 #[async_trait(?Send)]
 impl ToolExecutor for Ran {
+    async fn upfront_mcp_tools(&self) -> crate::tool_contracts::UpfrontMcpTools {
+        self.upfront.clone()
+    }
+
+    async fn resolve_unselected_mcp_tool(
+        &self,
+        name: &ToolName,
+    ) -> Result<Option<SelectedDynamicTool>, crate::runtime_deps::ToolInquiryFailedError> {
+        Ok(self.catalog.iter().find(|tool| tool.name == name.as_str()).cloned())
+    }
+
     async fn execute(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
         self.calls
             .lock()
@@ -352,12 +366,35 @@ impl ToolExecutor for EchoesAdvertised {
 /// Handed to `body` rather than returned, because the seams borrow a
 /// judgement, a workspace and a project that only live for the call.
 pub(crate) fn with_permissive_tools<T>(cancel: &CancelToken, body: impl FnOnce(&ToolDispatchSeams<'_>) -> T) -> T {
+    with_permissive_tools_offering(cancel, crate::tool_contracts::UpfrontMcpTools::default(), body)
+}
+
+/// [`with_permissive_tools`], with an executor that offers `upfront` from a turn's first request.
+pub(crate) fn with_permissive_tools_offering<T>(
+    cancel: &CancelToken,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
+) -> T {
+    with_permissive_tools_serving(cancel, upfront, Vec::new(), body)
+}
+
+/// [`with_permissive_tools_offering`], over a catalog that resolves the tools in `catalog`.
+pub(crate) fn with_permissive_tools_serving<T>(
+    cancel: &CancelToken,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    catalog: Vec<SelectedDynamicTool>,
+    body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
+) -> T {
     let files = workspace();
     let context = ContextRegistry::new(Arc::new(Silent));
     let limits = ContextLimits::default();
     let granted = SessionGrants::new();
     let permission = Allows::default();
-    let executor = Ran::default();
+    let executor = Ran {
+        upfront,
+        catalog,
+        ..Ran::default()
+    };
     let shown = Surfaces::default();
     let publisher = draws_nothing();
     configured(&files, &[], &NoClassification, cancel, |config| {

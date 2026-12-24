@@ -1,10 +1,16 @@
 //! A running `trogonai-agent tui` keeps its model catalog fresh from user activity: a
 //! failed catalog retries in the background without stalling prompts, and
 //! opening the picker shows a model released mid-session.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -301,6 +307,16 @@ impl TmuxTrogonai {
             r#"{"context":false,"session_titles":false,"permission_mode":"ask","models":{"gateway":"acme/original-model"},"notifications":{"turn_end":false,"attention_required":false,"max":false}}"#,
         )
         .expect("scratch settings are writable");
+        // The agent ignores a profile that group or others can write, which is
+        // what a umask of 002 would leave here.
+        for (path, mode) in [
+            (home.clone(), 0o700),
+            (home.join(".trogonai-agent"), 0o700),
+            (home.join(".trogonai-agent/settings.json"), 0o600),
+        ] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .expect("the scratch profile can be made private");
+        }
         let home = home.canonicalize().expect("the scratch home exists");
         let socket = PathBuf::from(format!("/tmp/trogonai-tmux-{unique}"));
         std::fs::write(home.join("tmux.conf"), "set -g remain-on-exit on\nset -g status off\n")
@@ -338,7 +354,7 @@ impl TmuxTrogonai {
             &format!("TROGONAI_AGENT_GATEWAY_CHAT_URL={chat_url}"),
             "-e",
             "NO_PROXY=127.0.0.1,localhost",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -432,6 +448,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
     let gateway = ScriptedGateway::new(|number| match number {
         1 => CatalogReply::Unavailable,
@@ -461,6 +481,10 @@ fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request() {
     let released = Arc::new(AtomicBool::new(false));
     let published = Arc::clone(&released);
@@ -502,6 +526,10 @@ fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_prompt_uses_a_failed_catalogs_retry_without_blocking_the_native_ui() {
     struct ReleaseCatalog(Arc<AtomicBool>);
     impl Drop for ReleaseCatalog {

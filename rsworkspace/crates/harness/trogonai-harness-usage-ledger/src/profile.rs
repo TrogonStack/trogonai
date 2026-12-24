@@ -1,5 +1,5 @@
-//! The profile's account across sessions, and what crashed sessions still owe it.
+//! The profile's append-only usage ledger: one sign-in's completions, kept across sessions.
 
-pub mod recovery_index;
-pub mod runtime;
+mod constants;
+
 pub mod store;

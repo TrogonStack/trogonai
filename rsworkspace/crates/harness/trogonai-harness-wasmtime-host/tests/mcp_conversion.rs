@@ -1,5 +1,7 @@
 //! Serializer-backed MCP conversion fixtures.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_mcp::call_result::{InputRequired, LegacyUrlPhase};
 use trogonai_harness_mcp::elicitation::Wire;
 use trogonai_harness_mcp::features::{common, prompts, resources, tools};

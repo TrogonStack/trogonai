@@ -30,7 +30,7 @@ impl ReplayLimit {
 
 impl Default for ReplayLimit {
     fn default() -> Self {
-        Self(NonZeroUsize::new(256).expect("nonzero replay page"))
+        Self(const { NonZeroUsize::new(256).unwrap() })
     }
 }
 
@@ -53,6 +53,10 @@ impl DurableEventCursor {
 
     /// Encodes the reconnect token without modifying native journal formats.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a cursor of plain strings and integers always serializes"
+    )]
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("a cursor of plain strings and integers always serializes")
     }

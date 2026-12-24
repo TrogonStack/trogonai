@@ -19,27 +19,6 @@ include!("trogonai.policy.connection_permissions.v1alpha1.faults.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.policy.connection_permissions.v1alpha1.parent.__view.rs");
-        include!(
-            "trogonai.policy.connection_permissions.v1alpha1.permission_policy.__view.rs"
-        );
-        include!("trogonai.policy.connection_permissions.v1alpha1.commands.__view.rs");
-        include!("trogonai.policy.connection_permissions.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.connection_permissions.v1alpha1.faults.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.policy.connection_permissions.v1alpha1.permission_policy.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.policy.connection_permissions.v1alpha1.events.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -78,77 +57,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_PERMIT_TARGET_REFUSED_ERROR_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionsUnderView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionsUnderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionCeilingView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionCeilingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermitView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeConnectionPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeConnectionPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SetConnectionPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::SetConnectionPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearConnectionPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearConnectionPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionSetView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionSetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionClearedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionClearedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionNotInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionNotInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionAlreadyInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionAlreadyInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionSubjectMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermissionSubjectMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermitTargetRefusedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionPermitTargetRefusedErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

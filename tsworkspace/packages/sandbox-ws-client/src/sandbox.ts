@@ -68,6 +68,7 @@ import {
 import type { EditFileOptions, ListFilesOptions, SearchFilesOptions } from './structured-files.ts';
 import type { DirFile, DownloadedDir, TransferReport } from './transfer.ts';
 import { SandboxUser } from './user.ts';
+import { parseVirtaxNativeOptions, validateVirtaxSpec } from './virtax.ts';
 import type {
   CommandDeadline,
   CommandLaunchOrigin,
@@ -149,7 +150,7 @@ function decodeBytes(bytes: number[]): Uint8Array {
 }
 
 /**
- * Environment merged under the caller's `env` on every non-interactive run so
+ * Environment merged under the caller's `env` on non-interactive runs so
  * a tool that would stop to ask a question fails or proceeds instead of
  * hanging. Cosmetic variables such as `TERM=dumb` and `NO_COLOR=1` are left
  * out because they change output rather than prevent stalls.
@@ -213,8 +214,9 @@ export interface RunCommandParams {
   /** Overrides `NON_INTERACTIVE_ENV` per variable. */
   env?: Record<string, string>;
   /**
-   * Merge `NON_INTERACTIVE_ENV` under `env`. Defaults to true; pass `false` to
-   * send exactly `env`. Never applied with `stdin: 'interactive'`.
+   * Merge `NON_INTERACTIVE_ENV` under `env`. Defaults to true except on Virtax,
+   * where defaults are opt-in. Pass `false` to send exactly
+   * `env`. Never applied with `stdin: 'interactive'`.
    */
   nonInteractive?: boolean;
   detached?: boolean;
@@ -1047,7 +1049,7 @@ export const MACHINE_SIZE_PRESETS = {
 export type MachineSizePreset = keyof typeof MACHINE_SIZE_PRESETS;
 
 export interface CreateSandboxOptions {
-  /** Required native guest platform. */
+  /** Required guest platform. An omitted execution mode accepts native or Wasm. Software CPU emulation requires explicit selection. */
   guest?: GuestTarget;
   /** Machine size preset. Explicit `vcpus`, `memoryMib` and `diskMib` override it. */
   size?: MachineSizePreset;
@@ -1104,7 +1106,7 @@ export interface CreateSandboxOptions {
    * `{ daytona: { auto_stop_interval: 30 } }`. Denied unless the tenant is
    * allowed it, and only the named provider's worker sees its entry.
    */
-  native?: Record<string, Record<string, unknown>>;
+  native?: LeaseRequest['native'];
   /** Region to place the sandbox in. Fails with `no_worker_in_region` when no worker serves it. */
   region?: string;
   /** Regions to try, in order, when no worker serves `region`. Needs `region`. */
@@ -1187,12 +1189,13 @@ const secretBindingSchema = z.object({
   }),
 });
 
+export const exposedPortsSchema = z
+  .array(z.number().int().min(1).max(65535))
+  .max(MAX_EXPOSED_PORTS)
+  .refine((ports) => new Set(ports).size === ports.length, 'ports must be distinct');
+
 const createOptionsSchema = z.object({
-  ports: z
-    .array(z.number().int().min(1).max(65535))
-    .max(MAX_EXPOSED_PORTS)
-    .refine((ports) => new Set(ports).size === ports.length, 'ports must be distinct')
-    .optional(),
+  ports: exposedPortsSchema.optional(),
   secrets: z.array(secretBindingSchema).max(MAX_SECRET_BINDINGS).optional(),
   requiredCapabilities: capabilityRequirementsSchema.optional(),
   guest: guestTargetSchema.optional(),
@@ -1294,7 +1297,7 @@ function snapshotImage(
   return { kind: 'snapshot', reference: 'reference' in source ? source.reference : source };
 }
 
-function defaultSpec(image: SandboxSpec['image'] | undefined, env: Record<string, string> | undefined): SandboxSpec {
+function defaultSpec({ image, env }: CreateSandboxOptions): SandboxSpec {
   return {
     image: image ?? {
       kind: 'registry',
@@ -1304,7 +1307,6 @@ function defaultSpec(image: SandboxSpec['image'] | undefined, env: Record<string
     env: env ?? {},
     cpu_seconds: 3600,
     memory_mib: 512,
-    boot_mode: 'bare',
   };
 }
 
@@ -1402,6 +1404,7 @@ export class Sandbox {
    */
   async terminal(opts: TerminalOptions = {}): Promise<Terminal> {
     const opened = await this.client.openTerminal({
+      ...(opts.persistent ? { persistent: true } : {}),
       lease_id: this.sandboxId,
       cols: opts.cols ?? 80,
       rows: opts.rows ?? 24,
@@ -1409,7 +1412,21 @@ export class Sandbox {
       ...(opts.env !== undefined ? { env: opts.env } : {}),
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     });
-    return new Terminal(this.client, opened.terminalId, opened.events);
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
+  }
+
+  async attachTerminal(terminalId: string, opts: TerminalAttachOptions = {}): Promise<Terminal> {
+    if (!this.client.attachTerminal) {
+      throw new SandboxWsError('unsupported', 'this client cannot attach to terminals');
+    }
+    const readOnly = opts.readOnly === true;
+    const opened = await this.client.attachTerminal({
+      lease_id: this.sandboxId,
+      terminal_id: terminalId,
+      ...(opts.resumeFrom !== undefined ? { resume_from: opts.resumeFrom } : {}),
+      ...(readOnly ? { read_only: true } : {}),
+    });
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent, readOnly || opened.readOnly);
   }
 
   get fs(): FileSystem {
@@ -1468,7 +1485,22 @@ export class Sandbox {
     operationId?: string,
   ): Promise<Sandbox> {
     opts.signal?.throwIfAborted();
-    const spec: SandboxSpec = { ...(opts.spec ?? defaultSpec(opts.image, opts.env)) };
+    const spec: SandboxSpec = { ...(opts.spec ?? defaultSpec(opts)) };
+    const virtax = opts.providerPref?.length === 1 && opts.providerPref[0] === 'virtax';
+    let native = opts.native;
+    if (native?.virtax !== undefined) {
+      if (!virtax) throw new SandboxWsError('invalid_request', 'native.virtax requires sole provider virtax');
+      native = { ...native, virtax: parseVirtaxNativeOptions(native.virtax) };
+    }
+    if (virtax) {
+      spec.boot_mode ??= 'entrypoint_default';
+      spec.network_policy ??= 'deny_all';
+      if (opts.vcpus !== undefined && !Number.isInteger(opts.vcpus)) {
+        throw new SandboxWsError('invalid_request', 'Virtax requires whole vCPUs');
+      }
+    } else if (opts.spec === undefined) {
+      spec.boot_mode = 'bare';
+    }
     if (opts.fromSnapshot !== undefined) {
       if (opts.image !== undefined) {
         throw new SandboxWsError(
@@ -1484,7 +1516,7 @@ export class Sandbox {
     }
     const snapshotGuest: GuestTarget | undefined =
       spec.image.kind === 'native_snapshot' && spec.image.reference.provider === 'darwin_vm'
-        ? { os: 'darwin', architecture: 'arm64', execution_mode: 'native' }
+        ? { os: 'darwin', architecture: 'arm64' }
         : undefined;
     const typed = parseCreateOptions({ ...opts, guest: opts.guest ?? spec.platform?.guest ?? snapshotGuest }, spec.env);
     if (typed.guest !== undefined) {
@@ -1564,6 +1596,7 @@ export class Sandbox {
     if (opts.monitoring === false || opts.snapshots === false) {
       spec.retention = { monitoring: opts.monitoring ?? true, snapshots: opts.snapshots ?? true };
     }
+    if (virtax) validateVirtaxSpec(spec, native?.virtax);
     const tags = withOwnershipTag(opts.tags, opts.ownershipTag ?? true);
     const request: LeaseRequest = {
       ...(operationId === undefined ? {} : { operation_id: operationId }),
@@ -1578,7 +1611,7 @@ export class Sandbox {
       name: opts.name,
       persistent: opts.persistent,
       ...(requiredCapabilities === undefined ? {} : { required_capabilities: requiredCapabilities }),
-      ...(opts.native === undefined ? {} : { native: opts.native }),
+      ...(native === undefined ? {} : { native }),
       ...(opts.region === undefined ? {} : { region: opts.region }),
       ...(opts.fallbackRegions === undefined ? {} : { fallback_regions: opts.fallbackRegions }),
     };
@@ -1943,7 +1976,10 @@ export class Sandbox {
     const startedAtMs = Date.now();
     const started = this.client.runCommand(this.sandboxId, [params.cmd, ...(params.args ?? [])], {
       cwd: params.cwd,
-      env: withNonInteractiveEnv(params.env, params),
+      env: withNonInteractiveEnv(params.env, {
+        nonInteractive: params.nonInteractive ?? this.provider !== 'virtax',
+        stdin: params.stdin,
+      }),
       detached: signal === undefined ? params.detached : true,
       streamOutput: params.streamOutput,
       runAsUser: params.user,
@@ -3299,7 +3335,16 @@ export class Drive {
   }
 }
 
+export interface TerminalAttachOptions {
+  /** Observe only. The exclusive writer may type, resize and close the shell. */
+  readOnly?: boolean;
+  /** Last sequence already displayed. Omit when starting with an empty screen. */
+  resumeFrom?: number;
+}
+
 export interface TerminalOptions {
+  /** Keep the shell running after this connection ends. Defaults to false. */
+  persistent?: boolean;
   /** Terminal width in columns. Defaults to 80. */
   cols?: number;
   /** Terminal height in rows. Defaults to 24. */
@@ -3333,27 +3378,60 @@ function base64ToBytes(encoded: string): Uint8Array {
  * slow reader lost frames. The stream ends after the `exit` chunk.
  */
 export class Terminal implements AsyncIterable<TerminalChunk> {
+  private detaching: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
 
   constructor(
     private readonly client: SandboxClientApi,
     readonly terminalId: string,
     private readonly events: AsyncIterable<TerminalOutputEvent>,
+    readonly persistent = false,
+    readonly readOnly = false,
   ) {}
+
+  /**
+   * Leave the persistent shell running and permanently retire this handle.
+   * To close the shell later, attach again and call close() on the new handle.
+   */
+  detach(): Promise<void> {
+    if (!this.persistent || !this.client.terminalDetach) {
+      return Promise.reject(new SandboxWsError('unsupported', 'this terminal cannot detach'));
+    }
+    if (this.closing) {
+      return Promise.reject(new SandboxWsError('invalid_request', 'terminal is closing'));
+    }
+    this.detaching ??= this.client.terminalDetach(this.terminalId).catch((error: unknown) => {
+      this.detaching = undefined;
+      throw error;
+    });
+    return this.detaching;
+  }
+
+  private controlError(): SandboxWsError | undefined {
+    if (this.readOnly) return new SandboxWsError('invalid_request', 'terminal attachment is read-only');
+    if (this.detaching) return new SandboxWsError('invalid_request', 'terminal is detached');
+    return undefined;
+  }
 
   async write(data: string | Uint8Array): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     for (let offset = 0; offset < bytes.length; offset += MAX_TERMINAL_INPUT_BYTES) {
+      const error = this.controlError();
+      if (error) throw error;
       await this.client.terminalInput(this.terminalId, bytes.subarray(offset, offset + MAX_TERMINAL_INPUT_BYTES));
     }
   }
 
   async resize(cols: number, rows: number): Promise<void> {
+    const error = this.controlError();
+    if (error) throw error;
     await this.client.terminalResize(this.terminalId, cols, rows);
   }
 
   /** Ends the terminal. Safe to call more than once. */
   close(): Promise<void> {
+    const error = this.controlError();
+    if (error) return Promise.reject(error);
     this.closing ??= this.client.terminalClose(this.terminalId).catch((error: unknown) => {
       this.closing = undefined;
       throw error;

@@ -7,7 +7,7 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::{
     ModelFailureDiagnostic, ModelId, RouteRecoveryStatus, ToolActivityKind, ToolCallId, ToolLifecycleEvent, ToolName,
-    ToolStatus,
+    ToolOutcomeKind, ToolStatus,
 };
 
 use crate::loop_state::{TurnLoopStart, TurnLoopState};
@@ -304,4 +304,38 @@ fn a_row_nothing_claims_is_closed_as_never_having_run() {
     .expect("an answer the turn could accept");
 
     assert_eq!(rows.events.borrow().len(), 1);
+}
+
+#[test]
+fn a_row_for_a_call_the_answer_dropped_is_closed_as_never_having_run() {
+    let config = a_config();
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    let screen = Screen::default();
+    let rows = Rows::default();
+    let mut statuses = a_started_row(&rows, "declined");
+    let mut line = RouteRecoveryLine::new();
+
+    block_on(accept_answer(
+        AcceptedAnswerSeams {
+            turn: TurnId::new(7),
+            recovery_line: &mut line,
+            statuses: &screen,
+            rows: &mut statuses,
+            lifecycle: &rows,
+            registry: &Registry::new(),
+        },
+        &mut state,
+        AbandonedToolStart::default(),
+        &[a_call("answered")],
+    ))
+    .expect("an answer the turn could accept");
+
+    let events = rows.events.borrow();
+    let [ToolLifecycleEvent::Terminal(finished)] = events.as_slice() else {
+        panic!("one ending for the dropped call's row, got {events:?}");
+    };
+    assert_eq!(finished.id.call.as_str(), "declined");
+    assert_eq!(finished.outcome.kind, ToolOutcomeKind::Failed);
+    assert_eq!(finished.outcome.summary, "read_file did not run: the answer dropped it");
 }

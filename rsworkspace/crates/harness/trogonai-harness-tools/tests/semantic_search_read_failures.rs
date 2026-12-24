@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Registered keyword searches distinguish unreadable files from absent matches.
 
 use std::path::PathBuf;

@@ -136,6 +136,7 @@ fn wakeup_subject(id: &ScheduleId) -> String {
 
 fn create_schedule(id: ScheduleId, status: ScheduleEventStatus) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id,
         status,
         schedule: Schedule::rrule("2026-06-15T18:00:00Z", "FREQ=DAILY;COUNT=2", Some("UTC".to_string())).unwrap(),

@@ -74,7 +74,7 @@ pub(super) async fn settle(
     if handles.is_empty() {
         return Ok(SettledMentions::default());
     }
-    let actors: Vec<_> = actor_directory(reads, caller, scope)
+    let actors: Vec<_> = Box::pin(actor_directory(reads, caller, scope))
         .await?
         .into_values()
         .filter_map(|view| {
@@ -139,7 +139,7 @@ fn resolve(
         [only] => Some(*only),
         _ => thread.and_then(|thread| {
             let mut wrote = full.iter().copied().filter(|actor| {
-                thread.state.messages.values().any(|message| {
+                thread.state.messages().any(|message| {
                     let metadata = thread.messages.get(&message.id);
                     bound_actor_ref(
                         reads,
@@ -177,12 +177,16 @@ fn resolve(
 }
 
 pub(super) fn imported_text<'a>(reads: &Reads, message: &'a Message, workload: Option<bool>) -> Cow<'a, str> {
-    let text = message.content.as_ref().map_or("", |content| content.markdown.as_str());
+    let text = message
+        .content
+        .as_option()
+        .map_or("", |content| content.markdown.as_str());
     if workload != Some(true) {
         return Cow::Borrowed(text);
     }
     let mentioned: BTreeMap<_, _> = message
         .mentioned_profiles()
+        .into_iter()
         .map(|(id, actor)| (id.as_str(), actor))
         .collect();
     if mentioned.is_empty() {

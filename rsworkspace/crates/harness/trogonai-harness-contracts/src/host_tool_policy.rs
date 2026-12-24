@@ -8,6 +8,9 @@ impl ToolConcurrencyCapacity {
     /// Hard ceiling for an embedding's declared read capacity.
     pub const MAX: usize = 64;
 
+    /// One call at a time.
+    pub const SERIAL: Self = Self(std::num::NonZeroUsize::MIN);
+
     /// Validates a nonzero capacity within the broker's hard ceiling.
     pub fn new(value: usize) -> Result<Self, InvalidToolConcurrencyCapacityError> {
         if value > Self::MAX {
@@ -27,7 +30,8 @@ impl ToolConcurrencyCapacity {
 
 impl Default for ToolConcurrencyCapacity {
     fn default() -> Self {
-        Self(std::num::NonZeroUsize::new(8).expect("nonzero default capacity"))
+        // Eight active calls.
+        Self(std::num::NonZeroUsize::MIN.saturating_add(7))
     }
 }
 
@@ -56,6 +60,21 @@ pub enum HostToolConcurrency {
     Serial,
     /// Independent reads share a group within this capacity.
     BoundedRead(ToolConcurrencyCapacity),
+}
+
+impl HostToolConcurrency {
+    /// What the host schedules for a tool that declares no concurrency:
+    /// read-only calls that are safe to repeat share a read group at the
+    /// host's default capacity, and every other call runs alone.
+    #[must_use]
+    pub fn host_default(effect: HostToolEffect, replay: HostToolReplayPolicy) -> Self {
+        match (effect, replay) {
+            (HostToolEffect::ReadOnly, HostToolReplayPolicy::Idempotent) => {
+                Self::BoundedRead(ToolConcurrencyCapacity::default())
+            }
+            _ => Self::Serial,
+        }
+    }
 }
 
 /// Whether the same admitted call identity may execute again.

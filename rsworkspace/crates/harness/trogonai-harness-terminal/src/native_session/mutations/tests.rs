@@ -18,7 +18,7 @@ use trogonai_harness_host::terminal_session::TerminalEvents;
 use super::*;
 use crate::attention::ActorRole;
 use crate::authority::{AuthorityGeneration, AuthorityGrant, HolderProof, Principal, ProcessOwner};
-use crate::input::Signal;
+use crate::input::{NamedKey, Signal};
 use crate::request::{StartPersistence, WriteIntent};
 use crate::shell::Backend as SessionBackend;
 use crate::store::durable_session::CreateInput;
@@ -302,16 +302,42 @@ fn revoke_authorizes_and_clears_the_claim() {
     assert_eq!(ActorRole::Human, authorization.actor);
 }
 
+fn native(handle: &dyn TerminalHandle, cursor_keys: CursorKeyMode) -> WriteTarget<'_> {
+    WriteTarget::Native { handle, cursor_keys }
+}
+
+#[test]
+fn native_write_sends_arrows_in_the_mode_the_program_asked_for() {
+    for (cursor_keys, expected) in [
+        (CursorKeyMode::Normal, b"\x1b[B\r".to_vec()),
+        (CursorKeyMode::Application, b"\x1bOB\r".to_vec()),
+    ] {
+        let pty = RecordingPty::new();
+        let payload = WritePayload::Keys(vec![NamedKey::ArrowDown, NamedKey::Enter]);
+
+        let accepted = block_on(dispatch_write(native(&pty, cursor_keys), &payload)).expect("writes");
+
+        assert_eq!(expected.len() as u32, accepted);
+        assert_eq!(
+            vec![expected],
+            *pty.written.lock().expect("the test never poisons this lock")
+        );
+    }
+}
+
 #[test]
 fn native_write_delivers_bytes_through_the_pty_seam() {
     let pty = RecordingPty::new();
     let payload = WritePayload::text("hi").expect("well-formed text");
 
-    let accepted = block_on(dispatch_write(WriteTarget::Native(&pty), &payload)).expect("writes");
+    let accepted = block_on(dispatch_write(native(&pty, CursorKeyMode::Normal), &payload)).expect("writes");
 
-    assert_eq!(encode_write_payload(&payload).len() as u32, accepted);
     assert_eq!(
-        vec![encode_write_payload(&payload)],
+        encode_write_payload(&payload, CursorKeyMode::Normal).len() as u32,
+        accepted
+    );
+    assert_eq!(
+        vec![encode_write_payload(&payload, CursorKeyMode::Normal)],
         *pty.written.lock().expect("the test never poisons this lock")
     );
 }
@@ -321,8 +347,8 @@ fn native_write_reports_a_failed_pty() {
     let pty = RecordingPty::failing_write();
     let payload = WritePayload::text("hi").expect("well-formed text");
 
-    let error =
-        block_on(dispatch_write(WriteTarget::Native(&pty), &payload)).expect_err("a failed pty write is reported");
+    let error = block_on(dispatch_write(native(&pty, CursorKeyMode::Normal), &payload))
+        .expect_err("a failed pty write is reported");
 
     assert!(matches!(
         error,

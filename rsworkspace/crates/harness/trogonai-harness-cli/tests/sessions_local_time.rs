@@ -1,12 +1,16 @@
 //! `trogonai-agent sessions` reads a person's own clock: the "updated" stamp is shown in
 //! the zone `TZ` names, with its abbreviation, while stored and JSON times stay
 //! in UTC.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 
 const JULY_2024_MS: i64 = 1_720_000_000_000;
 const NOVEMBER_2023_MS: i64 = 1_700_000_060_000;
@@ -62,7 +66,7 @@ impl Workspace {
         )
     )]
     fn sessions(&self, time_zone: &str, extra: &[&str]) -> String {
-        let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let output = Command::new(agent_binary::path())
             .arg("sessions")
             .args(extra)
             .env_clear()

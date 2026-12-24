@@ -58,13 +58,37 @@ the last segment of the tool name, so `github:open-telemetry/weaver` provides
 `weaver`. A `filter_bins` option names it instead with its first entry, and an
 `exe` option overrides both.
 
-The Rust toolchain supports macOS ARM64 and Linux x86-64 hosts. Each target
-in the rust entry's `targets` option, such as
+The Rust toolchain supports macOS ARM64 and Linux ARM64 and x86-64 hosts. Each
+target in the rust entry's `targets` option, such as
 `rust = { version = "...", targets = "wasm32-unknown-unknown" }`, also gets
 `@mise_rust//:rust_toolchain_<target>`, which compiles for that target on the
 host. Register it next to `@mise_rust//:rust_toolchain`. Only
 `wasm32-unknown-unknown` and `wasm32-wasip2` are supported so far. The Node.js
 toolchain supports macOS and Linux hosts on ARM64 and x86-64.
+
+Extra Rust channels can declare the cross-compilation targets installed for
+that same toolchain:
+
+```starlark
+mise.rust_channel(
+    name = "mise_rust_nightly",
+    channel = "nightly",
+    version = "nightly-2026-04-16",
+    targets = ["wasm32-unknown-unknown"],
+)
+use_repo(mise, "mise_rust_nightly", "mise_rust_nightly_toolchains")
+register_toolchains(
+    "@mise_rust_nightly_toolchains//:rust_toolchain",
+    "@mise_rust_nightly_toolchains//:cargo_toolchain",
+    "@mise_rust_nightly_toolchains//:rust_toolchain_wasm32-unknown-unknown",
+)
+```
+
+Register these channel declarations before the default toolchains. Selecting
+that channel then uses the same compiler for host procedural macros and their
+cross-compiled consumers. Install each target for the declared toolchain
+before using it, for example with
+`rustup target add wasm32-unknown-unknown --toolchain nightly-2026-04-16`.
 
 Bazel does not watch files in repositories that another module extension
 creates, so crate_universe keeps its cached resolution when the Rust pin

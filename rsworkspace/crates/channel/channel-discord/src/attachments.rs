@@ -5,8 +5,6 @@ use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 use twilight_model::channel::Message;
 use twilight_model::channel::message::MessageFlags;
 
-use crate::constants::UNTYPED;
-
 /// One file in a message: what the bridge announces, and where Discord serves
 /// it.
 #[derive(Clone)]
@@ -36,36 +34,20 @@ pub fn attachments_of(message: &Message) -> Vec<DiscordAttachment> {
     message
         .attachments
         .iter()
-        .filter_map(|attachment| {
-            // A media type Discord gives none, or one that is not one, is
-            // untyped; `UNTYPED` always is one, so no file is skipped.
-            let mime = attachment
-                .content_type
-                .as_deref()
-                .and_then(|raw| MimeType::new(raw).ok())
-                .or_else(|| MimeType::new(UNTYPED).ok())?;
-            Some(DiscordAttachment {
+        .map(|attachment| {
+            let mime = MimeType::or_untyped(attachment.content_type.as_deref());
+            // A voice message is Discord's recorded speech, flagged on the
+            // message, not on its audio file.
+            let kind = AttachmentKind::of(&mime, voice);
+            DiscordAttachment {
                 attachment: Attachment {
-                    kind: kind_of(attachment.content_type.as_deref(), voice),
+                    kind,
                     mime,
                     size: Some(attachment.size),
                     platform_ref: PlatformRef::from(attachment.id.get()),
                 },
                 url: attachment.url.clone(),
-            })
+            }
         })
         .collect()
-}
-
-/// The kind of a file of media type `content_type`. A voice message is
-/// Discord's recorded speech, flagged on the message, not on its audio file.
-fn kind_of(content_type: Option<&str>, voice: bool) -> AttachmentKind {
-    let family = content_type.and_then(|raw| raw.split('/').next()).unwrap_or_default();
-    match family {
-        "audio" if voice => AttachmentKind::Voice,
-        "audio" => AttachmentKind::Audio,
-        "image" => AttachmentKind::Image,
-        "video" => AttachmentKind::Video,
-        _ => AttachmentKind::Document,
-    }
 }

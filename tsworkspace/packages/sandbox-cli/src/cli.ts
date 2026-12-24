@@ -18,8 +18,11 @@ import {
   registerRemoveCommand,
   registerStopCommand,
 } from './commands/lease.js';
+import { registerLifecycleCommands } from './commands/lifecycle.js';
 import { registerSessionsCommand } from './commands/sessions.js';
 import { registerSnapshotsCommand, registerTagsCommand } from './commands/snapshots.js';
+import { registerStatusCommand } from './commands/status.js';
+import { registerUsageCommands } from './commands/usage.js';
 import { DEFAULT_PROFILE_NAME } from './config.js';
 
 function splitOnDoubleDash(argv: string[]): { before: string[]; after: string[] } {
@@ -70,8 +73,10 @@ export async function runCli(argv: string[]): Promise<number> {
   registerConfigCommand(program);
   registerCreateCommand(program);
   registerListCommand(program);
+  registerStatusCommand(program);
   registerForkCommand(program);
   registerStopCommand(program);
+  registerLifecycleCommands(program);
   registerRemoveCommand(program);
   registerExtendCommand(program);
   registerDomainCommand(program);
@@ -83,6 +88,7 @@ export async function runCli(argv: string[]): Promise<number> {
   registerCopyCommand(program);
   registerDrivesCommand(program);
   registerSnapshotsCommand(program);
+  registerUsageCommands(program);
   registerTagsCommand(program);
   registerSessionsCommand(program);
   registerUserCommand(program);

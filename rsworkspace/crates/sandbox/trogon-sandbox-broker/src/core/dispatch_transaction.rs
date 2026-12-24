@@ -37,6 +37,9 @@ pub(super) struct TargetedAdmission {
     pub reservation: Option<crate::worker_registry::WorkerReservation>,
     /// Told the lease id once the attempt is journaled.
     pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
+    /// The quota receipt this create already holds under the attempt id.
+    /// The attempt takes it over instead of reserving a second one.
+    pub held_quota: Option<AttemptQuotaReservation>,
 }
 
 mod cancel;
@@ -135,6 +138,33 @@ impl BrokerCore {
         }
     }
 
+    /// Answers a repeated request from the grant it was first given: the
+    /// grant while its lease lives, or `IdempotencyKeyLeaseEnded` once the
+    /// lease was released or expired. Both the legacy grant cache and a
+    /// finished create operation are written after the active record, so a
+    /// missing record means the lease is gone. The live lease's record is left
+    /// in `replayed`, for the capabilities step to reuse instead of reading
+    /// the active record again.
+    pub(super) async fn replay_cached_grant(
+        &self,
+        cached: LeaseGranted,
+        replayed: &mut Option<LeaseRecord>,
+    ) -> LeaseResponse {
+        match self.active_leases.get(&cached.lease_id).await {
+            Ok(Some(record)) if !lease_ended(&record, SystemTime::now()) => {
+                *replayed = Some(record);
+                LeaseResponse::Granted(LeaseGranted {
+                    created: LeaseCreation::Existing,
+                    ..cached
+                })
+            }
+            Ok(_) => key_lease_ended(cached.lease_id),
+            Err(error) => LeaseResponse::Denied(backend(format!(
+                "active lease lookup for a cached grant failed: {error}"
+            ))),
+        }
+    }
+
     pub(super) async fn attempt_response(&self, record: LeaseRecord) -> LeaseResponse {
         // Only a journaled dispatch is re-sent until it settles; one that never
         // got that far waits for its deadline, so it is not "launching". The
@@ -143,12 +173,59 @@ impl BrokerCore {
         if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
             return launching(record.lease_id);
         }
-        if let Err(error) = self.active_leases.put(&record).await {
+        // An ended attempt is never put back in the index: a repeat of its
+        // request learns that its key is spent.
+        if record.is_stopped() {
+            return key_lease_ended(record.lease_id);
+        }
+        let current = async {
+            match self.active_leases.get(&record.lease_id).await? {
+                Some(current) => Ok(Some(current)),
+                None if record.deadline <= SystemTime::now() => Ok(None),
+                None => self.active_leases.get_or_insert(&record).await.map(Some),
+            }
+        }
+        .await;
+        let current = match current {
+            Ok(Some(current)) => current,
+            Ok(None) => return key_lease_ended(record.lease_id),
+            Err(error) => {
+                return LeaseResponse::Denied(LeaseError::Backend {
+                    message: format!("dispatch journal index recovery failed: {error}"),
+                });
+            }
+        };
+        let same_admission = record
+            .dispatch_attempt
+            .as_ref()
+            .zip(current.dispatch_attempt.as_ref())
+            .is_some_and(|(journal, indexed)| journal.required_cpu_time_limit == indexed.required_cpu_time_limit);
+        if !same_assignment(&record, &current) || !same_admission || record.sandbox_id != current.sandbox_id {
             return LeaseResponse::Denied(LeaseError::Backend {
-                message: format!("dispatch journal index recovery failed: {error}"),
+                message: DispatchTransactionError::LeaseChanged.to_string(),
             });
         }
-        if record.status == LeaseStatus::Running {
+        let now = SystemTime::now();
+        if lease_ended(&current, now) {
+            return key_lease_ended(current.lease_id);
+        }
+        // A paused or suspended lease past its reap time is not running, but
+        // its key's lease has not ended either.
+        if current.deadline <= now {
+            return LeaseResponse::Denied(LeaseError::LeaseNotRunning {
+                lease_id: current.lease_id,
+            });
+        }
+        let live = |record: &LeaseRecord| {
+            record.status == LeaseStatus::Running
+                && !record.is_stopped()
+                && record
+                    .dispatch_attempt
+                    .as_ref()
+                    .is_some_and(|attempt| !attempt.sandbox_lost)
+        };
+        if live(&record) && live(&current) {
+            let record = current;
             return LeaseResponse::Granted(LeaseGranted {
                 entity_id: record.entity_id.clone(),
                 operation_id: None,
@@ -163,9 +240,10 @@ impl BrokerCore {
         }
         LeaseResponse::Denied(LeaseError::Backend {
             message: format!(
-                "dispatch attempt for lease {} is {:?}; inspect or cancel that lease before retrying",
+                "dispatch attempt for lease {} cannot be replayed (journal: {:?}, active: {:?}); inspect or cancel that lease before retrying",
                 record.lease_id.as_str(),
-                record.status
+                record.status,
+                current.status
             ),
         })
     }

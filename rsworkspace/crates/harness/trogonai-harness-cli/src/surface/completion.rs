@@ -103,12 +103,12 @@ fn render_agent_names(shell: Shell, registry: TopLevelRegistry, interactive: boo
     for setting in SETTINGS {
         let values = value_choices(setting.kind);
         if !values.is_empty() {
-            writeln!(output, "    {}) printf '%s\\n' {} ;;", quote(setting.key), values).unwrap();
+            let _ = writeln!(output, "    {}) printf '%s\\n' {} ;;", quote(setting.key), values);
         }
     }
     output.push_str("  esac\n}\n__trogonai_assignment() {\n  local raw=$1 prefix=$2 key\n  case \"$raw\" in\n    *=*) key=${raw%%=*}; __trogonai_config_values \"$key\" | while IFS= read -r value; do printf '%s%s=%s\\n' \"$prefix\" \"$key\" \"$value\"; done ;;\n    *) printf '%s\\n'");
     for key in &keys {
-        write!(output, " {}", quote(key)).unwrap();
+        let _ = write!(output, " {}", quote(key));
     }
     output.push_str(" | while IFS= read -r key; do printf '%s%s=\\n' \"$prefix\" \"$key\"; done ;;\n  esac\n}\n");
     output.push_str("__trogonai_candidates() {\n  local current=$1 command='' verb='' key='' previous='' skip='' scope='' word\n  shift\n  for word in \"$@\"; do\n    if [ -n \"$skip\" ]; then skip=''; previous=$word; continue; fi\n    case \"$word\" in\n      --) return ;;\n      --project|--workspace) scope=$word ;;\n");
@@ -128,22 +128,21 @@ fn render_agent_names(shell: Shell, registry: TopLevelRegistry, interactive: boo
         .chain(["--config"])
         .collect::<BTreeSet<_>>();
     for flag in value_flags {
-        writeln!(output, "      {}) skip=1 ;;", quote(flag)).unwrap();
+        let _ = writeln!(output, "      {}) skip=1 ;;", quote(flag));
     }
     output.push_str("      -*) ;;\n      *) if [ -z \"$command\" ]; then command=$word; elif [ -z \"$verb\" ]; then verb=$word; elif [ -z \"$key\" ]; then key=$word; fi ;;\n    esac\n    previous=$word\n  done\n  case \"$previous\" in\n    --config) __trogonai_assignment \"$current\" ''; return ;;\n    --permission-mode) printf '%s\\n' ask auto full-access; return ;;\n    --effort) printf '%s\\n' auto; return ;;\n  esac\n  case \"$current\" in --config=*) __trogonai_assignment \"${current#--config=}\" '--config='; return ;; esac\n  if [ \"$command\" = config ] && [ -n \"$scope\" ] && { [ \"$verb\" = set ] || [ \"$verb\" = unset ]; }; then return; fi\n  case \"$command\" in\n");
-    writeln!(
+    let _ = writeln!(
         output,
         "    '') printf '%s\\n' {} ;;",
         commands.iter().map(|word| quote(word)).collect::<Vec<_>>().join(" ")
-    )
-    .unwrap();
+    );
     output.push_str("    config)\n      case \"$verb\" in\n        '') printf '%s\\n' list get set unset schema ;;\n        get|unset) printf '%s\\n'");
     for key in &keys {
-        write!(output, " {}", quote(key)).unwrap();
+        let _ = write!(output, " {}", quote(key));
     }
     output.push_str(" ;;\n        set)\n          case \"$key\" in\n            '') printf '%s\\n'");
     for key in &keys {
-        write!(output, " {}", quote(key)).unwrap();
+        let _ = write!(output, " {}", quote(key));
     }
     output.push_str(" ;;\n");
     for setting in SETTINGS {
@@ -153,13 +152,12 @@ fn render_agent_names(shell: Shell, registry: TopLevelRegistry, interactive: boo
             SettingValueKind::Theme => "light dark",
             _ => continue,
         };
-        writeln!(
+        let _ = writeln!(
             output,
             "            {}) printf '%s\\n' {} ;;",
             quote(setting.key),
             values
-        )
-        .unwrap();
+        );
     }
     output.push_str("          esac ;;\n      esac ;;\n    completion) printf '%s\\n' bash zsh fish ;;\n");
     for spec in registry.specs {
@@ -171,17 +169,16 @@ fn render_agent_names(shell: Shell, registry: TopLevelRegistry, interactive: boo
         if flags.is_empty() {
             continue;
         }
-        writeln!(
+        let _ = writeln!(
             output,
             "    {}) printf '%s\\n' {} ;;",
             quote(spec.token),
             flags.iter().map(|flag| quote(flag)).collect::<Vec<_>>().join(" ")
-        )
-        .unwrap();
+        );
     }
     output.push_str("  esac\n  case \"$current\" in -*) printf '%s\\n'");
     for flag in registry.flags.iter().flat_map(|flag| flags(flag.usage)) {
-        write!(output, " {}", quote(flag)).unwrap();
+        let _ = write!(output, " {}", quote(flag));
     }
     output.push_str(" ;; esac\n}\n");
     match shell {
@@ -266,19 +263,17 @@ fn render_fish(registry: TopLevelRegistry, commands: &BTreeSet<&str>) -> String 
         )
         .chain(["--config"])
         .collect::<BTreeSet<_>>();
-    writeln!(
+    let _ = writeln!(
         output,
         "      case {}\n        set skip 1",
         value_flags.iter().map(|flag| quote(flag)).collect::<Vec<_>>().join(" ")
-    )
-    .unwrap();
+    );
     output.push_str("      case '-*'\n      case '*'\n        echo $word\n    end\n  end\nend\nfunction __trogonai_context\n  set -l words (__trogonai_positions)\n  if contains -- __ended $words\n    return 1\n  end\n  test (count $words) -eq $argv[1]; or return 1\n  if test (count $argv) -gt 1\n    test \"$words[1]\" = \"$argv[2]\"; or return 1\n  end\n  if test (count $argv) -gt 2\n    contains -- $words[2] $argv[3..-1]; or return 1\n  end\nend\ncomplete -c trogonai-agent -f\n");
-    writeln!(
+    let _ = writeln!(
         output,
         "complete -c trogonai-agent -n '__trogonai_context 0' -a {}",
         quote(&commands.iter().copied().collect::<Vec<_>>().join(" "))
-    )
-    .unwrap();
+    );
     for spec in registry.specs {
         for option in spec.options {
             for flag in flags(option.flag) {
@@ -297,14 +292,13 @@ fn render_fish(registry: TopLevelRegistry, commands: &BTreeSet<&str>) -> String 
                 } else {
                     ""
                 };
-                writeln!(
+                let _ = writeln!(
                     output,
                     "complete -c trogonai-agent -n {} {switch} {}{required} -d {}",
                     quote(&format!("__fish_seen_subcommand_from {}", spec.token)),
                     quote(name),
                     quote(option.description)
-                )
-                .unwrap();
+                );
             }
         }
     }
@@ -318,42 +312,40 @@ fn render_fish(registry: TopLevelRegistry, commands: &BTreeSet<&str>) -> String 
             } else {
                 ""
             };
-            writeln!(
+            let _ = writeln!(
                 output,
                 "complete -c trogonai-agent -l {}{required} -d {}",
                 quote(name),
                 quote(flag.description)
-            )
-            .unwrap();
+            );
         }
     }
     output.push_str("function __trogonai_assignments\n  set -l raw (string replace -r '^--config=' '' -- (commandline -ct))\n  set -l key (string split -m1 = -- $raw)[1]\n  if string match -q '*=*' -- $raw\n    switch $key\n");
     for setting in SETTINGS {
         let values = value_choices(setting.kind);
         if !values.is_empty() {
-            writeln!(output, "      case {}", quote(setting.key)).unwrap();
+            let _ = writeln!(output, "      case {}", quote(setting.key));
             for value in values.split_whitespace() {
-                writeln!(output, "        echo {}", quote(&format!("{}={value}", setting.key))).unwrap();
+                let _ = writeln!(output, "        echo {}", quote(&format!("{}={value}", setting.key)));
             }
         }
     }
     output.push_str("    end\n  else\n");
     for setting in SETTINGS {
-        writeln!(output, "    echo {}", quote(&format!("{}=", setting.key))).unwrap();
+        let _ = writeln!(output, "    echo {}", quote(&format!("{}=", setting.key)));
     }
     output.push_str("  end\nend\ncomplete -c trogonai-agent -l config -r -a '(__trogonai_assignments)'\n");
     output.push_str("complete -c trogonai-agent -n '__trogonai_context 1 config' -a 'list get set unset schema'\ncomplete -c trogonai-agent -n '__trogonai_context 1 completion' -a 'bash zsh fish'\n");
     let keys = SETTINGS.iter().map(|setting| setting.key).collect::<Vec<_>>().join(" ");
-    writeln!(
+    let _ = writeln!(
         output,
         "complete -c trogonai-agent -n '__trogonai_context 2 config get set unset' -a {}",
         quote(&keys)
-    )
-    .unwrap();
+    );
     for setting in SETTINGS {
         let values = value_choices(setting.kind);
         if !values.is_empty() {
-            writeln!(
+            let _ = writeln!(
                 output,
                 "complete -c trogonai-agent -n {} -a {}",
                 quote(&format!(
@@ -361,8 +353,7 @@ fn render_fish(registry: TopLevelRegistry, commands: &BTreeSet<&str>) -> String 
                     quote(setting.key)
                 )),
                 quote(values)
-            )
-            .unwrap();
+            );
         }
     }
     output.push_str("complete -c trogonai -w trogonai-agent\n");

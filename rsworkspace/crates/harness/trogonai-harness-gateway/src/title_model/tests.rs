@@ -9,7 +9,7 @@ fn each_built_in_route_is_titled_with_its_own_title_model() {
 
 #[test]
 fn a_configured_provider_spends_no_model_call_on_a_title() {
-    let configured = ProviderId::parse("homelab").expect("a configured id");
+    let configured = ProviderId::parse("in-house").expect("a configured id");
     assert!(matches!(configured, ProviderId::Configured(_)));
     assert_eq!(title_model(configured), None);
 }

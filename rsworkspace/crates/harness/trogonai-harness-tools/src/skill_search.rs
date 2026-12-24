@@ -83,7 +83,7 @@ fn render_projected_search(
             page.total_matches,
             next_cursor.as_deref(),
         )?;
-        let tool = ToolName::new(TOOL).expect("static tool name");
+        let tool = const { ToolName::from_static(TOOL) };
         let projected = prepare_with_truncation(&tool, &raw, OutputLimit { max_bytes });
         let check = check_projection(
             projected.as_str(),

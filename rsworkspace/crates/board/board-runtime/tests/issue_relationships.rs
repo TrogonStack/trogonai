@@ -13,7 +13,7 @@ use board_runtime::{
     feed::{EventFilter, Feed, FeedPayload},
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000010";
+const BOARD: &str = "brd_01jd0000000000000000000010";
 
 fn caller(id: &str) -> Caller {
     Caller {
@@ -256,7 +256,7 @@ async fn ordered_hierarchy_dependency_and_duplicate_views_respect_visibility_aft
         (1, 50)
     );
     let filter = EventFilter {
-        thread: Some(parent.id.clone()),
+        thread: Some(parent.thread_id.clone()),
         kinds: ["issue.child_placed".into()].into(),
         ..Default::default()
     };
@@ -266,6 +266,8 @@ async fn ordered_hierarchy_dependency_and_duplicate_views_respect_visibility_aft
         .unwrap();
     assert_eq!(feed.len(), 3);
     for record in feed {
+        let payload = serde_json::to_value(&record.event).unwrap();
+        assert!(payload.pointer("/event/change/ChildPlaced").is_some());
         let FeedPayload::IssueRelationship { change, .. } = record.event else {
             panic!("expected relationship event")
         };

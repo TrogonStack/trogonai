@@ -23,8 +23,6 @@ cargo_build_script(
 workspace_crate(
     build_script = ":board-mcp_bs",
     compile_data = ["//rsworkspace/crates/board/board-client:openapi.yaml"],
-    data = ["@mise//tools/nats-server"],
-    env = {"BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)"},
     integration_tests = {
         "stdio": {"tags": ["requires-network"]},
     },

@@ -1,0 +1,12 @@
+{
+  "schedule": {
+    "seed": 3,
+    "mode": "Normal",
+    "events": [
+      [1, "Create"],
+      [3, {"Race": {"paused": 0, "revision": 2}}],
+      [4, {"Read": {"revision": 2}}]
+    ]
+  },
+  "expected": null
+}

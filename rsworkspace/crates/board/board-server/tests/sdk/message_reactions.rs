@@ -10,8 +10,8 @@ use ulid::Ulid;
 async fn general_message_reactions_are_normalized_authorized_and_replayable() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -20,7 +20,7 @@ async fn general_message_reactions_are_normalized_authorized_and_replayable() ->
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     owner
         .mutate_board(api::MutateBoardRequest {
@@ -31,7 +31,7 @@ async fn general_message_reactions_are_normalized_authorized_and_replayable() ->
         .await?;
 
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let root = http
         .post(format!("{base}/messages:write"))
         .bearer_auth(&auth.owner)

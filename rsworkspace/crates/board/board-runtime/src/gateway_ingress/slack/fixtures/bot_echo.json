@@ -1,0 +1,17 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "subtype": "bot_message",
+    "channel": "C0123",
+    "user": "U0BOT",
+    "bot_id": "B0BOT",
+    "ts": "1730000006.000700",
+    "text": "Board echo",
+    "event_ts": "1730000006.000700"
+  },
+  "event_id": "Ev0130",
+  "event_time": 1730000006
+}

@@ -1,3 +1,5 @@
+use trogonai_harness_types::ToolName;
+
 /// What the model is told when a preparation and a call have come apart.
 pub(super) const STALE_PREPARATION: &str = "prepared file mutation no longer matches tool call";
 
@@ -8,4 +10,4 @@ pub(super) const UNREPRESENTABLE_SCOPE: &str = "file mutation permission scope c
 ///
 /// Telling the model the file already holds what it asked for is telling it what
 /// the file holds, which is a read.
-pub(super) const DISCLOSING_TOOL: &str = "read_file";
+pub(super) const DISCLOSING_TOOL: ToolName = ToolName::from_static("read_file");

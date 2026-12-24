@@ -4,6 +4,11 @@
 //! and the header would name a commit the binary is not built from, which is
 //! worse than naming none.
 
+#![allow(
+    clippy::disallowed_types,
+    reason = "wasm-host-guard bans processes in the component; this build script runs git on the build host"
+)]
+
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;

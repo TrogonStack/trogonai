@@ -186,7 +186,7 @@ export const defaultProviderPresets: readonly Preset[] = [
       binding: {
         ...emptyBindingValues,
         authenticationKind: 'stored-api-key',
-        authorization: AuthorizationScheme.BEARER_TOKEN,
+        authorization: AuthorizationScheme.X_GOOG_API_KEY,
       },
     },
   },

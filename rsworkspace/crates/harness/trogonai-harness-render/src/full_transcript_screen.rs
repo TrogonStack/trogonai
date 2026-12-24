@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use crate::assistant_wrap::LITERAL_COMMAND_ZERO_WIDTH_ROW_BYTE_LIMIT;
 use crate::assistant_wrap::wrap_literal_tool_output_interruptible;
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::code_highlight::Theme as CodeHighlightTheme;
 use crate::command_output_runtime::{
     CommandOutputBlock, CommandOutputPrunedRange, command_block_owns_entry,
@@ -1247,8 +1247,8 @@ where
             (bytes, unit_width)
         };
         while self.row_width + display_width > content_columns {
-            if self.last_space_byte.is_some() {
-                self.wrap_at_last_space()?;
+            if let Some(break_index) = self.last_space_byte {
+                self.wrap_at_last_space(break_index)?;
             } else {
                 self.emit_current_row(0)?;
             }
@@ -1272,8 +1272,7 @@ where
         Ok(())
     }
 
-    fn wrap_at_last_space(&mut self) -> Result<(), ProjectionError> {
-        let break_index = self.last_space_byte.expect("checked by caller");
+    fn wrap_at_last_space(&mut self, break_index: usize) -> Result<(), ProjectionError> {
         let mut suffix_start = break_index;
         while self.row.get(suffix_start) == Some(&b' ') {
             suffix_start += 1;
@@ -2019,8 +2018,7 @@ impl<'source> ProjectionSourceIndex<'source> {
     /// Builds an index without interruption.
     #[must_use]
     pub fn build(details: &'source [ToolDetailRecord], command_blocks: &'source [CommandOutputBlock]) -> Self {
-        Self::build_interruptible::<fn() -> bool>(details, command_blocks, None)
-            .expect("no checkpoint can report pending input")
+        Self::build_interruptible::<fn() -> bool>(details, command_blocks, None).uninterrupted()
     }
 
     /// Builds an index while polling pending input at bounded checkpoints.
@@ -2075,12 +2073,8 @@ impl<'source> ProjectionSourceIndex<'source> {
             let has_stored_result = stored_result_for_detail(detail).is_some();
             if let Some(entry_id) = detail.command_output_entry_id {
                 let output_block = index.command_block_index_for_entry(entry_id);
-                if output_block.is_none()
-                    || command_source_is_owned(
-                        detail,
-                        &command_blocks[output_block.expect("checked as present")],
-                        has_stored_result,
-                    )
+                if output_block
+                    .is_none_or(|value| command_source_is_owned(detail, &command_blocks[value], has_stored_result))
                 {
                     index.mark_command_source_owned(entry_id);
                 }
@@ -2444,19 +2438,16 @@ impl<'a> ByteUnitCursor<'a> {
             return self.unit_in_valid_run(index);
         }
 
-        let suffix = &self.bytes[index..];
-        let valid_len = std::str::from_utf8(suffix).map_or_else(|error| error.valid_up_to(), str::len);
-        if valid_len == 0 {
-            self.valid_start = index;
-            self.valid_text = "";
+        let bytes: &'a [u8] = self.bytes;
+        let valid_text = bytes[index..].utf8_chunks().next().map_or("", |chunk| chunk.valid());
+        self.valid_start = index;
+        self.valid_text = valid_text;
+        if valid_text.is_empty() {
             return ByteDisplayUnit {
                 byte_len: 1,
                 cell_width: 1,
             };
         }
-        self.valid_start = index;
-        self.valid_text =
-            std::str::from_utf8(&suffix[..valid_len]).expect("the prefix before a UTF-8 error is valid UTF-8");
         self.unit_in_valid_run(index)
     }
 
@@ -2642,8 +2633,7 @@ where
                 self.emit(&bytes[index..index + 1])?;
                 let zero_based = u32::from(self.column) - 1;
                 let next = (zero_based / 8 + 1) * 8 + 1;
-                self.column =
-                    u16::try_from(next.min(u32::from(self.columns))).expect("a column clamped to u16 remains u16");
+                self.column = u16::try_from(next).unwrap_or(u16::MAX).min(self.columns);
                 self.row_has_bytes = true;
                 index += 1;
                 continue;
@@ -2681,6 +2671,10 @@ where
         Ok(!self.window_filled())
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "only init_window and init_window_at build the walkers whose bytes are taken, and both set a window"
+    )]
     fn into_bytes(mut self) -> Vec<u8> {
         self.window.take().expect("only a window walker produces bytes").output
     }
@@ -3819,8 +3813,7 @@ pub fn render_full_semantic_arguments(
 
 /// Terminal-safes and wraps full tool output.
 pub fn append_terminal_safe_tool_output(output: &mut Vec<u8>, styles: Styles<'_>, raw: &[u8], columns: u16) {
-    append_terminal_safe_tool_output_interruptible::<fn() -> bool>(output, styles, raw, columns, None)
-        .expect("no checkpoint can report pending input");
+    append_terminal_safe_tool_output_interruptible::<fn() -> bool>(output, styles, raw, columns, None).uninterrupted();
 }
 
 /// Terminal-safes and wraps full tool output with bounded interruption checks.
@@ -3866,8 +3859,7 @@ where
 
 /// Builds the bounded terminal-safe review presentation.
 pub fn append_review_terminal_safe(output: &mut Vec<u8>, bytes: &[u8], styles: Styles<'_>, columns: u16) -> bool {
-    append_review_terminal_safe_interruptible::<fn() -> bool>(output, bytes, styles, columns, None)
-        .expect("no checkpoint can report pending input")
+    append_review_terminal_safe_interruptible::<fn() -> bool>(output, bytes, styles, columns, None).uninterrupted()
 }
 
 /// Builds the bounded terminal-safe review presentation with interruption.
@@ -4278,19 +4270,18 @@ where
         let block = &self.source_index.command_blocks[block_index];
         let detail = self.source_index.detail_for_command_block(block_index);
         let active_partial = detail.is_some_and(|value| is_active_partial_command(value, block));
-        let terminal_source = detail.is_some_and(|value| {
-            !active_partial && (stored_result_for_detail(value).is_some() || value.result.is_some())
-        });
+        let terminal_detail = detail
+            .filter(|value| !active_partial && (stored_result_for_detail(value).is_some() || value.result.is_some()));
         let stored_terminal_source = detail
             .filter(|_| !active_partial)
             .and_then(terminal_stored_command_source);
         let mut ends_with_newline = false;
-        if terminal_source {
+        if let Some(terminal_detail) = terminal_detail {
             for range in block.pruned_ranges.clone() {
                 if range.anchor_entry_id == entry_id {
                     ends_with_newline = self.append_deferred_command_range(
                         output,
-                        detail.expect("terminal source has detail"),
+                        terminal_detail,
                         range.start_record,
                         range.end_record,
                     );
@@ -4313,14 +4304,10 @@ where
                 self.error.set(Some(ProjectionError::CommandProjectionOrdinalMismatch));
                 return ends_with_newline;
             }
-            if terminal_source && ordinal > prior_ordinal {
-                let _ = self.append_deferred_command_gap(
-                    output,
-                    detail.expect("terminal source has detail"),
-                    block,
-                    prior_ordinal,
-                    ordinal,
-                );
+            if let Some(terminal_detail) = terminal_detail
+                && ordinal > prior_ordinal
+            {
+                let _ = self.append_deferred_command_gap(output, terminal_detail, block, prior_ordinal, ordinal);
             }
             let rendered =
                 render_command_output_record_with_primary_gutter(self.builder.styles(), &line.text, self.columns);
@@ -4371,12 +4358,13 @@ where
         let owned_block_index = self.source_index.command_block_index_for_detail(detail);
         let command_block_index =
             owned_block_index.filter(|&index| self.source_index.command_blocks[index].can_reconstruct_entries());
-        let deferred_command_source = owned_block_index.is_some_and(|index| {
+        let deferred_block_index = owned_block_index.filter(|&index| {
             let block = &self.source_index.command_blocks[index];
             (block.can_reconstruct_entries() || block.retention_overflow)
                 && command_deferred_anchor_entry_id(block)
                     .is_some_and(|entry_id| transcript_has_entry(self.entries, entry_id))
         });
+        let deferred_command_source = deferred_block_index.is_some();
         let full_diff_covers_arguments = self.full_diff_resolver.is_some_and(|resolver| {
             detail
                 .lifecycle_id
@@ -4392,8 +4380,9 @@ where
         }
         let authoritative_stored = stored_result_for_detail(detail);
         let review_stored = review_stored_result_for_detail(detail);
-        let active_partial = owned_block_index
-            .is_some_and(|index| is_active_partial_command(detail, &self.source_index.command_blocks[index]));
+        let active_block_index = owned_block_index
+            .filter(|&index| is_active_partial_command(detail, &self.source_index.command_blocks[index]));
+        let active_partial = active_block_index.is_some();
         let stored_result = if self.depth == DetailDepth::Review && review_stored.is_some() {
             review_stored
         } else if deferred_command_source || (self.depth == DetailDepth::Review && owned_block_index.is_some()) {
@@ -4450,9 +4439,8 @@ where
             ends_with_newline = stored.kind != StoredResultKind::ToolResult;
             self.sync_output(output);
             self.builder.append_stored_result(stored);
-        } else if deferred_command_source {
+        } else if let Some(index) = deferred_block_index {
             if self.depth == DetailDepth::Review {
-                let index = owned_block_index.expect("deferred source has a block");
                 let _ = append_review_command_block(
                     output,
                     &self.source_index.command_blocks[index],
@@ -4469,8 +4457,7 @@ where
                 }
             }
             ends_with_newline = true;
-        } else if active_partial {
-            let index = owned_block_index.expect("active command has a block");
+        } else if let Some(index) = active_block_index {
             if self.depth == DetailDepth::Review {
                 append_review_command_block(
                     output,
@@ -4701,7 +4688,10 @@ where
 }
 
 /// Builds a full-depth transcript projection.
-#[must_use]
+///
+/// # Errors
+///
+/// Returns an error when retained command records disagree about their order.
 pub fn build_projection(
     entries: &[TranscriptEntry],
     details: &[ToolDetailRecord],
@@ -4709,7 +4699,7 @@ pub fn build_projection(
     styles: Styles<'_>,
     columns: u16,
     anchor_entry_id: Option<u32>,
-) -> Projection {
+) -> Result<Projection, ProjectionError> {
     build_projection_for_depth_with_diff_resolver_interruptible::<fn() -> bool>(
         ProjectionBuild {
             entries,
@@ -4723,7 +4713,6 @@ pub fn build_projection(
         },
         None,
     )
-    .expect("no checkpoint can report pending input")
 }
 
 fn metadata_kind(entry: &TranscriptEntry) -> Option<FullTranscriptMetadataKind> {
@@ -4762,7 +4751,10 @@ fn metadata_kind(entry: &TranscriptEntry) -> Option<FullTranscriptMetadataKind> 
 }
 
 /// Builds a full-depth projection with retained full-diff resolution.
-#[must_use]
+///
+/// # Errors
+///
+/// Returns an error when retained command records disagree about their order.
 pub fn build_projection_with_diff_resolver(
     entries: &[TranscriptEntry],
     details: &[ToolDetailRecord],
@@ -4771,7 +4763,7 @@ pub fn build_projection_with_diff_resolver(
     columns: u16,
     anchor_entry_id: Option<u32>,
     full_diff_resolver: Option<&dyn FullDiffResolver>,
-) -> Projection {
+) -> Result<Projection, ProjectionError> {
     build_projection_for_depth_with_diff_resolver_interruptible::<fn() -> bool>(
         ProjectionBuild {
             entries,
@@ -4785,7 +4777,6 @@ pub fn build_projection_with_diff_resolver(
         },
         None,
     )
-    .expect("no checkpoint can report pending input")
 }
 
 /// Inputs shared by projection composition entry points.

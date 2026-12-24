@@ -1,5 +1,7 @@
 //! The kernel checkpoint envelope format must not drift by accident.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_agent::kernel_checkpoint::{self, CheckpointError};
 use trogonai_harness_types::ProviderUsage;
 

@@ -223,7 +223,10 @@ impl Driver {
                 if let Some(variable) = environment_origin(descriptor, self.environment.as_ref()) {
                     entry["origin"] = Value::from("environment");
                     entry["variable"] = to_json(&variable);
-                    entry.as_object_mut().expect("an entry is an object").remove("file");
+                    // Assigning `variable` above already made the entry an object.
+                    if let Some(fields) = entry.as_object_mut() {
+                        fields.remove("file");
+                    }
                     if variable == "TROGONAI_AGENT_THEME" {
                         let raw = self.environment.var(variable).unwrap_or_default();
                         trogonai_harness_text::theme::validate_theme_name(&raw)
@@ -320,6 +323,8 @@ fn stated(settings: &Settings, descriptor: &SettingDescriptor) -> bool {
         "context" => settings.context.is_some(),
         "max_agent_steps" => settings.max_agent_steps.is_some(),
         "max_subagent_steps" => settings.max_subagent_steps.is_some(),
+        "max_turn_tokens" => settings.max_turn_tokens.is_some(),
+        "max_session_tokens" => settings.max_session_tokens.is_some(),
         "max_running_subagents" => settings.max_running_subagents.is_some(),
         "max_tool_result_bytes" => settings.max_tool_result_bytes.is_some(),
         "slash_menu_categories" => settings.slash_menu_categories.is_some(),
@@ -351,6 +356,24 @@ fn environment_origin(descriptor: &SettingDescriptor, environment: &dyn Environm
                 .is_some() =>
         {
             Some("TROGONAI_AGENT_MAX_AGENT_STEPS")
+        }
+        "max_turn_tokens"
+            if environment
+                .var("TROGONAI_AGENT_MAX_TURN_TOKENS")
+                .as_deref()
+                .and_then(trogonai_harness_config::MaxTurnTokens::parse)
+                .is_some() =>
+        {
+            Some("TROGONAI_AGENT_MAX_TURN_TOKENS")
+        }
+        "max_session_tokens"
+            if environment
+                .var("TROGONAI_AGENT_MAX_SESSION_TOKENS")
+                .as_deref()
+                .and_then(trogonai_harness_config::MaxSessionTokens::parse)
+                .is_some() =>
+        {
+            Some("TROGONAI_AGENT_MAX_SESSION_TOKENS")
         }
         "auto_upgrade" if environment.var("TROGONAI_AGENT_AUTO_UPGRADE").as_deref() == Some("0") => {
             Some("TROGONAI_AGENT_AUTO_UPGRADE")

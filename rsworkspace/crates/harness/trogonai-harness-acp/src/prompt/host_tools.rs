@@ -61,6 +61,12 @@ impl ActiveToolSet {
                 Some(root) => handles.cfg.active_tools_at(root.as_path())?,
                 None => handles.cfg.active_tools().clone(),
             };
+            if handles.cfg.composed_tools_only {
+                return Ok(Self {
+                    registry,
+                    native_mcp: None,
+                });
+            }
             let native_mcp =
                 (handles.cfg.allow_native_tools && handles.mcp_broker.is_none() && handles.session.mcp.is_live())
                     .then(|| handles.session.mcp.clone());
@@ -96,6 +102,11 @@ impl ActiveToolSet {
                 registry.register(search).map_err(|_| ParseError::InvalidHostTool)?;
                 registry.register(select).map_err(|_| ParseError::InvalidHostTool)?;
             }
+            if let Some(earlier) = crate::prompt::session_history::offered(handles) {
+                registry
+                    .register(Arc::new(trogonai_harness_tools::SessionHistoryTool::new(earlier)))
+                    .map_err(|_| ParseError::InvalidHostTool)?;
+            }
             // Code mode reaches MCP through the session's own runtime or its
             // broker alike, and the session's language servers through `lsp`.
             // Advertised only when the host has a script sandbox, because the
@@ -123,7 +134,8 @@ impl ActiveToolSet {
                     &mut registry,
                     provider.clone(),
                     connection.subagent_worktrees && handles.host.platform.process().is_some(),
-                );
+                )
+                .map_err(|_| ParseError::InvalidHostTool)?;
             }
             if handles.cfg.allow_native_tools {
                 register_shell_tool(&mut registry, handles);
@@ -211,9 +223,24 @@ where
             reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
         )
     )]
+    let shell_session = Arc::new(shell_tool.session());
+    #[cfg_attr(
+        all(unix, not(target_arch = "wasm32")),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
+        )
+    )]
     let shell_tool = Arc::new(shell_tool);
     if let Err(error) = registry.register(shell_tool) {
         trogonai_harness_host::trace_log!(handles.host.tracer, "acp", "shell tool registration failed err={error}");
+    }
+    if let Err(error) = registry.register(shell_session) {
+        trogonai_harness_host::trace_log!(
+            handles.host.tracer,
+            "acp",
+            "shell_session tool registration failed err={error}"
+        );
     }
 }
 

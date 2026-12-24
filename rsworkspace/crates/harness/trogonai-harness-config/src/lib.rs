@@ -40,6 +40,7 @@ pub mod sound;
 pub mod stable_prompt;
 pub mod startup_status;
 pub mod steps;
+pub mod turn_tokens;
 
 pub mod workspace_directories;
 
@@ -83,8 +84,8 @@ pub use project_mcp::{
     load_project_mcp_choices, load_project_mcp_choices_from_store,
 };
 pub use prompt::{
-    ModelPromptOverlay, PromptPolicy, RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL,
-    RESPONSE_LANGUAGE_FAILURE_NOTICE,
+    PromptPolicy, PromptScope, RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL,
+    RESPONSE_LANGUAGE_FAILURE_NOTICE, ResolvedPrompt,
 };
 pub use provider_prompt::{
     ProviderPrompt, build_provider_prompt, build_provider_prompt_for_compaction_window,
@@ -128,5 +129,6 @@ pub use skill_authorities::{
 pub use sound::SoundLevel;
 pub use stable_prompt::{StablePromptSections, append_stable_prompt_context};
 pub use startup_status::{StartupStatusReader, StartupStatusSettings};
-pub use steps::{DEFAULT_SUBAGENT_STEPS, MaxAgentSteps};
+pub use steps::{DEFAULT_HEADLESS_STEPS, DEFAULT_SUBAGENT_STEPS, MaxAgentSteps};
+pub use turn_tokens::{MaxSessionTokens, MaxTurnTokens};
 pub use workspace_directories::{CommandError, CommandFailure, CommandFailureError, WorkspaceDirectories};

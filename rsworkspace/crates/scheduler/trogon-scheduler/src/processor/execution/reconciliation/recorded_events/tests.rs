@@ -122,6 +122,7 @@ fn created_event_missing_schedule_field_is_rejected() {
 #[test]
 fn schedule_at_missing_timestamp_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::At(Box::new(schedule::At {
             at: MessageField::none(),
         }))),
@@ -190,8 +191,10 @@ fn created_event_missing_message_field_is_rejected() {
 #[test]
 fn schedule_every_missing_duration_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::Every(Box::new(schedule::Every {
             every: MessageField::none(),
+            starts_at: MessageField::none(),
         }))),
     };
     let error = schedule_from_proto(&schedule).unwrap_err();
@@ -204,6 +207,7 @@ fn schedule_every_missing_duration_is_rejected() {
 #[test]
 fn schedule_rrule_missing_dtstart_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::Rrule(Box::new(schedule::RRule {
             dtstart: MessageField::none(),
             rrule: "FREQ=DAILY;COUNT=1".to_string(),
@@ -424,6 +428,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
                     .unwrap()
                     .to_string(),
@@ -439,6 +444,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
     assert!(matches!(
         change,
         ScheduleChange::OccurrenceRecorded {
+            expired: false,
             ref schedule_id,
             ref occurrence_sequence,
             occurrence_at: decoded_at,
@@ -577,12 +583,7 @@ fn lane_key_routes_decodable_events_by_payload_schedule_id() {
     };
 
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
-    assert_eq!(
-        key.as_str(),
-        crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
-            .unwrap()
-            .to_string()
-    );
+    assert_eq!(key, "0198fa2f6d0a7b1a8cf9f762e73a1c01");
     assert_ne!(key.as_str(), "wrong-stream");
     // The decoded change is threaded so the worker does not decode again.
     let DecodedScheduleEvent::Change(change) = decoded else {
@@ -652,4 +653,46 @@ fn lane_route_from_stream_event_routes_undecoded_on_decode_error() {
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
     assert_eq!(key.as_str(), stream_event.stream_id);
     assert!(matches!(decoded, DecodedScheduleEvent::Undecoded));
+}
+
+#[test]
+fn stream_routing_matches_either_form_of_the_payload_id() {
+    let key = "0198fa2f6d0a7b1a8cf9f762e73a1c02";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
+    for payload_id in [key, object_id] {
+        let recorded = v1::ScheduleEvent {
+            event: Some(
+                v1::SchedulePaused {
+                    schedule_id: payload_id.to_string(),
+                }
+                .into(),
+            ),
+        };
+        let mut stream_event = StreamEvent {
+            stream_id: String::new(),
+            event: Event {
+                id: EventId::new(Uuid::from_u128(4)),
+                r#type: recorded.event_type().unwrap().to_string(),
+                content: recorded.encode().unwrap(),
+                headers: Headers::empty(),
+            },
+            stream_position: StreamPosition::try_new(1).expect("position is non-zero"),
+            recorded_at: at_instant(),
+        };
+        let change = decode_schedule_change(&recorded).unwrap();
+        for (stream_id, matches) in [
+            (key, true),
+            (object_id, true),
+            ("0198fa2f6d0a7b1a8cf9f762e73a1c03", false),
+            ("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03", false),
+            ("not-a-schedule", false),
+        ] {
+            stream_event.stream_id = stream_id.to_string();
+            assert_eq!(
+                stream_routing_matches_payload(&stream_event, &change),
+                matches,
+                "{stream_id}"
+            );
+        }
+    }
 }

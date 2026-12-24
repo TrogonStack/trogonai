@@ -40,7 +40,6 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bollard::Docker;
-use futures::StreamExt;
 use trogon_sandbox_contract::{
     Base64Data, CommandOutput, FileContentHashing, FileKind, FileOp, FileOpErrorKind, FileOpResponse, FileOverwrite,
     FileParentCreation, FilePresence, FileReadEnd, FileRecursion, FileResultTruncation, FileSha256, FileStat,
@@ -50,6 +49,8 @@ use trogon_sandbox_file_ops::{
     ArchiveSummary, ChangeHint, EditOutcome, EditSpec, FileOpError, FsRoot, Manifest, ManifestDiff, ManifestEntry,
     ManifestSource, StreamHasher,
 };
+use trogon_sandbox_providers::BoundedDocker;
+use trogon_sandbox_providers::next_within_idle;
 
 mod constants;
 mod refusal;
@@ -95,29 +96,30 @@ impl ContainerAccess for DockerContainer<'_> {
         let options = bollard::query_parameters::DownloadFromContainerOptionsBuilder::new()
             .path(path)
             .build();
-        let mut stream = self.docker.download_from_container(&self.container_id, Some(options));
+        let mut stream = std::pin::pin!(self.docker.download_from_container(&self.container_id, Some(options)));
         let mut tar = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(bytes) => {
+        loop {
+            match next_within_idle(&mut stream, "download_from_container", self.docker.timeout()).await {
+                Ok(Some(Ok(bytes))) => {
                     if tar.len() as u64 + bytes.len() as u64 > cap {
                         return Download::TooLarge;
                     }
                     tar.extend_from_slice(&bytes);
                 }
-                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+                Ok(Some(Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }))) => {
                     return Download::Missing;
                 }
-                Err(e) => return Download::Failed(e.to_string()),
+                Ok(Some(Err(e))) => return Download::Failed(e.to_string()),
+                Ok(None) => return Download::Tar(tar),
+                Err(stalled) => return Download::Failed(stalled.to_string()),
             }
         }
-        Download::Tar(tar)
     }
 
     async fn changes_since_creation(&self) -> Option<Result<Vec<(String, u8)>, String>> {
         Some(
             self.docker
-                .container_changes(&self.container_id)
+                .bounded_container_changes(&self.container_id)
                 .await
                 .map(|changes| {
                     changes

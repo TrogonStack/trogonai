@@ -23,6 +23,64 @@ impl TurnId {
     }
 }
 
+/// Where a turn's number came from, which decides whether it survives a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TurnSource {
+    /// Numbered by this process alone: a counter that starts over with it, or a fixed number.
+    ///
+    /// A restart that keeps the session id numbers its turns again from the beginning, so a
+    /// turn id and a call id inside it can repeat what an earlier run used.
+    Process,
+    /// Numbered by something that outlives the process: a journal, an admitted worker turn or a
+    /// recovery checkpoint.
+    ///
+    /// A restart reruns a call in the same turn under the same ids, and that rerun has to be
+    /// recognisable as the same call.
+    Durable,
+}
+
+/// A turn's number together with where it came from.
+///
+/// Whoever numbers a turn says whether the number outlives the process, so a caller further
+/// down cannot treat a counter's number as a journal's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourcedTurn {
+    id: TurnId,
+    source: TurnSource,
+}
+
+impl SourcedTurn {
+    /// A turn numbered by this process alone.
+    #[must_use]
+    pub const fn process(id: TurnId) -> Self {
+        Self {
+            id,
+            source: TurnSource::Process,
+        }
+    }
+
+    /// A turn whose number a journal, an admitted worker turn or a recovery checkpoint keeps.
+    #[must_use]
+    pub const fn durable(id: TurnId) -> Self {
+        Self {
+            id,
+            source: TurnSource::Durable,
+        }
+    }
+
+    /// The turn's number.
+    #[must_use]
+    pub const fn id(self) -> TurnId {
+        self.id
+    }
+
+    /// Where the number came from.
+    #[must_use]
+    pub const fn source(self) -> TurnSource {
+        self.source
+    }
+}
+
 /// Identity of one step within a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -625,7 +625,7 @@ durability or recovery from every crash point; see
   It runs on a thread of its own, admits only the `types` and `multiplexer`
   imports, and is called for the observer events alone: `turn-start`,
   `post-turn-end`, `attention-required`, `session-start`, and `session-end`.
-  Tool guards and stop handlers are not hosted there. Its `multiplexer` reaches
+  Tool guards, stop handlers, and request preparers are not hosted there. Its `multiplexer` reaches
   the pane named by `HERDR_SOCKET_PATH` and `HERDR_PANE_ID` (unless
   `TROGONAI_AGENT_HERDR=0`) and nothing else. Each event has a two-second
   deadline, and a trap or an exhausted deadline stops every later event.

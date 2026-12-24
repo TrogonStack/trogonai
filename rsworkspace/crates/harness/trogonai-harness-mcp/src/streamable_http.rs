@@ -62,7 +62,7 @@ use crate::protocol_negotiation::MODERN_PROTOCOL_VERSION;
 mod constants;
 use constants::{
     ENCODED_HEADER_PREFIX, ENCODED_HEADER_SUFFIX, LEGACY_MISSING_SESSION_HEADER_CODE, LEGACY_SESSION_REQUIRED_CODE,
-    LEGACY_SESSIONLESS_INVALID_REQUEST_CODE,
+    LEGACY_SESSIONLESS_INVALID_REQUEST_CODE, MODERN_REFUSAL_CODES,
 };
 pub use constants::{MAX_JSON_SAFE_INTEGER, MAX_SSE_EVENTS, MAX_TOOL_SCHEMA_DEPTH, PROTOCOL_VERSION};
 
@@ -709,14 +709,6 @@ pub fn mcp_response_body_framing(
     }
 }
 
-/// Whether a content type names plain text, parameters ignored.
-#[must_use]
-pub fn is_plain_text_media_type(value: &str) -> bool {
-    let separator = value.find(';').unwrap_or(value.len());
-    let media_type = value[..separator].trim_matches(|c| matches!(c, ' ' | '\t'));
-    media_type.eq_ignore_ascii_case("text/plain")
-}
-
 /// Whether a JSON-RPC object is a legacy discovery compatibility error.
 #[must_use]
 pub fn is_legacy_discovery_compatibility_error(object: &Map<String, Value>) -> bool {
@@ -739,15 +731,6 @@ pub fn is_legacy_discovery_compatibility_error(object: &Map<String, Value>) -> b
         || (code == LEGACY_SESSION_REQUIRED_CODE && message == "Bad Request: Mcp-Session-Id header is required")
         || (code == LEGACY_MISSING_SESSION_HEADER_CODE
             && message == "Missing required Mcp-Session-Id header. Non-initialize requests must include a session ID.")
-}
-
-/// Whether a body is a legacy discovery compatibility error.
-#[must_use]
-pub fn is_legacy_discovery_compatibility_response(body: &str) -> bool {
-    let Ok(parsed) = serde_json::from_str::<Value>(body) else {
-        return false;
-    };
-    parsed.as_object().is_some_and(is_legacy_discovery_compatibility_error)
 }
 
 /// What is wrong with the body that claims to be the answer.
@@ -1310,26 +1293,22 @@ where
         return Err(PostError::UnsupportedContentEncoding);
     }
     if discovery_mismatch_status {
-        return Ok(PostResponse {
-            discovery_mismatch_status: true,
-            ..PostResponse::default()
-        });
+        return Ok(legacy_server());
+    }
+    if version_error && prepared.is_discovery {
+        return discovery_refusal(response.body, prepared.id, options.limits.max_response_bytes).await;
     }
 
     let content_type = response
         .headers
         .get("content-type")
         .ok_or(PostError::MissingContentType)?;
-    let legacy_plain_text_discovery = version_error && prepared.is_discovery && is_plain_text_media_type(content_type);
-    let media_type = parse_media_type(content_type);
-    if media_type.is_none() && !legacy_plain_text_discovery {
-        return Err(PostError::UnsupportedContentType);
-    }
-    if version_error && media_type != Some(MediaType::Json) && !legacy_plain_text_discovery {
+    let media_type = parse_media_type(content_type).ok_or(PostError::UnsupportedContentType)?;
+    if version_error && media_type != MediaType::Json {
         return Err(PostError::UnsupportedContentType);
     }
 
-    let (body, auth_rejection) = if legacy_plain_text_discovery || media_type == Some(MediaType::Json) {
+    let (body, auth_rejection) = if media_type == MediaType::Json {
         read_json_response_classified_from_stream(
             response.body,
             prepared.id,
@@ -1341,12 +1320,6 @@ where
         let body = read_sse_response(response.body, prepared.id, options).await?;
         (body, AuthRejection::None)
     };
-    if legacy_plain_text_discovery
-        && auth_rejection == AuthRejection::None
-        && !is_legacy_discovery_compatibility_response(&body)
-    {
-        return Err(PostError::UnsupportedContentType);
-    }
     Ok(PostResponse {
         body,
         version_error,
@@ -1354,6 +1327,69 @@ where
         auth_rejection,
         ..PostResponse::default()
     })
+}
+
+/// The answer that says the server predates `server/discover`.
+fn legacy_server() -> PostResponse {
+    PostResponse {
+        discovery_mismatch_status: true,
+        ..PostResponse::default()
+    }
+}
+
+/// Reads a `400` to `server/discover` and decides which era the server is in.
+///
+/// Per the 2026-07-28 Streamable HTTP binding, only a recognized modern
+/// JSON-RPC error for this request keeps the client modern; an empty body, a
+/// body in any other format, or any other error means a legacy server, and the
+/// client falls back to `initialize`. Legacy servers answer in many shapes
+/// (the Python SDK, for one, sends a string id no request could have had), so
+/// matching their wording would miss whichever one was not listed.
+async fn discovery_refusal(
+    body: ResponseBody,
+    request_id: i64,
+    max_response_bytes: usize,
+) -> Result<PostResponse, PostError> {
+    let body = collect_body(body, max_response_bytes).await?;
+    let auth_rejection = discovery_authentication_rejection(&body);
+    if auth_rejection == AuthRejection::None && !is_modern_discovery_error(&body, request_id) {
+        return Ok(legacy_server());
+    }
+    Ok(PostResponse {
+        body,
+        version_error: true,
+        auth_rejection,
+        ..PostResponse::default()
+    })
+}
+
+/// Whether a body is a JSON-RPC error only a modern server sends.
+///
+/// These are the protocol-defined codes a modern server answers a `400` with:
+/// unsupported version, missing client capability and header mismatch.
+fn is_modern_discovery_error(body: &str, request_id: i64) -> bool {
+    let Ok(parsed) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    parsed.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        && parsed.get("id").and_then(Value::as_i64) == Some(request_id)
+        && parsed
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(Value::as_i64)
+            .is_some_and(|code| MODERN_REFUSAL_CODES.contains(&code))
+}
+
+async fn collect_body(mut body: ResponseBody, max_response_bytes: usize) -> Result<String, PostError> {
+    let mut collected: Vec<u8> = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk?;
+        if collected.len().saturating_add(chunk.len()) > max_response_bytes {
+            return Err(PostError::ResponseTooLarge);
+        }
+        collected.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&collected).into_owned())
 }
 
 /// Reads a body that is the whole answer and classifies any embedded refusal.
@@ -1397,20 +1433,12 @@ async fn read_json_response(
 }
 
 async fn read_json_response_classified_from_stream(
-    mut body: ResponseBody,
+    body: ResponseBody,
     request_id: i64,
     max_response_bytes: usize,
     allow_discovery_error_id_mismatch: bool,
 ) -> Result<(String, AuthRejection), PostError> {
-    let mut collected: Vec<u8> = Vec::new();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        if collected.len().saturating_add(chunk.len()) > max_response_bytes {
-            return Err(PostError::ResponseTooLarge);
-        }
-        collected.extend_from_slice(&chunk);
-    }
-    let body = String::from_utf8_lossy(&collected).into_owned();
+    let body = collect_body(body, max_response_bytes).await?;
     read_json_response_classified(&body, request_id, max_response_bytes, allow_discovery_error_id_mismatch)
 }
 

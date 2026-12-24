@@ -19,7 +19,6 @@ use trogonai_harness_agent::subagent_adapter::tool_execution_failure_body;
 use trogonai_harness_agent::tool_contracts::{ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
 use trogonai_harness_agent::tool_presentation::LifecycleDeliveryFailedError;
 use trogonai_harness_agent::tool_runtime::{ToolMachine, execute_authorized};
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_host::Clock;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_mcp::runtime::{Access, DynamicToolCaller};
@@ -31,7 +30,7 @@ use crate::prompt::context::{AcpContext, SendError, unannounced_tool_call_id};
 use crate::prompt::mcp_bridge::{active_mcp, mcp_has_tool};
 use crate::prompt::tool_machine::ToolMachineParts;
 use crate::prompt::tool_update::tool_update_content_text;
-use crate::tool_call_presentation::shell_update_content_text;
+use crate::tool_call_presentation::{running_shell_session, shell_update_content_text};
 
 /// Everything [`execute_authorized`] needs, resolved from the turn
 /// synchronously, plus what the completion step needs once it returns.
@@ -199,11 +198,13 @@ pub async fn execute_tool_call<Transport>(
     let prelude = begin_tool_call_execution(ctx, &request);
     let mut outcome = ctx.handles().session.journal.run_effect(prelude.execute(request)).await;
     if let Ok(result) = &mut outcome {
-        trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
+        let inline = ctx.handles().cfg.inline_tool_results;
+        trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display(
             result_writer.as_mut(),
             &prelude.call,
             result,
             limit,
+            inline,
         )
         .await;
     }
@@ -281,6 +282,16 @@ fn complete_tool_call_transport<Transport>(
         .unwrap_or_else(|| preview.to_owned());
     ctx.retain_tool_result(acp_id, &result.model_output);
 
+    if let Some(session) = running_shell_session(call.name.as_str(), &result.model_output) {
+        let _ = ctx.hold_running_shell_card(acp_id, session, &output_text);
+        return result;
+    }
+    if let Some(session) = shell_session_argument(call)
+        && crate::tool_call_presentation::shell_run_ended(call.name.as_str(), &result.model_output)
+    {
+        ctx.release_running_shell_cards(&session, result.status == ToolExecutionStatus::Failure, &output_text);
+    }
+
     if result.status == ToolExecutionStatus::Failure {
         // A call the host or tool refused after it was admitted, such as a
         // file change the host would not commit, ends Denied, as the durable
@@ -295,7 +306,9 @@ fn complete_tool_call_transport<Transport>(
         return result;
     }
 
-    if is_mutation_tool(call.name.as_str()) && result.committed_file_handoff.is_some() {
+    // Only a committed change to a file hands one off, and only a tool that
+    // declares the change commits it, so the handoff is what marks it.
+    if result.committed_file_handoff.is_some() {
         let command_result_json = result.command_result_json.clone();
         result.deferred_tool_completion = Some(trogonai_harness_agent::tool_contracts::DeferredToolCompletion {
             transport_id: acp_id.as_str().to_owned(),
@@ -311,6 +324,15 @@ fn complete_tool_call_transport<Transport>(
         result.command_result_json.as_deref(),
     );
     result
+}
+
+/// The session a `shell` call observed or stopped, as its arguments name it.
+fn shell_session_argument(call: &ToolCall) -> Option<String> {
+    if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()) {
+        return None;
+    }
+    let arguments: serde_json::Value = serde_json::from_str(&call.arguments_json).ok()?;
+    trogonai_harness_tools::shell::try_decode(&arguments).ok()?.session_id
 }
 
 /// What the model is told about a call that produced no result at all.

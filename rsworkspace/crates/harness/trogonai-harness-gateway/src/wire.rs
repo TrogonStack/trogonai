@@ -11,6 +11,10 @@ use serde_json::Value;
 ///
 /// The shapes here hold strings, numbers, booleans and JSON values only, so serializing one
 /// cannot fail.
+#[expect(
+    clippy::expect_used,
+    reason = "every caller passes a derived wire shape of strings, numbers, booleans and JSON values under string keys"
+)]
 pub(crate) fn to_value<T: Serialize + ?Sized>(shape: &T) -> Value {
     serde_json::to_value(shape).expect("a wire shape serializes")
 }

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Validate the verification catalog and test discovery without running proof suites"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+python3 -B projects/verification-platform/catalog.py check
+exec python3 -B -m unittest discover -s projects/verification-platform -p 'test_*.py'

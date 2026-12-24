@@ -148,6 +148,7 @@ impl Probe {
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
             gate,

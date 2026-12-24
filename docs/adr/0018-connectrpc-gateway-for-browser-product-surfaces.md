@@ -113,6 +113,36 @@ does not substitute for either layer above it, which is why a browser
 admitted through auth callout would still be unable to make signed
 first-party calls.
 
+#### Exception: pasted bearer token for local development
+
+One exception to the token-in-page prohibition is allowed, and only for local
+development. A gateway run on a developer machine without browser sign-in may
+let its pages accept a bearer token the developer pastes in, keep it in page
+memory for that page load, and send it as `Authorization: Bearer`. This lets
+a developer exercise the product surface before an issuer is registered.
+
+- **Scope.** Local development only. The token lives in page memory, never in
+  storage or a readable cookie, and a reload asks for it again.
+- **Gate.** The gateway offers the field only when the operator opts in on the
+  server with one exact value, such as the Console's
+  `TROGONAI_BOARD_TOKEN_ENTRY=local-development`. The default is off. Any other
+  value stops the gateway at startup, so a mistyped setting cannot quietly
+  change what a page offers. The gateway, not the page, decides: a page shows
+  the field only when the gateway says so.
+- **Sign-in wins.** When browser sign-in is configured, the field is never
+  offered, whatever the gate says, so a deployment cannot run both browser
+  credential paths at once.
+- **Not for deployed environments.** Deployment tooling, such as Helm charts,
+  does not expose the gate. A deployed gateway without sign-in offers no
+  browser access at all; its pages say that browser access requires sign-in.
+  A shared environment has other users' sessions, real data, and a wider
+  attack surface, which is exactly where an injected script reading a token
+  from page memory does the most harm.
+
+Outside this exception, the OIDC flow and the HttpOnly session cookie above
+are the only supported browser credential path. The exception changes nothing
+for non-browser clients, which keep sending bearer tokens as before.
+
 ### 3. The bridge is mechanical and holds no business logic
 
 [ADR#0016](./0016-protobuf-rpc-over-nats-micro-binding.md) binds protobuf method

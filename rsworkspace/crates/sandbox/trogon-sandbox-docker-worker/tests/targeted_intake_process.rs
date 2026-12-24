@@ -1,7 +1,9 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 #[path = "targeted_process_support/authority.rs"]
 mod authority;
+mod cpu_limit_support;
 mod image_support;
 use authority::*;
 
@@ -23,7 +25,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
 mod targeted_process_support;
-use targeted_process_support::{Native, Nats, fresh_id};
+use targeted_process_support::{Native, Nats, Observed, bounded, first_heartbeat, fresh_id};
 
 #[path = "targeted_process_support/snapshot.rs"]
 mod rollback_snapshot;
@@ -51,12 +53,12 @@ async fn dispatch(
         .sign_payload(&serde_json::to_vec(payload)?, OP_LEASE_DISPATCH)
         .map_err(anyhow::Error::msg)?;
     let message = nats
-        .client
-        .send_request(
-            subject.to_owned(),
-            async_nats::Request::new()
-                .payload(body.into())
-                .timeout(Some(Duration::from_secs(15))),
+        .request(
+            &format!("dispatch lease {}", payload.lease_id),
+            subject,
+            None,
+            body,
+            targeted_process_support::DISPATCH_REPLY_LIMIT,
         )
         .await?;
     serde_json::from_slice(&message.payload).context("worker reply did not match the public dispatch contract")
@@ -183,13 +185,12 @@ async fn cleanup(
     };
     let bytes = serde_json::to_vec(&request)?;
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("targeted cleanup of lease {}", dispatch.lease_id),
             subject.clone(),
-            async_nats::Request::new()
-                .headers(headers(signer, &subject, &bytes, dispatch)?)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(15))),
+            Some(headers(signer, &subject, &bytes, dispatch)?),
+            bytes,
+            targeted_process_support::CLEANUP_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)
@@ -241,7 +242,15 @@ async fn open_terminal(
         },
     })?;
     let headers = headers(signer, &subject, &body, dispatch)?;
-    let reply = nats.client.request_with_headers(subject, headers, body.into()).await?;
+    let reply = nats
+        .request(
+            &format!("open terminal {terminal_id:?} on lease {}", dispatch.lease_id),
+            subject,
+            Some(headers),
+            body,
+            Duration::from_secs(10),
+        )
+        .await?;
     ensure!(
         serde_json::from_slice::<TerminalResponse>(&reply.payload)?
             == TerminalResponse::Opened {
@@ -305,11 +314,15 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
-    let mut worker = targeted_process_support::worker(&nats, &directory.path().join("state"), &owner, &signer)?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
+    let mut worker = targeted_process_support::worker_with_own_pid_namespaces(
+        &nats,
+        &directory.path().join("state"),
+        &owner,
+        &signer,
+    )?;
     let observation = async {
-        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
-            .context("the actual owned Docker worker did not publish a heartbeat")?;
+        let message = first_heartbeat(&mut heartbeats, "the actual owned Docker worker").await?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(heartbeat.provider == ProviderKind::LocalDocker && worker.is_alive()?, "heartbeat did not come from the live owned Docker worker");
         let legacy_subject = trogon_sandbox_protocol::subjects::provider_dispatch(ProviderKind::LocalDocker);
@@ -390,7 +403,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         // Subscribe after the refusals. Only the accepted cleanup should close the terminal and start reclaim.
         // One subscription preserves the publication order across the two subjects.
         let events = nats.client.subscribe("sandbox.*.*.*").await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &assigned, &target.worker_id).await?)?;
         ensure!(matches!(response, ProviderCleanupResponse::Cleaned { ref identity, intent: CancelIntent::Release }
             if identity.lease_id == targeted_lease && identity.provider == ProviderKind::LocalDocker && identity.target == target),
@@ -404,31 +417,47 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
     if let Err(error) = &observation {
         for (index, cause) in error.chain().take(8).enumerate() {
             eprintln!(
-                "targeted intake primary observation: cause_index={index} error_class={}",
+                "targeted intake primary observation: cause_index={index} error_class={} cause={cause}",
                 diagnostic_class(&cause.to_string())
             );
         }
     }
     let stopped = worker.stop();
     let reconciled = native.finish().await;
-    stopped?;
-    let fallback = reconciled?;
-    ensure!(
-        !fallback,
-        "fixture reconciliation cannot promote native product cleanup to acceptance"
-    );
-    observation
+    // A teardown failure is often only the consequence of the body's failure, so neither may replace the other.
+    let teardown = stopped
+        .context("stop the worker process")
+        .and_then(|()| reconciled.context("native reconciliation"));
+    match (teardown, observation) {
+        (Ok(fallback), observation) => {
+            let promotion = "fixture reconciliation cannot promote native product cleanup to acceptance";
+            match observation {
+                Err(body) if fallback => Err(anyhow::anyhow!("fixture body failed: {body:#}\n{promotion}")),
+                observation => {
+                    ensure!(!fallback, "{promotion}");
+                    observation
+                }
+            }
+        }
+        (Err(teardown), Ok(())) => Err(teardown.context("fixture teardown failed")),
+        (Err(teardown), Err(body)) => Err(anyhow::anyhow!(
+            "fixture body failed: {body:#}\nfixture teardown also failed: {teardown:#}"
+        )),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("state");
     let signer = targeted_process_support::signer()?;
     let owner = format!("docker-assigned-rollback-{}", fresh_id());
     let mut native = Native::new(owner.clone()).await?;
-    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(20));
+    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(targeted_process_support::ENGINE_CALL_LIMIT);
     let mut effects = rollback_snapshot::NativeEffects::start(&docker, owner.clone());
     let mut snapshot: Option<rollback_snapshot::SnapshotFixture> = None;
     let mut worker: Option<targeted_process_support::Process> = None;
@@ -437,10 +466,9 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         snapshot = Some(rollback_snapshot::SnapshotFixture::prepare(&docker, &mut native, &owner).await?);
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = Some(targeted_process_support::worker_with_registry(&nats, &state, &owner, &signer, &snapshot.reference.registry)?);
-        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
-            .context("actual assigned-rollback worker heartbeat absent")?;
+        let message = first_heartbeat(&mut heartbeats, "the actual assigned-rollback worker").await?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.as_mut().context("fixture state not prepared")?.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker
             && heartbeat.dispatch_protocol == WorkerDispatchProtocol::TargetedV1 && heartbeat.supports_lease_epoch.is_supported(),
@@ -463,7 +491,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         native.running(cold_grant.sandbox_id.as_str(), cold.lease_id.as_str()).await?;
         snapshot_command_control(&nats, &signer, &cold, snapshot.marker()).await?;
         let imported_id = snapshot.seal_import(&docker).await?;
-        ensure!(docker.inspect_container(cold_grant.sandbox_id.as_str(), None).await?.image.as_ref() == Some(&imported_id)
+        ensure!(docker.inspect_container(cold_grant.sandbox_id.as_str(), None).await.context("inspect the cold snapshot container for its imported image")?.image.as_ref() == Some(&imported_id)
             && snapshot.reads() > 0, "cold snapshot positive did not import and execute its actual immutable rootfs");
         legacy_cleanup(&nats, &signer, &cold).await?;
         native.wait_absent(cold_grant.sandbox_id.as_str()).await?;
@@ -486,7 +514,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         ensure!(legacy_replacement != legacy_grant.sandbox_id.as_str() && native.absent(legacy_grant.sandbox_id.as_str()).await?
             && snapshot.reads() > before_legacy, "Legacy rollback positive did not replace the actual old container from the valid snapshot");
         snapshot_command_control(&nats, &signer, &legacy, snapshot.marker()).await?;
-        ensure!(docker.inspect_container(&legacy_replacement, None).await?.image.as_ref() == Some(&imported_id), "Legacy rollback positive changed snapshot provenance");
+        ensure!(docker.inspect_container(&legacy_replacement, None).await.context("inspect the Legacy rollback replacement for its imported image")?.image.as_ref() == Some(&imported_id), "Legacy rollback positive changed snapshot provenance");
         legacy_cleanup(&nats, &signer, &legacy).await?;
         native.wait_absent(&legacy_replacement).await?;
         ensure!(native.owned().await?.is_empty(), "valid snapshot and Legacy rollback controls left native assets");
@@ -574,15 +602,15 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
     let state_closed = directory.close();
     if let Ok(Err(error)) = &observed {
         eprintln!(
-            "assigned rollback fixture failed: error_class={}",
+            "assigned rollback fixture failed: error_class={} error={error:#}",
             diagnostic_class(&error.to_string())
         );
     }
-    stopped?;
-    let fallback = reconciled?;
-    snapshot_cleaned?;
-    effects_stopped?;
-    state_closed?;
+    stopped.context("rollback fixture: stop the worker process")?;
+    let fallback = reconciled.context("rollback fixture: native reconciliation")?;
+    snapshot_cleaned.context("rollback fixture: snapshot fixture cleanup")?;
+    effects_stopped.context("rollback fixture: join the native event task")?;
+    state_closed.context("rollback fixture: remove the state directory")?;
     ensure!(
         !state_directory.exists(),
         "owned rollback state temporary directory remains"
@@ -648,20 +676,20 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
     let signer = targeted_process_support::signer()?;
     let owner = format!("docker-cleanup-fence-{}", fresh_id());
     let mut native = Native::new(owner.clone()).await?;
-    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(10));
+    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(targeted_process_support::ENGINE_CALL_LIMIT);
     let mut heartbeats = nats
         .client
         .subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker(&nats, &state, &owner, &signer)?;
     let mut grants: Vec<(ProviderDispatchPayload, ProviderLease)> = Vec::new();
     let mut fault: Option<CanonicalFenceFault> = None;
+    let mut observed_errors = Observed::default();
     let observed = std::panic::AssertUnwindSafe(async {
-        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
-            .context("actual cleanup-fixture worker heartbeat absent")?;
+        let message = first_heartbeat(&mut heartbeats, "the actual cleanup-fixture worker").await?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker
             && heartbeat.dispatch_protocol == WorkerDispatchProtocol::TargetedV1 && heartbeat.supports_lease_epoch.is_supported(),
@@ -734,7 +762,10 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
         let foreign_authority_unchanged = before_foreign == before_cleanup;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let cleanup_accepted = exact_cleanup(&response, &old);
-        let old_absent_under_fault = native.wait_absent(old_grant.sandbox_id.as_str()).await.is_ok();
+        let old_absent_under_fault = observed_errors.ok(
+            "old container absence while the canonical fence is unhealthy",
+            native.wait_absent(old_grant.sandbox_id.as_str()).await,
+        );
         let replay: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let exact_cleanup_replayed = exact_cleanup(&replay, &old) && replay == response;
         let sentinel_preserved = sentinel_pin.verify(&native, &docker, &sentinel.lease_id).await.is_ok();
@@ -809,11 +840,61 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
     );
     ensure!(
         cleanup_accepted && old_absent_under_fault && exact_cleanup_replayed && only_sentinel_remains,
-        "retained exact assigned lease cleanup must settle and prove native absence while the canonical fence remains unhealthy"
+        "retained exact assigned lease cleanup must settle and prove native absence while the canonical fence remains unhealthy \
+         (cleanup_accepted={cleanup_accepted} old_absent={old_absent_under_fault} replayed={exact_cleanup_replayed} \
+         only_sentinel={only_sentinel_remains}): {}",
+        observed_errors.report()
     );
     ensure!(
         cleaned_dispatch_refused,
         "cleaned assignment must not restore fresh native admission"
     );
     Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_runs_out_of_time_names_its_step_and_limit() -> anyhow::Result<()> {
+    let slow = bounded("list owned containers", Duration::from_secs(5), async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await;
+    let Err(error) = slow else {
+        anyhow::bail!("a wait past its limit must fail");
+    };
+    let message = format!("{error:#}");
+    ensure!(
+        message.contains("list owned containers") && message.contains("5s"),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_step_keeps_its_name_and_its_cause() -> anyhow::Result<()> {
+    let failed = bounded("inspect running container abc", Duration::from_secs(5), async {
+        Err::<(), _>(anyhow::anyhow!("engine refused"))
+    })
+    .await;
+    let Err(error) = failed else {
+        anyhow::bail!("a failing step must fail");
+    };
+    let message = format!("{error:#}");
+    ensure!(
+        message.contains("inspect running container abc") && message.contains("engine refused"),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_verdict_made_false_by_an_error_keeps_that_error_for_the_final_message() {
+    let mut observed = Observed::default();
+    assert!(observed.ok("first step", Ok(())));
+    assert_eq!(observed.report(), "no step reported an error");
+    assert!(!observed.ok(
+        "old container absence",
+        Err::<(), _>(anyhow::anyhow!("inspect timed out"))
+    ));
+    assert_eq!(observed.report(), "old container absence: inspect timed out");
 }

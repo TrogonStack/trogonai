@@ -91,5 +91,23 @@ where
     Ok(())
 }
 
+/// Finishes a build that ran without a checkpoint.
+pub(crate) trait Uninterrupted<T> {
+    /// Returns what the build produced.
+    ///
+    /// Only a checkpoint can report pending input, so a build given none always finishes.
+    fn uninterrupted(self) -> T;
+}
+
+impl<T> Uninterrupted<T> for Result<T, BuildCheckpointError> {
+    #[expect(
+        clippy::expect_used,
+        reason = "only a checkpoint can report pending input, and this build ran without one"
+    )]
+    fn uninterrupted(self) -> T {
+        self.expect("no checkpoint can report pending input")
+    }
+}
+
 #[cfg(test)]
 mod tests;

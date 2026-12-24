@@ -76,6 +76,11 @@ pub(crate) async fn put_payload(
 ) -> Result<StatusCode, ReadError> {
     let Path(id) = path.map_err(|_| MISSING)?;
     let (parts, body) = request.into_parts();
+    // A ticket alone permits a direct upload on the service API. A dashboard request also needs a live session.
+    if reads.gateway.auth.trusted_proxy().is_some() {
+        let (caller, scope) = authenticate_scoped(&reads, parts.headers.clone()).await?;
+        authorize_scoped_upload(&reads, &caller, scope.as_ref()).await?;
+    }
     let key = parts
         .headers
         .get(UPLOAD_KEY)
@@ -87,10 +92,11 @@ pub(crate) async fn put_payload(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let store = &reads.gateway.store;
-    let limit = store
-        .attachment_upload_limit(&reads.board, &id, key, content_type)
+    let admission = store
+        .admit_attachment_upload(&reads.board, &id, key, content_type)
         .await
         .map_err(direct_error)?;
+    let limit = admission.limit();
     if parts.headers.get(header::CONTENT_LENGTH).is_some_and(|value| {
         value
             .to_str()
@@ -111,7 +117,7 @@ pub(crate) async fn put_payload(
     }
     file.flush().await.map_err(|_| WORK_FILE)?;
     store
-        .upload_attachment_payload(&reads.board, &id, key, content_type, &mut file)
+        .upload_attachment_payload(&admission, &mut file)
         .await
         .map_err(direct_error)?;
     Ok(StatusCode::OK)
@@ -134,7 +140,9 @@ pub(crate) async fn finish(
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
-            crate::vercel_reads::wire::AttachmentResponse { attachment },
+            crate::vercel_reads::wire::AttachmentResponse {
+                attachment: super::super::attachment_view(&attachment),
+            },
         )?),
     ))
 }

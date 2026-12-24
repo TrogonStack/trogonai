@@ -334,7 +334,7 @@ impl ProfileStore {
         let home = PrivateStore::new(parent).with_profile(profile)?;
         let trogonai_dir = home.child(&home.profile_directory()).await?;
         let sessions_dir = trogonai_dir
-            .child(&LeafName::new(Profile::SESSIONS_DIR).expect("static leaf name is valid"))
+            .child(&const { LeafName::from_static(Profile::SESSIONS_DIR) })
             .await?;
         Ok(Self {
             sessions_dir: sessions_dir.handle().clone(),
@@ -462,6 +462,10 @@ impl ProfileStore {
         owner_session_id: &SessionId,
         mode: Mode,
     ) -> Result<SessionChildCapability, ChildStoreError> {
+        #[expect(
+            clippy::expect_used,
+            reason = "a session id is a leaf name trogonai will keep private state in"
+        )]
         let leaf = LeafName::new(owner_session_id.as_str())
             .expect("a session id is a leaf name trogonai will keep private state in");
         let owner_dir = self
@@ -492,6 +496,10 @@ impl ProfileStore {
         owner_session_id: &SessionId,
         route: CapabilityRoute,
     ) -> Result<SessionChildCapability, ChildStoreError> {
+        #[expect(
+            clippy::expect_used,
+            reason = "a session id is a leaf name trogonai will keep private state in"
+        )]
         let leaf = LeafName::new(owner_session_id.as_str())
             .expect("a session id is a leaf name trogonai will keep private state in");
         let owner_dir = self
@@ -1456,6 +1464,7 @@ pub async fn reload_owner_authority_claim(
 ///
 /// See [`ReloadAuthorityError`], plus [`ReloadAuthorityError::ActorRoleMismatch`]
 /// when `input.actor` is not [`ActorRole::Human`].
+#[expect(clippy::expect_used, reason = "an owner-catalog proof is never all zeroes")]
 pub(crate) async fn reload_human_takeover_authority_claim(
     owner: &mut SessionChildCapability,
     input: OwnerAuthorityReload,

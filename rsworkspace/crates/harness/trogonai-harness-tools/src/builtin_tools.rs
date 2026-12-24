@@ -6,7 +6,6 @@ use std::sync::Arc;
 use trogonai_harness_contracts::Tool;
 use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, SkillLoadLog};
 use trogonai_harness_tooling::{ReadOnlyTools, Registry};
-use trogonai_harness_types::ToolName;
 
 use crate::entries::FileInfoTool;
 use crate::memory::MemoryTool;
@@ -17,19 +16,12 @@ use crate::skill::SkillTool;
 
 mod constants;
 pub use constants::READ_ONLY_TOOL_NAMES;
+use constants::READ_ONLY_TOOLS;
 
 /// [`READ_ONLY_TOOL_NAMES`] as the set the modes ask.
-///
-/// # Panics
-///
-/// Never: the shipped names are names a tool may be called.
 #[must_use]
 pub fn read_only_tools() -> ReadOnlyTools {
-    ReadOnlyTools::only(
-        READ_ONLY_TOOL_NAMES
-            .into_iter()
-            .map(|name| ToolName::new(name).expect("a shipped tool name is a name a tool may have")),
-    )
+    ReadOnlyTools::only(READ_ONLY_TOOLS)
 }
 
 /// Every tool the runtime can run, in the order the product declares them.
@@ -106,6 +98,10 @@ pub fn builtin_registry_sharing(
 ) -> Registry {
     let mut registry = Registry::new();
     for tool in builtin_tools_sharing(managed_skills_dir, skill_authorities, skill_load_log) {
+        #[expect(
+            clippy::expect_used,
+            reason = "the shipped tools have distinct names, which `no_shipped_tool_shadows_another` holds to"
+        )]
         registry
             .register(tool)
             .expect("no two shipped tools answer to the same name");

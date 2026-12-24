@@ -9,5 +9,3 @@ pub(super) const MAX_ENTITY_SCAN_BYTES: usize = 32;
 
 /// Room for the entities an attribute value can grow into while being decoded.
 pub(super) const ATTRIBUTE_DECODE_SLACK: usize = 16;
-
-pub(super) const TAG_NAMES_ARE_ASCII: &str = "a tag name is ASCII alphanumeric by construction";

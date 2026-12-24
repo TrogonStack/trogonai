@@ -87,6 +87,10 @@ struct InboxHistoryResponse {
 }
 
 async fn own(reads: &Reads, headers: HeaderMap, key: &str) -> Result<Caller, ReadError> {
+    // Claiming inbox work changes state on a GET, so it never rides on an ingress browser session.
+    if reads.gateway.auth.trusted_proxy().is_some() {
+        return Err(FORBIDDEN);
+    }
     let (caller, scope) = authenticate_scoped(reads, headers).await?;
     if scope.is_some()
         || caller.access.delegated_cap.is_some()

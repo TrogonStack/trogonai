@@ -59,9 +59,13 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -176,6 +180,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let release_worker = || {
         let (lock, cv) = &*release_turn;
@@ -189,11 +194,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
     };
     runtime.start_worker_loop().expect("worker starts");
     runtime.queue_prompt_text("blocked ownership probe").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !turn_entered.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "runner entered");
-        std::thread::yield_now();
-    }
+    draw_until(&runtime, "the runner entered", || turn_entered.load(Ordering::SeqCst));
     let held = Arc::strong_count(&runtime.session_persistence) > 1;
     let original = runtime.worker_join.lock().unwrap().take().unwrap();
     let (joined_tx, joined_rx) = mpsc::channel();

@@ -30,6 +30,11 @@ pub struct Cli {
     #[arg(long, env = "NATS_URL", default_value = DEFAULT_NATS_URL, global = true)]
     pub nats_url: String,
 
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE", global = true)]
+    pub nats_creds_file: Option<std::path::PathBuf>,
+
     #[arg(
         long,
         env = "SANDBOX_API_KEY_BUCKET",

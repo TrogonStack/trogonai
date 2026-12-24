@@ -102,6 +102,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::PathCreateParent,
                 risk: ToolRisk::Irreversible,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");
@@ -113,6 +114,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::PathExisting,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");
@@ -407,6 +409,10 @@ fn a_call_reaches_the_real_admission_ladder_through_decide() {
 /// ever fails, `may_bypass_auto_review` has been narrowed; update this test to describe the
 /// new boundary rather than reverting it to expect a denial.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_default_mode_write_file_with_no_rule_or_grant_is_admitted_without_a_person() {
     let files = MemoryFileSystem::new().with_directory("/w");
     let mut registry = Registry::new();

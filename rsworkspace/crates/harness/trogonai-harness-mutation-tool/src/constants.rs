@@ -22,8 +22,8 @@ pub(crate) const TOOL: Tool = Tool {
     description: "Create a file, or replace a whole small file, with complete contents; change part of an existing file with edit_file instead. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""path":{"type":"string","description":"File path."},"#,
-        r#""content":{"type":"string","description":"The complete contents."}"#,
+        r#""path":{"type":"string"},"#,
+        r#""content":{"type":"string"}"#,
         r#"},"required":["path","content"]}"#
     ),
     risk: Risk::Irreversible,
@@ -38,13 +38,16 @@ pub(crate) const TOOL: Tool = Tool {
 #[cfg(tool_edit)]
 pub(crate) const TOOL: Tool = Tool {
     name: "edit_file",
-    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. Paths are workspace-relative.",
+    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. For separate changes to one file, pass edits instead, applied in order, all or none. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""path":{"type":"string","description":"File path."},"#,
-        r#""old_string":{"type":"string","description":"Exact text to replace; must occur once."},"#,
-        r#""new_string":{"type":"string","description":"Replacement text."}"#,
-        r#"},"required":["path","old_string","new_string"]}"#
+        r#""path":{"type":"string"},"#,
+        r#""old_string":{"type":"string","description":"Must occur once."},"#,
+        r#""new_string":{"type":"string"},"#,
+        r#""edits":{"type":"array","items":{"type":"object","properties":{"#,
+        r#""old_string":{"type":"string"},"new_string":{"type":"string"}"#,
+        r#"},"required":["old_string","new_string"]}}"#,
+        r#"},"required":["path"]}"#
     ),
     risk: Risk::Irreversible,
     permission_target: PermissionTarget::PathExistingParent,
@@ -63,7 +66,7 @@ pub(crate) const TOOL: Tool = Tool {
     description: "Create a directory and any missing parents, only where the task needs one. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""path":{"type":"string","description":"Directory path."}"#,
+        r#""path":{"type":"string"}"#,
         r#"},"required":["path"]}"#
     ),
     // A directory appearing in a tree is still a change to the tree, so it
@@ -85,7 +88,7 @@ pub(crate) const TOOL: Tool = Tool {
     description: "Delete a file or empty directory, only when the request clearly requires removal. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""path":{"type":"string","description":"File path."}"#,
+        r#""path":{"type":"string"}"#,
         r#"},"required":["path"]}"#
     ),
     // What was deleted is gone, and the runtime cannot bring it back.
@@ -106,8 +109,8 @@ pub(crate) const TOOL: Tool = Tool {
     description: "Rename or move a file, keeping its contents; anything already at the new path is replaced. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""old_path":{"type":"string","description":"Current path."},"#,
-        r#""new_path":{"type":"string","description":"New path."}"#,
+        r#""old_path":{"type":"string"},"#,
+        r#""new_path":{"type":"string"}"#,
         r#"},"required":["old_path","new_path"]}"#
     ),
     // A rename replaces whatever the new name held, and the runtime cannot
@@ -128,8 +131,8 @@ pub(crate) const TOOL: Tool = Tool {
     description: "Copy one file, leaving the source unchanged; anything already at the destination is replaced. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
-        r#""source":{"type":"string","description":"File to copy."},"#,
-        r#""destination":{"type":"string","description":"Where to write the copy."}"#,
+        r#""source":{"type":"string"},"#,
+        r#""destination":{"type":"string"}"#,
         r#"},"required":["source","destination"]}"#
     ),
     // A copy replaces whatever the destination held, and the runtime cannot

@@ -1,4 +1,4 @@
-//! The tool schemas and guidance one turn shows the provider, built once.
+//! The tools one turn shows the provider, and the guidance they contribute.
 
 use trogonai_harness_permissions::projection::RuleProjection;
 use trogonai_harness_tooling::Advertisement;
@@ -6,15 +6,12 @@ use trogonai_harness_tooling::registry::Registry;
 
 use crate::prompt_seam::PromptHandles;
 
-/// The tool schemas and guidance a turn's system preamble carries.
+/// The tool guidance a turn's system preamble carries.
 ///
-/// `RuntimeConfig::advertised_tools_json` (`trogonai_harness_agent::runtime_config`) stores
-/// `gateway_tools_json` as an opaque, already-serialized string; this is the
-/// one place that string gets produced.
+/// The tool schemas themselves are not carried here: each provider request
+/// draws its tool list from [`tool_advertisement`] when it is built.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GatewayToolProjection {
-    /// The tool schemas, serialized once, ready for the wire.
-    pub gateway_tools_json: String,
     /// Prose the advertised tools contributed, already joined.
     pub custom_tool_guidance: String,
 }
@@ -36,11 +33,8 @@ pub fn build_gateway_tool_projection<Transport>(
     handles: &PromptHandles<Transport>,
     registry: &Registry,
 ) -> GatewayToolProjection {
-    let advertisement = tool_advertisement(handles, registry);
-
     GatewayToolProjection {
-        gateway_tools_json: trogonai_harness_gateway::tool_declarations_json(&advertisement.tools),
-        custom_tool_guidance: advertisement.guidance,
+        custom_tool_guidance: tool_advertisement(handles, registry).guidance,
     }
 }
 

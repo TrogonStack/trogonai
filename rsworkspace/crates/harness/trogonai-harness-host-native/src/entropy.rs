@@ -38,10 +38,14 @@ impl Entropy for SystemEntropy {
     /// # Panics
     ///
     /// Panics when the kernel's entropy device stops answering.
+    #[expect(
+        clippy::expect_used,
+        reason = "the trait has no way to report a failure, and handing out unfilled bytes would be worse than stopping"
+    )]
     fn fill(&self, bytes: &mut [u8]) {
         self.source
             .lock()
-            .expect("the entropy device outlives every read of it")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .read_exact(bytes)
             .expect("the kernel's entropy device always answers");
     }

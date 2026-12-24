@@ -1,6 +1,8 @@
 use super::*;
+use crate::adapter::CheckpointError;
 use crate::adapter::test_support::{lease_request, spec_parts};
 use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
+use trogon_sandbox_contract::WorkerCapabilities;
 
 fn worker() -> anyhow::Result<WorkerId> {
     Ok(WorkerId::new("w1")?)
@@ -25,6 +27,44 @@ fn the_heartbeat_reports_this_provider_and_its_live_capacity() -> anyhow::Result
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 8);
     assert_eq!(heartbeat.capacity.current_leases, 3);
     assert!(heartbeat.cached_digests.is_empty());
+    Ok(())
+}
+
+/// The heartbeat a worker publishes claims running checkpoints only when it has a snapshot dir to keep them in:
+/// without one a checkpoint would go to the registry unsigned, and restore refuses it (#2858).
+#[tokio::test]
+async fn the_heartbeat_claims_running_checkpoints_only_with_a_snapshot_dir() -> anyhow::Result<()> {
+    let state = tempfile::tempdir()?;
+    for snapshots in [false, true] {
+        let mut config = crate::FirecrackerConfig::new(
+            FirecrackerBinary::new("false"),
+            KernelImage::new("/k"),
+            BaseRootfs::new(state.path().join("base")),
+            StateDir::new(state.path().join(format!("state-{snapshots}"))),
+        );
+        config.snapshots = snapshots.then(|| crate::config::SnapshotConfig {
+            dir: crate::config::SnapshotDir::new(state.path().join("snapshots")),
+            keep: std::num::NonZeroUsize::MIN,
+        });
+        let launcher = Arc::new(crate::process::DirectLauncher::new(config.binary.clone()));
+        let provider = FirecrackerProvider::new(config, launcher)?;
+
+        let heartbeat = current_heartbeat(&provider, &worker()?).await;
+
+        let snapshot = &heartbeat.profile.snapshot;
+        assert_eq!(
+            snapshot.can_checkpoint_running.is_supported(),
+            snapshots,
+            "snapshot dir: {snapshots}"
+        );
+        assert!(snapshot.can_snapshot.is_supported() && snapshot.can_restore.is_supported());
+        assert!(
+            heartbeat
+                .capacity
+                .capabilities
+                .contains(WorkerCapabilities::SUPPORTS_SNAPSHOT | WorkerCapabilities::SUPPORTS_RESTORE)
+        );
+    }
     Ok(())
 }
 
@@ -160,7 +200,7 @@ async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> cra
     };
     let cancel = CancellationToken::new();
     let serving = trogon_sandbox_protocol::serve_targeted(&client, host, &cancel).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     let payload = serde_json::json!({
         "lease_id": lease.as_str(),
@@ -204,7 +244,7 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
     let lease = LeaseId::new("lost-lease");
     let mut lifecycle = client.subscribe(lifecycle_subject(&lease)).await?;
     let mut cancels = client.subscribe(subjects::lease_cancel(&lease)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     NatsLeaseLossEvents::new(jetstream::new(client.clone()))
         .lost(&lease, &LeaseLoss::WorkerStopped)
@@ -224,4 +264,43 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
         "a lost lease is reported through the authority check, not a cancel"
     );
     Ok(())
+}
+
+/// A checkpoint that cannot succeed is reported as such, so a caller that retries `Transient` does not retry it
+/// (#2867). Each `CheckpointError` goes out with the class `to_wire` gives it.
+#[test]
+fn each_checkpoint_error_is_exported_with_its_own_class() {
+    let cases = [
+        (
+            CheckpointError::NotHeld,
+            SnapshotExportError::Permanent {
+                message: "this worker does not hold the lease".into(),
+            },
+        ),
+        (
+            CheckpointError::Failed("disk full".into()),
+            SnapshotExportError::Permanent {
+                message: "checkpointing the microVM failed: disk full".into(),
+            },
+        ),
+        (
+            CheckpointError::Unsupported("no store".into()),
+            SnapshotExportError::Unsupported {
+                message: "no store".into(),
+            },
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(export_error(&anyhow::Error::from(error)), expected);
+    }
+}
+
+#[test]
+fn an_export_failure_with_no_class_stays_transient() {
+    assert_eq!(
+        export_error(&anyhow::anyhow!("nats timed out")),
+        SnapshotExportError::Transient {
+            message: "nats timed out".into()
+        }
+    );
 }

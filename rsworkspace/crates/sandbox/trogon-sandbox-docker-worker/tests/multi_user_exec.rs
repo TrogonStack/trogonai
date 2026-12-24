@@ -28,13 +28,11 @@ fn build_alpine_shadow_image() -> TestResult {
         dir.path().join("Dockerfile"),
         "FROM alpine:3.20\nRUN apk add --no-cache shadow bash\n",
     )?;
-    let status = std::process::Command::new("docker")
+    let built = std::process::Command::new("docker")
         .args(["build", "-t", ALPINE_SHADOW_IMAGE])
         .arg(dir.path())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
-        .status()?;
-    assert!(status.success(), "failed to build {ALPINE_SHADOW_IMAGE}");
+        .output();
+    trogon_std::docker_stdout(format_args!("build {ALPINE_SHADOW_IMAGE}"), built)?;
     Ok(())
 }
 

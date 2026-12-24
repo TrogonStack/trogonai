@@ -10,11 +10,11 @@ use trogonai_harness_contracts::{
     CallPresentation, LabelArgKind, PermissionTarget, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome,
     ToolRisk, ToolSpec,
 };
-use trogonai_harness_host::{FileSystem, Tracer};
+use trogonai_harness_host::Tracer;
 use trogonai_harness_skills::{
     CallPreparation, Catalog, ExecuteOutput, LoadEnv, PreparedSkill, RootPolicy, SharedSymlinkAuthorities, Skill,
-    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillRequest, load_skill,
-    load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
+    SkillDiagnostic, SkillExecution, SkillHost, SkillLoadLog, SkillLocationError, SkillLocations, SkillRequest,
+    load_skill, load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
     trace_diagnostics,
 };
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -76,11 +76,14 @@ impl SkillArguments {
             return Err(invalid("skill requires an advertised location"));
         }
 
-        if let Some(value) = location_value
-            && !value.is_string()
-        {
-            return Err(invalid("skill field \"location\" must be a string"));
-        }
+        let location = match location_value {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| invalid("skill field \"location\" must be a string"))?,
+            ),
+        };
 
         let resource_value = object.get("resource");
         if let Some(value) = resource_value
@@ -110,7 +113,7 @@ impl SkillArguments {
 
         Ok(Self {
             name: name_value.and_then(|value| value.as_str().map(str::to_owned)),
-            location: location_value.map(|value| PathBuf::from(value.as_str().expect("checked"))),
+            location: location.map(PathBuf::from),
             resource: resource_value.and_then(|value| value.as_str().map(str::to_owned)),
             offset,
         })
@@ -196,16 +199,17 @@ impl SkillTool {
                 description: SKILL_DESCRIPTION.into(),
                 input_schema: ObjectSchema::open(
                     vec![
-                        ("name", Property::string("Skill name from the list.")),
-                        ("location", Property::string("The skill's advertised location.")),
+                        ("name", Property::string("From the list.")),
+                        ("location", Property::string("As advertised.")),
                         ("resource", Property::string("Relative resource; defaults to SKILL.md.")),
-                        ("offset", Property::integer("Byte offset from next_offset.")),
+                        ("offset", Property::integer("The next_offset.")),
                     ],
                     vec!["name"],
                 )
                 .to_value(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             managed_skills_dir: managed_skills_dir.into(),
             policy,
@@ -291,7 +295,7 @@ impl SkillTool {
 
     async fn prepare_input(
         &self,
-        files: &dyn FileSystem,
+        host: SkillHost<'_>,
         context: &ToolContext,
         input: &SkillArguments,
         retained: Option<&RetainedSkillCatalog<'_>>,
@@ -336,7 +340,7 @@ impl SkillTool {
 
         let home = self.home_for(context);
         let discovery = load_visible_skills_with_authorities(
-            files,
+            host,
             context.primary_root(),
             home.as_deref(),
             &self.managed_skills_dir,
@@ -359,7 +363,7 @@ impl SkillTool {
 
     async fn load_selected(
         &self,
-        files: &dyn FileSystem,
+        host: SkillHost<'_>,
         input: &SkillArguments,
         prepared: &PreparedSkill,
         cancel: &trogonai_harness_host::CancelToken,
@@ -370,7 +374,7 @@ impl SkillTool {
         };
         let authorities = self.authorities.current();
         let env = LoadEnv {
-            files,
+            host,
             tracer: &self.tracer,
             catalog,
             limits: &self.limits,
@@ -399,7 +403,7 @@ impl SkillTool {
 
     async fn load_input(
         &self,
-        files: &dyn FileSystem,
+        host: SkillHost<'_>,
         context: &ToolContext,
         input: &SkillArguments,
         resolved: Option<&PreparedSkill>,
@@ -414,7 +418,7 @@ impl SkillTool {
             prepared
         } else {
             let preparation =
-                self.prepare_input(files, context, input, retained)
+                self.prepare_input(host, context, input, retained)
                     .await
                     .map_err(|error| match error {
                         PrepareInputError::Cancelled => ToolError::Cancelled,
@@ -432,7 +436,7 @@ impl SkillTool {
         };
 
         let execution = self
-            .load_selected(files, input, prepared, &context.cancel)
+            .load_selected(host, input, prepared, &context.cancel)
             .await
             .map_err(skill_resource_error_to_tool_error)?;
         let skill = trogonai_harness_skills::skill_use(prepared.skill.name().as_str(), input.resource.as_deref());
@@ -540,7 +544,7 @@ pub async fn prepare_skill(
     };
 
     match tool
-        .prepare_input(context.host.files(), context, &input, retained)
+        .prepare_input(SkillHost::from(&context.host), context, &input, retained)
         .await
     {
         Ok(preparation) => Ok(preparation),
@@ -584,7 +588,7 @@ impl Tool for SkillTool {
     async fn call(&self, arguments: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let request = SkillArguments::from_value(&arguments)?;
         let (execution, skill) = self
-            .load_input(context.host.files(), context, &request, None, None)
+            .load_input(SkillHost::from(&context.host), context, &request, None, None)
             .await?;
         self.execution_to_outcome(execution, skill)
     }

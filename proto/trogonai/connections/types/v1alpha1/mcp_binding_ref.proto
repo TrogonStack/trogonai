@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "trogonai/connections/types/v1alpha1/mcp_binding_id.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+
+// Both identities must equal the loaded live MCP_SESSION grant and its binding.
+message McpBindingRef {
+  ConnectionGrantRef grant_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  McpBindingId binding_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}

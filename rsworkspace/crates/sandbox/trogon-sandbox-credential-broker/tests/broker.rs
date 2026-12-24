@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{
     CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest, CredentialProvider,
     CredentialRevokeRequest, CredentialRotateRequest, CredentialScope, LeaseId, PolicyFence, PullSecretId,
-    ServiceAccountId, ShortLivedToken, TenantId, TokenId,
+    ServiceAccountId, TenantId, TokenId,
 };
 use trogon_sandbox_credential_broker::{
     AuditError, AuditLogger, BackendError, CommittedPolicy, CommittedPolicyStore, CredentialBroker, CredentialMaterial,
@@ -40,9 +40,8 @@ impl TokenStore for DownTokens {
         &self,
         _credential_id: &CredentialId,
         _scope: &CredentialScope,
-        _token_value: ShortLivedToken,
         _ttl_seconds: NonZeroU32,
-    ) -> Result<trogon_sandbox_contract::CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<trogon_sandbox_credential_broker::IssuedToken, TokenStoreError> {
         Err(down().into())
     }
 

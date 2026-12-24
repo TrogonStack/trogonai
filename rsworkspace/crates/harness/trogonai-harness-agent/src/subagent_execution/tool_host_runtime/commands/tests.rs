@@ -1301,6 +1301,10 @@ fn offered_next_turn(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_only_persistent_child_stays_read_only_through_later_messages_and_a_restart() {
     let harness = Harness::new();
     let sessions = store_holding(&[ROOT], &harness);

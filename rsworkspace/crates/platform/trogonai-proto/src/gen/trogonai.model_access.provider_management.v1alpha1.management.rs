@@ -1547,8 +1547,6 @@ pub mod provider_management_entry {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_management_entry::ServingState;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_management_entry::ServingState as ServingStateView;
 }
 /// Order is presentation data. An empty entries list is a first-time state;
 /// an empty filtered result is described by the query, not by deleting records.

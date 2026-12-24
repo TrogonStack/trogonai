@@ -2,7 +2,12 @@
 //! up to ten rows when the terminal leaves room, Up and Down scroll the rows
 //! actually painted, and accepting inserts the chosen path. Skips when tmux is
 //! not installed, mirroring `fresh_session_scrollback_pty.rs`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -81,7 +86,7 @@ impl TmuxTrogonai {
             &format!("NO_COLOR={no_color}"),
             "-e",
             "TERM=xterm-256color",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -168,7 +173,7 @@ impl TmuxTrogonai {
                 paths.push(path);
             }
         }
-        let binary = std::fs::metadata(env!("CARGO_BIN_EXE_trogonai-tui")).unwrap();
+        let binary = std::fs::metadata(tui_binary::path()).unwrap();
         let diagnostic = format!(
             "cols=120 expected_rows={} raw_lines={} child_NO_COLOR_present=true child_NO_COLOR_nonempty={} binary_len={} binary_modified={:?}\nsamples={samples:#?}\nraw_capture={raw_styled:?}",
             self.rows,
@@ -289,6 +294,10 @@ fn press_times(trogonai: &TmuxTrogonai, key: &str, times: usize) {
 /// moving past the tenth row scrolls the painted window, and accepting
 /// inserts the highlighted path.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn at_picker_paints_ten_rows_scrolls_and_inserts_the_chosen_path() {
     for no_color in ["", "1"] {
         let Some(trogonai) = TmuxTrogonai::start("tall", 40, no_color) else {
@@ -324,6 +333,10 @@ fn at_picker_paints_ten_rows_scrolls_and_inserts_the_chosen_path() {
 /// Acceptance criterion 3 (short terminal): at six rows, moving back up keeps
 /// the window until the selection passes its top row.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn at_picker_on_a_short_terminal_keeps_its_window_when_moving_back_up() {
     for no_color in ["", "1"] {
         let Some(trogonai) = TmuxTrogonai::start("short", 16, no_color) else {

@@ -277,6 +277,7 @@ struct Harness {
 const ROOT: &str = "/work";
 
 fn harness(server: FakeServer, files: MemoryFileSystem) -> Harness {
+    let files = files.with_directory("/work/src");
     let clock = FixedClock::new();
     let spec = ServerSpec {
         name: "fake".to_owned(),

@@ -29,7 +29,7 @@ async fn the_production_worker_serves_and_replays_its_exact_signed_targeted_assi
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker(&nats.url, &api.url, &api.url, &ledger, &signer)?;
 
     let heartbeat = tokio::time::timeout(Duration::from_secs(30), heartbeats.next())

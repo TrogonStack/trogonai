@@ -20,7 +20,7 @@ trogon-semconv = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true, features = ["time", "io-util", "fs", "net"] }
+tokio = { workspace = true, features = ["time", "io-util", "fs", "net", "sync"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
@@ -29,10 +29,14 @@ uuid = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 testcontainers-modules = { workspace = true, optional = true }
+# Declared here as well as under `cfg(unix)` below: crate_universe resolves an optional dependency for Bazel only
+# when it is declared outside a target table, so Bazel would build this crate without `signal_hook`.
+signal-hook = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+opentelemetry_sdk = { workspace = true }
 rcgen = { workspace = true }
 # Links ring next to aws-lc-rs so tests/tls_handshake.rs always meets the two-provider panic that connect prevents.
 rustls = { workspace = true, features = ["ring"] }
@@ -40,11 +44,11 @@ tempfile = { workspace = true }
 testcontainers-modules = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { workspace = true }
-trogon-std = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["docker", "test-support"] }
 
 [features]
 default = []
-test-support = ["dep:rcgen", "dep:tempfile", "dep:testcontainers-modules"]
+test-support = ["dep:rcgen", "dep:signal-hook", "dep:tempfile", "dep:testcontainers-modules", "trogon-std/docker"]
 
 [[test]]
 name = "tls_handshake"
@@ -57,8 +61,11 @@ path = "tests/jetstream_network.rs"
 required-features = ["test-support"]
 
 # The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+# A tied container makes the watchdog fail to end the process on a signal, so the lifeline ends it.
 [target.'cfg(unix)'.dependencies]
+signal-hook = { workspace = true, optional = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, optional = true, features = ["watchdog"] }
 
 [target.'cfg(unix)'.dev-dependencies]
+signal-hook = { workspace = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, features = ["watchdog"] }

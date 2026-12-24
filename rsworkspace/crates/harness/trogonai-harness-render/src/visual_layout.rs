@@ -289,9 +289,7 @@ impl VisualLayoutIterator<'_> {
             };
         }
 
-        if let Some(token) = image_token_starting_at(self.source, start) {
-            let attachment_index = find_image_index_by_id(self.source.images, token.id.get())
-                .expect("a validated image token has a matching attachment");
+        if let Some((token, attachment_index)) = image_token_starting_at(self.source, start) {
             return RawUnit {
                 raw_start: token.span.start(),
                 raw_end: token.span.end(),
@@ -382,6 +380,10 @@ impl VisualLayoutIterator<'_> {
 
     fn should_soft_wrap(&self, cell_width: usize) -> bool {
         let available = self.available_content_cells();
+        // Zero terminal columns leave nothing available, so both checks refuse the same case.
+        let Some(terminal_cols) = Column::new(self.source.terminal_cols) else {
+            return false;
+        };
         if available == 0 {
             return false;
         }
@@ -391,22 +393,22 @@ impl VisualLayoutIterator<'_> {
         if self.content_column == 0 {
             return false;
         }
-        if self.content_column >= available || cell_width > usize::from(u16::MAX) {
+        if self.content_column >= available {
             return true;
         }
+        let Ok(cell_width) = u16::try_from(cell_width) else {
+            return true;
+        };
 
         let start_column = input_prefix(self.row_index)
             .cell_width
             .saturating_add(self.content_column)
             .saturating_add(1);
-        let Ok(start_column) = u16::try_from(start_column) else {
+        // The start column counts from one, so only a column past u16 fails here.
+        let Some(start_column) = u16::try_from(start_column).ok().and_then(Column::new) else {
             return true;
         };
-        should_wrap_at(
-            Column::new(start_column).expect("a content column is one-based"),
-            u16::try_from(cell_width).expect("the width was bounded above"),
-            Column::new(self.source.terminal_cols).expect("zero columns returned above"),
-        )
+        should_wrap_at(start_column, cell_width, terminal_cols)
     }
 
     fn available_content_cells(&self) -> usize {
@@ -470,18 +472,13 @@ impl<'a> Utf8RunCache<'a> {
 }
 
 fn valid_run_starting_at(input: &[u8], start: usize) -> Option<Utf8Run<'_>> {
-    let suffix = input.get(start..)?;
-    let valid_len = match std::str::from_utf8(suffix) {
-        Ok(_) => suffix.len(),
-        Err(error) => error.valid_up_to(),
-    };
-    if valid_len == 0 {
+    let text = input.get(start..)?.utf8_chunks().next()?.valid();
+    if text.is_empty() {
         return None;
     }
-    let text = std::str::from_utf8(&suffix[..valid_len]).expect("the UTF-8 validator identified this prefix as valid");
     Some(Utf8Run {
         start,
-        end: start + valid_len,
+        end: start + text.len(),
         text,
     })
 }
@@ -557,7 +554,8 @@ fn skill_token_starting_at(tokens: &[SkillToken], raw_start: usize, input_len: u
     None
 }
 
-fn image_token_starting_at(source: Source<'_>, raw_start: usize) -> Option<ImageToken> {
+/// Finds the validated image token at `raw_start` and the attachment it names.
+fn image_token_starting_at(source: Source<'_>, raw_start: usize) -> Option<(ImageToken, usize)> {
     for &token in source.image_tokens {
         if token.span.start() < raw_start {
             continue;
@@ -568,13 +566,10 @@ fn image_token_starting_at(source: Source<'_>, raw_start: usize) -> Option<Image
         let token_bytes = source.input.get(token.span.start()..token.span.end())?;
         let token_text = std::str::from_utf8(token_bytes).ok()?;
         let found = match_image_placeholder(token_text, 0)?;
-        if found.id != token.id.get()
-            || found.length != token.span.len()
-            || find_image_index_by_id(source.images, token.id.get()).is_none()
-        {
+        if found.id != token.id.get() || found.length != token.span.len() {
             return None;
         }
-        return Some(token);
+        return find_image_index_by_id(source.images, token.id.get()).map(|attachment_index| (token, attachment_index));
     }
     None
 }
@@ -666,8 +661,8 @@ pub fn cursor_point_at(source: Source<'_>, raw_offset: usize) -> CursorPoint {
                             return point_at_row_end(row);
                         }
                     }
-                } else if pending_after.is_some_and(|point| pending_resolves_at(point, row)) {
-                    return pending_after.expect("the pending point was just matched");
+                } else if let Some(point) = pending_after.filter(|point| pending_resolves_at(*point, row)) {
+                    return point;
                 }
             }
         }
@@ -756,11 +751,13 @@ impl ScanState {
         match self.direction {
             Direction::Up if point.row_index > 0 => {
                 self.target = if self.preferred_column.is_none() {
-                    target_point_in_checkpoint(
-                        previous_row_checkpoint.expect("a cursor after row zero has a previous-row checkpoint"),
-                        point.row_index - 1,
-                        self.preferred,
-                    )
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "the scan records a checkpoint at every row end, so a cursor past row zero has one"
+                    )]
+                    let checkpoint =
+                        previous_row_checkpoint.expect("a cursor after row zero has a previous-row checkpoint");
+                    target_point_in_checkpoint(checkpoint, point.row_index - 1, self.preferred)
                 } else {
                     previous_row_target
                 };
@@ -896,12 +893,8 @@ pub fn scan_adjacent_row(source: Source<'_>, direction: Direction, preferred_col
                                 scan.found_cursor(point_at_row_end(row), previous_row_checkpoint, previous_row_target)
                             }
                         }
-                    } else if pending_after.is_some_and(|point| pending_resolves_at(point, row)) {
-                        scan.found_cursor(
-                            pending_after.expect("the pending point was just matched"),
-                            previous_row_checkpoint,
-                            previous_row_target,
-                        );
+                    } else if let Some(point) = pending_after.filter(|point| pending_resolves_at(*point, row)) {
+                        scan.found_cursor(point, previous_row_checkpoint, previous_row_target);
                     }
                 }
 
@@ -997,15 +990,12 @@ pub fn terminal_column(point: CursorPoint, terminal_cols: u16) -> u16 {
     if terminal_cols == 0 {
         return 1;
     }
-    usize::from(terminal_cols)
-        .min(
-            input_prefix(point.row_index)
-                .cell_width
-                .saturating_add(point.content_column)
-                .saturating_add(1),
-        )
-        .try_into()
-        .expect("the column was bounded by a u16 terminal width")
+    let column = input_prefix(point.row_index)
+        .cell_width
+        .saturating_add(point.content_column)
+        .saturating_add(1);
+    // A column past u16 is past any terminal width, so it clamps to the last column too.
+    u16::try_from(column).map_or(terminal_cols, |column| column.min(terminal_cols))
 }
 
 /// Projects a selection anchor relative to the cursor's visible row.
@@ -1030,16 +1020,15 @@ pub fn projected_anchor_column(summary: Summary, terminal_cols: u16) -> u16 {
 /// Computes the cells a tab advances using absolute eight-column stops.
 #[must_use]
 pub fn tab_advance(prefix_cell_width: usize, content_column: usize, terminal_cols: u16) -> usize {
-    if terminal_cols == 0 {
+    let Some(columns) = Column::new(terminal_cols) else {
         return 0;
-    }
-    let columns = Column::new(terminal_cols).expect("zero columns returned above");
-    let absolute_zero_based = prefix_cell_width.saturating_add(content_column);
-    let current_zero_based = absolute_zero_based.min(usize::from(terminal_cols) - 1);
-    let current = Column::new(
-        u16::try_from(current_zero_based + 1).expect("the current column is bounded by the terminal width"),
-    )
-    .expect("the current column is one-based");
+    };
+    let absolute = prefix_cell_width.saturating_add(content_column).saturating_add(1);
+    // The column counts from one, so only a column past u16, and so past the right margin, fails here.
+    let current = u16::try_from(absolute)
+        .ok()
+        .and_then(Column::new)
+        .map_or(columns, |current| current.min(columns));
     usize::from(next_tab_stop_column(current, columns).get() - current.get())
 }
 

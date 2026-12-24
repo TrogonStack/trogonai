@@ -1,6 +1,7 @@
 use super::*;
 
-use trusted_observer_support::{Binding, Observer, Refusal, Response};
+use trogon_sandbox_providers::is_missing_container;
+use trusted_observer_support::{Binding, Observer, Refusal, Response, capability_profile_holds, capability_set};
 
 /// The observer bound to the first workload container the lane observes.
 pub(super) struct BoundSdkObserver {
@@ -174,7 +175,7 @@ pub(super) async fn container_absent(docker: &Docker, id: &str) -> anyhow::Resul
         "exact container absence requires a complete canonical ID"
     );
     match docker.inspect_container(id, None).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+        Err(error) if is_missing_container(&error, id) => Ok(true),
         Ok(found) if found.id.as_deref() == Some(id) => Ok(false),
         _ => anyhow::bail!("exact native container absence is unknown"),
     }
@@ -239,10 +240,6 @@ fn registration_nonce(value: &str) -> bool {
     trogon_sandbox_contract::SandboxEntityId::new(value).is_ok()
 }
 
-fn normalized_capability(cap: &str) -> String {
-    cap.trim().to_ascii_uppercase().trim_start_matches("CAP_").to_owned()
-}
-
 pub(super) async fn inspect_native(
     docker: &Docker,
     id: &str,
@@ -268,15 +265,9 @@ pub(super) async fn inspect_native(
         .host_config
         .as_ref()
         .context("native workload host configuration is missing")?;
-    let isolation = host.privileged != Some(true)
-        && host
-            .cap_drop
-            .as_ref()
-            .is_some_and(|caps| caps.iter().any(|cap| normalized_capability(cap) == "ALL"))
-        && host.cap_add.as_ref().is_none_or(|caps| {
-            caps.iter()
-                .all(|cap| !matches!(normalized_capability(cap).as_str(), "ALL" | "SYS_PTRACE" | "SYS_ADMIN"))
-        });
+    let (retained_capabilities, _) = ContainerHardening::secure().capability_sets(&[]);
+    let isolation =
+        host.privileged != Some(true) && capability_profile_holds(host, &capability_set(&retained_capabilities));
     let volume_prefix = format!("sandbox-command-{digest}-");
     let mount = found
         .mounts

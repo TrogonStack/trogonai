@@ -13,6 +13,7 @@ use async_nats::jetstream::{self, message::StreamMessage};
 use async_nats::{HeaderMap, RequestError, RequestErrorKind};
 use buffa::Message as _;
 use futures::TryStreamExt as _;
+use futures::future::BoxFuture;
 use grpc_nats_micro::{
     ContentType, DiscoveryMetadata, EndpointBinding, MethodName, MethodNameInput, ServiceName, ServiceNameInput,
     SubjectPrefix as MicroSubjectPrefix, SubjectPrefixInput,
@@ -25,7 +26,8 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::{
     CommandEndpoint, DeciderHost, FaultClass, FileModuleSource, ModuleReference, ModuleStore, PrincipalPrefix,
-    ServerConfig, StartupError, SubjectPrefix, TenantPosition, find_detail, serve_until,
+    QueryEndpoint, QueryHandler, QueryReply, QueryRequest, ServeError, ServerConfig, StartupError, SubjectPrefix,
+    TenantPosition, find_detail, serve_until,
 };
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal, PrincipalId, PrincipalKind,
@@ -40,10 +42,12 @@ const EVENTS_STREAM: &str = "SERVE_TEST_EVENTS";
 const SNAPSHOT_BUCKET: &str = "SERVE_TEST_SNAPSHOTS";
 const CREATE_SCHEDULE: &str = "trogonai.scheduler.schedules.v1.CreateSchedule";
 const MODULE_REFERENCE: &str = "scheduler.schedules@0.1.0";
-const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bec";
+const SCHEDULE_ID: &str = "sch_0198be07-a384-79e1-a376-f250f9181bec";
+const BARE_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bec";
 const ALICE: &str = "alice";
 const ALICE_SUBJECT: &str = "decider.agent.alice.DeciderService.Decide";
 const MALLORY_SUBJECT: &str = "decider.agent.mallory.DeciderService.Decide";
+const QUERY_SUBJECT: &str = "decider.agent.alice.TestService.GetThing";
 const FORGED_PRINCIPAL_HEADER: &str = "X-A2a-Caller-Id";
 const UNDECODABLE_PAYLOAD: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
@@ -138,6 +142,7 @@ fn create_schedule_command(id: &str) -> Vec<u8> {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: buffa::MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: buffa::MessageField::some(buffa_types::google::protobuf::Duration {
@@ -145,6 +150,7 @@ fn create_schedule_command(id: &str) -> Vec<u8> {
                         nanos: 0,
                         ..buffa_types::google::protobuf::Duration::default()
                     }),
+                    starts_at: buffa::MessageField::none(),
                 }
                 .into(),
             ),
@@ -174,6 +180,39 @@ fn protobuf_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE);
     headers
+}
+
+struct TestQuery {
+    endpoint: QueryEndpoint,
+}
+
+impl TestQuery {
+    fn new() -> Self {
+        Self {
+            endpoint: QueryEndpoint::new(
+                SubjectPrefix::new(DEFAULT_SUBJECT_PREFIX).expect("the default prefix is a token"),
+                TenantPosition::Absent,
+                "TestService",
+                "GetThing",
+            )
+            .expect("the test query subject is conformant"),
+        }
+    }
+}
+
+impl QueryHandler for TestQuery {
+    fn endpoint(&self) -> &QueryEndpoint {
+        &self.endpoint
+    }
+
+    fn answer<'a>(&'a self, _principal: &'a CommandPrincipal, request: QueryRequest) -> BoxFuture<'a, QueryReply> {
+        Box::pin(async move {
+            QueryReply::response(&decider_v1::DecideResponse {
+                stream_position: request.payload().len() as u64,
+                events: Vec::new(),
+            })
+        })
+    }
 }
 
 struct RunningHost {
@@ -257,22 +296,24 @@ impl RunningHost {
         .expect("the host replies before the test times out")
     }
 
+    async fn first_stream_message(&self) -> StreamMessage {
+        let js = jetstream::new(self.client.clone());
+        js.get_stream(EVENTS_STREAM)
+            .await
+            .expect("the host provisioned the events stream")
+            .get_raw_message(1)
+            .await
+            .expect("the command appended an event")
+    }
+
     /// The `Nats-Msg-Id` the first appended event actually landed under.
     ///
     /// Read back off JetStream rather than recomputed, because the point of the
     /// assertion is that the id in the reply and the id on the stream are one
     /// value and not two that happen to agree.
     async fn first_stream_event_id(&self) -> String {
-        let js = jetstream::new(self.client.clone());
-        let message: StreamMessage = js
-            .get_stream(EVENTS_STREAM)
+        self.first_stream_message()
             .await
-            .expect("the host provisioned the events stream")
-            .get_raw_message(1)
-            .await
-            .expect("the command appended an event");
-
-        message
             .headers
             .get("Nats-Msg-Id")
             .expect("every appended event carries its id")
@@ -349,6 +390,11 @@ async fn a_command_is_decided_and_its_events_land_in_jetstream() {
     // The reply's id is the stream's `Nats-Msg-Id`, which is what lets a caller
     // that also tails the stream apply this event exactly once.
     assert_eq!(decided.id, host.first_stream_event_id().await);
+    assert_eq!(
+        host.first_stream_message().await.subject.as_str(),
+        format!("scheduler.schedules.events.{BARE_SCHEDULE_ID}"),
+        "the scheduler records this schedule's events under its bare id, so any other subject forks its history"
+    );
 
     host.stop().await;
 }
@@ -381,13 +427,15 @@ async fn recreating_a_schedule_conflicts_instead_of_forking_its_history() {
         "the conflict this test is about only means something if the first write landed"
     );
 
-    let second = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    for either_form in [SCHEDULE_ID, BARE_SCHEDULE_ID] {
+        let second = host.decide(&create_schedule(either_form)).await;
 
-    assert_eq!(
-        fault_reason(&second),
-        FaultClass::Conflict.reason(),
-        "a caller told 'storage' would page an operator over a write it lost fairly"
-    );
+        assert_eq!(
+            fault_reason(&second),
+            FaultClass::Conflict.reason(),
+            "a caller told 'storage' would page an operator over a write it lost fairly"
+        );
+    }
 
     host.stop().await;
 }
@@ -554,6 +602,101 @@ async fn a_client_whose_prefix_ends_in_its_principal_reaches_the_host() {
 
     assert_eq!(binding.subject().as_str(), ALICE_SUBJECT);
     assert_eq!(accepted.stream_position, 1);
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn serving_refuses_query_endpoints_outside_the_command_scope() {
+    let server = JetStreamTestServer::start().await;
+    let modules = module_store();
+    let config = config(modules.path(), TenantPosition::Absent);
+    let source = FileModuleSource::new(modules.path());
+
+    for (prefix, tenant) in [
+        (DEFAULT_SUBJECT_PREFIX, TenantPosition::Wildcard),
+        ("other", TenantPosition::Absent),
+    ] {
+        let query = TestQuery {
+            endpoint: QueryEndpoint::new(
+                SubjectPrefix::new(prefix).expect("a valid query prefix"),
+                tenant,
+                "TestService",
+                "GetThing",
+            )
+            .expect("a valid query endpoint"),
+        };
+        let host = DeciderHost::start(&config, &source, server.jetstream().await)
+            .await
+            .expect("start the single-tenant host")
+            .with_query_handler(query);
+
+        let shutdown = CancellationToken::new();
+        shutdown.cancel();
+        let error = serve_until(Arc::new(host), server.client().await, &config, shutdown)
+            .await
+            .expect_err("reject a query endpoint outside the command endpoint scope");
+        assert!(matches!(error, ServeError::QueryScope { .. }), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_registered_query_is_answered_on_its_own_subject() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let reply = host
+        .request_on(QUERY_SUBJECT, b"hello".to_vec(), protobuf_headers())
+        .await;
+
+    assert_eq!(error_code(&reply), None);
+    let response = decider_v1::DecideResponse::decode_from_slice(&reply.payload).expect("the query's method response");
+    assert_eq!(response.stream_position, 5);
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_subject_without_principal_tokens_reaches_no_handler() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let error = host
+        .try_request_on("decider.TestService.GetThing", b"hello".to_vec(), protobuf_headers())
+        .await
+        .expect_err("no subscription matches a query subject that names nobody");
+
+    assert!(reached_no_handler(&error), "{error}");
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_with_an_unreadable_principal_is_refused_before_its_payload() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let reply = host
+        .request_on(
+            "decider.robot.alice.TestService.GetThing",
+            UNDECODABLE_PAYLOAD.to_vec(),
+            protobuf_headers(),
+        )
+        .await;
+
+    assert_eq!(fault_reason(&reply), "PRINCIPAL_MISSING");
+    assert_eq!(error_code(&reply), Some((Code::UNAUTHENTICATED as i32).to_string()));
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_with_a_foreign_content_type_is_an_invalid_request() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE_HEADER, "application/json");
+
+    let reply = host.request_on(QUERY_SUBJECT, b"{}".to_vec(), headers).await;
+
+    assert_eq!(fault_reason(&reply), "QUERY_REQUEST_MALFORMED");
+    assert_eq!(error_code(&reply), Some((Code::INVALID_ARGUMENT as i32).to_string()));
 
     host.stop().await;
 }

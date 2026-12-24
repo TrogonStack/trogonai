@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use trogonai_harness_host::Tracer;
 use trogonai_harness_text::write_escaped;
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::contract::{InvalidMetadataCause, MAX_FRONTMATTER_BYTES, SkillSource};
 use crate::prompt_section::BoundedScalar;
 
@@ -108,7 +107,7 @@ pub fn diagnostic_summary(diagnostics: &[SkillDiagnostic], trace_log_path: Optio
     let omitted = diagnostics.len() - shown_count;
     if omitted > 0 {
         let plural = if omitted == 1 { "" } else { "s" };
-        write!(out, "; {omitted} additional diagnostic{plural} omitted").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "; {omitted} additional diagnostic{plural} omitted");
     }
     match trace_log_path {
         Some(path) => {
@@ -206,6 +205,17 @@ pub(crate) fn resource_segments(path: &str) -> impl Iterator<Item = &str> {
     path.split(['/', '\\']).filter(|segment| !segment.is_empty())
 }
 
+impl SkillDiagnosticCause {
+    /// Why a candidate was skipped and how to fix it, in the words the
+    /// discovery notice uses after "was skipped because".
+    #[must_use]
+    pub fn reason(self) -> String {
+        let mut out = String::new();
+        write_cause(&mut out, self);
+        out
+    }
+}
+
 impl SkillDiagnosticScope {
     /// The scope as it is written in a trace line.
     #[must_use]
@@ -263,20 +273,22 @@ impl SkillSource {
 
 fn write_cause(out: &mut String, cause: SkillDiagnosticCause) {
     match cause {
-        SkillDiagnosticCause::InvalidMetadata(cause) => write!(
-            out,
-            "its metadata is invalid ({}); use one safe name and an optional inline description or a >, >-, or | block, then reload skills",
-            cause.tag_name(),
-        )
-        .expect(WRITE_CANNOT_FAIL),
+        SkillDiagnosticCause::InvalidMetadata(cause) => {
+            let _ = write!(
+                out,
+                "its metadata is invalid ({}); use one safe name and an optional inline description or a >, >-, or | block, then reload skills",
+                cause.tag_name(),
+            );
+        }
         SkillDiagnosticCause::Unreadable => out.push_str(
             "SKILL.md is unreadable or not a regular file; fix the file type or access, then reload skills",
         ),
-        SkillDiagnosticCause::Oversized => write!(
-            out,
-            "its frontmatter exceeds the supported {MAX_FRONTMATTER_BYTES}-byte metadata header; shorten the name/description header, then reload skills",
-        )
-        .expect(WRITE_CANNOT_FAIL),
+        SkillDiagnosticCause::Oversized => {
+            let _ = write!(
+                out,
+                "its frontmatter exceeds the supported {MAX_FRONTMATTER_BYTES}-byte metadata header; shorten the name/description header, then reload skills",
+            );
+        }
         SkillDiagnosticCause::LinkedCandidateUnavailable => out.push_str(
             "its linked skill directory could not be resolved to an authorized readable directory; repair or remove the link, or authorize its external location, then reload skills",
         ),

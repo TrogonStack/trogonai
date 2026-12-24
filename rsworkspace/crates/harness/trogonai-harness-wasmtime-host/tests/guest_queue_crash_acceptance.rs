@@ -1,6 +1,7 @@
 //! Recovery of acknowledged idle guest queues after an owned process is killed.
 //! This does not exercise interruption during provider execution or power loss.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -116,10 +117,7 @@ impl Guest {
             );
         }
         let engine = engine()?;
-        let component = Component::from_file(
-            &engine,
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
-        )?;
+        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
         let mut store = store(&engine, state);
         let instance = embed::Embed::instantiate_async(&mut store, &component, &embed_linker(&engine)?).await?;
         let agent = instance.trogonstack_trogonai_agent();
@@ -202,7 +200,7 @@ impl Guest {
         let agent = self.instance.trogonstack_trogonai_agent();
         let session = self.session;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.store.run_concurrent(async |accessor| {
                 loop {
                     let receipt = agent
@@ -296,7 +294,7 @@ async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_
             .stderr(log)
             .spawn()?,
     );
-    let readiness = tokio::time::timeout(Duration::from_secs(30), async {
+    let readiness = tokio::time::timeout(support::HANG_GUARD, async {
         while !disk.root.join("ready").is_file() {
             if let Some(exit) = child.0.try_wait()? {
                 anyhow::bail!("queue worker exited before its durable receipts: {exit}");

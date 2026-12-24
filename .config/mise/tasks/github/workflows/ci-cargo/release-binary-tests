@@ -10,9 +10,12 @@ set -euo pipefail
 # are named here. The fixtures expect the settings they write to come out
 # owner-only under this umask. The terminal scenarios run one at a time and
 # together take longer than Bazel's default 300-second test timeout.
-umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
 cd "$root"
+# The build event file and console copy feed ci-bazel:cache-report.
+health="${RUNNER_TEMP:?}/bazel-cache-health"
+mkdir -p "$health"
 
 bazel test \
   --config=ci \
@@ -25,8 +28,10 @@ bazel test \
   --test_env=TROGONAI_AGENT_DISABLE_KEYCHAIN \
   --test_arg=--nocapture \
   --test_arg=--test-threads=1 \
+  --build_event_json_file="$health/release-binary.bep.json" \
   //rsworkspace/crates/harness/trogonai-harness-cli:trogonai-harness-cli_production_auth_entry_point_test \
-  //rsworkspace/crates/harness/trogonai-harness-tui-app:trogonai-harness-tui-app_release_binary_pty_test
+  //rsworkspace/crates/harness/trogonai-harness-tui-app:trogonai-harness-tui-app_release_binary_pty_test \
+  2>&1 | tee "$health/release-binary.log"
 
 # A scenario that cannot get a controlling terminal reports itself skipped or
 # ignored instead of failing; on CI that is a lost check, not a pass.

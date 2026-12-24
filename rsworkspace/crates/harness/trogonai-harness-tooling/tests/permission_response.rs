@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a call becomes once a person has answered about it.
 
 use std::path::Path;
@@ -56,6 +58,7 @@ fn declared(name: &str, commands: bool) -> Arc<dyn Tool> {
             } else {
                 PermissionTarget::ToolName
             },
+            permission_category: None,
         },
         commands,
     })

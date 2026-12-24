@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! External completion intake through the public journal and claimed host seam.
 
 use std::collections::HashMap;
@@ -919,3 +920,9 @@ fn altered_intent_and_closed_unconsumed_operations_cannot_admit_completion() {
 #[cfg(unix)]
 #[path = "support/external_inbox_native_contention.rs"]
 mod native_contention_tests;
+
+#[path = "support/external_inbox_unavailable_confirmation.rs"]
+mod unavailable_confirmation_tests;
+
+#[path = "support/external_inbox_failed_call.rs"]
+mod failed_call_tests;

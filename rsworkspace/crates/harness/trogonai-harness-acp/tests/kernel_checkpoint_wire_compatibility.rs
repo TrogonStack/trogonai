@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! The ACP kernel checkpoint envelope format must not drift by accident.
 
 use trogonai_harness_acp::kernel_checkpoint::{self, KernelCheckpointError};

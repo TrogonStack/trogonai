@@ -1,4 +1,5 @@
 //! Context provenance survives durable and conversation projection boundaries.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use trogonai_harness_session::conversation_event::{
     ConversationEnvelope, append_history_turn_conversation_events, encode_conversation_frame,
@@ -46,6 +47,7 @@ fn context_notes_use_extended_execution_and_old_schema_cannot_drop_them() {
 #[test]
 fn conversation_turn_projection_preserves_context_authority() {
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("check the file"),
         assistant: "done".into(),
         provider_replay: None,

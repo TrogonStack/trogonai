@@ -1,0 +1,29 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "subtype": "message_changed",
+    "hidden": true,
+    "channel": "C0123",
+    "ts": "1730000007.000800",
+    "message": {
+      "type": "message",
+      "subtype": "tombstone",
+      "user": "USLACKBOT",
+      "ts": "1730000000.000100",
+      "text": "This message was deleted.",
+      "hidden": true
+    },
+    "previous_message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000000.000100",
+      "text": "hello from Slack"
+    },
+    "event_ts": "1730000007.000800"
+  },
+  "event_id": "Ev0134",
+  "event_time": 1730000007
+}

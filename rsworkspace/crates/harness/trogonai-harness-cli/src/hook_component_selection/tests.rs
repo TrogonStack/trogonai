@@ -25,7 +25,10 @@ const HERDR: [(&str, &str); 2] = [("HERDR_SOCKET_PATH", "/tmp/herdr.sock"), ("HE
 
 #[test]
 fn a_built_in_hook_starts_only_inside_a_herdr_pane() {
-    let embedded = Some(&b"not a component, and never compiled here"[..]);
+    let embedded = Some(EmbeddedComponent::new(
+        EMBEDDED_NAME,
+        b"not a component, and never compiled here",
+    ));
     assert!(load_with(&environment(&[]), embedded).unwrap().is_none());
     let started = load_with(&environment(&HERDR), embedded)
         .unwrap()
@@ -41,8 +44,11 @@ fn a_built_in_hook_starts_only_inside_a_herdr_pane() {
 fn the_variable_wins_over_the_built_in_hook() {
     let mut named = HERDR.to_vec();
     named.push((VARIABLE, "/nonexistent/trogonai-hook.wasm"));
-    let error = load_with(&environment(&named), Some(&b"built in"[..]))
-        .expect_err("the variable is honoured even when it names nothing");
+    let error = load_with(
+        &environment(&named),
+        Some(EmbeddedComponent::new(EMBEDDED_NAME, b"built in")),
+    )
+    .expect_err("the variable is honoured even when it names nothing");
     assert!(error.starts_with(VARIABLE), "{error}");
 }
 
@@ -54,4 +60,13 @@ fn the_pane_is_granted_only_when_the_environment_names_one() {
     let mut opted_out = named.to_vec();
     opted_out.push(("TROGONAI_AGENT_HERDR", "0"));
     assert!(grant(&environment(&opted_out)).is_none());
+}
+
+/// A release carries its Herdr hook precompiled for the engine every component shares,
+/// so a launch loads it without compiling.
+#[cfg(all(trogonai_embedded_herdr_hook, trogonai_embedded_precompiled_tool_components))]
+#[test]
+fn a_release_carries_the_herdr_hook_precompiled() {
+    let engine = wasmtime::Engine::new(&trogonai_harness_host_native::component_engine_config()).expect("engine");
+    assert!(EMBEDDED.expect("embedded").load_precompiled(&engine).is_some());
 }

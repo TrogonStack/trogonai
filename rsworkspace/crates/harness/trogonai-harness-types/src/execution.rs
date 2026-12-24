@@ -174,6 +174,12 @@ impl ToolExecutionStep {
     pub fn result_for(&self, call: &ToolCallId) -> Option<&PersistedToolResult> {
         self.tool_results.iter().find(|result| &result.call == call)
     }
+
+    /// The call one of this round's results answers.
+    #[must_use]
+    pub fn call_for(&self, call: &ToolCallId) -> Option<&ToolCall> {
+        self.tool_calls.iter().find(|candidate| &candidate.id == call)
+    }
 }
 
 /// Whether a steering message reached the child.

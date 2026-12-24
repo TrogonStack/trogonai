@@ -553,7 +553,7 @@ fn an_embedded_image_reaches_the_same_capability_gate_a_native_prompt_does() {
             provider_image_support: trogonai_harness_gateway::capabilities::ImageInputSupport::NonNative,
             tool_result_text_limit: 64 * 1024,
             vision_tool_registered: false,
-            withholds_tools: false,
+            forbids_tool_calls: false,
         },
     )
     .expect("the text-only view still builds for a model with no native image support");
@@ -757,4 +757,17 @@ fn exhausted_command_retention_closes_work_instead_of_disabling_cancellation() {
         block_on(runtime.cancellation.outbound.await_permission_decision(id)),
         trogonai_harness_permissions::PromptAnswer::Deny
     );
+}
+
+#[test]
+fn opening_model_reports_the_active_route_until_close() {
+    let runtime = runtime();
+    assert_eq!(
+        runtime.opening_model(),
+        Some(("gpt-4".to_owned(), "gateway".to_owned()))
+    );
+    runtime.active.settings_mut().provider = trogonai_harness_types::ProviderId::parse("custom").unwrap();
+    assert_eq!(runtime.opening_model(), Some(("gpt-4".to_owned(), "custom".to_owned())));
+    runtime.close();
+    assert!(runtime.opening_model().is_none());
 }

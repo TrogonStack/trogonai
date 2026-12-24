@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider_catalog::parse;
+use crate::provider_catalog::{ProviderEntry, parse};
 
 #[test]
 fn provider_options_expose_the_catalog_slugs_the_composer_accepts() {
@@ -9,7 +9,11 @@ fn provider_options_expose_the_catalog_slugs_the_composer_accepts() {
     assert!(count >= 2);
     assert_eq!(buf[0], "vercel");
     for slug in &buf[..count] {
-        assert!(parse(slug).is_some());
+        let id = parse(slug).expect("catalog slug parses");
+        assert_eq!(
+            *slug,
+            ProviderEntry::of(id).map(|entry| entry.slug).unwrap_or(id.label())
+        );
         assert!(!slug.contains(' '));
     }
 }

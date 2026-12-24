@@ -16,6 +16,11 @@ pub mod policy_subject {
                 super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
             >,
         ),
+        Workload(
+            ::buffa::EnumValue<
+                super::super::super::super::super::super::platform::workload_identity::v1alpha1::WorkloadRole,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Subject {}
     impl From<
@@ -67,6 +72,9 @@ pub mod policy_subject {
                 }
                 Self::Node(v) => {
                     map.serialize_entry("node", &**v)?;
+                }
+                Self::Workload(v) => {
+                    map.serialize_entry("workload", v)?;
                 }
             }
             map.end()

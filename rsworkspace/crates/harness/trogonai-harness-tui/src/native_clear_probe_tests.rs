@@ -71,3 +71,11 @@ fn native_clear_probe_begin_clears_late_response_but_preserves_disabled_state() 
     assert!(runtime.disabled());
     assert!(!runtime.awaiting_late_response());
 }
+
+#[test]
+fn native_clear_probe_without_an_active_probe_expects_no_reported_row() {
+    let runtime = Runtime::default();
+
+    assert!(!runtime.active());
+    assert_eq!(runtime.expected_row(), 0);
+}

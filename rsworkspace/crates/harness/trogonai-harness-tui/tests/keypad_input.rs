@@ -1,5 +1,7 @@
 //! Keypad reports are decoded through the terminal's public input boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_input::{Action, MoveIntent, MoveKind, ShortcutAction};
 use trogonai_harness_tui::escape_parser::EscapeParser;
 

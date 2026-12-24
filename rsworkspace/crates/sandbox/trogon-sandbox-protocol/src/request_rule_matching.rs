@@ -9,14 +9,7 @@ use crate::{RequestSummary, pattern_matches};
 /// spelling cannot step around a prefix.
 pub fn path_prefix_covers(prefix: &PathPrefix, path: &str) -> bool {
     let path = path.split(['?', '#']).next().unwrap_or_default();
-    if prefix.as_str() == "/" {
-        return true;
-    }
-    let read = read_path(path);
-    read == prefix.as_str()
-        || read
-            .strip_prefix(prefix.as_str())
-            .is_some_and(|rest| rest.starts_with('/'))
+    prefix.as_str() == "/" || prefix.covers(&read_path(path))
 }
 
 fn read_path(path: &str) -> String {

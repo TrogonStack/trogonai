@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 //! Worker takeover at synchronous tool admission boundaries.
 
 use std::sync::Arc;
@@ -123,6 +125,7 @@ fn verify_takeover(validation: bool, replace_registry: bool) {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             validation: validation.then(|| takeover.clone()),
             during_call: None,
@@ -183,6 +186,7 @@ fn effect_dispatched_before_takeover_is_answered_cancelled_without_stale_result(
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             validation: None,
             during_call: Some(takeover.clone()),

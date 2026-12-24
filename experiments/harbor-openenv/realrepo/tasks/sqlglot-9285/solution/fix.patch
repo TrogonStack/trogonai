@@ -1,0 +1,19 @@
+diff --git a/sqlglot/generator.py b/sqlglot/generator.py
+index d1be679ddba7592c780b1dfcccba1f2203748182..6b430ee1e345479bbccbb4b634a14282227da356 100644
+--- a/sqlglot/generator.py
++++ b/sqlglot/generator.py
+@@ -2068,13 +2068,7 @@ class Generator:
+                     and node.args.get("limit")
+                 ):
+                     node = node.subquery(copy=False)
+-                    if not self.SET_OP_PARENTHESIZED_OPERANDS:
+-                        node = exp.select("*").from_(node, copy=False)
+-                elif (
+-                    not self.SET_OP_PARENTHESIZED_OPERANDS
+-                    and isinstance(node, exp.Subquery)
+-                    and isinstance(node.unnest(), exp.SetOperation)
+-                ):
++                if not self.SET_OP_PARENTHESIZED_OPERANDS and isinstance(node, exp.Subquery):
+                     node = exp.select("*").from_(node, copy=False)
+                 sqls.append(open_parens + self.indent(self.sql(node), level=depth, pad=0))
+                 open_parens = ""

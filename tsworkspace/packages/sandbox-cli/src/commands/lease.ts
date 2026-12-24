@@ -19,7 +19,17 @@ import {
   relativeTimeFromUnixSeconds,
   summarizeImage,
 } from '../output.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import {
+  parseCelestoMemoryMib,
+  parseCelestoTemplate,
+  parseImageReference,
+  parseInstaboxTemplate,
+  parseKeyValueFlags,
+  validateTagCount,
+  virtaxLeaseOptions,
+} from '../parsing.js';
+import { parsePorts } from '../ports.js';
+import { readNativeSnapshot } from '../snapshot-input.js';
 import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
 
 const PROVIDER_KINDS: ProviderKind[] = [
@@ -32,6 +42,10 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'vercel',
   'space',
   'agent37',
+  'instabox',
+  'celesto',
+  'virtax',
+  'docker_sandboxes',
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
@@ -56,7 +70,9 @@ function assertProviderKind(value: string): asserts value is ProviderKind {
 }
 
 interface CreateOptions extends GlobalOptions {
-  image: string;
+  image?: string;
+  fromSnapshot?: string;
+  port: string[];
   name?: string;
   tag: string[];
   env: string[];
@@ -67,6 +83,10 @@ interface CreateOptions extends GlobalOptions {
   memoryMib?: string;
   workingDir?: string;
   provider: string[];
+  virtaxOptions?: string;
+  allowSuspend?: boolean;
+  vcpus?: string;
+  user?: string;
   guest?: string;
   executionMode?: string;
   accelerator?: string;
@@ -102,7 +122,9 @@ export function registerCreateCommand(program: Command): void {
   program
     .command('create')
     .description('Create a new sandbox lease')
-    .requiredOption('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
+    .option('--image <ref>', 'OCI image reference, or the configured template with --provider instabox')
+    .option('--from-snapshot <file>', 'provider-native snapshot receipt or reference JSON file')
+    .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
     .option('--name <name>', 'sandbox name (persistent identity across forks/restarts)')
     .option('--tag <k=v>', 'sandbox tag (repeatable, max 5)', collectFlag, [])
     .option('--env <k=v>', 'environment variable (repeatable)', collectFlag, [])
@@ -116,11 +138,15 @@ export function registerCreateCommand(program: Command): void {
       '--require-cpu-time-limit',
       'require cumulative CPU time enforcement; native Darwin currently refuses this requirement',
     )
+    .option('--virtax-options <file>', 'JSON file with native.virtax settings for --provider virtax')
+    .option('--allow-suspend', 'allow memory capture for suspension on Virtax (disabled by default)')
+    .option('--vcpus <n>', 'vCPU share (whole cores for Virtax)')
+    .option('--user <name>', 'guest user for the image entrypoint')
     .option('--memory-mib <n>', 'memory quota in MiB')
     .option('--working-dir <path>', 'default working directory inside the guest')
     .option('--workspace-reservation <file>', 'mount the workspace from a local Darwin slot reservation JSON file')
     .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
-    .option('--execution-mode <mode>', 'guest execution mode (native)')
+    .option('--execution-mode <mode>', 'guest execution mode (native, wasm, or emulated)')
     .option('--accelerator <kind>', 'guest accelerator (metal)')
     .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
     .option('--no-monitoring', 'purge the lease command history when it ends')
@@ -128,6 +154,20 @@ export function registerCreateCommand(program: Command): void {
     .option('--detach-json', 'print the full LeaseGranted JSON')
     .action(async (opts: CreateOptions, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
+      if ((opts.image === undefined) === (opts.fromSnapshot === undefined)) {
+        throw new Error('set exactly one of --image or --from-snapshot');
+      }
+      if (opts.fromSnapshot !== undefined && opts.workspaceReservation !== undefined) {
+        throw new Error('--from-snapshot cannot be combined with --workspace-reservation');
+      }
+      const ports = parsePorts(opts.port);
+      const virtax = await virtaxLeaseOptions(opts.provider, opts.networkPolicy, opts.virtaxOptions);
+      if (opts.allowSuspend && !virtax) throw new Error('--allow-suspend requires --provider virtax');
+      if (opts.allowSuspend && !opts.snapshots) throw new Error('--allow-suspend conflicts with --no-snapshots');
+      const snapshot = opts.fromSnapshot === undefined ? undefined : await readNativeSnapshot(opts.fromSnapshot);
+      if (snapshot !== undefined && opts.provider.some((provider) => provider !== snapshot.reference.provider)) {
+        throw new Error('--provider must match the snapshot provider');
+      }
       const relayEndpoints = [
         ...(opts.darwinModelRelay ? [DARWIN_RELAY_ENDPOINTS.model] : []),
         ...(opts.darwinGitFetchRelay ? [DARWIN_RELAY_ENDPOINTS.gitFetch] : []),
@@ -182,8 +222,19 @@ export function registerCreateCommand(program: Command): void {
         for (const provider of opts.provider) {
           assertProviderKind(provider);
         }
+        const celestoOnly = opts.provider.includes('celesto');
+        if (celestoOnly && opts.provider.some((provider) => provider !== 'celesto')) {
+          throw new Error('--provider celesto cannot be combined with other providers');
+        }
 
-        const reference = parseImageReference(opts.image);
+        const reference =
+          opts.image === undefined
+            ? undefined
+            : celestoOnly
+              ? parseCelestoTemplate(opts.image)
+              : opts.provider.includes('instabox')
+                ? parseInstaboxTemplate(opts.image)
+                : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {
@@ -200,15 +251,25 @@ export function registerCreateCommand(program: Command): void {
 
         const spec: SandboxSpec | undefined =
           reservation !== undefined ||
+          celestoOnly ||
           opts.cpuSeconds !== undefined ||
           opts.memoryMib !== undefined ||
+          opts.user !== undefined ||
           opts.workingDir !== undefined
             ? {
-                image: { kind: 'registry', reference },
+                image:
+                  reference === undefined
+                    ? { kind: 'native_snapshot', reference: snapshot!.reference }
+                    : { kind: 'registry', reference },
                 workspace: reservation ? { host_mount: { path: reservation.path, readonly: false } } : { empty: {} },
                 env: resolvedEnv,
                 cpu_seconds: opts.cpuSeconds !== undefined ? Number(opts.cpuSeconds) : 3600,
-                memory_mib: opts.memoryMib !== undefined ? Number(opts.memoryMib) : 512,
+                memory_mib: celestoOnly
+                  ? parseCelestoMemoryMib(opts.memoryMib)
+                  : opts.memoryMib !== undefined
+                    ? Number(opts.memoryMib)
+                    : 512,
+                user: opts.user,
                 working_dir: opts.workingDir ?? (reservation ? '/workspace' : undefined),
               }
             : undefined;
@@ -216,22 +277,38 @@ export function registerCreateCommand(program: Command): void {
         const sandbox = await Sandbox.create(client, {
           tenant: requireTenant(tenant),
           spec,
-          image: spec ? undefined : { kind: 'registry', reference },
+          image: spec || reference === undefined ? undefined : { kind: 'registry', reference },
+          fromSnapshot: snapshot,
+          ports,
           name: opts.name,
           tags: Object.keys(tags).length > 0 ? tags : undefined,
           env: spec ? undefined : Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy,
           guest,
-          requiredCapabilities: opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : undefined,
+          requiredCapabilities:
+            opts.allowSuspend || opts.requireCpuTimeLimit
+              ? {
+                  ...(opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : {}),
+                  ...(opts.allowSuspend ? { needs_suspend: 'memory' as const } : {}),
+                }
+              : undefined,
           providerPref:
             reservation || hasDarwinRelay
               ? ['darwin_vm']
-              : opts.provider.length > 0
-                ? (opts.provider as ProviderKind[])
-                : undefined,
+              : celestoOnly
+                ? ['celesto']
+                : opts.provider.length > 0
+                  ? (opts.provider as ProviderKind[])
+                  : snapshot === undefined
+                    ? undefined
+                    : [snapshot.reference.provider],
           monitoring: opts.monitoring,
           snapshots: reservation ? false : opts.snapshots,
+          ...(celestoOnly ? { persistent: false } : {}),
+          vcpus: opts.vcpus === undefined ? undefined : Number(opts.vcpus),
+          ...virtax,
+          ...(opts.allowSuspend ? { snapshots: true } : {}),
           ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 
@@ -293,13 +370,15 @@ export function registerForkCommand(program: Command): void {
   program
     .command('fork <lease-id>')
     .description('Fork an existing sandbox lease into a new one')
+    .option('--idempotency-key <key>', 'reuse an existing fork for this caller-selected key')
     .option('--timeout <ms>', 'new lease TTL in milliseconds')
-    .action(async (leaseIdArg: string, opts: { timeout?: string }, command: Command) => {
+    .action(async (leaseIdArg: string, opts: { timeout?: string; idempotencyKey?: string }, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
       const { client } = await connectClient(global);
       try {
         const sandbox = await Sandbox.fork(client, {
           sourceSandbox: leaseId(leaseIdArg),
+          idempotencyKey: opts.idempotencyKey,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
         });
         const granted = {

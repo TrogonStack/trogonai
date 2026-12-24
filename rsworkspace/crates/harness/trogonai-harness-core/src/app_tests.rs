@@ -92,6 +92,7 @@ struct Providers {
     attention: Mutex<Vec<(TurnId, AttentionKind)>>,
     discarded_snapshots: Mutex<Vec<String>>,
     runtime_events: Mutex<Vec<String>>,
+    refuse_selected_resume: std::sync::atomic::AtomicBool,
     shutdown_handoff: Mutex<Option<ResumeHandoff>>,
     installed_mcp: Mutex<Option<McpRuntimeToken>>,
     elapsed: Mutex<Duration>,
@@ -862,8 +863,11 @@ impl AppRuntimeComposition for Providers {
             .expect("reconciliation is recorded");
     }
 
-    async fn resume_selected_session(&self) -> Result<bool, String> {
+    async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
         self.push_runtime_event("resume-selected")?;
+        if self.refuse_selected_resume.load(Ordering::Acquire) {
+            return Err(SessionResumeError::Failed("the session log is newer".to_owned()));
+        }
         Ok(true)
     }
 
@@ -1598,6 +1602,11 @@ impl AppRuntimeComposition for Providers {
         self.push_runtime_event("loop-facts")
     }
 
+    fn request_footer_frame(&self) {
+        self.push_runtime_event("request-footer-frame")
+            .expect("the footer request is recorded");
+    }
+
     fn settle_terminal_paste_delivery_epoch(&self) -> Result<(), String> {
         self.push_runtime_event("paste-settle")
     }
@@ -2114,6 +2123,165 @@ fn flush_requested_frame_carries_a_real_armed_ctrl_c_gesture_across_the_provider
             .expect("last flush gesture state"),
         (true, false, false)
     );
+
+    app.release_terminal();
+}
+
+fn gesture_app<'host>(
+    provider: &'host Providers,
+    input: &'host ScriptedTerminalInput,
+    output: &'host CapturingTerminalOutput,
+    title: &'host Title,
+    window: &'host FixedTerminalWindow,
+    tracer: &'host Tracer,
+    context: &'host ContextRegistry,
+) -> App<'host> {
+    App::init(
+        &AlwaysRawTerminalMode,
+        input,
+        output,
+        window,
+        title,
+        tracer,
+        providers(provider, context),
+        "1.2.3",
+    )
+    .expect("the application initializes")
+}
+
+fn footer_requested(provider: &Providers) -> bool {
+    provider
+        .runtime_events
+        .lock()
+        .expect("runtime events")
+        .iter()
+        .any(|event| event == "request-footer-frame")
+}
+
+/// A hint that lapses on a timer has no input event to carry its repaint, so
+/// the loop's own facts pass has to take it down and ask for the footer. The
+/// press after the lapsed window then arms a fresh window instead of exiting.
+#[test]
+fn a_lapsed_exit_hint_comes_down_without_input_and_the_next_press_arms_again() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(!app.exit_requested);
+    provider.runtime_events.lock().unwrap().clear();
+
+    // One millisecond short of the window, the hint is still live and the
+    // loop pass has nothing to repaint.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(2_999);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(
+        !footer_requested(&provider),
+        "a live hint needs no repaint from the facts pass"
+    );
+
+    // On the edge of the window the hint comes down with no input at all,
+    // and the footer is asked to paint without it.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_000);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_ctrl_c_exit_armed());
+    assert!(
+        footer_requested(&provider),
+        "taking the hint down asks the footer to repaint"
+    );
+    assert!(!app.exit_requested, "expiring the hint does not exit");
+
+    // The next press starts a fresh window instead of exiting, and the press
+    // after it, inside that new window, exits.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_500);
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(!app.exit_requested, "a press after the lapsed window only arms again");
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(6_000);
+    feed(&mut app, b"\x03");
+    assert!(app.exit_requested, "a confirming press inside the new window exits");
+
+    app.release_terminal();
+}
+
+/// The cooperative loop has no poll timeout to wake it, so its pump takes the
+/// same lapsed hints down as the native loop's facts pass.
+#[test]
+fn the_cooperative_pump_takes_a_lapsed_exit_hint_down_without_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    provider.runtime_events.lock().unwrap().clear();
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_000);
+    assert!(app.pump_cooperative().expect("one cooperative pump").is_none());
+    assert!(!app.gestures.is_ctrl_c_exit_armed());
+    assert!(footer_requested(&provider));
+
+    app.release_terminal();
+}
+
+/// Both Escape hints lapse by the same rule, each at the edge of its own
+/// window, even though the current native surface arms neither of them.
+#[test]
+fn lapsed_escape_hints_come_down_at_their_own_windows() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    app.gestures.press_escape_clear(UnixMillis::new(0));
+    app.gestures.press_escape_interrupt(UnixMillis::new(0));
+    assert!(app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    provider.runtime_events.lock().unwrap().clear();
+
+    // The clear hint is inclusive through 500 ms and the interrupt hint
+    // through 1000 ms.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(500);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(!footer_requested(&provider));
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(501);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(footer_requested(&provider));
+
+    provider.runtime_events.lock().unwrap().clear();
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(1_000);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(!footer_requested(&provider));
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(1_001);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_escape_interrupt_armed());
+    assert!(footer_requested(&provider));
 
     app.release_terminal();
 }
@@ -3252,6 +3420,111 @@ fn native_clear_probe_retains_and_replays_input_after_timeout() {
 }
 
 #[test]
+fn native_clear_probe_timeout_holding_an_escape_prefix_clears_deferred_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+
+    app.loop_handle_byte(b'x').expect("the probe begins");
+    assert!(app.terminal_input_runtime.native_clear_probe.active());
+    app.loop_handle_byte(0x1b).expect("the escape prefix is held");
+    assert!(app.terminal_input_runtime.terminal_cursor_probe.has_pending_input());
+    assert!(!app.terminal_input_runtime.terminal_cursor_probe.can_begin());
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(101);
+    app.loop_collect_facts().expect("the probe times out");
+
+    assert!(!app.terminal_input_runtime.native_clear_probe.active());
+    assert_eq!(app.input_text, b"x");
+    assert!(
+        !app.terminal_input_runtime.terminal_cursor_probe.has_pending_input(),
+        "the timed-out probe must not keep a deferred dispatch in flight"
+    );
+    assert!(
+        app.terminal_input_runtime.has_pending_terminal_action(),
+        "the held escape byte must reach the terminal action decoder"
+    );
+
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(202);
+    app.loop_collect_facts().expect("the late-response window expires");
+
+    assert!(
+        app.terminal_input_runtime.terminal_cursor_probe.can_begin(),
+        "the next probe must be allowed once the late-response window closes"
+    );
+    assert!(!app.terminal_input_runtime.terminal_cursor_probe.intercepts_input());
+}
+
+#[test]
+fn native_clear_probe_timeout_overflowing_retained_input_clears_deferred_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+
+    app.loop_handle_byte(b'x').expect("the probe begins");
+    let mut retained = Vec::from(b"x");
+    while app.terminal_input_runtime.native_clear_probe.can_retain_bytes(1) {
+        app.loop_handle_byte(b'a')
+            .expect("input is retained while the probe waits");
+        retained.push(b'a');
+        assert!(retained.len() < 8_192, "the retained buffer is bounded");
+    }
+    app.loop_handle_byte(0x1b).expect("the escape prefix is held");
+    app.loop_handle_byte(b'[').expect("the escape prefix is held");
+    assert!(app.terminal_input_runtime.terminal_cursor_probe.has_pending_input());
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(101);
+    app.loop_collect_facts().expect("the probe times out");
+
+    assert!(!app.terminal_input_runtime.native_clear_probe.active());
+    assert_eq!(app.input_text, retained);
+    assert!(
+        !app.terminal_input_runtime.terminal_cursor_probe.has_pending_input(),
+        "the overflow replay must not keep a deferred dispatch in flight"
+    );
+    assert!(
+        app.terminal_input_runtime.has_pending_terminal_action(),
+        "the held escape prefix must reach the terminal action decoder"
+    );
+
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(202);
+    app.loop_collect_facts().expect("the late-response window expires");
+
+    assert!(
+        app.terminal_input_runtime.terminal_cursor_probe.can_begin(),
+        "the next probe must be allowed once the late-response window closes"
+    );
+}
+
+#[test]
 fn native_clear_cpr_handoff_keeps_the_draft_and_queued_recovery() {
     let input = ScriptedTerminalInput::new(b"");
     let output = CapturingTerminalOutput::new();
@@ -3505,10 +3778,9 @@ fn application_accessors_return_the_shipped_prompt_and_commands() {
     .expect("the application initializes");
 
     assert_eq!(
-        app.prompt_policy().system_prompt(),
+        app.prompt_policy().shared().system_prompt(),
         builtin_prompt::gateway_system_prompt()
     );
-    assert!(app.prompt_policy().model_prompt_overlay("model").is_none());
     assert_eq!(app.slash_registry(), SLASH_REGISTRY);
     assert!(app.devbox_provider().is_some());
     assert!(Arc::ptr_eq(
@@ -3630,9 +3902,9 @@ fn application_runtime_forwarders_preserve_arguments_and_state() {
         snapshot_path: Some("/tmp/snapshot.png".to_owned()),
         snapshot_sha256: Some("digest".to_owned()),
     });
-    assert_eq!(app.peek_next_image_id(), 1);
-    assert_eq!(app.next_image_id(), 1);
-    assert_eq!(app.peek_next_image_id(), 2);
+    assert_eq!(app.peek_next_image_id(), Some(1));
+    assert_eq!(app.next_image_id(), Some(1));
+    assert_eq!(app.peek_next_image_id(), Some(2));
     app.clear_pending_images();
     assert!(app.pending_images.is_empty());
     assert_eq!(
@@ -3712,6 +3984,46 @@ fn application_runtime_forwarders_preserve_arguments_and_state() {
             "shutdown:true",
         ]
     );
+}
+
+#[test]
+fn a_refused_selected_session_resume_reaches_the_caller_as_a_typed_error() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+    provider.refuse_selected_resume.store(true, Ordering::Release);
+
+    let refused = futures_executor::block_on(app.resume_selected_session()).expect_err("the resume is refused");
+
+    assert!(
+        matches!(&refused, AppError::Resume(SessionResumeError::Failed(message)) if message == "the session log is newer"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn only_no_saved_sessions_is_an_ordinary_resume_outcome() {
+    let nothing = SessionResumeError::from(trogonai_harness_session::resume::WritableResumeError::NoSavedSessions);
+    assert!(nothing.is_nothing_saved(), "{nothing:?}");
+    assert!(!nothing.to_string().is_empty());
+    let refused = SessionResumeError::from("lock held elsewhere".to_owned());
+    assert!(!refused.is_nothing_saved());
+    assert_eq!(refused.to_string(), "lock held elsewhere");
 }
 
 #[test]

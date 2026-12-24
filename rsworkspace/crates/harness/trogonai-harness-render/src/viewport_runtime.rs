@@ -366,11 +366,12 @@ pub fn preserved_bottom_reservation_rows(state: &ViewportRuntimeState, entries: 
 #[must_use]
 pub fn footer_top_row_for_extra(state: &ViewportRuntimeState, extra: u16) -> u16 {
     let reserved = u32::from(state.footer_reserved_base_rows) + u32::from(extra);
-    let max_top = if u32::from(state.layout.rows()) > reserved {
-        u16::try_from(u32::from(state.layout.rows()) - reserved).expect("row subtraction remains within u16")
-    } else {
-        1
-    };
+    // Rows left above the reserve, or the top row when the reserve takes them all.
+    let max_top = u16::try_from(reserved)
+        .ok()
+        .and_then(|reserved| state.layout.rows().checked_sub(reserved))
+        .filter(|&rows| rows > 0)
+        .unwrap_or(1);
     let after_content = if state.cursor_col > 1 {
         state.cursor_row.saturating_add(1).min(max_top)
     } else {

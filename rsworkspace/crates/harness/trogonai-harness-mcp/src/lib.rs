@@ -13,6 +13,7 @@
 //! on one line, because an NDJSON frame that contains a raw newline is two
 //! frames by the time it is read.
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![forbid(unsafe_code)]
 
 pub mod access_policy;
@@ -40,6 +41,7 @@ pub mod feature_cache;
 pub mod features;
 pub mod health;
 pub mod json_projection;
+mod json_text;
 pub mod legacy_http_sse;
 pub mod legacy_server_request;
 pub mod legacy_sse;

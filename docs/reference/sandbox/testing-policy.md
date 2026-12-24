@@ -18,6 +18,12 @@ mise run github:workflows:ci-sandbox-ratchets:ignored-tests -- --write
 
 Without `--write` the same task fails when the tree and the inventory differ in either direction, which is what CI runs.
 
+The [Wasm fixture test reference](./wasm-fixture-tests.md) maps the ARM64 core, compute and Wasmtime ignored tests to their exact commands, required inputs and acceptance scope.
+
+## Built Wasm components
+
+`trogon-sandbox-wasmcloud-worker`'s `compose_runs_in_wasmtime` tests load the runner, stdio and guest components from `rsworkspace/target/components/sandbox-wasmcloud`. Build them with `mise run sandbox:wasmcloud-runner` before running the worker's tests locally or on the shared bench box. CI builds them in the `Cargo-only Wasm components` job before the tests run.
+
 ## File size ratchet
 
 No Rust file under `rsworkspace/crates/sandbox` may exceed `max(1000, its baseline)` lines. `rsworkspace/crates/sandbox/file-size-baseline.json` records the files that were already over 1000 lines and their size then. Those files may not grow, and no other file may cross 1000. To make room, split the file.
@@ -40,6 +46,10 @@ cargo nextest run --profile ci -p trogon-sandbox-contract
 ```
 
 Doctests are not run by nextest; run `cargo test --doc` for them.
+
+Most `trogon-sandbox-docker-worker` tests drive the container engine, which removes containers one at a time on rootless Podman. Its test group runs at most 4 of them at once per nextest run, and the `engine-slot` run wrapper (`rsworkspace/.config/nextest-engine-slot.sh`) keeps every nextest run of the same user together at 4 too, through lock files in `$XDG_RUNTIME_DIR/trogon-engine-slots`. A runner that starts each run in its own container must mount that directory into each one. `TROGON_ENGINE_SLOTS` changes the limit. `cargo test` and Bazel do not apply the wrapper.
+
+The `trogon-sandbox-subprocess-worker` tests that start a real lease proxy get it from the `lease-proxy` setup script (`rsworkspace/.config/nextest-lease-proxy.sh`), which builds `trogon-sandbox-egress-proxyd` before the first test starts. Set `SANDBOX_EGRESS_PROXYD` to use a proxy you already built.
 
 ## Fuzzing
 

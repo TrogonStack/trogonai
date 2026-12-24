@@ -91,6 +91,75 @@ fn a_mutation_world_role_is_served_as_a_staged_file_change_that_needs_approval()
 }
 
 #[test]
+fn a_component_that_writes_or_edits_files_answers_to_the_edit_rules() {
+    for (name, mutation) in [
+        ("write", wit::FileMutation::Write),
+        ("edit", wit::FileMutation::Edit),
+        ("patch", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        name.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(PermissionName::for_tool(&definition.spec).as_str(), "edit", "{name}");
+    }
+}
+
+#[test]
+fn a_component_whose_name_already_files_under_edit_declares_nothing() {
+    for (name, mutation) in [
+        ("write_file", wit::FileMutation::Write),
+        ("edit_file", wit::FileMutation::Edit),
+        ("edit", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        name.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(definition.spec.permission_category, None, "{name}");
+    }
+}
+
+#[test]
+fn a_component_presented_under_a_name_of_its_own_still_answers_to_the_edit_rules() {
+    for (component, offered, mutation) in [
+        ("write_file", "write", wit::FileMutation::Write),
+        ("edit_file", "patch", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        component.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let presentation = ToolPresentation::new(
+            ToolName::new(offered).expect("name"),
+            "Change a file.",
+            serde_json::json!({"type": "object", "properties": {}}),
+        );
+        let definition = host_definition_with_presentation(&changes, ToolRoleWorld::WorkspaceMutation, &presentation)
+            .expect("a representable change");
+        assert_eq!(definition.spec.name.as_str(), offered);
+        assert_eq!(PermissionName::for_tool(&definition.spec).as_str(), "edit", "{offered}");
+    }
+}
+
+#[test]
+fn a_component_that_changes_files_another_way_declares_no_category() {
+    for mutation in [
+        wit::FileMutation::CreateDirectory,
+        wit::FileMutation::Remove,
+        wit::FileMutation::Rename,
+        wit::FileMutation::Copy,
+    ] {
+        let mut changes = described(wit::Risk::Irreversible, false);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(definition.spec.permission_category, None, "{mutation:?}");
+    }
+    let reads = host_definition(&described(wit::Risk::ReadOnly, true), ToolRoleWorld::WorkspaceRead)
+        .expect("a representable read");
+    assert_eq!(reads.spec.permission_category, None);
+}
+
+#[test]
 fn a_mutation_world_directory_creation_is_approved_as_a_path_not_staged() {
     let mut folders = described(wit::Risk::Reversible, false);
     folders.file_mutation = Some(wit::FileMutation::CreateDirectory);
@@ -213,7 +282,7 @@ fn admitted(call: &ToolCall) -> AdmittedToolInvocation {
 
 /// The read component, admitted to `root`, behind the real dispatcher and
 /// a rule gate that holds no rules.
-fn read_dispatcher(root: &std::path::Path) -> Option<Dispatcher> {
+fn read_dispatcher(root: &std::path::Path) -> Dispatcher {
     file_dispatcher(
         root,
         "trogonai-workspace-read-tool.wasm",
@@ -233,32 +302,43 @@ fn file_dispatcher(
     rules: Vec<PermissionRule>,
     home: Option<&std::path::Path>,
     tracer: Arc<Tracer>,
-) -> Option<Dispatcher> {
-    let component = required_component(artifact)?;
-    let roles = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime")
-        .block_on(NativeToolRoles::load(
-            &[ToolComponentPath::new(component).expect("path")],
-            Some(root),
-        ))
-        .expect("the component loads");
+) -> Dispatcher {
+    let roles = loaded_roles(root, &[artifact]);
     let tools = component_tools(roles, Arc::new(FixedClock::new()), tracer).expect("tools");
     let mut registry = Registry::new();
     tools.register_into(&mut registry).expect("registration");
+    gated(registry, rules, home)
+}
+
+/// The roles the `artifacts` serve, admitted to `root`.
+fn loaded_roles(root: &std::path::Path, artifacts: &[&str]) -> NativeToolRoles {
+    let components = artifacts
+        .iter()
+        .map(|artifact| ToolComponentPath::new(required_component(artifact)).expect("path"))
+        .collect::<Vec<_>>();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(NativeToolRoles::load(&components, Some(root)))
+        .expect("the components load")
+}
+
+/// `registry` behind the real dispatcher and the gate the CLI builds: `rules`,
+/// and the resolver that can walk a path target, expanding `~` against `home`.
+fn gated(registry: Registry, rules: Vec<PermissionRule>, home: Option<&std::path::Path>) -> Dispatcher {
     let mut resolver = PathResolver::new(Arc::new(NativeFileSystem::new()));
     if let Some(home) = home {
         resolver = resolver.with_home(home.to_path_buf());
     }
-    Some(Dispatcher::new(
+    Dispatcher::new(
         registry,
         Arc::new(
             RuleGate::new(PermissionRuleSet::new(rules))
                 .with_resolved_read_projection()
                 .with_resolver(Arc::new(WorkspaceTargets::new(resolver))),
         ),
-    ))
+    )
 }
 
 /// A workspace with a directory beside it and a home directory beside
@@ -340,36 +420,35 @@ impl Layout {
         tool: &str,
         arguments: serde_json::Value,
         rules: Vec<PermissionRule>,
-    ) -> Option<trogonai_harness_tooling::DispatchOutcome> {
+    ) -> trogonai_harness_tooling::DispatchOutcome {
         let dispatcher = file_dispatcher(
             &self.workspace,
             artifact,
             rules,
             Some(&self.home),
             Arc::new(Tracer::disabled().with_sink(self.trace.clone())),
-        )?;
+        );
         let call = ToolCall::local(
             ToolCallId::new("c1").expect("call"),
             ToolName::new(tool).expect("name"),
             arguments.to_string(),
         );
-        Some(futures_executor::block_on(dispatcher.dispatch_with_invocation(
+        futures_executor::block_on(dispatcher.dispatch_with_invocation(
             &call,
             &native_context_with_home(&self.workspace, Some(&self.home)),
             Some(admitted(&call)),
-        )))
+        ))
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_read_component_answers_through_the_dispatcher_with_no_rule_configured() {
     let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path().canonicalize().expect("a canonical root");
     let file = root.join("note.txt");
     std::fs::write(&file, "served by the component\n").expect("fixture");
-    let Some(dispatcher) = read_dispatcher(&root) else {
-        return;
-    };
+    let dispatcher = read_dispatcher(&root);
     let call = read_call(&file);
 
     let outcome = futures_executor::block_on(dispatcher.dispatch_with_invocation(
@@ -454,8 +533,8 @@ impl Layout {
         artifact: &str,
         tool: &str,
         arguments: serde_json::Value,
-    ) -> Option<trogonai_harness_tooling::DispatchOutcome> {
-        let component = required_component(artifact)?;
+    ) -> trogonai_harness_tooling::DispatchOutcome {
+        let component = required_component(artifact);
         let load = || {
             let roles = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -545,26 +624,25 @@ impl Layout {
             call: call.id.clone(),
         };
         let dispatcher = Dispatcher::new(load(), Arc::new(gate));
-        Some(futures_executor::block_on(dispatcher.dispatch_tool_with_invocation(
+        futures_executor::block_on(dispatcher.dispatch_tool_with_invocation(
             &call,
             &native_context(&self.workspace),
             tool.as_ref(),
             Some(admitted(&call)),
-        )))
+        ))
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_read_approved_once_at_the_prompt_is_lent_to_the_component() {
     let layout = Layout::new();
     let secret = layout.outside.join("secret.txt");
-    let Some(outcome) = layout.dispatch_approved_once(
+    let outcome = layout.dispatch_approved_once(
         "trogonai-workspace-read-tool.wasm",
         "read_file",
         serde_json::json!({ "path": secret.display().to_string() }),
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(outcome.content.contains("outside the workspace"), "{}", outcome.content);
@@ -578,16 +656,15 @@ fn an_external_read_approved_once_at_the_prompt_is_lent_to_the_component() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_listing_approved_once_at_the_prompt_is_lent_to_the_component() {
     let layout = Layout::new();
-    let Some(outcome) = layout.dispatch_approved_once(
+    let outcome = layout.dispatch_approved_once(
         "trogonai-list-files-tool.wasm",
         "list_files",
         serde_json::json!({ "path": layout.outside.display().to_string() }),
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(outcome.content.contains("secret.txt"), "{}", outcome.content);
@@ -600,8 +677,8 @@ fn embedding_served_dispatch(
     files: &trogonai_harness_host::memory::MemoryFileSystem,
     root: &std::path::Path,
     call: &ToolCall,
-) -> Option<trogonai_harness_tooling::DispatchOutcome> {
-    let component = required_component(artifact)?;
+) -> trogonai_harness_tooling::DispatchOutcome {
+    let component = required_component(artifact);
     let roles = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -637,11 +714,7 @@ fn embedding_served_dispatch(
     .with_working_directory(root.to_path_buf())
     .with_directories(Arc::new(files.clone()))
     .build();
-    Some(futures_executor::block_on(dispatcher.dispatch_with_invocation(
-        call,
-        &context,
-        Some(admitted(call)),
-    )))
+    futures_executor::block_on(dispatcher.dispatch_with_invocation(call, &context, Some(admitted(call))))
 }
 
 /// A workspace only an embedding serves: not on this machine's disk.
@@ -656,13 +729,12 @@ fn embedding_served_workspace() -> (
     (root, files)
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_read_component_reads_only_through_the_tree_its_embedding_supplies() {
     let (root, files) = embedding_served_workspace();
     let call = read_call(&root.join("note.txt"));
-    let Some(outcome) = embedding_served_dispatch("trogonai-workspace-read-tool.wasm", &files, root, &call) else {
-        return;
-    };
+    let outcome = embedding_served_dispatch("trogonai-workspace-read-tool.wasm", &files, root, &call);
 
     assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(
@@ -672,6 +744,7 @@ fn a_read_component_reads_only_through_the_tree_its_embedding_supplies() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_search_component_finds_files_only_through_the_filesystem_its_embedding_supplies() {
     let (root, files) = embedding_served_workspace();
@@ -680,14 +753,13 @@ fn a_search_component_finds_files_only_through_the_filesystem_its_embedding_supp
         ToolName::new("glob_files").expect("name"),
         serde_json::json!({ "pattern": "*.txt" }).to_string(),
     );
-    let Some(outcome) = embedding_served_dispatch("trogonai-glob-tool.wasm", &files, root, &call) else {
-        return;
-    };
+    let outcome = embedding_served_dispatch("trogonai-glob-tool.wasm", &files, root, &call);
 
     assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(outcome.content.contains("note.txt"), "{}", outcome.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_file_policy_allows_is_read_under_its_absolute_name() {
     // With no rule configured a read runs unattended, as the native
@@ -695,14 +767,12 @@ fn an_external_file_policy_allows_is_read_under_its_absolute_name() {
     // it names and is named back by its canonical path.
     let layout = Layout::new();
     for (requested, canonical, body) in layout.external_reads() {
-        let Some(outcome) = layout.dispatch(
+        let outcome = layout.dispatch(
             "trogonai-workspace-read-tool.wasm",
             "read_file",
             serde_json::json!({ "path": requested }),
             Vec::new(),
-        ) else {
-            return;
-        };
+        );
 
         assert_eq!(outcome.status, ToolStatus::Success, "{requested}: {}", outcome.content);
         assert_eq!(
@@ -723,18 +793,17 @@ fn an_external_file_policy_allows_is_read_under_its_absolute_name() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_file_a_rule_denies_is_not_read() {
     let layout = Layout::new();
     for (requested, _, body) in layout.external_reads() {
-        let Some(outcome) = layout.dispatch(
+        let outcome = layout.dispatch(
             "trogonai-workspace-read-tool.wasm",
             "read_file",
             serde_json::json!({ "path": requested }),
             layout.denying_outside("read_file"),
-        ) else {
-            return;
-        };
+        );
 
         assert_ne!(outcome.status, ToolStatus::Success, "{requested}: {}", outcome.content);
         assert!(!outcome.content.contains(body), "{requested}: {}", outcome.content);
@@ -746,6 +815,7 @@ fn an_external_file_a_rule_denies_is_not_read() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_rule_denying_a_file_below_an_allowed_search_root_keeps_it_out_of_a_grep() {
     // The gate admits the call by the root it names, which the rules
@@ -756,7 +826,7 @@ fn a_rule_denying_a_file_below_an_allowed_search_root_keeps_it_out_of_a_grep() {
         std::fs::create_dir_all(&directory).expect("fixture");
         std::fs::write(directory.join("note.txt"), format!("{body}\n")).expect("fixture");
     }
-    let Some(outcome) = layout.dispatch(
+    let outcome = layout.dispatch(
         "trogonai-grep-tool.wasm",
         "grep_files",
         serde_json::json!({ "path": ".", "pattern": "SEARCH_" }),
@@ -764,9 +834,7 @@ fn a_rule_denying_a_file_below_an_allowed_search_root_keeps_it_out_of_a_grep() {
             PermissionRule::new("grep_files", "*", PermissionAction::Allow),
             PermissionRule::new("grep_files", "private/**", PermissionAction::Deny),
         ],
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(
@@ -777,6 +845,7 @@ fn a_rule_denying_a_file_below_an_allowed_search_root_keeps_it_out_of_a_grep() {
     assert!(!outcome.content.contains("SEARCH_PRIVATE"), "{}", outcome.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_directory_policy_allows_is_listed_under_its_absolute_name() {
     let layout = Layout::new();
@@ -789,14 +858,12 @@ fn an_external_directory_policy_allows_is_listed_under_its_absolute_name() {
         ("~".to_owned(), layout.home.clone(), "note.txt"),
         ("../outside".to_owned(), layout.outside.clone(), "secret.txt"),
     ] {
-        let Some(outcome) = layout.dispatch(
+        let outcome = layout.dispatch(
             "trogonai-list-files-tool.wasm",
             "list_files",
             serde_json::json!({ "path": requested }),
             Vec::new(),
-        ) else {
-            return;
-        };
+        );
 
         assert_eq!(outcome.status, ToolStatus::Success, "{requested}: {}", outcome.content);
         assert_eq!(
@@ -815,6 +882,7 @@ fn an_external_directory_policy_allows_is_listed_under_its_absolute_name() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_external_directory_a_rule_denies_is_not_listed() {
     let layout = Layout::new();
@@ -823,14 +891,12 @@ fn an_external_directory_a_rule_denies_is_not_listed() {
         ("~".to_owned(), "note.txt"),
         ("../outside".to_owned(), "secret.txt"),
     ] {
-        let Some(outcome) = layout.dispatch(
+        let outcome = layout.dispatch(
             "trogonai-list-files-tool.wasm",
             "list_files",
             serde_json::json!({ "path": requested }),
             layout.denying_outside("list_files"),
-        ) else {
-            return;
-        };
+        );
 
         assert_ne!(outcome.status, ToolStatus::Success, "{requested}: {}", outcome.content);
         assert!(!outcome.content.contains(name), "{requested}: {}", outcome.content);
@@ -842,18 +908,405 @@ fn an_external_directory_a_rule_denies_is_not_listed() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_component_call_without_admitted_turn_authority_is_refused() {
     let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path().canonicalize().expect("a canonical root");
     let file = root.join("note.txt");
     std::fs::write(&file, "served by the component\n").expect("fixture");
-    let Some(dispatcher) = read_dispatcher(&root) else {
-        return;
-    };
+    let dispatcher = read_dispatcher(&root);
 
     let outcome = futures_executor::block_on(dispatcher.dispatch(&read_call(&file), &native_context(&root)));
 
     assert_ne!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(!outcome.content.contains("served by the component"));
+}
+
+/// `edit_file`, offered the way a tool taking `old_text` and `new_text` is.
+fn offered_edit() -> ToolPresentation {
+    ToolPresentation::new(
+        ToolName::new("edit").expect("name"),
+        "Replace old_text with new_text in a file.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"}
+            },
+            "required": ["path", "old_text", "new_text"]
+        }),
+    )
+    .mapping(
+        ArgumentMapping::default()
+            .renaming("old_text", "old_string")
+            .and_then(|mapping| mapping.renaming("new_text", "new_string"))
+            .expect("a mapping"),
+    )
+}
+
+/// `read_file`, offered the way a tool taking `offset` and `limit` is.
+fn offered_read() -> ToolPresentation {
+    ToolPresentation::new(
+        ToolName::new("read").expect("name"),
+        "Read a file, from line `offset` for `limit` lines.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer"},
+                "limit": {"type": "integer"}
+            },
+            "required": ["path"]
+        }),
+    )
+    .mapping(
+        ArgumentMapping::default()
+            .renaming("offset", "start_line")
+            .and_then(|mapping| mapping.renaming("limit", "line_count"))
+            .expect("a mapping"),
+    )
+}
+
+/// The tools `artifacts` serve, admitted to `root` and offered under
+/// `presentations`, in a registry.
+fn presented_registry(root: &std::path::Path, artifacts: &[&str], presentations: ToolPresentations) -> Registry {
+    let roles = loaded_roles(root, artifacts);
+    let tools = presented_component_tools(
+        roles,
+        presentations,
+        Arc::new(FixedClock::new()),
+        Arc::new(Tracer::disabled()),
+    )
+    .expect("tools");
+    let mut registry = Registry::new();
+    tools.register_into(&mut registry).expect("registration");
+    registry
+}
+
+fn model_call(name: &str, arguments: &serde_json::Value) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("c1").expect("call"),
+        ToolName::new(name).expect("name"),
+        arguments.to_string(),
+    )
+}
+
+/// `call` as the agent stores and admits it: in the shape its tool takes.
+fn as_admitted(registry: &Registry, call: &ToolCall) -> ToolCall {
+    registry.canonical_call(call).unwrap_or_else(|| call.clone())
+}
+
+fn arguments(call: &ToolCall) -> serde_json::Value {
+    serde_json::from_str(&call.arguments_json).expect("JSON arguments")
+}
+
+fn tool<'a>(registry: &'a Registry, name: &str) -> Option<&'a Arc<dyn trogonai_harness_contracts::Tool>> {
+    registry.get(&ToolName::new(name).expect("name"))
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presented_edit_changes_the_file_through_the_edit_component() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let registry = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations);
+    assert!(
+        tool(&registry, "edit_file").is_none(),
+        "the component's own name is not offered beside the presented one"
+    );
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    assert!(
+        edit.file_mutation().is_some(),
+        "the presented tool still declares the component's file change"
+    );
+    let call = as_admitted(
+        &registry,
+        &model_call(
+            "edit",
+            &serde_json::json!({"path": "note.txt", "old_text": "before", "new_text": "after"}),
+        ),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": "note.txt", "old_string": "before", "new_string": "after"})
+    );
+
+    let retained = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)))
+        .expect("the edit stages")
+        .expect("a staged change");
+    assert_eq!(
+        retained.0.call().name.as_str(),
+        "edit",
+        "the change is retained for the call the model made"
+    );
+    futures_executor::block_on(retained.0.commit(
+        &trogonai_harness_contracts::MutationApprover::PersonOnce,
+        &CancelToken::new(),
+    ))
+    .expect("the approved edit commits");
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the edited file"),
+        "after the edit\n"
+    );
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presented_edit_refusal_names_the_arguments_the_model_was_offered() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let registry = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations);
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = as_admitted(
+        &registry,
+        &model_call(
+            "edit",
+            &serde_json::json!({"path": "note.txt", "old_text": "absent", "new_text": "after"}),
+        ),
+    );
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(
+            &refused,
+            Err(ToolError::Failed(message)) if message == "edit failed: old_text not found in file"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presented_edit_with_an_argument_it_does_not_take_is_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let registry = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations);
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = model_call(
+        "edit",
+        &serde_json::json!({
+            "path": "note.txt",
+            "old_text": "before",
+            "new_text": "after",
+            "bogus": 1
+        }),
+    );
+    assert!(
+        registry.canonical_call(&call).is_none(),
+        "a call naming an argument the tool does not take is not normalized"
+    );
+    let refused = edit.validate(&arguments(&call)).expect_err("refused");
+    assert_eq!(refused, "unknown argument `bogus`");
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(&refused, Err(ToolError::InvalidArguments(message)) if message == "unknown argument `bogus`"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presented_edit_missing_an_argument_is_refused_in_the_offered_names() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let registry = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations);
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = as_admitted(
+        &registry,
+        &model_call("edit", &serde_json::json!({"path": "note.txt", "old_text": "before"})),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": "note.txt", "old_string": "before"})
+    );
+    assert_eq!(
+        edit.validate(&arguments(&call)),
+        Ok(()),
+        "`edits` can stand in for the pair, so the schema requires neither half"
+    );
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(&refused, Err(ToolError::Failed(message)) if message == "edit requires string field \"new_text\""),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presented_read_reads_its_window_through_the_read_component() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let file = root.join("note.txt");
+    std::fs::write(&file, "alpha\nbravo\ncharlie\ndelta\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("read_file", offered_read())
+        .expect("one presentation");
+    let registry = presented_registry(&root, &["trogonai-workspace-read-tool.wasm"], presentations);
+    assert!(tool(&registry, "read_file").is_none());
+    let call = as_admitted(
+        &registry,
+        &model_call("read", &serde_json::json!({"path": file, "offset": 2, "limit": 2})),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": file, "start_line": 2, "line_count": 2})
+    );
+    let dispatcher = gated(registry, Vec::new(), None);
+
+    let outcome = futures_executor::block_on(dispatcher.dispatch_with_invocation(
+        &call,
+        &native_context(&root),
+        Some(admitted(&call)),
+    ));
+
+    assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
+    for line in ["bravo", "charlie"] {
+        assert!(outcome.content.contains(line), "{}", outcome.content);
+    }
+    for line in ["alpha", "delta"] {
+        assert!(!outcome.content.contains(line), "{}", outcome.content);
+    }
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn with_no_presentation_a_component_tool_is_offered_as_its_component_describes_it() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let roles = loaded_roles(
+        &root,
+        &[
+            "trogonai-workspace-read-tool.wasm",
+            "trogonai-edit-tool.wasm",
+            "trogonai-write-tool.wasm",
+        ],
+    );
+    let described = roles.definitions();
+    let tools = component_tools(roles, Arc::new(FixedClock::new()), Arc::new(Tracer::disabled())).expect("tools");
+    let mut registry = Registry::new();
+    tools.register_into(&mut registry).expect("registration");
+
+    assert_eq!(registry.len(), described.len());
+    for definition in &described {
+        let spec = tool(&registry, &definition.name).expect("the tool is offered").spec();
+        assert_eq!(spec.description, definition.description);
+        assert_eq!(
+            serde_json::to_string(&spec.input_schema).expect("a schema"),
+            definition.input_schema_json,
+            "{}",
+            definition.name
+        );
+    }
+    // A call in any shape reaches the tool as the model wrote it.
+    let call = model_call(
+        "edit_file",
+        &serde_json::json!({"path": "note.txt", "old_text": "a", "new_text": "b"}),
+    );
+    assert!(registry.canonical_call(&call).is_none());
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn presenting_one_tool_leaves_every_other_tool_byte_for_byte_as_it_was() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let artifacts = [
+        "trogonai-workspace-read-tool.wasm",
+        "trogonai-edit-tool.wasm",
+        "trogonai-write-tool.wasm",
+    ];
+    let plain = presented_registry(&root, &artifacts, ToolPresentations::default());
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let presented = presented_registry(&root, &artifacts, presentations);
+    let bytes = |tool: &Arc<dyn trogonai_harness_contracts::Tool>| serde_json::to_vec(tool.spec()).expect("a spec");
+
+    for name in ["read_file", "write_file"] {
+        assert_eq!(
+            bytes(tool(&presented, name).expect("still offered")),
+            bytes(tool(&plain, name).expect("offered")),
+            "{name}"
+        );
+    }
+    let own = tool(&plain, "edit_file").expect("offered");
+    let edit = tool(&presented, "edit").expect("offered");
+    assert_eq!(edit.spec().risk, own.spec().risk);
+    assert_eq!(edit.spec().permission_target, own.spec().permission_target);
+    assert_eq!(edit.requires_approval(), own.requires_approval());
+    assert_eq!(edit.host_execution_policy(), own.host_execution_policy());
+    assert_eq!(edit.presentation(), own.presentation());
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
+#[test]
+fn a_presentation_of_a_tool_no_component_serves_is_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let roles = loaded_roles(&root, &["trogonai-workspace-read-tool.wasm"]);
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+
+    let refused = presented_component_tools(
+        roles,
+        presentations,
+        Arc::new(FixedClock::new()),
+        Arc::new(Tracer::disabled()),
+    );
+
+    assert!(
+        matches!(&refused, Err(ComponentToolError::NotServed(name)) if name == "edit_file"),
+        "{:?}",
+        refused.err()
+    );
+}
+
+#[test]
+fn a_tool_is_presented_at_most_once() {
+    let refused = ToolPresentations::default()
+        .presenting("read_file", offered_read())
+        .and_then(|presentations| presentations.presenting("read_file", offered_read()));
+
+    assert!(
+        matches!(&refused, Err(ComponentToolError::PresentedTwice(name)) if name == "read_file"),
+        "{:?}",
+        refused.err()
+    );
 }

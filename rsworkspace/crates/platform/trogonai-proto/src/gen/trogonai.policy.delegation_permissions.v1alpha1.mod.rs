@@ -31,43 +31,6 @@ include!("trogonai.policy.delegation_permissions.v1alpha1.set_delegation_permiss
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.permission_policy.__view.rs"
-        );
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.clear_delegation_permission.__view.rs"
-        );
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.delegation_permission_cleared.__view.rs"
-        );
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.delegation_permission_initialized.__view.rs"
-        );
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.delegation_permission_set.__view.rs"
-        );
-        include!("trogonai.policy.delegation_permissions.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.delegation_permissions.v1alpha1.faults.__view.rs");
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.initialize_delegation_permission.__view.rs"
-        );
-        include!(
-            "trogonai.policy.delegation_permissions.v1alpha1.set_delegation_permission.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.policy.delegation_permissions.v1alpha1.permission_policy.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.policy.delegation_permissions.v1alpha1.events.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -101,57 +64,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SET_DELEGATION_PERMISSION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::DelegationTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearDelegationPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearDelegationPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionClearedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionClearedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionSetView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionSetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionEventView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionNotInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionNotInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionAlreadyInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionAlreadyInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionSubjectMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationPermissionSubjectMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeDelegationPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeDelegationPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SetDelegationPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::SetDelegationPermissionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

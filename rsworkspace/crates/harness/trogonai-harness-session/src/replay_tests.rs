@@ -286,7 +286,7 @@ fn a_position_written_down_for_recovery_says_whether_it_still_holds() {
         RecoveryValidation::Invalid
     );
 
-    let ahead = log.text.replace("\"schema_version\":1", "\"schema_version\":6");
+    let ahead = log.text.replace("\"schema_version\":1", "\"schema_version\":7");
     assert_eq!(
         validate_commit_position_for_recovery(&ahead, log.first),
         Err(ReplayError::UnsupportedSessionSchema),

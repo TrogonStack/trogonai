@@ -11,6 +11,12 @@
 //!
 //! Each note stays in the turn's history beside the step it arrived with, so
 //! before the last quarter it is sent only when the run enters a new phase.
+//!
+//! A subagent works inside its parent's run, so it shares that run's single
+//! deadline instead of getting a fresh limit, less a margin: the parent needs
+//! its own last quarter to merge and check what its children report. A child
+//! that is told nothing works until the run is cut off, and its parent is left
+//! with nothing to merge.
 
 use std::time::Duration;
 
@@ -25,12 +31,14 @@ use crate::constants::RUN_TIME_WIND_DOWN_SHARE;
 pub struct RunClock {
     ends: Duration,
     limit: Duration,
+    delegated: bool,
 }
 
-/// How far through its time a run is, as far as what it is told changes.
+/// How far through a limit a run is, as far as what it is told changes: its
+/// time here, a turn's steps in [`crate::step_pace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunPhase {
-    /// More than half the time is left.
+    /// More than half the limit is left.
     Ahead,
     /// Half or less is left, but more than the wind-down share.
     Halfway,
@@ -39,6 +47,27 @@ pub enum RunPhase {
 }
 
 impl RunPhase {
+    /// Where a run allowed `limit` stands with `left` of it still to use, in
+    /// any one unit.
+    #[must_use]
+    pub(crate) fn of(left: u128, limit: u128) -> Self {
+        if left.saturating_mul(u128::from(RUN_TIME_WIND_DOWN_SHARE)) <= limit {
+            Self::WindingDown
+        } else if left.saturating_mul(2) <= limit {
+            Self::Halfway
+        } else {
+            Self::Ahead
+        }
+    }
+
+    /// Records `phase` as the one the model was told about in `told`, and says
+    /// whether it is new to the model.
+    pub(crate) fn tell(told: &mut Option<Self>, phase: Self) -> bool {
+        let entered = *told != Some(phase);
+        *told = Some(phase);
+        entered
+    }
+
     /// Whether a step moved the run from `before` into the wind-down, as
     /// opposed to reminding a run already in it.
     #[must_use]
@@ -54,20 +83,33 @@ impl RunClock {
         Self {
             ends: started.saturating_add(limit),
             limit,
+            delegated: false,
         }
+    }
+
+    /// The clock a subagent started under this one runs to: due when this
+    /// run enters its wind-down, so this run keeps that share to use what the
+    /// subagent reports.
+    #[must_use]
+    pub fn for_subagent(self) -> Self {
+        let margin = self.limit / RUN_TIME_WIND_DOWN_SHARE;
+        Self {
+            ends: self.ends.saturating_sub(margin),
+            limit: self.limit.saturating_sub(margin),
+            delegated: true,
+        }
+    }
+
+    /// Whether this is a subagent's clock and its report is due at `now`.
+    #[must_use]
+    pub fn report_due(self, now: Duration) -> bool {
+        self.delegated && now >= self.ends
     }
 
     /// Where the run stands when the clock reads `now`.
     #[must_use]
     pub fn phase(self, now: Duration) -> RunPhase {
-        let left = self.ends.saturating_sub(now);
-        if left.saturating_mul(RUN_TIME_WIND_DOWN_SHARE) <= self.limit {
-            RunPhase::WindingDown
-        } else if left.saturating_mul(2) <= self.limit {
-            RunPhase::Halfway
-        } else {
-            RunPhase::Ahead
-        }
+        RunPhase::of(self.ends.saturating_sub(now).as_nanos(), self.limit.as_nanos())
     }
 
     /// What the model is told on a step when the clock reads `now`, given the
@@ -78,14 +120,19 @@ impl RunClock {
     /// a hundred steps there.
     pub fn step_guidance(self, told: &mut Option<RunPhase>, now: Duration) -> Option<String> {
         let phase = self.phase(now);
-        let entered = *told != Some(phase);
-        *told = Some(phase);
+        let entered = RunPhase::tell(told, phase);
         match (entered, phase) {
             (true, _) => Some(self.guidance(now)),
-            (false, RunPhase::WindingDown) => Some(format!(
-                "Time left in this run: {}. No new changes: run the full test suite and leave it passing.",
-                minutes(self.ends.saturating_sub(now))
-            )),
+            (false, RunPhase::WindingDown) => {
+                let left = minutes(self.ends.saturating_sub(now));
+                Some(if self.delegated {
+                    format!("Your report is due in {left}. No new changes: check what you have and report it.")
+                } else {
+                    format!(
+                        "Time left in this run: {left}. No new changes: run the full test suite and leave it passing."
+                    )
+                })
+            }
             (false, RunPhase::Ahead | RunPhase::Halfway) => None,
         }
     }
@@ -94,11 +141,17 @@ impl RunClock {
     #[must_use]
     pub fn guidance(self, now: Duration) -> String {
         let remaining = minutes(self.ends.saturating_sub(now));
-        match self.phase(now) {
-            RunPhase::Ahead | RunPhase::Halfway => format!(
+        match (self.delegated, self.phase(now)) {
+            (true, RunPhase::Ahead | RunPhase::Halfway) => format!(
+                "The agent that delegated this task needs your report in {remaining}, so it has time to use your work before its run stops. Pace the work so what you report is finished and checked by then."
+            ),
+            (true, RunPhase::WindingDown) => format!(
+                "Your report is due in {remaining}. Start no new changes. Check what you have by running it, then report what is done and checked, what is not, and stop."
+            ),
+            (false, RunPhase::Ahead | RunPhase::Halfway) => format!(
                 "This run stops at its time limit in {remaining}, wherever the work stands then, and nobody can extend it. Pace the work so it is finished, tested and working before then."
             ),
-            RunPhase::WindingDown => format!(
+            (false, RunPhase::WindingDown) => format!(
                 "Time left in this run: {remaining}. It stops at the limit even in the middle of a change. Do not start new changes or refactors now. Run the project's full test suite, not a quick check; if your latest change made it worse, undo that change. Leave the work passing and give your final answer."
             ),
         }

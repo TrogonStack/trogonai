@@ -72,6 +72,9 @@ agent's side of it is plain HTTP.
 
 <SecretFlow />
 
+Follow a [Linear request through the Credential Broker](./credential-broker.md)
+to see how the relay gets access and what it can recover after a lost reply.
+
 ## Keys inside keys
 
 Every secret is sealed in layers, the way a letter goes in an envelope that

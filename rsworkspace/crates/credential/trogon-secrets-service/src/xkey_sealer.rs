@@ -1,8 +1,11 @@
 use std::fmt;
 
 use nkeys::XKey;
+use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
+use zeroize::Zeroizing;
 
+use super::constants::STATIC_VERSION_TAG;
 use super::{RequesterXkey, SealError, SealedValue, Sealer};
 
 /// Seals with the service's own xkey as the authenticated sender, per ADR#0083
@@ -24,12 +27,45 @@ impl XkeySealer {
     pub fn public_key(&self) -> String {
         self.service.public_key()
     }
+
+    fn seal_bytes(&self, bytes: &[u8], recipient: &RequesterXkey) -> Result<SealedValue, SealError> {
+        Ok(SealedValue::new(self.service.seal(bytes, recipient.key())?)?)
+    }
 }
 
 impl Sealer for XkeySealer {
     fn seal(&self, value: &SecretString, recipient: &RequesterXkey) -> Result<SealedValue, SealError> {
-        let sealed = self.service.seal(value.as_str().as_bytes(), recipient.key())?;
-        Ok(SealedValue::new(sealed)?)
+        self.seal_bytes(value.as_str().as_bytes(), recipient)
+    }
+
+    fn seal_static_version(
+        &self,
+        value: &SecretString,
+        version: CredentialVersion,
+        recipient: &RequesterXkey,
+    ) -> Result<SealedValue, SealError> {
+        let version = version.get().to_be_bytes();
+        let value = value.as_str().as_bytes();
+        let mut frame = Zeroizing::new(Vec::with_capacity(
+            STATIC_VERSION_TAG.len() + version.len() + value.len(),
+        ));
+        frame.extend_from_slice(STATIC_VERSION_TAG);
+        frame.extend_from_slice(&version);
+        frame.extend_from_slice(value);
+        self.seal_bytes(&frame, recipient)
+    }
+}
+
+#[cfg(feature = "connector-authority")]
+impl super::broker_material::ReplySealer for XkeySealer {
+    fn seal_reply(
+        &self,
+        plaintext: &[u8],
+        recipient: &RequesterXkey,
+    ) -> Result<trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply, SealError> {
+        Ok(trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply {
+            xkey_sealed_reply: self.seal_bytes(plaintext, recipient)?.into_bytes(),
+        })
     }
 }
 

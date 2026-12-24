@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Native shell startup behavior, against startup files in an isolated home.
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]

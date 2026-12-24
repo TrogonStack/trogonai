@@ -380,14 +380,16 @@ impl Manager<'_> {
         let mut diagnostics: Vec<TreeDiagnostic> = Vec::new();
         let mut diagnostics_truncated = false;
         let mut slots_read: usize = 0;
-        while nodes.len() < query.limit.get() && slots_read < MAX_SNAPSHOT_RELATIONSHIP_READS {
+        while nodes.len() < query.limit.get() {
+            // The budget is a scan limit until it is spent, and spent is where the walk stops.
+            let Ok(remaining_reads) = ScanLimit::new(MAX_SNAPSHOT_RELATIONSHIP_READS.saturating_sub(slots_read)) else {
+                break;
+            };
             drop_finished_frames(&mut traversal.frames);
             let Some(frame_index) = traversal.frames.len().checked_sub(1) else {
                 break;
             };
 
-            let remaining_reads = ScanLimit::new(MAX_SNAPSHOT_RELATIONSHIP_READS - slots_read)
-                .expect("the loop only runs while some of the budget is left");
             let frame = &traversal.frames[frame_index];
             let parent_index = self.backend.relationships(&frame.parent_id);
             let candidate_page = match parent_index
@@ -396,7 +398,7 @@ impl Manager<'_> {
                         generation: frame.generation,
                         offset: frame.next_offset,
                     }),
-                    PageLimit::new(1).expect("one node is a page of nodes"),
+                    PageLimit::ONE,
                     remaining_reads,
                 )
                 .await

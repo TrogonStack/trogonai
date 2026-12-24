@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package trogonai.verification.v1alpha1;
+
+message TargetReceipt {
+  string target_id = 1;
+  uint64 generation = 2;
+  string operation = 3;
+  string phase = 4;
+  string artifact_ref = 5;
+  string deployment_ref = 6;
+  string evidence_ref = 7;
+  bool passed = 8;
+  string request_digest = 9;
+  string slot = 10;
+  string suite_digest = 11;
+  string previous_digest = 12;
+  string authority_ref = 13;
+  uint64 expires_at = 14;
+  repeated string probe_slots = 15;
+}
+
+message TargetHistory {
+  string target_id = 1;
+  repeated TargetReceipt receipts = 2;
+  string head_digest = 3;
+}

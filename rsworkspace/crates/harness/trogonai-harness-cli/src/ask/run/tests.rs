@@ -36,6 +36,10 @@ fn a_live_turn_is_scoped_to_the_interactive_session_it_belongs_to() {
 
 use std::cell::{Cell, RefCell};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
+use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::UserTurn;
@@ -355,30 +359,52 @@ fn test_session_stores_over(
     sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
     checkpoint: Option<RecoveryCheckpoint>,
 ) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
-    let checkpoint = Rc::new(checkpoint);
+    test_session_stores_preparing(sessions, move |state| {
+        state.recovery_checkpoint = checkpoint.clone();
+    })
+}
+
+/// The same double, opening a session `prepare` has already written to.
+fn test_session_stores_preparing(
+    sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
+    prepare: impl Fn(&mut trogonai_harness_session::DurableSessionState) + 'static,
+) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
     Rc::new(move |ctx| {
         let mut state = trogonai_harness_session::DurableSessionState::new(
             test_session_id(),
             trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-            trogonai_harness_types::UnixMillis::new(100),
+            trogonai_harness_types::UnixMillis::new(0),
             trogonai_harness_session::DurableSessionPreferences::new(ModelId::new("r-model").expect("a model name")),
         );
-        state.recovery_checkpoint = checkpoint.as_ref().clone();
+        prepare(&mut state);
         let root = trogonai_harness_session::root::SessionsRoot::over(
             trogonai_harness_host::private_state::PrivateStore::new(Arc::clone(&sessions)),
             "/home/ada",
             trogonai_harness_session::log_markers::OpenMode::Writable,
         );
         Box::pin(async move {
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     })
+}
+
+/// Starts `state` under `root` the way the shipped store does, with the store its tool results go to.
+async fn start_in_memory(
+    root: &trogonai_harness_session::root::SessionsRoot,
+    state: trogonai_harness_session::DurableSessionState,
+    options: &trogonai_harness_session::log::Options,
+    host: &trogonai_harness_session::writable::SessionHost<'_>,
+) -> NativeWritableSession {
+    let mut writable = root
+        .start_conversation_session(state, options, host)
+        .await
+        .expect("a fresh in-memory session starts writable");
+    trogonai_harness_session::start::attach_loaded_writable_child_capability(root.display_root(), &mut writable)
+        .await
+        .expect("a fresh in-memory session takes a tool result store");
+    NativeWritableSession::from_conversation(writable)
 }
 
 /// The one session every store double above opens.
@@ -630,7 +656,7 @@ fn seed_session(home: &Arc<dyn trogonai_harness_host::PrivateDirHandle>, id: &st
     .expect("an in-memory home opens for writing");
     let read_back = ReadBackHost::new();
     let state = crate::ask::test_fixtures::test_ask_durable_state("/tmp/trogonai-test", id);
-    let session = futures_executor::block_on(root.start_writable_session(
+    let session = futures_executor::block_on(root.start_conversation_session(
         state,
         &trogonai_harness_session::log::Options::default(),
         &read_back.host(),
@@ -1044,6 +1070,53 @@ fn a_run_with_no_resolvable_credential_never_starts_a_turn_through_the_shipped_e
 }
 
 #[test]
+fn a_configured_provider_without_its_key_is_named_with_the_variable_it_reads() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let environment = trogonai_harness_host::MapEnvironment::new();
+    let paths = ConfigPaths::in_home("/home/ada", "/w").expect("an absolute workspace root");
+    let files: Arc<dyn trogonai_harness_host::FileSystem> =
+        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new());
+    let mut startup = futures_executor::block_on(trogonai_harness_agent::startup_state::load_startup_state(
+        &paths,
+        None,
+        files,
+        &environment,
+        "model",
+        MaxAgentSteps::from_count(4),
+        &resolver,
+    ))
+    .expect("resolving startup state with nothing configured is not itself an error");
+    startup.active_provider = ProviderId::parse("openrouter").expect("the built-in openrouter provider");
+    assert!(startup.credential.is_none());
+
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                panic!("a run with no key for its provider must never reach the turn loop");
+                #[allow(unreachable_code)]
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state = Rc::new(move |_model, _steps, _run| Ok(startup.clone()));
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+
+    let code = run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps)
+        .expect("a missing key is a reported result, not a raised error");
+
+    assert_eq!(code, 3);
+    assert_eq!(
+        stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_str(),
+        "trogonai-agent ask: Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.\n"
+    );
+}
+
+#[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
@@ -1182,17 +1255,13 @@ fn a_provider_401_reaches_the_auth_failure_json_through_the_real_turn_loop() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -1315,17 +1384,13 @@ fn a_turn_is_sent_to_the_route_the_settings_put_in_front() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -1408,17 +1473,13 @@ fn a_grok_turn_names_the_client_version_the_route_demands() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -1772,6 +1833,10 @@ fn a_run_threads_its_timeout_into_the_turn_it_starts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_the_tools_the_product_ships() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_real_tools(),
@@ -1801,6 +1866,10 @@ fn a_run_advertises_the_tools_the_product_ships() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn tools_all_offers_what_an_unattended_run_holds_back() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_every_tool_is_offered(),
@@ -1830,6 +1899,117 @@ fn tools_all_offers_what_an_unattended_run_holds_back() {
             .as_str(),
         "assistant text"
     );
+}
+
+/// The tools the first provider request of a real `--no-save` turn declares,
+/// by name, alongside that request's raw body.
+fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Registry) -> (Vec<String>, String) {
+    let reply = concat!(
+        "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let transport = SharedScriptedTransport::new(
+        trogonai_harness_host::memory::ScriptedTransport::new().answering(
+            trogonai_harness_host::memory::ScriptedReply::new(200)
+                .header("content-type", "text/event-stream")
+                .body(reply.as_bytes()),
+        ),
+    );
+    let process: ProcessQueuedPromptFn<SharedScriptedTransport> =
+        Rc::new(|ctx, semantic, lifecycle, config, queued| {
+            Box::pin(crate::ask::agent_deps::process_queued_prompt_default(
+                ctx, semantic, lifecycle, config, queued,
+            ))
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_scripted(transport.clone(), process);
+    deps.tool_registry = registry;
+    let config_deps = ScriptedAskConfigDeps::new(transport.clone());
+    let resolver = config_deps.credential_resolver();
+    let mut argv = vec!["--no-save".to_owned()];
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+    argv.push("hello".to_owned());
+
+    let code = run_with_deps(&argv, config_deps.config(&resolver), deps).expect("the turn runs");
+
+    assert_eq!(code, 0);
+    let sent = transport.sent();
+    let raw = String::from_utf8_lossy(sent[0].body.as_deref().expect("the model request has a body")).into_owned();
+    let body: serde_json::Value = serde_json::from_str(&raw).expect("the model request is JSON");
+    let names = body["tools"]
+        .as_array()
+        .expect("the model request declares its tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("a declared tool has a name").to_owned())
+        .collect();
+    (names, raw)
+}
+
+fn shipped_registry() -> trogonai_harness_tooling::Registry {
+    crate::ask::test_fixtures::shipped_registry_over(
+        "/tmp/trogonai-test/skills",
+        "/workspace",
+        &Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new()),
+    )
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
+    let (names, raw) = first_request_tools(&[], shipped_registry());
+
+    assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
+    for absent in [
+        "run_command",
+        "terminal",
+        "web_search",
+        "memory",
+        "semantic_search",
+        "open_file",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == absent),
+            "an unattended run's request does not offer {absent}, saw {names:?}"
+        );
+    }
+    assert!(!raw.contains("gateway.perplexity_search"));
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
+    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
+
+    for name in ["memory", "semantic_search", "open_file", "read_file"] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "--tools all offers {name}, saw {names:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn a_runs_first_request_offers_the_registry_it_was_given() {
+    let registry = file_component_registry(
+        &["read_file"],
+        "/w",
+        &trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
+    );
+
+    let (names, _) = first_request_tools(&[], registry);
+
+    assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
+    assert!(!names.iter().any(|name| name == "run_command"), "saw {names:?}");
 }
 
 #[test]
@@ -1863,7 +2043,53 @@ fn a_tools_value_that_is_neither_all_nor_adjustments_is_invalid_ask_args() {
     );
 }
 
+fn run_counting_turns(arguments: &[&str]) -> (u8, String, String, usize) {
+    let (process, turns) = crate::ask::test_fixtures::test_count_image_preflight_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr, turns.get())
+}
+
 #[test]
+fn a_prompt_argument_of_only_spaces_is_a_missing_prompt_and_starts_no_turn() {
+    let (code, _stdout, stderr, turns) = run_counting_turns(&["   "]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(stderr.starts_with("trogonai-agent ask: missing prompt\n"), "{stderr}");
+    assert!(stderr.contains("usage:"), "{stderr}");
+    assert_eq!(turns, 0);
+}
+
+#[test]
+fn an_empty_prompt_argument_is_reported_as_missing_prompt_in_json() {
+    let (code, stdout, _stderr, turns) = run_counting_turns(&["--json", ""]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+    assert_eq!(document["error"], "MissingPrompt");
+    assert_eq!(document["exit_code"], 2);
+    assert_eq!(turns, 0);
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_and_dispatches_through_the_registry_it_was_given() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_injected_tool_set(),
@@ -2483,6 +2709,94 @@ fn an_acknowledged_yolo_run_stays_silent_and_a_terminal_run_colors_unless_told_n
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(YOLO_WARNING)
     );
+}
+
+/// Brings the totals of `state` up to its receipts, which a session is refused for falling short of.
+fn count_receipts(state: &mut trogonai_harness_session::DurableSessionState) {
+    let reported = state.reply_usage.total();
+    state.total_input_tokens = reported.input_tokens.unwrap_or(0);
+    state.total_output_tokens = reported.output_tokens.unwrap_or(0);
+}
+
+#[test]
+fn a_resumed_session_counts_its_tokens_from_the_replies_it_persisted() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        |state| {
+            for byte in [41, 42] {
+                state
+                    .reply_usage
+                    .record(trogonai_harness_session::reply_usage::ReplyUsage {
+                        id: trogonai_harness_session::event_log::EventIdentifier::from_bytes([byte; 16]),
+                        usage: trogonai_harness_types::ProviderUsage {
+                            input_tokens: Some(700),
+                            output_tokens: Some(300),
+                            ..Default::default()
+                        },
+                    })
+                    .expect("distinct receipts");
+            }
+            count_receipts(state);
+        },
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut ctx = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+
+    futures_executor::block_on(open(&mut ctx)).expect("the session opens");
+
+    assert_eq!(ctx.tokens_spent().spent(), 2000);
+}
+
+#[test]
+fn a_resumed_session_counts_the_model_calls_its_tools_made_in_an_earlier_process() {
+    let sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle> =
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        );
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(Arc::clone(&sessions), |_| {});
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut earlier = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut earlier)).expect("the session opens");
+    earlier.record(
+        &trogonai_harness_types::ToolName::new("web_search").expect("a tool name"),
+        &trogonai_harness_types::ToolUsage {
+            input_tokens: 700,
+            output_tokens: 300,
+            web_search_requests: 0,
+        },
+    );
+    futures_executor::block_on(earlier.persist_tool_usage()).expect("the tool's spend is saved");
+    let saved = read_back_state(&sessions).reply_usage;
+
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        move |state| {
+            state.reply_usage = saved.clone();
+            count_receipts(state);
+        },
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut resumed = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut resumed)).expect("the session resumes");
+
+    assert_eq!(resumed.tokens_spent().spent(), 1000);
 }
 
 /// What the test is about survives the substitution, because it is about the classification rather than the cause: a fresh run reports the failure and keeps going without saving, a requested resume raises it and says nothing.
@@ -3657,6 +3971,7 @@ fn a_saved_ask_keeps_provider_messages_apart_and_resumes_with_both() {
 }
 
 #[test]
+#[cfg(unix)]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -3690,11 +4005,19 @@ fn headless_ask_reads_the_profile_model() {
         .join(unique);
     let profile = home.join(".trogonai-agent");
     std::fs::create_dir_all(&profile).expect("the profile directory is created");
+    // The profile is private state, so the directory and the settings file are
+    // made owner-only whatever umask the machine carries: a store that finds a
+    // home its group can write refuses it, and a shared box runs with umask 0002,
+    // under which `create_dir_all` and `write` leave both group-writable.
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700))
+        .expect("the profile directory is the owner's alone");
     std::fs::write(
         profile.join("settings.json"),
         br#"{"provider":"gateway","models":{"gateway":"profile/model"}}"#,
     )
     .expect("the profile settings are written");
+    std::fs::set_permissions(profile.join("settings.json"), std::fs::Permissions::from_mode(0o600))
+        .expect("the profile settings are the owner's alone");
 
     let output = std::process::Command::new(std::env::current_exe().expect("the test executable has a path"))
         .args(["--exact", TEST, "--nocapture"])
@@ -4682,17 +5005,13 @@ fn a_web_fetch_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -4957,17 +5276,13 @@ fn a_web_search_call_a_settings_sourced_permission_rule_denies_never_reaches_the
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -5266,17 +5581,13 @@ fn a_web_fetch_call_cancelled_mid_flight_never_reaches_the_shipped_tools_complet
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -5355,18 +5666,8 @@ fn a_web_fetch_call_cancelled_mid_flight_never_reaches_the_shipped_tools_complet
 
     assert_eq!(code, 0, "stdout: {raw_stdout}");
     assert!(document.get("error").is_none(), "got: {document}");
-    let saved = sessions
-        .dir(test_session_id().as_str())
-        .expect("the actual saved session");
-    let events = String::from_utf8(
-        saved
-            .read(trogonai_harness_session::log_markers::EVENTS_FILE)
-            .expect("the actual committed event log"),
-    )
-    .expect("event log UTF8");
-    let state = trogonai_harness_session::event_log::reduce_jsonl(&events, None)
-        .expect("the production reducer reads the committed cancellation")
-        .state;
+    let sessions_view: Arc<dyn trogonai_harness_host::PrivateDirHandle> = sessions;
+    let state = read_back_state(&sessions_view);
     assert!(state.recovery_checkpoint.is_none());
     let trogonai_harness_types::HistoryTurn::Interrupted(interrupted) = state
         .history
@@ -5566,17 +5867,13 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -5660,18 +5957,8 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
 
     assert_eq!(code, 0, "stdout: {raw_stdout}");
     assert!(document.get("error").is_none(), "got: {document}");
-    let saved = sessions
-        .dir(test_session_id().as_str())
-        .expect("the actual saved session");
-    let events = String::from_utf8(
-        saved
-            .read(trogonai_harness_session::log_markers::EVENTS_FILE)
-            .expect("the actual committed event log"),
-    )
-    .expect("event log UTF8");
-    let state = trogonai_harness_session::event_log::reduce_jsonl(&events, None)
-        .expect("the production reducer reads the committed cancellation")
-        .state;
+    let sessions_view: Arc<dyn trogonai_harness_host::PrivateDirHandle> = sessions;
+    let state = read_back_state(&sessions_view);
     assert!(state.recovery_checkpoint.is_none());
     let trogonai_harness_types::HistoryTurn::Interrupted(interrupted) = state
         .history
@@ -5727,6 +6014,10 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
 /// after it, so it stands in for the resolver-wiring bug directly,
 /// rather than only for `read_file` in particular.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate() {
     let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
         Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
@@ -5906,17 +6197,19 @@ fn a_skill_call_is_dispatched_loaded_and_reported_in_the_final_json() {
             trogonai_harness_skills::ROOT_POLICY,
         )))
         .expect("an empty registry has no name to collide with");
+    let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
+        "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
+        b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
+    ));
     deps.host = trogonai_harness_host::Host::builder(
         trogonai_harness_host::Capabilities::current(),
         Arc::new(trogonai_harness_host::memory::FixedClock::new()) as Arc<dyn Clock>,
-        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
-            "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
-            b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
-        )) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
+        Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
         Arc::new(trogonai_harness_host::memory::OfflineTransport) as Arc<dyn trogonai_harness_host::HttpTransport>,
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(skill_files)
     .build();
     let (write_stdout, stdout) = capturing_write();
     let (write_stderr, _stderr) = capturing_write();
@@ -6048,17 +6341,19 @@ fn two_skill_calls_one_real_and_one_impossible_are_told_apart_in_the_final_json(
             trogonai_harness_skills::ROOT_POLICY,
         )))
         .expect("an empty registry has no name to collide with");
+    let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
+        "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
+        b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
+    ));
     deps.host = trogonai_harness_host::Host::builder(
         trogonai_harness_host::Capabilities::current(),
         Arc::new(trogonai_harness_host::memory::FixedClock::new()) as Arc<dyn Clock>,
-        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
-            "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
-            b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
-        )) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
+        Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
         Arc::new(trogonai_harness_host::memory::OfflineTransport) as Arc<dyn trogonai_harness_host::HttpTransport>,
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(skill_files)
     .build();
     let (write_stdout, stdout) = capturing_write();
     let (write_stderr, _stderr) = capturing_write();
@@ -6182,6 +6477,7 @@ fn a_skill_call_reaches_tool_calls_through_the_real_unsubstituted_turn_loop() {
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::DirectoryTree>)
     .build();
     // The seam the two direct-dispatch skill tests above never touch,
     // because they call `ToolExecutor::execute` by hand instead of
@@ -6210,7 +6506,7 @@ fn a_skill_call_reaches_tool_calls_through_the_real_unsubstituted_turn_loop() {
             let environment = trogonai_harness_host::MapEnvironment::new().with("HOME", "/tmp/trogonai-test");
             trogonai_harness_agent::startup_skills::load_skills(
                 &environment,
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), Some(files.as_ref())),
                 &root,
                 &trogonai_harness_skills::ROOT_POLICY,
                 &authorities,
@@ -6236,17 +6532,13 @@ fn a_skill_call_reaches_tool_calls_through_the_real_unsubstituted_turn_loop() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -6346,17 +6638,13 @@ fn a_call_to_an_unknown_tool_is_listed_as_an_error_through_the_real_turn_loop() 
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -7095,7 +7383,15 @@ fn a_model_reaches_an_mcp_tool_by_way_of_capability_search() {
             "--yolo".to_owned(),
             "what does the docs server offer".to_owned(),
         ],
-        config_deps.config(&resolver),
+        crate::ask::run::Config {
+            // This test reaches its tool by search; the scripted server answers one catalog read
+            // per step, so nothing may be offered up front.
+            context_limit_overrides: vec![trogonai_harness_config::context_limits::LimitOverride {
+                name: trogonai_harness_config::context_limits::Name::McpUpfrontSchemaBytes,
+                limit: trogonai_harness_config::context_limits::Limit::Bytes(0),
+            }],
+            ..config_deps.config(&resolver)
+        },
         deps,
     )
     .unwrap_or_else(|error| {
@@ -7437,17 +7733,13 @@ fn a_skill_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -7910,17 +8202,13 @@ fn a_shell_call_denied_by_a_real_rule_through_the_scripted_model_loop_carries_er
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -8098,17 +8386,13 @@ fn a_shell_call_naming_no_shell_is_given_the_accounts_login_shell_and_reaches_th
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -9182,9 +9466,9 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// finding: does a shipped, unconfigured `trogonai` (no rule, no grant, the
 /// default `PermissionMode::Auto`) actually write a file to disk for a
 /// `write_file` call the model asks for, the same way it currently
-/// refuses `skill`/`subagent`? `write_file` is a mutation tool
-/// (`trogonai_harness_contracts::mutation::is_mutation_tool`), so `RuleGate::evaluate`
-/// (`trogonai_harness_permissions/src/gate.rs`) never reaches the generic
+/// refuses `skill`/`subagent`? `write_file` declares a file mutation
+/// (`Tool::file_mutation`), so dispatch asks `RuleGate::evaluate_file_mutation`
+/// (`trogonai_harness_permissions/src/gate.rs`), which never reaches the generic
 /// `ToolSpec.risk`-only `fallback` skill/subagent hit: it takes the
 /// `decide_mutation` branch instead, which is a separate decision tree
 /// keyed on `FileTargetPolicy` and has no dependence on `ToolRisk` or
@@ -9196,6 +9480,10 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// real dispatcher through a scripted model turn, not a hand-built call
 /// through `ToolExecutor::execute` directly.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_write_file_call_with_no_rule_or_grant_does_not_reach_disk() {
     let model_turn = concat!(
         "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"write_file\"}\n\n",
@@ -9265,17 +9553,13 @@ fn a_write_file_call_with_no_rule_or_grant_does_not_reach_disk() {
             let state = trogonai_harness_session::DurableSessionState::new(
                 test_session_id(),
                 trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-                trogonai_harness_types::UnixMillis::new(100),
+                trogonai_harness_types::UnixMillis::new(0),
                 trogonai_harness_session::DurableSessionPreferences::new(
                     ModelId::new("r-model").expect("a model name"),
                 ),
             );
-            let writable = root
-                .start_writable_session(state, &ctx.log_options, &ctx.session_host())
-                .await
-                .expect("a fresh in-memory session starts writable");
-            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(NativeWritableSession::from_event_log(writable));
+            let writable = start_in_memory(&root, state, &ctx.log_options, &ctx.session_host()).await;
+            *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writable);
             Ok(())
         })
     });
@@ -9380,7 +9664,7 @@ fn a_closing_run_that_owes_no_replacement_leaves_the_session_as_it_opened() {
 
     assert_eq!(
         read_back_state(&sessions).updated_at,
-        trogonai_harness_types::UnixMillis::new(100)
+        trogonai_harness_types::UnixMillis::new(0)
     );
 }
 
@@ -9515,7 +9799,7 @@ fn live_turn_holding(
     let mut state = trogonai_harness_session::DurableSessionState::new(
         test_session_id(),
         trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
-        trogonai_harness_types::UnixMillis::new(100),
+        trogonai_harness_types::UnixMillis::new(0),
         trogonai_harness_session::DurableSessionPreferences::new(ModelId::new("r-model").expect("a model name")),
     );
     state.recovery_checkpoint = Some(checkpoint);
@@ -9524,7 +9808,8 @@ fn live_turn_holding(
     let clock_handle: Arc<dyn Clock> = Arc::new(clock.clone());
     let cancel = trogonai_harness_host::CancelToken::new();
     let tracer = Arc::new(trogonai_harness_host::Tracer::disabled());
-    let writable = futures_executor::block_on(root().start_writable_session(
+    let writable = futures_executor::block_on(start_in_memory(
+        &root(),
         state,
         &trogonai_harness_session::log::Options::default(),
         &trogonai_harness_session::writable::SessionHost {
@@ -9534,8 +9819,7 @@ fn live_turn_holding(
             cancel: &cancel,
             tracer: &tracer,
         },
-    ))
-    .expect("a fresh in-memory session starts writable");
+    ));
     let store = trogonai_harness_session::store::SessionStore::new(
         root(),
         trogonai_harness_session::layout::WorkspaceRoot::new("/w").expect("an absolute workspace root"),
@@ -9556,7 +9840,7 @@ fn live_turn_holding(
     let live = LiveTurnState {
         capabilities: None,
         store,
-        writable: Arc::new(Mutex::new(Some(NativeWritableSession::from_event_log(writable)))),
+        writable: Arc::new(Mutex::new(Some(writable))),
         session: Arc::clone(&session),
         mcp: Arc::default(),
         mcp_leases: Arc::default(),
@@ -10062,3 +10346,322 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
     assert!(!optional_credential_field_equal(Some("only-left"), None));
 }
 mod cancellation_acceptance_tests;
+
+fn run_refused(arguments: &[&str]) -> (u8, String, String) {
+    run_refused_with_stdin(arguments, StdinSource::default())
+}
+
+fn run_refused_with_stdin(arguments: &[&str], stdin_source: StdinSource) -> (u8, String, String) {
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.stdin_source = stdin_source;
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr)
+}
+
+#[test]
+fn a_usage_error_names_the_flag_before_the_usage_line() {
+    let (code, _stdout, stderr) = run_refused(&["--max-duration", "abc", "hi"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with(
+            "trogonai-agent ask: --max-duration: expected a whole number of seconds above 0, got \"abc\"\nusage: "
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_image_flag_with_no_path_says_so_instead_of_missing_prompt() {
+    let (code, _stdout, stderr) = run_refused(&["--image"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with("trogonai-agent ask: --image needs a path\nusage: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_json_run_keeps_the_error_names_it_reported_before() {
+    for (arguments, error) in [
+        (&["--json", "--image"][..], "MissingPrompt"),
+        (&["--json", "--timeout"][..], "MissingPrompt"),
+        (&["--json", "--bogus", "hi"][..], "InvalidAskArgs"),
+        (&["--json", "--auto", "--yolo", "hi"][..], "InvalidAskArgs"),
+    ] {
+        let (code, stdout, _stderr) = run_refused(arguments);
+
+        assert_eq!(code, AskExit::Usage.code(), "{arguments:?}");
+        let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+        assert_eq!(document["error"], error, "{arguments:?}");
+    }
+}
+
+/// The JSON error document a run with empty stdin wrote to stdout when its arguments were
+/// refused, checking nothing went to stderr.
+fn refused_json_error(arguments: &[&str]) -> serde_json::Value {
+    let (code, stdout, stderr) = run_refused_with_stdin(arguments, StdinSource::Bytes(Vec::new()));
+
+    assert_eq!(code, AskExit::Usage.code(), "{arguments:?}");
+    assert_eq!(stderr, "", "{arguments:?}");
+    let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+    document
+}
+
+#[test]
+fn a_json_run_reports_a_missing_prompt_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json"]);
+
+    assert_eq!(document["error"], "MissingPrompt");
+}
+
+#[test]
+fn a_json_run_reports_no_save_with_resume_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json", "--no-save", "--resume", "last", "x"]);
+
+    assert_eq!(document["error"], "InvalidAskArgs");
+}
+
+#[test]
+fn a_json_run_reports_a_refused_flag_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json", "--bogus"]);
+
+    assert_eq!(document["error"], "InvalidAskArgs");
+}
+
+/// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,
+/// drawn by the same provisional-row code a streamed `read_file` call goes through.
+fn stderr_of_a_reading_row(output_mode: OutputMode, stderr_is_tty: bool, color_enabled: bool) -> String {
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                let tool_name = trogonai_harness_types::ToolName::new("read_file").expect("a tool name");
+                trogonai_harness_agent::tool_presentation::ProvisionalToolStatuses::new()
+                    .publish(
+                        ctx,
+                        &trogonai_harness_host::Tracer::disabled(),
+                        trogonai_harness_types::TurnId::new(1),
+                        trogonai_harness_agent::tool_presentation::ProvisionalRow {
+                            tool_id: "q-call",
+                            tool_name: &tool_name,
+                            activity_kind: trogonai_harness_types::lifecycle::ToolActivityKind::Read,
+                            action_label: "Reading",
+                            label_value: Some("note.txt"),
+                        },
+                    )
+                    .expect("the row is published");
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.initialize_session_stores = test_session_stores_holding(None);
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+    deps.stderr_is_tty = Rc::new(move || stderr_is_tty);
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let options = RunOptions {
+        output_mode,
+        color_enabled,
+        ..run_options_for(deps, false, false)
+    };
+
+    run_prompt_internal("read note.txt", None, config_deps.config(&resolver), options, None).expect("the turn runs");
+
+    stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+#[test]
+fn tool_progress_on_a_redirected_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::Terminal] {
+        let stderr = stderr_of_a_reading_row(output_mode, false, true);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_with_no_color_on_a_terminal_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::TerminalNoColor] {
+        let stderr = stderr_of_a_reading_row(output_mode, true, false);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
+    let stderr = stderr_of_a_reading_row(OutputMode::Terminal, true, true);
+
+    assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
+}
+
+#[test]
+fn a_turn_the_tracer_numbers_is_the_process_s_alone() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let first = super::turn_of_ask(None, None, &tracer).expect("a turn");
+    let second = super::turn_of_ask(None, None, &tracer).expect("a turn");
+
+    assert_eq!(first.source(), trogonai_harness_types::TurnSource::Process);
+    assert_eq!(second.source(), trogonai_harness_types::TurnSource::Process);
+    assert_ne!(first.id(), second.id(), "the counter moves within a run");
+}
+
+#[test]
+fn a_recovery_checkpoint_s_turn_is_durable_and_keeps_its_number() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(7)), &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(7),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        tracer.next_turn().get(),
+        1,
+        "a recovery turn does not spend a number from the counter"
+    );
+}
+
+#[test]
+fn an_admitted_worker_turn_is_durable_and_wins_over_a_matching_checkpoint() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(3)),
+        &tracer,
+    )
+    .expect("a turn");
+    let alone = super::turn_of_ask(Some(trogonai_harness_types::TurnId::new(3)), None, &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        (alone.id(), alone.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+}
+
+#[test]
+fn a_checkpoint_that_names_another_turn_than_the_admitted_one_is_refused() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let refused = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(4)),
+        &tracer,
+    );
+
+    assert!(refused.is_err());
+}
+
+/// What a fresh profile has made and synced by the time its first prompt reaches the provider.
+#[derive(Debug, PartialEq, Eq)]
+struct StartupFootprint {
+    dir_syncs: u32,
+    session_entries: Vec<String>,
+}
+
+/// Runs `trogonai ask hello` against an empty in-memory profile and reads the profile at the point
+/// the turn is handed to the model, which is the first moment a provider request could be sent.
+fn startup_footprint_of_a_fresh_profile() -> StartupFootprint {
+    let home = trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+        trogonai_harness_host::Mode::PRIVATE_DIR,
+    );
+    let seen: Rc<RefCell<Option<StartupFootprint>>> = Rc::new(RefCell::new(None));
+    let recorder = Rc::clone(&seen);
+    let watched = Arc::clone(&home);
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(move |_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            let sessions = watched
+                .dir(trogonai_harness_types::Profile::DIR_NAME)
+                .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+                .expect("the profile's sessions directory");
+            let session = sessions
+                .names()
+                .into_iter()
+                .filter_map(|name| sessions.dir(&name))
+                .find(|dir| dir.names().iter().any(|name| name == "session.json"))
+                .expect("the session the turn belongs to");
+            *recorder.borrow_mut() = Some(StartupFootprint {
+                dir_syncs: watched.faults().dir_syncs(),
+                session_entries: session.names(),
+            });
+            Box::pin(std::future::ready(Ok(())))
+                as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state =
+        Rc::new(|model, steps, _run| Ok(crate::ask::test_fixtures::test_present_key_saved_startup(model, steps)));
+    deps.home_dir = Some(home);
+    deps.initialize_session_stores = Rc::new(|ctx| Box::pin(ctx.initialize_session_stores()));
+    let (write_stdout, _stdout) = capturing_write();
+    let (write_stderr, _stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+
+    run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps).expect("the run finishes");
+
+    seen.borrow_mut().take().expect("the turn was handed to the model")
+}
+
+#[test]
+fn a_fresh_profile_makes_no_side_state_before_the_first_provider_request() {
+    let footprint = startup_footprint_of_a_fresh_profile();
+
+    assert_eq!(
+        footprint.session_entries,
+        [
+            "component-publication-instance.json",
+            "events.jsonl",
+            "permissions.json",
+            "recovery.json",
+            "session.json",
+            "session.lock",
+        ],
+        "no artifacts/ or subagent/ before something writes there"
+    );
+    assert_eq!(
+        footprint.dir_syncs, 9,
+        "one sync per directory entry the start has to make durable, none for directories nothing has written to yet"
+    );
+}

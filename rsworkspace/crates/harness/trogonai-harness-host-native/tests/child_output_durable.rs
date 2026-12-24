@@ -1,5 +1,6 @@
 //! Durable review evidence from actual isolated capture, with no revived authority.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #[path = "support/child_output_durable.rs"]
 mod support;

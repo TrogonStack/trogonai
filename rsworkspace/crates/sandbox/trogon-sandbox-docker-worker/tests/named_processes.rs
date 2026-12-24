@@ -20,6 +20,12 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_protocol::Provider;
 
+/// How long a readiness wait may take to report `Ready` or `Failed`. The wait's clock starts before the engine has
+/// created the process: on a loaded rootless Podman engine, creating an exec alone took up to 12 s and an exec's
+/// first output arrived up to 44 s after creation (#3123), so a 10 s wait could end before the process existed. A
+/// passing wait returns as soon as the probe passes.
+const READY_LIMIT: Duration = Duration::from_secs(60);
+
 async fn start(
     provider: &DockerWorkerProvider,
     lease_id: &LeaseId,
@@ -92,9 +98,7 @@ async fn output_probe_becomes_ready_and_exit_before_ready_fails() -> TestResult 
     )
     .await?;
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &ready, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &ready, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
 
@@ -111,9 +115,7 @@ async fn output_probe_becomes_ready_and_exit_before_ready_fails() -> TestResult 
     )
     .await?;
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &doomed, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &doomed, READY_LIMIT).await,
         WaitReadyResponse::Failed { exit_code: 3 }
     );
 
@@ -159,9 +161,7 @@ async fn tcp_probe_becomes_ready_once_the_port_listens() -> TestResult {
     )
     .await?;
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &id, Duration::from_secs(15))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &id, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
 

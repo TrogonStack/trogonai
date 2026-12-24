@@ -55,18 +55,13 @@ fn length_resend_only_uses_a_catalogued_lower_effort() {
 }
 
 #[test]
-fn an_empty_reply_retry_limit_is_bounded_by_a_known_window() {
-    for (window, expected) in [(None, tokens(32_768)), (Some(65_536), tokens(8_192)), (Some(7), None)] {
-        assert_eq!(empty_length_retry_output_tokens(&capabilities(window, None)), expected);
-    }
-}
-
-#[test]
 fn the_output_limit_follows_the_capability_bounds() {
     let cases = [
-        (None, None, None),
+        (None, None, tokens(32_768)),
+        (Some(65_536), None, tokens(8_192)),
+        (Some(7), None, None),
         (None, Some(32_000), tokens(32_000)),
-        (Some(256_000), None, None),
+        (Some(256_000), None, tokens(32_000)),
         (Some(256_000), Some(32_000), tokens(32_000)),
         (Some(1_000_000), Some(1_000_000), tokens(32_768)),
         (Some(1_048_576), Some(1_048_576), tokens(32_768)),
@@ -94,11 +89,11 @@ fn a_window_too_small_to_share_asks_for_and_reserves_nothing() {
 #[test]
 fn every_bounded_cap_is_positive_and_leaves_room_in_the_window() {
     for window in [1_u32, 7, 8, 9, 64, 1_000, 262_143, 262_144, 262_145, u32::MAX] {
-        for advertised in [window, window.saturating_add(1), u32::MAX] {
-            let budget = OutputBudget::of(&capabilities(Some(window), Some(advertised)));
+        for advertised in [None, Some(window), Some(window.saturating_add(1)), Some(u32::MAX)] {
+            let budget = OutputBudget::of(&capabilities(Some(window), advertised));
             if let Some(requested) = budget.requested() {
-                assert!(requested.get() < window, "window {window} advertised {advertised}");
-                assert!(requested.get() <= FULL_WINDOW_OUTPUT_TOKENS);
+                assert!(requested.get() < window, "window {window} advertised {advertised:?}");
+                assert!(requested.get() <= BOUNDED_OUTPUT_TOKENS);
             }
         }
     }

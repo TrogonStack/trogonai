@@ -6,13 +6,15 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialAck, CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest,
     CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, CredentialScope,
-    LeaseRecord, ShortLivedToken, TenantId, TokenId,
+    LeaseRecord, ShortLivedToken, TenantId, TokenId, WorkloadGrantRequest, WorkloadGrantResponse,
 };
+use trogon_workload_identity::ConfidentialHop;
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
     CredentialSummary, FenceMode, FenceRefusalError, GitCredential, GitCredentialBinding, JetStreamAuditLogger,
-    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
+    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, WorkloadGrants,
+    check_fence,
 };
 
 fn backend(error: impl std::fmt::Display) -> CredentialError {
@@ -28,6 +30,7 @@ pub struct CredentialBroker {
     pub audit: Arc<dyn AuditLogger>,
     policies: Option<Arc<dyn CommittedPolicyStore>>,
     fence_mode: FenceMode,
+    grants: Option<WorkloadGrants>,
 }
 
 impl CredentialBroker {
@@ -42,6 +45,7 @@ impl CredentialBroker {
             audit,
             policies: None,
             fence_mode: FenceMode::default(),
+            grants: None,
         }
     }
 
@@ -73,6 +77,44 @@ impl CredentialBroker {
         self
     }
 
+    pub(crate) fn signs_grants(&self) -> bool {
+        self.grants.is_some()
+    }
+
+    /// Signs Workload Authorization Grants with `grants`. Without it every grant request is refused.
+    pub fn with_grants(mut self, grants: WorkloadGrants) -> Self {
+        self.grants = Some(grants);
+        self
+    }
+
+    /// Signs a grant for `agent` of `tenant` once `identity`, the caller's JWT-SVID, attests that agent over `hop`;
+    /// see [`BrokerService::grant`](crate::BrokerService::grant).
+    pub async fn grant(
+        &self,
+        tenant: &TenantId,
+        agent: &str,
+        identity: Option<&str>,
+        hop: Option<&ConfidentialHop>,
+        request: &WorkloadGrantRequest,
+    ) -> Result<WorkloadGrantResponse, CredentialError> {
+        let now = SystemTime::now();
+        let grants = self.grants.as_ref().ok_or_else(|| CredentialError::ScopeDenied {
+            message: "this broker signs no grants".to_string(),
+        })?;
+        let (spiffe_id, subject, response) = grants.issue(tenant, agent, identity, hop, request, now).await?;
+        info!(%tenant, %subject, %spiffe_id, resource = %request.resource, "signed workload authorization grant");
+        self.audit(CredentialAuditEvent::GrantIssued {
+            tenant: tenant.clone(),
+            subject,
+            resource: request.resource.clone(),
+            audience: request.audience.clone(),
+            expires_at: response.expires_at,
+            at: now,
+        })
+        .await;
+        Ok(response)
+    }
+
     pub async fn issue(
         &self,
         provider: CredentialProvider,
@@ -83,11 +125,16 @@ impl CredentialBroker {
             return Err(GitCredentialBinding::denied());
         }
         let (credential_id, token_value) = self.scoped_material(provider, tenant, &request).await?;
-        let response = self
+        let issued = self
             .tokens
-            .issue(&credential_id, &request.scope, token_value, request.ttl_seconds)
+            .issue(&credential_id, &request.scope, request.ttl_seconds)
             .await
             .map_err(backend)?;
+        let response = CredentialIssueResponse {
+            token_id: issued.token_id,
+            token: token_value,
+            expires_at: issued.expires_at,
+        };
         self.audit(CredentialAuditEvent::Issued {
             tenant: tenant.clone(),
             credential_id: credential_id.clone(),

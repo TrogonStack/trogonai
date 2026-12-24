@@ -20,6 +20,16 @@ struct ByteDisplayUnit {
     cell_width: usize,
 }
 
+impl ByteDisplayUnit {
+    #[expect(
+        clippy::expect_used,
+        reason = "a display unit is one glyph, which is at most two cells wide"
+    )]
+    fn cell_width_u32(self) -> u32 {
+        u32::try_from(self.cell_width).expect("a display unit is at most two cells wide")
+    }
+}
+
 struct ByteUnitCursor<'a> {
     bytes: &'a [u8],
     valid_start: usize,
@@ -46,19 +56,16 @@ impl<'a> ByteUnitCursor<'a> {
             return self.unit_in_valid_run(index);
         }
 
-        let suffix = &self.bytes[index..];
-        let valid_len = std::str::from_utf8(suffix).map_or_else(|error| error.valid_up_to(), str::len);
-        if valid_len == 0 {
-            self.valid_start = index;
-            self.valid_text = "";
+        let bytes: &'a [u8] = self.bytes;
+        let valid_text = bytes[index..].utf8_chunks().next().map_or("", |chunk| chunk.valid());
+        self.valid_start = index;
+        self.valid_text = valid_text;
+        if valid_text.is_empty() {
             return ByteDisplayUnit {
                 byte_len: 1,
                 cell_width: 1,
             };
         }
-        self.valid_start = index;
-        self.valid_text =
-            std::str::from_utf8(&suffix[..valid_len]).expect("the prefix before a UTF-8 error is valid UTF-8");
         self.unit_in_valid_run(index)
     }
 
@@ -120,7 +127,7 @@ pub fn walk_text(start_row: u32, start_col: u16, bytes: &[u8], cols: u16) -> Wal
             index += unit.byte_len;
             continue;
         }
-        let width = u32::try_from(unit.cell_width).expect("display unit width fits u32");
+        let width = unit.cell_width_u32();
         if should_wrap_at(col, width, cols) {
             col = 1;
             row += 1;
@@ -192,7 +199,7 @@ pub fn skip_visual_rows_in_line(text: &[u8], cols: u16, skip_rows: u16) -> usize
             index += unit.byte_len;
             continue;
         }
-        let width = u32::try_from(unit.cell_width).expect("display unit width fits u32");
+        let width = unit.cell_width_u32();
         if should_wrap_at(col, width, cols) {
             col = 1;
             rows_skipped += 1;
@@ -206,7 +213,7 @@ pub fn skip_visual_rows_in_line(text: &[u8], cols: u16, skip_rows: u16) -> usize
     text.len()
 }
 
-/// Counts visual rows containing content, including hard newlines and wraps.
+/// Counts visual rows containing content, including hard newlines and wraps, clamped to `u16::MAX`.
 #[must_use]
 pub fn visual_rows_for_line(text: &[u8], cols: u16) -> u16 {
     if cols == 0 || text.is_empty() {
@@ -258,7 +265,7 @@ pub fn visual_rows_for_line(text: &[u8], cols: u16) -> u16 {
         if unit.cell_width == 0 {
             continue;
         }
-        let width = u32::try_from(unit.cell_width).expect("display unit width fits u32");
+        let width = unit.cell_width_u32();
         if should_wrap_at(col, width, cols) {
             col = 1;
             rows += 1;
@@ -270,7 +277,7 @@ pub fn visual_rows_for_line(text: &[u8], cols: u16) -> u16 {
     if wrote_on_current_row {
         rows_with_content = rows;
     }
-    u16::try_from(if rows_with_content == 0 { 1 } else { rows_with_content }).expect("visual rows fit u16")
+    u16::try_from(rows_with_content.max(1)).unwrap_or(u16::MAX)
 }
 
 fn should_wrap_at(col: u32, width: u32, cols: u16) -> bool {

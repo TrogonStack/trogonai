@@ -29,7 +29,7 @@ use futures_core::Stream;
 
 use trogonai_harness_types::{FileIdentity, FileKind};
 
-use crate::private_state::{DurableError, LeafName, PrivateStore};
+use crate::private_state::{DurableError, PrivateStore};
 use crate::terminal_session::{
     TerminalEvent, TerminalEvents, TerminalHandle, TerminalLaunch, TerminalSessionError, TerminalSessions,
     TerminalSignal, TerminalSize,
@@ -44,7 +44,7 @@ use crate::{
 };
 
 mod constants;
-use constants::{MAX_LINK_HOPS, MEMORY_DEVICE};
+use constants::{DIRECTORY_CHECK, MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK, PARENT_NAME};
 
 /// A timer that moves a [`FixedClock`] instead of waiting.
 ///
@@ -251,6 +251,42 @@ struct StoredLink {
     target: PathBuf,
 }
 
+/// Why a walk through the map did not reach a name, or could not create one.
+#[derive(Debug, Clone, Copy)]
+enum WalkError {
+    /// The link chain never ended.
+    Endless,
+    /// The walk had to go through a directory that is not there.
+    Missing,
+    /// The walk had to go through a file.
+    NotADirectory,
+    /// Something already answers to the name being created.
+    Occupied,
+}
+
+impl WalkError {
+    /// The error for the name the caller asked about, with a chain that never
+    /// ends reading as nothing being there.
+    fn at(self, path: &Path) -> FsError {
+        match self {
+            Self::Endless | Self::Missing => FsError::NotFound(path.to_path_buf()),
+            Self::NotADirectory => FsError::WrongKind(path.to_path_buf()),
+            Self::Occupied => FsError::AlreadyExists(path.to_path_buf()),
+        }
+    }
+
+    /// As [`WalkError::at`], with a chain that never ends reported as `endless`.
+    fn or_endless(self, path: &Path, endless: &str) -> FsError {
+        match self {
+            Self::Endless => FsError::Other {
+                path: path.to_path_buf(),
+                message: endless.to_owned(),
+            },
+            Self::Missing | Self::NotADirectory | Self::Occupied => self.at(path),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ChildIndex(BTreeMap<PathBuf, BTreeMap<OsString, NonZeroUsize>>);
 
@@ -264,7 +300,12 @@ impl ChildIndex {
                     .or_default()
                     .entry(name.to_os_string())
                     .and_modify(|count| {
-                        *count = count.checked_add(1).expect("memory child references fit usize");
+                        #[expect(
+                            clippy::expect_used,
+                            reason = "a count is bounded by the paths held in memory, so it cannot overflow"
+                        )]
+                        let more = count.checked_add(1).expect("a child count fits in memory");
+                        *count = more;
                     })
                     .or_insert(NonZeroUsize::MIN);
             }
@@ -272,16 +313,21 @@ impl ChildIndex {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "every path removed was added when it was stored, so its names are indexed"
+    )]
     fn remove(&mut self, path: &Path) {
         let mut child = path;
         while let Some(parent) = child.parent() {
             if let Some(name) = child.file_name() {
                 let children = self.0.get_mut(parent).expect("stored names are indexed");
                 let count = children.get_mut(name).expect("stored child is indexed");
-                if count.get() == 1 {
-                    children.remove(name);
-                } else {
-                    *count = NonZeroUsize::new(count.get() - 1).expect("other names retain the child");
+                match NonZeroUsize::new(count.get() - 1) {
+                    Some(fewer) => *count = fewer,
+                    None => {
+                        children.remove(name);
+                    }
                 }
                 if children.is_empty() {
                     self.0.remove(parent);
@@ -298,8 +344,8 @@ struct Contents {
     children: ChildIndex,
     files: BTreeMap<PathBuf, StoredFile>,
     links: BTreeMap<PathBuf, StoredLink>,
-    /// Directories created outright, which is the only way an empty one can
-    /// exist in a map keyed by what is stored.
+    /// Every directory, made outright or implied by a name stored beneath it,
+    /// so that one stays when the last name in it is taken out.
     created: BTreeSet<PathBuf>,
     /// Inodes handed to directories, which mostly exist only by implication and
     /// so cannot be numbered until something asks about one.
@@ -312,9 +358,7 @@ struct Contents {
 
 impl Contents {
     fn validate_private_file_mutation(&self, path: &Path) -> Result<(), crate::private_state::DurableError> {
-        if path
-            .file_name()
-            .is_some_and(|name| name == ".trogonai-private-mutation.lock")
+        if path.file_name().is_some_and(|name| name == MUTATION_LOCK.as_str())
             || path.ancestors().any(|part| self.links.contains_key(part))
             || path.ancestors().skip(1).any(|part| self.files.contains_key(part))
             || self.is_directory(path)
@@ -361,6 +405,7 @@ impl Contents {
     }
 
     fn put_file(&mut self, path: PathBuf, stored: StoredFile) {
+        self.add_parents(&path);
         if self.files.insert(path.clone(), stored).is_none() {
             self.children.add(&path);
         }
@@ -373,6 +418,7 @@ impl Contents {
     }
 
     fn put_link(&mut self, path: PathBuf, stored: StoredLink) {
+        self.add_parents(&path);
         if self.links.insert(path.clone(), stored).is_none() {
             self.children.add(&path);
         }
@@ -384,13 +430,24 @@ impl Contents {
         Some(stored)
     }
 
-    fn add_directory(&mut self, path: PathBuf) {
-        if self.created.insert(path.clone()) {
-            self.children.add(&path);
+    fn add_parents(&mut self, path: &Path) {
+        if let Some(parent) = path.parent() {
+            self.add_directory(parent);
+        }
+    }
+
+    /// Records a directory and every one above it not recorded already.
+    fn add_directory(&mut self, path: &Path) {
+        for directory in path.ancestors() {
+            if directory.as_os_str().is_empty() || !self.created.insert(directory.to_path_buf()) {
+                break;
+            }
+            self.children.add(directory);
         }
     }
 
     fn remove_directory(&mut self, path: &Path) {
+        self.directories.remove(path);
         if self.created.remove(path) {
             self.children.remove(path);
         }
@@ -443,6 +500,11 @@ impl Contents {
                 && (!self.files.is_empty() || !self.links.is_empty() || !self.created.is_empty()))
     }
 
+    /// The file standing where `path` needs a directory, or at `path` itself.
+    fn file_along<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        path.ancestors().find(|part| self.files.contains_key(*part))
+    }
+
     fn directory_inode(&mut self, path: &Path) -> u64 {
         if let Some(inode) = self.directories.get(path) {
             return *inode;
@@ -452,39 +514,169 @@ impl Contents {
         inode
     }
 
+    /// Where the directory a handle opened is now, or `NotFound` once it is gone.
+    fn held(&self, inode: u64) -> Result<PathBuf, FsError> {
+        self.directories
+            .iter()
+            .find_map(|(path, held)| (*held == inode).then(|| path.clone()))
+            .ok_or_else(|| FsError::NotFound(PathBuf::from("<directory>")))
+    }
+
     /// Where a name lands once every link along it has been followed.
     ///
-    /// `None` means the chain never ended. A name that simply is not there
-    /// resolves fine; whether anything is at the far end is a separate question,
-    /// and the callers that care ask it afterwards.
-    fn resolve(&self, path: &Path) -> Option<PathBuf> {
+    /// `..` is applied to the directory the walk has reached, which after a
+    /// link is the directory the link led to, as a real host applies it. Folding
+    /// it lexically first would let `/w/link/../x` name a different file here
+    /// than on disk. For the same reason a `..` has to step up out of a
+    /// directory that is there, and so does a name reached through a link: a
+    /// link to nothing is not something a real host walks through, or creates
+    /// on the way.
+    ///
+    /// A missing name spelled outright with no `..` after it resolves fine;
+    /// whether anything is at the far end is a separate question, and the
+    /// callers that care ask it afterwards.
+    fn resolve(&self, path: &Path) -> Result<PathBuf, WalkError> {
+        self.walk(path, FinalSymlinkPolicy::Follow)
+    }
+
+    /// [`Contents::resolve`], with a link named last either followed or kept.
+    fn walk(&self, path: &Path, final_symlink: FinalSymlinkPolicy) -> Result<PathBuf, WalkError> {
         let mut hops = 0_usize;
         let mut walked = PathBuf::from("/");
-        let mut pending = stack_of(&trogonai_harness_types::path::normalize(path));
+        let mut pending = stack_of(path);
 
         while let Some(name) = pending.pop() {
+            if name == PARENT_NAME {
+                self.require_directory(&walked)?;
+                walked.pop();
+                continue;
+            }
+            if name == DIRECTORY_CHECK {
+                self.require_directory(&walked)?;
+                continue;
+            }
             let candidate = walked.join(&name);
-            let Some(stored) = self.links.get(&candidate) else {
+            let kept = pending.is_empty() && final_symlink == FinalSymlinkPolicy::NoFollow;
+            let Some(stored) = self.links.get(&candidate).filter(|_| !kept) else {
                 walked = candidate;
                 continue;
             };
 
             hops += 1;
             if hops > MAX_LINK_HOPS {
-                return None;
+                return Err(WalkError::Endless);
             }
-            let base = if stored.target.is_absolute() {
-                PathBuf::from("/")
-            } else {
-                walked
-            };
-            pending.extend(stack_of(&trogonai_harness_types::path::normalize(
-                &base.join(&stored.target),
-            )));
-            walked = PathBuf::from("/");
+            if stored.target.is_absolute() {
+                walked = PathBuf::from("/");
+            }
+            // Names still to come need the link to lead to a directory, and
+            // every name of its target but the last has to be one.
+            for name in stack_of(&stored.target) {
+                if !pending.is_empty() {
+                    pending.push(OsString::from(DIRECTORY_CHECK));
+                }
+                pending.push(name);
+            }
         }
 
-        Some(walked)
+        Ok(walked)
+    }
+
+    /// Refuses a walk that has to go through something other than a directory.
+    fn require_directory(&self, path: &Path) -> Result<(), WalkError> {
+        if self.file_along(path).is_some() {
+            return Err(WalkError::NotADirectory);
+        }
+        // The root is there even in a map holding nothing.
+        if path.parent().is_some() && !self.is_directory(path) {
+            return Err(WalkError::Missing);
+        }
+        Ok(())
+    }
+
+    /// Refuses to store a name under something other than a directory.
+    ///
+    /// A relative name has no working directory here to be checked against.
+    fn require_parent(&self, path: &Path) -> Result<(), WalkError> {
+        match path.parent() {
+            Some(parent) if path.is_absolute() => self.require_directory(parent),
+            _ => Ok(()),
+        }
+    }
+
+    /// Where a name's directory lands once every link along it is followed,
+    /// joined with the name itself, unfollowed: the entry `lstat` and
+    /// `readlink` describe on a real host.
+    ///
+    /// A relative name is left as it is spelled, since resolving starts from
+    /// the root.
+    fn resolve_parent(&self, path: &Path) -> Result<PathBuf, WalkError> {
+        if !path.is_absolute() {
+            return Ok(path.to_path_buf());
+        }
+        self.walk(path, FinalSymlinkPolicy::NoFollow)
+    }
+
+    /// Creates one directory as `mkdir` does: links above the name are followed
+    /// and the name itself is not, so a link of any kind is already there.
+    fn make_directory(&mut self, path: &Path) -> Result<(), WalkError> {
+        let entry = self.walk(path, FinalSymlinkPolicy::NoFollow)?;
+        let Some(parent) = entry.parent() else {
+            return Err(WalkError::Occupied);
+        };
+        if self.occupied(&entry) {
+            return Err(WalkError::Occupied);
+        }
+        self.require_directory(parent)?;
+        self.add_directory(&entry);
+        Ok(())
+    }
+
+    /// Whether the name, links followed, is a directory.
+    fn leads_to_directory(&self, path: &Path) -> bool {
+        self.resolve(path)
+            .is_ok_and(|landing| self.require_directory(&landing).is_ok())
+    }
+
+    /// The calls [`std::fs::create_dir_all`] makes, in its order, so that a name
+    /// is refused where a real host refuses it and what was created on the way
+    /// there stays.
+    fn make_directories(&mut self, path: &Path) -> Result<(), WalkError> {
+        if path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        match self.make_directory(path) {
+            Ok(()) => return Ok(()),
+            Err(WalkError::Missing) => {}
+            Err(_) if self.leads_to_directory(path) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        if let Some(parent) = path.parent() {
+            self.make_directories(parent)?;
+        }
+        match self.make_directory(path) {
+            Err(error) if !self.leads_to_directory(path) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// The directory a listing of `path` reads, links followed as a real
+    /// host follows them, or why there is none.
+    fn listed_directory(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.permitted(path)?;
+        let landing = if path.is_absolute() {
+            self.resolve(path).map_err(|error| error.at(path))?
+        } else {
+            path.to_path_buf()
+        };
+        self.permitted(&landing)?;
+        if self.files.contains_key(&landing) || self.links.contains_key(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
+        if !self.is_directory(&landing) {
+            return Err(FsError::NotFound(path.to_path_buf()));
+        }
+        Ok(landing)
     }
 
     /// Moves every name under `from` to sit under `to` instead.
@@ -527,9 +719,59 @@ impl Contents {
         for path in created {
             if let Some(target) = moved(&path) {
                 self.remove_directory(&path);
-                self.add_directory(target);
+                self.add_directory(&target);
             }
         }
+    }
+
+    /// Whether any name is stored beneath this one.
+    fn holds_names(&self, directory: &Path) -> bool {
+        self.children.0.contains_key(directory)
+    }
+
+    /// Refuses a name a handle would store in a directory that has been removed,
+    /// as a host refuses it through the descriptor.
+    fn require_held_parent(&self, name: &Path) -> Result<(), FsError> {
+        self.require_parent(name)
+            .map_err(|_| FsError::NotFound(name.to_path_buf()))
+    }
+
+    /// Moves an entry that is there onto another name as `rename(2)` does.
+    ///
+    /// Both names have the links above them followed already, and the new one's
+    /// directory is there. A refusal is reported at `blamed`.
+    fn move_entry(&mut self, from: &Path, to: &Path, blamed: &Path) -> Result<(), FsError> {
+        if from == to {
+            return Ok(());
+        }
+        if self.is_directory(from) {
+            if to.starts_with(from) {
+                return Err(FsError::Other {
+                    path: blamed.to_path_buf(),
+                    message: "a directory cannot be moved inside itself".to_owned(),
+                });
+            }
+            if self.files.contains_key(to) || self.links.contains_key(to) {
+                return Err(FsError::WrongKind(blamed.to_path_buf()));
+            }
+            if self.holds_names(to) {
+                return Err(FsError::NotEmpty(blamed.to_path_buf()));
+            }
+            self.remove_directory(to);
+            self.rekey(from, to);
+            return Ok(());
+        }
+        if self.is_directory(to) {
+            return Err(FsError::WrongKind(blamed.to_path_buf()));
+        }
+        self.take_file(to);
+        self.take_link(to);
+        if let Some(stored) = self.take_file(from) {
+            self.put_file(to.to_path_buf(), stored);
+        } else if let Some(stored) = self.take_link(from) {
+            self.put_link(to.to_path_buf(), stored);
+        }
+        Ok(())
     }
 
     /// Which file a name points at, without following a link.
@@ -579,20 +821,14 @@ impl MemoryFileSystem {
     /// Seeds a text file, bypassing the async trait for terse test setup.
     #[must_use]
     pub fn with_file(self, path: impl Into<PathBuf>, contents: impl AsRef<str>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .insert(path.into(), contents.as_ref().as_bytes().to_vec());
+        crate::lock(&self.contents).insert(path.into(), contents.as_ref().as_bytes().to_vec());
         self
     }
 
     /// Seeds a file from raw bytes, for contents that are not text.
     #[must_use]
     pub fn with_bytes(self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .insert(path.into(), bytes.into());
+        crate::lock(&self.contents).insert(path.into(), bytes.into());
         self
     }
 
@@ -602,7 +838,7 @@ impl MemoryFileSystem {
     /// stamp. Seed the file first.
     #[must_use]
     pub fn with_modified(self, path: impl AsRef<Path>, modified: SystemTime) -> Self {
-        if let Some(stored) = self.contents.lock().expect("fs poisoned").files.get_mut(path.as_ref()) {
+        if let Some(stored) = crate::lock(&self.contents).files.get_mut(path.as_ref()) {
             stored.modified = Some(modified);
         }
         self
@@ -611,10 +847,7 @@ impl MemoryFileSystem {
     /// Seeds a symbolic link, storing its target exactly as given.
     #[must_use]
     pub fn with_link(self, path: impl Into<PathBuf>, target: impl Into<PathBuf>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .link(path.into(), target.into());
+        crate::lock(&self.contents).link(path.into(), target.into());
         self
     }
 
@@ -623,9 +856,17 @@ impl MemoryFileSystem {
     /// The two names report the same identity, matching a filesystem hardlink.
     /// This is primarily for testing readers that accept hardlinks while
     /// durable writers reject them.
+    ///
+    /// # Panics
+    ///
+    /// When nothing is stored at `existing` yet.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "linking to a file that was never seeded is the caller's own mistake"
+    )]
     pub fn with_hard_link(self, existing: impl AsRef<Path>, link: impl Into<PathBuf>) -> Self {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get(existing.as_ref())
@@ -638,12 +879,12 @@ impl MemoryFileSystem {
 
     /// Seeds a directory that holds nothing.
     ///
-    /// Every other directory here exists because something is stored beneath it.
-    /// An empty one has to be said out loud, and a resolver walking towards a
+    /// Storing a name records the directories above it. An empty one has to be
+    /// said out loud, and a resolver walking towards a
     /// name that does not exist yet needs the directory above it to.
     #[must_use]
     pub fn with_directory(self, path: impl Into<PathBuf>) -> Self {
-        self.contents.lock().expect("fs poisoned").add_directory(path.into());
+        crate::lock(&self.contents).add_directory(&path.into());
         self
     }
 
@@ -659,7 +900,7 @@ impl MemoryFileSystem {
     /// where a real one does, on the read.
     #[must_use]
     pub fn with_refused(self, path: impl Into<PathBuf>) -> Self {
-        self.contents.lock().expect("fs poisoned").refused.insert(path.into());
+        crate::lock(&self.contents).refused.insert(path.into());
         self
     }
 
@@ -670,7 +911,7 @@ impl MemoryFileSystem {
     /// carries an executable bit across a copy untestable.
     #[must_use]
     pub fn with_permissions(self, path: impl Into<PathBuf>, permissions: FilePermissions) -> Self {
-        if let Some(stored) = self.contents.lock().expect("fs poisoned").files.get_mut(&path.into()) {
+        if let Some(stored) = crate::lock(&self.contents).files.get_mut(&path.into()) {
             stored.permissions = permissions;
         }
         self
@@ -679,9 +920,7 @@ impl MemoryFileSystem {
     /// The bits a stored file carries, to assert on what a copy took with it.
     #[must_use]
     pub fn permissions(&self, path: impl AsRef<Path>) -> Option<FilePermissions> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(path.as_ref())
             .map(|stored| stored.permissions)
@@ -690,9 +929,7 @@ impl MemoryFileSystem {
     /// Reads a file back synchronously, to assert on what a tool wrote.
     #[must_use]
     pub fn snapshot(&self, path: impl AsRef<Path>) -> Option<String> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(path.as_ref())
             .map(|stored| String::from_utf8_lossy(&stored.bytes).into_owned())
@@ -701,13 +938,7 @@ impl MemoryFileSystem {
     /// Every path currently present, sorted.
     #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .files
-            .keys()
-            .cloned()
-            .collect()
+        crate::lock(&self.contents).files.keys().cloned().collect()
     }
 }
 
@@ -721,11 +952,9 @@ impl FileSystem for MemoryFileSystem {
     /// and `read` about the literal string would make a caller that stats before
     /// it reads fail in a way no filesystem fails.
     async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         contents
             .files
@@ -735,11 +964,9 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn read_prefix_bounded(&self, path: &Path, limit: crate::FileReadLimit) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         contents
             .files
@@ -754,11 +981,9 @@ impl FileSystem for MemoryFileSystem {
         offset: u64,
         limit: crate::FileReadLimit,
     ) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         let stored = contents.files.get(&landing).ok_or_else(|| {
             if contents.is_directory(&landing) {
@@ -772,10 +997,23 @@ impl FileSystem for MemoryFileSystem {
         Ok(stored.bytes[start..end].to_vec())
     }
 
+    /// Writes where the name lands, links and `..` followed as a real host
+    /// follows them: a write through a link changes the file it names, and one
+    /// through a dangling link creates that file.
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        contents.insert(path.to_path_buf(), bytes.to_vec());
+        let landing = if path.is_absolute() {
+            contents.resolve(path).map_err(|error| error.at(path))?
+        } else {
+            path.to_path_buf()
+        };
+        contents.permitted(&landing)?;
+        contents.require_parent(&landing).map_err(|error| error.at(path))?;
+        if contents.is_directory(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
+        contents.insert(landing, bytes.to_vec());
         Ok(())
     }
 
@@ -785,17 +1023,14 @@ impl FileSystem for MemoryFileSystem {
         within: Duration,
     ) -> Result<crate::private_state::PrivateFileLock, crate::private_state::LockError> {
         self.validate_private_file_mutation(path).await?;
-        let dir = self
-            .mutation_locks
-            .lock()
-            .expect("locks poisoned")
+        let dir = crate::lock(&self.mutation_locks)
             .entry(path.parent().unwrap_or(Path::new("")).to_path_buf())
             .or_insert_with(crate::private_state::memory::MemoryPrivateDir::new)
             .clone();
         let clock = FixedClock::new();
         PrivateStore::new(dir)
             .lock(
-                &LeafName::new(".trogonai-private-mutation.lock").expect("fixed leaf"),
+                &MUTATION_LOCK,
                 within,
                 &clock,
                 &FixedTimer::on(clock.clone()),
@@ -805,14 +1040,11 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn validate_private_file_mutation(&self, path: &Path) -> Result<(), crate::private_state::DurableError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .validate_private_file_mutation(path)
+        crate::lock(&self.contents).validate_private_file_mutation(path)
     }
 
     async fn replace_private_file(&self, path: &Path, bytes: &[u8]) -> Result<(), crate::private_state::DurableError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.validate_private_file_mutation(path)?;
         let inode = contents.allocate();
         contents.put_file(
@@ -828,26 +1060,14 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
-        let landing = contents.resolve(path).ok_or_else(|| FsError::Other {
-            path: path.to_path_buf(),
-            message: "the link chain never ended".to_owned(),
-        })?;
-        if let Some(occupied) = landing
-            .ancestors()
-            .find(|ancestor| contents.files.contains_key(*ancestor))
-        {
-            return Err(FsError::WrongKind(occupied.to_path_buf()));
-        }
-        contents.add_directory(landing);
-        Ok(())
+        crate::lock(&self.contents)
+            .make_directories(path)
+            .map_err(|error| error.or_endless(path, "the link chain never ended"))
     }
 
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
-        let path = &contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let contents = crate::lock(&self.contents);
+        let path = &contents.resolve(path).map_err(|error| error.at(path))?;
         if let Some(stored) = contents.files.get(path) {
             return Ok(Metadata {
                 is_dir: false,
@@ -875,10 +1095,8 @@ impl FileSystem for MemoryFileSystem {
     /// end reads as nothing being there, which is the answer a caller can act
     /// on.
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
-        let resolved = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let contents = crate::lock(&self.contents);
+        let resolved = contents.resolve(path).map_err(|error| error.at(path))?;
         if contents.files.contains_key(&resolved) || contents.is_directory(&resolved) {
             return Ok(resolved);
         }
@@ -886,23 +1104,31 @@ impl FileSystem for MemoryFileSystem {
     }
 
     /// What a seeded link says, or `None` for anything that is not one.
+    ///
+    /// Links in the directories above the name are followed, as a real host
+    /// follows them; only the last name is asked about as it stands.
     async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
-        Ok(self
-            .contents
-            .lock()
-            .expect("fs poisoned")
-            .links
-            .get(path)
-            .map(|stored| stored.target.clone()))
+        let contents = crate::lock(&self.contents);
+        let Ok(entry) = contents.resolve_parent(path) else {
+            return Ok(None);
+        };
+        Ok(contents.links.get(&entry).map(|stored| stored.target.clone()))
     }
 
     /// A stored file keeps its number for as long as it is stored.
     ///
     /// Renaming a file does not make it a different file, an implied directory
     /// answers to the same number every time it is asked, and a link answers as
-    /// the link rather than as whatever it names.
+    /// the link rather than as whatever it names. Links in the directories
+    /// above the name are followed, as a real host follows them.
     async fn entry_identity(&self, path: &Path) -> Result<FileIdentity, FsError> {
-        self.contents.lock().expect("fs poisoned").identity(path)
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents
+            .resolve_parent(path)
+            .map_err(|error| error.or_endless(path, "the link chain never ended"))?;
+        contents
+            .identity(&entry)
+            .map_err(|_| FsError::NotFound(path.to_path_buf()))
     }
 
     /// Every name one level down, links and empty directories included.
@@ -911,21 +1137,17 @@ impl FileSystem for MemoryFileSystem {
     /// directory, and those are the two answers a caller most needs a double to
     /// be able to give: one decides whether there is anything to follow, the
     /// other distinguishes a directory holding nothing from a path holding
-    /// nothing.
+    /// nothing. A link to a directory, or a name under one, lists what the
+    /// link leads to, spelled under the name asked for, as a real host lists
+    /// it.
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
-        contents.permitted(path)?;
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
+        let contents = crate::lock(&self.contents);
+        let landing = contents.listed_directory(path)?;
         let mut children: Vec<PathBuf> = contents
             .names()
-            .filter(|candidate| candidate.as_path() != path)
+            .filter(|candidate| candidate.as_path() != landing)
             .filter_map(|candidate| {
-                let rest = candidate.strip_prefix(path).ok()?;
+                let rest = candidate.strip_prefix(&landing).ok()?;
                 let first = rest.components().next()?;
                 Some(path.join(first))
             })
@@ -936,18 +1158,18 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
-        contents.permitted(path)?;
+        let contents = crate::lock(&self.contents);
         if path.as_os_str().is_empty() {
+            contents.permitted(path)?;
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
-        let mut children = contents.children.0.get(path).into_iter().flat_map(|names| names.keys());
+        let landing = contents.listed_directory(path)?;
+        let mut children = contents
+            .children
+            .0
+            .get(&landing)
+            .into_iter()
+            .flat_map(|names| names.keys());
         let retained = children
             .by_ref()
             .take(limit.get())
@@ -968,17 +1190,21 @@ impl FileSystem for MemoryFileSystem {
     /// on a name holding nothing would let a caller believe an install was
     /// runnable when nothing was ever written.
     async fn copy_permissions(&self, from: &Path, to: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.permitted(from)?;
         contents.permitted(to)?;
+        let source = contents.resolve(from).map_err(|error| error.at(from))?;
+        let destination = contents.resolve(to).map_err(|error| error.at(to))?;
+        contents.permitted(&source)?;
+        contents.permitted(&destination)?;
         let permissions = contents
             .files
-            .get(from)
+            .get(&source)
             .map(|stored| stored.permissions)
             .ok_or_else(|| FsError::NotFound(from.to_path_buf()))?;
         let stored = contents
             .files
-            .get_mut(to)
+            .get_mut(&destination)
             .ok_or_else(|| FsError::NotFound(to.to_path_buf()))?;
         stored.permissions = permissions;
         Ok(())
@@ -989,59 +1215,68 @@ impl FileSystem for MemoryFileSystem {
     /// A directory moves with everything under it, keeping each entry's number,
     /// because that is the move a staged copy is committed with: the whole tree
     /// arrives under its new name at once or not at all.
+    ///
+    /// Links in the directories above either name are followed, as a real host
+    /// follows them; a link named last is moved as the link, not as what it
+    /// names.
     async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
-        if let Some(stored) = contents.take_file(from) {
-            contents.put_file(to.to_path_buf(), stored);
-            return Ok(());
-        }
-        if !contents.is_directory(from) {
+        let mut contents = crate::lock(&self.contents);
+        let source = contents.resolve_parent(from).map_err(|error| error.at(from))?;
+        let destination = contents.resolve_parent(to).map_err(|error| error.at(to))?;
+        contents.require_parent(&destination).map_err(|error| error.at(to))?;
+        if !contents.occupied(&source) {
             return Err(FsError::NotFound(from.to_path_buf()));
         }
-        contents.rekey(from, to);
-        Ok(())
+        contents.move_entry(&source, &destination, from)
     }
 
+    /// Removes the named file or link, with the links above it followed.
+    ///
+    /// A link named last is unlinked and what it leads to is left alone.
     async fn remove(&self, path: &Path) -> Result<(), FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .take_file(path)
-            .map(|_| ())
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents.resolve_parent(path).map_err(|error| error.at(path))?;
+        if contents.take_link(&entry).is_some() || contents.take_file(&entry).is_some() {
+            return Ok(());
+        }
+        Err(FsError::NotFound(path.to_path_buf()))
     }
 
     /// Forgets a directory nothing is stored beneath.
     ///
-    /// A directory exists here because something is under it or because it was
-    /// created outright, and only the second kind can ever be empty. Refusing a
+    /// Refusing a
     /// directory that still holds a name is what makes this double able to say
     /// what a real host says when a caller aims a delete at a tree.
+    ///
+    /// Links in the directories above the name are followed, as a real host
+    /// follows them; the last name is the one removed, never what it links to.
     async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents.resolve_parent(path).map_err(|error| error.at(path))?;
+        if contents.files.contains_key(&entry) || contents.links.contains_key(&entry) {
             return Err(FsError::WrongKind(path.to_path_buf()));
         }
-        if !contents.is_directory(path) {
+        if !contents.is_directory(&entry) {
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        let occupied = contents
-            .names()
-            .any(|candidate| candidate.as_path() != path && candidate.starts_with(path));
-        if occupied {
+        if contents.holds_names(&entry) {
             return Err(FsError::NotEmpty(path.to_path_buf()));
         }
-        contents.remove_directory(path);
+        contents.remove_directory(&entry);
         Ok(())
     }
 }
 
 /// A path's components, innermost last, ready to be popped in order.
+///
+/// A step up is kept, spelled [`PARENT_NAME`], because where it lands depends on
+/// what the walk has reached by then.
 fn stack_of(path: &Path) -> Vec<OsString> {
     let mut names: Vec<OsString> = path
         .components()
         .filter_map(|component| match component {
             Component::Normal(name) => Some(name.to_os_string()),
+            Component::ParentDir => Some(OsString::from(PARENT_NAME)),
             _ => None,
         })
         .collect();
@@ -1049,16 +1284,19 @@ fn stack_of(path: &Path) -> Vec<OsString> {
     names
 }
 
-/// A directory in a [`MemoryFileSystem`], addressed by where it was opened.
+/// A directory in a [`MemoryFileSystem`], held by the number it was given when
+/// it was opened.
 ///
-/// A map cannot be swapped underneath a handle the way a real directory can, so
-/// there is nothing here for a handle to pin, and this double does not pretend
-/// otherwise. What it is honest about is the algebra the resolver depends on:
-/// which names are directories, which are links, and what the links say.
+/// The number stays with the directory when it is renamed and is dropped when it
+/// is removed, so a handle follows the directory it opened as a descriptor does:
+/// it keeps working under the new name after a rename. The path is looked up from
+/// the number at each call. A directory removed under a handle lives on as a real
+/// one kept open does, even if another is made at the old name: it lists as empty,
+/// and everything else answers `NotFound`, so nothing can be stored in it.
 #[derive(Debug, Clone)]
 struct MemoryDirectory {
     contents: Arc<Mutex<Contents>>,
-    path: PathBuf,
+    inode: u64,
 }
 
 #[derive(Debug)]
@@ -1089,7 +1327,7 @@ impl OpenedRegularFile for MemoryOpenedRegularFile {
     }
 
     async fn state(&self) -> Result<EntryState, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .values()
@@ -1114,7 +1352,7 @@ impl OpenedRegularFile for MemoryOpenedRegularFile {
     }
 
     async fn path_evidence(&self) -> Result<PathBuf, HandlePathUnavailableError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents
             .files
             .iter()
@@ -1135,8 +1373,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn open_child(&self, name: &str) -> Result<Child, FsError> {
-        let child = self.path.join(name);
-        let contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.links.contains_key(&child) {
             return Ok(Child::SymLink);
         }
@@ -1144,26 +1382,25 @@ impl Directory for MemoryDirectory {
             return Err(FsError::WrongKind(child));
         }
         if contents.is_directory(&child) {
+            let inode = contents.directory_inode(&child);
             return Ok(Child::Directory(Box::new(Self {
                 contents: Arc::clone(&self.contents),
-                path: child,
+                inode,
             })));
         }
         Err(FsError::NotFound(child))
     }
 
     async fn child_identity(&self, name: &str) -> Result<FileIdentity, FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .identity(&self.path.join(name))
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.identity(&child)
     }
 
     async fn read_child_link(&self, name: &str) -> Result<PathBuf, FsError> {
-        let child = self.path.join(name);
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        let contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents
             .links
             .get(&child)
             .map(|stored| stored.target.clone())
@@ -1171,10 +1408,14 @@ impl Directory for MemoryDirectory {
     }
 
     async fn children(&self) -> Result<Vec<ChildEntry>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(Vec::new());
+        };
         let mut named: BTreeMap<String, FileKind> = BTreeMap::new();
         for stored in contents.names() {
-            let Ok(relative) = stored.strip_prefix(&self.path) else {
+            let Ok(relative) = stored.strip_prefix(&dir) else {
                 continue;
             };
             let Some(name) = relative
@@ -1184,7 +1425,7 @@ impl Directory for MemoryDirectory {
             else {
                 continue;
             };
-            let child = self.path.join(name);
+            let child = dir.join(name);
             let kind = if contents.links.contains_key(&child) {
                 FileKind::SymLink
             } else if contents.files.contains_key(&child) {
@@ -1201,19 +1442,27 @@ impl Directory for MemoryDirectory {
     }
 
     async fn children_bounded(&self, limit: DirectoryEntryLimit) -> Result<crate::DirectoryChildrenBatch, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
-        contents.permitted(&self.path)?;
-        if !contents.is_directory(&self.path) {
-            return Err(if contents.occupied(&self.path) {
-                FsError::WrongKind(self.path.clone())
+        let contents = crate::lock(&self.contents);
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(crate::DirectoryChildrenBatch::new(
+                Vec::new(),
+                0,
+                DirectoryCoverage::Complete,
+            ));
+        };
+        contents.permitted(&dir)?;
+        if !contents.is_directory(&dir) {
+            return Err(if contents.occupied(&dir) {
+                FsError::WrongKind(dir.clone())
             } else {
-                FsError::NotFound(self.path.clone())
+                FsError::NotFound(dir.clone())
             });
         }
         let mut names = contents
             .children
             .0
-            .get(&self.path)
+            .get(&dir)
             .into_iter()
             .flat_map(|children| children.keys());
         let mut raw_retained = 0;
@@ -1223,7 +1472,7 @@ impl Directory for MemoryDirectory {
             let Some(name) = raw.to_str() else {
                 continue;
             };
-            let path = self.path.join(name);
+            let path = dir.join(name);
             let kind = if contents.links.contains_key(&path) {
                 FileKind::SymLink
             } else if contents.files.contains_key(&path) {
@@ -1245,8 +1494,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn read_child_prefix(&self, name: &str, limit: usize) -> Result<Vec<u8>, FsError> {
-        let child = self.path.join(name);
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         contents.permitted(&child)?;
         if contents.links.contains_key(&child) || contents.is_directory(&child) {
             return Err(FsError::WrongKind(child));
@@ -1268,26 +1517,24 @@ impl Directory for MemoryDirectory {
         let requested = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.path.join(path)
+            crate::lock(&self.contents).held(self.inode)?.join(path)
         };
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(&requested)?;
         let file_name = requested
             .file_name()
             .ok_or_else(|| FsError::WrongKind(requested.clone()))?;
         let parent = requested.parent().unwrap_or(Path::new("/"));
-        let resolved_parent = contents.resolve(parent).ok_or_else(|| FsError::Other {
-            path: requested.clone(),
-            message: "symbolic link loop".to_owned(),
-        })?;
+        let resolved_parent = contents
+            .resolve(parent)
+            .map_err(|error| error.or_endless(&requested, "symbolic link loop"))?;
         let final_name = resolved_parent.join(file_name);
         if final_symlink == FinalSymlinkPolicy::NoFollow && contents.links.contains_key(&final_name) {
             return Err(FsError::WrongKind(requested));
         }
-        let landing = contents.resolve(&final_name).ok_or_else(|| FsError::Other {
-            path: requested.clone(),
-            message: "symbolic link loop".to_owned(),
-        })?;
+        let landing = contents
+            .resolve(&final_name)
+            .map_err(|error| error.or_endless(&requested, "symbolic link loop"))?;
         contents.permitted(&landing)?;
         if contents.is_directory(&landing) || contents.links.contains_key(&landing) {
             return Err(FsError::WrongKind(requested));
@@ -1309,36 +1556,38 @@ impl Directory for MemoryDirectory {
     }
 
     async fn identity(&self) -> Result<FileIdentity, FsError> {
-        self.contents.lock().expect("fs poisoned").identity(&self.path)
+        let mut contents = crate::lock(&self.contents);
+        let dir = contents.held(self.inode)?;
+        contents.identity(&dir)
     }
 
     async fn child_state(&self, name: &str) -> Result<EntryState, FsError> {
-        self.contents.lock().expect("fs poisoned").state(&self.path.join(name))
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.state(&child)
     }
 
     async fn create_child_dir(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
-        contents.add_directory(child);
+        contents.add_directory(&child);
         Ok(())
     }
 
     async fn remove_child_dir(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.files.contains_key(&child) || contents.links.contains_key(&child) {
             return Err(FsError::WrongKind(child));
         }
         if !contents.is_directory(&child) {
             return Err(FsError::NotFound(child));
         }
-        let holds_a_name = contents
-            .names()
-            .any(|candidate| candidate.as_path() != child && candidate.starts_with(&child));
-        if holds_a_name {
+        if contents.holds_names(&child) {
             return Err(FsError::NotEmpty(child));
         }
         contents.remove_directory(&child);
@@ -1346,8 +1595,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn remove_child_file(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.take_link(&child).is_some() || contents.take_file(&child).is_some() {
             return Ok(());
         }
@@ -1362,9 +1611,10 @@ impl Directory for MemoryDirectory {
         name: &str,
         permissions: FilePermissions,
     ) -> Result<Box<dyn StagedFile>, FsError> {
-        let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         contents.permitted(&child)?;
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1404,34 +1654,26 @@ impl Directory for MemoryDirectory {
             .as_any()
             .downcast_ref::<Self>()
             .ok_or_else(|| FsError::Other {
-                path: self.path.join(from),
+                path: PathBuf::from(from),
                 message: "directory capabilities came from different hosts".to_owned(),
             })?;
         if !Arc::ptr_eq(&self.contents, &destination.contents) {
             return Err(FsError::Other {
-                path: self.path.join(from),
+                path: PathBuf::from(from),
                 message: "directory capabilities came from different trees".to_owned(),
             });
         }
-        let source = self.path.join(from);
-        let destination = destination.path.join(to);
-        let mut contents = self.contents.lock().expect("fs poisoned");
-        if !replace && contents.occupied(&destination) {
-            return Err(FsError::AlreadyExists(destination));
+        let mut contents = crate::lock(&self.contents);
+        let source = contents.held(self.inode)?.join(from);
+        let target = contents.held(destination.inode)?.join(to);
+        contents.require_held_parent(&target)?;
+        if !contents.occupied(&source) {
+            return Err(FsError::NotFound(source));
         }
-        if let Some(stored) = contents.take_file(&source) {
-            contents.put_file(destination, stored);
-            return Ok(());
+        if !replace && contents.occupied(&target) {
+            return Err(FsError::AlreadyExists(target));
         }
-        if let Some(stored) = contents.take_link(&source) {
-            contents.put_link(destination, stored);
-            return Ok(());
-        }
-        if contents.is_directory(&source) {
-            contents.rekey(&source, &destination);
-            return Ok(());
-        }
-        Err(FsError::NotFound(source))
+        contents.move_entry(&source, &target, &target)
     }
 }
 
@@ -1452,7 +1694,7 @@ struct MemoryStagedFile {
 #[async_trait]
 impl StagedFile for MemoryStagedFile {
     async fn write_all(&mut self, bytes: &[u8]) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get_mut(&self.path)
@@ -1462,7 +1704,7 @@ impl StagedFile for MemoryStagedFile {
     }
 
     async fn set_permissions(&mut self, permissions: FilePermissions) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get_mut(&self.path)
@@ -1477,13 +1719,11 @@ impl StagedFile for MemoryStagedFile {
     }
 
     async fn state(&self) -> Result<EntryState, FsError> {
-        self.contents.lock().expect("fs poisoned").state(&self.path)
+        crate::lock(&self.contents).state(&self.path)
     }
 
     async fn read_all(&self) -> Result<Vec<u8>, FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(&self.path)
             .map(|stored| stored.bytes.clone())
@@ -1496,9 +1736,10 @@ impl DirectoryTree for MemoryFileSystem {
     /// Hands out the root, which every filesystem has whether or not anything is
     /// stored under it.
     async fn root(&self) -> Result<Box<dyn Directory>, FsError> {
+        let inode = crate::lock(&self.contents).directory_inode(Path::new("/"));
         Ok(Box::new(MemoryDirectory {
             contents: Arc::clone(&self.contents),
-            path: PathBuf::from("/"),
+            inode,
         }))
     }
 }
@@ -1650,7 +1891,7 @@ impl Stream for ScriptedBody {
             Some(ScriptedBodyFinish::Complete) | None => return Poll::Ready(None),
         };
         if let Some(failure) = failure {
-            self.failures.lock().expect("scripted transport poisoned").push(failure);
+            crate::lock(&self.failures).push(failure);
         }
         result
     }
@@ -1693,19 +1934,19 @@ impl ScriptedTransport {
     /// The requests that have been sent, oldest first.
     #[must_use]
     pub fn sent(&self) -> Vec<HttpRequest> {
-        self.sent.lock().expect("scripted transport poisoned").clone()
+        crate::lock(&self.sent).clone()
     }
 
     /// How many answers are still unclaimed.
     #[must_use]
     pub fn remaining(&self) -> usize {
-        self.replies.lock().expect("scripted transport poisoned").len()
+        crate::lock(&self.replies).len()
     }
 
     /// Faults actually reached by sending or reading, in observation order.
     #[must_use]
     pub fn served_failures(&self) -> Vec<ScriptedFailure> {
-        self.failures.lock().expect("scripted transport poisoned").clone()
+        crate::lock(&self.failures).clone()
     }
 
     /// Fails a test when an expected request never claimed its response.
@@ -1714,18 +1955,15 @@ impl ScriptedTransport {
     }
 
     fn push(&self, reply: Result<ScriptedReply, HttpError>) {
-        self.replies
-            .lock()
-            .expect("scripted transport poisoned")
-            .push_back(reply);
+        crate::lock(&self.replies).push_back(reply);
     }
 }
 
 #[async_trait]
 impl HttpTransport for ScriptedTransport {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        self.sent.lock().expect("scripted transport poisoned").push(request);
-        let next = self.replies.lock().expect("scripted transport poisoned").pop_front();
+        crate::lock(&self.sent).push(request);
+        let next = crate::lock(&self.replies).pop_front();
         let reply = next.ok_or_else(|| HttpError::Transport {
             message: "the script has no answer for this request".to_owned(),
             possibly_delivered: false,
@@ -1733,10 +1971,7 @@ impl HttpTransport for ScriptedTransport {
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                self.failures
-                    .lock()
-                    .expect("scripted transport poisoned")
-                    .push(ScriptedFailure::Request(error.clone()));
+                crate::lock(&self.failures).push(ScriptedFailure::Request(error.clone()));
                 return Err(error);
             }
         };
@@ -1894,20 +2129,22 @@ impl ScriptedPipeline {
     #[must_use]
     pub fn answering(events: Vec<PipelineEvent>) -> Self {
         let runner = Self::default();
-        runner
-            .script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push_back(events.into_iter().map(Ok).collect());
+        crate::lock(&runner.script).push_back(events.into_iter().map(Ok).collect());
         runner
     }
 
     /// The same script, with its last run ending in a failure.
+    ///
+    /// # Panics
+    ///
+    /// When no run was scripted before it.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a failure with no run to end is the caller's own mistake"
+    )]
     pub fn then_failing(self, error: ProcessError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted pipeline poisoned")
+        crate::lock(&self.script)
             .back_mut()
             .expect("a failure belongs to a run that was scripted first")
             .push_back(Err(error));
@@ -1917,43 +2154,29 @@ impl ScriptedPipeline {
     /// The same script, with another run after the ones already scripted.
     #[must_use]
     pub fn then_answering(self, events: Vec<PipelineEvent>) -> Self {
-        self.script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push_back(events.into_iter().map(Ok).collect());
+        crate::lock(&self.script).push_back(events.into_iter().map(Ok).collect());
         self
     }
 
     /// The stages of every pipeline that has been started, in order.
     #[must_use]
     pub fn started(&self) -> Vec<Vec<Command>> {
-        self.started.lock().expect("scripted pipeline poisoned").clone()
+        crate::lock(&self.started).clone()
     }
 
     /// What every pipeline that has been started was fed, in order.
     #[must_use]
     pub fn fed(&self) -> Vec<Option<Vec<u8>>> {
-        self.fed.lock().expect("scripted pipeline poisoned").clone()
+        crate::lock(&self.fed).clone()
     }
 }
 
 #[async_trait]
 impl PipelineSpawn for ScriptedPipeline {
     async fn start(&self, pipeline: Pipeline) -> Result<PipelineEvents, ProcessError> {
-        self.started
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push(pipeline.stages);
-        self.fed
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push(pipeline.input);
-        let script = self
-            .script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .pop_front()
-            .unwrap_or_default();
+        crate::lock(&self.started).push(pipeline.stages);
+        crate::lock(&self.fed).push(pipeline.input);
+        let script = crate::lock(&self.script).pop_front().unwrap_or_default();
         Ok(Box::pin(Scripted(script)))
     }
 }
@@ -1992,14 +2215,14 @@ impl RecordingUrlOpener {
     /// What it has been handed, in order.
     #[must_use]
     pub fn asked(&self) -> Vec<String> {
-        self.asked.lock().expect("launcher poisoned").clone()
+        crate::lock(&self.asked).clone()
     }
 }
 
 #[async_trait]
 impl UrlOpener for RecordingUrlOpener {
     async fn launch(&self, target: &str) -> LaunchOutcome {
-        self.asked.lock().expect("launcher poisoned").push(target.to_owned());
+        crate::lock(&self.asked).push(target.to_owned());
         self.outcome
     }
 }
@@ -2056,14 +2279,11 @@ impl MemorySecretStore {
     /// What is stored under a key, if anything.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
-        self.entries.lock().expect("secret store poisoned").get(key).cloned()
+        crate::lock(&self.entries).get(key).cloned()
     }
 
     fn put(&self, key: &str, value: &str) {
-        self.entries
-            .lock()
-            .expect("secret store poisoned")
-            .insert(key.to_owned(), value.to_owned());
+        crate::lock(&self.entries).insert(key.to_owned(), value.to_owned());
     }
 }
 
@@ -2096,7 +2316,7 @@ impl SecretStore for MemorySecretStore {
         if self.refuse_writes {
             return Err(SecretError::WriteFailed("the store refuses writes".to_owned()));
         }
-        self.entries.lock().expect("secret store poisoned").remove(key);
+        crate::lock(&self.entries).remove(key);
         Ok(())
     }
 }
@@ -2187,11 +2407,11 @@ impl ScriptedLoopback {
     /// What it has been opened to answer, in order.
     #[must_use]
     pub fn openings(&self) -> Vec<Opening> {
-        self.state.opened.lock().expect("loopback poisoned").clone()
+        crate::lock(&self.state.opened).clone()
     }
 
     fn push(&self, target: Result<String, LoopbackError>) {
-        self.state.targets.lock().expect("loopback poisoned").push_back(target);
+        crate::lock(&self.state.targets).push_back(target);
     }
 }
 
@@ -2207,7 +2427,7 @@ impl LoopbackOpener for ScriptedLoopback {
         path: &str,
         acknowledgement: &str,
     ) -> Result<Box<dyn Loopback>, LoopbackError> {
-        self.state.opened.lock().expect("loopback poisoned").push(Opening {
+        crate::lock(&self.state.opened).push(Opening {
             port,
             path: path.to_owned(),
             acknowledgement: acknowledgement.to_owned(),
@@ -2234,10 +2454,7 @@ impl Loopback for BoundLoopback {
         if cancel.is_cancelled() {
             return Err(LoopbackError::Cancelled);
         }
-        self.state
-            .targets
-            .lock()
-            .expect("loopback poisoned")
+        crate::lock(&self.state.targets)
             .pop_front()
             .unwrap_or(Err(LoopbackError::TimedOut))
     }
@@ -2274,42 +2491,39 @@ impl ScriptedChild {
     /// The same child, writing `chunk` back after everything already scripted.
     #[must_use]
     pub fn saying(self, chunk: impl Into<Vec<u8>>) -> Self {
-        self.script
-            .lock()
-            .expect("scripted child poisoned")
-            .push_back(chunk.into());
+        crate::lock(&self.script).push_back(chunk.into());
         self
     }
 
     /// The same child, failing every write to its standard input.
     #[must_use]
     pub fn refusing_writes(self) -> Self {
-        self.record.lock().expect("scripted child poisoned").refuse_writes = true;
+        crate::lock(&self.record).refuse_writes = true;
         self
     }
 
     /// Everything written to the child's standard input, in order.
     #[must_use]
     pub fn written(&self) -> Vec<Vec<u8>> {
-        self.record.lock().expect("scripted child poisoned").written.clone()
+        crate::lock(&self.record).written.clone()
     }
 
     /// Whether the child's standard input was closed.
     #[must_use]
     pub fn input_closed(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").input_closed
+        crate::lock(&self.record).input_closed
     }
 
     /// Whether the child was told to end.
     #[must_use]
     pub fn terminated(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").terminated
+        crate::lock(&self.record).terminated
     }
 
     /// Whether the child was waited for.
     #[must_use]
     pub fn reaped(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").reaped
+        crate::lock(&self.record).reaped
     }
 }
 
@@ -2336,7 +2550,7 @@ struct ScriptedHandle {
 #[async_trait]
 impl AttachedProcess for ScriptedHandle {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), ProcessError> {
-        let mut record = self.record.lock().expect("scripted child poisoned");
+        let mut record = crate::lock(&self.record);
         if record.refuse_writes {
             return Err(ProcessError::SpawnFailed(
                 "the scripted child refuses writes".to_owned(),
@@ -2352,15 +2566,15 @@ impl AttachedProcess for ScriptedHandle {
     }
 
     async fn close_input(&mut self) {
-        self.record.lock().expect("scripted child poisoned").input_closed = true;
+        crate::lock(&self.record).input_closed = true;
     }
 
     async fn terminate(&mut self) {
-        self.record.lock().expect("scripted child poisoned").terminated = true;
+        crate::lock(&self.record).terminated = true;
     }
 
     async fn reap(&mut self) -> Option<ExitStatus> {
-        self.record.lock().expect("scripted child poisoned").reaped = true;
+        crate::lock(&self.record).reaped = true;
         Some(ExitStatus::Code(0))
     }
 }
@@ -2374,7 +2588,7 @@ impl Stream for ScriptedOutput {
     type Item = Result<Bytes, ProcessError>;
 
     fn poll_next(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let next = self.script.lock().expect("scripted child poisoned").pop_front();
+        let next = crate::lock(&self.script).pop_front();
         Poll::Ready(next.map(|chunk| Ok(Bytes::from(chunk))))
     }
 }
@@ -2415,10 +2629,7 @@ impl ScriptedTerminalHandle {
     /// The same handle, reporting `event` after everything already scripted.
     #[must_use]
     pub fn saying(self, event: TerminalEvent) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Ok(event));
+        crate::lock(&self.script).push_back(Ok(event));
         self
     }
 
@@ -2426,10 +2637,7 @@ impl ScriptedTerminalHandle {
     /// out.
     #[must_use]
     pub fn then_failing(self, error: TerminalSessionError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Err(error));
+        crate::lock(&self.script).push_back(Err(error));
         self
     }
 
@@ -2438,49 +2646,45 @@ impl ScriptedTerminalHandle {
     /// has ended.
     #[must_use]
     pub fn ended(self) -> Self {
-        self.record.lock().expect("scripted terminal poisoned").ended = true;
+        crate::lock(&self.record).ended = true;
         self
     }
 
     /// Everything written to the session's standard input, in order.
     #[must_use]
     pub fn written(&self) -> Vec<Vec<u8>> {
-        self.record.lock().expect("scripted terminal poisoned").written.clone()
+        crate::lock(&self.record).written.clone()
     }
 
     /// Whether terminal end-of-input was delivered.
     #[must_use]
     pub fn input_closed(&self) -> bool {
-        self.record.lock().expect("scripted terminal poisoned").input_closed
+        crate::lock(&self.record).input_closed
     }
 
     /// Every size the session was resized to, in order.
     #[must_use]
     pub fn resized(&self) -> Vec<TerminalSize> {
-        self.record.lock().expect("scripted terminal poisoned").resized.clone()
+        crate::lock(&self.record).resized.clone()
     }
 
     /// Every signal the session was sent, in order.
     #[must_use]
     pub fn signalled(&self) -> Vec<TerminalSignal> {
-        self.record
-            .lock()
-            .expect("scripted terminal poisoned")
-            .signalled
-            .clone()
+        crate::lock(&self.record).signalled.clone()
     }
 
     /// The grace period the session was closed with, if it was closed.
     #[must_use]
     pub fn closed(&self) -> Option<Duration> {
-        self.record.lock().expect("scripted terminal poisoned").closed
+        crate::lock(&self.record).closed
     }
 }
 
 #[async_trait]
 impl TerminalHandle for ScriptedTerminalHandle {
     fn events(&mut self) -> Option<TerminalEvents> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.events_taken {
             return None;
         }
@@ -2491,7 +2695,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2500,7 +2704,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn close_input(&self) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2509,7 +2713,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn resize(&self, size: TerminalSize) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2518,7 +2722,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn signal(&self, signal: TerminalSignal) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2527,7 +2731,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn close(&self, grace: Duration) {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         record.closed = Some(grace);
         record.ended = true;
     }
@@ -2543,7 +2747,7 @@ impl Stream for ScriptedTerminalEvents {
     type Item = Result<TerminalEvent, TerminalSessionError>;
 
     fn poll_next(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Poll::Ready(self.script.lock().expect("scripted terminal poisoned").pop_front())
+        Poll::Ready(crate::lock(&self.script).pop_front())
     }
 }
 
@@ -2569,10 +2773,7 @@ impl ScriptedTerminalSessions {
     /// [`TerminalSessions::open`].
     #[must_use]
     pub fn answering(self, handle: ScriptedTerminalHandle) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Ok(handle));
+        crate::lock(&self.script).push_back(Ok(handle));
         self
     }
 
@@ -2580,25 +2781,22 @@ impl ScriptedTerminalSessions {
     /// with `error`.
     #[must_use]
     pub fn then_refusing(self, error: TerminalSessionError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Err(error));
+        crate::lock(&self.script).push_back(Err(error));
         self
     }
 
     /// Every launch this seam was asked to open, in order.
     #[must_use]
     pub fn opened(&self) -> Vec<TerminalLaunch> {
-        self.opened.lock().expect("scripted terminal poisoned").clone()
+        crate::lock(&self.opened).clone()
     }
 }
 
 #[async_trait]
 impl TerminalSessions for ScriptedTerminalSessions {
     async fn open(&self, launch: TerminalLaunch) -> Result<Box<dyn TerminalHandle>, TerminalSessionError> {
-        self.opened.lock().expect("scripted terminal poisoned").push(launch);
-        match self.script.lock().expect("scripted terminal poisoned").pop_front() {
+        crate::lock(&self.opened).push(launch);
+        match crate::lock(&self.script).pop_front() {
             Some(Ok(handle)) => Ok(Box::new(handle)),
             Some(Err(error)) => Err(error),
             None => Err(TerminalSessionError::Unsupported),

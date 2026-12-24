@@ -2,6 +2,9 @@ use std::fs;
 use std::task::Poll;
 
 use super::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use trogonai_harness_host::FileDescriptorLimit as _;
+
 use crate::workspace_files::WorkspaceFileLimits;
 
 struct Temp(PathBuf);
@@ -295,6 +298,40 @@ async fn a_file_the_users_global_excludes_file_ignores_is_not_a_candidate() {
         let found = run(&with_home, input(query)).await.unwrap();
         assert_eq!(paths(&found), ["kept.txt"], "{found:?}");
     }
+}
+
+#[tokio::test]
+async fn an_absolute_root_inside_the_workspace_searches_what_its_relative_path_does() {
+    let temp = Temp::new("absolute");
+    temp.write("a.rs", "marker\n");
+    temp.write("sub/b.txt", "marker\n");
+    fs::create_dir_all(temp.0.join("secret")).unwrap();
+    fs::write(temp.0.join("secret/key.txt"), "marker outside\n").unwrap();
+    let files = temp.files();
+    // The root as the host admitted it: canonical, as the model is shown it.
+    let ws = fs::canonicalize(temp.ws()).unwrap();
+
+    for (absolute, relative) in [(ws.clone(), ""), (ws.join("sub"), "sub"), (ws.join("a.rs"), "a.rs")] {
+        for query in [grep("marker"), SearchQuery::Glob("**/*".to_owned())] {
+            let mut by_relative = input(query.clone());
+            by_relative.relative_path = relative.to_owned();
+            let mut by_absolute = input(query);
+            by_absolute.relative_path = absolute.to_str().unwrap().to_owned();
+            let expected = run(&files, by_relative).await.unwrap();
+            let found = run(&files, by_absolute)
+                .await
+                .unwrap_or_else(|error| panic!("{absolute:?} was refused: {error:?}"));
+            assert!(!found.hits.is_empty(), "{absolute:?}");
+            assert_eq!(paths(&found), paths(&expected), "{absolute:?}");
+        }
+    }
+
+    let mut outside = input(grep("marker"));
+    outside.relative_path = ws.parent().unwrap().join("secret").to_str().unwrap().to_owned();
+    assert_eq!(
+        run(&files, outside).await.unwrap_err(),
+        WorkspaceSearchError::File(WorkspaceFileError::EscapedRoot)
+    );
 }
 
 #[tokio::test]
@@ -594,4 +631,179 @@ async fn futures_lite_poll<F: Future + Unpin>(future: &mut F) -> Option<F::Outpu
         Poll::Pending => Poll::Ready(None),
     })
     .await
+}
+
+/// Set in the child process that runs a test under a lowered open-file limit.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const LOWERED_LIMIT_CHILD: &str = "TROGONAI_TEST_LOWERED_NOFILE_CHILD";
+
+/// Runs the test named `test` again in a child of this test binary, so what
+/// it does to the process (a lowered limit, a full search gate) cannot starve
+/// tests running beside it here. Returns `true` in the child, which lowers its
+/// soft limit to `soft` when given, its hard limit too when `hard_too` (so
+/// nothing can raise it back), and runs the body; the parent waits for the
+/// child and fails with it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "The child marker is set on this process by its parent test, so it is read from the real environment."
+    )
+)]
+fn in_child_process(test: &str, soft: Option<u64>, hard_too: bool) -> bool {
+    if std::env::var_os(LOWERED_LIMIT_CHILD).is_some() {
+        if let Some(soft) = soft {
+            if hard_too {
+                rustix::process::setrlimit(
+                    rustix::process::Resource::Nofile,
+                    rustix::process::Rlimit {
+                        current: Some(soft),
+                        maximum: Some(soft),
+                    },
+                )
+                .expect("lower both limits");
+            } else {
+                trogonai_harness_host_native::NativeFileDescriptorLimit::new()
+                    .raise_to(soft)
+                    .expect("lower the soft limit");
+            }
+        }
+        return true;
+    }
+    let test = format!("{}::{test}", module_path!().split_once("::").expect("crate path").1);
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(LOWERED_LIMIT_CHILD, "1")
+        .output()
+        .expect("run the child test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_grep_without_context_finds_more_matching_files_than_the_descriptor_limit() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_without_context_finds_more_matching_files_than_the_descriptor_limit",
+        Some(160),
+        false,
+    ) {
+        return;
+    }
+    let temp = Temp::new("descriptors");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "a hit here\n");
+    }
+    let files = temp.files();
+
+    let page = run(&files, shaped(grep("hit"), OutputMode::FilesWithMatches, 0, 0))
+        .await
+        .expect("searched");
+
+    assert_eq!(page.window.total as usize, MATCHING, "{page:?}");
+    assert!(!page.incomplete, "{page:?}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_grep_with_context_finds_more_matching_files_than_a_low_soft_limit() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_with_context_finds_more_matching_files_than_a_low_soft_limit",
+        Some(160),
+        false,
+    ) {
+        return;
+    }
+    let hard = trogonai_harness_host_native::NativeFileDescriptorLimit::new()
+        .budget()
+        .expect("read the limit")
+        .maximum();
+    if hard < 1024 {
+        eprintln!("skipped: the hard open-files limit {hard} leaves nothing to raise the soft limit to");
+        return;
+    }
+    let temp = Temp::new("descriptors-context");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "before\na hit here\nafter\n");
+    }
+    let files = temp.files();
+
+    let page = run(&files, shaped(grep("hit"), OutputMode::Matches, 1, 0))
+        .await
+        .expect("searched");
+
+    assert_eq!(page.window.total as usize, MATCHING, "{page:?}");
+    assert!(!page.incomplete, "{page:?}");
+    assert!(page.hits.iter().all(|hit| hit.context_before.len() == 1), "{page:?}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_grep_that_runs_out_of_open_files_fails_instead_of_answering_in_part() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_that_runs_out_of_open_files_fails_instead_of_answering_in_part",
+        Some(64),
+        true,
+    ) {
+        return;
+    }
+    let temp = Temp::new("descriptors-exhausted");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "a hit here\n");
+    }
+    let files = temp.files();
+
+    let outcome = run(&files, shaped(grep("hit"), OutputMode::Matches, 1, 0)).await;
+
+    assert_eq!(
+        outcome.unwrap_err(),
+        WorkspaceSearchError::File(WorkspaceFileError::LimitExceeded),
+        "a search that ran out of open files must not pass for a partial answer"
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled() {
+    if !in_child_process(
+        "a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled",
+        None,
+        false,
+    ) {
+        return;
+    }
+    let temp = Temp::new("gate-wait");
+    temp.write("a.txt", "hit\n");
+    let mut files = temp.files();
+    let full = search_gate::fill().await;
+
+    let dropped = CancelToken::new();
+    files.set_search_cancellation(dropped.clone());
+    let mut future = Box::pin(files.prepare_search(input(grep("hit"))).unwrap().run());
+    assert!(futures_lite_poll(&mut future).await.is_none(), "waits for the gate");
+    drop(future);
+    assert!(
+        dropped.is_cancelled(),
+        "a search dropped while waiting cancels its token"
+    );
+
+    let cancelled = CancelToken::new();
+    files.set_search_cancellation(cancelled.clone());
+    let waiting = tokio::spawn(files.prepare_search(input(grep("hit"))).unwrap().run());
+    cancelled.cancel();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+        .await
+        .expect("a cancelled search stops waiting for the gate")
+        .expect("the search task");
+    assert_eq!(outcome.unwrap_err(), WorkspaceSearchError::Cancelled);
+    drop(full);
 }

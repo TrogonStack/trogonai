@@ -1,5 +1,7 @@
 //! Large question batches retain readable progress and answer alignment.
 
+#![allow(clippy::expect_used)]
+
 use trogonai_harness_render::facade::RenderTheme;
 use trogonai_harness_render::footer_render_input::{QuestionProjection, RenderContext};
 use trogonai_harness_render::footer_surface_frame::{

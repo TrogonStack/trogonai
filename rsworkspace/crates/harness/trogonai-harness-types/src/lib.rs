@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Domain value objects shared by every runtime crate.
 //!
 //! This crate is the root of the dependency graph: it holds types only, has no
@@ -10,6 +12,7 @@
 pub mod artifact_handle;
 pub mod channel;
 pub mod chat;
+pub mod command_tool;
 pub mod completion;
 pub mod config;
 pub mod context;
@@ -37,6 +40,7 @@ pub mod list_window;
 pub mod local_time;
 pub mod mcp;
 pub mod memory;
+pub mod model_profile;
 pub mod notice;
 pub mod operation;
 pub mod operation_id;
@@ -66,7 +70,7 @@ pub mod web;
 pub use artifact_handle::{ArtifactHandle, ArtifactHandleError};
 pub use channel::Channel;
 pub use chat::{
-    ArgumentDiagnostic, ArgumentFailure, ArgumentIntegrity, ImageAttachment, Message, Provenance,
+    ArgumentDiagnostic, ArgumentFailure, ArgumentIntegrity, ImageAttachment, IssuedCallId, Message, Provenance,
     ProviderPromptProjection, ProviderReplay, ResolvedDisplayTarget, Role, ToolCall, ToolStatus,
     project_provider_replay,
 };
@@ -117,11 +121,12 @@ pub use lifecycle::{
     ActivityCounts, FinishedTool, ProvisionalTool, StartedTool, StreamState, ToolActivityKind, ToolLifecycleEvent,
     ToolOutcome, TurnFinished, TurnPhase, TurnPhaseUpdate, TurnPresentationOutcome, TurnTiming,
 };
-pub use lifecycle_id::{StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId};
+pub use lifecycle_id::{SourcedTurn, StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId, TurnSource};
 pub use list_window::{MenuStep, Window};
 pub use local_time::format_session_list_timestamp;
 pub use mcp::McpToolBinding;
 pub use memory::{StoredOutput, ToolResultMemory};
+pub use model_profile::{ModelFamily, ModelProfile, ProviderImageLimits};
 pub use notice::{NoticeTone, NoticeVisibility, SemanticNotice, context_notice_body, notice_glyph};
 pub use operation::{BoundOperationId, OperationAuthority, OperationSource};
 pub use operation_id::{InvalidOperationIdError, MAX_OPERATION_ID_BYTES, OperationId};

@@ -45,7 +45,10 @@ impl Watcher {
         let valid = match &self.target {
             Target::Nats(subject) => {
                 !subject.starts_with('$')
-                    && !subject.starts_with("board.v1.")
+                    && subject != "trogonai.board.v1alpha1"
+                    && !subject.starts_with("trogonai.board.v1alpha1.")
+                    && subject != "trogonai.board.v1"
+                    && !subject.starts_with("trogonai.board.v1.")
                     && !subject.split('.').any(|token| {
                         token.is_empty()
                             || token

@@ -485,6 +485,10 @@ fn every_remaining_reason_reads_in_plain_words() -> Result<(), Box<dyn std::erro
             "the request cannot be re-signed after substituting a masked AWS credential",
         ),
         (
+            EgressViolationReason::SecretSigv4ForeignKey,
+            "the request is signed with an AWS key the sandbox was not given",
+        ),
+        (
             EgressViolationReason::SecretJwtMalformed,
             "a masked JWT credential is malformed",
         ),

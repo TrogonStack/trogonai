@@ -1,5 +1,10 @@
 //! External MCP edits are adopted at an idle native use boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::process::Command;
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -25,7 +30,10 @@ fn oauth_fixture(home: &std::path::Path) -> FixtureServer {
     FixtureServer::start(command)
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn opening_the_mcp_menu_adopts_external_profile_changes() {
     const TEST: &str = "opening_the_mcp_menu_adopts_external_profile_changes";
@@ -49,13 +57,17 @@ fn opening_the_mcp_menu_adopts_external_profile_changes() {
     assert!(String::from_utf8_lossy(&output).contains("outside-profile"));
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn no_login_add_saves_without_contacting_the_endpoint() {
     let profile = terminal_acceptance::Profile::new("mcp-add-no-login", None, false);
     let endpoint = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     endpoint.set_nonblocking(true).unwrap();
     let url = format!("http://{}/mcp", endpoint.local_addr().unwrap());
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--no-login", "--transport", "http", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())
@@ -77,7 +89,7 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     let profile = terminal_acceptance::Profile::new("mcp-add-headless", None, false);
     let fixture = oauth_fixture(profile.home());
     let url = format!("{}{endpoint}", fixture.base);
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--global", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())
@@ -100,6 +112,10 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     )
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_http_add_probes_and_preserves_manual_sign_in_without_a_grant() {
     let (output, wire) = headless_add("/probe");
@@ -112,6 +128,10 @@ fn headless_http_add_probes_and_preserves_manual_sign_in_without_a_grant() {
     );
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn auth_free_http_add_probes_without_requesting_sign_in() {
     let (output, wire) = headless_add("/old");
@@ -124,7 +144,10 @@ fn auth_free_http_add_probes_without_requesting_sign_in() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
     const TEST: &str = "an_idle_prompt_adopts_external_servers_before_provider_submission";
@@ -152,7 +175,10 @@ fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_failed_external_workspace_read_retains_the_loaded_roster() {
     const TEST: &str = "a_failed_external_workspace_read_retains_the_loaded_roster";
@@ -205,7 +231,10 @@ fn a_failed_external_workspace_read_retains_the_loaded_roster() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     const TEST: &str = "busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt";
@@ -297,7 +326,10 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     pty.finish();
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn an_external_required_server_failure_refuses_the_next_provider_request() {
     const TEST: &str = "an_external_required_server_failure_refuses_the_next_provider_request";

@@ -162,7 +162,7 @@ pub(super) async fn threads(
     let board = &reads.board;
     let channel = query.channel.as_deref().map(channel_selector).transpose()?;
     let after = match query.after.as_deref() {
-        Some(value) if value.starts_with("thr-") || value.starts_with("msg-") => {
+        Some(value) if board_runtime::valid_message_id(value) => {
             let anchor = Lookups::open(store)
                 .await
                 .map_err(|_| ReadError::UNAVAILABLE)?
@@ -210,7 +210,7 @@ pub(super) async fn threads(
                         .contains(&Permission::Read)
             })
             .collect();
-        for thread in visible_candidates(store, board, &channels).await? {
+        for thread in Box::pin(visible_candidates(store, board, &channels)).await? {
             let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
                 continue;
             };
@@ -221,13 +221,12 @@ pub(super) async fn threads(
             }
             if !history
                 .state
-                .messages
-                .values()
+                .messages()
                 .any(|message| query.matches(&reads, &caller, &history, message, &labels))
             {
                 continue;
             }
-            load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
+            load_block_reader(&reads, &mut blocks, history.state.messages()).await?;
             if let Some((position, view)) = summary(&reads, &history, &thread, blocks.as_ref())
                 && after.is_none_or(|after| position > after)
                 && before.is_none_or(|before| position < before)
@@ -250,12 +249,12 @@ pub(super) async fn threads(
     } else {
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::ThreadListResponse {
         threads: selected.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
@@ -293,7 +292,7 @@ impl ThreadsQuery {
             && self.text.as_ref().is_none_or(|text| {
                 message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|content| content.markdown.to_lowercase().contains(text))
             })
             && labels
@@ -341,7 +340,7 @@ pub(super) fn mention_matches(
     message: &Message,
     workload: Option<bool>,
 ) -> bool {
-    message.content.as_ref().is_some_and(|content| {
+    message.content.as_option().is_some_and(|content| {
         super::mentions::matches(reads, &content.markdown, wanted, caller)
             || super::mentions::matches(
                 reads,
@@ -410,7 +409,7 @@ pub(super) async fn channel_messages(
             .permissions
             .contains(&Permission::Read)
     {
-        for thread in visible_candidates(store, board, &[&query.channel]).await? {
+        for thread in Box::pin(visible_candidates(store, board, &[&query.channel])).await? {
             let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
                 continue;
             };
@@ -420,7 +419,9 @@ pub(super) async fn channel_messages(
             for id in &history.state.message_order {
                 let position = history.messages[id].created_position;
                 if after.is_none_or(|after| position > after) {
-                    let message = &history.state.messages[id];
+                    let Some(message) = history.state.message(id) else {
+                        continue;
+                    };
                     load_block_reader(&reads, &mut blocks, [message]).await?;
                     messages.push((
                         position,
@@ -438,12 +439,12 @@ pub(super) async fn channel_messages(
         messages.drain(..messages.len().saturating_sub(limit));
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         messages.iter_mut().map(|(_, message)| message),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::MessageListResponse {
         messages: messages.into_iter().map(|(_, message)| message).collect::<Vec<_>>(),
@@ -502,13 +503,13 @@ pub(super) fn summary(
     thread: &str,
     blocks: Option<&BlockReader>,
 ) -> Option<(u64, Value)> {
-    let root = history.state.messages.get(thread)?;
+    let root = history.state.message(thread)?;
     let mut live = history
         .state
         .message_order
         .iter()
         .skip(1)
-        .map(|id| &history.state.messages[id])
+        .filter_map(|id| history.state.message(id))
         .filter(|message| !message.is_deleted());
     let replies = live.clone().count();
     let last = live.next_back();

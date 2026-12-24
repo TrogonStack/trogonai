@@ -995,10 +995,6 @@ pub mod resolved_dependency {
     pub use super::__buffa::oneof::resolved_dependency::Declaration;
     #[doc(inline)]
     pub use super::__buffa::oneof::resolved_dependency::Resolution;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::resolved_dependency::Declaration as DeclarationView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::resolved_dependency::Resolution as ResolutionView;
 }
 /// Actual immutable resource identity defines closure nodes and cycle checks;
 /// request-supplied graph node IDs are not accepted as declaring identities.
@@ -1393,8 +1389,6 @@ pub mod dependency_declarer {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::dependency_declarer::Resource;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::dependency_declarer::Resource as ResourceView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

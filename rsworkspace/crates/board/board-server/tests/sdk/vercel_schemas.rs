@@ -21,7 +21,7 @@ pub(super) struct Fixture {
     _broker: common::Server,
     server: tokio::task::AbortHandle,
     pub(super) auth: Arc<TestAuthority>,
-    endpoint: String,
+    pub(super) endpoint: String,
     pub(super) mount: String,
     pub(super) board: String,
     pub(super) store: Store,
@@ -30,6 +30,14 @@ pub(super) struct Fixture {
 impl Fixture {
     pub(super) async fn start() -> anyhow::Result<Self> {
         Self::start_with_bindings(Default::default()).await
+    }
+
+    pub(super) async fn start_supervised() -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth, Default::default(), None, |store| {
+            store.with_supervision_writes(true).with_live_run_details(true)
+        })
+        .await
     }
 
     pub(super) async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
@@ -49,7 +57,7 @@ impl Fixture {
         team: Option<&str>,
     ) -> anyhow::Result<Self> {
         let auth = Self::authority();
-        Self::start_with(auth.clone(), auth, bindings, team).await
+        Self::start_with(auth.clone(), auth, bindings, team, std::convert::identity).await
     }
 
     pub(super) async fn start_with_profiled_team(
@@ -61,13 +69,13 @@ impl Fixture {
             owner: auth.owner.clone(),
             observer: auth.observer.clone(),
         }));
-        Self::start_with(auth, verifier, bindings, team).await
+        Self::start_with(auth, verifier, bindings, team, std::convert::identity).await
     }
 
     fn authority() -> Arc<TestAuthority> {
         Arc::new(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            observer: Ulid::generate().to_string(),
         })
     }
 
@@ -76,20 +84,23 @@ impl Fixture {
         verifier: Arc<dyn super::Authority>,
         bindings: board_server::VercelBindings,
         team: Option<&str>,
+        configure: fn(Store) -> Store,
     ) -> anyhow::Result<Self> {
-        let broker = common::Server::start().await;
+        let broker = Box::pin(common::Server::start()).await;
         let gateway = Gateway {
-            store: Store::open(broker.jetstream().await).await?,
+            store: configure(Box::pin(Store::open(broker.jetstream().await)).await?),
             auth: verifier,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let mount = format!("{endpoint}/compat/vercel");
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let store = gateway.store.clone();
         let team = team.or_else(|| (!bindings.projects.is_empty()).then_some("team_mountedconformance"));
         let router = gateway.router_with_vercel_config(&board, mount.parse()?, "test-audience", team, bindings)?;
-        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let serving = trogon_std::http::RpcListener::default();
+        serving.publish(router);
+        let server = tokio::spawn(serving.serve(listener, std::future::pending()));
         let fixture = Self {
             _broker: broker,
             server: server.abort_handle(),

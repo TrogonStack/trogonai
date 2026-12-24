@@ -21,6 +21,7 @@ import time
 
 from format_receipt_chaos import PROBE, probe
 from format_receipt_trial import QUESTION, SUMMARY, VERDICTS
+import sealed
 
 
 # Only whitespace and Markdown emphasis may sit between the label and the word, so
@@ -231,6 +232,7 @@ def main():
     parser.add_argument("--binary", type=Path,
                         default=Path(__file__).resolve().parents[2] / "rsworkspace/target/debug/trogonai-agent")
     args = parser.parse_args()
+    sealed.enter(["AGENTGATEWAY_KEY", *sealed.rustup_env()])
     bench = {"trogonai_binary": args.binary.resolve(), "trogonai_profile": args.bench / "trogonai-profile-local",
              "opencode": args.bench / "opencode-config-local", "pi": args.bench / "pi-config-local"}
     # Same schedule as format_receipt_trial.py, so pair numbers line up across both drivers.

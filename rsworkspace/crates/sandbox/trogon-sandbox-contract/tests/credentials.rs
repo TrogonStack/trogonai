@@ -101,6 +101,7 @@ fn credential_providers_parse_their_wire_names() -> TestResult {
         (CredentialProvider::Azure, "azure"),
         (CredentialProvider::Docker, "docker"),
         (CredentialProvider::Ssh, "ssh"),
+        (CredentialProvider::ApiKey, "api_key"),
     ] {
         assert_eq!(provider.as_str(), name);
         assert_eq!(provider.to_string(), name);
@@ -153,6 +154,12 @@ fn credential_scopes_are_tagged_by_kind() -> TestResult {
                 workspace_id: "ws-1".to_owned(),
             },
             json!({ "kind": "daytona_api", "workspace_id": "ws-1" }),
+        ),
+        (
+            CredentialScope::ApiKey {
+                host: "api.example.com".to_owned(),
+            },
+            json!({ "kind": "api_key", "host": "api.example.com" }),
         ),
         (
             CredentialScope::AzureServicePrincipal {

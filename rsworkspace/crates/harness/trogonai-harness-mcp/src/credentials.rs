@@ -46,8 +46,10 @@ pub struct Credentials {
     pub resource: String,
     /// The issuer that issued it.
     pub issuer: String,
-    /// The client the token was issued to.
-    pub client_id: String,
+    /// The client the token was issued to. None for a token traded for a
+    /// workload authorization grant: the platform that signed the grant is
+    /// trusted, and no client was registered.
+    pub client_id: Option<String>,
     /// The secret that client authenticates with, when it has one.
     pub client_secret: Option<Credential>,
     /// The token itself.
@@ -62,8 +64,10 @@ pub struct Credentials {
     pub token_endpoint_auth_method: String,
     /// When the token stops being accepted.
     pub expires_at_ms: i64,
-    /// Where a fresh authorization starts.
-    pub authorization_endpoint: String,
+    /// Where a fresh authorization starts, for an issuer that has one. A
+    /// server that only takes machine grants (a workload authorization grant)
+    /// publishes none.
+    pub authorization_endpoint: Option<String>,
     /// Where a token is exchanged or renewed.
     pub token_endpoint: String,
     /// Where a token is given back, when the issuer accepts one.

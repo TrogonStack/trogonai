@@ -17,7 +17,11 @@ use tokio::time::timeout;
 const DEADLINE: Duration = Duration::from_secs(15);
 
 fn command(log_dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-provider-gateway"));
+    gateway_command(env!("CARGO_BIN_EXE_trogon-provider-gateway"), log_dir)
+}
+
+fn gateway_command(binary: &str, log_dir: &Path) -> Command {
+    let mut command = Command::new(binary);
     command
         .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
         .env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:9/v1/traces")
@@ -193,3 +197,6 @@ async fn peer_content_cannot_forge_probe_assertion_diagnostics() {
     .await
     .unwrap();
 }
+
+#[path = "support/standalone_tests.rs"]
+mod standalone_tests;

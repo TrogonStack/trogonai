@@ -233,10 +233,12 @@ pub enum TargetError {
     NeedsPathResolution(ToolName),
     /// The tool authorizes itself through the file-mutation contract instead.
     ///
-    /// `write_file` and `edit_file` are judged against the entry they replace
-    /// and the identity it had when it was read, which no argument string
-    /// carries. Reducing them to a path here would authorize the name rather
-    /// than the file.
+    /// A tool that declares a file mutation is judged against the entry it
+    /// replaces and the identity it had when it was read, which no argument
+    /// string carries. Reducing it to a path here would authorize the
+    /// arguments rather than the file. Whether a tool is one is read from its
+    /// declaration, which this module never sees, so the caller holding the
+    /// tool refuses with this before planning a target at all.
     #[error("{0} is authorized through the file mutation contract, not by target")]
     TypedMutationRequired(ToolName),
     /// The call needs a workspace and none was supplied.
@@ -248,6 +250,21 @@ pub enum TargetError {
     /// The path could not be resolved.
     #[error(transparent)]
     Resolve(#[from] ResolveError),
+}
+
+impl TargetError {
+    /// Why a call to a tool that declares a file mutation has no target.
+    ///
+    /// Arguments that are not an object are refused for that first, the way
+    /// planning any other call's target refuses them, so a declared change is
+    /// refused for the same reason in the same order wherever it is asked.
+    #[must_use]
+    pub fn declared_mutation(tool: &ToolName, arguments: &serde_json::Value) -> Self {
+        if !arguments.is_object() {
+            return Self::NotAnObject;
+        }
+        Self::TypedMutationRequired(tool.clone())
+    }
 }
 
 /// Reduces a call to the string the rules are matched against.
@@ -356,9 +373,6 @@ fn plan(spec: &ToolSpec, arguments: &serde_json::Value, context: &ToolContext) -
     };
 
     match name {
-        "write_file" | "edit_file" => {
-            return Err(TargetError::TypedMutationRequired(spec.name.clone()));
-        }
         "install_skill" => {
             let source = args.required("source")?;
             return Ok(Plan::Ready(match args.string("skill") {

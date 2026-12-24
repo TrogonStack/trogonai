@@ -118,16 +118,35 @@ pub fn decode_with_context(bytes: &[u8]) -> Result<DecodedCheckpoint, KernelChec
     if bytes.len() < HEADER_BYTES || bytes.len() > MAX_CHECKPOINT_BYTES {
         return Err(KernelCheckpointError::Corrupt);
     }
-    if &bytes[..MAGIC.len()] != MAGIC {
+    if !bytes.starts_with(MAGIC) {
         return Err(KernelCheckpointError::Corrupt);
     }
-    if u16::from_le_bytes(bytes[4..6].try_into().expect("two bytes")) != VERSION {
+    let Some(
+        &[
+            _,
+            _,
+            _,
+            _,
+            version_low,
+            version_high,
+            flags_low,
+            flags_high,
+            len0,
+            len1,
+            len2,
+            len3,
+        ],
+    ) = bytes.first_chunk::<12>()
+    else {
+        return Err(KernelCheckpointError::Corrupt);
+    };
+    if u16::from_le_bytes([version_low, version_high]) != VERSION {
         return Err(KernelCheckpointError::UnsupportedVersion);
     }
-    if u16::from_le_bytes(bytes[6..8].try_into().expect("two bytes")) != 0 {
+    if u16::from_le_bytes([flags_low, flags_high]) != 0 {
         return Err(KernelCheckpointError::Corrupt);
     }
-    let payload_len = u32::from_le_bytes(bytes[8..12].try_into().expect("four bytes")) as usize;
+    let payload_len = u32::from_le_bytes([len0, len1, len2, len3]) as usize;
     if payload_len != bytes.len() - HEADER_BYTES {
         return Err(KernelCheckpointError::Corrupt);
     }

@@ -3,9 +3,15 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BoardError {
+    #[error("authorization change {0} is pending until active transfers have a durable decision")]
+    AuthorizationChangePending(u64),
     #[error(transparent)]
     Watcher(#[from] WatcherError),
-    #[error("invalid channel path")]
+    #[error(
+        "invalid channel path: expected `/`-separated names, each non-empty with no `*`, control characters or \
+         surrounding spaces and never `.` or `..`, such as `agents` or `team/backend`. GetBoard lists \
+         a board's channels, and ListTasks with channel `*` shows tasks in all of them"
+    )]
     InvalidChannel,
     #[error("board, principal, group, or grant name is empty")]
     EmptyName,
@@ -13,6 +19,8 @@ pub enum BoardError {
     BoardExists,
     #[error("board does not exist")]
     BoardMissing,
+    #[error("board state is invalid")]
+    InvalidState,
     #[error("channel already exists")]
     ChannelExists,
     #[error("grant id already exists")]

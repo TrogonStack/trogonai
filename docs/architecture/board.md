@@ -4,6 +4,24 @@ Board runs a Rust gateway and background workers for a tenant. JetStream
 stores durable changes and derived views. SpiceDB provides tenant roles and
 membership for Board's resource authorization.
 
+## Ownership parent and delegated credentials
+
+The shared resource-parent relationship is explicit. `parent` is the
+canonical ownership relationship. A tenant is the parent resource of each
+Board, and every Board-owned aggregate is a descendant of that tenant.
+The configured `BOARD_TENANT`, the SpiceDB `board_parent` resource, and the Board runtime store must name the same tenant. A request
+must pass tenant membership before Board grants are evaluated.
+
+Delegated handles use a separate credential-parent relationship. A parent
+credential or grant creates a handle scoped to one tenant, one Board,
+principal, profile, permission cap, and expiry. The handle expiry is enforced at resolution. A handle is rejected when its
+stored tenant or Board does not match the request's scoped store.
+
+Each tenant deployment uses its own NATS account and `BOARD_EVENTS` stream.
+Tenant-wide catalogs remain tenant-scoped through that store and account.
+The stream subject name is an event category and is not an isolation boundary
+by itself.
+
 ## Issues, threads, and tasks
 
 A board organizes threads by channel path. A thread owns its root message,
@@ -16,6 +34,40 @@ Each write checks the expected stream revision. Task claims carry an epoch
 that fences an earlier worker after expiry or reassignment. Workers coordinate
 dependencies, lease expiry, scheduled delivery, and watcher delivery outside
 the originating command.
+
+Each claim-next request records its progress in a `task_claim` stream keyed
+by actor and idempotency key. Retrying with the same key returns the task the
+request already won. A won claim accepts no further events, so an optional
+maintenance job purges won claim streams once they are older than
+`BOARD_TASK_CLAIM_RETENTION_SECS`. Open and pinned claims are never purged.
+After a purge, the same key starts a new claim, so retries with one key are
+idempotent only within the retention window. The job runs outside the
+command path, as [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md)
+requires, and does nothing unless a deployment sets the window.
+
+A task plan creates several task threads under one idempotency key. Its
+receipt, the request fingerprint and the generated thread IDs, lives in a
+`task_plan` stream keyed by actor and plan key. The first receipt recorded
+for a key wins. A retry with the same plan gets the recorded thread IDs back,
+a different plan under the same key is refused, and concurrent first plans
+settle to the one recorded receipt.
+
+### Moving an issue between boards
+
+A transfer changes which board accepts edits. The issue keeps its ID and
+receives a number from the destination board. Its old number remains an
+alias. Resolving that alias checks read access on both boards.
+
+The source records a transfer lock against the issue revision. A competing
+edit or transfer must observe the lock. The destination checks its own
+grants, prepares the issue's discussion and artifacts, and records its
+decision under the same transfer identity. Acceptance assigns the number
+and makes the destination the writer. The source then records departure.
+
+If the destination rejects the transfer, its durable rejection allows the
+source to release the lock. If a reply is lost, the source keeps the lock
+and retries with the same identity to learn the recorded decision. An
+acceptance may already have committed when a network request times out.
 
 ## Event log and views
 
@@ -56,6 +108,25 @@ source reads and typing callbacks require that configured mount and current
 native authorization.
 [Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
 
-- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/board/v1/board.proto)
+## Gateway ingress
+
+A tenant deployment can consume the streams produced by `trogon-gateway`.
+Configuration names each gateway integration's stream, subject prefix, durable
+consumer, and connector workload. The gateway verifies and stores provider
+deliveries; it does not choose a Board destination.
+
+Board owns a separate event-sourced binding from each provider location to a
+board. A Slack location is a team and channel; a GitHub location is a
+repository id. A source translator turns one gateway delivery into zero or
+more Board commands, and the generic ingress runtime executes them through
+`CommandExecution` under the configured connector workload. The gateway
+delivery id derives stable command ids, so a redelivery settles without a
+second business effect. Transient failures are retried, while malformed or
+permanently refused deliveries are recorded through a poison decider and
+acknowledged so the consumer continues.
+
+[ADR#0107](../adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
+
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1alpha1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

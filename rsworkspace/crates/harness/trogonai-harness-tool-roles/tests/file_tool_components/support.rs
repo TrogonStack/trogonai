@@ -12,15 +12,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
-use trogonai_harness_contracts::{AdmittedToolInvocation, AllowAll, PermissionGate, PermissionMode, ToolContext};
+use trogonai_harness_contracts::{AdmittedToolInvocation, AllowAll, PermissionGate, PermissionMode, Tool, ToolContext};
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_host::private_state::{DurableError, LockError, PrivateFileLock};
 use trogonai_harness_host::{
-    CancelToken, Child, ChildEntry, Directory, DirectoryChildrenBatch, DirectoryEntryLimit, DirectoryTree, EntryState,
-    FilePermissions, FinalSymlinkPolicy, FsError, HandlePathUnavailableError, Metadata, OpenedRegularFile, StagedFile,
+    CancelToken, Child, ChildEntry, Directory, DirectoryBatch, DirectoryChildrenBatch, DirectoryEntryLimit,
+    DirectoryTree, EntryState, FilePermissions, FileReadLimit, FileSystem, FinalSymlinkPolicy, FsError,
+    HandlePathUnavailableError, Metadata, OpenedRegularFile, StagedFile,
 };
 use trogonai_harness_tool_roles::test_components::register_file_tools;
 use trogonai_harness_tooling::{DispatchOutcome, Dispatcher, OutputLimit, Registry};
 use trogonai_harness_types::{FileIdentity, SessionId, ToolCall, ToolCallId, ToolName, TurnId};
+
+/// The tool `registry` serves as `name`; panics when it serves none.
+pub fn tool<'r>(registry: &'r Registry, name: &str) -> &'r Arc<dyn Tool> {
+    registry
+        .get(&ToolName::new(name).expect("a tool name"))
+        .unwrap_or_else(|| panic!("{name} is served"))
+}
 
 /// The workspace every fixture admits.
 pub const WORKSPACE: &str = "/w";
@@ -48,6 +57,11 @@ pub trait ReadHook: Send + Sync {
     /// The first `limit` bytes of an opened file, named by `path`.
     async fn prefix(&self, file: &dyn OpenedRegularFile, _path: &Path, limit: usize) -> Result<Vec<u8>, FsError> {
         file.read_prefix(limit).await
+    }
+
+    /// A directory listing a search's walk asks for, by `path`.
+    async fn listing(&self, _path: &Path) -> Result<(), FsError> {
+        Ok(())
     }
 }
 
@@ -95,30 +109,37 @@ impl Fixture {
         self
     }
 
-    /// The registry serving `tool`, or `None` when the components are not built.
-    pub fn registry(&self, tool: &str) -> Option<Registry> {
+    /// The registry serving `tool`.
+    pub fn registry(&self, tool: &str) -> Registry {
         self.registry_of(&[tool])
     }
 
-    /// One registry serving every tool in `tools`, or `None` when the
-    /// components are not built.
-    pub fn registry_of(&self, tools: &[&str]) -> Option<Registry> {
-        let tree: Arc<dyn DirectoryTree> = match &self.hook {
-            Some(hook) => Arc::new(ObservedTree {
-                tree: Arc::new(self.files.clone()),
-                hook: Arc::clone(hook),
-            }),
-            None => Arc::new(self.files.clone()),
+    /// One registry serving every tool in `tools`.
+    ///
+    /// # Panics
+    ///
+    /// When the components are not built: a claim nothing checked must not pass.
+    pub fn registry_of(&self, tools: &[&str]) -> Registry {
+        let files = Arc::new(self.files.clone());
+        let (tree, files): (Arc<dyn DirectoryTree>, Arc<dyn FileSystem>) = match &self.hook {
+            Some(hook) => (
+                Arc::new(ObservedTree {
+                    tree: files.clone(),
+                    hook: Arc::clone(hook),
+                }),
+                Arc::new(ObservedFiles {
+                    files,
+                    hook: Arc::clone(hook),
+                }),
+            ),
+            None => (files.clone(), files),
         };
         let mut registry = Registry::new();
-        register_file_tools(
-            &mut registry,
-            tools,
-            Path::new(WORKSPACE),
-            tree,
-            Arc::new(self.files.clone()),
-        )
-        .then_some(registry)
+        assert!(
+            register_file_tools(&mut registry, tools, Path::new(WORKSPACE), tree, files),
+            "the file tools are components; run mise run harness:components"
+        );
+        registry
     }
 
     /// The context a call runs under.
@@ -137,11 +158,11 @@ impl Fixture {
     }
 
     /// Runs one call of `tool` with `arguments`, admitted as the production
-    /// turn admits it, or `None` when the components are not built.
-    pub fn run(&self, tool: &str, arguments: serde_json::Value) -> Option<DispatchOutcome> {
-        let registry = self.registry(tool)?;
+    /// turn admits it.
+    pub fn run(&self, tool: &str, arguments: serde_json::Value) -> DispatchOutcome {
+        let registry = self.registry(tool);
         let dispatcher = Dispatcher::new(registry, Arc::clone(&self.gate));
-        Some(self.dispatch(&dispatcher, tool, arguments))
+        self.dispatch(&dispatcher, tool, arguments)
     }
 
     /// Runs one call through `dispatcher`.
@@ -173,6 +194,77 @@ pub struct DropFlag(pub Arc<std::sync::atomic::AtomicBool>);
 impl Drop for DropFlag {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The files a search walks by path, each directory listing passed through
+/// the hook.
+struct ObservedFiles {
+    files: Arc<MemoryFileSystem>,
+    hook: Arc<dyn ReadHook>,
+}
+
+#[async_trait]
+impl FileSystem for ObservedFiles {
+    async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
+        self.files.read(path).await
+    }
+    async fn read_prefix_bounded(&self, path: &Path, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
+        self.files.read_prefix_bounded(path, limit).await
+    }
+    async fn read_range_bounded(&self, path: &Path, offset: u64, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
+        self.files.read_range_bounded(path, offset, limit).await
+    }
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        self.files.write(path, contents).await
+    }
+    async fn lock_private_file_mutation(
+        &self,
+        path: &Path,
+        within: std::time::Duration,
+    ) -> Result<PrivateFileLock, LockError> {
+        self.files.lock_private_file_mutation(path, within).await
+    }
+    async fn validate_private_file_mutation(&self, path: &Path) -> Result<(), DurableError> {
+        self.files.validate_private_file_mutation(path).await
+    }
+    async fn replace_private_file(&self, path: &Path, contents: &[u8]) -> Result<(), DurableError> {
+        self.files.replace_private_file(path, contents).await
+    }
+    async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
+        self.files.metadata(path).await
+    }
+    async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
+        self.hook.listing(path).await?;
+        self.files.read_dir(path).await
+    }
+    async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
+        self.hook.listing(path).await?;
+        self.files.read_dir_bounded(path, limit).await
+    }
+    async fn remove(&self, path: &Path) -> Result<(), FsError> {
+        self.files.remove(path).await
+    }
+    async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
+        self.files.remove_dir(path).await
+    }
+    async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
+        self.files.create_dir_all(path).await
+    }
+    async fn copy_permissions(&self, from: &Path, to: &Path) -> Result<(), FsError> {
+        self.files.copy_permissions(from, to).await
+    }
+    async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
+        self.files.rename(from, to).await
+    }
+    async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.files.canonicalize(path).await
+    }
+    async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
+        self.files.read_link(path).await
+    }
+    async fn entry_identity(&self, path: &Path) -> Result<FileIdentity, FsError> {
+        self.files.entry_identity(path).await
     }
 }
 

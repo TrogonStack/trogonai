@@ -1,5 +1,7 @@
 //! Built core coverage for the host-owned MCP product boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;
@@ -104,7 +106,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
     let setup_eof = matches!(scenario, OwnerScenario::WatchSetupEof);
     let retry_watch = matches!(scenario, OwnerScenario::WatchRetry | OwnerScenario::WatchSetupCancel);
     let setup_probe = (setup_cancel || setup_eof).then(|| Arc::new(SetupAdmissionProbe::default()));
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let (broker, mut owner) = McpBrokerHandle::channel(capacity(8), capacity(8));
     let provider_backend = Arc::new(McpScenario::new(scenario));
     let provider = provider_service(provider_backend.clone());

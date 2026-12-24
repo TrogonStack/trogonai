@@ -5,6 +5,8 @@
 //! ignored by default for that reason; run them with `--ignored` after
 //! building it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 

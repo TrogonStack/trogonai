@@ -1,11 +1,8 @@
 use std::sync::Arc;
 
-use trogonai_harness_contracts::presentation::CallPresentation;
-use trogonai_harness_contracts::{
-    DenialReason, PermissionDenied, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
-};
+use trogonai_harness_contracts::{DenialReason, PermissionDenied};
 use trogonai_harness_host::trace::{CapturingTraceSink, ScopeFilter, Tracer};
-use trogonai_harness_types::{ToolActivityKind, ToolCallId, ToolName};
+use trogonai_harness_types::{ToolCallId, ToolName};
 
 use super::*;
 
@@ -45,6 +42,24 @@ fn shell_update_content_shows_the_command_output_instead_of_the_result_json() {
     assert_eq!(
         shell_content(r#"{"state":"completed","output_delta":",\"notice\":\"x\""}"#).as_deref(),
         Some(",\"notice\":\"x\"")
+    );
+}
+
+#[test]
+fn a_still_running_shell_update_names_the_session_it_keeps_running_under() {
+    let running = r#"{"session_id":"shell-25","state":"running","output_delta":"compiling\n"}"#;
+    assert_eq!(
+        shell_content(running).as_deref(),
+        Some("Still running in the background as shell-25.\ncompiling\n")
+    );
+    assert_eq!(running_shell_session("shell", running).as_deref(), Some("shell-25"));
+    assert_eq!(running_shell_session("read_file", running), None);
+    assert_eq!(
+        running_shell_session(
+            "shell",
+            r#"{"session_id":"shell-25","state":"completed","output_delta":""}"#
+        ),
+        None
     );
 }
 
@@ -126,31 +141,9 @@ fn map_tool_kind_matches_the_contract_table() {
 
 #[test]
 fn describe_tool_title_uses_registry_presentation_when_present() {
-    struct Labelled;
-
-    #[async_trait::async_trait(?Send)]
-    impl Tool for Labelled {
-        fn spec(&self) -> &ToolSpec {
-            static SPEC: std::sync::OnceLock<ToolSpec> = std::sync::OnceLock::new();
-            SPEC.get_or_init(|| ToolSpec {
-                name: ToolName::new("read_file").expect("a tool name"),
-                description: "Reads a file".to_owned(),
-                input_schema: serde_json::json!({"type": "object"}),
-                risk: ToolRisk::ReadOnly,
-                permission_target: PermissionTarget::default(),
-            })
-        }
-
-        async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
-            unreachable!("a title never runs the tool")
-        }
-
-        fn presentation(&self) -> CallPresentation {
-            CallPresentation::new(ToolActivityKind::Read).labelled("Reading", "Read")
-        }
-    }
-
-    let registry = Registry::new().with(Arc::new(Labelled)).expect("one tool registers");
+    let registry = Registry::new()
+        .with(Arc::new(crate::fixture::LabelledReadFile))
+        .expect("one tool registers");
     let call = ToolCall::local(
         ToolCallId::new("r-call").expect("a call id"),
         ToolName::new("read_file").expect("a tool name"),

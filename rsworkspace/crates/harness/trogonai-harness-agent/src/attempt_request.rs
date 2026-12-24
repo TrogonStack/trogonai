@@ -7,6 +7,7 @@ use trogonai_harness_contracts::provider::{
 };
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_gateway::capabilities::Capabilities;
+use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::memory::{ToolResultMemory, provider_image_notice};
 use trogonai_harness_types::{Message, ModelId, ProviderId, ProviderSelection, project_provider_replay};
 
@@ -14,9 +15,11 @@ use crate::checkpoint::recovery_instruction;
 use crate::gateway_step::{StepToolExposure, ToolExposureInput};
 use crate::image_location_notes::{FileReadAccess, note_attachment_locations};
 use crate::loop_state::{SettledAttempt, StepOpening, TurnLoopState};
+use crate::parallel_execution::only_reads;
 use crate::prompt_context::GatewayRequestMessages;
 use crate::prompt_queue::QueuedPrompt;
 use crate::recovery::Strategy;
+use crate::repeated_reads::collapse_repeated_reads;
 use crate::request_image_budget::{
     RequestImageLimits, image_block_cut, request_image_count, request_image_sizes, withhold_image_count,
     withhold_images_past_limit, withhold_oldest_images,
@@ -49,6 +52,8 @@ pub struct AttemptRequestInput<'a> {
     pub vision_tool_registered: bool,
     /// The tools the step is prepared to advertise.
     pub offered_tools: Vec<ToolSpec>,
+    /// The tools the turn can run, which say which calls only read.
+    pub registry: &'a Registry,
 }
 
 /// One attempt's request, settled.
@@ -90,9 +95,10 @@ impl AttemptRequest {
             checkpoint_assistant_source,
             vision_tool_registered,
             offered_tools,
+            registry,
         } = input;
         let current_user_message_index = messages.current_user_message_index();
-        let mut recovery_source_messages = messages.into_messages();
+        let (mut recovery_source_messages, statuses) = messages.into_parts();
         project_unavailable_tool_images(&mut recovery_source_messages, config.settings.result_limit.max_bytes);
         if let Some(strategy) = state.recovery.strategy
             && let Some(instruction) = recovery_instruction(
@@ -122,8 +128,13 @@ impl AttemptRequest {
                     .then_some(index)
                 })
                 .unwrap_or(current_user_message_index);
+            // Harness text rides beside a tool's output, never inside it: text
+            // in a tool result reads as the tool's own, at the tool's trust.
             match recovery_source_messages.get_mut(carrier) {
-                Some(Message::User { content, .. } | Message::ToolResult { content, .. }) => {
+                Some(Message::ToolResult { .. }) => {
+                    recovery_source_messages.insert(carrier + 1, Message::user(note.render()));
+                }
+                Some(Message::User { content, .. }) => {
                     content.push_str("\n\n");
                     content.push_str(&note.render());
                 }
@@ -140,14 +151,14 @@ impl AttemptRequest {
             provider_image_support: capabilities.image_input_support(),
             tool_result_text_limit: config.settings.result_limit.max_bytes,
             vision_tool_registered,
-            withholds_tools: opening.withholds_tools(),
+            forbids_tool_calls: opening.forbids_tool_calls(),
         })?;
 
         let exposure = StepToolExposure::decide(
             offered_tools,
             &state.selected_dynamic_tools,
             ToolExposureInput {
-                withholds_tools: opening.withholds_tools(),
+                forbids_tool_calls: opening.forbids_tool_calls(),
                 recovery: state.recovery.strategy,
                 first_call: &state.first_call_tool_choice,
                 vision: projected.mode(),
@@ -175,7 +186,23 @@ impl AttemptRequest {
         });
         let route = projected.route();
         let mode = projected.mode();
-        let messages = note_attachment_locations(projected.into_messages(), reading);
+        let mut messages = note_attachment_locations(projected.into_messages(), reading);
+        collapse_repeated_reads(&mut messages, |call| only_reads(registry, call));
+        for message in &mut messages {
+            let Message::Assistant { tool_calls, .. } = message else {
+                continue;
+            };
+            for call in tool_calls {
+                if matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local)
+                    && call.arguments_are_wellformed()
+                    && let Some(rendered) = registry
+                        .get(&call.name)
+                        .and_then(|tool| tool.replay_arguments(&call.arguments_json))
+                {
+                    call.arguments_json = rendered;
+                }
+            }
+        }
         let image_history_end = current_user_ordinal
             .and_then(|ordinal| {
                 messages
@@ -195,6 +222,10 @@ impl AttemptRequest {
             recovery_source_messages,
             exposure,
             provider_options: ProviderOptions {
+                responses: config.responses,
+                statuses,
+                prompt_cache_key: config.prompt_cache_key.clone(),
+                tool_errors: config.tool_errors,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route
                 // takes it only when its protocol places cache breakpoints.
@@ -219,6 +250,17 @@ impl AttemptRequest {
         &self.messages
     }
 
+    pub(crate) fn hook_messages(
+        &self,
+        hook: &dyn crate::model_call_hook::ModelCallHook,
+    ) -> std::borrow::Cow<'_, [Message]> {
+        if hook.typed_statuses() {
+            self.provider_options.statuses.restore(&self.messages)
+        } else {
+            std::borrow::Cow::Borrowed(&self.messages)
+        }
+    }
+
     /// How the request is showing the model its images.
     #[must_use]
     pub const fn route(&self) -> VisionRoute {
@@ -235,6 +277,11 @@ impl AttemptRequest {
     #[must_use]
     pub const fn exposure(&self) -> &StepToolExposure {
         &self.exposure
+    }
+
+    /// Names historical Responses calls a hook imported without results.
+    pub(crate) fn set_imported_calls(&mut self, calls: Vec<trogonai_harness_types::ToolCallId>) {
+        self.provider_options.imported_calls = calls;
     }
 
     /// The controls the request carries.
@@ -414,7 +461,7 @@ fn project_model_shell_results(messages: &mut [Message]) {
         match message {
             Message::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
-                    let local_shell = call.name.as_str() == "shell"
+                    let local_shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
                         && matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local);
                     calls.insert(
                         call.id.clone(),
@@ -429,7 +476,7 @@ fn project_model_shell_results(messages: &mut [Message]) {
                 ..
             } => {
                 if let Some(rewrite) = calls.remove(tool_call_id).flatten()
-                    && tool_name.as_str() == "shell"
+                    && trogonai_harness_types::command_tool::is_shell_tool(tool_name.as_str())
                     && let Some(projected) = trogonai_harness_tools::shell::model_snapshot_content(content, rewrite)
                 {
                     *content = projected;

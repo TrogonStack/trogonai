@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Repository discovery must reject exhausted metadata and decoded-index budgets.
 
 use std::path::{Path, PathBuf};

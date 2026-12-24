@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Agent Client Protocol: what an editor says to the runtime, and what the runtime says back.
 //!
 //! An editor drives the runtime over a pipe rather than a terminal, so everything an
@@ -15,6 +16,7 @@
 )]
 
 pub mod active_session;
+pub mod adopted_transcripts;
 #[cfg(test)]
 mod capability_conformance_tests;
 pub mod checkpoint_context;

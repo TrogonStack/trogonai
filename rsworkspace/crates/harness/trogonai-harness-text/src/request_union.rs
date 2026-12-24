@@ -77,7 +77,8 @@ pub fn subagent_request_schema_advertised(advertised_functions: &[AdvertisedFunc
 /// Whether a schema advertises terminal requests.
 #[must_use]
 pub fn terminal_request_schema_advertised(advertised_functions: &[AdvertisedFunctionSchema<'_>]) -> bool {
-    request_union_schema_advertised(advertised_functions, "shell")
+    trogonai_harness_types::command_tool::CommandTool::shell_names()
+        .any(|name| request_union_schema_advertised(advertised_functions, name))
 }
 
 /// Whether a schema advertises reading retained tool results.

@@ -7,6 +7,7 @@ mod chunk_sequencer;
 mod command_control;
 mod command_custody;
 mod command_exec;
+mod command_readiness;
 pub mod command_runtime;
 mod command_task;
 mod constants;
@@ -18,6 +19,7 @@ mod exec_collect;
 mod exec_created_callback;
 mod exec_outcome;
 mod execution_state;
+mod failed_launch;
 mod file_op_class;
 mod files;
 mod fuse_binds;
@@ -91,7 +93,7 @@ use crate::digest_cache::DigestCache;
 use crate::nats_lifecycle::NatsLifecycleEmitter;
 use crate::registry_auth::login_for_pull_secret;
 use crate::rollback_state::RollbackStateStore;
-use crate::snapshot::{gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact};
+use crate::snapshot::*;
 use crate::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
 
 use trogon_sandbox_providers::ContainerRunSpec;
@@ -104,21 +106,25 @@ use trogon_sandbox_providers::{
 
 use command_task::CommandTask;
 use constants::{
-    CONTAINER_DISPOSAL_TIMEOUT, DEFAULT_VOLUME_REGION, DEFERRED_REMOVAL_POLL, DEFERRED_REMOVAL_TIMEOUT,
-    EXEC_ID_POLL_INTERVAL, EXEC_ID_WAIT, EXECUTION_ID_ENV, MIN_REMOVAL_WAIT, NATIVE_OPTION_KEYS, OP_CANCELLED,
-    OP_QUEUED, OP_STARTED, OUTPUT_SETTLE_GRACE, PROCESS_OUTPUT_TAIL, READY_POLL_INTERVAL, SIGNAL_EXEC_USER,
-    STDIN_QUEUE_DEPTH, STDIN_STARTED_WRITE_DEADLINE, STDIN_WRITE_DEADLINE, STOP_KILL_SETTLE, STOP_POLL,
-    STOP_POLL_INTERVAL, STREAM_ONLY_STDERR_TAIL, TARGETED_CLEANUP_BUDGET, TCP_LISTEN_SCRIPT,
+    CONTAINER_DISPOSAL_TIMEOUT, DEADLINE_APPEAR_LIMIT, DEFAULT_VOLUME_REGION, DEFERRED_REMOVAL_POLL,
+    DEFERRED_REMOVAL_TIMEOUT, ENGINE_EVENTS_HANDOVER, ENGINE_EVENTS_RETRY, EXEC_ID_POLL_INTERVAL, EXECUTION_ID_ENV,
+    KILL_APPEAR_LIMIT, MAX_FAMILY_MEMBERS, MIN_REMOVAL_WAIT, NATIVE_OPTION_KEYS, OP_CANCELLED, OP_QUEUED, OP_STARTED,
+    OUTPUT_SETTLE_GRACE, PROCESS_OUTPUT_TAIL, READY_POLL_INTERVAL, REMOVAL_WAIT_CEILING, SIGNAL_EXEC_USER,
+    SIGNAL_RESCAN_INTERVAL, SIGNAL_RESCAN_MAX, STDIN_QUEUE_DEPTH, STDIN_STARTED_WRITE_DEADLINE, STDIN_WRITE_DEADLINE,
+    STOP_POLL, STOP_POLL_INTERVAL, STREAM_ONLY_STDERR_TAIL, TARGETED_CLEANUP_BUDGET, TCP_LISTEN_SCRIPT,
 };
 use file_op_class::FileOpClass;
 use provider_failure::into_provider_error;
 
 use active_docker_lease::ActiveDockerLease;
+pub(crate) use checkpoint_probe::capability_support;
 use chunk_sequencer::ChunkSequencer;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;
-use exec_outcome::{SignalOutcome, TimeoutCleanup};
-use execution_state::ExecutionState;
+use exec_outcome::{
+    FamilyMember, SignalOutcome, SignalScan, TimeoutCleanup, classify_signal_scan, ended_exit_code, parse_family_output,
+};
+use execution_state::{ConfirmedExit, ExecutionState};
 #[cfg(test)]
 use files::cat_output_into_file_bytes;
 pub use fuse_binds::build_fuse_bind_strings;
@@ -141,6 +147,7 @@ mod deadline_tests;
 
 #[cfg(test)]
 mod native_supervisor_tests;
+mod removal_queue;
 
 #[cfg(test)]
 mod tests;

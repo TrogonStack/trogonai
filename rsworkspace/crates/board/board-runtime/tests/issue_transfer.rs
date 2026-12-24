@@ -24,9 +24,9 @@ use board_runtime::{
     lookup::Lookups,
 };
 
-const A: &str = "brd-01jd0000000000000000000050";
-const B: &str = "brd-01jd0000000000000000000051";
-const TRANSFER_COMMENT: &str = "msg-01jd0000000000000000000050";
+const A: &str = "brd_01jd0000000000000000000050";
+const B: &str = "brd_01jd0000000000000000000051";
+const TRANSFER_COMMENT: &str = "msg_01jd0000000000000000000050";
 
 struct Credentials(Caller, Option<&'static str>);
 impl BoardCallers for Credentials {
@@ -78,11 +78,11 @@ async fn deleting_enrolled_issues_clears_ready_and_claimed_work() -> Result<()> 
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
-    boards(&store, &who).await?;
+    Box::pin(boards(&store, &who)).await?;
     let queue = TaskQueue::open(&store).await?;
-    let claimed = store.create_issue(A, &who, data("Claimed fixture"), None).await?;
+    let claimed = Box::pin(store.create_issue(A, &who, data("Claimed fixture"), None)).await?;
     store
-        .write_message(A, &who, &claimed.id, None, ThreadAction::AttachTask)
+        .write_message(A, &who, &claimed.thread_id, None, ThreadAction::AttachTask)
         .await?;
     let mut request = ClaimNext {
         actor: who.actor(),
@@ -92,22 +92,25 @@ async fn deleting_enrolled_issues_clears_ready_and_claimed_work() -> Result<()> 
         wait_ms: 0,
         idempotency_key: "initial".into(),
     };
-    assert_eq!(queue.claim_next(A, &request).await?.unwrap().0, claimed.id);
-    let ready = store.create_issue(A, &who, data("Ready fixture"), None).await?;
+    assert_eq!(
+        Box::pin(queue.claim_next(A, &request)).await?.unwrap().0,
+        claimed.thread_id
+    );
+    let ready = Box::pin(store.create_issue(A, &who, data("Ready fixture"), None)).await?;
     store
-        .write_message(A, &who, &ready.id, None, ThreadAction::AttachTask)
+        .write_message(A, &who, &ready.thread_id, None, ThreadAction::AttachTask)
         .await?;
-    queue.tick(A).await?;
+    Box::pin(queue.tick(A)).await?;
     store.delete_issue(A, &who, &ready.id, ready.revision).await?;
     store.delete_issue(A, &who, &claimed.id, claimed.revision).await?;
-    queue.tick(A).await?;
-    let replay = queue.claim_next(A, &request).await.unwrap_err();
+    Box::pin(queue.tick(A)).await?;
+    let replay = Box::pin(queue.claim_next(A, &request)).await.unwrap_err();
     assert!(replay.chain().any(|e| matches!(
         e.downcast_ref::<board_domain::thread::ThreadError>(),
         Some(board_domain::thread::ThreadError::NoThread)
     )));
     request.idempotency_key = "next".into();
-    assert!(queue.claim_next(A, &request).await?.is_none());
+    assert!(Box::pin(queue.claim_next(A, &request)).await?.is_none());
     Ok(())
 }
 async fn catalog(store: &Store, who: &Caller) -> Result<()> {
@@ -180,6 +183,59 @@ async fn reply(store: &Store, who: &Caller, board: &str, thread: &str, id: &str,
 }
 
 #[tokio::test]
+async fn moving_to_the_parent_board_preserves_both_sides_of_the_relationship() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start_dedicated(), common::Server::start());
+    let source = Store::open(broker_a.jetstream().await)
+        .await?
+        .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;
+    let who = owner();
+    let callers = Credentials(who.clone(), None);
+    for board in [A, B] {
+        source
+            .for_board(board)
+            .await?
+            .mutate_board(board, &who, BoardAction::Create { name: board.into() })
+            .await?;
+    }
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    let parent = source
+        .for_board(B)
+        .await?
+        .create_issue(B, &who, data("Parent"), None)
+        .await?;
+    let linked = source
+        .change_scoped_relationship(
+            A,
+            &callers,
+            &child.id,
+            RelationshipAction::SetParent {
+                parent: format!("{B}/{}", parent.id),
+                before: None,
+            },
+        )
+        .await?;
+    assert_eq!(linked.parent, Some(format!("{B}/{}", parent.id)));
+
+    source
+        .transfer_issue(A, &callers, &child.id, B, None, "reunite")
+        .await?;
+    let source_address = broker_a.address();
+    drop(source);
+    drop(broker_a);
+    assert!(!common::accepts_connections(&source_address).await);
+    let destination = Store::open(broker_b.jetstream().await).await?;
+    assert_eq!(
+        destination.issue_relationships(B, &who, &child.id).await?.parent,
+        Some(parent.id.clone())
+    );
+    assert_eq!(
+        destination.issue_relationships(B, &who, &parent.id).await?.children,
+        [child.id]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_coordinate() -> Result<()> {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
@@ -193,7 +249,8 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
     let mut original = data("Transfer");
     original.labels = ["shared".to_owned(), "remove".to_owned()].into();
     original.milestone = Some("release".into());
-    let id = store.create_issue(A, &caller, original, None).await?.id;
+    let original = store.create_issue(A, &caller, original, None).await?;
+    let id = original.id.clone();
     store
         .change_scoped_relationship(
             A,
@@ -206,7 +263,7 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
         )
         .await?;
     let comment = TRANSFER_COMMENT;
-    reply(&store, &caller, A, &id, comment, "before transfer").await?;
+    reply(&store, &caller, A, &original.thread_id, comment, "before transfer").await?;
     store
         .mutate_issue_artifact(
             A,
@@ -251,6 +308,7 @@ async fn verify_transferred_history(
     parent_id: String,
     receipt: TransferReceipt,
 ) -> Result<()> {
+    let thread = board_domain::board::issue_thread_id(&id).unwrap();
     let comment = TRANSFER_COMMENT;
     assert_eq!(
         restarted.transfer_issue(A, &all, "1", B, Some(1), "move").await?,
@@ -263,7 +321,7 @@ async fn verify_transferred_history(
         "Preserve this revision"
     );
     assert!(restarted.get_issue_artifact(A, &caller, &id, 1).await.is_err());
-    assert!(restarted.read_thread(A, &caller, &id).await.is_err());
+    assert!(restarted.read_thread(A, &caller, &thread).await.is_err());
     let update = ArtifactRequest::Update {
         number: 1,
         expected: Some(1),
@@ -283,7 +341,7 @@ async fn verify_transferred_history(
         restarted.artifact_version(B, &caller, &id, 1, 2).await?.content.body,
         "Destination revision"
     );
-    assert!(restarted.read_thread(B, &caller, &id).await?.root().is_some());
+    assert!(restarted.read_thread(B, &caller, &thread).await?.root().is_some());
     assert_eq!(
         restarted.resolve_issue_location(A, &all, "1").await?,
         receipt.destination
@@ -305,19 +363,22 @@ async fn verify_transferred_history(
     assert_eq!(comments[0].issue_number, 2);
     assert_eq!(comments[0].message.id, comment);
     assert!(lookup.message(A, &caller.access, comment).await?.is_none());
-    assert_eq!(lookup.message(B, &caller.access, comment).await?.unwrap().thread, id);
+    assert_eq!(
+        lookup.message(B, &caller.access, comment).await?.unwrap().thread,
+        thread
+    );
     reply(
         &restarted,
         &caller,
         B,
-        &id,
-        "msg-01jd0000000000000000000052",
+        &thread,
+        "msg_01jd0000000000000000000052",
         "after transfer",
     )
     .await?;
-    assert_eq!(restarted.read_thread(B, &caller, &id).await?.messages.len(), 3);
+    assert_eq!(restarted.read_thread(B, &caller, &thread).await?.messages.len(), 3);
     let filter = EventFilter {
-        thread: Some(id.clone()),
+        thread: Some(thread.clone()),
         ..Default::default()
     };
     let feed = Feed::new(&restarted);
@@ -392,10 +453,10 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
     let other = Store::open(js).await?;
     let who = owner();
     let all = Credentials(who.clone(), None);
-    boards(&store, &who).await?;
-    let blocked = store.create_issue(A, &who, data("Worker"), None).await?;
+    Box::pin(boards(&store, &who)).await?;
+    let blocked = Box::pin(store.create_issue(A, &who, data("Worker"), None)).await?;
     store
-        .write_message(A, &who, &blocked.id, None, ThreadAction::AttachTask)
+        .write_message(A, &who, &blocked.thread_id, None, ThreadAction::AttachTask)
         .await?;
     let queue = TaskQueue::open(&store).await?;
     let claim = ClaimNext {
@@ -406,16 +467,22 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         wait_ms: 0,
         idempotency_key: "claim".into(),
     };
-    assert_eq!(queue.claim_next(A, &claim).await?.unwrap().0, blocked.id);
-    let leased = store.read_thread(A, &who, &blocked.id).await?.task;
+    assert_eq!(
+        Box::pin(queue.claim_next(A, &claim)).await?.unwrap().0,
+        blocked.thread_id
+    );
+    let leased = store.read_thread(A, &who, &blocked.thread_id).await?.task().cloned();
     let err = store
         .transfer_issue(A, &all, &blocked.id, B, None, "blocked")
         .await
         .unwrap_err();
     assert!(err.is::<TransferError>());
-    assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task, leased);
+    assert_eq!(
+        store.read_thread(A, &who, &blocked.thread_id).await?.task(),
+        leased.as_ref()
+    );
     assert!(store.list_issues(B, &who).await?.is_empty());
-    let good = store.create_issue(A, &who, data("Transferable"), None).await?;
+    let good = Box::pin(store.create_issue(A, &who, data("Transferable"), None)).await?;
     let (first, second) = tokio::join!(
         store.transfer_issue(A, &all, &good.id, B, Some(1), "same"),
         other.transfer_issue(A, &all, &good.id, B, Some(1), "same")
@@ -423,7 +490,7 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
     assert_eq!(first?, second?);
     assert_eq!(store.list_issues(B, &who).await?[0].number, 1);
     store
-        .write_message(B, &who, &good.id, None, ThreadAction::AttachTask)
+        .write_message(B, &who, &good.thread_id, None, ThreadAction::AttachTask)
         .await?;
     let destination_claim = ClaimNext {
         actor: "destination-worker".into(),
@@ -433,10 +500,13 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         wait_ms: 0,
         idempotency_key: "new claim".into(),
     };
-    assert_eq!(queue.claim_next(B, &destination_claim).await?.unwrap().0, good.id);
-    let another = store.create_issue(B, &who, data("Next"), None).await?;
+    assert_eq!(
+        Box::pin(queue.claim_next(B, &destination_claim)).await?.unwrap().0,
+        good.thread_id
+    );
+    let another = Box::pin(store.create_issue(B, &who, data("Next"), None)).await?;
     assert_eq!(another.number, 2);
-    let next = store.create_issue(A, &who, data("Race with edit"), None).await?;
+    let next = Box::pin(store.create_issue(A, &who, data("Race with edit"), None)).await?;
     let (edit, moved) = tokio::join!(
         store.update_issue(
             A,
@@ -463,7 +533,7 @@ async fn linked_work_remains_on_the_source_and_aliases_follow_a_return_transfer(
     let all = Credentials(caller.clone(), None);
     boards(&store, &caller).await?;
     let linked = store.create_issue(A, &caller, data("Linked"), None).await?;
-    let task = "thr-01jd0000000000000000000001";
+    let task = "thr_01jd0000000000000000000001";
     store
         .write_message(
             A,
@@ -484,7 +554,7 @@ async fn linked_work_remains_on_the_source_and_aliases_follow_a_return_transfer(
         .await?;
     let request = LinkRequest {
         issue_id: &linked.id,
-        task_id: task,
+        task_id: &board_domain::board::thread_task_id(task).unwrap(),
         kind: WorkKind::Review,
         closes_issue: false,
         if_revision: linked.revision,
@@ -544,9 +614,9 @@ async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Re
     boards(&store, &caller).await?;
     let already = store.create_issue(B, &caller, data("Native"), None).await?;
     let source = store.create_issue(A, &caller, data("Has collision"), None).await?;
-    let duplicate = "msg-01jd0000000000000000000001";
-    reply(&store, &caller, A, &source.id, duplicate, "Source").await?;
-    reply(&store, &caller, B, &already.id, duplicate, "Destination").await?;
+    let duplicate = "msg_01jd0000000000000000000001";
+    reply(&store, &caller, A, &source.thread_id, duplicate, "Source").await?;
+    reply(&store, &caller, B, &already.thread_id, duplicate, "Destination").await?;
     let rejected = store
         .transfer_issue(A, &all, &source.id, B, None, "collision")
         .await
@@ -556,16 +626,23 @@ async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Re
         Some(TransferError::MessageConflict)
     ));
     let other_source = store.create_issue(A, &caller, data("Concurrent"), None).await?;
-    let contested = "msg-01jd0000000000000000000002";
-    reply(&store, &caller, A, &other_source.id, contested, "Source").await?;
+    let contested = "msg_01jd0000000000000000000002";
+    reply(&store, &caller, A, &other_source.thread_id, contested, "Source").await?;
     let (moved, posted) = tokio::join!(
         store.transfer_issue(A, &all, &other_source.id, B, None, "race"),
-        reply(&other, &caller, B, &already.id, contested, "Destination")
+        reply(&other, &caller, B, &already.thread_id, contested, "Destination")
     );
     assert_ne!(moved.is_ok(), posted.is_ok(), "move={moved:?}, post={posted:?}");
     let index = Lookups::open(&store).await?;
     let thread = index.message(B, &caller.access, contested).await?.unwrap().thread;
-    assert_eq!(thread, if moved.is_ok() { other_source.id } else { already.id });
+    assert_eq!(
+        thread,
+        if moved.is_ok() {
+            other_source.thread_id
+        } else {
+            already.thread_id
+        }
+    );
     Ok(())
 }
 
@@ -647,3 +724,50 @@ async fn triage_history_keeps_duplicate_targets_scoped_and_revalidates_pending_l
     assert_eq!(approved.state, State::Approved);
     Ok(())
 }
+
+#[path = "issue_transfer/saga.rs"]
+mod saga_tests;
+
+#[path = "issue_transfer/snapshots.rs"]
+mod snapshot_tests;
+
+#[path = "issue_transfer/admission.rs"]
+mod admission_tests;
+
+#[tokio::test]
+async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    let issue = store.create_issue(A, &who, data("old departure"), None).await?;
+    let receipt = store
+        .transfer_issue(A, &Credentials(who, None), &issue.id, B, None, "old-departure")
+        .await?;
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let process = format!("trogonai.board.v1.events.{A}.issue_transfer.{}", receipt.transfer_id);
+    let content = format!("trogonai.board.v1.events.{A}.transfer_content.{}", issue.id);
+    // Retain the old binary's durable ledger and remove everything it could not have written before the crash.
+    stream.purge().filter(process).await?;
+    stream.purge().filter(content.clone()).await?;
+    drop(store);
+    let recovered = Store::open(js).await?;
+    recovered.reconcile_issue_transfers().await?;
+    let retired = stream.get_last_raw_message_by_subject(&content).await;
+    assert!(retired.is_ok(), "the old departure left source content active");
+    let retired = retired?;
+    recovered.reconcile_issue_transfers().await?;
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&content).await?.sequence,
+        retired.sequence
+    );
+    Ok(())
+}
+
+#[path = "issue_transfer/deletion_catch_up.rs"]
+mod deletion_catch_up_tests;
+
+#[cfg(feature = "test-support")]
+#[path = "issue_transfer/pending_task_deletion_tests.rs"]
+mod pending_task_deletion_tests;

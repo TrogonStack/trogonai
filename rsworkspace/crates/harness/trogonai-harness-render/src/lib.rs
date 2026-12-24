@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Rendering terminal frames from trogonai presentation state.
 //!
 //! The renderer owns layout, drawing policy, and pure terminal protocol
@@ -79,3 +80,4 @@ pub mod user_message_card;
 pub mod viewport_runtime;
 pub mod viewport_selection;
 pub mod visual_layout;
+mod widen;

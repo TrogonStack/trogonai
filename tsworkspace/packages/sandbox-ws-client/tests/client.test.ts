@@ -128,6 +128,14 @@ describe('SandboxWsClient tool dispatch over a fake gateway', () => {
     await client.lease(guestRequest, { timeoutSeconds: 90 });
     expect(latestPayload().timeout_seconds).toBe(90);
 
+    const virtaxRequest: LeaseRequest = { ...request, provider_pref: ['virtax'] };
+    await client.lease(virtaxRequest);
+    expect(latestPayload().timeout_seconds).toBe(600);
+    await client.lease(virtaxRequest, { timeoutSeconds: 60 });
+    expect(latestPayload().timeout_seconds).toBe(60);
+    await client.lease({ ...request, provider_pref: ['mock', 'virtax'] });
+    expect(latestPayload()).not.toHaveProperty('timeout_seconds');
+
     client.close();
   });
 
@@ -425,6 +433,34 @@ describe('SandboxWsClient tool dispatch over a fake gateway', () => {
     });
 
     client.close();
+  });
+
+  it('allows time for lease retirement after an attached command times out', async () => {
+    ctx.wss.on('connection', (socket) => {
+      socket.on('message', (raw) => {
+        const frame = JSON.parse(String(raw)) as WsFrame;
+        if (frame.kind === 'request' && frame.tool === 'sandbox_run_command') {
+          send(socket, {
+            kind: 'response',
+            id: frame.id,
+            result: { outcome: 'completed', exit_code: 124, stdout: [], stderr: [], timed_out: true },
+          });
+        }
+      });
+    });
+
+    const client = await connectTestClient(ctx);
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await client.runCommand(leaseId('lease-run'), ['sleep', '20'], { timeoutSeconds: 10 });
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), 50_000);
+      timers.mockClear();
+      await client.runCommand(leaseId('lease-run'), ['sleep', '20'], { timeoutSeconds: 10, detached: true });
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), 20_000);
+    } finally {
+      timers.mockRestore();
+      client.close();
+    }
   });
 
   it('sends a correctly shaped sandbox_create_user request frame and resolves to a SandboxUser', async () => {

@@ -56,6 +56,7 @@ world core {
   import result-store;
   import workspace;
   import config-store;
+  import definitions;
   import prompt-history;
   import session-store;
   import guest-journal;
@@ -114,6 +115,8 @@ world terminal {
   import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
   // The shared guest runtime records through the same sink `core` imports.
   import trogonstack:trogonai-telemetry/sink@0.1.0;
+  // Child turns start the shared guest runtime, which asks for its definition.
+  import definitions;
   import script-runs;
 
   export terminal-lifecycle;
@@ -129,4 +132,10 @@ world artifact-services {
 /// import this interface and cannot read the records it holds.
 world oauth-storage {
   import oauth-store;
+}
+
+/// A component that serves the agent definition the harness ships, so it
+/// can be composed into an agent component in place of a host source.
+world builtin-definitions {
+  export definitions;
 }

@@ -211,9 +211,12 @@ fn queued_settings_and_prompt_policy_replace_stale_live_config() {
         config,
         &queued,
         &PromptPolicy::new("system"),
-        "skills",
+        PromptSection {
+            text: "skills".to_owned(),
+            omitted_count: 2,
+            ..PromptSection::default()
+        },
         "explicit",
-        "[]",
         "guidance",
     );
 
@@ -221,6 +224,8 @@ fn queued_settings_and_prompt_policy_replace_stale_live_config() {
     assert!(config.settings.fast_mode);
     assert_eq!(config.preamble.system_prompt, "system");
     assert_eq!(config.preamble.custom_tool_guidance, "guidance");
+    assert_eq!(config.preamble.skills_section, "skills");
+    assert!(config.preamble.skills_omitted);
 }
 
 #[test]

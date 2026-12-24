@@ -193,6 +193,7 @@ pub(crate) fn record(value: &Value) -> Result<Option<Record>, crate::conversatio
                 || !state.component_images.is_empty()
                 || !state.reply_usage.is_empty()
                 || !state.task_contract.is_empty()
+                || !state.adopted_transcript.is_empty()
                 || state.total_input_tokens != 0
                 || state.total_output_tokens != 0
             {
@@ -329,20 +330,38 @@ impl Scan {
 
     pub(crate) fn observe(&mut self, line: &str) -> Result<(), crate::conversation_event::ConversationEventError> {
         let (envelope, value) = crate::conversation_event::decode_conversation_envelope_and_value(line)?;
+        self.observe_decoded(line, &FrameFacts::of(envelope, &value))
+    }
+
+    /// [`Scan::observe`] for a line `frames` has already decoded.
+    pub(crate) fn observe_in(
+        &mut self,
+        frames: &crate::log_frames::LogFrames<'_>,
+        line: &str,
+    ) -> Result<(), crate::conversation_event::ConversationEventError> {
+        self.observe_decoded(line, frames.facts(line)?.as_ref())
+    }
+
+    fn observe_decoded(
+        &mut self,
+        line: &str,
+        facts: &FrameFacts,
+    ) -> Result<(), crate::conversation_event::ConversationEventError> {
+        let envelope = &facts.envelope;
         if envelope.seq != self.last_seq.checked_add(1).ok_or_else(invalid)? {
             return Err(invalid());
         }
-        let record = record(&value)?;
+        let record = facts.record.as_ref().map_err(|error| *error)?;
         if record.is_some() && self.turn_open {
             return Err(invalid());
         }
-        match record {
+        match *record {
             Some(Record::Chunk {
                 instance,
                 index,
                 total_bytes,
                 checksum,
-                data,
+                ref data,
             }) => {
                 if self.canonical.is_some() {
                     return Err(invalid());
@@ -374,7 +393,7 @@ impl Scan {
                     return Err(invalid());
                 }
                 // record.validate() checks exact encoded length before base64 allocates a bounded chunk.
-                let decoded = trogonai_harness_text::base64::decode(&data).map_err(|_| invalid())?;
+                let decoded = trogonai_harness_text::base64::decode(data).map_err(|_| invalid())?;
                 if decoded.len() != length || ContentHash::of(&decoded) != checksum {
                     return Err(invalid());
                 }
@@ -387,7 +406,7 @@ impl Scan {
                 chunks,
                 total_bytes,
                 checksum,
-                predecessor,
+                ref predecessor,
                 ..
             }) => {
                 if self.canonical.is_some()
@@ -420,7 +439,7 @@ impl Scan {
                 if self.legacy_instance.is_some_and(|previous| previous > instance) {
                     return Err(invalid());
                 }
-                if let Some(publication) = value.get("component_publication") {
+                if let Some(publication) = &facts.publication {
                     self.observe_publication(publication)?;
                 }
                 self.canonical = Some(Publication {
@@ -428,15 +447,15 @@ impl Scan {
                     seq: envelope.seq,
                     end_bytes: self.bytes.checked_add(line.len() as u64).ok_or_else(invalid)?,
                     checkpoint,
-                    predecessor,
+                    predecessor: predecessor.clone(),
                 });
-                self.publication = value.get("component_publication").cloned();
+                self.publication = facts.publication.clone();
             }
             None => {
                 if self.pending.is_some() {
                     return Err(invalid());
                 }
-                if let Some(publication) = value.get("component_publication") {
+                if let Some(publication) = &facts.publication {
                     if self.canonical.is_some() {
                         return Err(invalid());
                     }
@@ -457,12 +476,38 @@ impl Scan {
     }
 
     pub(crate) fn text(text: &str) -> Result<Self, crate::conversation_event::ConversationEventError> {
+        Self::text_in(&crate::log_frames::LogFrames::lazy(text), text)
+    }
+
+    /// [`Scan::text`] over `text`, a prefix of the log `frames` decoded.
+    pub(crate) fn text_in(
+        frames: &crate::log_frames::LogFrames<'_>,
+        text: &str,
+    ) -> Result<Self, crate::conversation_event::ConversationEventError> {
         let mut scan = Self::default();
         for line in text.split_inclusive('\n') {
-            scan.observe(line)?;
+            scan.observe_in(frames, line)?;
         }
         scan.finish()?;
         Ok(scan)
+    }
+}
+
+/// What [`Scan::observe`] needs from one decoded frame.
+#[derive(Clone)]
+pub(crate) struct FrameFacts {
+    pub(crate) envelope: crate::conversation_event::ConversationEnvelope,
+    record: Result<Option<Record>, crate::conversation_event::ConversationEventError>,
+    publication: Option<Value>,
+}
+
+impl FrameFacts {
+    pub(crate) fn of(envelope: crate::conversation_event::ConversationEnvelope, value: &Value) -> Self {
+        Self {
+            envelope,
+            record: record(value),
+            publication: value.get("component_publication").cloned(),
+        }
     }
 }
 
@@ -648,7 +693,23 @@ struct EnvelopeEvidence {
     read_projection: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FRAME_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many frames this thread has parsed, for a test that holds a reader to
+/// reading each frame once. Every per-line parse of a log goes through
+/// [`envelope_evidence`], so the count is the number of times a log's lines
+/// were read as JSON.
+#[cfg(test)]
+pub(crate) fn frame_parses() -> u64 {
+    FRAME_PARSES.with(std::cell::Cell::get)
+}
+
 fn envelope_evidence(text: &str) -> Result<EnvelopeEvidence, crate::conversation_event::ConversationEventError> {
+    #[cfg(test)]
+    FRAME_PARSES.with(|count| count.set(count.get() + 1));
     if text.len() > crate::event_log::EVENT_FRAME_MAX_BYTES {
         return Err(invalid());
     }
@@ -710,7 +771,25 @@ pub(crate) fn recognizable_canonical_tail(
 }
 
 pub(crate) fn decode_json(text: &str) -> Result<Value, crate::conversation_event::ConversationEventError> {
-    let evidence = envelope_evidence(text)?;
+    decode_json_with(envelope_evidence(text)?, text)
+}
+
+/// [`is_read_projection_frame`] and [`decode_json`] of `text` from one parse.
+pub(crate) fn read_projection_and_json(
+    text: &str,
+) -> (bool, Result<Value, crate::conversation_event::ConversationEventError>) {
+    let evidence = envelope_evidence(text);
+    let read_projection = evidence.as_ref().is_ok_and(|evidence| evidence.read_projection);
+    (
+        read_projection,
+        evidence.and_then(|evidence| decode_json_with(evidence, text)),
+    )
+}
+
+fn decode_json_with(
+    evidence: EnvelopeEvidence,
+    text: &str,
+) -> Result<Value, crate::conversation_event::ConversationEventError> {
     if evidence.duplicate_schema {
         return Err(invalid());
     }

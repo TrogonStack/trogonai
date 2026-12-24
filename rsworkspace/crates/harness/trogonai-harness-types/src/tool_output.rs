@@ -174,4 +174,10 @@ pub struct ToolResultObservations {
     /// Usage reported by a provider-run tool.
     #[serde(default)]
     pub usage: Option<ToolUsage>,
+    /// The dynamic tool this call put in front of the model, for the calls that add one.
+    ///
+    /// Kept so a later turn, or a resumed one, can offer the same tools in the same order: a
+    /// tool list that changes between requests restarts the provider's prompt cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_dynamic_tool: Option<String>,
 }

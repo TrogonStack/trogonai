@@ -185,6 +185,22 @@ fn a_recorded_shell_run_was_a_command_unless_it_asked_for_a_tty() {
 }
 
 #[test]
+fn a_recorded_shell_session_run_reads_like_a_shell_run() {
+    assert!(is_captured_command_call(
+        "shell_session",
+        r#"{"action":"run","command":"printf ok","profile":"clean"}"#
+    ));
+    assert!(!is_captured_command_call(
+        "shell_session",
+        r#"{"action":"run","command":"vim","tty":true}"#
+    ));
+    assert!(!is_captured_command_call(
+        "shell_session",
+        r#"{"action":"interact","session_id":"shell-r","chars":"q"}"#
+    ));
+}
+
+#[test]
 fn a_tool_that_can_no_longer_be_called_still_reads_as_the_command_it_was() {
     assert!(is_captured_command_call("run_command", "{}"));
     assert!(!is_captured_command_call("read_file", "{}"));

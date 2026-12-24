@@ -18,8 +18,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use trogonai_harness_contracts::tool::ShellSession;
 use trogonai_harness_contracts::{ToolResultFailure, ToolResultStore};
-use trogonai_harness_host::private_state::PrivateDirHandle;
+use trogonai_harness_host::private_state::{LeafName, PrivateDirHandle, PrivateStore};
 use trogonai_harness_session::child_store::{
     ChildStoreError, ManagedChildKind, ManagedFile, ManagedName, ManagedStat, SessionChildCapability,
 };
@@ -35,10 +36,7 @@ mod constants;
 pub use constants::{
     FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, STORED_TEXT_MAX_BYTES,
 };
-use constants::{
-    READ_INLINE_THRESHOLD_BYTES, READ_TOOL, RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL,
-    WRITE_CANNOT_FAIL,
-};
+use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL};
 
 /// Text that could not name a stored result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -83,6 +81,10 @@ impl ResultHandle {
         stem.push('-');
         stem.push_str(&digest_prefix(tool_call_id));
         stem.push_str(RESULT_SUFFIX);
+        #[expect(
+            clippy::expect_used,
+            reason = "the stem was just built ending with RESULT_SUFFIX, which is not empty"
+        )]
         let handle = ArtifactHandle::new(stem, RESULT_SUFFIX)
             .expect("a handle built with its own suffix ends with it")
             .content_addressed(&ContentHash::of(text.as_bytes()));
@@ -122,9 +124,6 @@ pub enum PreparedResult {
 /// `store_available` is whether there is anywhere to put a large result. With
 /// nowhere to put one, even a large result is capped and kept, because a
 /// truncated result the model can read beats a handle nothing can resolve.
-///
-/// A file the model asked to read stays inline up to a higher threshold than
-/// other results; see [`READ_INLINE_THRESHOLD_BYTES`].
 #[must_use]
 pub fn prepare(
     store_available: bool,
@@ -135,7 +134,7 @@ pub fn prepare(
     inline_cap: usize,
 ) -> PreparedResult {
     if store_available {
-        if output_bytes > inline_threshold(tool_name) || durable_output.len() > inline_cap {
+        if output_bytes > LARGE_RESULT_THRESHOLD_BYTES || durable_output.len() > inline_cap {
             return stored_result(tool_call_id, tool_name, output_bytes, durable_output, inline_cap);
         }
         return externally_backed_inline_result(tool_call_id, tool_name, output_bytes, durable_output);
@@ -148,16 +147,10 @@ pub fn prepare(
     }
 }
 
-/// Above how many bytes this tool's result is filed out of line.
-fn inline_threshold(tool_name: &str) -> usize {
-    if tool_name == READ_TOOL {
-        READ_INLINE_THRESHOLD_BYTES
-    } else {
-        LARGE_RESULT_THRESHOLD_BYTES
-    }
-}
-
-fn externally_backed_inline_result(
+/// Prepares already sanitized text that fits the caller's inline budget.
+/// The handle stays in session memory for replay, outside the model's text.
+#[must_use]
+pub fn externally_backed_inline_result(
     tool_call_id: &str,
     tool_name: &str,
     output_bytes: usize,
@@ -224,7 +217,7 @@ impl PreparedResult {
 pub fn format_stored_result_output(handle: &ResultHandle, preview: &str, stored_bytes: usize) -> String {
     let handle = handle.as_str();
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "<tool_result_preview handle=\"{handle}\" stored_bytes=\"{stored_bytes}\">\n\
          {preview}\n\
@@ -232,8 +225,7 @@ pub fn format_stored_result_output(handle: &ResultHandle, preview: &str, stored_
          <tool_result_handle>{handle}</tool_result_handle>\n\
          Full result is stored outside session JSON. \
          Use read_tool_result with this handle to inspect a byte range or literal query."
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out
 }
 
@@ -356,8 +348,8 @@ impl ResultStoreError {
     }
 }
 
-fn image_handle_for(base: &ResultHandle) -> ResultHandle {
-    ResultHandle::parse(&format!("image-{}", base.as_str())).expect("image prefix preserves validity")
+fn image_handle_for(base: &ResultHandle) -> Result<ResultHandle, ResultStoreError> {
+    ResultHandle::parse(&format!("image-{}", base.as_str())).map_err(|_| ResultStoreError::InvalidImageHandle)
 }
 
 /// One image as it is filed, in the order its keys are written.
@@ -379,6 +371,7 @@ fn encode_tool_images(images: &[ToolImage]) -> Result<String, ResultStoreError> 
             data: &image.data,
         });
     }
+    #[expect(clippy::expect_used, reason = "a list of string fields always serializes as JSON")]
     let encoded = serde_json::to_string(&items).expect("tool images serialize as JSON");
     if encoded.len() > MAX_RESULT_FRAME_BYTES {
         return Err(ResultStoreError::ResultTooLarge);
@@ -401,7 +394,7 @@ pub async fn store_tool_images(
 ) -> Result<ResultHandle, ResultStoreError> {
     let encoded = encode_tool_images(images)?;
     let base = ResultHandle::for_call(call_id, tool_name, &encoded);
-    let handle = image_handle_for(&base);
+    let handle = image_handle_for(&base)?;
     store_at_handle(capability, &handle, &encoded).await?;
     Ok(handle)
 }
@@ -522,13 +515,12 @@ pub async fn read_by_range(
     let handle = handle.as_str();
     let total = text.len();
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "<tool_result handle=\"{handle}\" start_byte=\"{}\" end_byte=\"{safe_end}\" \
          total_bytes=\"{total}\">\n{window}\n</tool_result>",
         safe_start + 1
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     Ok(out)
 }
 
@@ -585,10 +577,11 @@ pub async fn search_by_query(
     }
     let text = read_stored_text(capability, handle).await?;
     let displayed_query = trogonai_harness_text::prefix_by_bytes(trimmed, PREVIEW_BYTES);
+    #[expect(clippy::expect_used, reason = "a string always serializes as JSON")]
     let quoted = serde_json::to_string(displayed_query).expect("a string is always JSON");
     let mut out = String::new();
-    writeln!(out, "<tool_result_query handle=\"{}\">", handle.as_str()).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "query: {quoted}").expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "<tool_result_query handle=\"{}\">", handle.as_str());
+    let _ = writeln!(out, "query: {quoted}");
     if displayed_query.len() < trimmed.len() {
         out.push_str("[query display truncated; matching uses the full query]\n");
     }
@@ -614,12 +607,12 @@ pub async fn search_by_query(
         if label.len() + line.len() + 1 > room {
             let end = backward_boundary(line, room.saturating_sub(label.len() + 1));
             if end > 0 {
-                writeln!(out, "{label}{}", &line[..end]).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "{label}{}", &line[..end]);
             }
             continuation = Some(start_byte + end);
             break;
         }
-        writeln!(out, "{label}{line}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{label}{line}");
     }
     if matches == 0 {
         out.push_str("(no matches)\n");
@@ -713,6 +706,7 @@ async fn read_stored_text(
 pub struct SessionToolResults {
     session_dir: Arc<dyn PrivateDirHandle>,
     display_session_path: String,
+    shell: Option<ShellSession>,
 }
 
 impl SessionToolResults {
@@ -722,7 +716,24 @@ impl SessionToolResults {
         Self {
             session_dir,
             display_session_path: display_session_path.into(),
+            shell: None,
         }
+    }
+
+    /// Grants an opted-in shell the current session's public model settings,
+    /// event log path and private recovery directory.
+    #[must_use]
+    pub fn with_shell_session(mut self, provider: &str, model: &str, reasoning: Option<&str>) -> Self {
+        let directory = std::path::Path::new(&self.display_session_path);
+        if directory.is_absolute() {
+            self.shell = Some(ShellSession {
+                log: directory.join(trogonai_harness_session::log_markers::EVENTS_FILE),
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                reasoning: reasoning.map(str::to_owned),
+            });
+        }
+        self
     }
 
     async fn holding(&self) -> Result<SessionChildCapability, ToolResultFailure> {
@@ -757,6 +768,25 @@ fn named(handle: &str) -> Result<ResultHandle, ToolResultFailure> {
 
 #[async_trait]
 impl ToolResultStore for SessionToolResults {
+    fn shell_session(&self) -> Option<&ShellSession> {
+        self.shell.as_ref()
+    }
+
+    async fn bash_output_directory(&self) -> Result<(PrivateStore, std::path::PathBuf), ToolResultFailure> {
+        if self.shell.is_none() {
+            return Err(ToolResultFailure::Refused(
+                "no private shell output directory".to_owned(),
+            ));
+        }
+        let name = LeafName::from_static(".bash-output");
+        let directory = PrivateStore::new(Arc::clone(&self.session_dir))
+            .child(&name)
+            .await
+            .map_err(|error| ToolResultFailure::Refused(error.to_string()))?;
+        let path = std::path::Path::new(&self.display_session_path).join(name.as_str());
+        Ok((directory, path))
+    }
+
     async fn read_window(
         &self,
         handle: &str,

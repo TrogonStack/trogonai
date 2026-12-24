@@ -3,6 +3,11 @@
 // Built for the CLI's own tests and, under the `test-support` feature, for
 // the interactive application's; each uses only part of it.
 #![cfg_attr(not(test), allow(dead_code))]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test fixtures fail the test that sets them up; no binary builds this module"
+)]
 
 mod constants;
 
@@ -29,7 +34,7 @@ use trogonai_harness_config::configured_provider::Registry as ConfiguredProvider
 use trogonai_harness_config::context_limits::{LimitSource, Limits, Name as ContextLimitName, Resolved};
 use trogonai_harness_config::diagnostics::{ConfigDiagnostic, ConfigDiagnosticCause, ConfigLayer};
 use trogonai_harness_config::layers::ConfigSource;
-use trogonai_harness_config::prompt::{ModelPromptOverlay, PromptPolicy};
+use trogonai_harness_config::prompt::PromptPolicy;
 use trogonai_harness_config::steps::MaxAgentSteps;
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_contracts::hook::ScopeKind;
@@ -90,15 +95,6 @@ pub(crate) fn test_mode_registry() -> Modes {
     Modes::new(mode_id("inspect"), ReadOnlyTools::default(), test_modes())
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct TestModelPromptOverlay;
-
-impl ModelPromptOverlay for TestModelPromptOverlay {
-    fn overlay_for(&self, model: &str) -> Option<&str> {
-        (model == "model").then_some("test model overlay")
-    }
-}
-
 /// Answers "no MCP runtime is available", unconditionally.
 pub(crate) fn test_no_mcp_runtime() -> LoadMcpRuntimeFn {
     Arc::new(|_capabilities| Ok(None))
@@ -138,7 +134,6 @@ pub struct TestAskConfigDeps {
     mode_registry: Modes,
     background_process_provider: UnavailableProcesses,
     url_opener: NoUrlOpener,
-    overlay: Arc<TestModelPromptOverlay>,
     configured_providers: ConfiguredProviderRegistry,
 }
 
@@ -180,7 +175,6 @@ impl TestAskConfigDeps {
             mode_registry: test_mode_registry(),
             background_process_provider: UnavailableProcesses,
             url_opener: NoUrlOpener,
-            overlay: Arc::new(TestModelPromptOverlay),
             configured_providers: ConfiguredProviderRegistry::default(),
         }
     }
@@ -217,8 +211,7 @@ impl TestAskConfigDeps {
             session_title_generation: true,
             run_modifiers: crate::surface::parse::LaunchModifiers::default(),
             secret_store: &self.secrets,
-            prompt_policy: PromptPolicy::new("system")
-                .with_overlay(Arc::clone(&self.overlay) as Arc<dyn ModelPromptOverlay>),
+            prompt_policy: PromptPolicy::new("system"),
             ignored_list_entries: Vec::new(),
             max_list_entries: 10,
             max_read_file_bytes: 1024,
@@ -326,7 +319,6 @@ pub(crate) struct ScriptedAskConfigDeps {
     mode_registry: Modes,
     background_process_provider: UnavailableProcesses,
     url_opener: NoUrlOpener,
-    overlay: Arc<TestModelPromptOverlay>,
     configured_providers: ConfiguredProviderRegistry,
 }
 
@@ -363,7 +355,6 @@ impl ScriptedAskConfigDeps {
             mode_registry: test_mode_registry(),
             background_process_provider: UnavailableProcesses,
             url_opener: NoUrlOpener,
-            overlay: Arc::new(TestModelPromptOverlay),
             configured_providers: ConfiguredProviderRegistry::default(),
         }
     }
@@ -400,8 +391,7 @@ impl ScriptedAskConfigDeps {
             session_title_generation: true,
             run_modifiers: crate::surface::parse::LaunchModifiers::default(),
             secret_store: &self.secrets,
-            prompt_policy: PromptPolicy::new("system")
-                .with_overlay(Arc::clone(&self.overlay) as Arc<dyn ModelPromptOverlay>),
+            prompt_policy: PromptPolicy::new("system"),
             ignored_list_entries: Vec::new(),
             max_list_entries: 10,
             max_read_file_bytes: 1024,
@@ -556,9 +546,14 @@ fn base_state(default_agent_step_limit: MaxAgentSteps) -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: default_agent_step_limit,
         subagent_step_limit: Default::default(),
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
+        session_history: false,
+        notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: true,
@@ -1138,10 +1133,10 @@ pub(crate) fn test_process_queued_prompt_checks_timeout() -> ProcessQueuedPrompt
     })
 }
 
-/// So `terminal` is absent rather than advertised, the provider-form `gateway.perplexity_search` declaration is absent because the `web_search` that carries it is, and `custom_tool_guidance` is empty rather than `web_search`'s description because `web_search` and `web_fetch` are the only two tools that contribute any and neither is in the shipped registry. Asserting that is what keeps the difference visible: the day `ask` assembles its runtime tools, these three assertions fail and say so.
+/// Asserts that an unattended run tells the model which tools it holds back.
 ///
-/// `run_command` is absent in both, for the same reason in both: no tool
-/// answers to that name.
+/// Which tools the turn's first provider request carries is asserted against
+/// that request itself, in `run/tests.rs`.
 #[must_use]
 pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPromptFn<OfflineTransport> {
     Rc::new(|ctx, sink, _lifecycle, cfg, _job| {
@@ -1151,40 +1146,23 @@ pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPro
                 "a headless ask has no semantic presentation to publish to"
             );
             assert_eq!(ctx.mode_id, "inspect");
-            assert_ne!(cfg.advertised_tools_json, "[]");
-            assert!(cfg.advertised_tools_json.contains("\"name\":\"read_file\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"run_command\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"terminal\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"web_search\""));
-            assert!(!cfg.advertised_tools_json.contains("gateway.perplexity_search"));
             for held_back in ["memory", "semantic_search", "open_file"] {
-                assert!(
-                    !cfg.advertised_tools_json.contains(&format!("\"name\":\"{held_back}\"")),
-                    "an unattended run does not offer {held_back}"
-                );
                 assert!(
                     cfg.preamble.custom_tool_guidance.contains(&format!("`{held_back}`")),
                     "the model is told {held_back} is not offered"
                 );
             }
-            assert_eq!(cfg.preamble.model_overlay.as_deref(), Some("test model overlay"));
             test_push_assistant_text(ctx, "assistant text").await;
             Ok(())
         })
     })
 }
 
-/// Asserts that `--tools all` offers the tools an unattended run holds back, and says nothing about them.
+/// Asserts that `--tools all` says nothing about held-back tools, since it holds none back.
 #[must_use]
 pub(crate) fn test_process_queued_prompt_checks_every_tool_is_offered() -> ProcessQueuedPromptFn<OfflineTransport> {
     Rc::new(|ctx, _sink, _lifecycle, cfg, _job| {
         Box::pin(async move {
-            for name in ["memory", "semantic_search", "open_file", "read_file"] {
-                assert!(
-                    cfg.advertised_tools_json.contains(&format!("\"name\":\"{name}\"")),
-                    "--tools all offers {name}"
-                );
-            }
             assert_eq!(cfg.preamble.custom_tool_guidance, "");
             test_push_assistant_text(ctx, "assistant text").await;
             Ok(())
@@ -1200,8 +1178,6 @@ pub(crate) fn test_process_queued_prompt_checks_injected_tool_set() -> ProcessQu
                 sink.is_none(),
                 "a headless ask has no semantic presentation to publish to"
             );
-            assert!(cfg.advertised_tools_json.contains("\"name\":\"read_file\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"run_command\""));
             assert_eq!(cfg.preamble.custom_tool_guidance, "");
             let registry = ctx.tool_registry();
             assert!(

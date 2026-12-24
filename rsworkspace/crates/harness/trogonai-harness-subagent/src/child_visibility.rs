@@ -59,7 +59,7 @@ pub async fn capability_has_managed_child_marker(
     if capability
         .open_file_read_only(
             ManagedChildKind::SubagentControl,
-            &ManagedName::new(OWNER_MARKER_FILE).expect("a fixed file name"),
+            &const { ManagedName::from_static(OWNER_MARKER_FILE) },
         )
         .await
         .is_ok()
@@ -70,7 +70,7 @@ pub async fn capability_has_managed_child_marker(
     let legacy = match capability
         .open_file_read_only(
             ManagedChildKind::SubagentControl,
-            &ManagedName::new(LEGACY_CONTROL_FILE).expect("a fixed file name"),
+            &const { ManagedName::from_static(LEGACY_CONTROL_FILE) },
         )
         .await
     {
@@ -134,13 +134,13 @@ pub async fn mark_child_session(
 ) -> Result<(), ChildVisibilityError> {
     let payload = format!(
         "{{\"schema_version\":1,\"parent_id\":{}}}",
-        serde_json::to_string(parent_id.as_str()).expect("a session id is json")
+        serde_json::Value::from(parent_id.as_str())
     );
     let mut capability = sessions.open_subagent_control_writable(child_id).await?;
     capability
         .atomic_replace(
             ManagedChildKind::SubagentControl,
-            &ManagedName::new(OWNER_MARKER_FILE).expect("a fixed file name"),
+            &const { ManagedName::from_static(OWNER_MARKER_FILE) },
             payload.as_bytes(),
         )
         .await?;

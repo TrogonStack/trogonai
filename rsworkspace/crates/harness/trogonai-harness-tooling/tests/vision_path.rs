@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a vision call is judged against, asked about, and authorized for.
 
 use futures_executor::block_on;

@@ -9,8 +9,8 @@ pub const READ_FILE_DESCRIPTION: &str = concat!(
 /// `read_file`: the argument schema.
 pub const READ_FILE_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
-    r#""path":{"type":"string","description":"File path."},"#,
-    r#""start_line":{"type":"integer","minimum":1,"description":"1-based first line; defaults to 1."},"#,
+    r#""path":{"type":"string"},"#,
+    r#""start_line":{"type":"integer","minimum":1,"description":"1-based; defaults to 1."},"#,
     r#""line_count":{"type":"integer","minimum":1,"description":"Number of lines; bounded."}"#,
     r#"},"required":["path"]}"#
 );
@@ -45,8 +45,8 @@ pub const GLOB_FILES_DESCRIPTION: &str = concat!(
 pub const GLOB_FILES_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
     r#""pattern":{"type":"string","description":"Glob pattern, such as src/**/*.rs or *.md."},"#,
-    r#""path":{"type":"string","description":"Optional search root; defaults to the current directory."},"#,
-    r#""mode":{"type":"string","enum":["matches","count"],"description":"matches for sample paths, or count for an exact count."}"#,
+    r#""path":{"type":"string","description":"Search root; defaults to the current directory."},"#,
+    r#""mode":{"type":"string","enum":["matches","count"],"description":"count gives an exact count."}"#,
     r#"},"required":["pattern"]}"#
 );
 
@@ -75,7 +75,7 @@ pub const OPEN_FILE_SCHEMA: &str = concat!(
 );
 
 /// `workspace_execute`: what the model is told the tool does.
-pub const WORKSPACE_EXECUTE_DESCRIPTION: &str = "Execute a command in the host workspace";
+pub const WORKSPACE_EXECUTE_DESCRIPTION: &str = "Run one shell command in the host workspace and return its exit status and output. Calls go through approval, and the host bounds the command's time and output and replaces its environment. timeoutMs is an optional time limit in milliseconds; the host may apply a shorter one. When NOT to use: reading, writing or editing files when file tools are offered.";
 
 /// `workspace_execute`: the argument schema.
 pub const WORKSPACE_EXECUTE_SCHEMA: &str = concat!(

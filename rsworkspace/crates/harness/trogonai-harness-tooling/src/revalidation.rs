@@ -54,6 +54,7 @@ pub enum RevalidationError {
 /// Returns [`RevalidationError`] when the call cannot be put down the ladder,
 /// when its targets cannot be judged, or when a vision call's arguments no
 /// longer describe the files it was authorized to read.
+#[expect(clippy::expect_used, reason = "canonical arguments are JSON built here")]
 pub async fn revalidate_live_action<'mutation>(
     admission: &ResolvedAdmission<'_>,
     call: &ToolCall,
@@ -62,14 +63,18 @@ pub async fn revalidate_live_action<'mutation>(
     authority: &ToolExecutionAuthority<'_>,
     human_approval: HumanApprovalProvenance,
 ) -> Result<PermissionOutcome<'mutation>, RevalidationError> {
-    let widened: SessionGrants;
-    let grants = if human_approval == HumanApprovalProvenance::None {
-        admission.grants
+    let answered: SessionGrants;
+    let answered_now = if human_approval == HumanApprovalProvenance::None {
+        admission.answered_now
     } else {
-        widened = exact_approval_grants(admission.judgement, call, arguments, admission.grants, authority).await?;
-        &widened
+        answered =
+            exact_approval_grants(admission.judgement, call, arguments, &SessionGrants::new(), authority).await?;
+        Some(&answered)
     };
-    let reread = ResolvedAdmission { grants, ..*admission };
+    let reread = ResolvedAdmission {
+        answered_now,
+        ..*admission
+    };
     let outcome = match authority {
         ToolExecutionAuthority::ScopedRead(expected) => {
             let mut canonical_arguments = arguments.clone();

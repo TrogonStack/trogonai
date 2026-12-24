@@ -12,7 +12,7 @@ use trogonai_harness_permissions::CommandShell;
 use trogonai_harness_text::ModelScalar;
 use trogonai_harness_workspace::{CivilDate, GitInfo, GitReader};
 
-use crate::constants::{SHELL_VARIABLES, UNAVAILABLE, UNKNOWN, WRITE_CANNOT_FAIL};
+use crate::constants::{SHELL_VARIABLES, UNAVAILABLE, UNKNOWN};
 
 /// The workspace an embedding host describes for itself.
 ///
@@ -104,7 +104,7 @@ pub async fn turn_context_fragment_for_host(
     };
 
     let mut fragment = String::new();
-    write!(
+    let _ = write!(
         fragment,
         concat!(
             "<trogonai-turn-context>\n",
@@ -123,8 +123,7 @@ pub async fn turn_context_fragment_for_host(
         operating_system = host.operating_system_text(),
         date = today_utc(host.clock()),
         home = scalar(&shown(&workspace.home)),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     fragment
 }
 
@@ -142,7 +141,7 @@ fn write_fragment(
     let home = home_directory(environment);
 
     let mut fragment = String::new();
-    write!(
+    let _ = write!(
         fragment,
         concat!(
             "<trogonai-turn-context>\n",
@@ -159,17 +158,16 @@ fn write_fragment(
         shell = scalar(shell.as_deref().unwrap_or(UNKNOWN)),
         date = today_utc(host.clock()),
         home = scalar(home.as_deref().unwrap_or(UNKNOWN)),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 
     if let Some(head) = &git.head {
-        writeln!(fragment, "git_branch: {}", scalar(&head.to_string())).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(fragment, "git_branch: {}", scalar(&head.to_string()));
     }
-    writeln!(fragment, "git_worktree: {}", git.worktree.label()).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(fragment, "git_worktree: {}", git.worktree.label());
     if let Some(remote) = &git.remote {
-        writeln!(fragment, "github_repo: {}", scalar(&remote.repo())).expect(WRITE_CANNOT_FAIL);
-        writeln!(fragment, "repo_name: {}", scalar(remote.name())).expect(WRITE_CANNOT_FAIL);
-        writeln!(fragment, "github_host: {}", scalar(remote.host())).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(fragment, "github_repo: {}", scalar(&remote.repo()));
+        let _ = writeln!(fragment, "repo_name: {}", scalar(remote.name()));
+        let _ = writeln!(fragment, "github_host: {}", scalar(remote.host()));
     }
     fragment.push_str("</trogonai-turn-context>");
     fragment

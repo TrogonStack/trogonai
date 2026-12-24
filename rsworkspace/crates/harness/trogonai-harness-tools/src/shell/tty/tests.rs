@@ -42,6 +42,7 @@ fn an_explicit_shell_path_is_used_for_tty_runs() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         Some(Path::new("/bin/bash")),
@@ -66,6 +67,7 @@ fn a_profile_resolves_through_the_permission_shell() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         Some(Path::new("/bin/bash")),
@@ -220,6 +222,7 @@ fn a_tty_run_with_wiring_reaches_the_terminal_host_instead_of_answering_unavaila
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         };
         let login_shell = Path::new("/bin/bash");
@@ -294,6 +297,7 @@ fn ended_terminal_input(action: Action, chars: Option<&str>) -> Input {
         reload: false,
         session_id: Some(ENDED_TERMINAL.to_owned()),
         chars: chars.map(str::to_owned),
+        keys: Vec::new(),
         force: false,
     }
 }
@@ -350,4 +354,45 @@ fn a_stop_of_an_ended_owner_answers_lost_without_reaching_a_host() {
     .expect("a lost terminal answers from what was indexed");
 
     assert_owner_ended(&answered.body);
+}
+
+fn mid_wait_read(state: SnapshotState, output: &[u8], repainted: bool) -> managed_observer::Observation {
+    managed_observer::Observation {
+        state,
+        output: output.to_vec(),
+        replay_output: output.to_vec(),
+        next_cursor: TtyCursor::default(),
+        output_incomplete: false,
+        timed_out: false,
+        repainted,
+    }
+}
+
+#[test]
+fn a_read_partway_through_a_wait_does_not_finish_the_entry() {
+    let mut observed = mid_wait_read(
+        SnapshotState::Completed(trogonai_harness_tooling::command_contract::CommandStatus::ExitCode(0)),
+        b"done\n",
+        false,
+    );
+    let mut repainted = false;
+
+    mid_wait_view(&mut observed, &mut repainted);
+
+    assert_eq!(observed.state, SnapshotState::Running);
+    assert_eq!(observed.output, b"done\n");
+}
+
+#[test]
+fn reads_after_a_repaint_show_no_bytes_even_without_an_escape() {
+    let mut repainted = false;
+    let mut first = mid_wait_read(SnapshotState::Running, b"\x1b[2J\x1b[", true);
+    mid_wait_view(&mut first, &mut repainted);
+    let mut continuation = mid_wait_read(SnapshotState::Running, b"1;1Hframe", false);
+
+    mid_wait_view(&mut continuation, &mut repainted);
+
+    assert!(first.output.is_empty());
+    assert!(continuation.output.is_empty());
+    assert_eq!(continuation.replay_output, b"1;1Hframe");
 }

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! What a session is called, where that puts it on disk, and what each stored
 //! turn says about itself.
 //!
@@ -15,6 +16,7 @@
     )
 )]
 
+pub mod adopted_transcript;
 pub mod authority;
 mod canonical_checkpoint;
 pub mod catalog;
@@ -35,6 +37,7 @@ pub mod conversation_writer;
 pub mod discovery;
 pub mod display_metadata;
 pub mod doctor;
+mod doctor_recovered_copies;
 pub mod durable;
 pub mod durable_state;
 pub mod durable_state_codec;
@@ -55,12 +58,14 @@ pub mod legacy_background_migration;
 pub mod listing;
 pub mod loaded_writable;
 pub mod log;
+mod log_frames;
 pub mod log_markers;
 mod logical_read;
 pub mod migration;
 pub mod native_embed;
 pub mod native_writable;
 pub mod pristine;
+pub mod project_transcripts;
 pub mod projection;
 pub mod prompt_history;
 pub mod prompt_history_runtime;
@@ -97,11 +102,20 @@ pub mod web_fetch_artifacts;
 pub mod writable;
 pub mod writable_last;
 
+#[cfg(test)]
+extern crate self as trogonai_harness_session;
+
+/// Writes the old event-log sessions the reading tests open.
+#[cfg(test)]
+#[path = "../tests/support/event_log_session.rs"]
+mod event_log_session;
+
 pub use catalog::{
     ActivityAge, LoadState, ResumeFailure, UNKNOWN_WORKSPACE, filtered_count, summary_at, workspace_path,
 };
 pub use context_history::{
-    ContextHistoryError, context_history_range, prepare_compacted_history, raw_history_turn_count,
+    ContextHistoryError, context_history_range, keep_recent_history_cut, prepare_compacted_history,
+    raw_history_turn_count,
 };
 pub use conversation_history::{
     ConversationHistoryError, ConversationHistoryReader, load_conversation_archive, load_conversation_history_range,
@@ -159,8 +173,7 @@ pub use history_messages::{
 };
 pub use history_report::{history_turn_report_json, write_history_turn_text};
 pub use latest_publish::{
-    HeldCommitWait, InstallLifecycleError, LatestPointerLifecycle, latest_cache_lifecycle, publish_latest_pointer,
-    publish_recovered_latest_pointer, repair_latest_pointer,
+    HeldCommitWait, publish_latest_pointer, publish_recovered_latest_pointer, repair_latest_pointer,
 };
 pub use layout::{
     SESSION_JSON_FILE, SESSION_SUMMARY_FILE, WorkspaceRoot, generate_session_id, generate_terminal_session_id,
@@ -168,8 +181,8 @@ pub use layout::{
 pub use listing::{
     IndexWriteError, InvalidSessionListLimit, InvalidSessionListLimitError, NoLatestSession, NoLatestSessionError,
     SESSION_LIST_MAX_LIMIT, invalidate_index, latest_summary, latest_workspace_summary, list, list_for_workspace,
-    list_page, list_resumable_page, list_resumable_search_page, list_workspace_page, load_history_page,
-    refresh_missing_display_metadata, relationship_migration_candidates, scan, set_indexed_title,
+    list_page, list_resumable_page, list_resumable_search_page, list_resumable_sessions_page, list_workspace_page,
+    load_history_page, refresh_missing_display_metadata, relationship_migration_candidates, scan, set_indexed_title,
     subagent_control_candidates,
 };
 pub use loaded_writable::{
@@ -177,9 +190,8 @@ pub use loaded_writable::{
     open_conversation_writable_session,
 };
 pub use migration::{
-    CanonicalError, MigrationCanonical, MigrationPreferenceSource, SchemaV3Import, SourceLength,
-    build_migration_canonical, encode_migration_manifest, legacy_to_durable_state, load_schema_v3_read_only,
-    migrated_source_bytes, migrated_source_schema_version, replay_migration_events, validate_migration_target,
+    MigrationPreferenceSource, SchemaV3Import, SourceLength, legacy_to_durable_state, load_schema_v3_read_only,
+    migrated_source_bytes, migrated_source_schema_version,
 };
 pub use native_embed::{
     NativeEmbedSessionMetadata, NativeEmbedSessionStore, NativeEmbedSessionStoreError, NativeEmbedStoredSession,
@@ -257,11 +269,14 @@ pub use title_generation::{
     sanitize_generated_title, should_generate,
 };
 pub use turn::{
-    ConflictingWorkId, ConflictingWorkIdError, INTERRUPTED_BEFORE_COMPLETION_OUTPUT, INTERRUPTED_TOOL_OUTPUT,
-    INTERRUPTED_TURN_CONTEXT, WorkIdAssociation, answer_interrupted_calls, copy_work_id_to_turn,
-    decide_work_id_association, history_turn_work_id, interrupted_turn_notice, project_snapshot_locator,
+    AWAITING_APPROVAL_TOOL_OUTPUT, ConflictingWorkId, ConflictingWorkIdError, INTERRUPTED_BEFORE_COMPLETION_OUTPUT,
+    INTERRUPTED_TOOL_OUTPUT, INTERRUPTED_TURN_CONTEXT, WorkIdAssociation, answer_interrupted_calls,
+    copy_work_id_to_turn, decide_work_id_association, history_turn_work_id, interrupted_turn_notice,
+    project_snapshot_locator, reanswer_call,
 };
 pub use turn_authority::{TurnAuthority, parse_turn_authority, turn_authority_json};
 
 mod constants;
 mod format_requirement;
+mod own_names;
+mod plain_json;

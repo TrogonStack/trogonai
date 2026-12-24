@@ -264,7 +264,7 @@ impl BridgeSettings {
         let raw_prefix =
             non_blank_var(env, acp_nats::ENV_ACP_PREFIX).unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());
         let acp_prefix = AcpPrefix::new(raw_prefix)?;
-        let acp = acp_nats::Config::with_prefix(acp_prefix, NatsConfig::from_env(env));
+        let acp = acp_nats::Config::new(acp_prefix, NatsConfig::from_env(env));
 
         Ok(Self {
             acp,

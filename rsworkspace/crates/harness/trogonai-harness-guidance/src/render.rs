@@ -8,7 +8,6 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value};
 
 use crate::check::{Report, Severity};
-use crate::constants::WRITE_CANNOT_FAIL;
 use crate::scan::DocumentKind;
 
 /// One line per finding, an indented hint under each, and a summary.
@@ -16,7 +15,8 @@ use crate::scan::DocumentKind;
 pub fn text(report: &Report) -> String {
     let mut out = String::new();
     for finding in &report.findings {
-        writeln!(
+        // Writing into a String cannot fail.
+        let _ = writeln!(
             out,
             "{}:{}:{}: {}[{}]: {}",
             finding.path.display(),
@@ -25,10 +25,9 @@ pub fn text(report: &Report) -> String {
             finding.severity().as_str(),
             finding.code.as_str(),
             finding.message
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(hint) = &finding.hint {
-            writeln!(out, "  hint: {hint}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "  hint: {hint}");
         }
     }
     if !report.findings.is_empty() {

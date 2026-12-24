@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The interactive terminal application, built as the `trogonai-tui` binary.
 //!
 //! The application links `trogonai-harness-cli` as a library and hands its

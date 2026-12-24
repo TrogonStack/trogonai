@@ -42,8 +42,8 @@ pub fn compaction_quality_corpus() -> Vec<CompactionQualityCase> {
             name: "failed_tool_result",
             description: "a failed tool call described as a success is marked",
             source: vec![Message::tool_result(
-                ToolCallId::new("call-tests").expect("valid id"),
-                ToolName::new("run_tests").expect("valid name"),
+                const { ToolCallId::from_static("call-tests") },
+                const { ToolName::from_static("run_tests") },
                 "2 tests failed",
                 ToolStatus::Error,
             )],
@@ -55,8 +55,8 @@ pub fn compaction_quality_corpus() -> Vec<CompactionQualityCase> {
             description: "a fact grounded only in retained context is not falsely unsupported",
             source: vec![Message::user("Continue the refactor.")],
             retained: vec![Message::tool_result(
-                ToolCallId::new("call-edit").expect("valid id"),
-                ToolName::new("edit_file").expect("valid name"),
+                const { ToolCallId::from_static("call-edit") },
+                const { ToolName::from_static("edit_file") },
                 "wrote crates/core/agent/trogonai_harness_agent/src/parser.rs",
                 ToolStatus::Success,
             )],

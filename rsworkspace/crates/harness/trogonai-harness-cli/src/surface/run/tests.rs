@@ -736,9 +736,14 @@ fn startup_state_stub() -> trogonai_harness_agent::startup_state::StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: MaxAgentSteps::Unbounded,
         subagent_step_limit: Default::default(),
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
+        session_history: false,
+        notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: true,
@@ -2148,6 +2153,52 @@ fn dispatch_sessions_with_an_empty_page_renders_success() {
     assert_eq!(result, RunResult::HandledSuccess);
     assert!(stderr.borrow().is_empty());
     assert!(!stdout.borrow().is_empty());
+}
+
+/// Lists sessions through [`dispatch_sessions`] from a fake page with one
+/// session, and returns what it printed.
+fn listed_sessions(has_more: bool, arguments: &[String]) -> String {
+    let stdout = Rc::new(RefCell::new(Vec::new()));
+    let stderr = Rc::new(RefCell::new(Vec::new()));
+    let mut deps = deps_with_realpath(Rc::clone(&stderr), Rc::clone(&stdout));
+    deps.list_sessions_page = Rc::new(move |_, _, _, _| {
+        Ok(SessionListPage {
+            summaries: vec![session_summary_stub("only-session")],
+            has_more,
+            skipped_invalid: 0,
+        })
+    });
+
+    let result = dispatch_sessions(&deps, catalog(), arguments);
+
+    assert_eq!(result, RunResult::HandledSuccess);
+    assert!(stderr.borrow().is_empty());
+    stdout.borrow().concat()
+}
+
+#[test]
+fn the_last_page_of_sessions_says_nothing_about_more_sessions() {
+    let text = listed_sessions(false, &[]);
+
+    assert!(text.contains("[sessions] 1 saved"), "{text}");
+    assert!(!text.contains("more saved sessions"), "{text}");
+}
+
+#[test]
+fn the_last_page_of_sessions_as_json_leaves_out_has_more_and_next_cursor() {
+    let json = listed_sessions(false, &["--json".to_owned()]);
+
+    assert!(json.contains("\"count\":1"), "{json}");
+    assert!(!json.contains("has_more"), "{json}");
+    assert!(!json.contains("next_cursor"), "{json}");
+}
+
+#[test]
+fn a_page_with_sessions_after_it_hands_back_the_cursor_for_the_next_page() {
+    let json = listed_sessions(true, &["--json".to_owned()]);
+
+    assert!(json.contains("\"has_more\":true"), "{json}");
+    assert!(json.contains("\"next_cursor\":\"v1:"), "{json}");
 }
 
 #[test]

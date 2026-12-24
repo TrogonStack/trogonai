@@ -26,16 +26,17 @@ use trogonai_harness_agent::startup_state::{
 };
 use trogonai_harness_agent::worker_runtime::WorkerRuntime;
 use trogonai_harness_auth::{
-    AuthMode, CredentialResolver, LoadMode, MISSING_CREDENTIAL_MESSAGE, NoOAuthTransport, SelectedCredential,
-    SessionStore as AuthSessionStore, catalog_access_for_credential, catalog_access_for_credential_and_account,
-    missing_credential_message,
+    AuthMode, CredentialResolver, LoadMode, NoOAuthTransport, SelectedCredential, SessionStore as AuthSessionStore,
+    catalog_access_for_credential, catalog_access_for_credential_and_account, missing_credential_message,
 };
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_config::context_limits::Limits;
 use trogonai_harness_config::{ConfigPaths, ConfigSource, OpenMode, PathsError, Store, StoreError, StoreHost};
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::provider::{StreamProvider, ToolChoice};
-use trogonai_harness_contracts::{ExecutionAdmission, ExecutionPolicyDisposition, ExecutionTerminal, OperationId};
+use trogonai_harness_contracts::{
+    ExecutionAdmission, ExecutionPolicy, ExecutionPolicyDisposition, ExecutionTerminal, OperationId,
+};
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogOutcome};
 use trogonai_harness_gateway::{
     CatalogCapabilities, CatalogLoader, CatalogRequest, CatalogView, FailureCategory, capabilities::Cancelled,
@@ -48,12 +49,10 @@ use trogonai_harness_mcp::elicitation::Capabilities;
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_session::writable::commit::CommitError;
-use trogonai_harness_session::{DurableHistory, ReplacementReason};
-use trogonai_harness_skills::{ROOT_POLICY, SkillRuntime, trace_diagnostics};
+use trogonai_harness_skills::{ROOT_POLICY, SkillHost, SkillRuntime, trace_diagnostics};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
     CacheLimits, HookRuntime, HookRuntimeView, Modes, SearchProvider, WebFetchCache, WebSearchRuntime,
@@ -66,8 +65,8 @@ use trogonai_harness_workspace::root::WorkspaceRoot;
 
 use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{
-    AsyncByteSource, ByteSource, CapabilityRejection, FrameSink, LineRead, Message, ModelCapability, Reader, RequestId,
-    RpcError, Writer, error_code, parse_message,
+    AsyncByteSource, ByteSource, CapabilityRejection, ErrorData, FrameSink, LineRead, Message, ModelCapability, Reader,
+    RequestId, RpcError, Writer, error_code, parse_message,
 };
 use crate::kernel_checkpoint::{self, KernelCheckpointError};
 use crate::legacy_url::PendingLegacyUrls;
@@ -466,21 +465,34 @@ pub async fn refresh_model_catalog_for_options<Transport: HttpTransport>(
             state.cfg.gateway_models_path.clone(),
         )
     };
-    let Some(api_key) = api_key else {
-        return Ok(());
+    // A host-managed catalog owns its authentication. It can describe the
+    // model before the first turn even when there is no local credential.
+    let (loader, access) = match &state.cfg.model_catalog {
+        Some(source) => (
+            CatalogLoader::new(source.as_ref()),
+            trogonai_harness_auth::CatalogAccess::HostManaged,
+        ),
+        None => {
+            let Some(api_key) = api_key.as_ref() else {
+                return Ok(());
+            };
+            (
+                loader,
+                catalog_access_for_credential(credential_source, api_key, gateway_team.as_deref()),
+            )
+        }
     };
-    let access = catalog_access_for_credential(credential_source, &api_key, gateway_team.as_deref());
     let request = CatalogRequest {
         access,
         endpoint: endpoint.as_str(),
         view: CatalogView::Full,
     };
     let mut capability_resolver = std::mem::take(&mut state.connection.borrow_mut().capability_resolver);
-    capability_resolver
+    let result = capability_resolver
         .refresh_if_due(&loader, &request, state.host.clock.as_ref())
-        .await?;
+        .await;
     state.connection.borrow_mut().capability_resolver = capability_resolver;
-    Ok(())
+    result
 }
 
 /// `handleKernelCheckpoint`.
@@ -499,11 +511,13 @@ pub(crate) fn handle_kernel_checkpoint<Transport: HttpTransport + Clone + 'stati
             );
         }
     };
-    let active_id = state.active_session.as_ref().map(|active| active.session_id.as_str());
-    if active_libtrogonai_session(active_id, params).is_none() {
+    let Some(active) = state
+        .active_session
+        .as_ref()
+        .filter(|active| active_libtrogonai_session(Some(active.session_id.as_str()), params).is_some())
+    else {
         return write_error(state, msg, error_code::INVALID_PARAMS, "Unknown libtrogonai session");
-    }
-    let active = state.active_session.as_ref().expect("checked above");
+    };
     let history = active.runtime.borrow().snapshot_history();
     let usage = *active.kernel_turn_usage.borrow();
     let context = checkpoint_context(state);
@@ -772,10 +786,9 @@ pub(crate) async fn handle_kernel_steer<Transport>(
                     return write_error(state, msg, error_code::INVALID_PARAMS, error.to_string());
                 }
             },
-            operation: Some(
-                trogonai_harness_agent::portable_journal::JournalOperationId::new(operation_id.as_str())
-                    .expect("validated operation identity"),
-            ),
+            operation: Some(trogonai_harness_agent::portable_journal::JournalOperationId::from(
+                &operation_id,
+            )),
             kind: trogonai_harness_agent::portable_journal::InputKind::Steer,
             text: text.to_owned(),
         };
@@ -1173,7 +1186,7 @@ pub struct SharedWriter(Arc<Mutex<Writer<Box<dyn FrameSink>>>>);
 mod constants;
 mod responses;
 use crate::checkpoint_context::{CheckpointContext, CheckpointModel, CheckpointProducer, ToolSchemaDigest};
-use constants::{APP_VERSION, MISSING_CONFIGURED_CREDENTIAL_MESSAGE, WRITER_LOCK_POISONED};
+use constants::{APP_VERSION, WRITER_LOCK_POISONED};
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 
 impl SharedWriter {
@@ -1188,6 +1201,10 @@ impl SharedWriter {
     /// # Panics
     ///
     /// Panics when the lock is poisoned or a frame is already being written.
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
     pub fn lock(&self) -> MutexGuard<'_, Writer<Box<dyn FrameSink>>> {
         self.0.lock().expect(WRITER_LOCK_POISONED)
     }
@@ -1210,17 +1227,6 @@ pub struct ActivePrompt {
     pub lifecycle: crate::prompt_lifecycle::PromptLifecycle,
     /// The operation the prompt named, which a retry of it names too.
     pub operation: Option<OperationId>,
-}
-
-/// Why the active session's final state did not reach its log.
-#[derive(Debug, Error)]
-pub enum FlushError {
-    /// The session's history no longer describes a context window.
-    #[error("the session's history could not be written as it stands")]
-    InvalidHistory,
-    /// The session directory refused or lost the write.
-    #[error(transparent)]
-    Commit(#[from] CommitError),
 }
 
 /// What `initialize` resolved and the runtimes the connection keeps, shared
@@ -1292,12 +1298,23 @@ pub struct Connection {
     pub agent_step_limit: MaxAgentSteps,
     /// The cap on one turn of a child session, beside the connection's own.
     pub subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of one root session may run a turn at once.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens one session may spend across all its turns.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub notes_review: bool,
+    /// Whether an idle session keeps an Anthropic provider's five-minute
+    /// prompt cache warm.
+    pub prompt_cache_keepalive: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1393,9 +1410,14 @@ impl Connection {
             saved_models: trogonai_harness_config::ModelPreferences::new(),
             agent_step_limit: MaxAgentSteps::Unbounded,
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+            turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            notes_review: false,
+            prompt_cache_keepalive: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -1443,8 +1465,6 @@ pub struct ServerState<Transport> {
     /// each one waits here, unanswered, until the turn before it has ended,
     /// and is answered when its own message is accepted.
     pub held_prompts: VecDeque<Message>,
-    /// Whether the loop ends after the frame being handled.
-    pub terminate_connection: bool,
     /// Requests sent to the client and not yet answered.
     pub outbound: Arc<OutboundRequests>,
     /// Legacy URL interactions the client has not completed.
@@ -1494,7 +1514,6 @@ impl<Transport> ServerState<Transport> {
             active_session: None,
             active_prompt: None,
             held_prompts: VecDeque::new(),
-            terminate_connection: false,
             outbound: Arc::new(OutboundRequests::new()),
             legacy_urls,
             allow_libtrogonai_capabilities: false,
@@ -1615,12 +1634,11 @@ impl<Transport> ServerState<Transport> {
         let Some(requested) = cancelled_request_id(params).and_then(request_id_from_value) else {
             return;
         };
-        if let Some(position) = self
+        let position = self
             .held_prompts
             .iter()
-            .position(|held| held.id.as_ref().is_some_and(|id| request_ids_equal(id, &requested)))
-        {
-            let held = self.held_prompts.remove(position).expect("the position was just found");
+            .position(|held| held.id.as_ref().is_some_and(|id| request_ids_equal(id, &requested)));
+        if let Some(held) = position.and_then(|position| self.held_prompts.remove(position)) {
             self.answer_cancelled(&held);
             return;
         }
@@ -1683,13 +1701,13 @@ impl<Transport> ServerState<Transport> {
     pub fn reap_active_prompt_if_ready(&mut self) -> Result<(), String> {
         let waker = futures_util::task::noop_waker_ref();
         let mut cx = std::task::Context::from_waker(waker);
-        let Some(prompt) = self.active_prompt.as_mut() else {
+        let Some(mut prompt) = self.active_prompt.take() else {
             return Ok(());
         };
         let std::task::Poll::Ready(outcome) = prompt.future.as_mut().poll(&mut cx) else {
+            self.active_prompt = Some(prompt);
             return Ok(());
         };
-        let prompt = self.active_prompt.take().expect("just polled the same slot to Ready");
         self.publish_prompt_outcome(prompt.id.as_ref(), &outcome, &prompt.lifecycle)
     }
 
@@ -1710,42 +1728,26 @@ impl<Transport> ServerState<Transport> {
         lifecycle.answer(version, outcome).publish(&self.writer, id)
     }
 
-    /// `releaseActiveSession`: lets the session go for another to open,
-    /// writing what it still owes first.
-    ///
-    /// A session whose final state cannot be written stays open: the caller
-    /// decides whether to go on without it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the session's final state did not reach
-    /// its log.
-    pub async fn release_active_session(&mut self) -> Result<(), FlushError> {
+    /// `releaseActiveSession`: lets the session go for another to open.
+    pub async fn release_active_session(&mut self) {
         self.legacy_urls.clear();
         if self.active_session.is_none() {
-            return Ok(());
+            return;
         }
         self.disable_subagent_host();
-        self.flush_active_session_state().await?;
         self.destroy_active_session().await;
-        Ok(())
     }
 
-    /// `closeActiveSession`: ends the session whether or not its final state
-    /// could be written.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the session's final state did not reach
-    /// its log; the session is gone either way.
-    pub async fn close_active_session(&mut self) -> Result<(), FlushError> {
+    /// `closeActiveSession`: settles the cache keepalive and ends the session.
+    pub async fn close_active_session(&mut self) {
         if self.active_session.is_none() {
-            return Ok(());
+            return;
         }
         self.disable_subagent_host();
-        let flushed = self.flush_active_session_state().await;
+        if let Some(active) = self.active_session.clone() {
+            crate::prompt::cache_keepalive::settle(&active, &self.host).await;
+        }
         self.destroy_active_session().await;
-        flushed
     }
 
     /// `disableSubagentHost`: stops filing children for the session.
@@ -1765,19 +1767,24 @@ impl<Transport> ServerState<Transport> {
     /// The turn is cancelled first: its client is gone, so nothing is left to
     /// wait for its answer, and a tool still running is given the cancel
     /// deadline to stop rather than as long as it likes.
+    ///
+    /// A turn whose prompt named an operation is not: losing the client is
+    /// not a cancel, and the client may send that operation again from
+    /// another connection. The turn is dropped where it stands instead, its
+    /// tools stopped, as a crash would leave it, so the retry continues it.
     pub async fn shutdown(mut self) {
-        if let Some(session) = &self.active_session {
+        let retryable = self
+            .active_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.operation.is_some());
+        if retryable {
+            self.active_prompt = None;
+        } else if let Some(session) = &self.active_session {
             session.cancel_token.cancel();
         }
         let executions = Arc::clone(&self.host.managed_executions);
         let ((), _) = futures_util::future::join(executions.shutdown(), self.reap_active_prompt()).await;
-        if let Err(error) = self.close_active_session().await {
-            trace_log!(
-                self.host.tracer,
-                "acp",
-                "failed to flush ACP session state during shutdown err={error}"
-            );
-        }
+        self.close_active_session().await;
     }
 
     /// `destroyActiveSession`: what closing the session does beyond dropping
@@ -1828,62 +1835,6 @@ impl<Transport> ServerState<Transport> {
             .collect();
         drop(connection);
         open(&roots)
-    }
-
-    /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement, and
-    /// otherwise brings the session listing up to the session.
-    ///
-    /// The web core's session has no writable log, so it returns at the same
-    /// check.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the replacement did not reach the log.
-    pub async fn flush_active_session_state(&mut self) -> Result<(), FlushError> {
-        let Some(active) = self.active_session.clone() else {
-            return Ok(());
-        };
-        let mut log = active.log.lock().await;
-        let Some(writable) = log.as_mut() else {
-            return Ok(());
-        };
-        let flushed = if writable.needs_final_state_replacement() {
-            let mut current = writable.state().clone();
-            let restored = {
-                let runtime = active.runtime.borrow();
-                current.permission_state = runtime.permissions().clone();
-                current.conversation_language = runtime.conversation_language().clone();
-                DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
-            };
-            match restored {
-                Some(history) => {
-                    current.history = history;
-                    current.updated_at =
-                        UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
-                    writable
-                        .commit_state_replacement(
-                            current,
-                            ReplacementReason::Compaction,
-                            FailedTailDisposition::RetryExpectedTail,
-                            &self.host.log_options,
-                            &self.host.session_host(),
-                        )
-                        .await
-                        .map(|_| ())
-                        .map_err(FlushError::from)
-                }
-                None => Err(FlushError::InvalidHistory),
-            }
-        } else {
-            Ok(())
-        };
-        // A landed replacement already carried the listing; after a refused one
-        // the bookkeeping commits it left behind are still in the log.
-        writable
-            .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
-            .await;
-        flushed
     }
 }
 /// This binary's operating system, as the permission planner names it.
@@ -2117,7 +2068,11 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         startup.credential.take()
     };
     if selected.is_none() && state.cfg.stream_provider.is_none() {
-        return write_error(state, msg, error_code::INVALID_REQUEST, MISSING_CREDENTIAL_MESSAGE);
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            startup.active_provider,
+            &startup.configured_providers,
+        );
+        return write_error(state, msg, error_code::INVALID_REQUEST, message);
     }
     let selected_for_review = selected.clone();
     let credential_source = selected.as_ref().map(|selected| selected.source);
@@ -2202,7 +2157,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         .replace(startup.skill_symlink_authorities.clone());
     let loaded_skills = load_skills(
         state.host.environment.as_ref(),
-        state.host.files.as_ref(),
+        SkillHost::new(state.host.files.as_ref(), state.host.platform.directories()),
         startup.workspace_root.as_path(),
         &ROOT_POLICY,
         &startup.skill_symlink_authorities,
@@ -2266,9 +2221,14 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.saved_models = startup.saved_models.clone();
         connection.agent_step_limit = startup.agent_step_limit;
         connection.subagent_step_limit = startup.subagent_step_limit;
+        connection.turn_tokens = startup.turn_tokens;
         connection.running_subagent_limit = startup.running_subagent_limit;
+        connection.session_tokens = startup.session_tokens;
         connection.subagent_worktrees = startup.subagent_worktrees;
         connection.project_notes = startup.project_notes;
+        connection.session_history = startup.session_history;
+        connection.notes_review = startup.notes_review;
+        connection.prompt_cache_keepalive = startup.prompt_cache_keepalive;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection
@@ -2398,12 +2358,11 @@ async fn switch_to_configured_provider<Transport: HttpTransport>(
     };
     let mut credential_switch = ProviderCredentialRollback::capture(state, session);
     if !select_credential_for_provider(state, target).await {
-        write_error(
-            state,
-            msg,
-            error_code::INVALID_REQUEST,
-            MISSING_CONFIGURED_CREDENTIAL_MESSAGE,
-        )?;
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            target,
+            &state.connection.borrow().configured_providers,
+        );
+        write_error(state, msg, error_code::INVALID_REQUEST, message)?;
         return Ok(false);
     }
     let saved_model = state
@@ -2583,21 +2542,12 @@ async fn commit_provider_switch<Transport: HttpTransport>(
     model: &ModelId,
     speed: crate::sessions::SessionSpeedSelection,
 ) -> Result<bool, SessionBackendError> {
-    if let Err(error) = backend
+    if backend
         .commit_provider(session, &state.host, provider, model, speed)
         .await
+        .is_err()
     {
-        if error.terminates_connection() {
-            internal(state, msg, "Failed to persist session provider")?;
-            state.terminate_connection = true;
-        } else {
-            write_error(
-                state,
-                msg,
-                error_code::INTERNAL_ERROR,
-                "Failed to persist session provider",
-            )?;
-        }
+        internal(state, msg, "Failed to persist session provider")?;
         return Ok(false);
     }
     {
@@ -2634,10 +2584,9 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
         let Some(session) = state.active_session.clone() else {
             return write_error(state, msg, error_code::INVALID_REQUEST, "No active session");
         };
-        if trogonai_harness_session::validate_model(value).is_err() {
+        let (Ok(()), Ok(model)) = (trogonai_harness_session::validate_model(value), ModelId::new(value)) else {
             return invalid_params(state, msg, "Invalid session model");
-        }
-        let model = ModelId::new(value).expect("validate_model guarantees a valid ModelId");
+        };
         refresh_model_catalog_for_options(state)
             .await
             .map_err(|error| SessionBackendError::Write(error.to_string()))?;
@@ -2653,11 +2602,6 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
             .supported(&capabilities, settings.provider)
             .admitted(premium);
         if let Err(error) = backend.commit_model(&session, &state.host, &model, speed).await {
-            if error.terminates_connection() {
-                internal(state, msg, "Failed to persist session model")?;
-                state.terminate_connection = true;
-                return Ok(());
-            }
             let (code, message) = if matches!(error, ModelCommitError::InvalidModel) {
                 (error_code::INVALID_PARAMS, "Invalid session model")
             } else {
@@ -2804,21 +2748,19 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
             }
         }
     } else if config_id == "mode" {
-        if !require_parsed_active_session_target(state, msg, params)? {
+        let Some(session) = require_parsed_active_session_target(state, msg, params)? else {
             return Ok(());
-        }
-        let session = state.active_session.as_ref().expect("the target is active");
+        };
         if let Err(error) = apply_session_mode(&state.cfg.mode_registry, session, value) {
             return invalid_params(state, msg, error.to_string());
         }
     } else if config_id == "fast" || config_id == "ultrafast" {
-        if !require_parsed_active_session_target(state, msg, params)? {
+        let Some(session) = require_parsed_active_session_target(state, msg, params)?.cloned() else {
             return Ok(());
-        }
+        };
         let Some(choice) = crate::sessions::SessionSpeedControl::parse(config_id, value) else {
             return invalid_params(state, msg, "Invalid speed value");
         };
-        let session = state.active_session.clone().expect("the target is active");
         let settings = session.settings().clone();
         let model = settings.model.clone();
         refresh_model_catalog_for_options(state)
@@ -2853,12 +2795,8 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
         let current = crate::sessions::SessionSpeedSelection::current(&settings);
         let selected = choice.select(current);
         let speed = selected.supported(&capabilities, settings.provider).admitted(premium);
-        if let Err(error) = backend.commit_speed(&session, &state.host, speed).await {
-            internal(state, msg, "Failed to persist session speed")?;
-            if error.terminates_connection() {
-                state.terminate_connection = true;
-            }
-            return Ok(());
+        if backend.commit_speed(&session, &state.host, speed).await.is_err() {
+            return internal(state, msg, "Failed to persist session speed");
         }
         state.connection.borrow_mut().service_tier.process_override = speed.service_tier().process_override;
         premium_support = Some(premium);
@@ -2952,10 +2890,9 @@ pub(crate) fn handle_set_mode<Transport>(
         Ok(request) => request,
         Err(error) => return invalid_params(state, msg, error.to_string()),
     };
-    if !require_parsed_active_session_target(state, msg, params)? {
+    let Some(session) = require_parsed_active_session_target(state, msg, params)? else {
         return Ok(());
-    }
-    let session = state.active_session.as_ref().expect("the target is active");
+    };
     if let Err(error) = apply_session_mode(&state.cfg.mode_registry, session, mode_id) {
         return invalid_params(state, msg, error.to_string());
     }
@@ -3034,6 +2971,89 @@ fn refuses_a_prompt_for_another_session<Transport>(
     Ok(true)
 }
 
+/// Admits `operation`, or answers `msg` when the operation may not start a
+/// turn now: it is running, finished, bound to other input, or another
+/// operation is active.
+async fn answer_unadmitted_prompt<Transport: 'static>(
+    state: &mut ServerState<Transport>,
+    msg: &Message,
+    handles: &PromptHandles<Transport>,
+    version: ProtocolVersion,
+    operation: &crate::prompt::operation::PromptOperation,
+) -> Option<Result<(), SessionBackendError>> {
+    match handles
+        .session
+        .execution_policy
+        .admit(&operation.id, operation.fingerprint)
+        .await
+    {
+        Ok(ExecutionAdmission::Execute | ExecutionAdmission::Resume) => {
+            if state.active_prompt.is_some() {
+                handles.session.execution_policy.release(&operation.id).await;
+                return Some(write_error(
+                    state,
+                    msg,
+                    -32020,
+                    "Another operation is active; retry when it finishes",
+                ));
+            }
+            None
+        }
+        Ok(ExecutionAdmission::Terminal(terminal)) => {
+            // A retry is answered as the first attempt was, which on
+            // version 2 is the accepted message's id, recorded as is.
+            Some(
+                state
+                    .publish_prompt_outcome(
+                        msg.id.as_ref(),
+                        &terminal_outcome(terminal),
+                        &crate::prompt_lifecycle::PromptLifecycle::default(),
+                    )
+                    .map_err(SessionBackendError::Write),
+            )
+        }
+        Ok(ExecutionAdmission::Active) => {
+            // Version 2 answers a retry of the running turn with the id
+            // its message was accepted under, without a second turn.
+            if let Some(message_id) = state
+                .active_prompt
+                .as_ref()
+                .filter(|active| active.operation.as_ref() == Some(&operation.id))
+                .and_then(|active| active.lifecycle.accepted_message_id())
+            {
+                return Some(write_response(state, msg, &wire::v2::prompt_response(&message_id)));
+            }
+            Some(write_error(
+                state,
+                msg,
+                -32020,
+                "Operation is active; retry after the current owner finishes",
+            ))
+        }
+        Ok(ExecutionAdmission::Conflict) => {
+            // Version 2 keeps -32022 for an unsupported protocol version
+            // and names a reused key's different prompt invalid params.
+            Some(match version {
+                ProtocolVersion::V1 => {
+                    write_error(state, msg, -32022, "Operation id was already used for different input")
+                }
+                ProtocolVersion::V2 => write_error(
+                    state,
+                    msg,
+                    error_code::INVALID_PARAMS,
+                    "idempotencyKey was already used for a different prompt",
+                ),
+            })
+        }
+        Err(error) => Some(write_error(
+            state,
+            msg,
+            execution_policy_error_code(error.disposition),
+            &error.message,
+        )),
+    }
+}
+
 /// `startPrompt`: begins a turn for `session/prompt`, capturing the mode,
 /// permission mode and sandbox backend the turn runs under before anything
 /// about them can change out from under it.
@@ -3065,86 +3085,17 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         (settings.mode.clone(), settings.permission_mode)
     };
     let version = state.connection.borrow().protocol_version;
-    let operation = match prompt_operation(version, msg.params.as_ref(), &mode, permission_mode) {
-        Ok(operation) => operation,
-        Err(message) => return write_error(state, msg, error_code::INVALID_PARAMS, message),
+    // Read before the operation is admitted and the input journaled, so a
+    // refused prompt leaves nothing behind that a retry or a resume could run.
+    let mut input = match crate::prompt::image_capture::read_prompt_input(&handles, version, msg.params.as_ref()).await
+    {
+        Ok(input) => input,
+        Err(failure) => return write_error(state, msg, error_code::INVALID_PARAMS, failure.to_string()),
     };
-    if let Some(operation) = &operation {
-        match handles
-            .session
-            .execution_policy
-            .admit(&operation.id, operation.fingerprint)
-            .await
-        {
-            Ok(ExecutionAdmission::Execute | ExecutionAdmission::Resume) => {
-                if state.active_prompt.is_some() {
-                    handles.session.execution_policy.release(&operation.id).await;
-                    return write_error(
-                        state,
-                        msg,
-                        -32020,
-                        "Another operation is active; retry when it finishes",
-                    );
-                }
-            }
-            Ok(ExecutionAdmission::Terminal(terminal)) => {
-                // A retry is answered as the first attempt was, which on
-                // version 2 is the accepted message's id, recorded as is.
-                return state
-                    .publish_prompt_outcome(
-                        msg.id.as_ref(),
-                        &terminal_outcome(terminal),
-                        &crate::prompt_lifecycle::PromptLifecycle::default(),
-                    )
-                    .map_err(SessionBackendError::Write);
-            }
-            Ok(ExecutionAdmission::Active) => {
-                // Version 2 answers a retry of the running turn with the id
-                // its message was accepted under, without a second turn.
-                if let Some(message_id) = state
-                    .active_prompt
-                    .as_ref()
-                    .filter(|active| active.operation.as_ref() == Some(&operation.id))
-                    .and_then(|active| active.lifecycle.accepted_message_id())
-                {
-                    return write_response(state, msg, &wire::v2::prompt_response(&message_id));
-                }
-                return write_error(
-                    state,
-                    msg,
-                    -32020,
-                    "Operation is active; retry after the current owner finishes",
-                );
-            }
-            Ok(ExecutionAdmission::Conflict) => {
-                // Version 2 keeps -32022 for an unsupported protocol version
-                // and names a reused key's different prompt invalid params.
-                return match version {
-                    ProtocolVersion::V1 => {
-                        write_error(state, msg, -32022, "Operation id was already used for different input")
-                    }
-                    ProtocolVersion::V2 => write_error(
-                        state,
-                        msg,
-                        error_code::INVALID_PARAMS,
-                        "idempotencyKey was already used for a different prompt",
-                    ),
-                };
-            }
-            Err(error) => {
-                return write_error(
-                    state,
-                    msg,
-                    execution_policy_error_code(error.disposition),
-                    &error.message,
-                );
-            }
-        }
-    }
-    if handles.session.journal.is_attached() {
-        let id = match &msg.id {
-            Some(RequestId::Text(id)) => id.clone(),
-            Some(RequestId::Integer(id)) => id.to_string(),
+    let journal_input_id = if handles.session.journal.is_attached() {
+        match &msg.id {
+            Some(RequestId::Text(id)) => Some(id.clone()),
+            Some(RequestId::Integer(id)) => Some(id.to_string()),
             None | Some(RequestId::Null) => {
                 return write_error(
                     state,
@@ -3153,9 +3104,47 @@ pub(crate) async fn start_prompt<Transport: 'static>(
                     "A journaled prompt requires an input identity",
                 );
             }
-        };
+        }
+    } else {
+        None
+    };
+    let operation = match prompt_operation(version, msg.params.as_ref(), &mode, permission_mode) {
+        Ok(operation) => operation,
+        Err(message) => return write_error(state, msg, error_code::INVALID_PARAMS, message),
+    };
+    // The images are snapshotted once, here, before the operation is admitted
+    // and the input journaled: a refusal binds no operation and journals
+    // nothing, so the same request id and operation can be sent again and run.
+    // A prompt that will be answered without a turn snapshots none: one that
+    // arrives while a turn runs could take the running turn's snapshot names,
+    // and a retry of a finished, running or conflicting operation would write
+    // its snapshots only to discard them (names a first attempt kept included).
+    // `would_run` binds nothing, and `admit` follows with nothing awaited in
+    // between, so a skip cannot go stale.
+    let captures = state.active_prompt.is_none()
+        && operation.as_ref().is_none_or(|operation| {
+            handles
+                .session
+                .execution_policy
+                .would_run(&operation.id, operation.fingerprint)
+        });
+    if captures && let Err(failure) = crate::prompt::image_capture::capture_prompt_images(&handles, &mut input).await {
+        return write_error(state, msg, error_code::INVALID_PARAMS, failure.to_string());
+    }
+    if let Some(operation) = &operation
+        && let Some(answered) = answer_unadmitted_prompt(state, msg, &handles, version, operation).await
+    {
+        input.discard_unretained_snapshots().await;
+        return answered;
+    }
+    debug_assert!(
+        captures || input.pending_images.is_empty(),
+        "an admitted turn has its images captured"
+    );
+    if let Some(id) = journal_input_id {
         let params = msg.params.clone().unwrap_or(serde_json::Value::Null);
         if let Err(error) = handles.session.journal.begin(&id, &params).await {
+            input.discard_unretained_snapshots().await;
             if let Some(operation) = &operation {
                 handles.session.execution_policy.release(&operation.id).await;
             }
@@ -3174,6 +3163,7 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         params: msg.params.clone(),
         mode,
         permission_mode,
+        input,
     };
     if let Some(operation) = &operation {
         handles.lifecycle.name(TurnOperation {
@@ -3260,6 +3250,7 @@ fn execution_terminal(
         Ok(response) => ExecutionTerminal::Result(response),
         Err(error) => ExecutionTerminal::Error {
             code: error.code,
+            data: error.data.as_ref().map(ErrorData::to_value),
             message: error.message,
         },
     }
@@ -3268,7 +3259,11 @@ fn execution_terminal(
 fn terminal_outcome(terminal: ExecutionTerminal) -> TerminalOutcome {
     match terminal {
         ExecutionTerminal::Result(response) => TerminalOutcome::Response(response),
-        ExecutionTerminal::Error { code, message } => TerminalOutcome::RpcError(RpcError::new(code, message)),
+        ExecutionTerminal::Error { code, message, data } => TerminalOutcome::RpcError(RpcError {
+            code,
+            message,
+            data: data.map(ErrorData::Replayed),
+        }),
     }
 }
 
@@ -3303,9 +3298,48 @@ fn waits_for_active_prompt(method: AcpMethod, params: Option<&serde_json::Value>
         | AcpMethod::SessionLoad
         | AcpMethod::SessionResume
         | AcpMethod::SessionClose
+        | AcpMethod::SessionStatus
         | AcpMethod::LibtrogonaiNew
         | AcpMethod::LibtrogonaiWake => false,
     }
+}
+
+async fn session_status<Transport>(
+    state: &ServerState<Transport>,
+    msg: &Message,
+    backend: &dyn SessionBackend<Transport>,
+) -> Result<(), SessionBackendError> {
+    if !backend.session_methods().status {
+        return Err(SessionBackendError::Unsupported);
+    }
+    let Some(requested) = msg.params.as_ref().and_then(session_id).filter(|id| !id.is_empty()) else {
+        return invalid_params(state, msg, "Expected a sessionId");
+    };
+    if state.active_session_id() == Some(requested) {
+        let foreground = match state.connection.borrow().protocol_version {
+            ProtocolVersion::V1 => None,
+            ProtocolVersion::V2 => match &state.active_prompt {
+                Some(prompt) => prompt.lifecycle.foreground_state(),
+                None => Some(wire::v2::ForegroundState::Idle),
+            },
+        };
+        return write_response(state, msg, &wire::SessionStatus::Open { state: foreground }.response());
+    }
+    if let Ok(id) = trogonai_harness_types::SessionId::new(requested)
+        && backend.has_saved_session(state, &id).await
+    {
+        return write_response(state, msg, &wire::SessionStatus::Saved.response());
+    }
+    let error = RpcError {
+        code: error_code::RESOURCE_NOT_FOUND,
+        message: "Session not found".into(),
+        data: Some(ErrorData::SessionNotFound(requested.to_owned())),
+    };
+    state
+        .writer
+        .lock()
+        .write_error(msg.id.as_ref(), &error)
+        .map_err(SessionBackendError::Write)
 }
 
 /// `dispatch`: answers one request that expects a reply, routing to
@@ -3392,6 +3426,7 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
         AcpMethod::SessionResume => backend.resume_session(state, msg).await,
         AcpMethod::SessionClose => backend.close_session(state, msg).await,
         AcpMethod::SessionList => backend.list_sessions(state, msg).await,
+        AcpMethod::SessionStatus => session_status(state, msg, backend.as_ref()).await,
         AcpMethod::SessionRemove => backend.remove_session(state, msg).await,
         AcpMethod::SessionPrompt => {
             let version = state.connection.borrow().protocol_version;
@@ -3488,22 +3523,27 @@ pub(crate) fn write_session_target_error<Transport>(
     }
 }
 
-/// Requires that `root` names the active session, writing an error when it does not.
+/// The active session when `root` names it, writing an error and giving
+/// `None` when it does not.
 ///
 /// # Errors
 ///
 /// Returns what the sink said when an error answer could not be delivered.
-pub(crate) fn require_parsed_active_session_target<Transport>(
-    state: &ServerState<Transport>,
+pub(crate) fn require_parsed_active_session_target<'state, Transport>(
+    state: &'state ServerState<Transport>,
     msg: &Message,
     root: &serde_json::Value,
-) -> Result<bool, SessionBackendError> {
-    let decision = parsed_session_target_decision(state.active_session_id(), root);
+) -> Result<Option<&'state ActiveSessionState>, SessionBackendError> {
+    let Some(active) = state.active_session.as_ref() else {
+        write_session_target_error(state, msg, SessionTargetDecision::Inactive)?;
+        return Ok(None);
+    };
+    let decision = parsed_session_target_decision(Some(active.session_id.as_str()), root);
     if decision == SessionTargetDecision::Exact {
-        return Ok(true);
+        return Ok(Some(active));
     }
     write_session_target_error(state, msg, decision)?;
-    Ok(false)
+    Ok(None)
 }
 
 /// `run`: the process entry point, reading and writing over standard I/O.
@@ -3550,7 +3590,7 @@ impl<Transport> ServerState<Transport> {
     ) where
         Transport: HttpTransport + Clone + 'static,
     {
-        while !self.terminate_connection {
+        loop {
             self.reap_before_read();
             if let Err(error) = start_held_prompts(self, &handler).await {
                 trace_log!(self.host.tracer, "acp", "held prompt not started: {error}");
@@ -3579,7 +3619,7 @@ impl<Transport> ServerState<Transport> {
     ) where
         Transport: HttpTransport + Clone + 'static,
     {
-        while !self.terminate_connection {
+        loop {
             let mut reading = Box::pin(reader.read_line_async());
             let line = loop {
                 let Some(prompt) = self.active_prompt.as_mut() else {
@@ -3597,6 +3637,12 @@ impl<Transport> ServerState<Transport> {
                 match futures_util::future::select(prompt.future.as_mut(), reading.as_mut()).await {
                     futures_util::future::Either::Right((line, _)) => break line,
                     futures_util::future::Either::Left((outcome, _)) => {
+                        // The prompt stays in its slot while it runs, so a
+                        // dropped connection loop leaves it there.
+                        #[expect(
+                            clippy::expect_used,
+                            reason = "the prompt that just finished was borrowed from this slot and nothing took it since"
+                        )]
                         let prompt = self.active_prompt.take().expect("the selected prompt is still active");
                         if let Err(error) = self.publish_prompt_outcome(prompt.id.as_ref(), &outcome, &prompt.lifecycle)
                         {
@@ -3665,7 +3711,7 @@ impl<Transport> ServerState<Transport> {
 
         if msg.id.is_none() {
             dispatch_notification(self, &msg);
-            return !self.terminate_connection;
+            return true;
         }
 
         if let Err(error) = dispatch(self, &msg, backend, handler).await {
@@ -3674,7 +3720,7 @@ impl<Transport> ServerState<Transport> {
                 return false;
             }
         }
-        !self.terminate_connection
+        true
     }
 
     fn finish_serving(&mut self) {

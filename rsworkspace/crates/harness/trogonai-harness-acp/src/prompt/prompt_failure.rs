@@ -15,10 +15,15 @@ pub enum PromptInputFailureError {
     /// An image exceeded the size limit.
     #[error("Image prompt exceeds size limit")]
     ImageTooLarge,
-    /// A version 2 prompt carried no content block. Version 1 reads that as
-    /// an empty message; version 2 requires at least one block.
+    /// A version 2 prompt carried no content block. Version 2 reports this
+    /// as its own error; version 1 refuses it as [`Self::BlankPrompt`].
     #[error("A prompt requires at least one content block")]
     EmptyPrompt,
+    /// A prompt with no block, or whose blocks carry nothing but whitespace.
+    /// Run as a turn, the model would pick a task of its own; both versions
+    /// refuse it, except a recovery that carries on an open turn.
+    #[error("The prompt is empty")]
+    BlankPrompt,
     /// A version 2 prompt carried a block of a type this agent did not
     /// advertise. Version 1 skips such a block; version 2 refuses the prompt.
     #[error("Unsupported prompt content type")]

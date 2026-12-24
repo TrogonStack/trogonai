@@ -9,7 +9,7 @@ use axum::{
 };
 use board_domain::{
     board::{ChannelPath, Permission, Principal},
-    task::{ClaimTokenHash, TaskError, TaskStatus, VercelInitialClaim, VercelTaskStart, valid_vercel_assignee},
+    task::{ClaimTokenHash, TaskError, TaskExt, VercelInitialClaim, VercelTaskStart, valid_vercel_assignee},
     thread::{ActorProfile, Labels, ThreadAction, ThreadError, VercelTaskRoot},
 };
 use board_runtime::{
@@ -23,6 +23,7 @@ use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+use trogonai_proto::board::threads::TaskStatusCase;
 
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
@@ -34,8 +35,8 @@ use super::{
     load_block_reader, lookup_error, mentions, message_view,
     scope::{Scope, channel_of},
     writes::{
-        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, parse_body, parse_content, present, resolve,
-        validates_channel, validates_labels, write_error,
+        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, optional_labels, parse_body, parse_content,
+        present, resolve, validates_channel, validates_labels, write_error,
     },
 };
 
@@ -53,7 +54,7 @@ struct Create {
     re: Option<String>,
     #[serde(default, deserialize_with = "present")]
     text: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "optional_labels")]
     labels: Option<Labels>,
     #[serde(default, deserialize_with = "present")]
     no_sync: Option<bool>,
@@ -154,9 +155,9 @@ pub(super) async fn create(
             {
                 return Err(INVALID);
             }
-            start.needs = resolve_needs(&reads, &caller, scope.as_ref(), input.needs).await?;
+            start.needs = Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), input.needs)).await?;
             let mut content = parse_content(input.text.unwrap_or_default(), !attachments.is_empty())?;
-            let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
+            let settled = Box::pin(mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None)).await?;
             (
                 String::new(),
                 path,
@@ -180,7 +181,7 @@ pub(super) async fn create(
                 && input.attachments.is_none()
                 && input.id.is_none() =>
         {
-            let (thread, history) = resolve(&reads, &caller, &ref_id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &ref_id)).await?;
             if thread != ref_id {
                 return Err(INVALID);
             }
@@ -200,7 +201,7 @@ pub(super) async fn create(
                 if !rights.contains(&Permission::Label) {
                     return Err(FORBIDDEN);
                 }
-                start.needs = resolve_needs(&reads, &caller, scope.as_ref(), input.needs).await?;
+                start.needs = Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), input.needs)).await?;
             }
             (
                 thread,
@@ -255,14 +256,11 @@ pub(super) async fn create(
         return Err(ReadError::MISSING);
     }
     let root = history.state.root().ok_or(NOT_A_TASK)?;
-    let lease = token
-        .as_ref()
-        .zip(history.state.task.as_ref())
-        .and_then(|(token, task)| {
-            let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
-            task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
-        });
-    let Json(mut response) = leases::reply(
+    let lease = token.as_ref().zip(history.state.task()).and_then(|(token, task)| {
+        let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
+        task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
+    });
+    let Json(mut response) = Box::pin(leases::reply(
         &reads,
         (&caller, scope.as_ref()),
         &receipt.thread_id,
@@ -270,11 +268,11 @@ pub(super) async fn create(
         lease,
         token,
         false,
-    )
+    ))
     .await?;
     settled.add_to(
         &mut response,
-        root.content.as_ref().map_or("", |content| &content.markdown),
+        root.content.as_option().map_or("", |content| &content.markdown),
     )?;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -287,7 +285,7 @@ async fn resolve_needs(
 ) -> Result<BTreeSet<String>, ReadError> {
     let mut roots = BTreeSet::new();
     for id in needs {
-        let (root, history) = resolve(reads, caller, &id).await.map_err(|error| {
+        let (root, history) = Box::pin(resolve(reads, caller, &id)).await.map_err(|error| {
             if error.0 == StatusCode::NOT_FOUND {
                 INVALID_NEEDS
             } else {
@@ -299,13 +297,7 @@ async fn resolve_needs(
                 .for_read(caller, &channel_of(&history.state)?)
                 .map_err(|_| INVALID_NEEDS)?;
         }
-        if id != root
-            || history
-                .state
-                .task
-                .as_ref()
-                .is_none_or(|task| task.status() == &TaskStatus::Canceled)
-        {
+        if id != root || history.state.task().is_none_or(|task| task.status().is_canceled()) {
             return Err(INVALID_NEEDS);
         }
         roots.insert(root);
@@ -332,7 +324,7 @@ pub(super) async fn list(
     }
     let store = &reads.gateway.store;
     let board = &reads.board;
-    let after = after_position(&reads, &caller, scope.as_ref(), query.after.as_deref()).await?;
+    let after = Box::pin(after_position(&reads, &caller, scope.as_ref(), query.after.as_deref())).await?;
     let channel = query.channel.as_deref().map(channel_selector).transpose()?;
     let (board_state, head) =
         tokio::try_join!(store.board_state(board), store.thread_read_head()).map_err(|_| ReadError::UNAVAILABLE)?;
@@ -361,7 +353,7 @@ pub(super) async fn list(
     let mut selected = Vec::new();
     let actor = caller.actor();
     let (principal, _) = author_parts(&actor);
-    for thread in visible_candidates(store, board, &channels).await? {
+    for thread in Box::pin(visible_candidates(store, board, &channels)).await? {
         let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
             continue;
         };
@@ -370,11 +362,9 @@ pub(super) async fn list(
         {
             continue;
         }
-        let (Some(root), Some(task), Some(origin)) = (
-            history.state.root(),
-            history.state.task.as_ref(),
-            history.task_origin.as_ref(),
-        ) else {
+        let (Some(root), Some(task), Some(origin)) =
+            (history.state.root(), history.state.task(), history.task_origin.as_ref())
+        else {
             continue;
         };
         let Some(state) = state(&history) else {
@@ -423,7 +413,7 @@ pub(super) async fn list(
         {
             continue;
         }
-        load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
+        load_block_reader(&reads, &mut blocks, history.state.messages()).await?;
         if let Some((activity, view)) = summary(&reads, &history, &thread, blocks.as_ref()) {
             let position = if latest {
                 activity.max(history.messages[&root.id].version)
@@ -443,12 +433,12 @@ pub(super) async fn list(
     } else {
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::TaskListResponse {
         tasks: selected.into_iter().map(|(_, view)| view).collect::<Vec<_>>(),
@@ -465,8 +455,8 @@ async fn after_position(
     let Some(after) = after else {
         return Ok(0);
     };
-    if after.starts_with("thr-") || after.starts_with("msg-") {
-        let (_, history) = resolve(reads, caller, after).await?;
+    if board_runtime::valid_message_id(after) {
+        let (_, history) = Box::pin(resolve(reads, caller, after)).await?;
         if let Some(scope) = scope {
             scope.for_read(caller, &channel_of(&history.state)?)?;
         }
@@ -531,7 +521,7 @@ pub(super) fn assignee_ref<'a>(
     )
 )]
 pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
-    let task = history.state.task.as_ref()?;
+    let task = history.state.task()?;
     let origin = history.task_origin.as_ref()?;
     let author = bound_actor_ref(
         reads,
@@ -541,8 +531,11 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
     );
     let (owner, _) = author_parts(&author);
     let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
-    let claim = match task.status() {
-        TaskStatus::Claimed { lease } if now < lease.expires_at_ms => {
+    let claim = match task.status().case() {
+        Some(TaskStatusCase::Claimed(claimed))
+            if claimed.lease.as_option().is_some_and(|lease| now < lease.expires_at_ms) =>
+        {
+            let lease = claimed.lease.as_option()?;
             let until = DateTime::from_timestamp_millis(i64::try_from(lease.expires_at_ms).ok()?)?;
             let holder = bound_actor_ref(
                 reads,
@@ -556,8 +549,8 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
         }
         _ => None,
     };
-    let blocked = match task.status() {
-        TaskStatus::Blocked { reason } => Some(json!({"kind": task.block_kind(), "reason": reason})),
+    let blocked = match task.status().case() {
+        Some(TaskStatusCase::Blocked(blocked)) => Some(json!({"kind": task.block_kind(), "reason": blocked.reason})),
         _ => None,
     };
     Some(json!({

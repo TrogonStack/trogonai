@@ -1,3 +1,10 @@
+mod managed;
+
+pub use managed::{
+    ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    ManagedReadyPlanIdentity, ManagedUserMessageWriter,
+};
+
 use crate::{
     decoder::{DecodedPlan, RegisteredPlanDecoder},
     error::PlanError,
@@ -7,44 +14,58 @@ use crate::{
 use std::{future::Future, sync::Arc};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_store::{
-    ChildAdmission, CreateAdmission, DispatchAdmission, SessionAdmission, SessionAdmissionLease, SessionKey,
+    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
+    SessionAdmissionLease, SessionKey,
 };
+use trogonai_proto::session_contracts::trogonai::projects::projects::v1alpha1::ProjectId;
+
+use crate::wire::agent::AgentRevisionRef;
 
 pub struct PlanAdmission<O> {
     decoder: RegisteredPlanDecoder,
     owners: Arc<O>,
 }
 
+/// The identity an egress consumer can compare with its execution grant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadyPlanIdentity {
+    pub project_id: ProjectId,
+    pub agent_revision: AgentRevisionRef,
+}
+
+impl ReadyPlanIdentity {
+    fn from_plan(plan: &crate::wire::plan::SessionExecutionPlan) -> Result<Self, PlanError> {
+        Ok(Self {
+            project_id: plan.project_id.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
+            agent_revision: plan.agent_revision.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
+        })
+    }
+}
+
 impl<O> PlanAdmission<O> {
     pub fn new(decoder: RegisteredPlanDecoder, owners: Arc<O>) -> Self {
         Self { decoder, owners }
     }
-}
 
-impl<O: PlanOwners> PlanAdmission<O> {
-    async fn admit(
-        &self,
-        caller: &SubjectPrincipal,
-        key: &SessionKey,
-        plan: &DecodedPlan,
-    ) -> Result<O::PlanLease, PlanError> {
-        let source = self.owners.admit_plan(PlanOwnerContext { caller, key, plan }).await?;
-        crate::source::verify(&self.decoder, plan, &source)?;
-        Ok(source)
-    }
-}
-
-impl<O: PlanOwners> SessionAdmission for PlanAdmission<O> {
-    type Error = PlanError;
-    type Lease = PlanAdmissionLease<O::SourceLease, O::PlanLease>;
-
-    async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self::Lease, Self::Error> {
-        let lease = self.owners.authorize_source(caller, key).await?;
-        crate::source::live(&lease)?;
-        Ok(PlanAdmissionLease::source(lease))
+    fn decode_ready(&self, material: &ReadyPlanAdmission<'_>) -> Result<DecodedPlan, PlanError> {
+        let session = material.session;
+        self.decoder.require_original(material.original_session, session)?;
+        if session.session_id != material.key.session_id() {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        let plan = self
+            .decoder
+            .decode(session.execution_plan.as_option().ok_or(PlanError::InvalidPlan)?)?;
+        crate::source::projection(
+            &plan,
+            material.key,
+            session.checkout_ref.as_option().ok_or(PlanError::InvalidPlan)?,
+            session.candidate_ref.as_option(),
+        )?;
+        Ok(plan)
     }
 
-    async fn authorize_create(&self, material: CreateAdmission<'_>) -> Result<Self::Lease, Self::Error> {
+    fn decode_create(&self, material: &CreateAdmission<'_>) -> Result<DecodedPlan, PlanError> {
         self.decoder
             .require_original(material.original_command, material.command)?;
         let plan = self.decoder.decode(
@@ -67,6 +88,49 @@ impl<O: PlanOwners> SessionAdmission for PlanAdmission<O> {
                 .ok_or(PlanError::InvalidPlan)?,
             material.command.candidate_ref.as_option(),
         )?;
+        Ok(plan)
+    }
+}
+
+impl<O: PlanOwners> PlanAdmission<O> {
+    async fn admit(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        plan: &DecodedPlan,
+    ) -> Result<O::PlanLease, PlanError> {
+        let source = self.owners.admit_plan(PlanOwnerContext { caller, key, plan }).await?;
+        crate::source::verify(&self.decoder, plan, &source)?;
+        Ok(source)
+    }
+}
+
+impl<O: PlanOwners> ReadyPlanAuthority for PlanAdmission<O> {
+    type PlanIdentity = ReadyPlanIdentity;
+
+    async fn authorize_ready_plan(
+        &self,
+        material: ReadyPlanAdmission<'_>,
+    ) -> Result<(Self::PlanIdentity, Self::Lease), Self::Error> {
+        let plan = self.decode_ready(&material)?;
+        let source = self.admit(material.caller, material.key, &plan).await?;
+        let identity = ReadyPlanIdentity::from_plan(plan.value())?;
+        Ok((identity, PlanAdmissionLease::plan(source)))
+    }
+}
+
+impl<O: PlanOwners> SessionAdmission for PlanAdmission<O> {
+    type Error = PlanError;
+    type Lease = PlanAdmissionLease<O::SourceLease, O::PlanLease>;
+
+    async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self::Lease, Self::Error> {
+        let lease = self.owners.authorize_source(caller, key).await?;
+        crate::source::live(&lease)?;
+        Ok(PlanAdmissionLease::source(lease))
+    }
+
+    async fn authorize_create(&self, material: CreateAdmission<'_>) -> Result<Self::Lease, Self::Error> {
+        let plan = self.decode_create(&material)?;
         let source = self.admit(material.caller, material.key, &plan).await?;
         Ok(PlanAdmissionLease::plan(source))
     }

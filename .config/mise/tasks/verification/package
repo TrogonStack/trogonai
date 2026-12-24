@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#MISE description="Build and check local Scheduler Docker and Helm archives from the current Git commit"
+set -euo pipefail
+umask 077
+
+cd "${MISE_PROJECT_ROOT:?}"
+if [[ $# != 0 ]]; then
+  echo "Run verification:package without arguments from the trusted checkout" >&2
+  exit 2
+fi
+revision="$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}')"
+platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+case "$platform" in
+  linux/amd64|linux/arm64) ;;
+  *) echo "Choose a Linux amd64 or arm64 Docker engine" >&2; exit 1 ;;
+esac
+service=trogon-verification
+recipe="devops/docker/images/$service"
+chart="devops/helm/charts/$service"
+packages="$PWD/.trogonai/verification/packages"
+mkdir -p "$packages"
+work="$(mktemp -d "$packages/.building.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/source" "$work/chart" "$work/output"
+
+# The image and chart must come from the same revision, including on a busy checkout.
+git --no-replace-objects archive "$revision" -- "$recipe" "$chart" rsworkspace proto \
+  brand projects/verification-platform/merged.py |
+  tar -xf - -C "$work/source"
+# shellcheck source=.config/mise/lib/verification/package-chart.sh
+source "$MISE_PROJECT_ROOT/.config/mise/lib/verification/package-chart.sh"
+package_verification_chart "$work/source/$chart" "$work/chart"
+mv "$work/chart/$service-"*.tgz "$work/output/"
+
+docker build --platform "$platform" --target runtime --iidfile "$work/id" \
+  --label "org.opencontainers.image.revision=$revision" \
+  --file "$work/source/$recipe/Dockerfile" "$work/source"
+image="$(cat "$work/id")"
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == "$platform" ]]
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$revision" ]]
+bash "$work/source/$recipe/ci/check" "$image"
+(
+  cd "$work/output"
+  docker image save --output "$service-${platform/\//-}.tar" "$image"
+  printf 'revision=%s\nplatform=%s\nimage=%s\n' "$revision" "$platform" "$image" >BUILD
+  shasum -a 256 BUILD ./*.tar ./*.tgz >SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+)
+
+destination="$(mktemp -d "$packages/${revision:0:12}-${platform#*/}.XXXXXXXX")"
+mv "$work/output" "$destination/bundle"
+printf 'Local runtime archives for %s\n%s\n' "$revision" "$destination/bundle"

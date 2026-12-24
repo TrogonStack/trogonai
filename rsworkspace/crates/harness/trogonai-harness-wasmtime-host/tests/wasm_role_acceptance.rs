@@ -1,5 +1,6 @@
 //! Public acceptance for executable optional component roles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -65,7 +66,7 @@ fn role_artifact(role: &str) -> PathBuf {
         support::verify_provenance_at(&path, &name, root);
         path
     } else {
-        support::required_component(&name).expect("role component required")
+        support::required_component(&name)
     }
 }
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -489,7 +490,7 @@ async fn an_unadvertised_lifecycle_event_is_refused_before_the_guest_runs() -> a
 async fn herdr_hook(grant: Option<MultiplexerGrant>) -> anyhow::Result<HookComponent> {
     HookComponent::load(
         &engine()?,
-        support::required_component("trogonai-herdr-hook.wasm").expect("built Herdr hook component"),
+        support::required_component("trogonai-herdr-hook.wasm"),
         RoleLimits::default(),
         CancelToken::new(),
         grant,
@@ -1131,6 +1132,42 @@ async fn component_hooks_register_into_the_canonical_native_hook_runtime() -> an
     Ok(())
 }
 
+fn prepare(turn_guidance: &str) -> native::PrepareRequestInput {
+    native::PrepareRequestInput {
+        invocation: hook_invocation(),
+        model: "gpt".to_owned(),
+        system_prompt: "shipped".to_owned(),
+        turn_guidance: turn_guidance.to_owned(),
+    }
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-reference role components"
+)]
+#[tokio::test]
+async fn component_request_preparers_chain_and_a_broken_one_keeps_the_instructions() -> anyhow::Result<()> {
+    let runtime = hooks(vec![first_hook().await?, second_hook().await?])?;
+    assert!(runtime.has_prepare_request());
+
+    assert_eq!(
+        runtime.run_prepare_request(prepare("guide")).await,
+        native::PrepareRequestAction::Replace {
+            system_prompt: Some("shipped +first +second".to_owned()),
+            turn_guidance: Some("guide +first for gpt +second for gpt".to_owned()),
+        }
+    );
+    for broken in ["fail", "trap", "oversize"] {
+        let runtime = hooks(vec![first_hook().await?])?;
+        assert_eq!(
+            runtime.run_prepare_request(prepare(broken)).await,
+            native::PrepareRequestAction::Unchanged,
+            "a {broken} preparer leaves the turn's instructions alone"
+        );
+    }
+    Ok(())
+}
+
 #[cfg_attr(
     trogonai_skip_component_tests,
     ignore = "requires built trogonai-reference role components"
@@ -1172,7 +1209,7 @@ async fn generic_role_registration_refuses_an_artifact_exporting_another_role() 
             role_artifact("provider"),
             ComponentRole::Hook,
             ContractPackage::Hook,
-            ContractVersion::V0_2_0
+            ContractVersion::V0_3_0
         )
         .is_err(),
         "generic role registration must verify world identity before admitting an artifact"
@@ -1564,6 +1601,39 @@ async fn unpolled_provider_stream_deadline_releases_its_owner_without_losing_the
     ));
     assert!(matches!(stream.next().await, Some(Err(_))));
     assert!(stream.next().await.is_none());
+    Ok(())
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-reference role components"
+)]
+#[tokio::test]
+async fn provider_stream_without_a_terminal_outcome_preserves_its_malformed_error() -> anyhow::Result<()> {
+    let cancel = CancelToken::new();
+    let component = provider(lease(), cancel.clone(), RoleLimits::default())?;
+    let stream = component.stream_request(request("content-then-end"))?;
+    let events: Vec<_> = tokio::time::timeout(Duration::from_secs(10), stream.collect()).await?;
+    assert!(matches!(
+        events.first(),
+        Some(Ok(trogonai_harness_contracts::StreamEvent::Content(value))) if value == "offline reference"
+    ));
+    assert!(
+        matches!(events.get(1), Some(Err(ProviderError::Malformed(message)))
+            if message == "provider stream ended without terminal outcome"),
+        "the bounded pipe's missing-terminal error must reach the public stream: {:?}",
+        events.get(1)
+    );
+    assert_eq!(
+        events.len(),
+        2,
+        "partial content must be followed by exactly one terminal error"
+    );
+    assert!(
+        !cancel.is_cancelled(),
+        "an unterminated stream must not become caller cancellation"
+    );
+    assert_eq!(component.active_invocations(), 0);
     Ok(())
 }
 

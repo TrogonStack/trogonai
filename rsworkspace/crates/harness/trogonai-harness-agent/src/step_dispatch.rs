@@ -42,7 +42,7 @@ use crate::step_run::{
     RevalidationFailedError, RevalidationRequest, SettledVisionAttempts, StoppedStepSeams, TerminalCallSeams,
     admit_parallel_group, call_freshness, dispatchable_group, open_row_for_allowed_call, read_live_authority,
     revalidate_under_live_authority, run_admitted_call, run_admitted_group, settle_blocked_call, settle_denied_call,
-    settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call,
+    settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call, settle_undecided_call,
 };
 use crate::tool_admission::{
     PermissionRequestFailedError, PermissionTrace, SequentialRejection, TargetClass, TerminalValidationRetryState,
@@ -293,6 +293,12 @@ pub enum StepDispatch {
     Finished(String),
 }
 
+/// Whether `name` is an MCP tool no registered tool answers to: one the model must have
+/// selected, or that dispatch resolves against the catalog on the spot.
+pub(crate) fn names_an_unregistered_mcp_tool(registry: &Registry, name: &ToolName) -> bool {
+    name.as_str().starts_with("mcp_") && registry.get(name).is_none()
+}
+
 /// The calls with each read of saved output named after the call that saved it.
 ///
 /// The newest result still in the conversation wins, and a source that was
@@ -330,8 +336,7 @@ pub async fn dispatch_step_calls(
             break;
         }
         if !matches!(call.provenance, trogonai_harness_types::Provenance::Local)
-            || !call.name.as_str().starts_with("mcp_")
-            || seams.registry.get(&call.name).is_some()
+            || !names_an_unregistered_mcp_tool(seams.registry, &call.name)
             || advertised_names.iter().any(|name| name == call.name.as_str())
         {
             continue;
@@ -449,6 +454,10 @@ pub async fn dispatch_step_calls(
 
         match &prepared[index] {
             PreparedToolCall::ProviderExecuted(call) => {
+                #[expect(
+                    clippy::expect_used,
+                    reason = "a provider-executed preparation carries its result in its provenance"
+                )]
                 let execution =
                     provider_executed_result(call).expect("a provider-executed preparation carries its result");
                 append_provider_executed_result(
@@ -750,8 +759,16 @@ async fn dispatch_one_call(
 
     let prepared = match prepared {
         Some(prepared) => {
+            #[expect(
+                clippy::expect_used,
+                reason = "a prepared mutation was read from its JSON arguments, and JSON text is never empty"
+            )]
             let input_bytes =
                 std::num::NonZeroU64::new(call.arguments_json.len() as u64).expect("valid arguments are nonempty");
+            #[expect(
+                clippy::expect_used,
+                reason = "the result budget is the default or a setting held to at least the configured minimum, never zero"
+            )]
             let max_result_bytes = std::num::NonZeroU64::new(seams.tools.run.max_tool_result_bytes as u64)
                 .expect("tool result budget is nonzero");
             let staged = match seams.registry.get(&call.name) {
@@ -802,7 +819,7 @@ async fn dispatch_one_call(
             // reads why instead of losing the turn. Anything else is this host's fault.
             let target_class = match &failure {
                 PermissionRequestFailedError::Target(error) => {
-                    classify_permission_target(&call.name, Err(error), seams.tools.scope.workspace_root)
+                    classify_permission_target(Err(error), seams.tools.scope.workspace_root)
                 }
                 _ => TargetClass::Unknown,
             };
@@ -833,7 +850,7 @@ async fn dispatch_one_call(
         },
     };
 
-    if !defer_visible_lifecycle_until_after_permission(&call.name) {
+    if !defer_visible_lifecycle_until_after_permission(seams.registry, &call.name) {
         start = open_serial_row(seams, state, call)?;
     }
 
@@ -863,7 +880,10 @@ async fn dispatch_one_call(
                     drop(failure);
                     return stopped_serial_call(seams, state, start, call);
                 }
-                Err(failure) => return Err(failure.into()),
+                Err(failure) => {
+                    settle_undecided_call(seams.rows, state.statuses, start, call)?;
+                    return Err(failure.into());
+                }
             }
         }
     };
@@ -1150,6 +1170,7 @@ async fn run_group(
             tracer: seams.tracer,
             trace_context: seams.trace_context,
             identical_failure_escalation: state.identical_failure_escalation,
+            registry: seams.registry,
         },
         &mut group,
         preparations,

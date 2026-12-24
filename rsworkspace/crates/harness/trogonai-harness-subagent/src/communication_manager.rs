@@ -406,7 +406,7 @@ impl<'sessions> Manager<'sessions> {
         state: ParentDeliveryState,
         expected_generation: Option<u64>,
     ) -> Result<BoundaryProjection, Error> {
-        let limit = PageLimit::new(1).expect("one part is a page somebody may ask for");
+        let limit = PageLimit::ONE;
         let pending = self
             .prepare_parent_boundary_page(host, route, state, expected_generation, limit)
             .await?;

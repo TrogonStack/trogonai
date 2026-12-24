@@ -26,6 +26,7 @@ use trogon_sandbox_protocol::{
     ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TerminalReplayBytesError,
     TerminalReplayRing, terminal_data_frame, terminal_input_bytes, terminal_replay_bytes_from_env,
 };
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_std::env::ReadEnv;
 
 use crate::adapter::DockerWorkerProvider;
@@ -146,6 +147,30 @@ impl DockerTerminals {
                 )
                 .await
             }
+            TerminalOp::Attach { resume_from } => match self.owned(lease, id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(terminal) => {
+                    let seq = terminal.seq.lock().await;
+
+                    let frames = terminal
+                        .replay
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recovery_frames(*resume_from);
+                    match frames {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                publish(client, id, &frame).await;
+                            }
+                            drop(seq);
+                            TerminalResponse::Opened {
+                                terminal_id: id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Input { data } => {
                 let bytes = match terminal_input_bytes(data) {
                     Ok(b) => b,
@@ -232,7 +257,7 @@ impl DockerTerminals {
         };
         let spawn_failed = |reason: String| TerminalResponse::Failed(TerminalError::SpawnFailed { reason });
         let exec = match docker
-            .create_exec(
+            .bounded_create_exec(
                 &container_id,
                 CreateExecOptions {
                     attach_stdin: Some(true),
@@ -251,7 +276,7 @@ impl DockerTerminals {
             Err(e) => return spawn_failed(e.to_string()),
         };
         let started = docker
-            .start_exec(
+            .bounded_start_exec(
                 &exec.id,
                 Some(StartExecOptions {
                     detach: false,
@@ -342,7 +367,7 @@ impl DockerTerminals {
 
 async fn resize(t: &Terminal, cols: u16, rows: u16) -> Result<(), bollard::errors::Error> {
     t.docker
-        .resize_exec(
+        .bounded_resize_exec(
             &t.exec_id,
             ResizeExecOptions {
                 height: rows,
@@ -353,7 +378,7 @@ async fn resize(t: &Terminal, cols: u16, rows: u16) -> Result<(), bollard::error
 }
 
 async fn exit_code_of(t: &Terminal) -> Option<i32> {
-    let inspect = t.docker.inspect_exec(&t.exec_id).await.ok()?;
+    let inspect = t.docker.bounded_inspect_exec(&t.exec_id).await.ok()?;
     inspect.exit_code.and_then(|c| i32::try_from(c).ok())
 }
 
@@ -364,7 +389,7 @@ async fn kill_command(t: &Terminal, id: &TerminalId) {
     let script = format!("kill -HUP \"$(cat {file})\" 2>/dev/null; rm -f {file}");
     let created = t
         .docker
-        .create_exec(
+        .bounded_create_exec(
             &t.container_id,
             CreateExecOptions {
                 cmd: Some(vec!["sh".to_string(), "-c".to_string(), script]),
@@ -375,7 +400,7 @@ async fn kill_command(t: &Terminal, id: &TerminalId) {
     if let Ok(exec) = created {
         let _ = t
             .docker
-            .start_exec(
+            .bounded_start_exec(
                 &exec.id,
                 Some(StartExecOptions {
                     detach: true,

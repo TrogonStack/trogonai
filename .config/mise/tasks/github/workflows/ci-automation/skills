@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Check the shared agent skills against skills-lock.json"
+#MISE depends=["check:skills"]
+set -euo pipefail

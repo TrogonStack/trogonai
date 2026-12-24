@@ -16,6 +16,8 @@ use super::*;
 struct Recorded {
     finalized: Vec<(TurnId, TurnPresentationOutcome, Option<Disposition>)>,
     propagated: Vec<HistoryTurn>,
+    /// How many stops the closer had heard each time the history was offered a turn.
+    stops_heard_when_propagated: Vec<usize>,
     published: Vec<FinishedPrompt>,
     stops: Vec<PromptOutcome>,
 }
@@ -57,7 +59,10 @@ impl TurnClosing for Sink {
         if self.refuse_propagate {
             return Err(TurnClosingError::new("the history would not take it"));
         }
-        self.recorded().propagated.push(turn);
+        let mut recorded = self.recorded();
+        let heard = recorded.stops.len();
+        recorded.stops_heard_when_propagated.push(heard);
+        recorded.propagated.push(turn);
         Ok(())
     }
 
@@ -217,7 +222,7 @@ fn a_failed_turn_says_why_and_keeps_what_it_had_already_shown() {
     let scope = scope();
     let lifecycle = LifecycleContext::new(&view, &scope);
     let mut guard = TurnFinalizationGuard::new(&sink, &tracer, TurnId::new(5), lifecycle);
-    let mut finish_trace = PromptFinishTrace::new(&tracer, TraceContext::default());
+    let mut finish_trace = PromptFinishTrace::new(&tracer, TraceContext::default()).reporting_to(&sink);
     let said = Said::default();
     let clock = FixedClock::new();
     let mut stop = CommonStopState {
@@ -256,6 +261,11 @@ fn a_failed_turn_says_why_and_keeps_what_it_had_already_shown() {
     };
     assert_eq!(turn.assistant, "here is what I found\ntrogonai-agent ran out of steps");
     assert!(!turn.execution.is_empty(), "what the turn did before it failed is kept");
+    assert_eq!(
+        recorded.stops_heard_when_propagated,
+        vec![1],
+        "the closer hears why the turn stopped before the history keeps it"
+    );
     assert_eq!(
         recorded.finalized,
         vec![(TurnId::new(5), TurnPresentationOutcome::Failed, None)]

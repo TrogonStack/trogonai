@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,17 +9,14 @@ use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
-use trogonai_harness_images::snapshot::SnapshotUnavailableError;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
+use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
+use trogonai_harness_session::store_types::ResumeOptions;
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, SnapshotFileHold};
-use trogonai_harness_types::{
-    ConversationLanguage, ImageAttachment, Profile, ToolCall, ToolCallId, ToolName, ToolOutcome, TurnId, UnixMillis,
-    UserTurn,
-};
+use trogonai_harness_types::{ConversationLanguage, ImageAttachment, Profile, UnixMillis, UserTurn};
 
 #[derive(Default)]
 struct MemoryHostSessionStore {
@@ -40,16 +36,11 @@ impl Entropy for FixedEntropy {
     }
 }
 
-struct StopsAt(Boundary);
-
-impl CrashPoints for StopsAt {
-    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
-        if point == self.0 {
-            return Err(InterruptedError(point));
-        }
-        Ok(())
-    }
-}
+/// Which file sync of a session's first turn is the log's own.
+///
+/// The title that turn gives the session is written first, to the manifest and then beside it, and
+/// failing either of those does not fail the turn.
+const FIRST_TURN_LOG_SYNC: u32 = 3;
 
 struct NativeHarness {
     clock: Arc<dyn Clock>,
@@ -81,15 +72,6 @@ impl NativeHarness {
             tracer: &self.tracer,
         }
     }
-
-    fn wait(&self) -> HeldCommitWait {
-        HeldCommitWait {
-            within: Duration::from_secs(2),
-            clock: Arc::clone(&self.clock),
-            timer: Arc::clone(&self.timer),
-            cancel: self.cancel.clone(),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -100,21 +82,6 @@ impl MigrationSettings for NativeSettings {
     async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
         preferences("model")
     }
-}
-
-struct NoImageRepair;
-
-#[async_trait::async_trait(?Send)]
-impl LegacyImageRepair for NoImageRepair {
-    async fn capture(
-        &self,
-        _images_dir: &Path,
-        _attachment: &ImageAttachment,
-    ) -> Result<ImageAttachment, SnapshotUnavailableError> {
-        Err(SnapshotUnavailableError)
-    }
-
-    async fn discard(&self, _path: &str) {}
 }
 
 impl HostSessionStore for MemoryHostSessionStore {
@@ -172,18 +139,54 @@ fn start_native(persistence: &mut Persistence, state: DurableSessionState, host:
             .store()
             .expect("a native store")
             .root()
-            .start_writable_session(state, &SessionLogOptions::default(), host),
+            .start_conversation_session(state, &SessionLogOptions::default(), host),
     )
     .expect("native session starts");
-    persistence.replace_writable(Some(NativeWritableSession::from_event_log(writable)));
+    persistence.replace_writable(Some(NativeWritableSession::from_conversation(writable)));
     persistence.session_preferences = Some(preferences);
 }
 
+/// How many turns the open session's log on disk reads back with.
+fn saved_turns(persistence: &Persistence, host: &SessionHost<'_>) -> usize {
+    let session_id = &persistence.writable().expect("an open session").state().id;
+    saved_state(persistence, session_id, host).history.len()
+}
+
+/// The prompts of the turns a session's log on disk reads back with, in order.
+fn saved_prompts(persistence: &Persistence, host: &SessionHost<'_>) -> Vec<String> {
+    let session_id = &persistence.writable().expect("an open session").state().id;
+    prompts_of(saved_state(persistence, session_id, host).history.turns())
+}
+
+/// The durable state a session's log on disk reads back with.
+fn saved_state(persistence: &Persistence, session_id: &SessionId, host: &SessionHost<'_>) -> DurableSessionState {
+    futures_executor::block_on(persistence.store().expect("a native store").load_read_only(
+        session_id,
+        &ResumeOptions::default(),
+        host,
+    ))
+    .expect("the saved session reads back")
+}
+
+/// The prompts of a history's turns, in order.
+fn prompts_of(history: &[HistoryTurn]) -> Vec<String> {
+    history
+        .iter()
+        .map(|turn| match turn {
+            HistoryTurn::Assistant(assistant) => assistant.user.text.clone(),
+            other => panic!("expected an assistant turn, got {other:?}"),
+        })
+        .collect()
+}
+
 fn native_store() -> SessionStore {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    native_store_in(&MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR))
+}
+
+fn native_store_in(home: &MemoryPrivateDir) -> SessionStore {
     home.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR)
         .put_dir(Profile::SESSIONS_DIR, Mode::PRIVATE_DIR);
-    let root = futures_executor::block_on(SessionsRoot::from_home(home.as_ref(), "/home/test", OpenMode::Writable))
+    let root = futures_executor::block_on(SessionsRoot::from_home(home, "/home/test", OpenMode::Writable))
         .expect("writable sessions root");
     SessionStore::new(
         root,
@@ -248,30 +251,6 @@ fn user_with_image(id: usize) -> UserTurn {
     UserTurn::new("image").with_images(vec![image(id)])
 }
 
-fn lifecycle_id(turn: u64, call: &str) -> ToolLifecycleId {
-    ToolLifecycleId::new(TurnId::new(turn), ToolCallId::new(call).expect("valid tool call id"))
-}
-
-fn cancelled_terminal(id: ToolLifecycleId) -> FinishedTool {
-    FinishedTool {
-        id,
-        outcome: ToolOutcome::new(ToolOutcomeKind::Cancelled, "Cancelled"),
-        result: None,
-        result_memory: None,
-        command_artifact_handle: Some("command-artifact".to_owned()),
-    }
-}
-
-fn interrupted_command(id: &ToolLifecycleId, name: &str) -> HistoryTurn {
-    let mut interrupted = InterruptedHistoryTurn::cancelled(UserTurn::new("run it"));
-    interrupted.tool_call = Some(ToolCall::local(
-        id.call.clone(),
-        ToolName::new(name).expect("valid tool name"),
-        "{}".to_owned(),
-    ));
-    HistoryTurn::Interrupted(Box::new(interrupted))
-}
-
 #[test]
 fn resumed_image_ids_follow_the_highest_id_across_history_variants() {
     let history = [
@@ -310,81 +289,6 @@ fn a_cached_session_title_freezes_after_the_first_usable_prompt() {
     )))]);
 
     assert_eq!(persistence.cached_session_title(), Some("first title"));
-}
-
-#[test]
-fn cancelled_command_terminal_enriches_only_the_matching_interrupted_turn() {
-    let id = lifecycle_id(7, "call-7");
-    let turn = interrupted_command(&id, "run_command");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let enriched = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime.enrich_interrupted_turn(turn).await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = enriched else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    let presentation = interrupted
-        .cancelled_command
-        .expect("matching cancelled command presentation");
-    assert_eq!(
-        presentation.output_replay,
-        Some(trogonai_harness_types::CommandOutputReplay::Unavailable),
-        "without a spool, retained inline output degrades honestly"
-    );
-    assert_eq!(
-        presentation.command_artifact_handle.as_deref(),
-        Some("command-artifact")
-    );
-}
-
-#[test]
-fn ordinary_terminal_discards_the_cancelled_command_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-    let mut terminal = cancelled_terminal(id.clone());
-    terminal.outcome = ToolOutcome::new(ToolOutcomeKind::Completed, "done");
-
-    let result = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&terminal, true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "run_command"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
-}
-
-#[test]
-fn a_non_command_interruption_discards_the_replay_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let result = futures_executor::block_on(async {
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "read_file"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
 }
 
 #[test]
@@ -442,52 +346,17 @@ fn scoped_page_execution_rejects_an_empty_page_limit() {
 }
 
 #[test]
-fn no_request_wins_before_the_missing_writable_session_guard() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::None, None);
-
-    assert_eq!(state, ResumeHandoffState::NotRequested);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn a_requested_handoff_without_a_writable_session_is_suppressed() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, None);
-
-    assert_eq!(state, ResumeHandoffState::MissingWritableSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn ordinary_pristine_suppression_wins_before_degraded_tail_suppression() {
+fn an_ordinary_handoff_passes_over_a_pristine_session() {
     let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true, true)));
+    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true)));
 
     assert_eq!(state, ResumeHandoffState::PristineSession);
 }
 
 #[test]
-fn upgrade_bypasses_pristine_but_not_the_later_degraded_tail_guard() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true, true)));
-
-    assert_eq!(state, ResumeHandoffState::DegradedSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn ordinary_handoff_owns_the_exact_non_pristine_session_id() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, false, false)));
-    assert!(should_create_resume_handoff(&state));
-    let handoff = ResumeHandoff::from_state(state).expect("ready handoff");
-
-    assert_eq!(handoff.session_id().as_str(), id.as_str());
-}
-
-#[test]
 fn upgrade_handoff_owns_a_validated_pristine_session_id() {
     let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true, false)));
+    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true)));
     let handoff = ResumeHandoff::from_state(state).expect("ready handoff");
 
     assert_eq!(handoff.session_id().as_str(), "session");
@@ -510,10 +379,6 @@ fn runtime_preferences_change_before_workspace_defaults_are_committed() {
     assert_eq!(persistence.session_preferences().unwrap().model.as_str(), "changed");
     assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "initial");
     assert_eq!(user_patch.model_preference.unwrap().model.as_str(), "changed");
-    persistence
-        .apply_committed_workspace_preferences(&patch)
-        .expect("workspace preferences");
-    assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "changed");
 }
 
 #[test]
@@ -588,18 +453,13 @@ fn a_host_commit_uses_the_loaded_revision_and_installs_the_next_one() {
         revision: b"first".to_vec(),
     };
     let store = Rc::new(MemoryHostSessionStore {
-        loaded: RefCell::new(Some(first)),
         next_revision: RefCell::new(b"second".to_vec()),
         ..MemoryHostSessionStore::default()
     });
     let mut persistence = Persistence::default();
     persistence.install_host_store(store.clone());
+    persistence.install_loaded_host_session(first);
 
-    assert!(
-        persistence
-            .load_host_session(&SessionId::new("host-session").unwrap())
-            .unwrap()
-    );
     persistence.commit_host_session().unwrap();
 
     assert_eq!(*store.committed_revisions.borrow(), vec![Some(b"first".to_vec())]);
@@ -667,121 +527,20 @@ fn a_fresh_host_commit_has_no_expected_revision() {
 }
 
 #[test]
-fn writable_preference_append_changes_the_replayable_session_state() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("preferences"), &harness.host());
-    let patch = SessionPreferencePatch {
-        model: Some(settings_model("changed")),
-        effort: Some("high".parse().unwrap()),
-        fast_mode: Some(true),
-    };
-
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &patch,
-        UnixMillis::new(2),
-        persistence.writable().unwrap().state().clone(),
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("preference event commits");
-
-    let persisted = &persistence.writable().unwrap().state().preferences;
-    assert_eq!(persisted.model.as_str(), "changed");
-    assert_eq!(persisted.effort, "high".parse().unwrap());
-    assert!(persisted.fast_mode);
-}
-
-#[test]
-fn degraded_preference_tail_converges_before_the_next_write() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("degraded"), &harness.host());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
-    let state = persistence.writable().unwrap().state().clone();
-
-    let refused = futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &stopping,
-        &harness.host(),
-    ));
-
-    assert_eq!(refused, Err(PreferenceSessionError::WritableSession));
-    assert!(persistence.writable().unwrap().degraded_tail().is_some());
-    assert!(persistence.degraded_warning_emitted());
-
-    let mut current = persistence.writable().unwrap().state().clone();
-    current.preferences.fast_mode = true;
-    futures_executor::block_on(persistence.converge_degraded_tail(
-        current,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("degraded tail converges");
-
-    assert!(persistence.writable().unwrap().degraded_tail().is_none());
-    assert!(!persistence.degraded_warning_emitted());
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
-}
-
-#[test]
-fn native_close_handoff_can_be_resumed_by_the_same_persistence() {
+fn native_close_hands_off_the_session_it_released() {
     let harness = NativeHarness::new();
     let mut persistence = Persistence::default();
     persistence.install_store(native_store());
     start_native(&mut persistence, durable_session("resume-me"), &harness.host());
-    let state = persistence.writable().unwrap().state().clone();
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .unwrap();
-    persistence.request_resume_handoff();
-    let state = persistence.writable().unwrap().state().clone();
+    persistence.request_upgrade_resume_handoff();
 
-    let closed = futures_executor::block_on(persistence.close_native_session(
-        Some(state),
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
 
-    assert!(closed.settlement_error.is_none());
-    assert!(closed.checkpoint_error.is_none());
     assert_eq!(
-        closed.handoff.as_ref().map(|handoff| handoff.session_id()),
+        handoff.as_ref().map(|handoff| handoff.session_id()),
         Some(&SessionId::new("resume-me").unwrap())
     );
     assert!(persistence.writable().is_none());
-
-    futures_executor::block_on(persistence.resume_native_session(
-        &ResumeTarget::Id(SessionId::new("resume-me").unwrap()),
-        &ResumeOptions::default(),
-        &NoImageRepair,
-        &harness.wait(),
-        &harness.host(),
-    ))
-    .expect("closed session resumes");
-    assert_eq!(
-        persistence.active_session_id().map(SessionId::as_str),
-        Some("resume-me")
-    );
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
 }
 
 #[test]
@@ -794,6 +553,32 @@ fn navigation_clamps_at_both_ends_instead_of_wrapping() {
     assert!(route_session_picker_move(&mut runtime, false, MenuStep::Next, 2,));
     assert!(route_session_picker_move(&mut runtime, false, MenuStep::Next, 2,));
     assert_eq!(runtime.picker().selected(), 1);
+}
+
+#[test]
+fn a_session_being_opened_holds_the_selection_and_search_until_refused_or_closed() {
+    let mut runtime = loaded_runtime(&["first", "second"], false);
+
+    assert!(runtime.begin_resume());
+    assert!(runtime.picker().is_resuming());
+    assert!(!runtime.begin_resume(), "a second Enter does not open another session");
+    assert!(!route_session_picker_move(&mut runtime, false, MenuStep::Next, 2));
+    assert_eq!(
+        runtime.picker().selected(),
+        0,
+        "the selection holds while the session opens"
+    );
+    runtime.search("needle", Duration::ZERO);
+    assert!(
+        runtime.take_page_request().is_none(),
+        "the search holds while the session opens"
+    );
+
+    runtime.refuse_selection(ResumeFailure::OpenElsewhere);
+    assert!(!runtime.picker().is_resuming(), "a refusal ends the open");
+    assert!(runtime.begin_resume());
+    runtime.cancel();
+    assert!(!runtime.picker().is_resuming(), "closing the picker ends the open");
 }
 
 #[test]
@@ -1235,7 +1020,6 @@ fn history_is_visible_and_titled_without_a_durable_backend() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::Strict,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("memory-only append");
@@ -1250,7 +1034,8 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(&mut persistence, durable_session("visual-transaction"), &harness.host());
     let hold = Arc::new(CountingSnapshotHold::default());
     let finished = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
@@ -1258,10 +1043,7 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         "done",
     ))))
     .holding(hold.clone());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let first = futures_executor::block_on(persistence.append_finished_prompt(
         &mut runtime,
@@ -1271,7 +1053,6 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &stopping,
         &harness.host(),
     ))
     .expect("a definite durability refusal is an outcome");
@@ -1289,24 +1070,24 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("the retained turn retries");
 
     assert_eq!(retried, HistoryAppendOutcome::Committed);
     assert_eq!(runtime.history().len(), 1);
-    assert_eq!(persistence.writable().unwrap().state().history.len(), 1);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 1);
     assert_eq!(persistence.cached_session_title(), Some("ship it"));
     assert_eq!(hold.transfers.load(Ordering::Relaxed), 1);
 }
 
 #[test]
-fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
+fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(
         &mut persistence,
         durable_session("finished-transaction"),
@@ -1318,10 +1099,7 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         "visible",
     ))))
     .holding(hold.clone());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let outcome = futures_executor::block_on(persistence.append_finished_prompt(
         &mut runtime,
@@ -1331,7 +1109,6 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &stopping,
         &harness.host(),
     ))
     .expect("a definite refusal degrades after rendering");
@@ -1343,7 +1120,7 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
     assert_eq!(runtime.history().len(), 1);
     assert_eq!(persistence.cached_session_title(), Some("first"));
     assert_eq!(hold.transfers.load(Ordering::Relaxed), 1);
-    assert!(persistence.take_shutdown_failure().is_some());
+    assert!(persistence.shutdown_failure.is_some());
 
     let second = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
         UserTurn::new("second"),
@@ -1357,14 +1134,614 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         None,
         UnixMillis::new(10),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
-    .expect("a later clean turn retries and persists");
+    .expect("a later clean turn is saved");
 
     assert_eq!(outcome, HistoryAppendOutcome::Committed);
     assert_eq!(runtime.history().len(), 2);
-    assert_eq!(persistence.writable().unwrap().state().history.len(), 2);
+    // The refused turn is written again, ahead of the turn that came after it: TrogonStack/trogonai#3826.
+    assert_eq!(saved_turns(&persistence, &harness.host()), 2);
+    assert_eq!(saved_prompts(&persistence, &harness.host()), ["first", "second"]);
+    assert!(
+        !persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns()
+    );
+    // Writing the kept turn recovers the save, so the session shuts down cleanly.
+    assert!(persistence.take_shutdown_failure().is_none());
+
+    // A resume after that shows both turns, in order.
+    let saved = saved_state(
+        &persistence,
+        &SessionId::new("finished-transaction").unwrap(),
+        &harness.host(),
+    );
+    let mut resumed = SessionRuntime::new(20);
+    persistence
+        .hydrate_resumed_session(&mut resumed, &saved)
+        .expect("the recovered session resumes");
+    assert_eq!(resumed.history().len(), 2);
+    assert_eq!(prompts_of(resumed.history()), ["first", "second"]);
+}
+
+#[test]
+fn a_refused_turn_is_written_in_order_when_the_session_closes() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("close-flush"), &harness.host());
+    let hold = Arc::new(CountingSnapshotHold::default());
+    let first = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new("first"),
+        "visible",
+    ))))
+    .holding(hold.clone());
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+
+    let outcome = futures_executor::block_on(persistence.append_finished_prompt(
+        &mut runtime,
+        &first,
+        10,
+        4,
+        None,
+        UnixMillis::new(9),
+        HistoryAppendMode::FinishedPrompt,
+        &harness.host(),
+    ))
+    .expect("a definite refusal degrades after rendering");
+
+    assert!(matches!(
+        outcome,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+    assert!(
+        persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns()
+    );
+
+    persistence.request_upgrade_resume_handoff();
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
+
+    assert_eq!(
+        handoff.as_ref().map(|handoff| handoff.session_id()),
+        Some(&SessionId::new("close-flush").unwrap())
+    );
+    assert!(persistence.writable().is_none());
+    // Closing wrote the kept turn, so the refusal is recovered, not a failure.
+    assert!(persistence.take_shutdown_failure().is_none());
+    let saved = saved_state(&persistence, &SessionId::new("close-flush").unwrap(), &harness.host());
+    assert_eq!(prompts_of(saved.history.turns()), ["first"]);
+    let mut resumed = SessionRuntime::new(20);
+    persistence
+        .hydrate_resumed_session(&mut resumed, &saved)
+        .expect("the closed session resumes");
+    assert_eq!(resumed.history().len(), 1);
+}
+
+#[test]
+fn an_unrelated_shutdown_failure_survives_a_recovered_refusal() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("unrelated-failure"), &harness.host());
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // A definite refusal is recorded as one that writing the kept turn recovers.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    assert!(persistence.take_shutdown_failure().is_some());
+
+    // A later, unrelated failure replaces it and is never dropped by a recovery.
+    persistence.record_shutdown_failure("durable queue confirmation failed");
+    home.faults().heal();
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("the refused turn and the next one are saved");
+    assert_eq!(second, HistoryAppendOutcome::Committed);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 2);
+    assert_eq!(
+        persistence.take_shutdown_failure().as_deref(),
+        Some("durable queue confirmation failed")
+    );
+}
+
+#[test]
+fn a_recoverable_refusal_never_replaces_an_unrecoverable_failure() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(
+        &mut persistence,
+        durable_session("unrecoverable-first"),
+        &harness.host(),
+    );
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // A definite refusal is recorded as one that writing the kept turn recovers.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+
+    // A failure that recovery cannot fix replaces it and stays recorded.
+    persistence.record_shutdown_failure("durable queue confirmation failed");
+
+    // A later definite refusal must not make that failure recoverable again.
+    home.faults().fail_file_sync_at(1);
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("a second definite refusal degrades after rendering");
+    assert!(matches!(
+        second,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert!(persistence.shutdown_failure.is_some());
+
+    // Storage heals; the next append writes every kept turn, in order, and recovers.
+    home.faults().heal();
+    let third = append(&mut runtime, &mut persistence, &finished("third", "three"), 11)
+        .expect("the refused turns and the next one are saved");
+    assert_eq!(third, HistoryAppendOutcome::Committed);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 3);
+    assert_eq!(
+        persistence.take_shutdown_failure().as_deref(),
+        Some("durable queue confirmation failed"),
+        "a failure recovery cannot fix is never replaced by a recoverable one"
+    );
+}
+
+#[test]
+fn refused_turns_are_retried_in_order_across_later_appends() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("retried-tail"), &harness.host());
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // The first turn's own log sync fails, so it stays live but unsaved.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    let first = append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    assert!(matches!(
+        first,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 1);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // The next append retries the refused turn first, and that write is refused too.
+    home.faults().fail_file_sync_at(1);
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("a second definite refusal degrades after rendering");
+    assert!(matches!(
+        second,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 2);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // Once storage works again, the next append writes both refused turns, in order, ahead of it.
+    home.faults().heal();
+    let third = append(&mut runtime, &mut persistence, &finished("third", "three"), 11)
+        .expect("the refused turns and the next one are saved");
+    assert_eq!(third, HistoryAppendOutcome::Committed);
+    assert_eq!(runtime.history().len(), 3);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 3);
+    assert_eq!(
+        saved_prompts(&persistence, &harness.host()),
+        ["first", "second", "third"]
+    );
+    assert!(
+        !persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns()
+    );
+}
+
+#[test]
+fn an_uncertain_write_is_not_saved_twice() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("uncertain"), &harness.host());
+    let hold = Arc::new(CountingSnapshotHold::default());
+    let first = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new("first"),
+        "visible",
+    ))))
+    .holding(hold.clone());
+    // A sticky sync fault fails the log's sync and the rollback's, so the write may have landed.
+    home.faults().fail_file_sync();
+
+    let outcome = futures_executor::block_on(persistence.append_finished_prompt(
+        &mut runtime,
+        &first,
+        10,
+        4,
+        None,
+        UnixMillis::new(9),
+        HistoryAppendMode::FinishedPrompt,
+        &harness.host(),
+    ))
+    .expect("an uncertain refusal still keeps the rendered turn");
+
+    assert!(matches!(
+        outcome,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 1);
+    assert_eq!(hold.transfers.load(Ordering::Relaxed), 1);
+    // The write may have landed, so the turn is never kept to write again.
+    assert!(
+        !persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns()
+    );
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    home.faults().heal();
+    let second = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new("second"),
+        "saved",
+    ))));
+    let outcome = futures_executor::block_on(persistence.append_finished_prompt(
+        &mut runtime,
+        &second,
+        12,
+        6,
+        None,
+        UnixMillis::new(10),
+        HistoryAppendMode::FinishedPrompt,
+        &harness.host(),
+    ))
+    .expect("the writer stays usable as an outcome, though its writes are refused");
+
+    // The writer stays failed after an uncertain write, no turn is written twice, and
+    // the refusal is never recovered into a clean shutdown.
+    assert!(matches!(
+        outcome,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 2);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+    assert!(persistence.take_shutdown_failure().is_some());
+}
+
+#[test]
+fn an_uncertain_flush_of_a_refused_turn_neither_duplicates_nor_hands_off() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("uncertain-flush"), &harness.host());
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // The first turn is definitely refused and kept to write again.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    let first = append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    assert!(matches!(
+        first,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+    assert!(
+        persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns()
+    );
+
+    // The next prompt retries the kept turn, and that retry's write is uncertain: the log
+    // may already hold the first turn, and the second prompt's own write was never attempted.
+    home.faults().fail_file_sync();
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("an uncertain refusal still keeps the rendered turn");
+    assert!(matches!(
+        second,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 2);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+    assert!(
+        persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns(),
+        "the turn whose retry was uncertain stays owed, so the writer is not used again"
+    );
+
+    // Storage heals, but the writer stays failed: a later prompt's own write is never
+    // attempted, and the kept turn is not written a second time.
+    home.faults().heal();
+    let third =
+        append(&mut runtime, &mut persistence, &finished("third", "three"), 11).expect("a later prompt still renders");
+    assert!(matches!(
+        third,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 3);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // Closing cannot hand off a session whose log may be missing turns.
+    persistence.request_upgrade_resume_handoff();
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
+    assert!(handoff.is_none());
+    assert!(persistence.writable().is_none());
+    assert!(persistence.take_shutdown_failure().is_some());
+    let saved = saved_state(
+        &persistence,
+        &SessionId::new("uncertain-flush").unwrap(),
+        &harness.host(),
+    );
+    assert!(saved.history.is_empty());
+}
+
+#[test]
+fn close_refuses_handoff_when_a_refused_turn_cannot_be_written() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("close-refusal"), &harness.host());
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // Both turns are definitely refused, so both are owed to the log in order.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    home.faults().fail_file_sync_at(1);
+    append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("a second definite refusal degrades after rendering");
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // Closing writes the first turn, then storage refuses the second: no handoff is promised.
+    home.faults().fail_file_sync_at(2);
+    persistence.request_upgrade_resume_handoff();
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
+    assert!(handoff.is_none());
+    assert!(persistence.writable().is_none());
+    assert!(persistence.take_shutdown_failure().is_some());
+    let saved = saved_state(&persistence, &SessionId::new("close-refusal").unwrap(), &harness.host());
+    assert_eq!(prompts_of(saved.history.turns()), ["first"]);
+}
+
+#[test]
+fn close_refuses_handoff_when_a_refused_turn_write_is_uncertain() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("close-uncertain"), &harness.host());
+    let first = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new("first"),
+        "visible",
+    ))));
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    let outcome = futures_executor::block_on(persistence.append_finished_prompt(
+        &mut runtime,
+        &first,
+        10,
+        4,
+        None,
+        UnixMillis::new(9),
+        HistoryAppendMode::FinishedPrompt,
+        &harness.host(),
+    ))
+    .expect("a definite refusal degrades after rendering");
+    assert!(matches!(
+        outcome,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // Closing retries the kept turn, and that write is uncertain: the log may hold the turn
+    // or not, so no handoff is promised and the session is not written again.
+    home.faults().fail_file_sync();
+    persistence.request_upgrade_resume_handoff();
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
+    assert!(handoff.is_none());
+    assert!(persistence.writable().is_none());
+    assert!(persistence.take_shutdown_failure().is_some());
+    let saved = saved_state(
+        &persistence,
+        &SessionId::new("close-uncertain").unwrap(),
+        &harness.host(),
+    );
+    assert!(saved.history.is_empty());
+}
+
+#[test]
+fn a_later_uncertain_write_after_a_recovered_refusal_is_not_retried() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(
+        &mut persistence,
+        durable_session("recovered-then-uncertain"),
+        &harness.host(),
+    );
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &harness.host(),
+            ))
+        };
+
+    // The first turn is definitely refused and kept.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+
+    // The kept turn is written cleanly, ahead of the next prompt, whose own write is uncertain.
+    futures_executor::block_on(
+        persistence
+            .writable_mut()
+            .expect("an open session")
+            .flush_refused_history_turns(&harness.host()),
+    )
+    .expect("the kept turn is written");
+    assert_eq!(saved_prompts(&persistence, &harness.host()), ["first"]);
+    home.faults().fail_file_sync();
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("an uncertain refusal still keeps the rendered turn");
+    assert!(matches!(
+        second,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert!(
+        !persistence
+            .writable()
+            .expect("an open session")
+            .has_refused_history_turns(),
+        "an uncertain write may have landed, so it is never kept to write again"
+    );
+
+    // The writer stays failed after the uncertain write: nothing is written twice, and closing
+    // refuses to hand off a log that may be missing the second turn.
+    home.faults().heal();
+    let third =
+        append(&mut runtime, &mut persistence, &finished("third", "three"), 11).expect("a later prompt still renders");
+    assert!(matches!(
+        third,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert_eq!(runtime.history().len(), 3);
+    assert_eq!(saved_prompts(&persistence, &harness.host()), ["first"]);
+    persistence.request_upgrade_resume_handoff();
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
+    assert!(handoff.is_none());
+    assert!(persistence.take_shutdown_failure().is_some());
+    let saved = saved_state(
+        &persistence,
+        &SessionId::new("recovered-then-uncertain").unwrap(),
+        &harness.host(),
+    );
+    assert_eq!(prompts_of(saved.history.turns()), ["first"]);
 }
 
 #[test]
@@ -1372,12 +1749,10 @@ fn strict_persistence_failure_does_not_mutate_live_history() {
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(&mut persistence, durable_session("strict-transaction"), &harness.host());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let refused = futures_executor::block_on(persistence.append_history_turn(
         &mut runtime,
@@ -1387,14 +1762,10 @@ fn strict_persistence_failure_does_not_mutate_live_history() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::Strict,
-        &stopping,
         &harness.host(),
     ));
 
-    assert!(matches!(
-        refused,
-        Err(HistoryCommitError::Native(CommitError::Degraded))
-    ));
+    assert!(matches!(refused, Err(HistoryCommitError::Native(_))));
     assert!(runtime.history().is_empty());
     assert_eq!(persistence.cached_session_title(), None);
 }
@@ -1419,7 +1790,6 @@ fn host_commit_failure_rolls_back_staged_state_and_live_history() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("host refusal is observable as uncommitted");
@@ -1431,145 +1801,53 @@ fn host_commit_failure_rolls_back_staged_state_and_live_history() {
 }
 
 #[test]
-fn live_session_transition_defers_only_active_cooperative_requests() {
-    let cases = [
-        (
-            false,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::CarryForward),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::CarryForward),
-                action: LiveSessionTransitionAction::CancelAndDefer,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            false,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-    ];
-
-    for (cooperative, processing, pending, event, expected) in cases {
-        assert_eq!(
-            decide_live_session_transition(cooperative, processing, pending, event),
-            expected
-        );
-    }
-
+fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
+    let harness = NativeHarness::new();
+    let host = harness.host();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let mut persistence = Persistence::default();
-    assert_eq!(
-        persistence.apply_live_session_transition(
-            true,
-            true,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-        ),
-        LiveSessionTransitionAction::CancelAndDefer
+    let mut live = SessionRuntime::new(20);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("old"), &host);
+    let turn = || HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("prompt"), "reply")));
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    assert!(
+        futures_executor::block_on(persistence.append_history_turn(
+            &mut live,
+            turn(),
+            0,
+            0,
+            None,
+            UnixMillis::new(2),
+            HistoryAppendMode::Strict,
+            &host,
+        ))
+        .is_err()
     );
-    assert_eq!(
-        persistence.pending_live_session_policy(),
-        Some(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(
-        persistence.apply_live_session_transition(true, false, LiveSessionTransitionEvent::Settle),
-        LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(persistence.pending_live_session_policy(), None);
-}
+    assert!(persistence.degraded_warning_emitted());
+    start_native(&mut persistence, durable_session("new"), &host);
 
-#[test]
-fn upgrade_notice_body_identifies_stable_notes_and_dev_changes() {
-    let cases = [
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Stable,
-                previous_revision: String::new(),
-                revision: String::new(),
-            },
-            "trogonai-agent has been updated to v9.9.9 (\x1b]8;;https://github.com/TrogonStack/trogonai/releases\x1b\\\
-                 \x1b[4mnotes\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: "1111111111111111111111111111111111111111".into(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/compare/1111111111111111111111111111111111111111...abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: String::new(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/commit/abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-    ];
+    let gate = home.faults().hold_file_sync();
+    let mut append = Box::pin(persistence.append_history_turn(
+        &mut live,
+        turn(),
+        0,
+        0,
+        None,
+        UnixMillis::new(3),
+        HistoryAppendMode::Strict,
+        &host,
+    ));
+    assert!(
+        append
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    assert!(gate.entered());
+    drop(append);
+    gate.release();
 
-    for (upgrade, expected) in cases {
-        let mut body = String::new();
-        write_upgrade_notice_body(&upgrade, &mut body).expect("upgrade notice body");
-        assert_eq!(body, expected);
-    }
+    assert!(live.history().is_empty());
+    assert!(!persistence.degraded_warning_emitted());
 }

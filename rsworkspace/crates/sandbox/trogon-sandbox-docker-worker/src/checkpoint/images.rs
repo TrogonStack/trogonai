@@ -16,8 +16,9 @@ use bollard::Docker;
 use bollard::query_parameters::{ListImagesOptionsBuilder, RemoveImageOptionsBuilder};
 use tokio::sync::OnceCell;
 use trogon_sandbox_contract::Digest;
+use trogon_sandbox_providers::BoundedDocker;
 
-use super::constants::TEMPORARY_REPOSITORY;
+use super::constants::{DOCKER_HUB_LIBRARY_PREFIX, TEMPORARY_REPOSITORY};
 
 /// A restored lease's hold on the image its container was created from.
 pub(crate) type CheckpointImage = Arc<OnceCell<LoadedImage>>;
@@ -59,16 +60,16 @@ impl ImageLoads {
         let prefix = format!("{TEMPORARY_REPOSITORY}:{scope}-");
         let filters = HashMap::from([("reference".to_owned(), vec![format!("{prefix}*")])]);
         let images = docker
-            .list_images(Some(ListImagesOptionsBuilder::new().filters(&filters).build()))
+            .bounded_list_images(Some(ListImagesOptionsBuilder::new().filters(&filters).build()))
             .await?;
         let mut removed = 0;
         for tag in images
             .into_iter()
             .flat_map(|image| image.repo_tags)
-            .filter(|tag| tag.starts_with(&prefix))
+            .filter(|tag| has_scope_prefix(tag, &prefix))
         {
             let options = RemoveImageOptionsBuilder::new().build();
-            match docker.remove_image(&tag, Some(options), None).await {
+            match docker.bounded_remove_image(&tag, Some(options), None).await {
                 Ok(_) => removed += 1,
                 Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
                 Err(error) => tracing::warn!(%tag, %error, "could not remove leftover checkpoint image"),
@@ -89,6 +90,16 @@ impl ImageLoads {
     }
 }
 
+/// Docker lists a tag as it was given, while Podman's Docker API qualifies it.
+/// Only that qualification is undone: the same name under any other registry or
+/// repository is someone else's image, even when the engine's filter returns it.
+fn has_scope_prefix(reference: &str, prefix: &str) -> bool {
+    reference
+        .strip_prefix(DOCKER_HUB_LIBRARY_PREFIX)
+        .unwrap_or(reference)
+        .starts_with(prefix)
+}
+
 pub(crate) struct LoadedImage {
     pub(crate) image: String,
     pub(crate) tag: Option<TemporaryTag>,
@@ -105,7 +116,7 @@ impl TemporaryTag {
     /// place and visible rather than leaving an untagged image behind.
     async fn remove(docker: Docker, tag: String) {
         let options = RemoveImageOptionsBuilder::new().build();
-        match docker.remove_image(&tag, Some(options), None).await {
+        match docker.bounded_remove_image(&tag, Some(options), None).await {
             Ok(_) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
             Err(error) => tracing::warn!(%tag, %error, "could not remove checkpoint image"),
         }
@@ -121,3 +132,6 @@ impl Drop for TemporaryTag {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

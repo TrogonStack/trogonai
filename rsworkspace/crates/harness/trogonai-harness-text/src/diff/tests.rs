@@ -1381,3 +1381,29 @@ fn a_line_can_be_read_by_its_index() {
     assert!(line_starts(b"").is_empty());
     assert_eq!(indexed_text_line(b"", &[], 0), None);
 }
+
+#[test]
+fn a_preview_path_that_would_drive_the_terminal_is_refused() {
+    let refused = PreviewPath::new("src/\u{1b}]52;c;cGF5bG9hZA==\u{7}.rs".to_owned(), 4, false);
+
+    assert_eq!(refused, Err(PreviewValidationError::NotTerminalSafe));
+}
+
+#[test]
+fn a_preview_row_that_would_drive_the_terminal_is_refused() {
+    let path = PreviewPath::new("note.txt".to_owned(), 0, false).expect("a plain path");
+    let row = PreviewRow::Addition {
+        new_line: Some(1),
+        text: "\u{1b}[2Jcleared".to_owned(),
+    };
+    let summary = PreviewSummary {
+        additions: 1,
+        deletions: 0,
+        truncated: false,
+    };
+
+    assert_eq!(
+        FileChangePreview::new(path, vec![row], summary).map(|_| ()),
+        Err(PreviewValidationError::NotTerminalSafe)
+    );
+}

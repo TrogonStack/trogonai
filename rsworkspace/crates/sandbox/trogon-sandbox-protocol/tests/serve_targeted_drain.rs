@@ -82,7 +82,7 @@ impl Rig {
         };
         let cancel = CancellationToken::new();
         let serving = serve_targeted(&client, host, &cancel).await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let rig = Self {
             _server: server,
             _directory: directory,

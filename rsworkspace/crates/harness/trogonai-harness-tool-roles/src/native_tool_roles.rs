@@ -12,7 +12,6 @@ use trogonai_harness_contracts::permission::ApprovedReadTarget;
 use trogonai_harness_host::DirectoryTree;
 use trogonai_harness_tooling::search_read_judge::SearchReadJudge;
 use trogonai_harness_types::ToolName;
-use wasmtime::Engine;
 use wasmtime::component::Component;
 
 use crate::check_service::CheckAdmission;
@@ -23,13 +22,13 @@ use crate::process_service::{ProcessAdmission, ProcessGrant, ProcessRequest};
 use crate::pty_service::{PtyAdmission, PtyGrant, PtyRequest};
 use crate::tool_role::bindings::trogonstack::trogonai_tool::types::{CallError, Definition, FileMutation, Outcome};
 use crate::tool_role::{
-    ToolRoleCall, ToolRoleState, ToolRoleWorld, describe, describe_and_call, load_tool_component,
-    load_tool_component_bytes, tool_role_world,
+    ToolRoleCall, ToolRolePre, ToolRoleState, ToolRoleWorld, load_tool_component, load_tool_component_embedded,
 };
 use crate::workspace_files::{
-    MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, relative_components,
+    MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, WorkspaceFiles, on_blocking_pool,
+    relative_components,
 };
-use crate::{HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
+use crate::{EmbeddedComponent, HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
 
 mod constants;
 use constants::{DESCRIBE_TIMEOUT, EXTERNAL_TARGET_ID, MAX_DEFINITION_TEXT_BYTES, WORKSPACE_ID};
@@ -62,9 +61,8 @@ impl ToolComponentPath {
 
 struct LoadedRole {
     name: ToolName,
-    world: ToolRoleWorld,
     definition: Definition,
-    component: Component,
+    pre: ToolRolePre,
 }
 
 /// Immutable compiled tool-role code without session authority.
@@ -72,7 +70,6 @@ struct LoadedRole {
 /// Each admitted view retains this fixed set until its last shared handle drops.
 /// Loading a set does not grant a workspace or any external service access.
 pub struct CompiledToolRoles {
-    engine: Engine,
     roles: Vec<LoadedRole>,
 }
 
@@ -104,7 +101,10 @@ impl CompiledToolRoles {
     /// It admits exactly what [`Self::load`] admits from files. With a `cache`
     /// directory, compiled code is kept there and reused while the bytes are
     /// unchanged.
-    pub async fn load_embedded(components: &[(&str, &[u8])], cache: Option<&Path>) -> anyhow::Result<Self> {
+    ///
+    /// A component that carries precompiled code loads from it when Wasmtime
+    /// accepts it for this engine, and compiles its bytes otherwise.
+    pub async fn load_embedded(components: &[EmbeddedComponent<'_>], cache: Option<&Path>) -> anyhow::Result<Self> {
         let engine = match cache {
             Some(cache) => crate::engine_with_cache(cache)?,
             None => engine()?,
@@ -115,7 +115,7 @@ impl CompiledToolRoles {
             let engine = &engine;
             let compiling: Vec<_> = components
                 .iter()
-                .map(|(name, bytes)| scope.spawn(move || load_tool_component_bytes(engine, name, bytes)))
+                .map(|component| scope.spawn(move || load_tool_component_embedded(engine, component)))
                 .collect();
             compiling
                 .into_iter()
@@ -129,14 +129,15 @@ impl CompiledToolRoles {
                 .collect()
         });
         let mut roles: Vec<LoadedRole> = Vec::new();
-        for ((name, _), component) in components.iter().zip(compiled) {
+        for (carried, component) in components.iter().zip(compiled) {
+            let name = carried.name();
             let component = component.map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;
-            let world = tool_role_world(&engine, &component)
-                .map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;
-            let role = describe_role(&engine, &roles, name, world, component).await?;
+            let pre = ToolRolePre::new(&engine, &component)
+                .map_err(|error| anyhow::anyhow!("tool component {name} refused: {error:#}"))?;
+            let role = describe_role(&roles, name, pre).await?;
             roles.push(role);
         }
-        Ok(Self { engine, roles })
+        Ok(Self { roles })
     }
 
     async fn load_checked(
@@ -149,26 +150,20 @@ impl CompiledToolRoles {
             let shown = path.as_path().display();
             let component = load_tool_component(&engine, path.as_path())
                 .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error}"))?;
-            let world = tool_role_world(&engine, &component)
-                .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error}"))?;
-            before_describe(world, path)?;
-            let role = describe_role(&engine, &roles, &shown.to_string(), world, component).await?;
+            let pre = ToolRolePre::new(&engine, &component)
+                .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error:#}"))?;
+            before_describe(pre.world(), path)?;
+            let role = describe_role(&roles, &shown.to_string(), pre).await?;
             roles.push(role);
         }
-        Ok(Self { engine, roles })
+        Ok(Self { roles })
     }
 }
 
 /// Describes one loaded component and admits the tool it declares, refusing a
 /// name `roles` already provides.
-async fn describe_role(
-    engine: &Engine,
-    roles: &[LoadedRole],
-    shown: &str,
-    world: ToolRoleWorld,
-    component: Component,
-) -> anyhow::Result<LoadedRole> {
-    let definition = tokio::time::timeout(DESCRIBE_TIMEOUT, describe(engine, &component))
+async fn describe_role(roles: &[LoadedRole], shown: &str, pre: ToolRolePre) -> anyhow::Result<LoadedRole> {
+    let definition = tokio::time::timeout(DESCRIBE_TIMEOUT, pre.describe())
         .await
         .map_err(|_| anyhow::anyhow!("tool component {shown} did not describe itself"))?
         .with_context(|| format!("tool component {shown} could not be described"))?;
@@ -177,12 +172,7 @@ async fn describe_role(
     if roles.iter().any(|role| role.name == name) {
         bail!("tool component {shown} declares `{name}`, which is already provided");
     }
-    Ok(LoadedRole {
-        name,
-        world,
-        definition,
-        component,
-    })
+    Ok(LoadedRole { name, definition, pre })
 }
 
 struct ToolRoleAuthority {
@@ -350,7 +340,7 @@ impl NativeToolRoles {
     ) -> anyhow::Result<Self> {
         let authority = ToolRoleAuthority::new(workspace, process, network, pty, desktop)?;
         for role in &compiled.roles {
-            authority.check(role.world, &role.name)?;
+            authority.check(role.pre.world(), &role.name)?;
         }
         Ok(Self {
             compiled,
@@ -479,7 +469,10 @@ impl NativeToolRoles {
     /// The world is what the host checked, by the imports the component names;
     /// the definition is only what the component says about itself.
     pub fn described(&self) -> impl Iterator<Item = (&Definition, ToolRoleWorld)> {
-        self.compiled.roles.iter().map(|role| (&role.definition, role.world))
+        self.compiled
+            .roles
+            .iter()
+            .map(|role| (&role.definition, role.pre.world()))
     }
 
     /// Whether a role provides `name`.
@@ -499,7 +492,7 @@ impl NativeToolRoles {
             .compiled
             .roles
             .iter()
-            .any(|role| role.name.as_str() == name && role.world == ToolRoleWorld::WorkspaceMutation)
+            .any(|role| role.name.as_str() == name && role.pre.world() == ToolRoleWorld::WorkspaceMutation)
         {
             return Err(RoleCallError::Denied);
         }
@@ -575,7 +568,7 @@ impl NativeToolRoles {
 
     async fn call_recording(
         &self,
-        request: RoleCallRequest,
+        mut request: RoleCallRequest,
         context: HostToolCallContext,
         approval: Option<Arc<ComponentMutationApproval>>,
         sent: Option<crate::http_service::SentRequests>,
@@ -586,6 +579,7 @@ impl NativeToolRoles {
             .iter()
             .find(|role| role.name.as_str() == request.name)
             .ok_or(RoleCallError::InvalidRequest)?;
+        let world = role.pre.world();
         let mut state = ToolRoleState::new(WorkspaceFileLimits::default())
             .with_budget(self.budget)
             .with_cancellation(context.cancel.clone())
@@ -600,81 +594,67 @@ impl NativeToolRoles {
         if let Some(approval) = approval {
             state.files.set_component_mutation_approval(approval);
         }
-        if role.world == ToolRoleWorld::Process {
+        if world == ToolRoleWorld::Process {
             let grant = self.authority.process.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_process_policy(grant, approved_command_policy(&request.input_json));
         }
-        if role.world == ToolRoleWorld::Check {
+        if world == ToolRoleWorld::Check {
             let grant = self.authority.process.clone().ok_or(RoleCallError::Unavailable)?;
             let admission = self.checks.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_check_policy(grant, admission);
         }
-        if role.world == ToolRoleWorld::Pty {
+        if world == ToolRoleWorld::Pty {
             let grant = self.authority.pty.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_pty_policy(grant, approved_terminal_policy(&request.input_json));
         }
-        if role.world == ToolRoleWorld::Desktop {
+        if world == ToolRoleWorld::Desktop {
             let grant = self.authority.desktop.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_desktop_policy(grant, approved_target_policy(&request.input_json));
         }
-        if role.world == ToolRoleWorld::Http {
+        if world == ToolRoleWorld::Http {
             let grant = self.authority.network.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_http_policy(HttpGrant::new(grant), HttpLimits::default());
             if let Some(sent) = sent {
                 state.http.set_sent(sent);
             }
         }
-        let mut workspaces = match &self.authority.workspace {
-            Some(root) => {
-                state.files.admit(WORKSPACE_ID, root).map_err(|error| match error {
-                    // A call cancelled while its root was opening was
-                    // stopped, not refused: it answers as cancelled.
-                    WorkspaceFileError::Cancelled => RoleCallError::Cancelled,
-                    _ => RoleCallError::Unavailable,
-                })?;
-                vec![WORKSPACE_ID.to_owned()]
-            }
-            None => Vec::new(),
-        };
-        // Only a read or search role is lent an approved external target, and
-        // only the one object the core judged: it is read through the
-        // resource the core held, never by opening its path again. A read
-        // role reaches that file or that one directory level; a search role
-        // searches that file, or that directory and what lies below it.
-        if let Some(approved) = &request.approved_read
-            && self.authority.workspace.is_some()
-        {
-            let admitted = match role.world {
-                ToolRoleWorld::WorkspaceRead => Some(state.files.admit_target(EXTERNAL_TARGET_ID, approved)),
-                ToolRoleWorld::Search => Some(state.files.admit_search_target(EXTERNAL_TARGET_ID, approved)),
-                _ => None,
-            };
-            if let Some(admitted) = admitted {
-                admitted.map_err(|_| RoleCallError::Denied)?;
-                workspaces.push(EXTERNAL_TARGET_ID.to_owned());
-            }
-        }
-        if role.world == ToolRoleWorld::Search {
+        // Admission opens the root and checks a lent target's identity
+        // through the host tree, which may block the thread it runs on. This
+        // worker serves every call in flight on one thread, so admission runs
+        // on the blocking pool and the state comes back with its grants.
+        //
+        // If this call is dropped meanwhile, the state is dropped on the pool
+        // thread, which is fine: `spawn_blocking` makes it `Send`, so it holds
+        // no thread-bound handle; no wasmtime store exists until
+        // `describe_and_call`; and its services' `Drop`s (process kill,
+        // terminal close, invocation cancel) are synchronous and thread-free.
+        let workspace = self.authority.workspace.clone();
+        let approved_read = request.approved_read.take();
+        let (mut state, admitted) = on_blocking_pool(move || {
+            let admitted = admit_call(&mut state.files, workspace.as_deref(), approved_read.as_ref(), world);
+            (state, admitted)
+        })
+        .await
+        .ok_or(RoleCallError::Unavailable)?;
+        let workspaces = admitted?;
+        if world == ToolRoleWorld::Search {
             state.files.set_search_home(request.home.clone());
             state.files.set_search_judge(request.read_judge.clone());
         }
         let name = request.name.clone();
-        let run = describe_and_call(
-            &self.compiled.engine,
-            &role.component,
-            state,
-            ToolRoleCall {
-                session: request.session_id,
-                turn: request.turn_id,
-                call: request.id,
-                workspaces,
-                max_input_bytes: request.input_byte_length,
-                max_result_bytes: context.max_result_bytes,
-                deadline_after: context.deadline,
-                name: request.name,
-                input_json: request.input_json,
-            },
-        );
+        let call = ToolRoleCall {
+            session: request.session_id,
+            turn: request.turn_id,
+            call: request.id,
+            workspaces,
+            max_input_bytes: request.input_byte_length,
+            max_result_bytes: context.max_result_bytes,
+            deadline_after: context.deadline,
+            name: request.name,
+            input_json: request.input_json,
+        };
+        let started = tokio::time::Instant::now();
+        let run = role.pre.describe_and_call(state, call);
         let run = match context.deadline {
             Some(deadline) => tokio::time::timeout(deadline, run)
                 .await
@@ -684,6 +664,10 @@ impl NativeToolRoles {
         .map_err(|_| {
             if context.cancel.is_cancelled() {
                 RoleCallError::Cancelled
+            } else if context.deadline.is_some_and(|deadline| started.elapsed() >= deadline) {
+                // The call's own pool wait shares this deadline and can end on
+                // the same tick, before the timeout above is checked.
+                RoleCallError::Deadline
             } else {
                 RoleCallError::Failed
             }
@@ -693,6 +677,47 @@ impl NativeToolRoles {
         }
         run.outcome.map_err(|error| RoleCallError::Role(Box::new(error)))
     }
+}
+
+/// Admits the workspace root and any read target lent to a call into `files`,
+/// answering the ids the guest may name.
+fn admit_call(
+    files: &mut WorkspaceFiles,
+    workspace: Option<&Path>,
+    approved_read: Option<&ApprovedReadTarget>,
+    world: ToolRoleWorld,
+) -> Result<Vec<String>, RoleCallError> {
+    let mut workspaces = match workspace {
+        Some(root) => {
+            files.admit(WORKSPACE_ID, root).map_err(|error| match error {
+                // A call cancelled while its root was opening was
+                // stopped, not refused: it answers as cancelled.
+                WorkspaceFileError::Cancelled => RoleCallError::Cancelled,
+                _ => RoleCallError::Unavailable,
+            })?;
+            vec![WORKSPACE_ID.to_owned()]
+        }
+        None => Vec::new(),
+    };
+    // Only a read or search role is lent an approved external target, and
+    // only the one object the core judged: it is read through the
+    // resource the core held, never by opening its path again. A read
+    // role reaches that file or that one directory level; a search role
+    // searches that file, or that directory and what lies below it.
+    if let Some(approved) = approved_read
+        && workspace.is_some()
+    {
+        let admitted = match world {
+            ToolRoleWorld::WorkspaceRead => Some(files.admit_target(EXTERNAL_TARGET_ID, approved)),
+            ToolRoleWorld::Search => Some(files.admit_search_target(EXTERNAL_TARGET_ID, approved)),
+            _ => None,
+        };
+        if let Some(admitted) = admitted {
+            admitted.map_err(|_| RoleCallError::Denied)?;
+            workspaces.push(EXTERNAL_TARGET_ID.to_owned());
+        }
+    }
+    Ok(workspaces)
 }
 
 /// Policy for a process: only the shell command the approved call names.
@@ -820,12 +845,8 @@ fn approved_path_policy(
         .arguments()
         .iter()
         .map(|argument| {
-            let path = input.as_ref()?.get(*argument)?.as_str()?.to_owned();
-            let path = match root {
-                Some(root) => crate::workspace_files::relative_to_root(&path, root),
-                None => path,
-            };
-            relative_components(&path)
+            let path = input.as_ref()?.get(*argument)?.as_str()?;
+            crate::workspace_files::rooted_components(root, path)
                 .ok()
                 .filter(|components| !components.is_empty())
         })

@@ -1,5 +1,7 @@
 //! Regression coverage for consumed guidance across interruption and restored history.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use trogonai_harness_agent::runtime_execution_memory::{
     CompactedExecutionBoundary, build_interrupted_execution_memory, parent_steering_message, steering_message,
 };

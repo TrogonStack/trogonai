@@ -8,7 +8,7 @@ use trogonai_harness_types::history::{CONTEXT_HANDOFF_CLOSE, CONTEXT_HANDOFF_OPE
 use trogonai_harness_types::{CommandOutputReplay, ToolResultMemory};
 
 pub use crate::constants::MAX_TOOL_ARGUMENT_PREVIEW_BYTES;
-use crate::constants::{FAILURE_WORDS, SUCCESS_WORDS, WRITE_INTO_STRING_CANNOT_FAIL};
+use crate::constants::{FAILURE_WORDS, SUCCESS_WORDS};
 
 /// Why a handoff could not be rendered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -73,13 +73,12 @@ pub fn render_semantic_messages(messages: &[Message]) -> String {
                     write_quoted_lines(&mut out, text);
                 }
                 for call in tool_calls {
-                    write!(
+                    let _ = write!(
                         out,
                         "### Tool call {}\nCall ID: {}\n",
                         call.name.as_str(),
                         call.id.as_str()
-                    )
-                    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+                    );
                     write_tool_arguments(&mut out, &call.arguments_json);
                 }
             }
@@ -91,18 +90,17 @@ pub fn render_semantic_messages(messages: &[Message]) -> String {
                 memory,
                 ..
             } => {
-                write!(
+                let _ = write!(
                     out,
                     "### Tool {} ({})\nCall ID: {}\n",
                     tool_name.as_str(),
                     tool_status_label(*status),
                     tool_call_id.as_str()
-                )
-                .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+                );
                 if let Some(memory) = memory
                     && let Some(handle) = result_handle_for_continuation(memory)
                 {
-                    writeln!(out, "Result handle: {handle}").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+                    let _ = writeln!(out, "Result handle: {handle}");
                 }
                 if !content.is_empty() {
                     write_quoted_lines(&mut out, content);
@@ -141,10 +139,9 @@ pub fn render_handoff(summaries: &[&[u8]]) -> Result<String, HandoffError> {
         out.push_str("> No conversational summary was required.\n");
     } else {
         for (index, summary) in summaries.iter().enumerate() {
-            if summary.is_empty() || std::str::from_utf8(summary).is_err() {
+            let Some(summary) = std::str::from_utf8(summary).ok().filter(|summary| !summary.is_empty()) else {
                 return Err(HandoffError::InvalidSummaryText);
-            }
-            let summary = std::str::from_utf8(summary).expect("checked above");
+            };
             if index > 0 {
                 out.push_str("> \n");
             }
@@ -290,10 +287,10 @@ pub fn mark_summary_diagnostics(
         }
         out.push_str(line);
         for citation in &citations {
-            write!(out, " [source: {citation}]").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(out, " [source: {citation}]");
         }
         for mark in &marks {
-            write!(out, " [check: {mark}]").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = write!(out, " [check: {mark}]");
         }
     }
     (out, counts)
@@ -389,12 +386,11 @@ fn write_tool_arguments(out: &mut String, arguments_json: &str) {
     write_quoted_lines(out, prefix);
     let digest = Sha256::digest(arguments_json.as_bytes());
     let hex = trogonai_harness_types::hex::encode(&digest);
-    writeln!(
+    let _ = writeln!(
         out,
         "> <tool_arguments_omitted bytes=\"{}\" sha256=\"{hex}\" />",
         arguments_json.len() - prefix.len()
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
 }
 
 fn write_quoted_lines(out: &mut String, text: &str) {

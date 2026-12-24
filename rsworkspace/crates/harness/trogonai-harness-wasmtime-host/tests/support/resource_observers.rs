@@ -71,7 +71,10 @@ impl HostProviderBackend for Provider {
         admission
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
-        let park = request.messages.iter().any(|message| message.content() == Some("park"));
+        let park = request
+            .messages
+            .iter()
+            .any(|message| message.content().map(crate::support::runtime_note::without_note) == Some("park"));
         let events = if park {
             VecDeque::new()
         } else {

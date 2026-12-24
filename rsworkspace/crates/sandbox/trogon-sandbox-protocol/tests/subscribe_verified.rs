@@ -75,7 +75,7 @@ async fn require_drops_unsigned_forged_replayed_and_foreign_tenant_requests() ->
     let mut sub = subscribe_with(&client, subject.clone(), verifier).await?;
     let plain = format!("sandbox.provider.firecracker.heartbeat.{lease}");
     let mut plain_sub = subscribe_with(&client, plain.clone(), verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     admit_dispatch(&signer, verifier, &lease, "t1")?;
 
     let dropped: &[u8] = br#"{"command":["dropped"]}"#;
@@ -116,13 +116,17 @@ async fn a_refused_request_gets_an_error_reply() -> Result<(), Box<dyn Error>> {
     let (_signer, verifier) = pair(EnforcementMode::Require)?;
     let subject = "sandbox.provider.firecracker.pause.l9";
     let mut sub = subscribe_with(&client, subject, verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let handler = tokio::spawn(async move { while sub.next().await.is_some() {} });
     let reply = tokio::time::timeout(WAIT, client.request(subject, "{}".into())).await??;
     handler.abort();
     let body: Value = serde_json::from_slice(&reply.payload)?;
     assert_eq!(body["error"], "dispatch_auth");
     assert!(body["message"].as_str().is_some_and(|message| !message.is_empty()));
+    // A sender reads that body back through the shared decoder, not through its own response type.
+    let refusal = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply.payload).ok_or("not a refusal")?;
+    assert_eq!(refusal.code(), "dispatch_auth");
+    assert_eq!(Some(refusal.message()), body["message"].as_str());
     Ok(())
 }
 
@@ -132,11 +136,11 @@ async fn a_refused_request_without_a_reply_subject_is_dropped_silently() -> Resu
     let (_signer, verifier) = pair(EnforcementMode::Require)?;
     let subject = "sandbox.provider.firecracker.resume.l5";
     let mut sub = subscribe_with(&client, subject, verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     client.publish(subject, "{}".into()).await?;
     // Admitted request on a subject the verifier does not classify, published after the refused one.
     let mut other = subscribe_with(&client, "sandbox.provider.firecracker.other", verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     client.publish("sandbox.provider.firecracker.other", "x".into()).await?;
     let message = next(&mut other).await?;
     assert_eq!(message.payload.as_ref(), b"x");
@@ -154,7 +158,7 @@ async fn warn_mode_admits_requests_that_fail_verification() -> Result<(), Box<dy
     let (_signer, verifier) = pair(EnforcementMode::Warn)?;
     let subject = "sandbox.provider.firecracker.pause.l7";
     let mut sub = subscribe_with(&client, subject, verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     send(&client, subject, None, b"{}").await?;
     assert_eq!(next(&mut sub).await?.payload.as_ref(), b"{}");
     Ok(())
@@ -169,7 +173,7 @@ async fn the_context_subscriber_yields_each_verified_scope() -> Result<(), Box<d
     let mut sub = subscribe_with_context(&client, subject.clone(), verifier).await?;
     let plain = format!("sandbox.provider.firecracker.heartbeat.{lease}");
     let mut plain_sub = subscribe_with_context(&client, plain.clone(), verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     let body: &[u8] = br#"{"command":["ls"]}"#;
     let expected = scope("t1", &lease)?;
@@ -197,7 +201,7 @@ async fn the_context_subscriber_replies_to_refused_requests() -> Result<(), Box<
     let (_signer, verifier) = pair(EnforcementMode::Require)?;
     let subject = "sandbox.provider.firecracker.pause.l3";
     let mut sub = subscribe_with_context(&client, subject, verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let handler = tokio::spawn(async move { while sub.next().await.is_some() {} });
     let reply = tokio::time::timeout(WAIT, client.request(subject, "{}".into())).await??;
     handler.abort();
@@ -211,7 +215,7 @@ async fn unsubscribing_ends_the_stream() -> Result<(), Box<dyn Error>> {
     let (_server, client) = nats_common::start_nats().await?;
     let (_signer, verifier) = pair(EnforcementMode::Require)?;
     let mut sub = subscribe_with(&client, "sandbox.provider.firecracker.heartbeat.l1", verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     sub.unsubscribe().await?;
     client.flush().await?;
     let ended = tokio::time::timeout(WAIT, sub.next()).await?;
@@ -228,7 +232,7 @@ async fn process_wide_subscriptions_pass_messages_without_configured_keys() -> R
     let mut plain = subscribe_verified(&client, subject).await?;
     let mut context = subscribe_verified_context(&client, subject).await?;
     let mut queued = queue_subscribe_verified(&client, subject, "workers").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     send(&client, subject, None, b"{}").await?;
 
     assert_eq!(next(&mut plain).await?.payload.as_ref(), b"{}");
@@ -244,7 +248,7 @@ async fn a_drained_client_ends_the_context_stream() -> Result<(), Box<dyn Error>
     let (_server, client) = nats_common::start_nats().await?;
     let (_signer, verifier) = pair(EnforcementMode::Require)?;
     let mut sub = subscribe_with_context(&client, "sandbox.provider.firecracker.heartbeat.l9", verifier).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     client.drain().await?;
     let ended = tokio::time::timeout(WAIT, sub.next()).await?;
     assert!(ended.is_none());

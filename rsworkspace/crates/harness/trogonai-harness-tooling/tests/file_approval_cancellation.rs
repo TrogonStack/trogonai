@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! File effects respect cancellation at the real dispatch approval boundary.
 
 #[path = "support/workspace_write.rs"]

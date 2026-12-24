@@ -19,11 +19,11 @@ pub use message::{
     MessageHeadersError,
 };
 pub use schedule::{
-    CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
-    EveryDurationError, RRuleDateTime, RRuleDateTimeError, RRuleExpression, RRuleExpressionError, RRuleTimezone,
-    SamplingSource, SamplingSubject, SamplingSubjectError, Schedule, ScheduleError, ScheduleHeaders,
-    ScheduleHeadersError, ScheduleMessage, ScheduleTimezone, TimeZone, TimeZoneError, TtlDuration, TtlDurationError,
-    TzdbVersion, TzdbVersionError,
+    CatchupWindow, CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
+    EveryDurationError, EveryStartsAt, EveryStartsAtError, RRuleDateTime, RRuleDateTimeError, RRuleExpression,
+    RRuleExpressionError, RRuleTimezone, SamplingSource, SamplingSubject, SamplingSubjectError, Schedule,
+    ScheduleError, ScheduleHeaders, ScheduleHeadersError, ScheduleMessage, ScheduleTimezone, TimeZone, TimeZoneError,
+    TtlDuration, TtlDurationError, TzdbVersion, TzdbVersionError,
 };
 pub use schedule_event_delivery::ScheduleEventDelivery;
 pub use schedule_event_sampling_source::ScheduleEventSamplingSource;
