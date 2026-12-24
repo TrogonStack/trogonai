@@ -1066,6 +1066,23 @@ async fn deletion_keeps_the_tombstone_and_says_the_journal_is_gone() {
 }
 
 #[tokio::test]
+async fn archive_requests_validate_before_mutating_state() {
+    let engine = Engine::default();
+    engine.finished_run("run").await;
+    let before = engine.state_json();
+    for (kind, data) in [
+        ("archive.create", json!({"id": "", "olderThanMs": 0})),
+        ("archive.create", json!({"id": "run", "olderThanMs": -1})),
+        ("archive.delete", json!({"id": "", "olderThanMs": 0})),
+        ("archive.delete", json!({"id": "run", "olderThanMs": -1})),
+    ] {
+        let (status, _) = engine.send(kind, data, LATER).await;
+        assert_eq!(status, 400, "{kind}");
+        assert_eq!(engine.state_json(), before, "{kind} mutated state");
+    }
+}
+
+#[tokio::test]
 async fn an_archive_that_loses_to_a_deletion_does_not_bring_the_journal_back() {
     let engine = Engine::default();
     engine.finished_run("run").await;
@@ -1085,8 +1102,8 @@ async fn an_archive_that_loses_to_a_deletion_does_not_bring_the_journal_back() {
 
     let (status, receipt) = engine.archive("run").await;
 
-    assert_eq!(status, 200);
-    assert_eq!(receipt["archive"]["state"], "deleted");
+    assert_eq!(status, 410);
+    assert_eq!(receipt["code"], "run_archive_deleted");
     assert!(engine.objects.writes.load(Ordering::SeqCst) > 0);
     assert_eq!(engine.object_count(), 0);
 }

@@ -498,6 +498,7 @@ pub(crate) fn compensation_to_proto(
     }
 }
 
+use crate::constants::TAG_ARCHIVE;
 use crate::store::StoredPromise;
 
 pub fn stored_promise_to_proto(p: &StoredPromise) -> Promise {
@@ -506,7 +507,12 @@ pub fn stored_promise_to_proto(p: &StoredPromise) -> Promise {
         state: p.state.clone(),
         param: buffa::MessageField::some(internal_to_proto_value(&p.param)),
         value: buffa::MessageField::some(internal_to_proto_value(&p.value)),
-        tags: p.tags.clone().into_iter().collect(),
+        tags: p
+            .tags
+            .iter()
+            .filter(|(key, _)| key.as_str() != TAG_ARCHIVE)
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
         timeout_at: p.timeout_at,
         created_at: p.created_at,
         settled_at: p.settled_at,
@@ -605,6 +611,24 @@ mod tests {
             reply["data"]["journalTail"] = malformed;
             assert!(decode(&reply).is_err());
         }
+    }
+
+    #[test]
+    fn promise_proto_hides_archive_reference_tags() {
+        let promise: StoredPromise = serde_json::from_value(json!({
+            "id": "run",
+            "state": "resolved",
+            "param": {},
+            "value": {},
+            "tags": {"workflow:archive": "opaque", "workflow:target": "nats://worker"},
+            "timeoutAt": 0,
+            "createdAt": 1,
+            "settledAt": 2
+        }))
+        .unwrap();
+        let proto = stored_promise_to_proto(&promise);
+        assert!(!proto.tags.contains_key("workflow:archive"));
+        assert_eq!(proto.tags["workflow:target"], "nats://worker");
     }
 
     #[test]

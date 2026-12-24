@@ -851,15 +851,15 @@ pub fn handle_promise_register_listener(
     data: &PromiseRegisterListenerData,
     _now: i64,
 ) -> Vec<u8> {
-    if !state.promises.contains_key(&data.awaited) {
+    let Some(awaited) = state.promise(&data.awaited).cloned() else {
         return crate::protocol::response(
             "promise.register_listener",
             &head.corr_id,
             404,
             "not found",
         );
-    }
-    if !state.promises[&data.awaited].is_external() {
+    };
+    if !awaited.is_external() {
         return crate::protocol::response(
             "promise.register_listener",
             &head.corr_id,
@@ -867,13 +867,13 @@ pub fn handle_promise_register_listener(
             "awaited promise is not external",
         );
     }
-    if state.promises[&data.awaited].is_pending() {
+    if awaited.is_pending() {
         let listeners = state.listeners.entry(data.awaited.clone()).or_default();
         if !listeners.contains(&data.address) {
             listeners.push(data.address.clone());
         }
     }
-    let p = state.promises[&data.awaited].to_promise();
+    let p = awaited.to_promise();
     crate::protocol::response(
         "promise.register_listener",
         &head.corr_id,

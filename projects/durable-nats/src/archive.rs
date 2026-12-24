@@ -861,6 +861,9 @@ pub(crate) fn handle_archive_create(
     };
     match reference(&root) {
         Some(Ok(archive)) => {
+            if archive.state == ArchiveState::Deleted {
+                return deleted_response(kind, corr_id, &data.id);
+            }
             return crate::protocol::response(
                 kind,
                 corr_id,
@@ -870,7 +873,7 @@ pub(crate) fn handle_archive_create(
                     "alreadyArchived": true,
                     "dryRun": data.dry_run,
                 }),
-            )
+            );
         }
         Some(Err(_)) => return unavailable_response(kind, corr_id),
         None => {}
