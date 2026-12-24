@@ -211,6 +211,81 @@ async fn applies_the_bearer_key_only_to_the_approved_provider_request() {
 }
 
 #[tokio::test]
+async fn applies_an_x_api_key_only_to_the_approved_provider_request() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = stored_registration(
+        "https://model-provider.example:8443/v1",
+        CUSTODY_REF,
+        v1alpha1::AuthorizationScheme::XApiKey,
+    );
+    let approved = "https://model-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let state = active(&registration);
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, mappings);
+
+    for (name, value) in [
+        ("x-api-key", "caller-supplied"),
+        ("authorization", "Bearer caller-supplied"),
+        ("host", "other.example"),
+    ] {
+        let conflicting_request = Request::post(approved.clone())
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        assert!(matches!(
+            service
+                .authorize_request(&pinned, &state, &approved, correlation_id(), conflicting_request,)
+                .await,
+            Err(ModelCredentialReleaseError::ConflictingRequestHeader)
+        ));
+    }
+    assert!(fake.received().is_empty());
+
+    let fixture = SecretString::new(KeyPair::new_account().public_key()).unwrap();
+    let provider_upstream = Router::new().route(
+        "/v1/responses",
+        post({
+            let fixture = fixture.clone();
+            move |request: Request<Body>| async move {
+                let key = request.headers().get("x-api-key").unwrap();
+                assert!(key.is_sensitive());
+                assert_eq!(key.to_str().unwrap(), fixture.as_str());
+                assert!(request.headers().get(AUTHORIZATION).is_none());
+                assert!(request.headers().get(HOST_HEADER).is_none());
+                StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let valid_until = UNIX_EPOCH + Duration::from_secs(NOW + 30);
+    fake.script(FakeOutcome::release(fixture.clone(), valid_until, 0));
+    let request = Request::post(approved.clone())
+        .body(Body::from("{\"input\":\"hi\"}"))
+        .unwrap();
+    let authorized = service
+        .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+        .await
+        .unwrap();
+    let request = authorized
+        .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
+        .unwrap();
+    assert_eq!(
+        provider_upstream.oneshot(request).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+
+    let observed = fake.received();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(
+        observed[0].request().location.as_option().unwrap().value,
+        Some(Value::Header("x-api-key".to_owned()))
+    );
+}
+
+#[tokio::test]
 async fn releases_the_exact_custody_binding_and_never_reuses_material_on_revocation() {
     let tenant = tenant();
     let pinned = pinned_binding(tenant.clone(), "binding-1");
@@ -346,7 +421,7 @@ async fn rejects_foreign_tenant_refs_and_changed_artifacts_before_exchange() {
     let unsupported = stored_registration(
         "https://model-provider.example:8443/v1",
         CUSTODY_REF,
-        v1alpha1::AuthorizationScheme::XApiKey,
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
     );
     assert!(matches!(
         service
