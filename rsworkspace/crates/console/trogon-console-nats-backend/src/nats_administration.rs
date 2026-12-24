@@ -293,7 +293,7 @@ impl InventoryService {
         if let Some(account) = account {
             url.query_pairs_mut().append_pair("acc", account);
         }
-        let reply = self
+        let mut reply = self
             .http
             .get(url)
             .timeout(MONITORING_TIMEOUT)
@@ -304,8 +304,7 @@ impl InventoryService {
             return Err(());
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = reply.chunk().await {
-            let chunk = chunk.map_err(|_| ())?;
+        while let Some(chunk) = reply.chunk().await.map_err(|_| ())? {
             if bytes.len() + chunk.len() > MAX_MONITORING_BYTES {
                 return Err(());
             }
@@ -679,7 +678,7 @@ impl InventoryService {
             details.push(async move {
                 let _permit = permits.acquire().await.map_err(|_| ())?;
                 let detail: AccountzDetail = self.monitoring(base, "accountz", Some(&account)).await?;
-                Ok((index, detail))
+                Ok::<(usize, AccountzDetail), ()>((index, detail))
             });
         }
         let mut rows = Vec::with_capacity(list.accounts.len());

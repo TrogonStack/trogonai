@@ -495,16 +495,49 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
         assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Stale);
     }
     *monitor.server_id.write().unwrap() = "MONITOR1".to_owned();
+    *monitor.detail_server_id.write().unwrap() = "MONITOR1".to_owned();
 
     monitor.oversized.store(true, Ordering::SeqCst);
     let oversized = inventory(&server, &tenant, "alice", query.clone()).await.unwrap();
-    for section in [
-        oversized.operators.as_option().unwrap().section.as_option().unwrap(),
-        oversized.accounts.as_option().unwrap().section.as_option().unwrap(),
-        oversized.leaf_nodes.as_option().unwrap().section.as_option().unwrap(),
-    ] {
-        assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Unavailable);
-    }
+    assert_eq!(
+        oversized
+            .operators
+            .as_option()
+            .unwrap()
+            .section
+            .as_option()
+            .unwrap()
+            .state
+            .as_known()
+            .unwrap(),
+        InventorySectionState::Unavailable
+    );
+    assert_eq!(
+        oversized
+            .accounts
+            .as_option()
+            .unwrap()
+            .section
+            .as_option()
+            .unwrap()
+            .state
+            .as_known()
+            .unwrap(),
+        InventorySectionState::ObservedRedacted
+    );
+    assert_eq!(
+        oversized
+            .leaf_nodes
+            .as_option()
+            .unwrap()
+            .section
+            .as_option()
+            .unwrap()
+            .state
+            .as_known()
+            .unwrap(),
+        InventorySectionState::Unavailable
+    );
     monitor.oversized.store(false, Ordering::SeqCst);
 
     *monitor.account_count.write().unwrap() = MAX_ITEMS;
