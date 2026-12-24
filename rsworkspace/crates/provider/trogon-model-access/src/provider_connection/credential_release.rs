@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 
 use std::time::SystemTime;
 
-use axum::http::header::{AUTHORIZATION, HOST};
+use axum::http::header::{AUTHORIZATION, HOST, HeaderName};
 use axum::http::{HeaderValue, Request, Uri};
 use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialVersion, InjectionLocation, ReleaseHost};
 use trogon_nats::RequestClient;
@@ -141,7 +141,7 @@ impl ModelCredentialMappings {
         state: &ProviderConnectionState,
         approved_destination: &ReleaseDestination,
         purpose: CredentialUse<'_>,
-    ) -> Result<&ModelCredentialMapping, ModelCredentialReleaseError> {
+    ) -> Result<AuthorizedCredential<'_>, ModelCredentialReleaseError> {
         validate_state(state.as_ref())?;
         let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
             return Err(ModelCredentialReleaseError::IneligibleBinding);
@@ -171,11 +171,12 @@ impl ModelCredentialMappings {
             .configuration
             .as_option()
             .ok_or(ModelCredentialReleaseError::IneligibleBinding)?;
-        let secret_ref = bearer_secret_ref(configuration, binding)?;
+        let (secret_ref, presentation) = stored_api_key(configuration, binding)?;
         if network_destination(configuration).as_ref() != Some(approved_destination) {
             return Err(ModelCredentialReleaseError::DestinationMismatch);
         }
-        self.0
+        let mapping = self
+            .0
             .get(pinned_binding)
             .filter(|mapping| {
                 mapping.secret_ref.id == secret_ref.value
@@ -185,8 +186,14 @@ impl ModelCredentialMappings {
                     )
                     && matches_digest(binding.configuration_digest.as_option(), &mapping.binding_digest)
             })
-            .ok_or(ModelCredentialReleaseError::MissingMapping)
+            .ok_or(ModelCredentialReleaseError::MissingMapping)?;
+        Ok(AuthorizedCredential { mapping, presentation })
     }
+}
+
+struct AuthorizedCredential<'a> {
+    mapping: &'a ModelCredentialMapping,
+    presentation: CredentialPresentation,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -209,10 +216,12 @@ pub enum ModelCredentialReleaseError {
     UnsupportedAuthentication,
     #[error("approved destination differs from the provider connection endpoint")]
     DestinationMismatch,
-    #[error("outbound request already supplies an authorization or host header")]
+    #[error("outbound request already supplies a credential or host header")]
     ConflictingRequestHeader,
     #[error("released credential cannot be used in a bearer authorization header")]
     InvalidBearerHeader,
+    #[error("released credential cannot be used in an x-api-key header")]
+    InvalidApiKeyHeader,
     #[error("released credential expired before provider request send")]
     RequestExpired,
     #[error("no credential mapping matches the admitted provider connection and binding")]
@@ -338,17 +347,20 @@ where
             return Err(ModelCredentialReleaseError::DestinationMismatch);
         }
         let destination = request_destination(approved_uri).ok_or(ModelCredentialReleaseError::DestinationMismatch)?;
-        if request.headers().contains_key(AUTHORIZATION) || request.headers().contains_key(HOST) {
+        if request.headers().contains_key(AUTHORIZATION)
+            || request.headers().contains_key(HOST)
+            || request.headers().contains_key("x-api-key")
+            || request.headers().contains_key("x-goog-api-key")
+        {
             return Err(ModelCredentialReleaseError::ConflictingRequestHeader);
         }
 
-        let (value, credential_digest) = self
+        let (value, credential_digest, presentation) = self
             .release_for(pinned_binding, state, &destination, correlation_id, purpose)
             .await?;
-        let mut authorization = HeaderValue::try_from(format!("Bearer {}", value.value().as_str()))
-            .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader)?;
-        authorization.set_sensitive(true);
-        request.headers_mut().insert(AUTHORIZATION, authorization);
+        let mut header_value = presentation.header_value(value.value().as_str())?;
+        header_value.set_sensitive(true);
+        request.headers_mut().insert(presentation.header_name(), header_value);
         Ok(AuthorizedModelRequest {
             request,
             hold_until: value.hold_until(),
@@ -373,7 +385,7 @@ where
             CredentialUse::Inference,
         )
         .await
-        .map(|(value, _)| value)
+        .map(|(value, _, _)| value)
     }
 
     async fn release_for(
@@ -383,16 +395,18 @@ where
         approved_destination: &ReleaseDestination,
         correlation_id: AuditCorrelationId,
         purpose: CredentialUse<'_>,
-    ) -> Result<(ReleasedValue, Sha256Digest), ModelCredentialReleaseError> {
-        let mapping = self
+    ) -> Result<(ReleasedValue, Sha256Digest, CredentialPresentation), ModelCredentialReleaseError> {
+        let authorized = self
             .mappings
             .authorized_mapping(pinned_binding, state, approved_destination, purpose)?;
+        let mapping = authorized.mapping;
+        let presentation = authorized.presentation;
         let digest = credential_digest(&mapping.credential);
         let request = ReleaseRequest::new(
             pinned_binding.tenant.clone(),
             mapping.credential.clone(),
             approved_destination.clone(),
-            InjectionLocation::Header("authorization".to_owned()),
+            presentation.location(),
             correlation_id,
         );
         let request = match purpose {
@@ -413,7 +427,7 @@ where
             CredentialUse::VersionedValidation if value.credential_version().is_none() => {
                 Err(ModelCredentialReleaseError::CredentialPinMismatch)
             }
-            _ => Ok((value, digest)),
+            _ => Ok((value, digest, presentation)),
         }
     }
 }
@@ -520,10 +534,43 @@ impl CredentialUse<'_> {
     }
 }
 
-fn bearer_secret_ref<'a>(
+#[derive(Clone, Copy)]
+enum CredentialPresentation {
+    Bearer,
+    XApiKey,
+}
+
+impl CredentialPresentation {
+    fn location(self) -> InjectionLocation {
+        InjectionLocation::Header(
+            match self {
+                Self::Bearer => "authorization",
+                Self::XApiKey => "x-api-key",
+            }
+            .to_owned(),
+        )
+    }
+
+    fn header_name(self) -> HeaderName {
+        HeaderName::from_static(match self {
+            Self::Bearer => "authorization",
+            Self::XApiKey => "x-api-key",
+        })
+    }
+
+    fn header_value(self, value: &str) -> Result<HeaderValue, ModelCredentialReleaseError> {
+        match self {
+            Self::Bearer => HeaderValue::try_from(format!("Bearer {value}"))
+                .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader),
+            Self::XApiKey => HeaderValue::try_from(value).map_err(|_| ModelCredentialReleaseError::InvalidApiKeyHeader),
+        }
+    }
+}
+
+fn stored_api_key<'a>(
     configuration: &v1alpha1::ProviderConnectionConfiguration,
     binding: &'a v1alpha1::CredentialBinding,
-) -> Result<&'a v1alpha1::SecretRef, ModelCredentialReleaseError> {
+) -> Result<(&'a v1alpha1::SecretRef, CredentialPresentation), ModelCredentialReleaseError> {
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
@@ -534,13 +581,16 @@ fn bearer_secret_ref<'a>(
     else {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     };
-    if authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
-        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
-    }
-    authentication
+    let presentation = match authentication.authorization.as_known() {
+        Some(v1alpha1::AuthorizationScheme::BearerToken) => CredentialPresentation::Bearer,
+        Some(v1alpha1::AuthorizationScheme::XApiKey) => CredentialPresentation::XApiKey,
+        _ => return Err(ModelCredentialReleaseError::UnsupportedAuthentication),
+    };
+    let secret_ref = authentication
         .secret_ref
         .as_option()
-        .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)
+        .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)?;
+    Ok((secret_ref, presentation))
 }
 
 fn network_destination(configuration: &v1alpha1::ProviderConnectionConfiguration) -> Option<ReleaseDestination> {
