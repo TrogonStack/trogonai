@@ -1,21 +1,29 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_nats::jetstream;
+use axum::body::Body;
+use axum::response::IntoResponse as _;
 use axum::{Json, Router, extract::Query, routing::get};
 use buffa::Message;
+use bytes::Bytes;
 use grpc_nats_micro::{ReplyError, RequestMetadata, status_codec::decode_reply};
 use nkeys::KeyPair;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::time::{Instant, sleep};
+use trogon_audit::{AuditStream, ensure_audit_stream};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::nats_administration::administration::v1alpha1::{
     EnvironmentHealthState, GetEnvironmentInventoryRequest, GetEnvironmentInventoryResponse, InventorySectionState,
 };
+use trogonai_proto::platform::audit::v1::AuditRecord;
 
 use super::*;
 
@@ -59,7 +67,11 @@ fn configuration_validation_refuses_ambiguous_environment_ids_and_non_loopback_h
     for value in ["", "a.b", "a*", "a>", "a b", &"x".repeat(257)] {
         assert!(!validate_environment_id(value), "{value:?}");
     }
+    assert!(validate_monitoring_server_id("MONITOR1"));
+    assert!(!validate_monitoring_server_id(""));
+    assert!(!validate_monitoring_server_id("MONITOR 1"));
     assert!(validate_monitoring_url("http://127.0.0.1:8222/").is_some());
+    assert!(validate_monitoring_url("http://[::1]:8222/").is_some());
     assert!(validate_monitoring_url("https://nats.example/").is_some());
     for value in [
         "http://nats.example/",
@@ -74,37 +86,52 @@ fn configuration_validation_refuses_ambiguous_environment_ids_and_non_loopback_h
 }
 
 struct Monitoring {
-    server_id: String,
+    server_id: RwLock<String>,
     detail_server_id: RwLock<String>,
     fail: AtomicBool,
+    oversized: AtomicBool,
+    operator_count: RwLock<usize>,
+    account_count: RwLock<usize>,
+    leaf_count: RwLock<usize>,
+    detail_delay: RwLock<Duration>,
 }
 
 impl Monitoring {
     fn varz(&self) -> Value {
+        let server_id = self.server_id.read().unwrap().clone();
+        let operator_count = *self.operator_count.read().unwrap();
         json!({
-            "server_id": self.server_id,
+            "server_id": server_id,
             "trusted_operators_jwt": ["raw-operator-jwt-not-for-the-browser"],
-            "trusted_operators_claim": [{
-                "sub": "OPERATORPUBLICKEY",
-                "iss": "OPERATORPUBLICKEY",
-                "name": "Main operator",
-                "exp": 2_000_000_000,
-                "nats": {"public_key": "OPERATORPUBLICKEY"}
-            }]
+            "trusted_operators_claim": (0..operator_count)
+                .map(|index| {
+                    json!({
+                        "sub": format!("OPERATORPUBLICKEY{index}"),
+                        "iss": format!("OPERATORPUBLICKEY{index}"),
+                        "name": format!("Main operator {index}"),
+                        "exp": 2_000_000_000,
+                        "nats": {"public_key": format!("OPERATORPUBLICKEY{index}")}
+                    })
+                })
+                .collect::<Vec<_>>()
         })
     }
 
     fn accountz(&self, account: Option<&str>) -> Value {
+        let server_id = self.server_id.read().unwrap().clone();
+        let detail_server_id = self.detail_server_id.read().unwrap().clone();
         match account {
             None => json!({
-                "server_id": self.server_id,
-                "accounts": ["PLATFORMACCOUNT"]
+                "server_id": server_id,
+                "accounts": (0..*self.account_count.read().unwrap())
+                    .map(|index| format!("PLATFORMACCOUNT{index}"))
+                    .collect::<Vec<_>>()
             }),
-            Some("PLATFORMACCOUNT") => json!({
-                "server_id": *self.detail_server_id.read().unwrap(),
+            Some(account) => json!({
+                "server_id": detail_server_id,
                 "account_detail": {
-                    "account_name": "PLATFORMACCOUNT",
-                    "name_tag": "platform",
+                    "account_name": account,
+                    "name_tag": account.to_ascii_lowercase(),
                     "is_system": true,
                     "expired": false,
                     "complete": true,
@@ -115,39 +142,54 @@ impl Monitoring {
                     "jwt": "raw-account-jwt-not-for-the-browser"
                 }
             }),
-            Some(_) => json!({"server_id": *self.detail_server_id.read().unwrap()}),
         }
     }
 
     fn leafz(&self) -> Value {
+        let server_id = self.server_id.read().unwrap().clone();
+        let leaf_count = *self.leaf_count.read().unwrap();
         json!({
-            "server_id": self.server_id,
-            "leafnodes": 1,
-            "leafs": [{
-                "account": "PLATFORMACCOUNT",
-                "name": "leaf-a",
-                "is_spoke": true,
-                "is_isolated": false,
-                "ip": "127.0.0.1",
-                "port": 7422,
-                "rtt": "1ms",
-                "in_msgs": 1,
-                "out_msgs": 2,
-                "in_bytes": 3,
-                "out_bytes": 4,
-                "subscriptions": 5,
-                "websocket": false,
-                "compression": "s2"
-            }]
+            "server_id": server_id,
+            "leafnodes": leaf_count,
+            "leafs": (0..leaf_count)
+                .map(|index| {
+                    json!({
+                        "account": "PLATFORMACCOUNT",
+                        "name": format!("leaf-{index}"),
+                        "is_spoke": true,
+                        "is_isolated": false,
+                        "ip": "127.0.0.1",
+                        "port": 7422,
+                        "rtt": "1ms",
+                        "in_msgs": 1,
+                        "out_msgs": 2,
+                        "in_bytes": 3,
+                        "out_bytes": 4,
+                        "subscriptions": 5,
+                        "websocket": false,
+                        "compression": "s2"
+                    })
+                })
+                .collect::<Vec<_>>()
         })
     }
 }
 
-async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandle<()>) {
+async fn monitoring_server_with_counts(
+    operator_count: usize,
+    account_count: usize,
+    leaf_count: usize,
+    detail_delay: Duration,
+) -> (String, Arc<Monitoring>, tokio::task::JoinHandle<()>) {
     let state = Arc::new(Monitoring {
-        server_id: "MONITOR1".to_owned(),
+        server_id: RwLock::new("MONITOR1".to_owned()),
         detail_server_id: RwLock::new("MONITOR1".to_owned()),
         fail: AtomicBool::new(false),
+        oversized: AtomicBool::new(false),
+        operator_count: RwLock::new(operator_count),
+        account_count: RwLock::new(account_count),
+        leaf_count: RwLock::new(leaf_count),
+        detail_delay: RwLock::new(detail_delay),
     });
     let app_state = state.clone();
     let varz = {
@@ -156,9 +198,16 @@ async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandl
             let state = state.clone();
             async move {
                 if state.fail.load(Ordering::SeqCst) {
-                    (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null))
+                    (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null)).into_response()
+                } else if state.oversized.load(Ordering::SeqCst) {
+                    let body = Body::from_stream(
+                        futures_util::stream::repeat(Bytes::from_static(b"x"))
+                            .take(MAX_MONITORING_BYTES + 1)
+                            .map(Ok::<_, std::convert::Infallible>),
+                    );
+                    (axum::http::StatusCode::OK, body).into_response()
                 } else {
-                    (axum::http::StatusCode::OK, Json(state.varz()))
+                    (axum::http::StatusCode::OK, Json(state.varz())).into_response()
                 }
             }
         }
@@ -170,6 +219,10 @@ async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandl
             async move {
                 if state.fail.load(Ordering::SeqCst) {
                     return (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
+                }
+                if query.contains_key("acc") {
+                    let delay = *state.detail_delay.read().unwrap();
+                    tokio::time::sleep(delay).await;
                 }
                 (
                     axum::http::StatusCode::OK,
@@ -202,6 +255,20 @@ async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandl
         let _ = axum::serve(listener, app).await;
     });
     (format!("http://127.0.0.1:{}/", address.port()), state, task)
+}
+
+async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandle<()>) {
+    monitoring_server_with_counts(1, 1, 1, Duration::ZERO).await
+}
+
+fn write_access(path: &std::path::Path, tenant: &str, environment: &str, monitoring_url: &str) {
+    std::fs::write(
+        path,
+        format!(
+            "environment = {{ environment_id = '{environment}', monitoring_server_id = 'MONITOR1', monitoring_url = '{monitoring_url}' }}\n[[readers]]\ntenant = '{tenant}'\nperson = 'alice'\n"
+        ),
+    )
+    .unwrap();
 }
 
 async fn inventory(
@@ -288,13 +355,11 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
 
     let (monitoring_url, monitor, monitoring_task) = monitoring_server().await;
     let access = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
-        access.path(),
-        format!(
-            "environment = {{ environment_id = 'production', monitoring_url = '{monitoring_url}' }}\n[[readers]]\ntenant = '{tenant}'\nperson = 'alice'\n"
-        ),
-    )
-    .unwrap();
+    write_access(access.path(), &tenant, "production", &monitoring_url);
+    assert!(serve(&client, access.path().to_owned()).await.is_err());
+    ensure_audit_stream(&js, AuditStream::Audit, NonZeroUsize::MIN)
+        .await
+        .unwrap();
     let service = serve(&client, access.path().to_owned()).await.unwrap();
     let query = request("production");
     let result = inventory(&server, &tenant, "alice", query.clone()).await.unwrap();
@@ -324,17 +389,17 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
     assert_eq!(
         result.operators.as_option().unwrap().operators,
         vec![Operator {
-            public_key: "OPERATORPUBLICKEY".to_owned(),
-            name: Some("Main operator".to_owned()),
-            issuer: Some("OPERATORPUBLICKEY".to_owned()),
+            public_key: "OPERATORPUBLICKEY0".to_owned(),
+            name: Some("Main operator 0".to_owned()),
+            issuer: Some("OPERATORPUBLICKEY0".to_owned()),
             expires_at_unix_seconds: Some(2_000_000_000),
         }]
     );
     assert_eq!(
         result.accounts.as_option().unwrap().accounts,
         vec![Account {
-            account_id: "PLATFORMACCOUNT".to_owned(),
-            name: Some("platform".to_owned()),
+            account_id: "PLATFORMACCOUNT0".to_owned(),
+            name: Some("platformaccount0".to_owned()),
             is_system: true,
             expired: false,
             complete: true,
@@ -413,6 +478,91 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
         InventorySectionState::Stale
     );
 
+    *monitor.server_id.write().unwrap() = "OTHER".to_owned();
+    let mismatch = inventory(&server, &tenant, "alice", query.clone()).await.unwrap();
+    assert_eq!(
+        mismatch.health.as_option().unwrap().state.as_known().unwrap(),
+        EnvironmentHealthState::Degraded
+    );
+    assert!(mismatch.operators.as_option().unwrap().operators.is_empty());
+    assert!(mismatch.accounts.as_option().unwrap().accounts.is_empty());
+    assert!(mismatch.leaf_nodes.as_option().unwrap().leaf_nodes.is_empty());
+    for section in [
+        mismatch.operators.as_option().unwrap().section.as_option().unwrap(),
+        mismatch.accounts.as_option().unwrap().section.as_option().unwrap(),
+        mismatch.leaf_nodes.as_option().unwrap().section.as_option().unwrap(),
+    ] {
+        assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Stale);
+    }
+    *monitor.server_id.write().unwrap() = "MONITOR1".to_owned();
+
+    monitor.oversized.store(true, Ordering::SeqCst);
+    let oversized = inventory(&server, &tenant, "alice", query.clone()).await.unwrap();
+    for section in [
+        oversized.operators.as_option().unwrap().section.as_option().unwrap(),
+        oversized.accounts.as_option().unwrap().section.as_option().unwrap(),
+        oversized.leaf_nodes.as_option().unwrap().section.as_option().unwrap(),
+    ] {
+        assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Unavailable);
+    }
+    monitor.oversized.store(false, Ordering::SeqCst);
+
+    *monitor.account_count.write().unwrap() = MAX_ITEMS;
+    *monitor.detail_delay.write().unwrap() = Duration::from_millis(50);
+    write_access(access.path(), &tenant, "bounded", &monitoring_url);
+    let bounded = tokio::time::timeout(
+        Duration::from_secs(3),
+        inventory(&server, &tenant, "alice", request("bounded")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        bounded
+            .accounts
+            .as_option()
+            .unwrap()
+            .section
+            .as_option()
+            .unwrap()
+            .state
+            .as_known()
+            .unwrap(),
+        InventorySectionState::ObservedRedacted
+    );
+    assert_eq!(bounded.accounts.as_option().unwrap().accounts.len(), MAX_ITEMS);
+    *monitor.account_count.write().unwrap() = 1;
+    *monitor.detail_delay.write().unwrap() = Duration::ZERO;
+
+    *monitor.operator_count.write().unwrap() = MAX_ITEMS + 1;
+    *monitor.leaf_count.write().unwrap() = MAX_ITEMS + 1;
+    write_access(access.path(), &tenant, "overflow", &monitoring_url);
+    let overflow = inventory(&server, &tenant, "alice", request("overflow")).await.unwrap();
+    for section in [
+        overflow.operators.as_option().unwrap().section.as_option().unwrap(),
+        overflow.leaf_nodes.as_option().unwrap().section.as_option().unwrap(),
+    ] {
+        assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Unavailable);
+    }
+    assert!(overflow.operators.as_option().unwrap().operators.is_empty());
+    assert!(overflow.leaf_nodes.as_option().unwrap().leaf_nodes.is_empty());
+    assert_eq!(
+        overflow
+            .accounts
+            .as_option()
+            .unwrap()
+            .section
+            .as_option()
+            .unwrap()
+            .state
+            .as_known()
+            .unwrap(),
+        InventorySectionState::ObservedRedacted
+    );
+    *monitor.operator_count.write().unwrap() = 1;
+    *monitor.leaf_count.write().unwrap() = 1;
+    write_access(access.path(), &tenant, "production", &monitoring_url);
+
     monitor.fail.store(true, Ordering::SeqCst);
     let unavailable = inventory(&server, &tenant, "alice", query).await.unwrap();
     assert_eq!(
@@ -438,6 +588,41 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
             .as_known()
             .unwrap(),
         InventorySectionState::Observed
+    );
+
+    write_access(access.path(), &tenant, "production%blue", &monitoring_url);
+    let before = js.get_stream("AUDIT").await.unwrap().cached_info().state.messages;
+    let invalid_environment = inventory(&server, &tenant, "alice", request("production%blue"))
+        .await
+        .unwrap();
+    assert!(matches_inventory(
+        &GetEnvironmentInventoryRequest {
+            environment_id: "production%blue".to_owned(),
+        },
+        &invalid_environment
+    ));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let audit_stream = loop {
+        let stream = js.get_stream("AUDIT").await.unwrap();
+        if stream.cached_info().state.messages > before {
+            break stream;
+        }
+        assert!(Instant::now() < deadline, "the decision record was not stored");
+        sleep(Duration::from_millis(10)).await;
+    };
+    let reset = audit_stream.get_raw_message(1).await.unwrap();
+    let writer = reset.headers.get("Trogon-Audit-Writer").unwrap().as_str();
+    assert!(writer.starts_with("nats-administration-"));
+    assert_ne!(writer, "nats-administration");
+    let decision = audit_stream
+        .get_raw_message(audit_stream.cached_info().state.messages)
+        .await
+        .unwrap();
+    let record = AuditRecord::decode_from_slice(&decision.payload).unwrap();
+    assert!(record.request_id.is_none());
+    assert_eq!(
+        decision.subject.as_str(),
+        "platform.v1.audit.decision.nats_administration.allow"
     );
 
     service.stop().await.unwrap();

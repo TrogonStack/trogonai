@@ -1,6 +1,7 @@
 use clap::Parser;
 use std::path::PathBuf;
 
+mod constants;
 mod http_relay;
 mod nats_administration;
 mod operator;

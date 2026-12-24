@@ -3,7 +3,7 @@
 //! The provider Console relay remains the authentication boundary. This service
 //! owns the browser RPC route, starts the scoped NATS worker, and forwards only
 //! the admitted inventory request to that worker.
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::http::{HeaderMap, HeaderValue};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -20,12 +20,8 @@ use trogonai_proto::nats_administration::administration::v1alpha1::{
 };
 use url::Url;
 
+use crate::constants::{MAX_REQUEST_BYTES, NATS_ADMINISTRATION_METHOD, NATS_ADMINISTRATION_RPC, NATS_TIMEOUT};
 use crate::{nats_administration, operator::connect_operator};
-
-const NATS_ADMINISTRATION_RPC: &str = "trogonai.nats.administration.v1alpha1.NatsAdministrationService";
-const NATS_ADMINISTRATION_METHOD: &str = "GetEnvironmentInventory";
-const NATS_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

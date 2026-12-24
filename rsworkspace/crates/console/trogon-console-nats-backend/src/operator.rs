@@ -4,7 +4,7 @@ use tokio::io::AsyncReadExt;
 use trogon_model_access::provider_connection::settings_rpc::{NATS_TIMEOUT, SettingsError};
 use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
 
-const MAX_ACCESS_BYTES: u64 = 1024 * 1024;
+use crate::constants::MAX_ACCESS_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OperatorError {
