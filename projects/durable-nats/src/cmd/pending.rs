@@ -78,6 +78,22 @@ impl Counts {
     }
 }
 
+fn observation_is_stable(
+    workflow_created_unchanged: bool,
+    workflow_sequence_unchanged: bool,
+    kv_created_unchanged: bool,
+    kv_sequence_unchanged: bool,
+) -> bool {
+    [
+        workflow_created_unchanged,
+        workflow_sequence_unchanged,
+        kv_created_unchanged,
+        kv_sequence_unchanged,
+    ]
+    .into_iter()
+    .all(|unchanged| unchanged)
+}
+
 pub async fn run(args: Args) -> anyhow::Result<()> {
     let nc = async_nats::connect(args.nats_url).await?;
     durable_nats::server::validate_broker_version(&nc)?;
@@ -95,7 +111,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 == format!("{SUBJECT_PREFIX}.{{{{partition({},1)}}}}", args.partitions),
         "partition count differs from workflow stream"
     );
-    let kv_created_before = kv.stream.get_info().await?.created;
+    let kv_before = kv.stream.get_info().await?;
     let mut counts = Counts::default();
     durable_nats::inventory::scan(&kv, |state| counts.observe(state)).await?;
     for i in 0..args.partitions {
@@ -110,10 +126,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         counts.unacknowledged_requests += consumer.num_ack_pending;
     }
     let after = stream.get_info().await?;
-    let kv_created_after = kv.stream.get_info().await?.created;
-    let stable = before.created == after.created
-        && before.state.last_sequence == after.state.last_sequence
-        && kv_created_before == kv_created_after;
+    let kv_after = kv.stream.get_info().await?;
+    let stable = observation_is_stable(
+        before.created == after.created,
+        before.state.last_sequence == after.state.last_sequence,
+        kv_before.created == kv_after.created,
+        kv_before.state.last_sequence == kv_after.state.last_sequence,
+    );
     println!(
         "{}",
         serde_json::json!({
@@ -121,4 +140,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         })
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::observation_is_stable;
+
+    #[test]
+    fn kv_write_between_reads_is_unstable() {
+        assert!(!observation_is_stable(true, true, true, false));
+        assert!(observation_is_stable(true, true, true, true));
+    }
 }
