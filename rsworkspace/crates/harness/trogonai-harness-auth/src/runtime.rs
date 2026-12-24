@@ -11,16 +11,15 @@ use trogonai_harness_types::{Credential, CredentialSource, UnixMillis};
 
 use crate::credential_failure::{CredentialFailure, CredentialFailureEpisode, RecordCredentialFailureOptions};
 use crate::credentials::{
-    AuthMode, CatalogAccess, CredentialError, CredentialResolver, SelectedCredential, StoredKeyReadStatus,
+    CatalogAccess, CredentialError, CredentialResolver, SelectedCredential, StoredKeyReadStatus,
     TrogonaiLoginReadStatus, catalog_access_after_refresh_failure, catalog_access_at, source_refreshable,
 };
 use crate::picker::{CREDENTIAL_SOURCE_ORDER, SourceSet, View};
 use crate::status::AuthStatus;
 use crate::teams::SelectedTeam;
 use crate::workers::{
-    AuthWorkers, InventoryRefreshAction, InventoryRefreshResult, InventoryRefreshStart, PromptCredentialRefreshPoll,
-    PromptCredentialRefreshStart, ProviderPreparationResult, ProviderPreparationStart, SourceInventory,
-    detect_source_inventory,
+    AuthWorkers, InventoryRefreshAction, InventoryRefreshResult, InventoryRefreshStart, ProviderPreparationResult,
+    ProviderPreparationStart, SourceInventory, detect_source_inventory,
 };
 pub use crate::workers::{CredentialDirectory, SourceInventoryProbe};
 
@@ -395,37 +394,6 @@ impl AuthRuntime {
     /// Abandons in-flight provider preparation and joins its worker.
     pub fn stop_provider_preparation(&mut self) {
         self.workers.stop_provider_preparation();
-    }
-
-    /// Starts renewing the credential in use before a prompt, when needed.
-    pub fn begin_prompt_credential_refresh<F>(&mut self, auth_mode: AuthMode, work: F) -> PromptCredentialRefreshStart
-    where
-        F: FnOnce(trogonai_harness_host::CancelToken) -> Result<Option<SelectedCredential>, CredentialError>
-            + Send
-            + 'static,
-    {
-        if auth_mode == AuthMode::HostManaged {
-            return PromptCredentialRefreshStart::NotNeeded;
-        }
-        let Some(source) = self.credential_source() else {
-            return PromptCredentialRefreshStart::NotNeeded;
-        };
-        if !source_refreshable(source) {
-            return PromptCredentialRefreshStart::NotNeeded;
-        }
-        self.workers.begin_prompt_credential_refresh(work)
-    }
-
-    /// Polls the prompt-credential refresh worker.
-    #[must_use]
-    pub fn poll_prompt_credential_refresh(&mut self) -> PromptCredentialRefreshPoll {
-        let source = self.credential_source().unwrap_or(CredentialSource::TrogonaiLogin);
-        self.workers.poll_prompt_credential_refresh(source)
-    }
-
-    /// Cancels and joins an in-flight prompt-credential refresh.
-    pub fn cancel_prompt_credential_refresh(&mut self) {
-        self.workers.cancel_prompt_credential_refresh();
     }
 
     /// Signs in with one named source, ignoring precedence.
