@@ -6,14 +6,12 @@ if [ -n "${OIDC_CLIENT_ID:-}" ] && [ -n "${OIDC_PROXY_AUDIENCE:-}" ]; then
   echo 'Configure only one of OIDC_CLIENT_ID and OIDC_PROXY_AUDIENCE.' >&2
   exit 1
 fi
-case "${TROGONAI_PROVIDER_RELAY_AUTH_MODE:-${TROGONAI_CONSOLE_AUTH_MODE-oidc}}" in
-  oidc|direct-oidc)
+case "${TROGONAI_CONSOLE_AUTH_MODE-oidc}" in
+  oidc)
     set -- --auth-mode direct-oidc --client-id "${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID for Console sign-in}" ;;
   trusted-proxy)
     set -- --auth-mode trusted-proxy --proxy-audience "${OIDC_PROXY_AUDIENCE:?Set OIDC_PROXY_AUDIENCE for proxy sign-in}" ;;
-  jwt-only)
-    set -- --auth-mode jwt-only --proxy-audience "${OIDC_PROXY_AUDIENCE:?Set OIDC_PROXY_AUDIENCE for bearer-only access}" ;;
-  *) echo 'Set TROGONAI_PROVIDER_RELAY_AUTH_MODE to direct-oidc, trusted-proxy or jwt-only.' >&2; exit 1 ;;
+  *) echo 'Set TROGONAI_CONSOLE_AUTH_MODE to oidc or trusted-proxy.' >&2; exit 1 ;;
 esac
 : "${TENANT_ACCOUNT:?Set TENANT_ACCOUNT for the relay workload}"
 : "${PROVIDER_OAUTH_POLICY:?Set PROVIDER_OAUTH_POLICY to the absolute provider policy path}"

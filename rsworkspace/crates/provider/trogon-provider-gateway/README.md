@@ -63,8 +63,12 @@ trogon-provider-gateway serve-provider-console \
 ```
 
 The public `/.well-known/trogonai-authentication` document reports `oidc`,
-`trusted-proxy` or `jwt-only` so dashboard clients can select the matching
-flow without guessing from unrelated flags.
+`trusted-proxy` or `jwt-only` so clients can select the matching flow without
+guessing from unrelated flags.
+
+The Console web app signs people in, so it works only with `direct-oidc` and
+`trusted-proxy`. Use `jwt-only` for a standalone relay that serves API clients.
+The `pnpm run serve:relay` wrapper does not start that mode.
 
 HTTP/1.1 and plaintext HTTP/2 (h2c) share the same listener. The native default is
 `127.0.0.1:8317`. Deployments that need a network listener must set

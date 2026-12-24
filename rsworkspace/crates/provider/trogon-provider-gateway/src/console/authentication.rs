@@ -61,17 +61,6 @@ pub(super) async fn external_identity(
     proxy: &TrustedProxy,
     headers: &HeaderMap,
 ) -> Result<(SubjectPrincipal, ProxyIdentity), AuthenticationError> {
-    let (person, identity) = proxy_identity(proxy, headers).await?;
-    if !identity.matches_session(headers, SESSION_HEADER) {
-        return Err(AuthenticationError::SessionChanged);
-    }
-    Ok((person, identity))
-}
-
-async fn proxy_identity(
-    proxy: &TrustedProxy,
-    headers: &HeaderMap,
-) -> Result<(SubjectPrincipal, ProxyIdentity), AuthenticationError> {
     let identity = proxy
         .authenticate(headers)
         .await
@@ -83,6 +72,9 @@ async fn proxy_identity(
         .map_err(|_| AuthenticationError::Unauthorized)?;
     if person.kind() != PrincipalKind::Person || !identity.is_live() {
         return Err(AuthenticationError::Unauthorized);
+    }
+    if !identity.matches_session(headers, SESSION_HEADER) {
+        return Err(AuthenticationError::SessionChanged);
     }
     Ok((person, identity))
 }
@@ -107,7 +99,8 @@ impl Authenticator {
                 })
             }
             Self::JwtOnly(proxy) => {
-                let (person, identity) = proxy_identity(proxy, headers).await?;
+                // No page gets a session tag here, so one that arrives belongs to an earlier login.
+                let (person, identity) = external_identity(proxy, headers).await?;
                 Ok(Authenticated {
                     person,
                     proof: Proof::JwtOnly(Box::new(identity)),

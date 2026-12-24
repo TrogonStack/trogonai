@@ -153,7 +153,7 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
 }
 
 #[tokio::test]
-async fn jwt_only_accepts_bearers_without_publishing_or_checking_a_proxy_session() {
+async fn jwt_only_accepts_bearers_without_publishing_a_session_and_refuses_a_stale_page() {
     let issuer = Issuer::new().await;
     let relay = Relay {
         tenant: tenant(),
@@ -169,12 +169,7 @@ async fn jwt_only_accepts_bearers_without_publishing_or_checking_a_proxy_session
     let status = || post("/auth/provider/status", "");
     send(&app, status(), StatusCode::UNAUTHORIZED).await;
     send(&app, authorized(status(), &token), StatusCode::NOT_FOUND).await;
-    send(
-        &app,
-        tagged(authorized(status(), &token), "stale"),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
+    session_mismatch(&app, tagged(authorized(status(), &token), "stale")).await;
 }
 
 #[tokio::test]
