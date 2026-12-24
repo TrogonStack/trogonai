@@ -578,3 +578,5 @@ export type {
   ReplayCallKind,
   StoredOutcome,
 } from "./replay.js";
+
+export { KeyedCounters } from "./keyedCounters.js";
