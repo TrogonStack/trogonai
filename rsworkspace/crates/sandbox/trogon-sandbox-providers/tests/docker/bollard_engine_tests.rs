@@ -329,6 +329,20 @@ async fn list_by_label_survives_a_container_stuck_in_removing() -> TestResult {
 }
 
 #[tokio::test]
+async fn list_by_label_survives_dockers_refusal_of_the_stopping_state() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        daemon.add_container("alive", &[("owner", "me")]);
+        daemon.add_container_in_state("ended", &[("owner", "me")], "exited");
+        let mut ids = engine.list_by_label("owner", "me").await?;
+        ids.sort();
+        assert_eq!(ids, ["id-alive", "id-ended"]);
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn list_by_label_survives_podmans_refusal_of_the_dead_state() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, engine) = engine().await?;

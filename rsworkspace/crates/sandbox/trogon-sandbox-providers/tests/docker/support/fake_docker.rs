@@ -496,6 +496,14 @@ fn list(state: &Mutex<State>, filters: &str) -> Response<Full<Bytes>> {
             &format!("unknown container state: {unknown}: invalid argument"),
         );
     }
+    // Docker has no `stopping` state; Podman does.
+    if !state.podman_statuses && statuses.iter().any(|status| status == "stopping") {
+        return error_reply(
+            StatusCode::BAD_REQUEST,
+            "invalid filter 'status=stopping': invalid value for state (stopping): must be one of created, running, \
+             paused, restarting, removing, exited, dead",
+        );
+    }
     let listed: Vec<(&String, &Container)> = state
         .containers
         .iter()
