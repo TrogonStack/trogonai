@@ -30,7 +30,8 @@ service maintains ([ADR 0117](../../../../docs/adr/0117-project-membership-is-an
   (default five seconds) or was never loaded, so authorization fails closed.
 - The principal is matched as the subject-form principal id.
 
-`KvProjectRoleReader::open` never creates the bucket. No binary in this
-repository builds a production authority yet, so the reader is not wired in;
-the composition root that supplies the tenant, principal and project readers
-passes it to `OperatorAdmission::from_readers`.
+`OperatorAdmission::open_project_memberships` opens the existing bucket
+through `KvProjectRoleReader` and binds the tenant to the authenticated
+subject. The host must supply live tenant, principal and project readers.
+A missing bucket fails startup. A project role alone cannot authorize control
+of another person's personal connection.

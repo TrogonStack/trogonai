@@ -49,8 +49,7 @@ use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvi
 
 mod vault_binding;
 pub use vault_binding::{
-    VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV, VaultBindingArgs, VaultBindingEndpoint, VaultBindingWorkerConfig,
-    refuse_unconfigured, require_lease_proxy, resolve_for_lease,
+    VaultBindingArgs, VaultBindingEndpoint, VaultBindingWorkerConfig, require_lease_proxy, resolve_for_lease,
 };
 
 /// The broker a `Transform` rule in the proxy fetches its credentials from.

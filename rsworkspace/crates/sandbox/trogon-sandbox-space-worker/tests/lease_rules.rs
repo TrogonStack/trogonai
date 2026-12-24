@@ -131,17 +131,16 @@ async fn refuses_native_volumes() -> TestResult {
     Ok(())
 }
 
-fn with_vault_keys(body: &mut Value) {
-    body["request"]["spec"]["env"] = json!({
-        "TROGON_VAULT_SESSION_ID": "session-1",
-        "TROGON_VAULT_INJECT_HOSTS": "api.example.com",
-    });
+fn with_vault_binding(body: &mut Value) {
+    body["request"]["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    body["request"]["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
 }
 
 #[tokio::test]
 async fn refuses_a_vault_binding_lease_before_calling_space() -> TestResult {
     let rig = Rig::start().await?;
-    let payload = with(with_vault_keys)?;
+    let payload = with(with_vault_binding)?;
     match rig.provider.lease_dispatch(&payload).await {
         Err(SpaceProviderError::Violation(LeaseViolationError::VaultBinding(_))) => {}
         other => return Err(format!("expected a vault binding refusal, got {other:?}").into()),
@@ -155,7 +154,7 @@ async fn refuses_a_vault_binding_lease_before_calling_space() -> TestResult {
 async fn refuses_a_vault_binding_lease_through_the_provider_trait() -> TestResult {
     use trogon_sandbox_protocol::{Provider, ProviderError};
     let rig = Rig::start().await?;
-    let payload = with(with_vault_keys)?;
+    let payload = with(with_vault_binding)?;
     let result = rig.provider.lease(&payload.request, &payload.lease_id).await;
     assert!(matches!(result, Err(ProviderError::VaultBindingUnsupported(_))));
     assert!(rig.space.state().log.is_empty());
@@ -163,7 +162,7 @@ async fn refuses_a_vault_binding_lease_through_the_provider_trait() -> TestResul
 }
 
 #[tokio::test]
-async fn a_lease_without_the_vault_keys_is_not_refused_by_the_guard() -> TestResult {
+async fn a_lease_without_a_vault_binding_is_not_refused_by_the_guard() -> TestResult {
     let rig = Rig::start().await?;
     let payload = with(|body| body["request"]["spec"]["env"] = json!({"PLAIN": "value"}))?;
     rig.provider.lease_dispatch(&payload).await?;

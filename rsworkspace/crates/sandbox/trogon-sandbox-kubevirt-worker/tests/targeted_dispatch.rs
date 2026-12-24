@@ -252,9 +252,12 @@ async fn a_vault_binding_dispatch_is_refused_before_a_vm_is_created() -> TestRes
     let h = open(Harness::new()?, dir.path())?;
     let mut payload = dispatch(&h, "attempt-vault")?;
     let mut parts = provider_support::parts(provider_support::registry_image())?;
-    parts
-        .env
-        .insert("TROGON_VAULT_SESSION_ID".to_owned(), "session-1".to_owned());
+    parts.vault_binding = Some(serde_json::from_value(
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]}),
+    )?);
+    parts.network_policy = Some(serde_json::from_value(
+        serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}}),
+    )?);
     payload.request.spec = trogon_sandbox_contract::SandboxSpec::new(parts)?;
 
     let refused = endpoint(&h)?.lease(&payload, &NoopLifecycleEmitter).await;
@@ -271,7 +274,7 @@ async fn a_vault_binding_dispatch_is_refused_before_a_vm_is_created() -> TestRes
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_dispatch_without_the_vault_keys_is_not_refused_by_the_guard() -> TestResult {
+async fn a_dispatch_without_a_vault_binding_is_not_refused_by_the_guard() -> TestResult {
     let dir = tempdir()?;
     let h = open(Harness::new()?, dir.path())?;
     let payload = dispatch(&h, "attempt-plain")?;

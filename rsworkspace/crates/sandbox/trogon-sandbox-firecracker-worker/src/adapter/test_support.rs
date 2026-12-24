@@ -38,6 +38,7 @@ pub(crate) fn spec_parts(image: &str, memory_mib: u32, cpu_seconds: u32) -> anyh
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: SecretBindings::default(),
+        vault_binding: None,
         platform: PlatformOptions::default(),
         idle_timeout_seconds: None,
         no_ttl: LeaseTtl::default(),

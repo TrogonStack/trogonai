@@ -3,8 +3,6 @@ use trogon_sandbox_contract::{
     LeaseRequest, LeaseTtl, NetworkPolicy, SandboxImage, SandboxSpec, SecretBinding, SecretMode, SecretTarget,
 };
 
-use trogon_sandbox_protocol::requests_vault_binding;
-
 use crate::constants::PERSISTENT_RUNTIME_ENV;
 
 fn need(required: bool) -> CapabilityNeed {
@@ -163,7 +161,7 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
         && !wants_persistent_runtime(spec)
         && !spec.no_ttl().is_unbounded()
         && !wants_named_tags(req)
-        && !requests_vault_binding(spec.env())
+        && spec.vault_binding().is_none()
     {
         return req
             .required_capabilities
@@ -199,7 +197,7 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
         effective = with_fs_policy(effective, policy);
     }
     effective = with_secret_bindings(effective, secret_bindings);
-    if requests_vault_binding(spec.env()) {
+    if spec.vault_binding().is_some() {
         effective = with_vault_binding(effective);
     }
     effective = with_machine_size(effective, spec);

@@ -31,6 +31,7 @@ fn spec() -> SandboxSpec {
         artifact_sink: Arc::new(NoopArtifactSink),
         egress_policy: EgressPolicy::DenyAll,
         network_policy: None,
+        vault_binding: None,
         clone: None,
         host_mount: None,
         extra_binds: vec!["/x:/y".to_string()],
@@ -139,9 +140,9 @@ fn a_plain_allowlist_lease_gets_no_ca() -> Result<(), serde_json::Error> {
 fn a_vault_binding_gets_the_ca_even_when_no_rule_terminates_tls() -> Result<(), serde_json::Error> {
     let mut spec = spec();
     spec.network_policy = Some(user_defined(r#"{"domain":"a.example.com"}"#)?);
-    spec.env.insert("TROGON_VAULT_SESSION_ID".to_string(), "s".to_string());
-    spec.env
-        .insert("TROGON_VAULT_INJECT_HOSTS".to_string(), "a.example.com".to_string());
+    spec.vault_binding = Some(serde_json::from_value(serde_json::json!({
+        "session_id":"s", "inject_hosts":["a.example.com"]
+    }))?);
     assert!(exposes_ca(&spec));
     Ok(())
 }

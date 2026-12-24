@@ -125,7 +125,7 @@ impl LocalDockerProvider {
     }
 
     /// Lets a lease's egress sidecar answer the Agent Vault's bind requests. A lease names its session and inject
-    /// hosts in [`crate::VAULT_SESSION_ID_ENV`] and [`crate::VAULT_INJECT_HOSTS_ENV`]; a lease that names neither
+    /// hosts in `spec.vault_binding`. A lease without that field
     /// runs a sidecar with no vault responder, and a lease that names them on a provider without this config is
     /// refused. Loopback hosts in the URLs are rewritten for the sidecar like the violation NATS URL.
     pub fn with_vault_binding(mut self, config: VaultBindingSidecarConfig) -> Self {

@@ -185,9 +185,7 @@ pub use lease_spec_error::LeaseSpecError;
 pub use lifeline_tie::LifelineTie;
 pub use local_docker_handle::LocalDockerHandle;
 pub use local_docker_provider::LocalDockerProvider;
-pub use local_docker_vault_binding::{
-    OpenBaoToken, VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV, VaultBindingError, VaultBindingSidecarConfig,
-};
+pub use local_docker_vault_binding::{OpenBaoToken, VaultBindingError, VaultBindingSidecarConfig};
 pub use noop_artifact_sink::NoopArtifactSink;
 pub use process_spawner::ProcessSpawner;
 pub use proxy_uid_workload_error::ProxyUidWorkloadError;

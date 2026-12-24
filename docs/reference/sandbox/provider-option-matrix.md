@@ -92,13 +92,13 @@ the lease's start environment and under the command's own.
 
 | Worker | Asks | Notes |
 | --- | --- | --- |
-| Subprocess | Terminals | Starts the proxy daemon with the vault responder when run with `--vault-binding-nats-url`, `--vault-binding-openbao-addr` and `--vault-binding-openbao-token-env`, for a lease whose spec env sets `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS`. The command trusts the lease CA even when no rule transforms traffic. |
-| Docker | Synchronous, detached, supervised and terminal commands | Starts each egress sidecar with the vault responder when run with the same flags, for a `UserDefined` lease whose spec env sets the same reserved keys, and mounts the lease CA into the workload even when no rule transforms traffic. Refuses such a lease without that configuration or without a sidecar. |
+| Subprocess | Terminals | Starts the proxy daemon with the vault responder when run with `--vault-binding-nats-url`, `--vault-binding-openbao-addr` and `--vault-binding-openbao-token-env`, for a lease with `spec.vault_binding`. The command trusts the lease CA even when no rule transforms traffic. |
+| Docker | Synchronous, detached, supervised and terminal commands | Starts each egress sidecar with the vault responder when run with the same flags, for a `UserDefined` lease with `spec.vault_binding`, and mounts the lease CA into the workload even when no rule transforms traffic. Refuses such a lease without that configuration or without a sidecar. |
 | Windows | No terminal path | Starts the fenced lease proxy with the vault responder when run with the same flags, for a lease with a fenced `UserDefined` network policy, and installs the fence CA for it. Refuses a vault lease without that configuration or fence. Does not advertise secret substitution, so the broker does not route a vault lease to it. |
-| Firecracker, Proxmox, Kubernetes, Modal, Daytona, E2B, Vercel, Fly and the other API-exec providers | Refused | No daemon the worker spawns serves the subject, or commands run through a guest agent. A lease with `TROGON_VAULT_SESSION_ID` or `TROGON_VAULT_INJECT_HOSTS` fails with a typed `VaultBindingUnsupported` error instead of running without the binding. |
-| Policy exec and the actor agent | Refused | A library with no message bus, and an in-guest agent with no proxy. Both refuse the reserved keys with a typed error. |
+| Firecracker, Proxmox, Kubernetes, Modal, Daytona, E2B, Vercel, Fly and the other API-exec providers | Refused | No daemon the worker spawns serves the subject, or commands run through a guest agent. A lease with `spec.vault_binding` fails with a typed `VaultBindingUnsupported` error instead of running without the binding. |
+| Policy exec and the actor agent | Refused | A library with no message bus, and an in-guest agent with no proxy. Both refuse the retired environment keys with a typed error. |
 
-The broker also infers that a lease with either reserved key needs secret substitution and TLS interception, so it is
+The broker also infers that a lease with `spec.vault_binding` needs secret substitution and TLS interception, so it is
 only offered to a worker that advertises both and fails with `NoWorkerSatisfiesCapabilities` otherwise. See the [egress proxy README](../../../rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/README.md) for the full list.
 
 ## Related pages

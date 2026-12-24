@@ -206,7 +206,8 @@ impl WindowsWorker {
             Egress::Denied
         };
         admit_with(req, self.profile(), egress)?;
-        let vault = crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.env(), lease_id)?;
+        let vault =
+            crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.vault_binding(), lease_id)?;
         let fenced_proxy =
             self.fence.is_some() && matches!(req.spec.network_policy(), Some(NetworkPolicy::UserDefined { .. }));
         crate::lease_proxy::require_lease_proxy(vault.as_ref(), fenced_proxy, "this lease's network policy or fence")?;

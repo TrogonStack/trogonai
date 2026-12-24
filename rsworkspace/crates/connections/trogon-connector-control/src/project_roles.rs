@@ -47,7 +47,10 @@ use tokio::task::JoinHandle;
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 
 use crate::admin::{AdminAction, AdminContext, AdminNamespace, AdminParent};
-use crate::operator_admission::{AuthorityError, AuthorityGrant, ParentScope, RoleReader, parent_scope};
+use crate::operator_admission::{
+    AuthorityError, AuthorityGrant, LiveControlAuthority, OperatorAdmission, OperatorAdmissionConfigError, ParentScope,
+    PrincipalReader, ProjectReader, RoleReader, TenantBinding, TenantReader, parent_scope,
+};
 
 /// How often the snapshot is refreshed and how long it may be served.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +96,39 @@ impl Default for ProjectRoleRefresh {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("project membership bucket: {0}")]
 pub struct ProjectRoleSourceError(String);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectAdmissionError {
+    #[error(transparent)]
+    Memberships(#[from] ProjectRoleSourceError),
+    #[error(transparent)]
+    Configuration(#[from] OperatorAdmissionConfigError),
+}
+
+impl<T: TenantReader, P: PrincipalReader, J: ProjectReader>
+    OperatorAdmission<LiveControlAuthority<T, P, J, KvProjectRoleReader>>
+{
+    /// Opens tenant-scoped control with the policy plane's role projection.
+    /// The host supplies independent liveness and project ownership readers.
+    pub async fn open_project_memberships(
+        js: &jetstream::Context,
+        prefix: impl AsRef<str>,
+        tenants: T,
+        principals: P,
+        projects: J,
+        refresh: ProjectRoleRefresh,
+    ) -> Result<Self, ProjectAdmissionError> {
+        let roles = KvProjectRoleReader::open(js, refresh).await?;
+        Ok(Self::from_readers(
+            prefix,
+            TenantBinding::Subject,
+            tenants,
+            principals,
+            projects,
+            roles,
+        )?)
+    }
+}
 
 /// The grants one project role gives on one exact tenant project.
 pub fn grants_for_role(role: ProjectRole, tenant: &str, project: &str) -> BTreeSet<AuthorityGrant> {

@@ -31,6 +31,16 @@ pub enum CheckpointError {
 /// The checkpoint, one key in a bucket of its own.
 pub struct KvCheckpoint {
     bucket: kv::Store,
+    key: String,
+}
+
+impl KvCheckpoint {
+    pub(crate) fn new(bucket: kv::Store, key: impl Into<String>) -> Self {
+        Self {
+            bucket,
+            key: key.into(),
+        }
+    }
 }
 
 impl ProjectionCheckpointStore for KvCheckpoint {
@@ -39,7 +49,7 @@ impl ProjectionCheckpointStore for KvCheckpoint {
     async fn load(&self) -> Result<CheckpointSequence, Self::Error> {
         let entry = self
             .bucket
-            .entry(PROJECTOR_CHECKPOINT_KEY)
+            .entry(self.key.as_str())
             .await
             .map_err(|error| CheckpointError::Bucket(error.to_string()))?;
         let Some(entry) = entry.filter(|entry| entry.operation == kv::Operation::Put) else {
@@ -54,7 +64,7 @@ impl ProjectionCheckpointStore for KvCheckpoint {
 
     async fn save(&self, checkpoint: CheckpointSequence) -> Result<(), Self::Error> {
         self.bucket
-            .put(PROJECTOR_CHECKPOINT_KEY, checkpoint.as_u64().to_string().into())
+            .put(self.key.as_str(), checkpoint.as_u64().to_string().into())
             .await
             .map(|_| ())
             .map_err(|error| CheckpointError::Bucket(error.to_string()))
@@ -171,7 +181,11 @@ pub struct MembershipProjector {
 impl MembershipProjector {
     pub fn new(events: jetstream::stream::Stream, checkpoints: kv::Store, memberships: kv::Store) -> Self {
         Self {
-            projector: Projector::new(events, PROJECTOR_NAME, KvCheckpoint { bucket: checkpoints }),
+            projector: Projector::new(
+                events,
+                PROJECTOR_NAME,
+                KvCheckpoint::new(checkpoints, PROJECTOR_CHECKPOINT_KEY),
+            ),
             memberships,
             gate: tokio::sync::Mutex::new(()),
         }

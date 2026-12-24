@@ -67,13 +67,13 @@ exit 0
     })
 }
 
-fn dispatch(rig: &Rig, env: Value) -> Result<ProviderDispatchPayload> {
+fn dispatch(rig: &Rig, binding: Value) -> Result<ProviderDispatchPayload> {
     Ok(serde_json::from_value(json!({
         "lease_id":"vault","target":{"worker_id":rig.worker,"attempt_id":"vault","epoch":LeaseEpoch::FIRST},
         "request":{"tenant":"vault","provider_pref":["darwin_vm"],"persistent":false,
         "ttl_seconds":60,"idempotency_key":"vault","spec":{
-            "image":{"kind":"registry","reference":rig.image},"workspace":{"empty":{}},"env":env,
-            "platform":{"guest":rig.guest},"cpu_seconds":1,"memory_mib":64,"disk_mib":4,"network_policy":"deny_all"
+            "image":{"kind":"registry","reference":rig.image},"workspace":{"empty":{}},"vault_binding":binding,
+            "platform":{"guest":rig.guest},"cpu_seconds":1,"memory_mib":64,"disk_mib":4,"network_policy":{"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}}
         }}
     }))?)
 }
@@ -83,7 +83,7 @@ async fn a_vault_binding_lease_is_refused_before_the_attempt_is_recorded_or_laun
     let rig = rig().await?;
     let payload = dispatch(
         &rig,
-        json!({"TROGON_VAULT_SESSION_ID": "session-1", "TROGON_VAULT_INJECT_HOSTS": "api.example.com"}),
+        json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]}),
     )?;
     let error = rig
         .state
@@ -108,9 +108,9 @@ async fn a_vault_binding_lease_is_refused_before_the_attempt_is_recorded_or_laun
 }
 
 #[tokio::test]
-async fn a_lease_without_the_vault_keys_is_not_refused_by_the_guard() -> Result<()> {
+async fn a_lease_without_a_vault_binding_is_not_refused_by_the_guard() -> Result<()> {
     let rig = rig().await?;
-    let payload = dispatch(&rig, json!({"PLAIN": "value"}))?;
+    let payload = dispatch(&rig, Value::Null)?;
     trogon_sandbox_protocol::reject_unsupported_vault_binding(&payload.request.spec, &rig.state.heartbeat().profile)?;
     Ok(())
 }

@@ -57,7 +57,7 @@ pub fn accept(config: &FirecrackerConfig, req: &LeaseRequest) -> Result<Accepted
         .map_err(|error| refuse(error.to_string()))?;
     trogon_sandbox_protocol::refuse_vault_binding(
         ProviderKind::Firecracker,
-        spec.env(),
+        spec.vault_binding(),
         "the guest proxy is in-process and answers no runtime environment, so no sentinel can be injected into guest commands",
     )?;
     if !crate::profile::PROFILE.satisfies(&secret_binding_requirements(spec.secret_bindings().bindings())) {

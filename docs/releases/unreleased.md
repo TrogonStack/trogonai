@@ -125,20 +125,21 @@ ask; the egress proxy README lists them.
 The subprocess worker starts each lease's proxy daemon with the vault responder when it is run with
 `--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), `--vault-binding-openbao-addr` and
 `--vault-binding-openbao-token-env`, which names the worker variable holding the OpenBao token. The token reaches the
-daemon through its environment only. A lease opts in with `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS` in
-its spec environment; naming them on a worker without the configuration, or with an egress policy that runs no proxy,
-fails the lease.
+daemon through its environment only. A lease opts in with `spec.vault_binding.session_id` and
+`spec.vault_binding.inject_hosts`. The contract rejects the former vault environment keys, empty destinations
+and destinations outside the lease's network policy. Commands cannot change the session or the allowed hosts.
+Upgrade brokers and workers before enabling clients that send this field. Older decoders can ignore it.
 
 A path that cannot have the proxy substitute the secret now refuses such a lease with a typed error instead of running
-it without the binding. The broker infers that either reserved key needs secret substitution and TLS interception, so
-no worker that lacks them is offered the lease (`NoWorkerSatisfiesCapabilities`). As a second line, policy exec
-(`RuntimeError::VaultBindingUnsupported`), the actor agent (a `422` from its bind endpoint), Proxmox, Firecracker and
+it without the binding. The broker infers that a vault binding needs secret substitution and TLS interception, so
+no worker that lacks them is offered the lease (`NoWorkerSatisfiesCapabilities`). Policy exec and the actor agent
+still reject the retired keys with `RuntimeError::VaultBindingUnsupported` and HTTP 422 respectively. Proxmox, Firecracker and
 the Kubernetes, Modal, Daytona, E2B, Vercel, Fly, Azure Container Apps, KubeVirt, Hyperlight, V8 Wasm, wasmCloud and
 Docker Sandboxes workers (`ProviderError::VaultBindingUnsupported`) refuse it themselves, and so do the Agent37, Celesto, Darwin, Instabox, Memory, Space and Substrate workers and the targeted dispatch of Azure Container Apps, KubeVirt and wasmCloud, each before any backend call. The error names the provider
 and the reason, never a key value.
 
 The Docker worker takes the same `--vault-binding-*` flags and starts each lease's egress sidecar with the vault
-responder for a lease that names the reserved keys, so the sentinels its commands ask for are answered. It refuses such
+responder for a lease with `spec.vault_binding`, so the sentinels its commands ask for are answered. It refuses such
 a lease when it has no configuration or the lease has no sidecar. The stock egress proxy and subprocess worker images
 now build the proxy daemon with the `vault-binding` feature; it stays inactive unless `EGRESS_PROXY_VAULT_BINDING_NATS_URL`
 is set.

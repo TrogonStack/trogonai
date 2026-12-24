@@ -2,21 +2,18 @@
 //!
 //! The worker holds the parts that do not depend on a lease (the vault NATS server, its credentials file, the OpenBao
 //! address, and the NAME of the worker environment variable holding the OpenBao token). The lease supplies the rest:
-//! the session id and the inject hosts come from two reserved keys of the lease spec's environment, and the lease id
+//! the session id and inject hosts come from the typed lease binding, and the lease id
 //! is the lease's own. A lease without a session id runs a proxy with no vault responder.
 //!
 //! The token value is never in this config. It is read by name when the proxy command is built and travels to the
 //! daemon in its environment only, never in argv.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Context;
 use tokio::process::Command;
-use trogon_sandbox_contract::LeaseId;
+use trogon_sandbox_contract::{LeaseId, VaultBinding};
 use trogon_std::env::ReadEnv;
-
-pub use trogon_sandbox_protocol::{VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV};
 
 const NATS_URL: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
 const NATS_CREDS_FILE: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
@@ -42,9 +39,8 @@ pub struct VaultBindingWorkerConfig {
 #[derive(Debug, Clone)]
 pub struct VaultBindingEndpoint {
     worker: VaultBindingWorkerConfig,
-    session_id: String,
-    lease_id: String,
-    inject_hosts: Vec<String>,
+    binding: VaultBinding,
+    lease_id: LeaseId,
 }
 
 impl VaultBindingWorkerConfig {
@@ -57,53 +53,23 @@ impl VaultBindingWorkerConfig {
         );
         Ok(())
     }
-
-    /// The binding for a lease: `None` when the lease names no session. A session without inject hosts, or inject hosts
-    /// without a session, is refused.
-    pub fn endpoint_for(
-        &self,
-        spec_env: &BTreeMap<String, String>,
-        lease_id: &LeaseId,
-    ) -> anyhow::Result<Option<VaultBindingEndpoint>> {
-        let session = spec_env.get(VAULT_SESSION_ID_ENV).filter(|value| !value.is_empty());
-        let hosts = spec_env.get(VAULT_INJECT_HOSTS_ENV).filter(|value| !value.is_empty());
-        let (session_id, hosts) = match (session, hosts) {
-            (None, None) => return Ok(None),
-            (Some(session), Some(hosts)) => (session, hosts),
-            (Some(_), None) => anyhow::bail!("{VAULT_SESSION_ID_ENV} needs {VAULT_INJECT_HOSTS_ENV}"),
-            (None, Some(_)) => anyhow::bail!("{VAULT_INJECT_HOSTS_ENV} needs {VAULT_SESSION_ID_ENV}"),
-        };
-        let inject_hosts: Vec<String> = hosts
-            .split(',')
-            .map(str::trim)
-            .filter(|host| !host.is_empty())
-            .map(str::to_owned)
-            .collect();
-        anyhow::ensure!(!inject_hosts.is_empty(), "{VAULT_INJECT_HOSTS_ENV} names no host");
-        Ok(Some(VaultBindingEndpoint {
-            worker: self.clone(),
-            session_id: session_id.clone(),
-            lease_id: lease_id.as_str().to_owned(),
-            inject_hosts,
-        }))
-    }
 }
 
-/// The vault binding of a lease on a worker that may or may not be configured for one: the endpoint when it is, none
-/// when the lease asks for nothing, and a refusal when the lease asks and the worker is not configured. Both the Unix
-/// and the Windows worker resolve a lease through this.
 pub fn resolve_for_lease(
     config: Option<&VaultBindingWorkerConfig>,
-    spec_env: &BTreeMap<String, String>,
+    binding: Option<&VaultBinding>,
     lease_id: &LeaseId,
 ) -> anyhow::Result<Option<VaultBindingEndpoint>> {
-    match config {
-        Some(config) => config.endpoint_for(spec_env, lease_id),
-        None => {
-            refuse_unconfigured(spec_env)?;
-            Ok(None)
-        }
-    }
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    let worker = config
+        .context("the lease asks for an Agent Vault runtime binding but this worker has no vault binding configured")?;
+    Ok(Some(VaultBindingEndpoint {
+        worker: worker.clone(),
+        binding: binding.clone(),
+        lease_id: lease_id.clone(),
+    }))
 }
 
 /// Refuses a lease that has a vault binding but whose egress route runs no lease proxy, since the binding lives in
@@ -112,16 +78,6 @@ pub fn require_lease_proxy(vault: Option<&VaultBindingEndpoint>, proxy_runs: boo
     anyhow::ensure!(
         vault.is_none() || proxy_runs,
         "an Agent Vault runtime binding needs the lease proxy, which {route} does not run"
-    );
-    Ok(())
-}
-
-/// Refuses a lease that asks for a vault binding on a worker that is not configured for one, rather than starting it
-/// without the binding.
-pub fn refuse_unconfigured(spec_env: &BTreeMap<String, String>) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !trogon_sandbox_protocol::requests_vault_binding(spec_env),
-        "the lease asks for an Agent Vault runtime binding but this worker has no vault binding configured"
     );
     Ok(())
 }
@@ -202,9 +158,18 @@ impl VaultBindingEndpoint {
             })?;
         command
             .env(NATS_URL, &self.worker.nats_url)
-            .env(SESSION_ID, &self.session_id)
-            .env(LEASE_ID, &self.lease_id)
-            .env(INJECT_HOSTS, self.inject_hosts.join(","))
+            .env(SESSION_ID, self.binding.session_id.as_str())
+            .env(LEASE_ID, self.lease_id.as_str())
+            .env(
+                INJECT_HOSTS,
+                self.binding
+                    .inject_hosts
+                    .hosts()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
             .env(OPENBAO_ADDR, &self.worker.openbao_addr)
             .env(OPENBAO_TOKEN, token);
         if let Some(creds) = &self.worker.nats_creds_file {

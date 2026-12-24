@@ -78,7 +78,7 @@ impl SubstrateProvider {
         // Refused before the attempt is recorded, so a refusal leaves no receipt behind.
         trogon_sandbox_protocol::refuse_vault_binding(
             ProviderKind::Substrate,
-            dispatch.request.spec.env(),
+            dispatch.request.spec.vault_binding(),
             "the substrate provider has no egress proxy path to substitute the sentinel",
         )
         .map_err(SubstrateError::from)?;

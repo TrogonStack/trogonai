@@ -95,10 +95,9 @@ from the TLS server name, so an inject host must be a domain name: a connection 
 is always relayed untouched. The inject host must also be covered by a rule of the lease's network policy, because the
 per-lease CA is name-constrained to the policy's domains.
 
-The command must trust that CA, so every worker that starts a lease with `TROGON_VAULT_SESSION_ID` or
-`TROGON_VAULT_INJECT_HOSTS` exposes the CA to it, whether or not a rule transforms traffic: the Docker worker mounts the
-CA and sets the usual trust variables, the subprocess worker passes the CA file and trust variables, and the Windows
-worker installs the fence CA.
+The command must trust that CA, so every worker that starts a lease with `spec.vault_binding` exposes the CA to it,
+even when no rule transforms traffic. The Docker worker mounts the CA and sets the usual trust variables, the
+subprocess worker passes the CA file and trust variables, and the Windows worker installs the fence CA.
 
 An upstream with a private CA is trusted by listing the CA's PEM file in `EGRESS_PROXY_UPSTREAM_CA_FILES`
 (comma-separated; an unreadable file stops the daemon). The platform roots stay trusted.
@@ -129,24 +128,24 @@ and the two layering functions `layer_over_lease_env` and `layer_under_command_e
 ### Paths that cannot carry a binding
 
 A path where no proxy daemon answers `sandbox.egress.runtime_env.{lease_id}`, or where no command is started after the
-bind, cannot get a sentinel into a command. It refuses a lease that asks for a binding (either reserved key, even with
-an empty value) with a typed error instead of running it without one. The error names the provider and the reason and
-never carries a key value.
+bind, cannot get a sentinel into a command. These workers refuse a lease with `spec.vault_binding` before launch.
+The error names the provider and the reason and never carries a key value.
 
-| Path | What happens to a lease with `TROGON_VAULT_SESSION_ID` or `TROGON_VAULT_INJECT_HOSTS` | Why |
+| Path | What happens to a lease with `spec.vault_binding` | Why |
 | --- | --- | --- |
-| Policy exec | `RuntimeError::VaultBindingUnsupported` from `run`, `spawn` and the Windows `run`, before anything starts. | A library with no message bus. Its proxy runs in process and answers no NATS subject. |
-| Actor agent | `422` from the bind endpoint, so the agent stays unbound and every command is denied. | An in-guest HTTP agent with no NATS connection and no proxy. |
 | Proxmox | `ProxmoxProviderError::VaultBindingUnsupported`, before any backend call. | The proxy runs inside the worker with no daemon, so nothing serves the subject. |
 | Firecracker | `ProviderError::VaultBindingUnsupported`, before any VM starts. | Commands run through the guest agent over vsock, and the in-process proxy answers no runtime environment. |
 | Kubernetes, Modal, Daytona, E2B, Vercel, Fly, Azure Container Apps, KubeVirt, Hyperlight, V8 Wasm, wasmCloud, Docker Sandboxes | `ProviderError::VaultBindingUnsupported` from `lease`, because none advertises secret substitution. | The provider runs the command through its own API and the worker spawns no proxy daemon that serves the subject. |
 | Agent37, Celesto, Darwin, Instabox, Memory, Space, Substrate | The typed refusal (`ProviderError::VaultBindingUnsupported`, or the crate's own variant for a dispatch-only worker), before any backend call, on both the lease and the targeted dispatch path. | None advertises secret substitution and none runs a proxy daemon that serves the subject. |
 | Targeted dispatch of Azure Container Apps, KubeVirt, wasmCloud | The same refusal, before the attempt is recorded where the path allows. | The targeted path skips the broker's capability check. |
 
-The broker refuses these earlier: a lease with either reserved key needs secret substitution and TLS interception, so
+The broker refuses these earlier: a lease with `spec.vault_binding` needs secret substitution and TLS interception, so
 only a worker that advertises both is offered it, and a lease no worker can satisfy fails with
 `NoWorkerSatisfiesCapabilities`. The per-worker refusals above are the second line, for a broker that does not enforce
 the worker registry or a targeted dispatch that skips it. Every targeted dispatch path now refuses it too.
+
+Policy exec and the in-guest actor agent have no message bus. They reject the retired vault environment keys
+with `RuntimeError::VaultBindingUnsupported` and HTTP 422 respectively.
 
 ### The Windows worker
 
@@ -156,9 +155,6 @@ with the vault responder, so the proxy holds the binding and substitutes it on t
 a binding on a worker with no vault configuration, or without a fenced proxy (no network fence installed, or a policy
 that is not `UserDefined`), is refused. The Windows worker has no terminal path, so no sentinel is injected into a
 command, and its profile does not advertise secret substitution, so the broker does not route a vault lease to it.
-
-The Docker worker asks on every start, but the egress sidecar the Docker provider launches is not given vault binding
-configuration yet, so its commands receive nothing until it is.
 
 ### Starting the daemon with the vault responder
 
@@ -170,10 +166,29 @@ names the worker environment variable holding the OpenBao token. The worker read
 starts a proxy and hands it to the daemon in its environment only, never in argv, a flag or a log, and it refuses to
 start when the variable is unset.
 
-A lease opts in with two keys of its spec environment: `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS`
-(comma-separated domain patterns). Without a session id the lease's proxy runs no responder. Either key alone, or either
-key on a worker with no vault binding configured, or on an egress policy that runs no proxy, fails the lease instead of
-starting it without the binding. The daemon must be built with the `vault-binding` feature.
+The lease owner sets `spec.vault_binding` when creating the lease. This example shows the relevant spec fields.
+
+```json
+{
+  "vault_binding": {
+    "session_id": "session-1",
+    "inject_hosts": ["api.example.com:443"]
+  },
+  "network_policy": {
+    "user_defined": {
+      "rules": [{ "domain": "api.example.com:443" }],
+      "allow_ranges": [],
+      "deny_ranges": []
+    }
+  }
+}
+```
+
+The session ID must be nonblank, contain no control characters and fit in 128 bytes. Each host must be inside
+the user-defined network policy and outside any rule that fully denies it. The broker requires the same binding
+when reconnecting to a named lease, and refuses forks that would duplicate the session. Neither a command
+environment nor a bind request can change these destinations. The lease contract rejects the former environment
+keys. A missing worker configuration or proxy also causes a refusal. Build the daemon with the `vault-binding` feature.
 
 ## Records of allowed traffic
 

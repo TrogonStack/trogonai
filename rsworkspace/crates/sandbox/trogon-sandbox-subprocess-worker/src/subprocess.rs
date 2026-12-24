@@ -323,7 +323,8 @@ impl SubprocessWorker {
         // would pull the directory out from under file operations served from the host.
         let scratch = workspace._scratch.take();
         let route = map_egress_route(req.spec.network_policy());
-        let vault = crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.env(), lease_id)?;
+        let vault =
+            crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.vault_binding(), lease_id)?;
         let (egress_policy, lease_proxy) = match route {
             EgressRoute::Direct(policy) => {
                 crate::lease_proxy::require_lease_proxy(vault.as_ref(), false, "this egress policy")?;

@@ -222,9 +222,12 @@ fn an_actor_without_status_is_unspecified() {
 
 fn vault_spec() -> Result<SandboxSpec, Box<dyn Error>> {
     let mut parts = spec_parts()?;
-    parts
-        .env
-        .insert("TROGON_VAULT_SESSION_ID".to_string(), "session-1".to_string());
+    parts.vault_binding = Some(serde_json::from_value(
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]}),
+    )?);
+    parts.network_policy = Some(serde_json::from_value(
+        serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}}),
+    )?);
     Ok(SandboxSpec::new(parts)?)
 }
 

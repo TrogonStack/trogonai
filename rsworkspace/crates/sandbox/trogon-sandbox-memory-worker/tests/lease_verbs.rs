@@ -171,8 +171,9 @@ async fn file_ops_track_changes_and_watches() -> TestResult {
 async fn dispatch_refuses_a_vault_binding_before_granting_a_lease() -> TestResult {
     let h = start().await?;
     let mut request = lease_request();
-    request["spec"]["env"] =
-        json!({"TROGON_VAULT_SESSION_ID": "session-1", "TROGON_VAULT_INJECT_HOSTS": "api.example.com"});
+    request["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    request["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
     let refused = h.dispatch_with("l1", request).await?;
     assert!(refused.get("sandbox_id").is_none());
     assert!(text(&refused).contains("Agent Vault runtime binding"), "{refused}");

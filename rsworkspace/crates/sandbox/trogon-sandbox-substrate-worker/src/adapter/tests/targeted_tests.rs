@@ -626,7 +626,9 @@ async fn a_targeted_vault_binding_dispatch_is_refused_before_it_is_recorded() ->
         ..
     } = Rig::anonymous("01J0").await?;
     let mut payload = serde_json::to_value(dispatch(&provider, &lease_id, None, false)?)?;
-    payload["request"]["spec"]["env"] = json!({"TROGON_VAULT_INJECT_HOSTS": "api.example.com"});
+    payload["request"]["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    payload["request"]["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
     let payload: ProviderDispatchPayload = serde_json::from_value(payload)?;
 
     let result = provider.lease_dispatch(&payload).await;

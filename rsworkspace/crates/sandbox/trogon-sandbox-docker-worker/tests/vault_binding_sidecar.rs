@@ -47,10 +47,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_protocol::{Provider as _, fetch_runtime_environment};
-use trogon_sandbox_providers::{
-    ContainerHardening, DOCKER_LABEL_OWNER, OpenBaoToken, VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV,
-    VaultBindingSidecarConfig,
-};
+use trogon_sandbox_providers::{ContainerHardening, DOCKER_LABEL_OWNER, OpenBaoToken, VaultBindingSidecarConfig};
 use trogon_sandbox_volumes::VolumeRegion;
 use trogon_secret_store::LiveOpenBao;
 
@@ -246,20 +243,13 @@ fn lease_request(bound: &Upstream, other: &Upstream) -> TestResult<LeaseRequest>
         opaque_tunnels: OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
-    let env = BTreeMap::from([
-        (VAULT_SESSION_ID_ENV.to_string(), SESSION.to_string()),
-        (
-            VAULT_INJECT_HOSTS_ENV.to_string(),
-            format!("{BOUND_HOST}:{UPSTREAM_PORT}"),
-        ),
-    ]);
     let spec = SandboxSpec::new(SandboxSpecParts {
         image: SandboxImage::Registry {
             reference: OciImageRef::parse_unqualified(CURL_IMAGE),
             pull_secret: None,
         },
         workspace: WorkspaceSource::empty(),
-        env,
+        env: BTreeMap::new(),
         cpu_seconds: std::num::NonZeroU32::MIN,
         memory_mib: std::num::NonZeroU32::new(256).ok_or("memory")?,
         snapshot_out: None,
@@ -274,6 +264,12 @@ fn lease_request(bound: &Upstream, other: &Upstream) -> TestResult<LeaseRequest>
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: Some(trogon_sandbox_contract::VaultBinding {
+            session_id: trogon_sandbox_contract::VaultSessionId::new(SESSION)?,
+            inject_hosts: trogon_sandbox_contract::InjectHosts::new(vec![DomainPattern::new(&format!(
+                "{BOUND_HOST}:{UPSTREAM_PORT}"
+            ))?])?,
+        }),
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

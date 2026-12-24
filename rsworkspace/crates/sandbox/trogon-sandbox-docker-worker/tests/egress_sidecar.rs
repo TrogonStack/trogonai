@@ -131,6 +131,7 @@ fn lease_request_with_rules(stub_ip: &str, rules: Vec<DomainRule>) -> TestResult
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

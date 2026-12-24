@@ -15,7 +15,7 @@ impl ProxmoxProvider {
         let spec = &request.spec;
         refuse_vault_binding(
             ProviderKind::Proxmox,
-            spec.env(),
+            spec.vault_binding(),
             "the guest proxy is in-process and answers no runtime environment, so no sentinel can be injected into guest commands",
         )?;
         ensure(

@@ -24,7 +24,7 @@ pub const SNAPSHOT_BUCKET: &str = "PROJECT_MEMBERSHIP_SNAPSHOTS";
 pub use trogon_project_membership_domain::PROJECT_MEMBERSHIP_BUCKET;
 /// Key-value bucket that holds the projector's checkpoint.
 pub const PROJECTOR_CHECKPOINT_BUCKET: &str = "PROJECT_MEMBERSHIP_CHECKPOINTS";
-/// The one key of [`PROJECTOR_CHECKPOINT_BUCKET`].
+/// The membership bucket projector's key in [`PROJECTOR_CHECKPOINT_BUCKET`].
 pub const PROJECTOR_CHECKPOINT_KEY: &str = "projector";
 /// The projector's name in the decider runtime.
 pub const PROJECTOR_NAME: &str = "project-membership-bucket";

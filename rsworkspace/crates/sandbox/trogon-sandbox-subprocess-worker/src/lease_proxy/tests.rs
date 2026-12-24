@@ -15,8 +15,7 @@ use trogon_std::env::{InMemoryEnv, SystemEnv};
 #[cfg(unix)]
 use super::LeaseProxy;
 use super::{
-    BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, VAULT_INJECT_HOSTS_ENV,
-    VAULT_SESSION_ID_ENV, VaultBindingWorkerConfig, proxy_command,
+    BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, VaultBindingWorkerConfig, proxy_command,
 };
 #[cfg(unix)]
 use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
@@ -376,14 +375,10 @@ fn vault_worker_config() -> VaultBindingWorkerConfig {
     }
 }
 
-fn vault_spec_env() -> std::collections::BTreeMap<String, String> {
-    [
-        (VAULT_SESSION_ID_ENV, "session-1"),
-        (VAULT_INJECT_HOSTS_ENV, "api.example.com, *.example.org"),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_string(), value.to_string()))
-    .collect()
+fn binding() -> Result<trogon_sandbox_contract::VaultBinding, serde_json::Error> {
+    serde_json::from_value(
+        serde_json::json!({"session_id":"session-1","inject_hosts":["api.example.com","*.example.org"]}),
+    )
 }
 
 fn command_view(command: &tokio::process::Command) -> (String, Vec<String>) {
@@ -405,7 +400,7 @@ fn the_daemon_gets_the_vault_env_when_the_worker_is_configured() -> Result<(), B
     let env = InMemoryEnv::new();
     env.set("WORKER_BAO_TOKEN", "bao-token-value");
     let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
-    let vault = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
     let extras = LeaseProxyExtras {
         vault,
         ..LeaseProxyExtras::default()
@@ -439,7 +434,7 @@ fn the_daemon_gets_the_vault_env_when_the_worker_is_configured() -> Result<(), B
 fn the_daemon_gets_no_vault_env_when_the_lease_names_no_session() -> Result<(), Box<dyn std::error::Error>> {
     let token = LeaseProxyToken::parse("abc123")?;
     let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
-    let vault = vault_worker_config().endpoint_for(&std::collections::BTreeMap::new(), &lease_id)?;
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), None, &lease_id)?;
     assert!(vault.is_none());
     let extras = LeaseProxyExtras {
         vault,
@@ -466,7 +461,7 @@ fn a_missing_token_variable_stops_the_proxy_from_starting() -> Result<(), Box<dy
     let token = LeaseProxyToken::parse("abc123")?;
     let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
     let extras = LeaseProxyExtras {
-        vault: vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?,
+        vault: super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?,
         ..LeaseProxyExtras::default()
     };
     let result = proxy_command(
@@ -484,30 +479,15 @@ fn a_missing_token_variable_stops_the_proxy_from_starting() -> Result<(), Box<dy
 }
 
 #[test]
-fn a_half_specified_binding_or_an_unconfigured_worker_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
-    let mut only_session = vault_spec_env();
-    only_session.remove(VAULT_INJECT_HOSTS_ENV);
-    assert!(vault_worker_config().endpoint_for(&only_session, &lease_id).is_err());
-    let mut only_hosts = vault_spec_env();
-    only_hosts.remove(VAULT_SESSION_ID_ENV);
-    assert!(vault_worker_config().endpoint_for(&only_hosts, &lease_id).is_err());
-    assert!(super::refuse_unconfigured(&vault_spec_env()).is_err());
-    assert!(super::refuse_unconfigured(&std::collections::BTreeMap::new()).is_ok());
-    Ok(())
-}
-
-#[test]
 fn resolve_for_lease_refuses_an_unconfigured_worker_and_builds_the_endpoint_for_a_configured_one()
 -> Result<(), Box<dyn std::error::Error>> {
     let lease_id = trogon_sandbox_contract::LeaseId::new("lease-10");
-    let none = std::collections::BTreeMap::new();
-    assert!(super::resolve_for_lease(None, &none, &lease_id)?.is_none());
-    assert!(super::resolve_for_lease(None, &vault_spec_env(), &lease_id).is_err());
+    assert!(super::resolve_for_lease(None, None, &lease_id)?.is_none());
+    assert!(super::resolve_for_lease(None, Some(&binding()?), &lease_id).is_err());
     let config = vault_worker_config();
-    assert!(super::resolve_for_lease(Some(&config), &none, &lease_id)?.is_none());
+    assert!(super::resolve_for_lease(Some(&config), None, &lease_id)?.is_none());
     assert!(
-        super::resolve_for_lease(Some(&config), &vault_spec_env(), &lease_id)?.is_some(),
+        super::resolve_for_lease(Some(&config), Some(&binding()?), &lease_id)?.is_some(),
         "a configured worker serves a lease naming a session"
     );
     Ok(())
@@ -516,7 +496,7 @@ fn resolve_for_lease_refuses_an_unconfigured_worker_and_builds_the_endpoint_for_
 #[test]
 fn a_vault_lease_is_refused_where_no_lease_proxy_runs() -> Result<(), Box<dyn std::error::Error>> {
     let lease_id = trogon_sandbox_contract::LeaseId::new("lease-11");
-    let endpoint = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    let endpoint = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
     let error = super::require_lease_proxy(endpoint.as_ref(), false, "this fence")
         .err()
         .ok_or("expected a refusal")?
@@ -574,7 +554,7 @@ fn a_vault_binding_makes_the_command_trust_the_ca_even_under_a_pass_through_poli
     let plain = LeaseProxyExtras::default();
     assert!(!plain.exposes_ca(&policy), "a plain allowlist lease needs no CA");
 
-    let vault = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
     assert!(vault.is_some());
     let bound = LeaseProxyExtras {
         vault,
@@ -585,7 +565,7 @@ fn a_vault_binding_makes_the_command_trust_the_ca_even_under_a_pass_through_poli
         "the proxy terminates the inject hosts, so the CA must be trusted"
     );
 
-    let no_session = vault_worker_config().endpoint_for(&std::collections::BTreeMap::new(), &lease_id)?;
+    let no_session = super::resolve_for_lease(Some(&vault_worker_config()), None, &lease_id)?;
     let unbound = LeaseProxyExtras {
         vault: no_session,
         ..LeaseProxyExtras::default()

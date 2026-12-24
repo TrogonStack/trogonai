@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
 use trogon_decider_nats::JetStreamStore;
 use trogon_project_membership_service::client::{self, GrantedRole, Operation};
+use trogon_project_membership_service::project_creation::ProjectCreationProjector;
 use trogon_project_membership_service::projector::MembershipProjector;
 use trogon_project_membership_service::service::MembershipService;
 use trogon_project_membership_service::subjects::MembershipSubjects;
@@ -34,6 +35,19 @@ enum Command {
     Provision,
     /// Answer membership commands and keep the membership bucket current.
     Serve,
+    /// Establish creators from a protected, host-only project event stream.
+    FollowProjects {
+        /// Only consume this tenant's records. Use a separate membership account per tenant.
+        #[arg(long)]
+        tenant: String,
+        #[arg(long)]
+        events_stream: String,
+        /// Project history root, without a trailing dot or wildcard.
+        #[arg(long)]
+        subject_prefix: String,
+        #[arg(long, env = "PROJECT_MEMBERSHIP_SERVICE_PRINCIPAL")]
+        service_principal: String,
+    },
     /// Name a project's first administrator, as the service principal.
     ///
     /// The command is sent under the subject `project_membership.service.{id}...`
@@ -105,7 +119,7 @@ impl Command {
                 principal: principal.clone(),
                 acting_administrator: acting_administrator.clone(),
             }),
-            Self::Provision | Self::Serve => None,
+            Self::Provision | Self::Serve | Self::FollowProjects { .. } => None,
         }
     }
 }
@@ -153,11 +167,36 @@ async fn run(cli: Cli) -> Result<()> {
         };
     }
     let js = async_nats::jetstream::new(nats.clone());
-    let topology = topology::open(&js).await?;
     match cli.command {
         Command::Establish { .. } | Command::Grant { .. } | Command::Revoke { .. } => {}
-        Command::Provision => tracing::info!("project membership topology provisioned"),
+        Command::Provision => {
+            topology::open(&js).await?;
+            tracing::info!("project membership topology provisioned");
+        }
+        Command::FollowProjects {
+            tenant,
+            events_stream,
+            subject_prefix,
+            service_principal,
+        } => {
+            let mut projector =
+                ProjectCreationProjector::open(nats, &tenant, &events_stream, &subject_prefix, &service_principal)
+                    .await?;
+            let mut tick = tokio::time::interval(trogon_project_membership_service::constants::PROJECTOR_TICK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    signal = tokio::signal::ctrl_c() => { signal?; break; }
+                    _ = tick.tick() => {
+                        if let Err(error) = projector.catch_up().await {
+                            tracing::warn!(%error, "project creation replay failed, retrying from checkpoint");
+                        }
+                    }
+                }
+            }
+        }
         Command::Serve => {
+            let topology = topology::open(&js).await?;
             let store = JetStreamStore::builder(js, topology.events.clone(), topology.snapshots.clone())
                 .with_subject_resolver(MembershipSubjects::new()?);
             let projector = MembershipProjector::new(topology.events, topology.checkpoints, topology.memberships);

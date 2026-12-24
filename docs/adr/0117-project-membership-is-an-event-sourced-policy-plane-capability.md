@@ -53,13 +53,29 @@ ADR 0069 (draft) would record the actor in the event envelope instead.
 
 - The vault's administrator checks become real once a project's membership is
   established.
-- The creator of a project is not yet an administrator. The projects domain
-  records no creator, so the establish command cannot be derived from
-  `ProjectCreated` alone. The process that applies `ProjectCreated` must read
-  the actor from the event envelope (ADR 0069) and send the establish command
-  as a service principal. That process does not exist yet.
-- Until it does, an operator gives a project its first administrator with the
-  service binary: `trogon-project-membership-service establish --project <id>
+- The optional `trogon-project-membership-service follow-projects --tenant <id>
+  --events-stream <stream> --subject-prefix <prefix> --service-principal <id>`
+  process sends `EstablishProjectMembership` for the person who created each
+  project. Run it alongside `serve` only when a trusted project host writes
+  the project history. This repository defines the contracts and NATS host
+  metadata. A separate project writer must produce the history.
+- Restrict publication on the history to that host and restrict each command
+  publisher to its own principal subject (ADR 0082). The follower checks
+  history retention and subject scope at startup. It cannot verify publisher
+  permissions. Give it read access to history, access to its `projects.>`
+  checkpoint keys, and permission to send the establish command as its
+  service principal. Use one membership account per tenant because membership
+  keys have no tenant component.
+- The first event on `<prefix>.<hex(tenant)>.<hex(project)>` must be a
+  `ProjectCreated` in the matching `ProjectEvent`, with a person in the
+  host-stamped `command-actor` envelope field. Missing actors, non-person
+  actors and later creation events grant nothing. Invalid creation records
+  and command failures leave the checkpoint in place for investigation
+  and retry. A replay cannot replace a project's administrator or restore
+  a revoked creator because the domain accepts establishment only once.
+- For legacy projects and projects without a trusted creator, an operator
+  can set the first administrator with
+  `trogon-project-membership-service establish --project <id>
   --administrator <principal> --service-principal <id>`. It sends
   `EstablishProjectMembership` on the existing endpoint under the subject
   `project_membership.service.{id}...` and prints the typed outcome

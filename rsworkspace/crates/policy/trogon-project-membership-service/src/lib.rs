@@ -9,6 +9,7 @@ pub mod client;
 pub mod constants;
 pub mod error;
 pub mod host;
+pub mod project_creation;
 pub mod projector;
 pub mod serve;
 pub mod service;

@@ -12,12 +12,14 @@ use support::{RigBuilder, TestResult, ok, payload};
 use trogon_sandbox_contract::ProviderDispatchPayload;
 use trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError;
 
-fn with_env(
+fn with_binding(
     mut payload: ProviderDispatchPayload,
-    env: serde_json::Value,
+    binding: serde_json::Value,
 ) -> Result<ProviderDispatchPayload, Box<dyn std::error::Error>> {
     let mut wire = serde_json::to_value(&payload.request.spec)?;
-    wire["env"] = env;
+    wire["vault_binding"] = binding;
+    wire["network_policy"] =
+        json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
     payload.request.spec = serde_json::from_value(wire)?;
     Ok(payload)
 }
@@ -26,9 +28,9 @@ fn with_env(
 async fn a_vault_binding_dispatch_is_refused_before_anything_is_applied() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rig = RigBuilder::new(ok()).build(dir.path())?;
-    let dispatch = with_env(
+    let dispatch = with_binding(
         payload(&rig, "lease-vault", "attempt1")?,
-        json!({ "TROGON_VAULT_SESSION_ID": "session-1", "TROGON_VAULT_INJECT_HOSTS": "api.example.com" }),
+        json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]}),
     )?;
 
     let refused = rig.provider.lease_dispatch(&dispatch).await;
@@ -43,7 +45,7 @@ async fn a_vault_binding_dispatch_is_refused_before_anything_is_applied() -> Tes
 }
 
 #[tokio::test]
-async fn a_dispatch_without_the_vault_keys_is_not_refused_by_the_guard() -> TestResult {
+async fn a_dispatch_without_a_vault_binding_is_not_refused_by_the_guard() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rig = RigBuilder::new(ok()).build(dir.path())?;
     let dispatch = payload(&rig, "lease-plain", "attempt1")?;

@@ -556,7 +556,9 @@ async fn a_lease_asking_for_a_vault_binding_is_refused_before_any_backend_call()
     let env = Env::start().await?;
     let mut dispatch = dispatch_payload(&env, "vault", "attempt-vault")?;
     dispatch.request = request_with(|wire| {
-        wire["spec"]["env"] = json!({"TROGON_VAULT_SESSION_ID": "session-value-under-test"});
+        wire["spec"]["vault_binding"] =
+            serde_json::json!({"session_id": "session-value-under-test", "inject_hosts": ["api.example.com"]});
+        wire["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
     })?;
     let error = env.provider.lease_dispatch(&dispatch).await.err().ok_or("granted")?;
     assert!(matches!(error, ProxmoxProviderError::VaultBindingUnsupported(_)));

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use trogon_sandbox_contract::LeaseId;
@@ -19,21 +18,16 @@ fn config(creds: Option<&str>) -> Result<VaultBindingSidecarConfig, &'static str
     })
 }
 
-fn spec_env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
-}
-
-fn full_env() -> BTreeMap<String, String> {
-    spec_env(&[
-        (VAULT_SESSION_ID_ENV, "session-1"),
-        (VAULT_INJECT_HOSTS_ENV, "api.example.com, *.example.org,"),
-    ])
+fn binding() -> Result<VaultBinding, serde_json::Error> {
+    serde_json::from_value(
+        serde_json::json!({"session_id":"session-1","inject_hosts":["api.example.com", "*.example.org"]}),
+    )
 }
 
 #[test]
 fn a_lease_without_a_session_gets_no_binding() -> TestResult {
     let lease = LeaseId::new("lease-1");
-    let endpoint = config(None)?.endpoint_for(&spec_env(&[]), Some(&lease));
+    let endpoint = config(None)?.endpoint_for(None, Some(&lease));
     assert!(matches!(endpoint, Ok(None)));
     Ok(())
 }
@@ -42,7 +36,7 @@ fn a_lease_without_a_session_gets_no_binding() -> TestResult {
 fn a_session_and_hosts_become_the_sidecar_environment() -> TestResult {
     let lease = LeaseId::new("lease-1");
     let endpoint = config(Some("/creds/vault.creds"))?
-        .endpoint_for(&full_env(), Some(&lease))?
+        .endpoint_for(Some(&binding()?), Some(&lease))?
         .ok_or("a binding")?;
     let env = endpoint.env();
     for expected in [
@@ -72,7 +66,7 @@ fn without_a_creds_file_or_plaintext_flag_neither_is_set() -> TestResult {
     let mut config = config(None)?;
     config.openbao_allow_plaintext = false;
     let endpoint = config
-        .endpoint_for(&full_env(), Some(&LeaseId::new("lease-1")))?
+        .endpoint_for(Some(&binding()?), Some(&LeaseId::new("lease-1")))?
         .ok_or("a binding")?;
     assert!(endpoint.bind().is_none());
     assert!(!endpoint.env().iter().any(|entry| entry.contains("CREDS_FILE")));
@@ -81,25 +75,9 @@ fn without_a_creds_file_or_plaintext_flag_neither_is_set() -> TestResult {
 }
 
 #[test]
-fn half_a_binding_is_refused() -> TestResult {
-    let lease = LeaseId::new("lease-1");
-    let session_only = spec_env(&[(VAULT_SESSION_ID_ENV, "session-1")]);
-    let hosts_only = spec_env(&[(VAULT_INJECT_HOSTS_ENV, "api.example.com")]);
-    let blank_hosts = spec_env(&[(VAULT_SESSION_ID_ENV, "s"), (VAULT_INJECT_HOSTS_ENV, " , ")]);
+fn a_binding_requires_a_lease_id() -> TestResult {
     assert_eq!(
-        config(None)?.endpoint_for(&session_only, Some(&lease)).err(),
-        Some(VaultBindingError::SessionWithoutHosts)
-    );
-    assert_eq!(
-        config(None)?.endpoint_for(&hosts_only, Some(&lease)).err(),
-        Some(VaultBindingError::HostsWithoutSession)
-    );
-    assert_eq!(
-        config(None)?.endpoint_for(&blank_hosts, Some(&lease)).err(),
-        Some(VaultBindingError::NoHosts)
-    );
-    assert_eq!(
-        config(None)?.endpoint_for(&full_env(), None).err(),
+        config(None)?.endpoint_for(Some(&binding()?), None).err(),
         Some(VaultBindingError::NeedsLeaseId)
     );
     Ok(())
@@ -107,8 +85,11 @@ fn half_a_binding_is_refused() -> TestResult {
 
 #[test]
 fn an_unconfigured_worker_refuses_a_lease_that_asks_for_a_binding() -> TestResult {
-    assert!(refuse_unconfigured(&spec_env(&[])).is_ok());
-    assert_eq!(refuse_unconfigured(&full_env()), Err(VaultBindingError::NotConfigured));
+    assert!(refuse_unconfigured(None).is_ok());
+    assert_eq!(
+        refuse_unconfigured(Some(&binding()?)),
+        Err(VaultBindingError::NotConfigured)
+    );
     Ok(())
 }
 
@@ -117,7 +98,7 @@ fn the_token_never_prints() -> TestResult {
     let config = config(None)?;
     assert!(!format!("{config:?}").contains(TOKEN));
     let endpoint = config
-        .endpoint_for(&full_env(), Some(&LeaseId::new("lease-1")))?
+        .endpoint_for(Some(&binding()?), Some(&LeaseId::new("lease-1")))?
         .ok_or("a binding")?;
     assert!(!format!("{endpoint:?}").contains(TOKEN));
     assert!(OpenBaoToken::new("").is_none());

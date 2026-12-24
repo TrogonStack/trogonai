@@ -72,14 +72,14 @@ impl From<SubstrateError> for trogon_sandbox_protocol::ProviderError {
     }
 }
 
-/// Refuses a spec environment: an Agent Vault binding as such, any other variable as an invalid spec.
-pub(super) fn refuse_env(env: &std::collections::BTreeMap<String, String>) -> Result<(), SubstrateError> {
+/// Reject a vault binding before checking for unsupported workload environment variables.
+pub(super) fn refuse_env(spec: &trogon_sandbox_contract::SandboxSpec) -> Result<(), SubstrateError> {
     trogon_sandbox_protocol::refuse_vault_binding(
         trogon_sandbox_contract::ProviderKind::Substrate,
-        env,
+        spec.vault_binding(),
         "the substrate provider has no egress proxy path to substitute the sentinel",
     )?;
-    if !env.is_empty() {
+    if !spec.env().is_empty() {
         return Err(SubstrateError::InvalidSpec(
             "spec.env is not supported on the substrate provider".to_string(),
         ));

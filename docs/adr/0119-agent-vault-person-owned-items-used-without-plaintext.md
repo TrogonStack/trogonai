@@ -335,8 +335,13 @@ sentinel-shaped, so the real value cannot travel on it. The proxy daemon serves
 the responder only when configured with `EGRESS_PROXY_VAULT_BINDING_*`, which the
 subprocess worker passes when it is configured with the vault NATS server, the
 OpenBao address and the name of the variable holding the token (the token goes by
-environment only), and the lease names its session and inject hosts. A
-failure to start then is an error. It needs the `vault-binding` cargo feature,
+environment only), and the owner sets `spec.vault_binding` on the lease.
+The binding pairs a session ID with a nonempty list of destinations
+covered by the lease's network policy. Commands cannot change either value.
+Reusing a named lease requires the same binding. A fork cannot inherit
+a binding because two proxies would answer for one session.
+If the configured responder cannot start, the lease fails. The responder
+needs the `vault-binding` cargo feature,
 off by default so that sidecars that do not serve the vault do not link the
 contract and the secret store client.
 

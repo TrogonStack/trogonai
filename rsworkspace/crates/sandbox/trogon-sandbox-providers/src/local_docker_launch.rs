@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{BootMode, DispatchAttemptId, LeaseId, NetworkPolicy, SandboxPhase};
-use trogon_sandbox_protocol::{ca_trust_env, requests_vault_binding, run_phase};
+use trogon_sandbox_protocol::{ca_trust_env, run_phase};
 
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
 use crate::local_docker_egress::{SidecarLease, utf8_path, workload_proxy_env};
@@ -45,7 +45,7 @@ fn workspace_binds(spec: &SandboxSpec, workspace_dir: &str) -> Result<Vec<String
 /// value for the sentinel needs the sidecar to terminate TLS at the inject hosts, whatever the policy rules say.
 /// Without the CA a vault-only lease would relay HTTPS untouched and the upstream would receive the sentinel.
 fn exposes_ca(spec: &SandboxSpec) -> bool {
-    spec.network_policy.as_ref().is_some_and(requires_tls_intercept) || requests_vault_binding(&spec.env)
+    spec.network_policy.as_ref().is_some_and(requires_tls_intercept) || spec.vault_binding.is_some()
 }
 
 /// Creates the empty CA bundle the sidecar fills in once both containers run.
@@ -81,9 +81,9 @@ impl LocalDockerProvider {
         let uses_egress_sidecar = matches!(spec.network_policy, Some(NetworkPolicy::UserDefined { .. }));
         // Decide admission before cloning or starting anything, so a refused lease leaves no resources behind.
         let vault_binding = match &self.vault_binding {
-            Some(config) => config.endpoint_for(&spec.env, spec.lease_id.as_ref())?,
+            Some(config) => config.endpoint_for(spec.vault_binding.as_ref(), spec.lease_id.as_ref())?,
             None => {
-                refuse_unconfigured(&spec.env)?;
+                refuse_unconfigured(spec.vault_binding.as_ref())?;
                 None
             }
         };

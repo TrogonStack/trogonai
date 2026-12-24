@@ -15,7 +15,7 @@ With `--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), `--vault-bin
 the worker starts answers the Agent Vault's runtime bind requests. `--vault-binding-nats-creds-file` and
 `--vault-binding-openbao-allow-plaintext` are optional. The worker refuses to start when the token variable is unset.
 
-A lease opts in with `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS` in its spec environment. The sidecar then
+A lease opts in through `spec.vault_binding` with `session_id` and `inject_hosts`. The sidecar then
 gets the `EGRESS_PROXY_VAULT_BINDING_*` variables for that lease. The token reaches it through the container
 environment only, never a label or an argument. The NATS credentials file is mounted read-only, and the sidecar runs as
 uid 65531, so the file must be readable by that user. Loopback hosts in either URL are rewritten to

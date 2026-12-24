@@ -432,13 +432,11 @@ pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
 pub use trogon_sandbox_contract::HostMatch;
+pub use trogon_sandbox_contract::is_vault_binding_key;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
 pub use unsigned_dispatch::UnsignedDispatch;
-pub use vault_binding_request::{
-    VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV, is_vault_binding_key, refuse_vault_binding,
-    reject_unsupported_vault_binding, requests_vault_binding,
-};
+pub use vault_binding_request::{refuse_vault_binding, reject_unsupported_vault_binding};
 pub use vault_binding_unsupported_error::VaultBindingUnsupportedError;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
