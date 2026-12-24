@@ -225,9 +225,12 @@ keep the result busy until the object is visited.
 
 A missing consumer, wrong routing or unreadable state fails the command.
 Changed workflow stream or origin write positions make the sample unstable.
-Clock probes and sweep leases have separate subjects. The scan costs a read of
-the current state of every origin. Run it between load steps. It cannot fence
-new admissions or detect external operations, quarantined deliveries or work
+Clock probes and sweep leases have separate subjects, but their maintenance
+writes still advance the KV stream position. Pausing submissions does not pause
+maintenance, so one unstable observation does not by itself mean application
+work remains. Retry after maintenance quiets. The scan costs a read of the
+current state of every origin. Run it between load steps. It cannot fence new
+admissions or detect external operations, quarantined deliveries or work
 already lost through retention. Keep the application check and inspect any
 delivery-limit advisories before declaring a run drained.
 

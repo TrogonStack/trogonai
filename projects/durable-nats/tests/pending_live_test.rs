@@ -96,11 +96,11 @@ async fn pending_aggregates_work_from_partition_one() -> anyhow::Result<()> {
         "did not route work to partition 1"
     );
     let pending_only = pending(&url, 2).await?;
-    assert!(
-        pending_only["counts"]["pendingRequests"]
-            .as_u64()
-            .unwrap_or_default()
-            >= 2
+    let partition_zero = consumers[0].info().await?.num_pending;
+    let partition_one = consumers[1].info().await?.num_pending;
+    assert_eq!(
+        pending_only["counts"]["pendingRequests"].as_u64(),
+        Some(partition_zero + partition_one)
     );
 
     let mut messages = consumers[1].messages().await?;
