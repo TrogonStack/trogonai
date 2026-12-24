@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream::kv::Operation;
@@ -117,7 +118,7 @@ pub async fn serve_with_debug_flag_and_max_deliver(
 /// bound on how long one task acquisition may keep ownership.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_with_debug_flag_max_deliver_and_limit(
-    mut ctx: tokio::sync::watch::Receiver<bool>,
+    ctx: tokio::sync::watch::Receiver<bool>,
     nc: async_nats::Client,
     js: async_nats::jetstream::Context,
     server_url: String,
@@ -131,21 +132,80 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
     task_execution_limit: Option<i64>,
 ) -> anyhow::Result<()> {
     validate_broker_version(&nc)?;
-    anyhow::ensure!(
-        partitions > 0,
-        "at least one workflow partition is required"
-    );
-    anyhow::ensure!(
-        subscribe_to.iter().all(|partition| *partition < partitions),
-        "subscribed partitions must be below the configured partition count"
-    );
-    let subscribe_to = if subscribe_to.is_empty() {
-        (0..partitions).collect::<Vec<_>>()
-    } else {
-        subscribe_to
+    let settings = ServerSettings {
+        retry_ttl,
+        partitions,
+        subscribe_to,
+        debug,
+        max_deliver,
+        task_execution_limit,
+        partition_concurrency: 1,
     };
-
+    settings.validate()?;
     let kv = ensure_kv(&js).await?;
+    serve_configured(ctx, nc, js, kv, settings, server_url, debug_mode, ready).await
+}
+
+pub struct ServerSettings {
+    pub retry_ttl: i64,
+    pub partitions: usize,
+    pub subscribe_to: Vec<usize>,
+    pub debug: bool,
+    pub max_deliver: Option<i64>,
+    pub task_execution_limit: Option<i64>,
+    pub partition_concurrency: u8,
+}
+
+impl ServerSettings {
+    fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.partitions > 0,
+            "at least one workflow partition is required"
+        );
+        anyhow::ensure!(
+            self.subscribe_to
+                .iter()
+                .all(|partition| *partition < self.partitions),
+            "subscribed partitions must be below the configured partition count"
+        );
+        anyhow::ensure!(
+            (1..=64).contains(&self.partition_concurrency),
+            "partition concurrency must be between 1 and 64"
+        );
+        Ok(())
+    }
+}
+
+/// Serve the NATS transport against storage verified during bootstrap.
+#[allow(clippy::too_many_arguments)]
+pub async fn serve_configured(
+    mut ctx: tokio::sync::watch::Receiver<bool>,
+    nc: async_nats::Client,
+    js: async_nats::jetstream::Context,
+    kv: async_nats::jetstream::kv::Store,
+    settings: ServerSettings,
+    server_url: String,
+    debug_mode: DebugMode,
+    ready: Option<Ready>,
+) -> anyhow::Result<()> {
+    validate_broker_version(&nc)?;
+    settings.validate()?;
+    let ServerSettings {
+        retry_ttl,
+        partitions,
+        mut subscribe_to,
+        debug,
+        max_deliver,
+        task_execution_limit,
+        partition_concurrency,
+    } = settings;
+    if subscribe_to.is_empty() {
+        subscribe_to.extend(0..partitions);
+    } else {
+        subscribe_to.sort_unstable();
+        subscribe_to.dedup();
+    }
+
     crate::blob_gc::start(
         nc.clone(),
         kv.clone(),
@@ -176,8 +236,13 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
     } else {
         None
     };
-    let consumers =
-        crate::stream::subscribe_with_max_deliver(&js, &subscribe_to, max_deliver).await?;
+    let consumers = crate::stream::subscribe_with_limits(
+        &js,
+        &subscribe_to,
+        max_deliver,
+        partition_concurrency,
+    )
+    .await?;
 
     if let Some(advisories) = advisories {
         let advisory_ctx = ctx.clone();
@@ -256,65 +321,49 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
         let ctx_c = ctx.clone();
         let handle = tokio::spawn(async move {
             let executor = RequestExecutor::default();
-            let mut fetch_backoff = Duration::from_millis(100);
-            loop {
-                if !*ctx_c.borrow() {
-                    return;
-                }
-                let messages = consumer
-                    .fetch()
-                    .max_messages(1)
-                    .expires(Duration::from_secs(1))
-                    .messages()
-                    .await;
-                let mut messages = match messages {
-                    Ok(m) => {
-                        fetch_backoff = Duration::from_millis(100);
-                        m
+            let mut origins = OriginQueue::default();
+            let transport = (&nc_c, &js_c, &kv_c, &executor, &dm, su.as_str());
+            deliveries(&consumer, &ctx_c)
+                .for_each_concurrent(usize::from(partition_concurrency), |msg| {
+                    let request = serde_json::from_slice::<RawRequest>(&msg.payload);
+                    let turn = request
+                        .as_ref()
+                        .ok()
+                        .filter(|_| partition_concurrency > 1)
+                        .map(|req| origins.enqueue(&req.head.origin));
+                    async move {
+                        let _turn = match turn {
+                            Some(turn) => Some(turn.lock_owned().await),
+                            None => None,
+                        };
+                        let header = |name| {
+                            let mut values = msg.headers.as_ref()?.get_all(name);
+                            let value = values.next()?;
+                            values.next().is_none().then_some(value.as_str())
+                        };
+                        let (nc, js, kv, executor, dm, url) = transport;
+                        durable_nats_tracing::server(
+                            "nats",
+                            header("traceparent"),
+                            header("tracestate"),
+                            process_message_with_limit(
+                                nc,
+                                js,
+                                kv,
+                                executor,
+                                debug,
+                                dm,
+                                &msg,
+                                request,
+                                url,
+                                rt,
+                                task_execution_limit,
+                            ),
+                        )
+                        .await;
                     }
-                    Err(e) => {
-                        if !*ctx_c.borrow() {
-                            return;
-                        }
-                        tracing::warn!(err = %e, "consumer fetch");
-                        tokio::time::sleep(fetch_backoff).await;
-                        fetch_backoff = (fetch_backoff * 2).min(Duration::from_secs(5));
-                        continue;
-                    }
-                };
-                while let Some(msg_result) = messages.next().await {
-                    match msg_result {
-                        Ok(msg) => {
-                            let header = |name| {
-                                let mut values = msg.headers.as_ref()?.get_all(name);
-                                let value = values.next()?;
-                                values.next().is_none().then_some(value.as_str())
-                            };
-                            durable_nats_tracing::server(
-                                "nats",
-                                header("traceparent"),
-                                header("tracestate"),
-                                process_message_with_limit(
-                                    &nc_c,
-                                    &js_c,
-                                    &kv_c,
-                                    &executor,
-                                    debug,
-                                    &dm,
-                                    &msg,
-                                    &su,
-                                    rt,
-                                    task_execution_limit,
-                                ),
-                            )
-                            .await;
-                        }
-                        Err(e) => {
-                            tracing::warn!(err = %e, "message stream error mid-batch");
-                        }
-                    }
-                }
-            }
+                })
+                .await;
         });
         handles.push(handle);
     }
@@ -346,6 +395,50 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
         }
     }
     Ok(())
+}
+
+/// Only queued and running deliveries keep an origin alive. Independent
+/// engines still arbitrate conflicting commits through the origin revision.
+#[derive(Default)]
+struct OriginQueue {
+    locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl OriginQueue {
+    fn enqueue(&mut self, origin: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        self.locks.entry(origin.to_owned()).or_default().clone()
+    }
+}
+
+fn deliveries<'a>(
+    consumer: &'a async_nats::jetstream::consumer::PullConsumer,
+    ctx: &'a tokio::sync::watch::Receiver<bool>,
+) -> impl futures::Stream<Item = async_nats::jetstream::Message> + 'a {
+    futures::stream::unfold((), move |()| async move {
+        let mut backoff = Duration::from_millis(100);
+        while *ctx.borrow() && ctx.has_changed().is_ok() {
+            // One outstanding pull per partition allows new engines to join
+            // without waiting for another engine's prefetch queue to drain.
+            match consumer
+                .batch()
+                .max_messages(1)
+                .expires(Duration::from_secs(1))
+                .messages()
+                .await
+            {
+                Ok(mut messages) => match messages.next().await {
+                    Some(Ok(msg)) => return Some((msg, ())),
+                    None => continue,
+                    Some(Err(e)) => tracing::warn!(err = %e, "message stream error"),
+                },
+                Err(e) => tracing::warn!(err = %e, "consumer fetch"),
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(5));
+        }
+        None
+    })
 }
 
 async fn observe_max_delivery_advisories(
@@ -384,6 +477,7 @@ async fn process_message_with_limit(
     debug: bool,
     debug_mode: &DebugMode,
     msg: &async_nats::jetstream::Message,
+    request: Result<RawRequest, serde_json::Error>,
     server_url: &str,
     retry_ttl: i64,
     task_execution_limit: Option<i64>,
@@ -413,7 +507,7 @@ async fn process_message_with_limit(
         return;
     }
 
-    let req: RawRequest = match serde_json::from_slice(&msg.payload) {
+    let req = match request {
         Ok(r) => r,
         Err(_) => {
             publish_reply(
@@ -780,5 +874,24 @@ mod journal_reply_tests {
             envelope["data"],
             serde_json::json!({"promise":{"id":"p/0"}})
         );
+    }
+}
+
+#[cfg(test)]
+mod partition_tests {
+    use super::OriginQueue;
+
+    #[tokio::test]
+    async fn only_the_same_origin_waits_for_a_running_turn() {
+        let mut queue = OriginQueue::default();
+        let first = queue.enqueue("a").lock_owned().await;
+        let next = queue.enqueue("a");
+        assert!(next.try_lock().is_err());
+        let concurrent = queue.enqueue("b").try_lock_owned().unwrap();
+        drop(first);
+        assert!(next.try_lock().is_ok());
+        drop((next, concurrent));
+        let _active = queue.enqueue("c");
+        assert_eq!(queue.locks.len(), 1);
     }
 }

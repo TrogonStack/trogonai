@@ -12,49 +12,24 @@ use tokio::sync::watch;
     about = "Start the durable-nats server with both NATS and Connect-RPC HTTP transports"
 )]
 pub struct Args {
-    /// NATS server URL
-    #[arg(long, default_value = "nats://127.0.0.1:4222")]
-    pub nats_url: String,
-
-    /// Total number of partitions
-    #[arg(long, default_value_t = 16)]
-    pub partitions: usize,
-
-    /// Partition indices to handle (default: all)
-    #[arg(long, action = clap::ArgAction::Append)]
-    pub subscribe: Vec<usize>,
-
-    /// Enable debug endpoints
-    #[arg(long, default_value_t = false)]
-    pub debug: bool,
+    #[command(flatten)]
+    pub engine: super::serve::Args,
 
     /// Address for the Connect-RPC HTTP listener
     #[arg(long, default_value = "0.0.0.0:8080")]
     pub http_addr: SocketAddr,
-
-    /// Task retry interval in milliseconds
-    #[arg(long, default_value_t = durable_nats::protocol::TASK_RETRY_TTL, value_parser = clap::value_parser!(i64).range(1..=31_536_000_000))]
-    pub retry_ttl: i64,
-
-    /// Maximum request deliveries before JetStream emits a repair advisory.
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-    pub max_deliver: Option<i64>,
-
-    /// Maximum time in milliseconds one task acquisition may keep ownership
-    /// through heartbeats (default: no limit)
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=31_536_000_000))]
-    pub task_execution_limit: Option<i64>,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub async fn run(args: Args) -> anyhow::Result<()> {
+    let a = args.engine;
     let nc = async_nats::connect(&a.nats_url)
         .await
         .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     durable_nats::server::validate_broker_version(&nc)?;
     let js = async_nats::jetstream::new(nc.clone());
 
-    durable_nats::stream::ensure_stream(&js, a.partitions).await?;
-    let kv = durable_nats::stream::ensure_kv(&js).await?;
+    let kv = a.bootstrap(&js).await?;
+    let kv_nats = kv.clone();
 
     let (tx, rx) = watch::channel(true);
 
@@ -65,7 +40,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
 
     let (nats_ready, nats_started) = tokio::sync::oneshot::channel();
     let (http_ready, http_started) = tokio::sync::oneshot::channel();
-    let http_addr = a.http_addr;
+    let http_addr = args.http_addr;
     tokio::spawn(async move {
         if nats_started.await.is_ok() && http_started.await.is_ok() {
             println!(
@@ -86,26 +61,22 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     let debug_mode_http = debug_mode.clone();
 
     let nats_task = async {
-        durable_nats::server::serve_with_debug_flag_max_deliver_and_limit(
+        durable_nats::server::serve_configured(
             rx_nats,
             nc_nats,
             js_nats,
+            kv_nats,
+            a.settings(),
             nats_url,
-            a.retry_ttl,
-            a.partitions,
-            a.subscribe,
-            a.debug,
             debug_mode,
             Some(nats_ready),
-            a.max_deliver,
-            a.task_execution_limit,
         )
         .await
     };
 
     let http_task = async {
         durable_nats::connectrpc::serve_connectrpc_with_debug_flag_and_limit(
-            a.http_addr,
+            args.http_addr,
             nc.clone(),
             js.clone(),
             kv,

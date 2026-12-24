@@ -5,6 +5,7 @@ use tokio::sync::watch;
 
 #[derive(ClapArgs, Debug)]
 #[command(about = "Start the durable-nats server")]
+#[group(skip)]
 pub struct Args {
     /// NATS server URL
     #[arg(long, default_value = "nats://127.0.0.1:4222")]
@@ -13,6 +14,14 @@ pub struct Args {
     /// Total number of partitions
     #[arg(long, default_value_t = 16)]
     pub partitions: usize,
+
+    /// Replicas for both JetStream stores (1..5). Require a match on existing stores.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub replicas: Option<u8>,
+
+    /// Concurrent NATS deliveries per partition and engine (1..64).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=64))]
+    pub partition_concurrency: u8,
 
     /// Partition indices to handle (default: all)
     #[arg(long, action = clap::ArgAction::Append)]
@@ -36,6 +45,29 @@ pub struct Args {
     pub task_execution_limit: Option<i64>,
 }
 
+impl Args {
+    pub fn settings(&self) -> durable_nats::server::ServerSettings {
+        durable_nats::server::ServerSettings {
+            retry_ttl: self.retry_ttl,
+            partitions: self.partitions,
+            subscribe_to: self.subscribe.clone(),
+            debug: self.debug,
+            max_deliver: self.max_deliver,
+            task_execution_limit: self.task_execution_limit,
+            partition_concurrency: self.partition_concurrency,
+        }
+    }
+
+    pub async fn bootstrap(
+        &self,
+        js: &async_nats::jetstream::Context,
+    ) -> anyhow::Result<async_nats::jetstream::kv::Store> {
+        durable_nats::stream::ensure_stream_with_replicas(js, self.partitions, self.replicas)
+            .await?;
+        durable_nats::stream::ensure_kv_with_replicas(js, self.replicas).await
+    }
+}
+
 pub async fn run(a: Args) -> anyhow::Result<()> {
     let nc = async_nats::connect(&a.nats_url)
         .await
@@ -43,7 +75,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     durable_nats::server::validate_broker_version(&nc)?;
     let js = async_nats::jetstream::new(nc.clone());
 
-    durable_nats::stream::ensure_stream(&js, a.partitions).await?;
+    let kv = a.bootstrap(&js).await?;
 
     let (tx, rx) = watch::channel(true);
 
@@ -59,19 +91,15 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
         }
     });
 
-    let result = durable_nats::server::serve_with_debug_flag_max_deliver_and_limit(
+    let result = durable_nats::server::serve_configured(
         rx,
         nc.clone(),
         js,
+        kv,
+        a.settings(),
         a.nats_url,
-        a.retry_ttl,
-        a.partitions,
-        a.subscribe,
-        a.debug,
         durable_nats::debug::DebugMode::default(),
         Some(ready),
-        a.max_deliver,
-        a.task_execution_limit,
     )
     .await;
 
