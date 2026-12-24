@@ -19,7 +19,8 @@ use crate::external_work::ExternalOperation;
 
 use crate::portable_journal::constants::{
     EXTERNAL_VERSION, LEGACY_WRITER_EPOCH_OFFSET, PLAIN_VERSION, PROJECTION_COMBINED_VERSION, REFERENCE_OFFSET,
-    RESULT_VERSION, SCRIPT_VERSION, SUBSCRIPTION_VERSION, USAGE_VERSION, WRITER_EPOCH_OFFSET,
+    RESULT_VERSION, SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET, SCRIPT_VERSION, SUBSCRIPTION_VERSION,
+    USAGE_VERSION, WRITER_EPOCH_OFFSET,
 };
 
 const fn writer_version(version: u64) -> u64 {
@@ -34,16 +35,34 @@ fn in_band(version: u64, offset: u64, maximum: u64) -> Option<u64> {
         .filter(|semantic| (PLAIN_VERSION..=maximum).contains(semantic))
 }
 
-/// The semantic version of a by-reference record, or `None` for any other.
-fn reference_semantic(version: u64) -> Option<u64> {
-    in_band(version, REFERENCE_OFFSET, PROJECTION_COMBINED_VERSION)
+/// The inline and by-reference offsets of each current-writer form.
+const FORMS: [(u64, u64); 2] = [
+    (WRITER_EPOCH_OFFSET, REFERENCE_OFFSET),
+    (SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET),
+];
+
+/// The inline version a by-reference record stands for, or `None` for any
+/// other record.
+fn inline_of_reference(version: u64) -> Option<u64> {
+    FORMS.into_iter().find_map(|(inline, reference)| {
+        in_band(version, reference, PROJECTION_COMBINED_VERSION).map(|semantic| inline + semantic)
+    })
 }
 
-/// Moves a current-writer version into the by-reference band.
+/// Moves a current-writer version into the by-reference band of its form.
 fn to_reference(version: u64) -> Result<u64, JournalError> {
-    in_band(version, WRITER_EPOCH_OFFSET, PROJECTION_COMBINED_VERSION)
-        .map(|semantic| REFERENCE_OFFSET + semantic)
+    FORMS
+        .into_iter()
+        .find_map(|(inline, reference)| {
+            in_band(version, inline, PROJECTION_COMBINED_VERSION).map(|semantic| reference + semantic)
+        })
         .ok_or(JournalError::Invalid)
+}
+
+/// The semantic version of a record about a code-mode program's changes, or
+/// `None` for any other record.
+fn script_change_semantic(version: u64) -> Option<u64> {
+    in_band(version, SCRIPT_CHANGE_OFFSET, PROJECTION_COMBINED_VERSION)
 }
 
 fn semantic_version(version: u64, maximum: u64) -> Result<u64, JournalError> {
@@ -199,6 +218,18 @@ fn event_wire(
             "script_answered",
             Some(serde_json::to_value(answer).map_err(|_| JournalError::Invalid)?),
         ),
+        JournalEvent::ScriptChangeStarted(start) => (
+            "script_change_started",
+            Some(serde_json::to_value(start).map_err(|_| JournalError::Invalid)?),
+        ),
+        JournalEvent::ScriptChangeEnded(end) => (
+            "script_change_ended",
+            Some(serde_json::to_value(end).map_err(|_| JournalError::Invalid)?),
+        ),
+        JournalEvent::ScriptDiverged(divergence) => (
+            "script_diverged",
+            Some(serde_json::to_value(divergence).map_err(|_| JournalError::Invalid)?),
+        ),
     };
     let data = match event {
         JournalEvent::TurnProgress(_) | JournalEvent::TurnCommitted(_) => Some(super::images::wrap(
@@ -217,8 +248,14 @@ fn event_wire(
         _ if images.is_empty() => data,
         _ => return Err(JournalError::Invalid),
     };
-    let mut wire = EventWire {
-        v: writer_version(if requires_subscription_version(event) {
+    let about_script_changes = matches!(
+        event,
+        JournalEvent::ScriptChangeStarted(_) | JournalEvent::ScriptChangeEnded(_) | JournalEvent::ScriptDiverged(_)
+    );
+    let version = if about_script_changes {
+        SCRIPT_CHANGE_OFFSET + SCRIPT_VERSION
+    } else {
+        writer_version(if requires_subscription_version(event) {
             SUBSCRIPTION_VERSION
         } else if matches!(
             event,
@@ -237,7 +274,10 @@ fn event_wire(
             RESULT_VERSION
         } else {
             PLAIN_VERSION
-        }),
+        })
+    };
+    let mut wire = EventWire {
+        v: version,
         seq: sequence,
         turn,
         kind: kind.to_owned(),
@@ -314,7 +354,7 @@ impl ParsedEvent {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, JournalError> {
         check_size(bytes)?;
         let wire: EventWire = strict_decode(bytes)?;
-        let digests = match reference_semantic(wire.v) {
+        let digests = match inline_of_reference(wire.v) {
             None => Vec::new(),
             // Only history replacements are written by reference; for any other
             // kind the band is a future encoding this reader does not know.
@@ -339,9 +379,9 @@ impl ParsedEvent {
         blob: impl Fn(&ContentHash) -> Option<&'a [u8]>,
     ) -> Result<DecodedEvent, JournalError> {
         let mut wire = self.wire;
-        if let Some(semantic) = reference_semantic(wire.v) {
+        if let Some(inline) = inline_of_reference(wire.v) {
             wire.data = Some(Value::Array(resolve(&self.digests, blob)?));
-            wire.v = writer_version(semantic);
+            wire.v = inline;
         }
         decode_event_wire(wire)
     }
@@ -349,8 +389,23 @@ impl ParsedEvent {
 
 fn decode_event_wire(mut wire: EventWire) -> Result<DecodedEvent, JournalError> {
     let has_image_values = wire.v > WRITER_EPOCH_OFFSET;
-    wire.v = semantic_version(wire.v, SCRIPT_VERSION)?;
-    if (wire.v == SCRIPT_VERSION) != matches!(wire.kind.as_str(), "script_started" | "script_answered") {
+    let about_script_changes = script_change_semantic(wire.v).is_some();
+    wire.v = match script_change_semantic(wire.v) {
+        Some(SCRIPT_VERSION) => SCRIPT_VERSION,
+        Some(_) => return Err(JournalError::UnsupportedVersion),
+        None => semantic_version(wire.v, SCRIPT_VERSION)?,
+    };
+    if about_script_changes
+        != matches!(
+            wire.kind.as_str(),
+            "script_change_started" | "script_change_ended" | "script_diverged"
+        )
+    {
+        return Err(JournalError::Invalid);
+    }
+    if !about_script_changes
+        && (wire.v == SCRIPT_VERSION) != matches!(wire.kind.as_str(), "script_started" | "script_answered")
+    {
         return Err(JournalError::Invalid);
     }
     if (wire.v == SUBSCRIPTION_VERSION)
@@ -462,6 +517,15 @@ fn decode_event_wire(mut wire: EventWire) -> Result<DecodedEvent, JournalError> 
         "script_answered" => {
             JournalEvent::ScriptAnswered(serde_json::from_value(data()?.clone()).map_err(|_| JournalError::Invalid)?)
         }
+        "script_change_started" => JournalEvent::ScriptChangeStarted(
+            serde_json::from_value(data()?.clone()).map_err(|_| JournalError::Invalid)?,
+        ),
+        "script_change_ended" => {
+            JournalEvent::ScriptChangeEnded(serde_json::from_value(data()?.clone()).map_err(|_| JournalError::Invalid)?)
+        }
+        "script_diverged" => {
+            JournalEvent::ScriptDiverged(serde_json::from_value(data()?.clone()).map_err(|_| JournalError::Invalid)?)
+        }
         _ => return Err(JournalError::Invalid),
     };
     if (wire.v == SUBSCRIPTION_VERSION) != requires_subscription_version(&event) {
@@ -525,9 +589,10 @@ struct OpenWire {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scripts: Vec<super::ScriptRecord>,
     /// When the code-mode runs started whose calls were answered as
-    /// interrupted. Absent when there are none, like `scripts`.
+    /// interrupted, and what they changed. Absent when there are none, like
+    /// `scripts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    interrupted_scripts: Vec<super::ScriptStart>,
+    interrupted_scripts: Vec<super::ScriptRecord>,
     yielded: bool,
 }
 
@@ -563,10 +628,15 @@ fn snapshot_wire_from(state: &JournalState, from: usize) -> Result<SnapshotWire,
             })
         })
         .transpose()?;
+    let form = if state.open.as_ref().is_some_and(OpenTurn::records_script_changes) {
+        SCRIPT_CHANGE_OFFSET
+    } else {
+        WRITER_EPOCH_OFFSET
+    };
     let wire = SnapshotWire {
         format: "trogonai-session-journal".to_owned(),
-        v: writer_version(
-            if (!state.projections.is_empty() || state.context_start != 0)
+        v: form
+            + if (!state.projections.is_empty() || state.context_start != 0)
                 && (requires_subscription_snapshot(state) || !state.external.is_empty())
             {
                 PROJECTION_COMBINED_VERSION
@@ -584,7 +654,6 @@ fn snapshot_wire_from(state: &JournalState, from: usize) -> Result<SnapshotWire,
             } else {
                 PLAIN_VERSION
             },
-        ),
         seq: state.sequence,
         turn: state.turn,
         history: state
@@ -622,7 +691,11 @@ pub(super) fn decode_snapshot(bytes: &[u8]) -> Result<JournalState, JournalError
 /// caller: by the document bound inline, or per manifest and blob by reference.
 fn decode_wire(mut wire: SnapshotWire) -> Result<JournalState, JournalError> {
     let has_image_values = wire.v > WRITER_EPOCH_OFFSET;
-    wire.v = semantic_version(wire.v, PROJECTION_COMBINED_VERSION)?;
+    let records_script_changes = script_change_semantic(wire.v);
+    wire.v = match records_script_changes {
+        Some(semantic) => semantic,
+        None => semantic_version(wire.v, PROJECTION_COMBINED_VERSION)?,
+    };
     if wire.format != "trogonai-session-journal" {
         return Err(JournalError::UnsupportedVersion);
     }
@@ -701,6 +774,9 @@ fn decode_wire(mut wire: SnapshotWire) -> Result<JournalState, JournalError> {
         subscriptions: wire.subscriptions,
         history_rewrites: Default::default(),
     };
+    if records_script_changes.is_some() != state.open.as_ref().is_some_and(OpenTurn::records_script_changes) {
+        return Err(JournalError::Invalid);
+    }
     let subscription = requires_subscription_snapshot(&state);
     if wire.v == SUBSCRIPTION_VERSION && !subscription
         || wire.v == PROJECTION_COMBINED_VERSION && !subscription && state.external.is_empty()
@@ -783,11 +859,11 @@ pub(super) fn validate_state(state: &JournalState) -> Result<(), JournalError> {
             }
         }
         let mut starts = HashSet::new();
-        if !open
-            .interrupted_scripts
-            .iter()
-            .all(|start| starts.insert(&start.call) && interrupted(&open.progress.checkpoint, &start.call))
-        {
+        if !open.interrupted_scripts.iter().all(|record| {
+            record.answers.is_empty()
+                && starts.insert(&record.start.call)
+                && interrupted(&open.progress.checkpoint, &record.start.call)
+        }) {
             return Err(JournalError::Invalid);
         }
         let mut validation = state.clone();
@@ -1043,11 +1119,11 @@ pub(super) enum ParsedSnapshot {
 pub(super) fn parse_snapshot(bytes: &[u8]) -> Result<ParsedSnapshot, JournalError> {
     check_size(bytes)?;
     let mut wire: SnapshotWire = strict_decode(bytes)?;
-    let Some(semantic) = reference_semantic(wire.v) else {
+    let Some(inline) = inline_of_reference(wire.v) else {
         return decode_wire(wire).map(|state| ParsedSnapshot::Inline(Box::new(state)));
     };
     let digests = digests_of(&wire.history)?;
-    wire.v = writer_version(semantic);
+    wire.v = inline;
     Ok(ParsedSnapshot::Reference(ReferenceManifest {
         wire: Box::new(wire),
         digests,

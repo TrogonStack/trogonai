@@ -299,3 +299,90 @@ fn by_reference_records_from_the_first_writer_still_decode() {
         Err(JournalError::Invalid)
     );
 }
+
+/// Written by the last writer that recorded no changes a code-mode program
+/// made, while its script was running and after it was interrupted.
+#[test]
+fn script_records_from_before_changes_were_recorded_still_decode_and_encode_the_same() {
+    let call = ToolCallId::new("script").expect("call");
+    let running: &[u8] = include_bytes!("../../tests/fixtures/portable_journal/scripts/running-v13.json");
+    let interrupted: &[u8] = include_bytes!("../../tests/fixtures/portable_journal/scripts/interrupted-v13.json");
+    for bytes in [running, interrupted] {
+        let state = decode_snapshot(bytes).expect("a snapshot from before changes");
+        let again: Value = serde_json::from_slice(&encode_snapshot(&state).expect("encoded")).expect("json");
+        let original: Value = serde_json::from_slice(bytes).expect("json");
+        assert_eq!(
+            again, original,
+            "a session without a change is written as it always was"
+        );
+    }
+    let state = decode_snapshot(running).expect("running");
+    let record = state.open_turn().and_then(|open| open.script(&call)).expect("a record");
+    assert_eq!((record.answers.len(), record.changes.len()), (2, 0));
+    let state = decode_snapshot(interrupted).expect("interrupted");
+    let open = state.open_turn().expect("an open turn");
+    assert_eq!(
+        open.interrupted_script(&call).map(|start| start.started_at_ms),
+        Some(1_795_000_000_000)
+    );
+    assert!(open.interrupted_script_changes(&call).is_empty());
+}
+
+#[test]
+fn a_scripts_changes_and_the_band_they_are_written_in_belong_together() {
+    let bytes: &[u8] = include_bytes!("../../tests/fixtures/portable_journal/scripts/running-v13.json");
+    let mut state = decode_snapshot(bytes).expect("running");
+    let change = crate::portable_journal::ScriptChangeStart {
+        call: ToolCallId::new("script").expect("call"),
+        ordinal: 2,
+        request: ContentHash::of(b"request"),
+        tool: ToolName::new("edit_file").expect("tool"),
+        change: crate::file_change::FileChange::Edited {
+            path: crate::file_change::ChangedPath::new("a.txt"),
+        },
+    };
+    let event = JournalEvent::ScriptChangeStarted(change);
+    state.apply(&event).expect("a change");
+    state.sequence = state.sequence.successor().expect("successor");
+
+    let inline = encode_snapshot(&state).expect("inline");
+    let version = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).expect("json")["v"].as_u64();
+    assert_eq!(version(&inline), Some(SCRIPT_CHANGE_OFFSET + PLAIN_VERSION));
+    assert_eq!(decode_snapshot(&inline).expect("decoded"), state);
+    let reference = encode_snapshot_by_reference(&state, &[]).expect("by reference");
+    assert_eq!(
+        version(&reference.bytes),
+        Some(SCRIPT_CHANGE_REFERENCE_OFFSET + PLAIN_VERSION)
+    );
+    let ParsedSnapshot::Reference(manifest) = parse_snapshot(&reference.bytes).expect("parsed") else {
+        panic!("a snapshot in the reference band is by reference");
+    };
+    assert_eq!(manifest.decode(|_| None).expect("decoded"), state);
+
+    // Changes under a version that has none, and a version that has them without any.
+    for (bytes, version) in [
+        (inline.as_slice(), writer_version(PLAIN_VERSION)),
+        (bytes, SCRIPT_CHANGE_OFFSET + PLAIN_VERSION),
+    ] {
+        assert_eq!(
+            decode_snapshot(&rewrite(bytes, |value| value["v"] = version.into())),
+            Err(JournalError::Invalid)
+        );
+    }
+    let event = encode_event(state.sequence, NonZeroU64::MIN, &event).expect("event");
+    assert_eq!(version(&event), Some(SCRIPT_CHANGE_OFFSET + SCRIPT_VERSION));
+    for (version, refused) in [
+        (writer_version(SCRIPT_VERSION), JournalError::Invalid),
+        (SCRIPT_CHANGE_OFFSET + PLAIN_VERSION, JournalError::UnsupportedVersion),
+        (
+            SCRIPT_CHANGE_REFERENCE_OFFSET + SCRIPT_VERSION,
+            JournalError::UnsupportedVersion,
+        ),
+    ] {
+        assert_eq!(
+            decode_event(&rewrite(&event, |value| value["v"] = version.into())),
+            Err(refused),
+            "{version}"
+        );
+    }
+}

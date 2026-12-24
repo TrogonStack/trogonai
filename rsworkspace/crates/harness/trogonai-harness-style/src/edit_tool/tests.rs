@@ -170,3 +170,13 @@ fn the_shared_constructor_keeps_the_original_schema_and_identity() {
     assert_eq!(shared.spec().permission_target, presented.spec().permission_target);
     assert_eq!(shared.edit_presentation(), EditPresentation::Shared);
 }
+
+#[test]
+fn a_program_may_call_it_because_it_declares_the_change_it_makes() {
+    let tool = EditTool::new();
+    assert!(tool.script_callable());
+    assert_eq!(
+        tool.declared_file_change(),
+        Some(trogonai_harness_contracts::FileChangeKind::Edit)
+    );
+}

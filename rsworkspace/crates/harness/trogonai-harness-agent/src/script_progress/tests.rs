@@ -239,3 +239,110 @@ fn a_checkpoint_that_holds_the_retired_name_is_kept_exact_too() {
     let told = store.answer("script");
     assert!(told.contains("- mcp_docs_write: still running"), "{told}");
 }
+
+fn change_start(ordinal: u32, path: &str) -> ScriptChangeStart {
+    ScriptChangeStart {
+        call: id("script"),
+        ordinal,
+        request: ContentHash::of(b"request"),
+        tool: ToolName::new("edit_file").expect("a tool name"),
+        change: FileChange::Edited {
+            path: crate::file_change::ChangedPath::new(path),
+        },
+    }
+}
+
+fn change_end(ordinal: u32, ending: ChangeEnding, answer: RecordedAnswer) -> ScriptChangeEnd {
+    ScriptChangeEnd {
+        call: id("script"),
+        ordinal,
+        ending,
+        answer,
+    }
+}
+
+#[test]
+fn a_resumed_session_names_the_files_changed_and_the_change_that_was_running() {
+    let store = Kept::default();
+    before_calls_run(&store, &[("script", "run_script")]);
+    let progress = ScriptProgress::new(&store);
+    block_on(async {
+        for (ordinal, path, ending, answer) in [
+            (
+                0,
+                "made.txt",
+                ChangeEnding::Made,
+                RecordedAnswer::Value("\"ok\"".into()),
+            ),
+            (
+                1,
+                "same.txt",
+                ChangeEnding::NothingChanged,
+                RecordedAnswer::Value("\"ok\"".into()),
+            ),
+            (
+                2,
+                "failed.txt",
+                ChangeEnding::Failed,
+                RecordedAnswer::Refused("disk full".into()),
+            ),
+        ] {
+            progress
+                .change_starting(change_start(ordinal, path))
+                .await
+                .expect("kept");
+            progress.change_ended(change_end(ordinal, ending, answer)).await;
+        }
+        progress
+            .change_starting(change_start(3, "running.txt"))
+            .await
+            .expect("kept");
+    });
+    assert_eq!(
+        store.answer("script"),
+        format!(
+            "{HEAD}\nThe script had made 4 tool calls:\n\
+                 - edit_file: finished\n\
+                 - edit_file: finished\n\
+                 - edit_file: failed\n\
+                 - edit_file: still running when the session stopped; it may have executed\n\
+                 Files it changed or may have changed:\n\
+                 - edited made.txt\n\
+                 - edit_file failed on failed.txt\n\
+                 - edit_file on running.txt was stopped partway: it may have taken effect, so check before changing it again\n\
+                 Calls the script would have made after these never started."
+        )
+    );
+}
+
+/// A store that reads its checkpoint back and can keep no other.
+struct Full(Kept);
+
+#[async_trait(?Send)]
+impl RecoveryCheckpointStore for Full {
+    async fn set(&self, _checkpoint: RecoveryCheckpoint) -> Result<(), CheckpointNotKeptError> {
+        Err(CheckpointNotKeptError::new("the disk is full"))
+    }
+
+    async fn current(&self) -> Option<RecoveryCheckpoint> {
+        self.0.current().await
+    }
+}
+
+#[test]
+fn a_change_the_checkpoint_cannot_take_is_refused_and_a_store_without_one_is_not_asked() {
+    let kept = Kept::default();
+    before_calls_run(&kept, &[("script", "run_script")]);
+    let full = Full(kept);
+    let progress = ScriptProgress::new(&full);
+    let refused = block_on(progress.change_starting(change_start(0, "a.txt"))).expect_err("not kept");
+    assert!(refused.to_string().contains("the disk is full"), "{refused}");
+    assert!(
+        progress.runs.borrow().values().all(|run| run.calls.is_empty()),
+        "a change that is not made is in no later account"
+    );
+
+    let empty = Kept::default();
+    let progress = ScriptProgress::new(&empty);
+    block_on(progress.change_starting(change_start(0, "a.txt"))).expect("there is nothing to resume from");
+}

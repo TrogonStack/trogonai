@@ -628,6 +628,13 @@ pub(crate) fn committed_handoff() -> CommittedFileHandoff {
     )
 }
 
+/// A committed change to the file at `path`.
+pub(crate) fn committed_at(path: &str) -> CommittedFileHandoff {
+    let mut handoff = committed_handoff();
+    handoff.tracker.raw_path = path.to_owned();
+    handoff
+}
+
 fn committed_execution() -> ToolExecutionResult {
     let mut execution = ToolExecutionResult::success("wrote src/main.rs");
     execution.prepared_result_memory = Some(ToolResultMemory::inline(17, 17, false));

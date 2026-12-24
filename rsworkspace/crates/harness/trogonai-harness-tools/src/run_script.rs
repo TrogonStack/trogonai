@@ -24,19 +24,22 @@ use trogonai_harness_types::ToolName;
 mod constants;
 pub use constants::MAX_PROGRAM_BYTES;
 use constants::{
-    CODE_LEAD, CODE_LSP, CODE_MCP, CODE_TAIL, CODE_TOOLS, CODE_TOOLS_UNNAMED, LEAD, LISTED, LSP, ONLY_MCP, REACHES_LSP,
-    REACHES_MCP, REACHES_TOOLS, TAIL, UNAVAILABLE,
+    CODE_LEAD, CODE_LSP, CODE_MCP, CODE_TAIL, CODE_TOOLS, CODE_TOOLS_UNNAMED, LEAD, LISTED, LSP, ONLY_MCP,
+    REACHES_CHANGES, REACHES_LSP, REACHES_MCP, REACHES_TOOLS, TAIL, UNAVAILABLE,
 };
 pub use trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME;
 
 /// Whether a program may call `tool`: it opted in, the model is offered it, and
-/// it changes nothing.
+/// the account under a program's result can say what its calls did.
 ///
-/// The risk is checked beside the opt-in because nothing reports what a call
-/// changed yet.
+/// That account is all anybody is told of a program's calls, so the last part is
+/// checked beside the opt-in: a tool passes when it changes nothing, or when it
+/// declares the one file change it makes.
 #[must_use]
 pub fn script_callable(tool: &dyn Tool) -> bool {
-    tool.script_callable() && tool.is_advertised() && tool.spec().risk == ToolRisk::ReadOnly
+    tool.script_callable()
+        && tool.is_advertised()
+        && (tool.spec().risk == ToolRisk::ReadOnly || tool.declared_file_change().is_some())
 }
 
 /// What a program can reach in the session the tool is offered in.
@@ -49,6 +52,8 @@ pub struct ScriptReach {
     language_services: bool,
     /// The names a program calls as `tools.<name>`, in advertised order.
     tools: Vec<ToolName>,
+    /// Whether one of `tools` changes files.
+    changes_files: bool,
 }
 
 impl ScriptReach {
@@ -65,6 +70,7 @@ impl ScriptReach {
             if spec.name.as_str() == LSP {
                 reach.language_services = true;
             } else {
+                reach.changes_files |= tool.declared_file_change().is_some();
                 reach.tools.push(spec.name.clone());
             }
         }
@@ -83,7 +89,8 @@ impl ScriptReach {
         [
             (true, LEAD),
             (self.mcp, REACHES_MCP),
-            (!self.tools.is_empty(), REACHES_TOOLS),
+            (!self.tools.is_empty() && !self.changes_files, REACHES_TOOLS),
+            (self.changes_files, REACHES_CHANGES),
             (self.language_services, REACHES_LSP),
             (true, if built_ins { LISTED } else { ONLY_MCP }),
             (true, TAIL),

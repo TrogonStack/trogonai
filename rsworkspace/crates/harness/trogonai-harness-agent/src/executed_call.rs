@@ -13,7 +13,7 @@ use crate::runtime_execution_memory::{
 };
 use crate::tool_batch::{
     BatchRecording, CommittedCall, CommittedFileRecording, OutputPreparation, StepBatch, ToolResultAccounting,
-    TurnSuffix, append_permission_feedback_after_tool_result, process_committed_file_result,
+    TurnSuffix, append_permission_feedback_after_tool_result, process_committed_file_result, publish_script_changes,
 };
 use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus};
 use crate::tool_presentation::{
@@ -232,6 +232,8 @@ pub async fn settle_executed_call(
         diffs.push_diff_block(entry).await;
     }
 
+    publish_script_changes(committed, batch, call, &execution.script_changes).await;
+
     let prepared = prepare_tool_model_output(output.store_available, output.limit, call, &execution.model_output);
     let mut memory = merge_execution_result_memory(prepared.memory().clone(), execution);
     if let Some(capture) = execution.command_replay_capture.as_deref_mut()
@@ -302,6 +304,39 @@ pub async fn settle_executed_call(
     append_feedback(batch, surfaces.feedback, call, feedback.widening).await;
 
     Ok(ExecutedSettlement::Continue)
+}
+
+/// Writes down a code-mode program the turn was stopped during, when it had
+/// already changed something.
+///
+/// Any other stopped call is left to the turn's ending, which says only that it
+/// may have executed. Here it is known what did, so the program's own account
+/// is its result, and its changes are published as they would have been.
+pub(crate) async fn settle_stopped_script(
+    suffix: &mut TurnSuffix<'_>,
+    batch: &mut StepBatch,
+    committed: &CommittedFileRecording<'_>,
+    output: OutputPreparation,
+    call: &ToolCall,
+    execution: &ToolExecutionResult,
+) {
+    publish_script_changes(committed, batch, call, &execution.script_changes).await;
+    let prepared = prepare_tool_model_output(output.store_available, output.limit, call, &execution.model_output);
+    let memory = merge_execution_result_memory(prepared.memory().clone(), execution);
+    suffix.append_tool_result(
+        batch,
+        call,
+        prepared.model_output(),
+        Some(memory),
+        ToolResultAccounting {
+            counts_as_error: true,
+            records_completion: true,
+            marks_write: true,
+            status: Some(trogonai_harness_types::PersistedToolStatus::Failure),
+            ..ToolResultAccounting::default()
+        },
+        None,
+    );
 }
 
 /// Whether the row the call was drawing is still open.

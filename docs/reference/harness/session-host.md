@@ -205,6 +205,12 @@ supports the by-reference version band; earlier readers refuse them with
 `UnsupportedVersion`. A store keeps every blob a record names readable for as
 long as that record is, since a journal with a missing turn does not open.
 
+A code-mode script that starts changing a file puts events about that change in
+the journal, and the snapshots that hold them, in a further version band. Earlier
+readers refuse them with `UnsupportedVersion`, so none can rerun the script
+without knowing that it changed something. Sessions whose scripts change nothing
+are written as before, and journals from before these records load unchanged.
+
 After restart, restore the trusted session and producer bindings, then call the
 ingress's `rescan` with current admitted time. This inspects only its bound scope
 without applying data, consuming prompts or running a model. An exact callback

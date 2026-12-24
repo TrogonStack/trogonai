@@ -54,6 +54,16 @@ const texts = await Promise.all(["a.txt", "b.txt"].map((path) => tools.read_file
 return texts.flatMap((text) => text.split("\n")).filter((line) => line.includes("KEEP"));
 "#;
 
+/// Reads a file, edits it, and reads it again, catching what the edit throws.
+const EDITING_PROGRAM: &str = r#"
+const before = await tools.read_file({ path: "a.txt" });
+let refused = null;
+try { await tools.edit_file({ path: "a.txt", old_string: "KEEP alpha", new_string: "KEPT alpha" }); }
+catch (error) { refused = String(error.message).includes("permission"); }
+const after = await tools.read_file({ path: "a.txt" });
+return { before: before.includes("KEEP alpha"), after: after.includes("KEPT alpha"), refused };
+"#;
+
 /// Asks for a tool the run does not have, and hands back what it is told.
 const MISNAMING_PROGRAM: &str = r#"
 try { await tools.read({ path: "a.txt" }); return "ran"; }
@@ -219,9 +229,14 @@ fn a_program_finds_a_tool_without_the_model_seeing_its_schema(engine: &OsStr) {
 
 /// A run with no MCP server, whose rules allow the program and reading.
 fn configure_files_only(profile: &terminal_acceptance_tests::Profile) {
+    configure_files(profile, "deny");
+}
+
+/// The same run, with `edits` deciding every change to a file.
+fn configure_files(profile: &terminal_acceptance_tests::Profile, edits: &str) {
     let path = profile.home().join(".trogonai-agent/settings.json");
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    settings["permission"] = json!({ "*": "deny", "run_script": "allow", "read": "allow" });
+    settings["permission"] = json!({ "*": "deny", "run_script": "allow", "read": "allow", "edit": edits });
     std::fs::write(path, settings.to_string()).unwrap();
     for (name, kept) in [("a.txt", "KEEP alpha"), ("b.txt", "KEEP beta")] {
         let text = format!("DROPPED one\n{kept}\nDROPPED two\n");
@@ -245,6 +260,11 @@ fn a_program_reads_two_files_and_returns_a_few_lines(engine: &OsStr) {
         .unwrap()
         .to_string();
     assert!(script.contains("read_file"), "{script}");
+    assert!(script.contains("Read-only built-ins"), "{script}");
+    assert!(
+        !script.contains("edit_file") && !script.contains("change files"),
+        "{script}"
+    );
     assert!(!script.contains("MCP") && !script.contains("mcp."), "{script}");
 
     let second = provider.request(1);
@@ -260,6 +280,52 @@ fn a_program_reads_two_files_and_returns_a_few_lines(engine: &OsStr) {
     assert!(
         !second.to_string().contains("DROPPED"),
         "what the program read and did not keep never reaches the model"
+    );
+}
+
+fn a_program_reads_edits_and_reads_a_file_again(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(EDITING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-edits", Some(provider.url()), false);
+    configure_files(&profile, "allow");
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let first = provider.request(0);
+    let script = first["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "run_script")
+        .unwrap()
+        .to_string();
+    assert!(script.contains("Some change files"), "{script}");
+    assert_eq!(
+        result(&provider.request(1), "script"),
+        "{\"before\":true,\"after\":true,\"refused\":null}\n\n\
+         [files this script changed]\n- edited a.txt\n\n\
+         [run_script made 3 calls: read_file ok, edit_file ok, read_file ok]"
+    );
+    assert_eq!(
+        std::fs::read_to_string(profile.workspace().join("a.txt")).unwrap(),
+        "DROPPED one\nKEPT alpha\nDROPPED two\n"
+    );
+}
+
+fn an_edit_nobody_is_there_to_approve_is_refused_to_the_program(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(EDITING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-edit-asks", Some(provider.url()), false);
+    configure_files(&profile, "ask");
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    assert_eq!(
+        result(&provider.request(1), "script"),
+        "{\"before\":true,\"after\":false,\"refused\":true}\n\n\
+         [run_script made 3 calls: read_file ok, edit_file refused, read_file ok]"
+    );
+    assert_eq!(
+        std::fs::read_to_string(profile.workspace().join("a.txt")).unwrap(),
+        "DROPPED one\nKEEP alpha\nDROPPED two\n"
     );
 }
 
@@ -286,6 +352,28 @@ fn a_program_reads_two_files_and_returns_a_few_lines_on_djs() {
 #[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
 fn a_program_reads_two_files_and_returns_a_few_lines_on_quickjs() {
     a_program_reads_two_files_and_returns_a_few_lines(component().as_os_str());
+}
+
+#[test]
+fn a_program_reads_edits_and_reads_a_file_again_on_djs() {
+    a_program_reads_edits_and_reads_a_file_again(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_program_reads_edits_and_reads_a_file_again_on_quickjs() {
+    a_program_reads_edits_and_reads_a_file_again(component().as_os_str());
+}
+
+#[test]
+fn an_edit_nobody_is_there_to_approve_is_refused_to_the_program_on_djs() {
+    an_edit_nobody_is_there_to_approve_is_refused_to_the_program(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn an_edit_nobody_is_there_to_approve_is_refused_to_the_program_on_quickjs() {
+    an_edit_nobody_is_there_to_approve_is_refused_to_the_program(component().as_os_str());
 }
 
 #[test]

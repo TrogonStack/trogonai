@@ -3,7 +3,7 @@ use trogonai_harness_session::{AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_O
 use trogonai_harness_tooling::mcp_registry::{CallOperation, unsupported_tool_message};
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolName, ToolStatus};
 
-use super::operation_of;
+use super::{interrupted_runs_of, operation_of};
 
 const TOOL: &str = "mcp_docs_write";
 
@@ -195,4 +195,18 @@ fn a_script_interrupted_under_its_retired_name_is_repeated_under_the_new_one() {
 
     let another = named("b", "mcp_docs_write");
     assert_eq!(operation_of(&turn, &another), own("b"), "only scripts share two names");
+}
+
+#[test]
+fn a_repeat_that_was_interrupted_too_is_one_operation_and_a_run_of_its_own() {
+    let turn = [
+        asked(&[call("a")]),
+        interrupted("a"),
+        asked(&[call("b")]),
+        interrupted("b"),
+        asked(&[call("c")]),
+    ];
+    assert_eq!(operation_of(&turn, &call("c")), repeat_of("a"));
+    assert_eq!(interrupted_runs_of(&turn, &call("c")), [id("a"), id("b")]);
+    assert!(interrupted_runs_of(&turn, &call("a")).is_empty());
 }

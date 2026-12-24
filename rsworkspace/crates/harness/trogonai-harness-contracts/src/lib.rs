@@ -15,6 +15,7 @@ pub mod command;
 pub mod context;
 pub mod execution_policy;
 pub mod failure;
+mod file_change;
 pub mod gateway;
 pub mod hook;
 pub mod host_tool_policy;
@@ -52,6 +53,7 @@ pub use failure::{
     denial_reason, execution_error_message, execution_error_suggestion, is_access_denied, is_execution_failure,
     is_failure, is_permission_denied, is_review_held, permission_denial_reason,
 };
+pub use file_change::{ChangedPaths, FileChangeKind};
 pub use gateway::{ProviderReplayError, reasoning_wire_value, select_replay_parts};
 pub use hook::{
     AttentionKind, AttentionRequiredHandler, AttentionRequiredInput, CONTINUATION_PREFIX, DuplicateHandlerName,

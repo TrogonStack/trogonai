@@ -11,7 +11,7 @@ use trogonai_harness_tooling::command_admission::PermissionOutcome;
 /// Allows the program itself and asks a person about anything else,
 /// keeping every name it was asked about.
 #[derive(Default)]
-struct AsksForEverythingButTheScript(Mutex<Vec<String>>);
+pub(super) struct AsksForEverythingButTheScript(Mutex<Vec<String>>);
 
 impl ToolAdvertisement for AsksForEverythingButTheScript {}
 
@@ -225,7 +225,7 @@ fn a_program_reads_the_hosts_time_and_a_seed_derived_from_its_call() {
 /// A journal seam that keeps one run's record in memory, the way the
 /// session journal keeps it in its open turn.
 #[derive(Default)]
-pub(super) struct Recorder(std::cell::RefCell<Option<crate::portable_journal::ScriptRecord>>);
+pub(super) struct Recorder(pub(super) std::cell::RefCell<Option<crate::portable_journal::ScriptRecord>>);
 
 #[async_trait::async_trait(?Send)]
 impl crate::script_run::ScriptReplayJournal for Recorder {
@@ -245,6 +245,38 @@ impl crate::script_run::ScriptReplayJournal for Recorder {
                 answer: answer.answer,
             });
         }
+    }
+
+    async fn change_starting(
+        &self,
+        start: crate::portable_journal::ScriptChangeStart,
+    ) -> Result<(), crate::script_run::ChangeNotRecordedError> {
+        if let Some(record) = self.0.borrow_mut().as_mut() {
+            record.changes.push(crate::portable_journal::RecordedChange {
+                ordinal: start.ordinal,
+                request: start.request,
+                tool: start.tool,
+                change: start.change,
+                ending: None,
+            });
+        }
+        Ok(())
+    }
+
+    async fn change_ended(&self, end: crate::portable_journal::ScriptChangeEnd) {
+        let mut record = self.0.borrow_mut();
+        let Some(record) = record.as_mut() else {
+            return;
+        };
+        let Some(change) = record.changes.iter_mut().find(|change| change.ordinal == end.ordinal) else {
+            return;
+        };
+        change.ending = Some(end.ending);
+        record.answers.push(crate::portable_journal::RecordedStep {
+            ordinal: end.ordinal,
+            request: change.request,
+            answer: end.answer,
+        });
     }
 }
 
@@ -918,6 +950,7 @@ fn run_script_approved_by(
     machine.approver = Some(crate::tool_contracts::NestedCallApprover {
         permission: approver,
         authority,
+        changes: None,
     });
     block_on(execute_tool_call(
         &machine,

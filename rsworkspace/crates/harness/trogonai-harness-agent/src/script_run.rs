@@ -1,6 +1,5 @@
 //! Running `run_script`: a model-written program whose MCP calls, and calls to
-//! the read-only built-ins that allow it, are admitted and dispatched by this
-//! turn.
+//! the built-ins that allow it, are admitted and dispatched by this turn.
 //!
 //! The sandbox runs the program and pauses on every call it asks for. When the
 //! sandbox allows it, the call is deferred: it starts here and the program
@@ -16,6 +15,10 @@
 //!
 //! What a program reads, the model has not read: a built-in's read goes to the
 //! program alone, so it is recorded nowhere the turn asks what the model saw.
+//! What a program changes is the opposite: every change is prepared, approved
+//! and committed as a direct one is ([`change_call`]), named under the result
+//! however the program ended ([`changes`]), and recorded before it can take
+//! effect, so running the program again never makes it twice.
 //!
 //! The program's result is the only thing the model sees, followed by what it
 //! printed and one line naming each call it made, so a refused call is
@@ -24,17 +27,13 @@
 //! printed and the line of calls always reach the model.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::StreamExt as _;
 use futures_util::lock::Mutex;
-use futures_util::stream::FuturesUnordered;
 use serde_json::Value;
 use trogonai_harness_contracts::{
     AdmittedToolInvocation, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
@@ -44,50 +43,62 @@ use trogonai_harness_host::{
     ScriptStep, SearchDetail, ToolAnswer, ToolRequest,
 };
 use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
-use trogonai_harness_permissions::SessionGrants;
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::mcp_registry::{CallOperation, DynamicMcpTool};
 use trogonai_harness_tools::run_script::{program, script_callable};
 use trogonai_harness_types::hash::{ContentHash, ContentHasher};
 use trogonai_harness_types::script_tool::is_script_tool;
-use trogonai_harness_types::{ToolCall, ToolCallId, ToolLifecycleId, ToolName};
+use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 
-use crate::portable_journal::{RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
+use crate::portable_journal::{
+    RecordedAnswer, RecordedChange, RecordedStep, ScriptAnswer, ScriptChangeEnd, ScriptChangeStart, ScriptDivergence,
+    ScriptRecord, ScriptStart,
+};
 
 use crate::runtime_deps::ToolCallValidation;
 use crate::script_refusal::ScriptRefusal;
 use crate::step_run::CallChange;
 use crate::tool_admission::same_top_level_argument_shape;
-use crate::tool_contracts::{NestedCallApprover, ToolExecutionRequest, ToolExecutionStatus};
-use crate::tool_runtime::{
-    ToolMachine, dispatch_dynamic, execute_authorized_with_access, validate_tool_call_with_access,
-};
+use crate::tool_contracts::NestedCallApprover;
+use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
+
+mod calls;
+mod change_call;
+mod changes;
+
+use calls::{Lane, OpenCalls, RunningCall};
+use changes::ChangeLog;
+pub use changes::ScriptChanges;
+pub(crate) use changes::change_line;
 
 use crate::constants::{
-    CALLS_ALREADY_RAN, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, NOTHING_TO_CALL, REFUSED_SHAPE_LIMIT, RETURNED_NOTHING,
-    SCHEMA_HINT_BYTES,
+    CALLS_ALREADY_RAN, CANCELLED_AFTER_CHANGES, LOST_CALL, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, NOTHING_TO_CALL,
+    REFUSED_SHAPE_LIMIT, REPEATS_CHANGES, RERUN_CHANGE_UNRESOLVED, RERUN_LEFT_THE_RECORD, RERUN_READ_WENT_STALE,
+    RETURNED_NOTHING, SCHEMA_HINT_BYTES, STOPPED_BEFORE_RUNNING,
 };
 pub use crate::constants::{DEFAULT_CALL_BUDGET, DEFAULT_LOOKUP_BUDGET};
 
-/// A call the program is not waiting on alone: started here, answered when
-/// the program can only wait.
-type RunningCall<'r> = Pin<Box<dyn Future<Output = Finished> + 'r>>;
-
 /// A live call that finished, ready to be handed to the program.
 struct Finished {
-    deferred: Deferred,
+    /// How the program is told, for a call it was not waiting on alone.
+    deferred: Option<Deferred>,
     ordinal: u32,
     request: ContentHash,
     call: ToolRequest,
+    lane: Lane,
     answer: InnerAnswer,
 }
 
-/// What one of the program's calls came back with, and whether it was refused for its
-/// arguments rather than for what running it found.
+/// What one of the program's calls came back with, and what is still to do about it.
 struct InnerAnswer {
     answer: ToolAnswer,
+    /// Whether it was refused for its arguments rather than for what running it found.
     invalid: bool,
+    /// Whether the journal already has it, or must not: a change records its
+    /// own ending, one nobody can say the ending of has none, and a call the
+    /// turn was stopped before is one a rerun still has to make.
+    settled: bool,
 }
 
 impl InnerAnswer {
@@ -96,23 +107,69 @@ impl InnerAnswer {
         Self {
             answer: ToolAnswer::Refused(reason),
             invalid: true,
+            settled: false,
+        }
+    }
+
+    /// A refusal for any other reason.
+    const fn refused(reason: String) -> Self {
+        Self {
+            answer: ToolAnswer::Refused(reason),
+            invalid: false,
+            settled: false,
+        }
+    }
+
+    /// The turn was stopped before the call could run.
+    fn stopped() -> Self {
+        Self {
+            answer: ToolAnswer::Refused(STOPPED_BEFORE_RUNNING.to_owned()),
+            invalid: false,
+            settled: true,
+        }
+    }
+
+    /// The answer of a change that was started.
+    const fn of_change(answer: ToolAnswer) -> Self {
+        Self {
+            answer,
+            invalid: false,
+            settled: true,
         }
     }
 }
 
 impl From<ToolAnswer> for InnerAnswer {
     fn from(answer: ToolAnswer) -> Self {
-        Self { answer, invalid: false }
+        Self {
+            answer,
+            invalid: false,
+            settled: false,
+        }
     }
 }
 
-/// A deferred call whose answer the record holds, kept until it is that
-/// answer's turn.
-struct HeldCall {
-    deferred: Deferred,
+/// One tool call the program asked for.
+struct AskedCall {
+    /// How the program is told, for a call it is not waiting on alone.
+    deferred: Option<Deferred>,
+    /// The request's place among everything the program asked, from zero.
+    ordinal: u32,
     request: ToolRequest,
     digest: ContentHash,
     place: CallPlace,
+}
+
+/// How a run of a program ended.
+enum Ending {
+    /// The program returned this.
+    Returned { result: String, console: ScriptConsole },
+    /// The sandbox stopped the program.
+    Stopped { reason: String, console: ScriptConsole },
+    /// This run was stopped here, for this reason.
+    Halted(String),
+    /// The turn was stopped.
+    Cancelled,
 }
 
 /// Where a call stands among the calls its program asked for.
@@ -155,7 +212,9 @@ impl CallPlace {
 /// already made from here instead of calling again.
 ///
 /// Recording is best effort: a record that could not be written only means a
-/// rerun goes live from that point, which is what it would do without one.
+/// rerun goes live from that point, which is what it would do without one. The
+/// exception is [`Self::change_starting`]: going live there would make a change
+/// a second time, so a change that cannot be recorded is not made.
 #[async_trait(?Send)]
 pub trait ScriptReplayJournal {
     /// What an earlier run under `call` recorded, while the call has no result.
@@ -165,6 +224,12 @@ pub trait ScriptReplayJournal {
     async fn interrupted(&self, call: &ToolCallId) -> Option<ScriptStart> {
         let _ = call;
         None
+    }
+    /// The changes the run under `call` had started, once `call` was answered
+    /// as interrupted. A new call that repeats it must not make them again.
+    async fn interrupted_changes(&self, call: &ToolCallId) -> Vec<RecordedChange> {
+        let _ = call;
+        Vec::new()
     }
     /// Records that a program started under a call, reading a time.
     async fn started(&self, start: ScriptStart);
@@ -177,23 +242,62 @@ pub trait ScriptReplayJournal {
     async fn call_starting(&self, call: &ToolCallId, ordinal: u32, tool: &str) {
         let _ = (call, ordinal, tool);
     }
+    /// Records that a change is about to be made, before it can take effect.
+    ///
+    /// # Errors
+    ///
+    /// [`ChangeNotRecordedError`] when a run after this one could not learn of
+    /// the change. The change is then not made.
+    async fn change_starting(&self, start: ScriptChangeStart) -> Result<(), ChangeNotRecordedError>;
+    /// Records how a started change ended and what the program was told.
+    async fn change_ended(&self, end: ScriptChangeEnd);
+    /// Records that a rerun left the path of the run it repeats, so what that
+    /// run was told past this point is not mistaken for this one's.
+    async fn diverged(&self, divergence: ScriptDivergence) {
+        let _ = divergence;
+    }
+}
+
+/// A change could not be written down before it was made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ChangeNotRecordedError(String);
+
+impl ChangeNotRecordedError {
+    /// The change was not recorded, for this reason.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
 }
 
 /// The recorded answers a rerun still has to give, in the order the first run
-/// gave them.
+/// gave them, and the changes it must not make again.
 struct Replay {
     queue: VecDeque<RecordedStep>,
     /// What each recorded ordinal asked, to tell a matching request from one
     /// that only sits at the same place.
     asked: HashMap<u32, ContentHash>,
+    /// How many recorded answers the program was given again.
+    given: u32,
+    changes: Vec<RecordedChange>,
+    /// The ordinals of the changes this run has asked for again.
+    reached: HashSet<u32>,
+    /// Calls whose answer the record holds, kept until it is that answer's
+    /// turn.
+    held: BTreeMap<u32, AskedCall>,
 }
 
 impl Replay {
     fn from(record: Option<ScriptRecord>) -> Self {
-        let answers = record.map(|record| record.answers).unwrap_or_default();
+        let (answers, changes) = record.map_or_else(Default::default, |record| (record.answers, record.changes));
         Self {
             asked: answers.iter().map(|step| (step.ordinal, step.request)).collect(),
             queue: answers.into(),
+            given: 0,
+            changes,
+            reached: HashSet::new(),
+            held: BTreeMap::new(),
         }
     }
 
@@ -225,15 +329,55 @@ impl Replay {
 
     /// The answer due next, which the caller has checked is the one it wants.
     fn take(&mut self) -> ToolAnswer {
+        self.given = self.given.saturating_add(1);
         self.queue
             .pop_front()
             .map_or_else(|| ToolAnswer::Refused(String::new()), |step| from_record(step.answer))
     }
 
+    /// Whether the run this one repeats may have changed something. Such a run
+    /// is followed or stopped, never left: going on another way could make its
+    /// changes again under other requests.
+    fn holds_changes(&self) -> bool {
+        self.changes.iter().any(RecordedChange::may_have_taken_effect)
+    }
+
+    /// Whether a recorded change is one this run has not asked for yet.
+    fn has_changes_ahead(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| change.may_have_taken_effect() && !self.reached.contains(&change.ordinal))
+    }
+
+    /// Meets the `ordinal`th request, asked as `digest`, with a recorded change
+    /// at the same place, or says why the run cannot go on.
+    fn reach_change(&mut self, ordinal: u32, digest: ContentHash) -> Result<(), &'static str> {
+        let Some(change) = self.changes.iter().find(|change| change.ordinal == ordinal) else {
+            return Ok(());
+        };
+        if change.request != digest {
+            return if self.holds_changes() {
+                Err(RERUN_LEFT_THE_RECORD)
+            } else {
+                Ok(())
+            };
+        }
+        self.reached.insert(ordinal);
+        if change.ending.is_none() {
+            return Err(RERUN_CHANGE_UNRESOLVED);
+        }
+        Ok(())
+    }
+
     /// The program left the recorded path; everything from here runs live.
-    fn diverged(&mut self) {
+    ///
+    /// Answers with the calls held for the record, in the order the program
+    /// asked for them.
+    fn diverged(&mut self) -> impl Iterator<Item = AskedCall> + use<> {
         self.queue.clear();
         self.asked.clear();
+        self.changes.clear();
+        std::mem::take(&mut self.held).into_values()
     }
 }
 
@@ -315,6 +459,19 @@ fn from_unix_millis(millis: u64) -> std::time::SystemTime {
     std::time::UNIX_EPOCH + Duration::from_millis(millis)
 }
 
+/// What a program's call leaves for the turn to act on.
+#[derive(Debug, Default)]
+pub struct ScriptAftermath {
+    /// The program's calls refused for what they asked, to count across
+    /// programs.
+    pub refusals: Vec<ScriptRefusal>,
+    /// What the program changed.
+    pub changes: ScriptChanges,
+    /// The account of those changes, when the answer does not carry it: the
+    /// call was dropped, or its answer thrown away, before it could.
+    pub untold: Option<String>,
+}
+
 /// `run_script` bound to the turn that runs it.
 ///
 /// The registered tool cannot run a program because a [`ToolContext`] carries
@@ -336,6 +493,15 @@ pub struct ScriptRunTool<'m, 'a> {
     approving: Mutex<()>,
     /// The program's calls refused for what they asked, for the turn to count.
     refusals: RefCell<Vec<ScriptRefusal>>,
+    /// The interrupted runs of the script this call repeats, however the turn
+    /// is numbered.
+    repeats: Vec<ToolCallId>,
+    /// What the turn was told of the interrupted script this one repeats, when
+    /// that names files it changed and no journal does.
+    account: Option<String>,
+    /// What the program changed. Kept here rather than in the run, so it is
+    /// still true when the run is dropped where it stands.
+    changes: RefCell<ChangeLog>,
 }
 
 impl<'m, 'a> ScriptRunTool<'m, 'a> {
@@ -350,6 +516,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             operation: None,
             approving: Mutex::new(()),
             refusals: RefCell::new(Vec::new()),
+            repeats: Vec::new(),
+            account: None,
+            changes: RefCell::default(),
         }
     }
 
@@ -377,16 +546,49 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         self
     }
 
+    /// The same tool, for a call that repeats an interrupted script.
+    ///
+    /// `repeats` are that script's runs, and `account` is what the turn was told
+    /// about it, when that names files it changed. Either way of knowing it
+    /// changed something keeps this call from changing it again.
+    #[must_use]
+    pub fn repeating(mut self, repeats: Vec<ToolCallId>, account: Option<String>) -> Self {
+        self.repeats = repeats;
+        self.account = account;
+        self
+    }
+
     /// The call that first asked for what this one runs.
     fn operation<'c>(&'c self, context: &'c ToolContext) -> &'c ToolCallId {
         self.operation.as_ref().unwrap_or(&context.call_id)
     }
 
-    /// The program's calls refused for what they asked, for the turn to count
-    /// across programs.
+    /// What the call leaves for the turn besides `output`, what it answered.
+    ///
+    /// Asked once the call is over, however it ended.
     #[must_use]
-    pub fn into_refusals(self) -> Vec<ScriptRefusal> {
-        self.refusals.into_inner()
+    pub fn into_aftermath(self, output: &str) -> ScriptAftermath {
+        let room = self.ceiling();
+        let (changes, untold) = self.changes.into_inner().into_parts(output, room);
+        ScriptAftermath {
+            refusals: self.refusals.into_inner(),
+            changes,
+            untold,
+        }
+    }
+
+    /// The most bytes the turn shows of this call's result.
+    fn ceiling(&self) -> usize {
+        let limit = self.machine.dispatcher.limit().max_bytes;
+        self.max_result_bytes().min(limit)
+    }
+
+    /// The most result bytes a call of the program's own may answer with.
+    fn max_result_bytes(&self) -> usize {
+        self.invocation
+            .map_or(self.machine.dispatcher.limit().max_bytes, |invocation| {
+                usize::try_from(invocation.max_result_bytes.get()).unwrap_or(usize::MAX)
+            })
     }
 
     /// Keeps the calls `ledger` saw refused for what they asked; the turn
@@ -424,22 +626,110 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             .any(|tool| tool.spec().name.as_str() == name && tool.spec().risk == ToolRisk::ReadOnly)
     }
 
-    /// Leaves the recorded path: nothing more of the record is trusted, and the
-    /// calls held for it run live.
-    fn leave_record<'r>(
-        &'r self,
-        replay: &mut Replay,
-        held: &mut HashMap<u32, HeldCall>,
-        running: &mut FuturesUnordered<RunningCall<'r>>,
-        context: &'r ToolContext,
-    ) {
-        replay.diverged();
-        for (ordinal, call) in held.drain() {
-            running.push(self.live(call, ordinal, context));
+    /// Which of the program's other calls `request` may run beside.
+    fn lane(&self, request: &ToolRequest) -> Lane {
+        let name = request.target().name();
+        let Some(tool) = self.callable_builtins().find(|tool| tool.spec().name.as_str() == name) else {
+            return Lane::Free;
+        };
+        if tool.declared_file_change().is_some() {
+            Lane::Change
+        } else {
+            Lane::Read
         }
     }
 
+    /// Leaves the recorded path: nothing more of the record is trusted, and the
+    /// calls held for it run live. Stops the run instead, for `reason`, when
+    /// the run it repeats may have changed something.
+    async fn leave_record<'r>(
+        &'r self,
+        replay: &mut Replay,
+        open: &mut OpenCalls<'r>,
+        context: &'r ToolContext,
+        reason: &str,
+    ) -> Result<(), Ending> {
+        if replay.holds_changes() {
+            return Err(Ending::Halted(reason.to_owned()));
+        }
+        if let Some(recorder) = self.machine.script_replay.filter(|_| replay.is_active()) {
+            recorder
+                .diverged(ScriptDivergence {
+                    call: context.call_id.clone(),
+                    kept: replay.given,
+                })
+                .await;
+        }
+        for call in replay.diverged() {
+            open.open(self.lane(&call.request), self.live(call, context));
+        }
+        Ok(())
+    }
+
+    /// Runs the program and says how it ended, leaving nothing open.
     async fn run(&self, code: &str, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        let mut ledger = Ledger::default();
+        let mut replay = Replay::from(None);
+        let mut open = OpenCalls::default();
+        let ending = self.drive(code, context, &mut ledger, &mut replay, &mut open).await?;
+        // Calls the program stopped waiting for are dropped here, which cancels
+        // whatever of them was still running, except a change already begun.
+        let began = || self.changes.borrow().is_running();
+        let abandoned = open.abandon(began).await;
+        ledger.abandoned = abandoned.calls + replay.held.len();
+        self.changes.borrow_mut().never_started(abandoned.changes);
+        self.keep_refusals(&ledger);
+        self.outcome(&ending, &ledger)
+    }
+
+    /// The program's result as the model reads it: what it returned or why it
+    /// ended, what it printed, what it changed, and the calls it made.
+    fn outcome(&self, ending: &Ending, ledger: &Ledger) -> Result<ToolOutcome, ToolError> {
+        let mut changes = self.changes.borrow_mut();
+        let nothing_printed = ScriptConsole::default();
+        let (body, console, failed) = match ending {
+            // A program none of whose calls ran did not do what it was for, whatever
+            // it returned, and the turn counts it as the failure it is.
+            Ending::Returned { result, console } => (result.as_str(), console, ledger.all_refused()),
+            Ending::Stopped { reason, console } => (reason.as_str(), console, true),
+            Ending::Halted(reason) => (reason.as_str(), &nothing_printed, true),
+            Ending::Cancelled if changes.may_have_changed() => (CANCELLED_AFTER_CHANGES, &nothing_printed, true),
+            Ending::Cancelled => return Err(ToolError::Cancelled),
+        };
+        let returned = matches!(ending, Ending::Returned { .. });
+        let text = ledger.around(body, console, returned, &mut changes, self.ceiling());
+        let mut outcome = ToolOutcome::text(text);
+        for path in changes.touched() {
+            outcome = outcome.touching(path.clone());
+        }
+        Ok(if failed { outcome.as_error() } else { outcome })
+    }
+
+    /// Why this call must not run its program: an interrupted call it repeats
+    /// may have changed something, and this one would change it again.
+    async fn would_repeat_changes(&self) -> Option<Ending> {
+        if let Some(recorder) = self.machine.script_replay {
+            let mut changes = Vec::new();
+            for run in &self.repeats {
+                changes.extend(recorder.interrupted_changes(run).await);
+            }
+            if changes.iter().any(RecordedChange::may_have_taken_effect) {
+                self.changes.borrow_mut().carry_over(&changes);
+                return Some(Ending::Halted(REPEATS_CHANGES.to_owned()));
+            }
+        }
+        let account = self.account.as_ref()?;
+        Some(Ending::Halted(format!("{REPEATS_CHANGES}\n\n{account}")))
+    }
+
+    async fn drive<'r>(
+        &'r self,
+        code: &str,
+        context: &'r ToolContext,
+        ledger: &mut Ledger,
+        replay: &mut Replay,
+        open: &mut OpenCalls<'r>,
+    ) -> Result<Ending, ToolError> {
         let Some(sandbox) = context.host.script_sandbox() else {
             return Err(ToolError::Unsupported(
                 self.registered.unavailable_reason(&context.host),
@@ -450,6 +740,11 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             Some(recorder) => recorder.recorded(&context.call_id).await,
             None => None,
         };
+        if recorded.is_none()
+            && let Some(ending) = self.would_repeat_changes().await
+        {
+            return Ok(ending);
+        }
         // A rerun reads the time the first run read, under the same call or a
         // new one. A first run reads the host's time now. Either is recorded
         // before the program can read it.
@@ -473,89 +768,87 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         // The seed comes from the operation's call id, which a rerun keeps, so it
         // needs no record of its own.
         let inputs = ScriptInputs::derived(started_at, self.operation(context).as_ref());
-        let mut replay = Replay::from(recorded);
-        let mut step = sandbox
+        *replay = Replay::from(recorded);
+        // Said whatever this run comes to: they are the script's own changes.
+        self.changes.borrow_mut().carry_over(&replay.changes);
+        let step = sandbox
             .start(code, ScriptLimits::default(), inputs, context.cancel.clone())
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
-        let mut ledger = Ledger::default();
-        let mut running: FuturesUnordered<RunningCall<'_>> = FuturesUnordered::new();
-        // Deferred calls the record answers, held until their recorded turn.
-        let mut held: HashMap<u32, HeldCall> = HashMap::new();
+        Ok(self
+            .follow(step, context, ledger, replay, open)
+            .await
+            .unwrap_or_else(|ending| ending))
+    }
+
+    /// Answers everything the program asks for until it ends. An error is an
+    /// ending this side decided on, not the program.
+    async fn follow<'r>(
+        &'r self,
+        mut step: ScriptStep,
+        context: &'r ToolContext,
+        ledger: &mut Ledger,
+        replay: &mut Replay,
+        open: &mut OpenCalls<'r>,
+    ) -> Result<Ending, Ending> {
         let mut asked = CallPlace::start();
         let mut next_ordinal: u32 = 0;
         loop {
             step = match step {
-                ScriptStep::Finished { result, console } => {
-                    // Calls the program stopped waiting for are dropped here,
-                    // which cancels whatever of them was still running.
-                    ledger.abandoned = running.len() + held.len();
-                    self.keep_refusals(&ledger);
-                    let ceiling = self.machine.dispatcher.limit().max_bytes;
-                    let outcome = ToolOutcome::text(ledger.around(&result, &console, ceiling));
-                    // A program none of whose calls ran did not do what it was for, whatever
-                    // it returned, and the turn counts it as the failure it is.
-                    return Ok(if ledger.all_refused() {
-                        outcome.as_error()
-                    } else {
-                        outcome
-                    });
-                }
+                ScriptStep::Finished { result, console } => return Ok(Ending::Returned { result, console }),
                 ScriptStep::Stopped { stop, console } => {
-                    ledger.abandoned = running.len() + held.len();
-                    self.keep_refusals(&ledger);
-                    let ceiling = self.machine.dispatcher.limit().max_bytes;
-                    return Ok(ToolOutcome::text(ledger.around(&stop.to_string(), &console, ceiling)).as_error());
+                    return Ok(Ending::Stopped {
+                        reason: stop.to_string(),
+                        console,
+                    });
                 }
                 ScriptStep::Waiting(waiting) => {
                     if context.cancel.is_cancelled() {
-                        return Err(ToolError::Cancelled);
+                        return Err(Ending::Cancelled);
                     }
                     if let Some(ordinal) = replay.next_ordinal() {
-                        if let Some(call) = held.remove(&ordinal) {
-                            if !self.reads_again(&call.request) {
+                        if let Some(call) = replay.held.remove(&ordinal) {
+                            let (deferred, answer) = if self.reads_again(&call.request) {
+                                let done = self.live(call, context).await;
+                                self.read_again(&done, context, ledger, replay, open).await?;
+                                (done.deferred, done.answer.answer)
+                            } else {
                                 let answer = replay.take();
                                 ledger.replayed(&call.request, &answer);
-                                step = waiting.answer(call.deferred, answer).await;
-                                continue;
-                            }
-                            let done = self.live(call, ordinal, context).await;
-                            ledger.record_live(&done.call, &done.answer);
-                            if replay.next_is(&done.answer.answer) {
-                                replay.take();
-                            } else {
-                                self.leave_record(&mut replay, &mut held, &mut running, context);
-                                record(recorder, context, ordinal, done.request, &done.answer.answer).await;
-                            }
-                            step = waiting.answer(done.deferred, done.answer.answer).await;
+                                (call.deferred, answer)
+                            };
+                            let Some(deferred) = deferred else {
+                                return Err(Ending::Halted(LOST_CALL.to_owned()));
+                            };
+                            step = waiting.answer(deferred, answer).await;
                             continue;
                         }
                         // The program waits on something other than what the
                         // record answered next: it took another path.
-                        self.leave_record(&mut replay, &mut held, &mut running, context);
+                        self.leave_record(replay, open, context, RERUN_LEFT_THE_RECORD).await?;
                     }
-                    let Some(done) = running.next().await else {
-                        // Dropping the run abandons the program.
-                        drop(waiting);
-                        return Ok(ToolOutcome::text(
-                            ledger.after("the script waited on a call this turn never started"),
-                        )
-                        .as_error());
+                    let Some(done) = open.next().await else {
+                        return Err(Ending::Halted(LOST_CALL.to_owned()));
                     };
-                    ledger.record_live(&done.call, &done.answer);
-                    record(recorder, context, done.ordinal, done.request, &done.answer.answer).await;
-                    waiting.answer(done.deferred, done.answer.answer).await
+                    self.record_live(&done, context, ledger).await;
+                    let Some(deferred) = done.deferred else {
+                        return Err(Ending::Halted(LOST_CALL.to_owned()));
+                    };
+                    waiting.answer(deferred, done.answer.answer).await
                 }
                 ScriptStep::Paused(pending) => {
                     if context.cancel.is_cancelled() {
-                        return Err(ToolError::Cancelled);
+                        return Err(Ending::Cancelled);
                     }
                     let ordinal = next_ordinal;
                     next_ordinal = next_ordinal.saturating_add(1);
                     let digest = request_digest(pending.request());
+                    replay
+                        .reach_change(ordinal, digest)
+                        .map_err(|reason| Ending::Halted(reason.to_owned()))?;
                     let answered_by_record = replay.answers(ordinal, digest);
                     if !answered_by_record && replay.is_active() && replay.knows(ordinal) {
-                        self.leave_record(&mut replay, &mut held, &mut running, context);
+                        self.leave_record(replay, open, context, RERUN_LEFT_THE_RECORD).await?;
                     }
                     match pending.request() {
                         ScriptRequest::CallTool(request) => {
@@ -567,25 +860,31 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                 })
                                 .or_else(|| ledger.refused_shape_stop(request));
                             if let Some(message) = stop {
-                                // Dropping the pending call abandons the program.
-                                drop(pending);
-                                ledger.abandoned = running.len() + held.len();
-                                return Ok(ToolOutcome::text(ledger.after(&message)).as_error());
+                                return Err(Ending::Halted(message));
                             }
                             asked = asked.next(digest);
                             let request = request.clone();
+                            let lane = self.lane(&request);
+                            // A change the interrupted run never asked for, while
+                            // one it made is still to come: this is another path,
+                            // and that change could be made again along it.
+                            if lane == Lane::Change && !answered_by_record && replay.has_changes_ahead() {
+                                return Err(Ending::Halted(RERUN_LEFT_THE_RECORD.to_owned()));
+                            }
+                            let call = |deferred| AskedCall {
+                                deferred,
+                                ordinal,
+                                request: request.clone(),
+                                digest,
+                                place: asked,
+                            };
                             match pending.defer().await {
                                 Ok((deferred, next)) => {
-                                    let call = HeldCall {
-                                        deferred,
-                                        request,
-                                        digest,
-                                        place: asked,
-                                    };
+                                    let call = call(Some(deferred));
                                     if answered_by_record {
-                                        held.insert(ordinal, call);
+                                        replay.held.insert(ordinal, call);
                                     } else {
-                                        running.push(self.live(call, ordinal, context));
+                                        open.open(lane, self.live(call, context));
                                     }
                                     step = next;
                                     continue;
@@ -601,20 +900,18 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                         continue;
                                     }
                                     if answered_by_record && !due {
-                                        self.leave_record(&mut replay, &mut held, &mut running, context);
+                                        self.leave_record(replay, open, context, RERUN_LEFT_THE_RECORD).await?;
                                     }
-                                    self.starting(context, ordinal, &request).await;
-                                    let answer = self.inner_call(&request, context, asked).await;
-                                    ledger.record_live(&request, &answer);
-                                    if due && replay.next_is(&answer.answer) {
-                                        replay.take();
+                                    open.open(lane, self.live(call(None), context));
+                                    let Some(done) = open.finish(ordinal).await else {
+                                        return Err(Ending::Halted(LOST_CALL.to_owned()));
+                                    };
+                                    if due {
+                                        self.read_again(&done, context, ledger, replay, open).await?;
                                     } else {
-                                        if due {
-                                            self.leave_record(&mut replay, &mut held, &mut running, context);
-                                        }
-                                        record(recorder, context, ordinal, digest, &answer.answer).await;
+                                        self.record_live(&done, context, ledger).await;
                                     }
-                                    step = pending.answer(answer.answer).await;
+                                    step = pending.answer(done.answer.answer).await;
                                     continue;
                                 }
                             }
@@ -627,7 +924,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                 pending.answer(answer).await
                             } else {
                                 if answered_by_record {
-                                    self.leave_record(&mut replay, &mut held, &mut running, context);
+                                    self.leave_record(replay, open, context, RERUN_LEFT_THE_RECORD).await?;
                                 }
                                 let answer = if ledger.lookups >= DEFAULT_LOOKUP_BUDGET {
                                     ToolAnswer::Refused(format!(
@@ -638,7 +935,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                     ledger.lookups += 1;
                                     self.lookup(lookup).await
                                 };
-                                record(recorder, context, ordinal, digest, &answer).await;
+                                record(self.machine.script_replay, context, ordinal, digest, &answer).await;
                                 pending.answer(answer).await
                             }
                         }
@@ -648,29 +945,72 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         }
     }
 
-    /// Records that the `ordinal`th request, a call to a tool, is about to run.
-    async fn starting(&self, context: &ToolContext, ordinal: u32, request: &ToolRequest) {
-        if let Some(recorder) = self.machine.script_replay {
-            recorder
-                .call_starting(&context.call_id, ordinal, request.target().name())
-                .await;
+    /// Counts a live call that finished, and records its answer.
+    async fn record_live(&self, done: &Finished, context: &ToolContext, ledger: &mut Ledger) {
+        ledger.record_live(&done.call, &done.answer);
+        if !done.answer.settled {
+            record(
+                self.machine.script_replay,
+                context,
+                done.ordinal,
+                done.request,
+                &done.answer.answer,
+            )
+            .await;
         }
     }
 
-    /// Starts `call` against the live tools, as the call the program asked for
-    /// `ordinal`th.
-    fn live<'r>(&'r self, call: HeldCall, ordinal: u32, context: &'r ToolContext) -> RunningCall<'r> {
+    /// Holds a recorded read made again to its record: the run goes on along
+    /// the record when it answers the same, and leaves it when it does not.
+    async fn read_again<'r>(
+        &'r self,
+        done: &Finished,
+        context: &'r ToolContext,
+        ledger: &mut Ledger,
+        replay: &mut Replay,
+        open: &mut OpenCalls<'r>,
+    ) -> Result<(), Ending> {
+        if replay.next_is(&done.answer.answer) {
+            ledger.record_live(&done.call, &done.answer);
+            replay.take();
+            return Ok(());
+        }
+        self.leave_record(replay, open, context, RERUN_READ_WENT_STALE).await?;
+        self.record_live(done, context, ledger).await;
+        Ok(())
+    }
+
+    /// Runs `call` against the live tools once it is polled.
+    fn live<'r>(&'r self, call: AskedCall, context: &'r ToolContext) -> RunningCall<'r> {
         Box::pin(async move {
-            self.starting(context, ordinal, &call.request).await;
-            let answer = self.inner_call(&call.request, context, call.place).await;
+            let lane = self.lane(&call.request);
+            // A change says itself when it starts, once it is approved: until
+            // then nothing about it can have executed.
+            if lane != Lane::Change {
+                self.starting(context, &call).await;
+            }
+            let answer = self.inner_call(&call, context).await;
+            if lane == Lane::Change && !answer.settled {
+                self.starting(context, &call).await;
+            }
             Finished {
                 deferred: call.deferred,
-                ordinal,
+                ordinal: call.ordinal,
                 request: call.digest,
                 call: call.request,
+                lane,
                 answer,
             }
         })
+    }
+
+    /// Records that `call` is about to run.
+    async fn starting(&self, context: &ToolContext, call: &AskedCall) {
+        if let Some(recorder) = self.machine.script_replay {
+            recorder
+                .call_starting(&context.call_id, call.ordinal, call.request.target().name())
+                .await;
+        }
     }
 
     /// Answers a catalogue lookup as JSON for the program, selecting nothing
@@ -756,9 +1096,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     }
 
     /// Admits and runs one call the program asked for.
-    async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, place: CallPlace) -> InnerAnswer {
+    async fn inner_call(&self, asked: &AskedCall, context: &ToolContext) -> InnerAnswer {
+        let AskedCall { request, place, .. } = asked;
         let name = match request.target() {
-            RequestedTool::Builtin(name) => return self.builtin_target(name, request, context, place.ordinal).await,
+            RequestedTool::Builtin(name) => return self.builtin_target(name, asked, context).await,
             RequestedTool::Named(name) => name,
         };
         let Ok(tool_name) = ToolName::new(name.to_owned()) else {
@@ -774,10 +1115,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 ));
             }
             // `lsp` asks for JSON, which its own object hands the program parsed.
-            return match self.builtin_call(tool_name, request, context, place.ordinal).await {
-                Ok(content) => ToolAnswer::Value(as_json(&content)).into(),
-                Err(refused) => refused,
-            };
+            return self.builtin_call(tool, asked, context, as_json).await;
         }
         if name == LSP {
             return ToolAnswer::Refused(
@@ -854,13 +1192,7 @@ impl ScriptRunTool<'_, '_> {
     ///
     /// The text is not parsed: a program that reads a JSON file must get the
     /// file, as it does for every other one.
-    async fn builtin_target(
-        &self,
-        name: &str,
-        request: &ToolRequest,
-        context: &ToolContext,
-        ordinal: usize,
-    ) -> InnerAnswer {
+    async fn builtin_target(&self, name: &str, asked: &AskedCall, context: &ToolContext) -> InnerAnswer {
         let tool = ToolName::new(name.to_owned())
             .ok()
             .and_then(|name| self.machine.dispatcher.registry().get(&name));
@@ -873,13 +1205,7 @@ impl ScriptRunTool<'_, '_> {
                 self.what_tools_has()
             )),
             Some(tool) if !script_callable(tool.as_ref()) => InnerAnswer::invalid(self.not_callable(name)),
-            Some(tool) => match self
-                .builtin_call(tool.spec().name.clone(), request, context, ordinal)
-                .await
-            {
-                Ok(content) => ToolAnswer::Value(Value::String(content).to_string()).into(),
-                Err(refused) => refused,
-            },
+            Some(tool) => self.builtin_call(tool, asked, context, as_text).await,
         }
     }
 
@@ -918,99 +1244,6 @@ impl ScriptRunTool<'_, '_> {
         } else {
             format!("tools has {}.", names.join(", "))
         }
-    }
-
-    /// Admits and runs a program's call to a built-in that allows it, exactly
-    /// as the model's own call to it would be: its arguments made explicit and
-    /// checked, the turn's approver asked, and the call run through the path a
-    /// direct call takes, on the authority that approval produced.
-    ///
-    /// Answers with the text a direct call would show the model. Only that
-    /// reaches the program: the call is no call of the model's, so it is not
-    /// written into the turn's journal of those, and what it read is not taken
-    /// as something the model saw.
-    async fn builtin_call(
-        &self,
-        tool_name: ToolName,
-        request: &ToolRequest,
-        context: &ToolContext,
-        ordinal: usize,
-    ) -> Result<String, InnerAnswer> {
-        let name = request.target().name();
-        let refused = |reason: String| InnerAnswer::from(ToolAnswer::Refused(reason));
-        let Ok(call_id) = ToolCallId::new(format!("{}:script:{ordinal}", context.call_id)) else {
-            return Err(refused("the call could not be given an id.".to_owned()));
-        };
-        let outer = self.machine.dispatcher;
-        let call = ToolCall::local(call_id.clone(), tool_name, request.arguments_json().to_owned());
-        // The rules and the person judge the arguments the tool will run with.
-        let call = outer.registry().canonical_call(&call).unwrap_or(call);
-        match validate_tool_call_with_access(self.machine, &[], &call, self.access).await {
-            Ok(ToolCallValidation::Valid) => {}
-            Ok(ToolCallValidation::Failure(reason)) => return Err(InnerAnswer::invalid(reason)),
-            Ok(ToolCallValidation::NotRegistered) => {
-                return Err(InnerAnswer::invalid(format!(
-                    "{name} is not available in this session."
-                )));
-            }
-            Err(error) => return Err(refused(error.reason)),
-        }
-        let inner_context = context.for_call(call_id.clone());
-        let change = CallChange::none();
-        let (authority, dispatcher) = match self.machine.approver {
-            // Nobody decides for this turn, so the dispatcher's gate decides alone.
-            None => (ToolExecutionAuthority::Ordinary, outer.without_read_tracker()),
-            Some(approver) => {
-                let _one_question_at_a_time = self.approving.lock().await;
-                let approval = approve(approver, &call, &change, self.machine.admission, self.access)
-                    .await
-                    .map_err(InnerAnswer::from)?;
-                (
-                    readable(approval.authority, name).map_err(InnerAnswer::from)?,
-                    outer.admitting(&context.session_id, &call).without_read_tracker(),
-                )
-            }
-        };
-        let machine = ToolMachine {
-            dispatcher: &dispatcher,
-            context: &inner_context,
-            approver: None,
-            journal: None,
-            script_replay: None,
-            ..*self.machine
-        };
-        let max_result_bytes = self.invocation.map_or(outer.limit().max_bytes, |invocation| {
-            usize::try_from(invocation.max_result_bytes.get()).unwrap_or(usize::MAX)
-        });
-        let grants = SessionGrants::new();
-        let mut execution = ToolExecutionRequest::new(call, authority, &grants, &[], max_result_bytes);
-        execution.lifecycle_id = self
-            .invocation
-            .map(|invocation| ToolLifecycleId::new(invocation.turn_id, call_id));
-        execution.live_authority = self
-            .machine
-            .approver
-            .and_then(|approver| approver.authority)
-            .map(|live| live.authority.clone());
-        match execute_authorized_with_access(&machine, execution, self.access).await {
-            Ok(result) if result.status == ToolExecutionStatus::Success => Ok(result.model_output),
-            Ok(result) => Err(refused(result.model_output)),
-            Err(error) => Err(refused(error.to_string())),
-        }
-    }
-}
-
-/// The authority a program's built-in call runs on, or why it cannot.
-///
-/// Only the two a read can be admitted under pass: a tool that changes
-/// something or runs a command is refused before it is asked about, so any
-/// other authority here was given to a call nothing can report on yet.
-fn readable<'a>(authority: ToolExecutionAuthority<'a>, name: &str) -> Result<ToolExecutionAuthority<'a>, ToolAnswer> {
-    match authority {
-        ToolExecutionAuthority::Ordinary | ToolExecutionAuthority::ScopedRead(_) => Ok(authority),
-        ToolExecutionAuthority::FileMutation(_)
-        | ToolExecutionAuthority::RunCommand(_)
-        | ToolExecutionAuthority::VisionPaths(_) => Err(cannot_carry(name)),
     }
 }
 
@@ -1105,21 +1338,30 @@ async fn approve<'a>(
             feedback,
             rule,
             ..
-        }) => {
-            // The same body a direct call's refusal carries, and the one the
-            // gate's own refusal reaches the program with.
-            let mut message = tool_failure.unwrap_or_else(|| {
-                trogonai_harness_contracts::PermissionDenied::new(call.name.clone(), denial)
-                    .with_rule(rule)
-                    .to_json()
-            });
-            if let Some(feedback) = feedback {
-                let _ = write!(message, "\n\nThey said: {feedback}");
-            }
-            Err(ToolAnswer::Refused(message))
-        }
+        }) => Err(refusal(call, denial, tool_failure, feedback, rule)),
         Err(error) => Err(ToolAnswer::Refused(error.to_string())),
     }
+}
+
+/// What the program is told about a call the approver refused.
+fn refusal(
+    call: &ToolCall,
+    denial: trogonai_harness_contracts::DenialReason,
+    tool_failure: Option<String>,
+    feedback: Option<String>,
+    rule: Option<trogonai_harness_contracts::DenyingRule>,
+) -> ToolAnswer {
+    // The same body a direct call's refusal carries, and the one the
+    // gate's own refusal reaches the program with.
+    let mut message = tool_failure.unwrap_or_else(|| {
+        trogonai_harness_contracts::PermissionDenied::new(call.name.clone(), denial)
+            .with_rule(rule)
+            .to_json()
+    });
+    if let Some(feedback) = feedback {
+        let _ = write!(message, "\n\nThey said: {feedback}");
+    }
+    ToolAnswer::Refused(message)
 }
 
 /// A catalogue entry as a program reads it, saying as much as `detail` asks
@@ -1173,6 +1415,11 @@ fn as_json(content: &str) -> String {
         Ok(_) => content.to_owned(),
         Err(_) => serde_json::Value::String(content.to_owned()).to_string(),
     }
+}
+
+/// A tool's text as the JSON string a program reads, whatever the text holds.
+fn as_text(content: &str) -> String {
+    Value::String(content.to_owned()).to_string()
 }
 
 /// The calls one program made, in order, for the line under its result.
@@ -1243,27 +1490,28 @@ impl Ledger {
         })
     }
 
-    /// `body`, then a line naming every call and whether it ran, and how many
-    /// catalogue lookups the program made.
-    fn after(&self, body: &str) -> String {
-        let mut text = body.to_owned();
-        text.push_str(&self.line());
-        text
-    }
-
-    /// `body`, what the program printed, and the line of calls, with `body`
-    /// cut so that all of it fits in `ceiling` bytes.
+    /// `body`, what the program printed, what it changed, and the line of
+    /// calls, with `body` cut so that all of it fits in `ceiling` bytes.
     ///
     /// The turn's output ceiling would otherwise cut the whole text from the
-    /// end, which loses the console and the line of calls: the two parts that
-    /// say why a result is what it is. So `body` gives way instead, with a
-    /// line saying how much of it was shown. It is cut rather than refused
-    /// because the calls that produced it already ran, and some may have
-    /// changed something; a model that needs the rest can run a narrower
-    /// program without repeating those.
-    fn around(&self, body: &str, console: &ScriptConsole, ceiling: usize) -> String {
+    /// end, which loses the parts that say why a result is what it is and what
+    /// the program did. So `body` gives way first, with a line saying how much
+    /// of it was shown, and what was printed after it. What changed is never
+    /// cut for either. `body` is cut rather than refused because the calls that
+    /// produced it already ran, and some may have changed something; a model
+    /// that needs the rest can run a narrower program without repeating those.
+    fn around(
+        &self,
+        body: &str,
+        console: &ScriptConsole,
+        returned: bool,
+        changes: &mut ChangeLog,
+        ceiling: usize,
+    ) -> String {
+        let line = self.line();
+        let account = changes.tell(ceiling.saturating_sub(line.len()));
         let mut tail = String::new();
-        if console.is_empty() && body == "null" {
+        if returned && console.is_empty() && body == "null" {
             tail.push_str(RETURNED_NOTHING);
             if !self.calls.is_empty() {
                 tail.push_str(CALLS_ALREADY_RAN);
@@ -1273,7 +1521,12 @@ impl Ledger {
             tail.push_str("\n\n[console]\n");
             tail.push_str(console.as_str().trim_end_matches('\n'));
         }
-        tail.push_str(&self.line());
+        if !account.is_empty() {
+            let room = ceiling.saturating_sub(account.len() + line.len());
+            tail.truncate(prefix_by_bytes(&tail, room).len());
+            tail.push_str(&account);
+        }
+        tail.push_str(&line);
         let room = ceiling.saturating_sub(tail.len());
         let mut text = if body.len() <= room {
             body.to_owned()
@@ -1286,8 +1539,12 @@ impl Ledger {
                     body.len()
                 )
             };
-            let kept = prefix_by_bytes(body, room.saturating_sub(notice(body.len()).len()));
-            format!("{kept}{}", notice(kept.len()))
+            // With no room even for the notice, what the program did matters more.
+            let kept = room
+                .checked_sub(notice(body.len()).len())
+                .map(|room| prefix_by_bytes(body, room));
+            kept.map(|kept| format!("{kept}{}", notice(kept.len())))
+                .unwrap_or_default()
         };
         text.push_str(&tail);
         text

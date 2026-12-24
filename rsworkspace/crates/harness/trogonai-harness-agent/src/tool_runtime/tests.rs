@@ -1327,6 +1327,7 @@ fn a_lease_without_its_contents_is_reported_in_the_hosts_words() {
 /// turn's dispatcher. The sandbox is the memory host's scripted one, so each
 /// test states exactly which calls the program makes.
 mod script_builtin_tests;
+mod script_change_tests;
 mod script_run_tests;
 
 /// An MCP runtime that keeps the idempotency key each call arrived with.

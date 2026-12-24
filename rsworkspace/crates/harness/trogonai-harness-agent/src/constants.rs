@@ -744,6 +744,9 @@ pub(crate) const HOOK_CONTEXT_CLOSE: &str = "\n</hook_context>";
 pub(crate) const HEAD: &str = "Session interrupted while this code-mode script was running. \
 It was not automatically replayed, and none of its calls were run again.";
 
+/// How much of a path a report of changes shows before it cuts it.
+pub(crate) const MAX_REPORTED_PATH_BYTES: usize = 512;
+
 /// Most tool calls one program may make before it is stopped.
 ///
 /// Enough to page through a few results or fan out over a short list; a
@@ -785,6 +788,49 @@ pub(crate) const RETURNED_NOTHING: &str = "\n\n[The script returned no value (or
 /// Added to [`RETURNED_NOTHING`] when the program made calls.
 pub(crate) const CALLS_ALREADY_RAN: &str =
     "\n[Any call listed below as ok already ran: do not repeat one that changed something.]";
+
+/// Opens the account of what a program changed, under its result.
+pub(crate) const CHANGES_HEADER: &str = "\n\n[files this script changed]";
+
+/// How much of a tool's or a person's own words one line of that account keeps.
+pub(crate) const MAX_REPORTED_REASON_BYTES: usize = 512;
+
+/// Opens the list of files in the account of an interrupted program. A call
+/// that repeats the program is recognised as one that changed something by it.
+pub(crate) const CHANGED_BEFORE_INTERRUPTION: &str = "\nFiles it changed or may have changed:";
+
+/// Why a rerun stops at a request the interrupted run never made.
+pub(crate) const RERUN_LEFT_THE_RECORD: &str = "The script was stopped. It was running again after an interruption, \
+and it asked for something other than what the interrupted run had asked for, which had already changed files. \
+Nothing was changed again. Check the files below, then write a new script for what is left.";
+
+/// Why a rerun stops at a read that answers differently now.
+pub(crate) const RERUN_READ_WENT_STALE: &str = "The script was stopped. It was running again after an interruption, \
+and something it had read is different now, which can be because of its own changes. \
+Nothing was changed again. Check the files below, then write a new script for what is left.";
+
+/// Why a rerun stops at a change with no recorded ending.
+pub(crate) const RERUN_CHANGE_UNRESOLVED: &str = "The script was stopped. It was running again after an interruption, \
+and it reached a change that had started and may or may not have been made. It was not made again. \
+Check the files below, then write a new script for what is left.";
+
+/// Why a new call that repeats an interrupted program does not run it.
+pub(crate) const REPEATS_CHANGES: &str = "This script was not run. The same script was interrupted after it had \
+started changing files, and running it again would change them again. \
+Check the files below, then write a new script for what is left.";
+
+/// What a stopped turn keeps of a program that had already changed something.
+pub(crate) const CANCELLED_AFTER_CHANGES: &str = "The script was cancelled after it had started changing files.";
+
+/// Why a run ends whose program waits on a call nobody has.
+pub(crate) const LOST_CALL: &str = "the script waited on a call this turn never started";
+
+/// Why a program's edit cannot run in a turn with nobody to put it to.
+pub(crate) const NO_CHANGE_APPROVER: &str =
+    "this turn has nobody to approve a file change, so a script cannot make one.";
+
+/// What a program's call is told when the turn was stopped before it ran.
+pub(crate) const STOPPED_BEFORE_RUNNING: &str = "the turn was stopped before this call ran.";
 
 /// The built-in a program asks for by name when it uses `lsp.*`.
 pub(crate) const LSP: &str = "lsp";
