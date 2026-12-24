@@ -336,7 +336,8 @@ fn a_change_the_checkpoint_cannot_take_is_refused_and_a_store_without_one_is_not
     let full = Full(kept);
     let progress = ScriptProgress::new(&full);
     let refused = block_on(progress.change_starting(change_start(0, "a.txt"))).expect_err("not kept");
-    assert!(refused.to_string().contains("the disk is full"), "{refused}");
+    let full = CheckpointNotKeptError::new("the disk is full");
+    assert_eq!(refused, ChangeNotRecordedError::new(full.to_string()));
     assert!(
         progress.runs.borrow().values().all(|run| run.calls.is_empty()),
         "a change that is not made is in no later account"

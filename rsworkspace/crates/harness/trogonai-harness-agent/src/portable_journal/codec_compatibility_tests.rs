@@ -8,6 +8,7 @@ use trogonai_harness_types::{ContentHash, HistoryTurn, ToolCall, UserTurn};
 
 use super::*;
 use crate::external_work::{DispatchState, ExternalOperation, ExternalOperationId, ProducerId, RegisteredOperation};
+use crate::portable_journal::constants::SCRIPT_CHANGE_REFERENCE_OFFSET;
 
 fn closed_external() -> ExternalOperation {
     ExternalOperation {

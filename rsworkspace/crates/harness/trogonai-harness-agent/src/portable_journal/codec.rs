@@ -18,9 +18,8 @@ use super::{
 use crate::external_work::ExternalOperation;
 
 use crate::portable_journal::constants::{
-    EXTERNAL_VERSION, LEGACY_WRITER_EPOCH_OFFSET, PLAIN_VERSION, PROJECTION_COMBINED_VERSION, REFERENCE_OFFSET,
-    RESULT_VERSION, SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET, SCRIPT_VERSION, SUBSCRIPTION_VERSION,
-    USAGE_VERSION, WRITER_EPOCH_OFFSET,
+    EXTERNAL_VERSION, FORMS, LEGACY_WRITER_EPOCH_OFFSET, PLAIN_VERSION, PROJECTION_COMBINED_VERSION, RESULT_VERSION,
+    SCRIPT_CHANGE_OFFSET, SCRIPT_VERSION, SUBSCRIPTION_VERSION, USAGE_VERSION, WRITER_EPOCH_OFFSET,
 };
 
 const fn writer_version(version: u64) -> u64 {
@@ -34,12 +33,6 @@ fn in_band(version: u64, offset: u64, maximum: u64) -> Option<u64> {
         .checked_sub(offset)
         .filter(|semantic| (PLAIN_VERSION..=maximum).contains(semantic))
 }
-
-/// The inline and by-reference offsets of each current-writer form.
-const FORMS: [(u64, u64); 2] = [
-    (WRITER_EPOCH_OFFSET, REFERENCE_OFFSET),
-    (SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET),
-];
 
 /// The inline version a by-reference record stands for, or `None` for any
 /// other record.

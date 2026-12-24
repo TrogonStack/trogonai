@@ -164,6 +164,8 @@ not make. The result then lists what had been changed, and the model writes a ne
 script for the rest. The same script under a new call id, in a session with a
 journal or without one, is stopped before it runs, with the same list; asked for
 once more after that, it runs, since the model has been told.
+An MCP call does not count as a change here, because its idempotency key covers
+a repeat: a script that only made MCP calls is replayed, or run again, as before.
 
 In a session with a journal, a script the model runs again under a new call id
 also keeps the interrupted run's start time, and its MCP idempotency keys while

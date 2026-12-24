@@ -36,6 +36,12 @@ pub(crate) const SCRIPT_CHANGE_OFFSET: u64 = 24;
 
 pub(crate) const SCRIPT_CHANGE_REFERENCE_OFFSET: u64 = 30;
 
+/// The inline and by-reference offsets of each current-writer form.
+pub(crate) const FORMS: [(u64, u64); 2] = [
+    (WRITER_EPOCH_OFFSET, REFERENCE_OFFSET),
+    (SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET),
+];
+
 // Each band is one semantic range wide and the bands are written down, not
 // derived: a new semantic version that widened the range would make two bands
 // overlap and an encoding name two versions, so it must not compile silently.

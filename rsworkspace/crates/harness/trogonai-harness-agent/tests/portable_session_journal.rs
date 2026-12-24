@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_executor::block_on;
 use futures_util::FutureExt;
 use serde_json::Value;
-use trogonai_harness_agent::portable_journal::{InputDisposition, Journal, JournalError, JournalEvent};
+use trogonai_harness_agent::portable_journal::{ChangeEnding, InputDisposition, Journal, JournalError, JournalEvent};
 use trogonai_harness_host::journal::{JournalId, JournalStore, LoadBounds};
 use trogonai_harness_host::memory::MemoryJournalStore;
 use trogonai_harness_types::history::{
@@ -2688,11 +2688,7 @@ fn change_started(call: &trogonai_harness_types::ToolCall, ordinal: u32) -> Jour
     })
 }
 
-fn change_ended(
-    call: &trogonai_harness_types::ToolCall,
-    ordinal: u32,
-    ending: trogonai_harness_agent::portable_journal::ChangeEnding,
-) -> JournalEvent {
+fn change_ended(call: &trogonai_harness_types::ToolCall, ordinal: u32, ending: ChangeEnding) -> JournalEvent {
     JournalEvent::ScriptChangeEnded(trogonai_harness_agent::portable_journal::ScriptChangeEnd {
         call: call.id.clone(),
         ordinal,
@@ -2710,7 +2706,6 @@ fn diverged(call: &trogonai_harness_types::ToolCall, kept: u32) -> JournalEvent 
 
 #[test]
 fn a_scripts_changes_survive_a_restart_and_a_snapshot_with_how_each_ended() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     block_on(async {
         let call = script_call();
         let (store, mut journal) = open_with_intent(&call).await;
@@ -2744,7 +2739,6 @@ fn a_scripts_changes_survive_a_restart_and_a_snapshot_with_how_each_ended() {
 
 #[test]
 fn a_script_answered_as_interrupted_keeps_what_it_changed_until_the_turn_ends() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     block_on(async {
         let call = script_call();
         let (store, mut journal) = open_with_intent(&call).await;
@@ -2788,7 +2782,6 @@ fn a_script_answered_as_interrupted_keeps_what_it_changed_until_the_turn_ends() 
 
 #[test]
 fn a_change_is_refused_out_of_order_and_a_changed_script_never_leaves_its_record() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     block_on(async {
         let call = script_call();
         let made = |ordinal| change_ended(&call, ordinal, ChangeEnding::Made);
@@ -2855,7 +2848,6 @@ fn a_change_is_refused_out_of_order_and_a_changed_script_never_leaves_its_record
 
 #[test]
 fn a_rerun_that_left_the_record_can_record_its_own_path() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     block_on(async {
         let call = script_call();
         let (store, mut journal) = open_with_intent(&call).await;
@@ -2887,7 +2879,6 @@ fn a_rerun_that_left_the_record_can_record_its_own_path() {
 
 #[test]
 fn records_of_a_scripts_changes_are_written_where_an_earlier_reader_refuses_them() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     block_on(async {
         let call = script_call();
         let (store, mut journal) = open_with_intent(&call).await;
@@ -2916,7 +2907,6 @@ fn records_of_a_scripts_changes_are_written_where_an_earlier_reader_refuses_them
 /// The events were written by the last writer that recorded no changes.
 #[test]
 fn a_journal_from_before_changes_were_recorded_still_loads_and_goes_on() {
-    use trogonai_harness_agent::portable_journal::ChangeEnding;
     let events: Vec<Value> =
         serde_json::from_slice(include_bytes!("fixtures/portable_journal/scripts/events-v18.json")).unwrap();
     block_on(async {
