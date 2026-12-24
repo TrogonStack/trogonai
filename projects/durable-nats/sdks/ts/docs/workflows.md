@@ -139,9 +139,8 @@ counter starting at 0. The first `ctx.step()` in a given function call produces
 
 ### `ctx.rpc(fn, ...args)` - remote dispatch
 
-Dispatches `fn` to a remote worker in the same group and suspends the current
-coroutine. The coroutine resumes when the remote worker fulfills the child
-promise.
+Dispatches `fn` to a remote worker and suspends the current coroutine until
+the child settles. By default the worker belongs to the caller's group.
 
 ```ts
 function* orchestrator(ctx: Context, orderId: unknown) {
@@ -155,9 +154,32 @@ function* orchestrator(ctx: Context, orderId: unknown) {
 > workflow suspends and never resumes unless you manually settle the child
 > promise.
 
-The target subject is `workers.<group>` (the worker group configured on the
-`Client` instance). The `workflow:fn` tag on the child promise carries the
-function name. On NATS backends the tag value becomes `nats://workers.<group>`.
+Use `ctx.with({ group: "branch" }).rpc("quote", orderId)` to send a child to
+another group. Set the same explicit `origin` on the client and both workers.
+With per-workflow origins, enable `workflowOrigins` on both workers and start
+the root through `client.forWorkflow(id)`. The worker group selects the NATS
+delivery subject. The child stays in the parent's durable origin.
+
+### Dispatch remote children before joining
+
+Use `beginRpc` to create a remote child without suspending the parent for its
+result. Each call uses one journal position. The join uses none.
+
+```ts
+function* quotePair(ctx: Context, orderId: unknown) {
+  const branch = ctx.with({ group: "branch" });
+  const standard = yield* branch.beginRpc<number>("quote", orderId, "standard");
+  const express = yield* branch.beginRpc<number>("quote", orderId, "express");
+  return [yield* ctx.awaitFuture(standard), yield* ctx.awaitFuture(express)];
+}
+```
+
+Both calls reach the engine before the first join. The return order follows
+the joins even if the express quote finishes first. A pending child suspends
+the parent. On resume, the generator recreates the futures from retained
+children. A rejection throws at the join, where the generator can catch it.
+Returning with unfinished children also waits for them. Use `ctx.detached`
+when the parent should complete independently.
 
 ### `ctx.sleep(ms)` - durable sleep
 
@@ -364,43 +386,26 @@ sequence counter of `ctx.step()`. A `ctx.detached()` call made first produces `<
 
 ### `ctx.beginStep(fn, ...args)` - parallel fan-out {#fan-out-with-ctxbeginstep}
 
-Starts a local durable child step without blocking. Returns a `Future<T>`
-sentinel immediately; the generator continues. The engine flushes all in-flight
-futures concurrently (via `Promise.all`) when the generator returns or
-encounters a remote suspension.
+Start local work with `yield* ctx.beginStep` and read its result with
+`yield* ctx.awaitFuture`. The child can itself suspend on durable work.
 
 ```ts
 function* fanOut(ctx: Context, ids: unknown) {
-  const idList = ids as string[];
-
-  // Start all three children in parallel.
-  const fa: Future<number> = yield* ctx.beginStep(processItem, idList[0]);
-  const fb: Future<number> = yield* ctx.beginStep(processItem, idList[1]);
-  const fc: Future<number> = yield* ctx.beginStep(processItem, idList[2]);
-
-  // The generator returns here; the engine awaits fa, fb, fc concurrently.
-  // To read individual results inside the generator, use fa.promise / fb.promise
-  // carefully - note that the generator body cannot use `await`.
-  return "fan-out submitted";
+  const pending: Future<number>[] = [];
+  for (const id of ids as string[]) {
+    pending.push(yield* ctx.beginStep<number>(processItem, id));
+  }
+  const values: number[] = [];
+  for (const future of pending) values.push(yield* ctx.awaitFuture(future));
+  return values;
 }
 ```
 
-`Future<T>` has two relevant fields:
-
-- `future.id`: the deterministic child promise ID (`<parentId>.<seq>`)
-- `future.promise` - a native `Promise<T>` that resolves when the child
-  settles (useful outside generator bodies or after the engine flushes)
-
-> Note: `Future<T>` is not re-exported from the `@durable-nats/sdk` package
-> index. Let TypeScript infer its type from `yield* ctx.beginStep()`.
-> The package does not expose the internal class through a deep import.
-
-Child IDs follow the same `<parentId>.<seq>` scheme as `ctx.step()`. The first
-`ctx.beginStep()` call produces `<parentId>.0`, the second `<parentId>.1`, etc.,
-sharing the same sequence counter as `ctx.step()` calls.
-
-You can mix `ctx.step()` (sequential, blocking) and `ctx.beginStep()`
-(non-blocking fan-out) in the same generator.
+Import `type Future` from `@durable-nats/sdk` or let TypeScript infer it.
+Join only futures returned by this generator attempt. A repeated join
+returns the same outcome. Keep the future in the generator and use its
+`id` for diagnostics. Its native `promise` belongs to this attempt and may
+remain pending after suspension.
 
 ## Replay semantics
 
@@ -409,10 +414,12 @@ engine replays the generator from the top. The full contract lives in
 [`docs/replay-semantics.md`](../../../docs/replay-semantics.md); this section
 describes how the TypeScript SDK applies it.
 
-On every attempt the engine loads the journal by probing `<parentId>.0`,
-`<parentId>.1`, ... until a position holds neither `<parentId>.<seq>` nor
-`<parentId>.d<seq>` (a detached call). Settled and pending children are both
-kept, and the number found is the journal length.
+The SDK requests up to 32 consecutive children per `promise.get`. The engine
+can return a shorter page at the reply size limit. The SDK validates the
+sequence before caching a page, probes detached IDs at gaps, and stops when
+a position holds neither `<parentId>.<seq>` nor `<parentId>.d<seq>`. Older
+engines can return individual children instead. Pending and settled children
+both count toward the journal length.
 
 For each `yield*` in the replay:
 

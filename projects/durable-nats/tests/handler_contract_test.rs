@@ -1877,3 +1877,24 @@ fn journal_get_respects_count_and_encoded_size_limits() {
     let large = journal_get(&mut state, json!({"id":"root/2","journalLimit":32}));
     assert_eq!(large, journal_get(&mut state, json!({"id":"root/2"})));
 }
+
+#[test]
+fn journal_get_reads_dot_siblings_without_mixing_namespaces() {
+    let mut state = fresh_state();
+    for id in [
+        "root/child.9",
+        "root/child.10",
+        "root/child/11",
+        "root/child.09",
+    ] {
+        insert_promise(&mut state, id, "resolved", HashMap::new(), NOW + 1000);
+    }
+    let read = |state: &mut OriginState, id: &str| {
+        parse_response(&journal_get(state, json!({"id":id,"journalLimit":32})))
+    };
+    let response = read(&mut state, "root/child.9");
+    let tail = response["data"]["journalTail"].as_array().unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0]["id"], "root/child.10");
+    assert!(read(&mut state, "root/child.09")["data"]["journalTail"].is_null());
+}

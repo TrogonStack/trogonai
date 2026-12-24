@@ -461,12 +461,15 @@ already issued can finish after the local wait ends. Transport failures during
 the wait are remembered and do not end it early. Expiry raises
 `ResultWaitTimeoutError` with `promiseId`, `timeoutMs`, and `firstError`.
 
-Uses a hybrid strategy: a push notification via `promise.register_listener`
-races concurrently with polling every 500 ms. Polling is authoritative; a
-lost or missing push is not an error.
+The client reads immediately and races `promise.register_listener` against
+repeated reads. If a notification is lost, the next successful poll can
+observe completion. The default delay is 500 ms. A shorter delay increases
+engine reads while callers are waiting. Use an integer from 1 to 2,147,483,647
+milliseconds.
 
 ```ts
 interface ResultWaitOptions {
+  pollIntervalMs?: number;
   timeoutMs?: number; // caller-side budget, default 60_000
   signal?: AbortSignal; // local cancellation only
 }
@@ -927,19 +930,19 @@ Compatibility alias for `ctx.retryAttempt`, not a count of transport
 redeliveries or lease replacements. The determinism linter reports direct
 reads of both fields.
 
-### `ctx.with(options: { version?: string }): Context`
+### `ctx.with(options: { group?: string, version?: string }): Context`
 
-Returns a context view that writes `workflow:fn-version` on child calls made
-through it. The parent and derived view share sequence numbers. Use it with
-`step`, `beginStep`, `rpc`, and `detached`:
+Returns a context view sharing the parent's child sequence. A non-empty
+`group` changes the target of `rpc`, `beginRpc`, and `detached` calls. Both
+workers must use the same durable origin. An explicit `version` selects the
+deployment version for remote and local calls.
 
 ```ts
 const child = yield* ctx.with({ version: "v2" }).rpc("charge", orderId);
 ```
 
-Omitting `version` writes no tag, covered by
-`writes the version tag on every child start path through a derived context`
-and `omits the version tag on legacy child calls`.
+Omitting `version` uses the typed definition's version when present.
+Legacy calls omit the version tag.
 
 ### `*ctx.step(fn, ...args): Generator<RunEffect, T, unknown>`
 
@@ -953,6 +956,17 @@ result type come from the definition.
 ### `*ctx.beginStep(fn, ...args): Generator<BeginRunEffect, Future<T>, unknown>`
 
 Non-blocking fan-out. Returns a `Future<T>` immediately. Use with `yield*`.
+
+### `*ctx.beginRpc(fn, ...args): Generator<BeginRpcEffect, Future<T>, unknown>`
+
+Dispatches a remote child and returns its future. Accepts a name, function
+or typed definition with its input. A definition preserves the output type.
+
+### `*ctx.awaitFuture(future: Future<T>): Generator<AwaitFutureEffect, T, unknown>`
+
+Joins a local or remote future created in the current generator attempt.
+Throws a rejected child's outcome into the generator. A pending durable child
+suspends the task for replay. See [remote fan-out](workflows.md#dispatch-remote-children-before-joining).
 
 ### `*ctx.rpc(fn, ...args): Generator<RpcEffect, T, unknown>`
 
@@ -1737,6 +1751,8 @@ Exported for custom engine extensions. See `src/coroutine.ts`.
 - `Effect`: discriminated union of all effects
 - `RunEffect`: `ctx.step()` effect (kind `"run"`)
 - `RpcEffect`: `ctx.rpc()` effect
+- `BeginRpcEffect`: `ctx.beginRpc()` effect
+- `AwaitFutureEffect`: `ctx.awaitFuture()` effect
 - `SleepEffect`: `ctx.sleep()` effect
 - `DetachedEffect`: `ctx.detached()` effect
 - `VersionEffect`: `ctx.version()` effect
@@ -1771,21 +1787,15 @@ Internal sentinel; rarely used directly.
 
 ### `Future<T>`
 
-> Note: `Future<T>` is defined in `src/coroutine.ts` but is **not** re-exported
-> from the package index. It is the runtime type returned by `ctx.beginStep()`.
-> Let TypeScript infer its type from `yield* ctx.beginStep()`; the package does
-> not expose the internal class through a deep import.
+The package exports `Future`. Obtain a future from `ctx.beginStep()` or
+`ctx.beginRpc()` and join with `yield* ctx.awaitFuture(future)`. The
+`id` field names the durable child. The native `promise` is local to one
+attempt and can remain pending when the generator suspends.
 
-```ts
-class Future<T> {
-  readonly kind: "future";
-  readonly id: string;        // deterministic child promise ID
-  readonly promise: Promise<T>; // resolves when the child settles
-}
-```
+### `isNotFound(error: unknown): boolean`
 
-Returned by `ctx.beginStep()`. The generator receives this immediately without
-waiting for the child to complete.
+Returns true for an engine 404 on the error or its response envelope.
+Unrecognized replies and transport failures return false.
 
 ## Determinism lint (`@durable-nats/sdk/lint`)
 

@@ -160,6 +160,27 @@ describe("ConnectNetwork", () => {
       expect(body.id).toBe("p1");
     });
 
+    it("preserves the journal limit and decodes every Connect child", async () => {
+      const promise = { id: "root.0", state: "pending", timeoutAt: "10" };
+      mockFetchOk({ promise, journalTail: [{ ...promise, id: "root.1", settlementSeq: "12" }] });
+      const data = { id: "root.0", journalLimit: 32 };
+      const reply = await makeNetwork().send(env("promise.get", data));
+      expect(JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string)).toEqual({ ...data, origin: ORIGIN });
+      expect(reply.data).toMatchObject({
+        promise: { id: "root.0", timeoutAt: 10 },
+        journalTail: [{ id: "root.1", timeoutAt: 10, settlementSeq: 12 }],
+      });
+    });
+
+    it.each([[null], ["invalid"], [[null]], [[{ id: "missing-state" }]]])(
+      "rejects a malformed journal tail %j",
+      async (journalTail) => {
+        mockFetchOk({ promise: { id: "root.0", state: "pending" }, journalTail });
+        await expect(makeNetwork().send(env("promise.get", { id: "root.0", journalLimit: 32 })))
+          .rejects.toMatchObject({ name: "UnrecognizedReplyError" });
+      },
+    );
+
     it("maps task.create to TaskService/Create and remaps action fields", async () => {
       mockFetchOk({
         task: { id: "t1", state: "acquired", version: 1, resumes: [] },

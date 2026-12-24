@@ -42,6 +42,7 @@ class FakeNetwork implements Network {
     _options?: unknown,
   ): Promise<ResponseEnvelope<R>> {
     this.sent.push(env as RequestEnvelope<unknown>);
+    if (env.kind === "promise.get") throw { status: 404 };
     return (await this.reply(env as RequestEnvelope<unknown>)) as ResponseEnvelope<R>;
   }
 

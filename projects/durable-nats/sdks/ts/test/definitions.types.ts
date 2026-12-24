@@ -45,6 +45,15 @@ export function* typedChildChecks(ctx: Context): Generator<unknown, void, unknow
   // @ts-expect-error child result must use the definition output
   const invalidResult: number = yield* ctx.rpc(child, { orderId: "order-1" });
 
+  const future = yield* ctx.with({ group: "child" }).beginRpc(child, { orderId: "order-1" });
+  const joined: { receipt: string } = yield* ctx.awaitFuture(future);
+  // @ts-expect-error a remote future preserves the declared input
+  yield* ctx.beginRpc(child, { orderId: 123 });
+  // @ts-expect-error a join preserves the declared output
+  const invalidJoin: number = yield* ctx.awaitFuture(future);
+  void joined;
+  void invalidJoin;
+
   const stepResult: { receipt: string } = yield* ctx.step(child, { orderId: "order-1" });
 
   // @ts-expect-error local child input must match the definition input
