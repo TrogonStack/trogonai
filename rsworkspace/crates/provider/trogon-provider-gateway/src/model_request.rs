@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
+use axum::body::Bytes;
 use axum::http::header::{ACCEPT, CONTENT_TYPE};
-use axum::http::{Request, Uri};
+use axum::http::{HeaderMap, HeaderValue, Request, Uri};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use trogon_credential_domain::{AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, RuntimeServiceId};
@@ -21,6 +22,8 @@ use trogon_model_access::provider_connection::transport::{
     ProviderResponse, ProviderTransport, ProviderTransportError,
 };
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
+use trogon_model_access::provider_connection::validator::Endpoint;
+use trogon_model_access::provider_connection::{anthropic, chat_completions, google};
 use trogon_nats::NatsConfig;
 use trogon_provider_gateway::operator::{OperatorError, connect_operator, validate_nats_security};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
@@ -88,6 +91,15 @@ impl Route {
         mappings: &ModelCredentialMappings,
     ) -> Result<(), PendingRouteError> {
         let uri = configured_uri(pending, &self.model, true)?;
+        let Some(state_v1::state::State::Present(connection)) = pending.state.as_ref() else {
+            return Err(PendingRouteError::Settings(ModelRequestError::RouteDenied));
+        };
+        let Some(configuration) = connection.configuration.as_option() else {
+            return Err(PendingRouteError::Settings(ModelRequestError::RouteDenied));
+        };
+        if !configured_driver_supports_binding(connection, configuration) {
+            return Err(PendingRouteError::Settings(ModelRequestError::RouteDenied));
+        }
         mappings
             .verify_pending_binding(&self.binding, pending, &uri)
             .map_err(|_| PendingRouteError::CredentialMappingDenied)
@@ -146,7 +158,7 @@ pub(crate) enum ModelRequestError {
     Operator(#[from] OperatorError),
     #[error("could not read protected provider connection history")]
     History,
-    #[error("provider connection does not admit this model and Responses route")]
+    #[error("provider connection does not admit this model and managed protocol route")]
     RouteDenied,
     #[error("provider connection changed before send")]
     RouteChanged,
@@ -162,12 +174,44 @@ pub(crate) enum ModelRequestError {
     ProviderRedirect,
     #[error("provider returned HTTP {0}")]
     ProviderStatus(u16),
-    #[error("provider did not return a Responses event stream")]
+    #[error("provider did not return a managed event stream")]
     InvalidProviderResponse,
     #[error("provider event stream was interrupted")]
     ProviderStream,
     #[error("failed to write model response")]
     WriteResponse(#[source] std::io::Error),
+}
+
+struct ModelResponse {
+    response: ProviderResponse,
+    chat_validator: Option<chat_completions::StreamValidator>,
+}
+
+impl ModelResponse {
+    async fn chunk(&mut self) -> Result<Option<Bytes>, ModelRequestError> {
+        let chunk = self
+            .response
+            .chunk()
+            .await
+            .map_err(|_| ModelRequestError::ProviderStream)?;
+        if let Some(chunk) = &chunk
+            && let Some(validator) = &mut self.chat_validator
+        {
+            validator
+                .push(chunk)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        Ok(chunk)
+    }
+
+    fn finish(&self) -> Result<(), ModelRequestError> {
+        if let Some(validator) = &self.chat_validator {
+            validator
+                .finish()
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
@@ -184,18 +228,17 @@ pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
     if request.len() as u64 > MAX_REQUEST_BYTES {
         return Err(ModelRequestError::RequestTooLarge);
     }
-    validate_request(&request, &settings.model)?;
-
     let client = connect_operator(&nats).await?;
     let mut response = invoke(settings, client, request).await?;
     let mut output = tokio::io::stdout();
-    while let Some(chunk) = response.chunk().await.map_err(|_| ModelRequestError::ProviderStream)? {
+    while let Some(chunk) = response.chunk().await? {
         output
             .write_all(&chunk)
             .await
             .map_err(ModelRequestError::WriteResponse)?;
         output.flush().await.map_err(ModelRequestError::WriteResponse)?;
     }
+    response.finish()?;
     Ok(())
 }
 
@@ -203,7 +246,7 @@ async fn invoke(
     settings: Settings,
     client: async_nats::Client,
     request: Vec<u8>,
-) -> Result<ProviderResponse, ModelRequestError> {
+) -> Result<ModelResponse, ModelRequestError> {
     let (route, credentials, release_config) = settings.authority()?;
     let jetstream = async_nats::jetstream::new(client.clone());
     let stream = jetstream
@@ -233,15 +276,15 @@ async fn invoke(
     }
     let mappings = credentials.resolve(&jetstream, &route, &state).await?;
     let release = ModelCredentialRelease::new(mappings, ReleaseClient::new(client, SystemClock, release_config));
-    let uri = responses_uri(&state, &route.model)?;
+    let (uri, mut protocol_headers) = request_endpoint(&state, &route.model, &request)?;
+    let anthropic_version = protocol_headers.remove("anthropic-version");
     let transport = ProviderTransport::prepare(&uri, PROVIDER_TIMEOUT)
         .await
         .map_err(|_| ModelRequestError::Transport)?;
-    let request = Request::post(uri.clone())
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "text/event-stream")
+    let mut outbound = Request::post(uri.clone())
         .body(request)
         .map_err(|_| ModelRequestError::InvalidRequest)?;
+    *outbound.headers_mut() = protocol_headers;
     let authorized = match pin {
         Some(pin) => {
             release
@@ -250,18 +293,23 @@ async fn invoke(
                     &state,
                     &uri,
                     correlation.clone(),
-                    request,
+                    outbound,
                     (pin.version(), pin.credential_digest()),
                 )
                 .await
         }
         None => {
             release
-                .authorize_request(&route.binding, &state, &uri, correlation.clone(), request)
+                .authorize_request(&route.binding, &state, &uri, correlation.clone(), outbound)
                 .await
         }
     }
     .map_err(|_| ModelRequestError::Credential)?;
+    let authorized = if anthropic_version.is_some() {
+        authorized.with_anthropic_version()
+    } else {
+        authorized
+    };
 
     // A revoke or other change during egress preparation or credential release
     // prevents the send. This read is not an atomic send/revocation fence.
@@ -272,7 +320,7 @@ async fn invoke(
     let response = transport.send(authorized).await.map_err(send_error)?;
     let status = response.status();
     tracing::info!(correlation_id = %correlation, status = status.as_u16(), "model provider responded");
-    validate_response(response)
+    validate_response(response, configured_protocol_value(&state)?, &route.model)
 }
 
 fn send_error(error: ProviderTransportError) -> ModelRequestError {
@@ -313,11 +361,119 @@ fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, Mo
 }
 
 pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
-    configured_uri(state, model, false)
+    let uri = configured_uri(state, model, false)?;
+    if !configured_protocol(state, v1alpha1::ProviderProtocol::OpenaiResponses) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    Ok(uri)
 }
 
-// The operator streaming command only supports Responses. Management also
-// verifies the exact Converse destination before checking a pending binding.
+fn configured_anthropic_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+    let uri = configured_uri(state, model, false)?;
+    if !configured_protocol(state, v1alpha1::ProviderProtocol::AnthropicMessages) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    Ok(uri)
+}
+
+fn configured_google_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+    let uri = configured_uri(state, model, false)?;
+    if !configured_protocol(state, v1alpha1::ProviderProtocol::GeminiGenerateContent) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    Ok(uri)
+}
+
+fn configured_chat_completions_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+    let uri = configured_uri(state, model, false)?;
+    if !configured_protocol(state, v1alpha1::ProviderProtocol::OpenaiChatCompletions) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    Ok(uri)
+}
+
+fn configured_protocol(state: &ProviderConnectionState, expected: v1alpha1::ProviderProtocol) -> bool {
+    configured_protocol_value(state).is_ok_and(|actual| actual == expected)
+}
+
+fn configured_protocol_value(state: &ProviderConnectionState) -> Result<v1alpha1::ProviderProtocol, ModelRequestError> {
+    let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
+    let Some(configuration) = connection.configuration.as_option() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
+    let [protocol] = configuration.supported_protocols.as_slice() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
+    protocol.as_known().ok_or(ModelRequestError::RouteDenied)
+}
+
+fn chat_output_limit_field(state: &ProviderConnectionState) -> Option<chat_completions::OutputLimitField> {
+    let state_v1::state::State::Present(connection) = state.state.as_ref()? else {
+        return None;
+    };
+    let configuration = connection.configuration.as_option()?;
+    match configuration.open_ai_output_limit_field.as_ref()?.as_known()? {
+        v1alpha1::OpenAiOutputLimitField::MaxTokens => Some(chat_completions::OutputLimitField::MaxTokens),
+        v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens => {
+            Some(chat_completions::OutputLimitField::MaxCompletionTokens)
+        }
+        v1alpha1::OpenAiOutputLimitField::InferFromModel | v1alpha1::OpenAiOutputLimitField::Unspecified => None,
+    }
+}
+
+fn request_endpoint(
+    state: &ProviderConnectionState,
+    model: &str,
+    request: &[u8],
+) -> Result<(Uri, axum::http::HeaderMap), ModelRequestError> {
+    let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
+    let Some(configuration) = connection.configuration.as_option() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
+    if !configured_driver_supports_binding(connection, configuration) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if configured_protocol(state, v1alpha1::ProviderProtocol::AnthropicMessages) {
+        let uri = configured_anthropic_uri(state, model)?;
+        if !anthropic::validate_request(request, model) {
+            return Err(ModelRequestError::InvalidRequest);
+        }
+        return Ok((uri, anthropic::request_headers()));
+    }
+    if configured_protocol(state, v1alpha1::ProviderProtocol::GeminiGenerateContent) {
+        let uri = configured_google_uri(state, model)?;
+        if !google::validate_request(request) {
+            return Err(ModelRequestError::InvalidRequest);
+        }
+        return Ok((uri, streaming_headers()));
+    }
+    if configured_protocol(state, v1alpha1::ProviderProtocol::OpenaiChatCompletions) {
+        let uri = configured_chat_completions_uri(state, model)?;
+        let output_limit = chat_output_limit_field(state).ok_or(ModelRequestError::RouteDenied)?;
+        if !chat_completions::validate_request(request, model, output_limit) {
+            return Err(ModelRequestError::InvalidRequest);
+        }
+        return Ok((uri, streaming_headers()));
+    }
+    validate_request(request, model)?;
+    let uri = responses_uri(state, model)?;
+    Ok((uri, streaming_headers()))
+}
+
+fn streaming_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+    headers
+}
+
+// The operator streaming command supports the managed Responses and Anthropic
+// Messages boundaries. Management also verifies the exact provider destination
+// before checking a pending binding.
 fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool) -> Result<Uri, ModelRequestError> {
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
@@ -357,11 +513,42 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
         }
         return Err(ModelRequestError::RouteDenied);
     }
+    if configuration.provider.value == "anthropic" {
+        if configuration.supported_protocols.len() == 1
+            && configuration.supported_protocols[0].as_known() == Some(v1alpha1::ProviderProtocol::AnthropicMessages)
+        {
+            return anthropic::messages_uri(&endpoint.base_url, model).ok_or(ModelRequestError::RouteDenied);
+        }
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if configuration.provider.value == "google-gemini" {
+        if configuration.supported_protocols.len() == 1
+            && configuration.supported_protocols[0].as_known()
+                == Some(v1alpha1::ProviderProtocol::GeminiGenerateContent)
+        {
+            let uri = if management {
+                google::generate_content_uri(&endpoint.base_url, model)
+            } else {
+                google::stream_generate_content_uri(&endpoint.base_url, model)
+            };
+            return uri.ok_or(ModelRequestError::RouteDenied);
+        }
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if configuration.provider.value == "openai"
+        && configuration.supported_protocols.len() == 1
+        && configuration.supported_protocols[0].as_known() == Some(v1alpha1::ProviderProtocol::OpenaiChatCompletions)
+    {
+        return chat_completions::chat_completions_uri(&endpoint.base_url).ok_or(ModelRequestError::RouteDenied);
+    }
     if !configuration
         .supported_protocols
         .iter()
         .any(|protocol| protocol.as_known() == Some(v1alpha1::ProviderProtocol::OpenaiResponses))
     {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if configuration.provider.value == "openai" && endpoint.base_url != Endpoint::OpenAi.base_url() {
         return Err(ModelRequestError::RouteDenied);
     }
     let mut url = url::Url::parse(&endpoint.base_url).map_err(|_| ModelRequestError::RouteDenied)?;
@@ -372,20 +559,101 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
     url.as_str().parse().map_err(|_| ModelRequestError::RouteDenied)
 }
 
-fn validate_response(response: ProviderResponse) -> Result<ProviderResponse, ModelRequestError> {
+fn configured_driver_supports_binding(
+    connection: &state_v1::ProviderConnection,
+    configuration: &v1alpha1::ProviderConnectionConfiguration,
+) -> bool {
+    let binding_lifecycle = match connection.lifecycle.as_known() {
+        Some(v1alpha1::ProviderConnectionLifecycle::Pending) => v1alpha1::CredentialBindingLifecycle::Pending,
+        Some(v1alpha1::ProviderConnectionLifecycle::Active) => v1alpha1::CredentialBindingLifecycle::Active,
+        _ => return false,
+    };
+    let Some(binding) = connection
+        .bindings
+        .iter()
+        .find(|binding| binding.lifecycle.as_known() == Some(binding_lifecycle))
+        .and_then(|binding| binding.binding.as_option())
+    else {
+        return false;
+    };
+    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication)) = binding
+        .configuration
+        .as_option()
+        .and_then(|configuration| configuration.authentication.as_ref())
+    else {
+        return false;
+    };
+    let protocol = (configuration.supported_protocols.len() == 1)
+        .then(|| configuration.supported_protocols[0].as_known())
+        .flatten();
+    matches!(
+        (
+            configuration
+                .provider
+                .as_option()
+                .map(|provider| provider.value.as_str()),
+            protocol,
+            authentication.authorization.as_known(),
+        ),
+        (
+            Some("openai"),
+            Some(v1alpha1::ProviderProtocol::OpenaiResponses),
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        ) | (
+            Some("openai"),
+            Some(v1alpha1::ProviderProtocol::OpenaiChatCompletions),
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        ) | (
+            Some("bedrock"),
+            Some(v1alpha1::ProviderProtocol::BedrockConverse),
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        ) | (
+            Some("anthropic"),
+            Some(v1alpha1::ProviderProtocol::AnthropicMessages),
+            Some(v1alpha1::AuthorizationScheme::XApiKey),
+        ) | (
+            Some("google-gemini"),
+            Some(v1alpha1::ProviderProtocol::GeminiGenerateContent),
+            Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+        )
+    )
+}
+
+fn validate_response(
+    response: ProviderResponse,
+    protocol: v1alpha1::ProviderProtocol,
+    model: &str,
+) -> Result<ModelResponse, ModelRequestError> {
     if !response.status().is_success() {
         return Err(ModelRequestError::ProviderStatus(response.status().as_u16()));
     }
-    let is_event_stream = response
-        .headers()
+    let expects_event_stream = matches!(
+        protocol,
+        v1alpha1::ProviderProtocol::OpenaiResponses
+            | v1alpha1::ProviderProtocol::OpenaiChatCompletions
+            | v1alpha1::ProviderProtocol::AnthropicMessages
+    );
+    let expected_content_type = if expects_event_stream {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    if !content_type_is(response.headers(), expected_content_type) {
+        return Err(ModelRequestError::InvalidProviderResponse);
+    }
+    Ok(ModelResponse {
+        response,
+        chat_validator: (protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions)
+            .then(|| chat_completions::StreamValidator::new(model)),
+    })
+}
+
+fn content_type_is(headers: &HeaderMap, expected: &str) -> bool {
+    headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"));
-    if !is_event_stream {
-        return Err(ModelRequestError::InvalidProviderResponse);
-    }
-    Ok(response)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case(expected))
 }
 
 impl Settings {

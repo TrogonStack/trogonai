@@ -48,6 +48,26 @@ async fn append(inventory: &ProviderCustodyInventory, subject: String, payload: 
         .unwrap();
 }
 
+#[test]
+fn stored_api_key_authorization_supports_reviewed_static_key_schemes_only() {
+    assert!(stored_api_key_authorization_supported(Some(
+        v1alpha1::AuthorizationScheme::BearerToken,
+    )));
+    assert!(stored_api_key_authorization_supported(Some(
+        v1alpha1::AuthorizationScheme::XApiKey,
+    )));
+    assert!(stored_api_key_authorization_supported(Some(
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+    )));
+    for scheme in [
+        v1alpha1::AuthorizationScheme::HecToken,
+        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+    ] {
+        assert!(!stored_api_key_authorization_supported(Some(scheme)));
+    }
+    assert!(!stored_api_key_authorization_supported(None));
+}
+
 #[tokio::test]
 async fn list_references_returns_sorted_exact_scope_and_ignores_other_tenant_history() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;

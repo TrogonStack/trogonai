@@ -19,7 +19,7 @@ use trogon_model_access::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError,
 };
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
-use trogon_model_access::provider_connection::validator::{ApprovedOpenAiModel, OpenAiResponsesValidator};
+use trogon_model_access::provider_connection::validator::{ApprovedModel, Endpoint, OpenAiResponsesValidator};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, TenantAccount};
 use trogon_std::env::SystemEnv;
@@ -94,6 +94,8 @@ impl CommandResult {
 #[serde(deny_unknown_fields)]
 struct ValidatorSettings {
     runtime_service: String,
+    #[serde(default)]
+    endpoint: Endpoint,
     served_model: String,
     catalog_model_id: String,
     catalog_version: String,
@@ -312,12 +314,41 @@ async fn validate(
         .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
     let validator_runtime =
         RuntimeService::new(&runtime_id).map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
-    let approved_model = ApprovedOpenAiModel::new(
-        settings.served_model,
-        settings.catalog_model_id,
-        settings.catalog_version,
-        digest(&settings.catalog_definition_sha256, "catalog_definition_sha256")?,
-    )
+    let catalog_digest = digest(&settings.catalog_definition_sha256, "catalog_definition_sha256")?;
+    let approved_model = match settings.endpoint {
+        Endpoint::OpenAi => ApprovedModel::new(
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
+        Endpoint::OpenAiChatCompletions => ApprovedModel::openai_chat(
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+            trogon_model_access::provider_connection::chat_completions::OutputLimitField::MaxCompletionTokens,
+        ),
+        Endpoint::BedrockEast => ApprovedModel::bedrock(
+            "us-east-1",
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
+        Endpoint::AnthropicMessages => ApprovedModel::anthropic(
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
+        Endpoint::GoogleGemini => ApprovedModel::google_gemini(
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
+    }
     .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
     let snapshot = management.read(&route.tenant, &route.connection_id).await?;
     let mappings = credentials.resolve(jetstream, route, &snapshot.state).await?;

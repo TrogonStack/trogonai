@@ -29,6 +29,7 @@ use super::commands::{
         Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
     },
 };
+use super::{anthropic, chat_completions, google};
 
 mod constants;
 pub mod issuer;
@@ -211,14 +212,21 @@ fn receipt_subject(
     Ok(format!("{SUBJECT_PREFIX}.{tenant}.{id}"))
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum ValidationKind {
     OpenaiResponsesBearerActivationV1,
     OpenaiResponsesBearerActivationV2,
     OpenaiResponsesBearerActivationV3,
+    OpenaiChatCompletionsBearerActivationV1,
+    OpenaiChatCompletionsBearerActivationV2,
+    OpenaiChatCompletionsBearerActivationV3,
     BedrockConverseBearerActivationV1,
     BedrockConverseBearerActivationV2,
+    AnthropicMessagesXApiKeyActivationV2,
+    AnthropicMessagesXApiKeyActivationV3,
+    GeminiGenerateContentXGoogApiKeyActivationV2,
+    GeminiGenerateContentXGoogApiKeyActivationV3,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -271,11 +279,30 @@ impl ReceiptRecord {
         type Error = ProviderValidationReceiptError;
         match (&self.kind, &self.credential_pin) {
             (ValidationKind::OpenaiResponsesBearerActivationV1, None) => Ok(None),
+            (ValidationKind::OpenaiChatCompletionsBearerActivationV1, None) => Ok(None),
             (
                 ValidationKind::OpenaiResponsesBearerActivationV2
                 | ValidationKind::OpenaiResponsesBearerActivationV3
+                | ValidationKind::OpenaiChatCompletionsBearerActivationV2
+                | ValidationKind::OpenaiChatCompletionsBearerActivationV3
                 | ValidationKind::BedrockConverseBearerActivationV1
                 | ValidationKind::BedrockConverseBearerActivationV2,
+                Some(pin),
+            ) => Ok(Some(ValidatedCredentialPin {
+                version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
+                credential_digest: parse_sha256(&pin.credential_sha256)?,
+            })),
+            (
+                ValidationKind::AnthropicMessagesXApiKeyActivationV2
+                | ValidationKind::AnthropicMessagesXApiKeyActivationV3,
+                Some(pin),
+            ) => Ok(Some(ValidatedCredentialPin {
+                version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
+                credential_digest: parse_sha256(&pin.credential_sha256)?,
+            })),
+            (
+                ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV2
+                | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3,
                 Some(pin),
             ) => Ok(Some(ValidatedCredentialPin {
                 version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
@@ -310,7 +337,11 @@ fn receipt_record(
     }
     if matches!(
         record.kind,
-        ValidationKind::OpenaiResponsesBearerActivationV3 | ValidationKind::BedrockConverseBearerActivationV2
+        ValidationKind::OpenaiResponsesBearerActivationV3
+            | ValidationKind::OpenaiChatCompletionsBearerActivationV3
+            | ValidationKind::BedrockConverseBearerActivationV2
+            | ValidationKind::AnthropicMessagesXApiKeyActivationV3
+            | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3
     ) != record.command_id.is_some()
     {
         return Err(Error::Malformed);
@@ -408,6 +439,7 @@ struct ResponsesRoute<'a> {
     configuration_digest: Sha256Digest,
     binding_digest: Sha256Digest,
     provider: &'a str,
+    protocol: v1alpha1::ProviderProtocol,
     base_url: &'a str,
     served_model: &'a str,
     provider_revision: Option<&'a str>,
@@ -415,15 +447,37 @@ struct ResponsesRoute<'a> {
     catalog_version: &'a str,
     catalog_digest: Sha256Digest,
     provider_subject: SubjectEvidence,
+    output_limit_field: Option<chat_completions::OutputLimitField>,
 }
 
 impl ResponsesRoute<'_> {
     fn matches(&self, record: &ReceiptRecord) -> bool {
-        let converse = matches!(
-            record.kind,
-            ValidationKind::BedrockConverseBearerActivationV1 | ValidationKind::BedrockConverseBearerActivationV2
-        );
-        converse == (self.provider == "bedrock")
+        let provider_matches = match record.kind {
+            ValidationKind::OpenaiResponsesBearerActivationV1
+            | ValidationKind::OpenaiResponsesBearerActivationV2
+            | ValidationKind::OpenaiResponsesBearerActivationV3 => {
+                self.provider == "openai" && self.protocol == v1alpha1::ProviderProtocol::OpenaiResponses
+            }
+            ValidationKind::OpenaiChatCompletionsBearerActivationV1
+            | ValidationKind::OpenaiChatCompletionsBearerActivationV2
+            | ValidationKind::OpenaiChatCompletionsBearerActivationV3 => {
+                self.provider == "openai"
+                    && self.protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions
+                    && self.output_limit_field.is_some()
+            }
+            ValidationKind::BedrockConverseBearerActivationV1 | ValidationKind::BedrockConverseBearerActivationV2 => {
+                self.provider == "bedrock" && self.protocol == v1alpha1::ProviderProtocol::BedrockConverse
+            }
+            ValidationKind::AnthropicMessagesXApiKeyActivationV2
+            | ValidationKind::AnthropicMessagesXApiKeyActivationV3 => {
+                self.provider == "anthropic" && self.protocol == v1alpha1::ProviderProtocol::AnthropicMessages
+            }
+            ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV2
+            | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3 => {
+                self.provider == "google-gemini" && self.protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent
+            }
+        };
+        provider_matches
             && self.base_url == record.base_url
             && self.served_model == record.served_model
             && self.provider_revision == record.provider_revision.as_deref()
@@ -452,6 +506,21 @@ fn responses_route(
     let [protocol] = configuration.supported_protocols.as_slice() else {
         return None;
     };
+    let provider = configuration.provider.as_option()?.value.as_str();
+    let protocol = protocol.as_known()?;
+    let output_limit_field =
+        configuration
+            .open_ai_output_limit_field
+            .as_ref()
+            .and_then(|field| match field.as_known()? {
+                v1alpha1::OpenAiOutputLimitField::MaxTokens => Some(chat_completions::OutputLimitField::MaxTokens),
+                v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens => {
+                    Some(chat_completions::OutputLimitField::MaxCompletionTokens)
+                }
+                v1alpha1::OpenAiOutputLimitField::InferFromModel | v1alpha1::OpenAiOutputLimitField::Unspecified => {
+                    None
+                }
+            });
     let [offering] = configuration.allowed_models.as_slice() else {
         return None;
     };
@@ -472,14 +541,23 @@ fn responses_route(
         return None;
     };
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
-        || !match (configuration.provider.as_option()?.value.as_str(), protocol.as_known()?) {
+        || !match (provider, protocol) {
             ("openai", v1alpha1::ProviderProtocol::OpenaiResponses) => true,
+            ("openai", v1alpha1::ProviderProtocol::OpenaiChatCompletions) => {
+                output_limit_field.is_some() && chat_completions::chat_completions_uri(&endpoint.base_url).is_some()
+            }
             ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse) => {
                 super::bedrock::converse_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
             }
+            ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages) => {
+                anthropic::messages_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
+            }
+            ("google-gemini", v1alpha1::ProviderProtocol::GeminiGenerateContent) => {
+                google::generate_content_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
+            }
             _ => false,
         }
-        || authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken)
+        || !managed_route_supports_scheme(provider, protocol, authentication.authorization.as_known())
     {
         return None;
     }
@@ -498,6 +576,7 @@ fn responses_route(
         configuration_digest: Sha256Digest::from_digest(connection.configuration_digest.as_option()?).ok()?,
         binding_digest: Sha256Digest::from_digest(binding.configuration_digest.as_option()?).ok()?,
         provider: &configuration.provider.as_option()?.value,
+        protocol,
         base_url: &endpoint.base_url,
         served_model: &offering.identifier.as_option()?.value,
         provider_revision: offering.provider_revision.as_deref(),
@@ -505,7 +584,39 @@ fn responses_route(
         catalog_version: &version.version,
         catalog_digest: Sha256Digest::from_digest(catalog_pin.definition_digest.as_option()?).ok()?,
         provider_subject,
+        output_limit_field,
     })
+}
+
+fn managed_route_supports_scheme(
+    provider: &str,
+    protocol: v1alpha1::ProviderProtocol,
+    authorization: Option<v1alpha1::AuthorizationScheme>,
+) -> bool {
+    matches!(
+        (provider, protocol, authorization),
+        (
+            "openai",
+            v1alpha1::ProviderProtocol::OpenaiResponses,
+            Some(v1alpha1::AuthorizationScheme::BearerToken)
+        ) | (
+            "openai",
+            v1alpha1::ProviderProtocol::OpenaiChatCompletions,
+            Some(v1alpha1::AuthorizationScheme::BearerToken)
+        ) | (
+            "bedrock",
+            v1alpha1::ProviderProtocol::BedrockConverse,
+            Some(v1alpha1::AuthorizationScheme::BearerToken)
+        ) | (
+            "anthropic",
+            v1alpha1::ProviderProtocol::AnthropicMessages,
+            Some(v1alpha1::AuthorizationScheme::XApiKey)
+        ) | (
+            "google-gemini",
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            Some(v1alpha1::AuthorizationScheme::XGoogApiKey)
+        )
+    )
 }
 
 #[cfg(test)]

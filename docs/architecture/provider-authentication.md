@@ -14,6 +14,13 @@ contract remains unchanged. A service must reject managed OAuth activation until
 it implements a typed delegated binding, a compatible model driver and the
 authorized custody path described here.
 
+The executable managed provider rows are tracked in the
+[provider gateway capability matrix](../reference/provider-gateway-capability-matrix.md).
+The current local route slice covers stored credentials for OpenAI Responses,
+Anthropic Messages, Gemini `generateContent` and Bedrock Converse. Subscription,
+passthrough, no-authentication, federation and managed OAuth remain authoring
+choices until their typed runtime and acceptance evidence are added.
+
 This explanation builds on [provider credential custody](provider-credential-custody.md)
 and the draft designs in [model access](../adr/0032-model-route-and-credential-binding.md),
 [third-party connections](../adr/0092-third-party-connection-model.md),

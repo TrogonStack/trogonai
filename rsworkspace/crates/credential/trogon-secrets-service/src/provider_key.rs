@@ -187,10 +187,15 @@ pub async fn enroll_static(
     host: &str,
     value: SecretString,
 ) -> (trogon_credential_domain::CredentialKey, StaticReleasePolicies, History) {
-    let endpoint = [ProviderEndpoint::OpenAi, ProviderEndpoint::BedrockUsEast1]
-        .into_iter()
-        .find(|endpoint| endpoint.host() == host)
-        .expect("reviewed fixture host");
+    let endpoint = [
+        ProviderEndpoint::OpenAi,
+        ProviderEndpoint::BedrockUsEast1,
+        ProviderEndpoint::AnthropicMessages,
+        ProviderEndpoint::GoogleGemini,
+    ]
+    .into_iter()
+    .find(|endpoint| endpoint.host() == host)
+    .expect("reviewed fixture host");
     let plan = Plan::from_approval(tenant.as_str(), owner.as_str(), &"A".repeat(43), endpoint);
     let (_, key) = plan.identity().expect("valid fixture plan");
     let (_, policy) = endpoint

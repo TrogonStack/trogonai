@@ -212,6 +212,53 @@ async fn bedrock_enrollment_replays_and_releases_only_in_the_approved_region() {
     check_release(ProviderEndpoint::BedrockUsEast1).await;
 }
 
+#[tokio::test]
+async fn anthropic_enrollment_replays_and_releases_only_through_x_api_key() {
+    check_release(ProviderEndpoint::AnthropicMessages).await;
+}
+
+#[tokio::test]
+async fn google_gemini_enrollment_replays_and_releases_only_through_x_goog_api_key() {
+    check_release(ProviderEndpoint::GoogleGemini).await;
+}
+
+#[tokio::test]
+async fn cli_plans_bind_anthropic_keys_to_the_reviewed_x_api_key_scope() {
+    let account = tenant();
+    let args = [
+        "trogon-secrets-service",
+        "provider-key",
+        "plan",
+        "--tenant",
+        account.as_str(),
+        "--project",
+        OWNER,
+        "--endpoint",
+        "anthropic-messages",
+    ];
+    let cli = ServiceArgs::try_parse_from(args).unwrap();
+    let Some(crate::ServiceCommand::ProviderKey { command }) = &cli.command else {
+        panic!("expected provider key command");
+    };
+    let generated = command.run(&cli).await.unwrap();
+    let plan = parse(&generated);
+    let document = plan.policy_document().unwrap();
+    let policy: toml::Value = toml::from_str(&document).unwrap();
+    let headers = policy["policies"][0]["headers"].as_array().unwrap();
+    assert_eq!(headers, &[toml::Value::String("x-api-key".to_owned())]);
+    assert_eq!(plan.identity().unwrap().0, account);
+    let entry: serde_json::Value = serde_json::from_str(
+        &plan
+            .authorize(&owners(&account), &policies(&document))
+            .unwrap()
+            .entry()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(entry["provider_id"], "anthropic");
+    assert_eq!(entry["base_url"], "https://api.anthropic.com");
+}
+
 async fn check_release(endpoint: ProviderEndpoint) {
     let (_server, history, mut stream) = setup().await;
     let account = tenant();
@@ -270,7 +317,7 @@ async fn check_release(endpoint: ProviderEndpoint) {
             RuntimeServiceId::new(runtime).unwrap(),
             slot.key.clone(),
             ReleaseDestination::new(ReleaseHost::new(host).unwrap(), NonZeroU16::new(443).unwrap()),
-            InjectionLocation::header("authorization").unwrap(),
+            InjectionLocation::header(endpoint.release_header()).unwrap(),
             AuditCorrelationId::new(runtime).unwrap(),
         )
         .requiring_static_version(StaticVersionRequirement {

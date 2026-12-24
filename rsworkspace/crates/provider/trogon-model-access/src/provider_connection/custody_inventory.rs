@@ -197,7 +197,7 @@ impl ProviderCustodyInventory {
         let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(key)) = auth else {
             return Err(denied);
         };
-        if key.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
+        if !stored_api_key_authorization_supported(key.authorization.as_known()) {
             return Err(denied);
         }
         let secret_ref = &key.secret_ref.as_option().ok_or(CustodyInventoryError::Denied)?.value;
@@ -321,6 +321,17 @@ impl CustodyEntry {
             CredentialId::new(&self.credential_id).map_err(|_| CustodyInventoryError::InvalidEntry)?,
         ))
     }
+}
+
+fn stored_api_key_authorization_supported(authorization: Option<v1alpha1::AuthorizationScheme>) -> bool {
+    matches!(
+        authorization,
+        Some(
+            v1alpha1::AuthorizationScheme::BearerToken
+                | v1alpha1::AuthorizationScheme::XApiKey
+                | v1alpha1::AuthorizationScheme::XGoogApiKey
+        )
+    )
 }
 
 fn validate_scope(parent_node_id: &str, provider_id: &str, base_url: &str) -> Result<(), CustodyInventoryError> {

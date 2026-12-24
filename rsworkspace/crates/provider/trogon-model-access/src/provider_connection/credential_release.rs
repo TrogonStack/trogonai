@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 
 use std::time::SystemTime;
 
-use axum::http::header::{AUTHORIZATION, HOST, HeaderName};
+use axum::http::header::{AUTHORIZATION, HOST, HeaderName, PROXY_AUTHORIZATION};
 use axum::http::{HeaderValue, Request, Uri};
 use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialVersion, InjectionLocation, ReleaseHost};
 use trogon_nats::RequestClient;
@@ -222,6 +222,12 @@ pub enum ModelCredentialReleaseError {
     InvalidBearerHeader,
     #[error("released credential cannot be used in an x-api-key header")]
     InvalidApiKeyHeader,
+    #[error("released credential cannot be used in an x-goog-api-key header")]
+    InvalidGoogleApiKeyHeader,
+    #[error("released credential cannot be used in a Splunk HEC authorization header")]
+    InvalidHecHeader,
+    #[error("released credential cannot be used in a Cloudflare AI Gateway authorization header")]
+    InvalidCloudflareHeader,
     #[error("released credential expired before provider request send")]
     RequestExpired,
     #[error("no credential mapping matches the admitted provider connection and binding")]
@@ -263,6 +269,17 @@ impl<B> AuthorizedModelRequest<B> {
 
     pub fn credential_digest(&self) -> &Sha256Digest {
         &self.credential_digest
+    }
+
+    /// Add the required non-secret header owned by the admitted Anthropic
+    /// Messages driver. Credential release rejects caller-supplied protocol
+    /// headers before this method can be called.
+    pub fn with_anthropic_version(mut self) -> Self {
+        self.request.headers_mut().insert(
+            HeaderName::from_static("anthropic-version"),
+            HeaderValue::from_static(super::anthropic::VERSION),
+        );
+        self
     }
 
     /// Consumes the request immediately before sending it with the host transport.
@@ -349,8 +366,11 @@ where
         let destination = request_destination(approved_uri).ok_or(ModelCredentialReleaseError::DestinationMismatch)?;
         if request.headers().contains_key(AUTHORIZATION)
             || request.headers().contains_key(HOST)
+            || request.headers().contains_key(PROXY_AUTHORIZATION)
             || request.headers().contains_key("x-api-key")
             || request.headers().contains_key("x-goog-api-key")
+            || request.headers().contains_key("cf-aig-authorization")
+            || request.headers().contains_key("anthropic-version")
         {
             return Err(ModelCredentialReleaseError::ConflictingRequestHeader);
         }
@@ -538,23 +558,23 @@ impl CredentialUse<'_> {
 enum CredentialPresentation {
     Bearer,
     XApiKey,
+    XGoogApiKey,
+    HecToken,
+    CloudflareAiGateway,
 }
 
 impl CredentialPresentation {
     fn location(self) -> InjectionLocation {
-        InjectionLocation::Header(
-            match self {
-                Self::Bearer => "authorization",
-                Self::XApiKey => "x-api-key",
-            }
-            .to_owned(),
-        )
+        InjectionLocation::Header(self.header_name().as_str().to_owned())
     }
 
     fn header_name(self) -> HeaderName {
         HeaderName::from_static(match self {
             Self::Bearer => "authorization",
             Self::XApiKey => "x-api-key",
+            Self::XGoogApiKey => "x-goog-api-key",
+            Self::HecToken => "authorization",
+            Self::CloudflareAiGateway => "cf-aig-authorization",
         })
     }
 
@@ -563,6 +583,13 @@ impl CredentialPresentation {
             Self::Bearer => HeaderValue::try_from(format!("Bearer {value}"))
                 .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader),
             Self::XApiKey => HeaderValue::try_from(value).map_err(|_| ModelCredentialReleaseError::InvalidApiKeyHeader),
+            Self::XGoogApiKey => {
+                HeaderValue::try_from(value).map_err(|_| ModelCredentialReleaseError::InvalidGoogleApiKeyHeader)
+            }
+            Self::HecToken => HeaderValue::try_from(format!("Splunk {value}"))
+                .map_err(|_| ModelCredentialReleaseError::InvalidHecHeader),
+            Self::CloudflareAiGateway => HeaderValue::try_from(format!("Bearer {value}"))
+                .map_err(|_| ModelCredentialReleaseError::InvalidCloudflareHeader),
         }
     }
 }
@@ -584,6 +611,9 @@ fn stored_api_key<'a>(
     let presentation = match authentication.authorization.as_known() {
         Some(v1alpha1::AuthorizationScheme::BearerToken) => CredentialPresentation::Bearer,
         Some(v1alpha1::AuthorizationScheme::XApiKey) => CredentialPresentation::XApiKey,
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey) => CredentialPresentation::XGoogApiKey,
+        Some(v1alpha1::AuthorizationScheme::HecToken) => CredentialPresentation::HecToken,
+        Some(v1alpha1::AuthorizationScheme::CloudflareAiGateway) => CredentialPresentation::CloudflareAiGateway,
         _ => return Err(ModelCredentialReleaseError::UnsupportedAuthentication),
     };
     let secret_ref = authentication

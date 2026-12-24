@@ -112,6 +112,34 @@ impl Approval {
             )
             .map_err(|_| SettingsError::Policy);
         }
+        if self.endpoint == Endpoint::AnthropicMessages {
+            return ApprovedModel::anthropic(
+                self.served_model.clone(),
+                self.catalog_model_id.clone(),
+                self.catalog_version.clone(),
+                pin,
+            )
+            .map_err(|_| SettingsError::Policy);
+        }
+        if self.endpoint == Endpoint::GoogleGemini {
+            return ApprovedModel::google_gemini(
+                self.served_model.clone(),
+                self.catalog_model_id.clone(),
+                self.catalog_version.clone(),
+                pin,
+            )
+            .map_err(|_| SettingsError::Policy);
+        }
+        if self.endpoint == Endpoint::OpenAiChatCompletions {
+            return ApprovedModel::openai_chat(
+                self.served_model.clone(),
+                self.catalog_model_id.clone(),
+                self.catalog_version.clone(),
+                pin,
+                trogon_model_access::provider_connection::chat_completions::OutputLimitField::MaxCompletionTokens,
+            )
+            .map_err(|_| SettingsError::Policy);
+        }
         ApprovedModel::new(
             self.served_model.clone(),
             self.catalog_model_id.clone(),
@@ -136,6 +164,12 @@ impl Approval {
                 display_name: Some(
                     if self.endpoint == Endpoint::OpenAi {
                         "OpenAI"
+                    } else if self.endpoint == Endpoint::OpenAiChatCompletions {
+                        "OpenAI Chat Completions"
+                    } else if self.endpoint == Endpoint::AnthropicMessages {
+                        "Anthropic"
+                    } else if self.endpoint == Endpoint::GoogleGemini {
+                        "Google Gemini"
                     } else {
                         "Amazon Bedrock"
                     }
@@ -184,16 +218,10 @@ impl Approval {
             }),
             access_scope: wire::ProviderAccessScope::Managed.into(),
             allowed_models: vec![offering],
-            supported_protocols: vec![
-                if self.endpoint == Endpoint::OpenAi {
-                    wire::ProviderProtocol::OpenaiResponses
-                } else {
-                    wire::ProviderProtocol::BedrockConverse
-                }
-                .into(),
-            ],
+            supported_protocols: vec![self.endpoint.protocol().into()],
             provider_subject: MessageField::none(),
-            open_ai_output_limit_field: None,
+            open_ai_output_limit_field: (self.endpoint == Endpoint::OpenAiChatCompletions)
+                .then_some(wire::OpenAiOutputLimitField::MaxCompletionTokens.into()),
             contract_version: "1".into(),
         }
     }
@@ -203,7 +231,14 @@ impl Approval {
             secret_ref: MessageField::some(wire::SecretRef {
                 value: self.secret_ref.clone(),
             }),
-            authorization: wire::AuthorizationScheme::BearerToken.into(),
+            authorization: match self.endpoint {
+                Endpoint::AnthropicMessages => wire::AuthorizationScheme::XApiKey,
+                Endpoint::GoogleGemini => wire::AuthorizationScheme::XGoogApiKey,
+                Endpoint::OpenAi | Endpoint::OpenAiChatCompletions | Endpoint::BedrockEast => {
+                    wire::AuthorizationScheme::BearerToken
+                }
+            }
+            .into(),
         };
         let configuration = wire::CredentialBindingConfiguration {
             contract_version: "1".into(),

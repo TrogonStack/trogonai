@@ -43,9 +43,10 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
-    bedrock,
+    anthropic, bedrock, chat_completions,
     credential_release::{ModelCredentialBinding, ModelCredentialMappings},
     custody_inventory::ProviderCustodyInventory,
+    google,
     history::ProviderConnectionHistory,
 };
 use super::{
@@ -125,6 +126,9 @@ enum PrimaryTarget {
     OAuth(oauth::PersonalProtocol),
     OAuthStream(oauth::PersonalProtocol),
     Responses,
+    ChatCompletions(Uri, chat_completions::OutputLimitField),
+    AnthropicMessages(Uri),
+    GoogleGemini(Uri),
     Converse(Uri),
 }
 
@@ -464,6 +468,28 @@ fn match_route(
             PrimaryTarget::Responses,
             ApprovedModel::new(model, catalog_id, version, definition),
         ),
+        Some(ProviderProtocol::OpenaiChatCompletions) => {
+            let output_limit_field = active.output_limit_field.ok_or(SessionRouteError::Route)?;
+            let uri = chat_completions::chat_completions_uri(active.base_url).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::ChatCompletions(uri, output_limit_field),
+                ApprovedModel::openai_chat(model, catalog_id, version, definition, output_limit_field),
+            )
+        }
+        Some(ProviderProtocol::AnthropicMessages) => {
+            let uri = anthropic::messages_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::AnthropicMessages(uri),
+                ApprovedModel::anthropic(model, catalog_id, version, definition),
+            )
+        }
+        Some(ProviderProtocol::GeminiGenerateContent) => {
+            let uri = google::generate_content_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::GoogleGemini(uri),
+                ApprovedModel::google_gemini(model, catalog_id, version, definition),
+            )
+        }
         Some(ProviderProtocol::BedrockConverse) => {
             let uri = bedrock::converse_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
             (

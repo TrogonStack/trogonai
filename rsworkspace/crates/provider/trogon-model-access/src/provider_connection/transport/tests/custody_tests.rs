@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::{
     AuditCorrelationId, CredentialKey, CredentialOwnerId, CredentialVersion, InjectionLocation, RuntimeServiceId,
 };
+use trogon_decider::Evolve;
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{InMemorySecretStore, StaticSecretStore};
@@ -23,7 +24,8 @@ use trogonai_proto::model_access::provider_connections::v1alpha1;
 use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use crate::provider_connection::commands::{
-    ActivateProviderConnection, RegisterProviderConnection, RevokeProviderConnection,
+    ActivateProviderConnection, ProviderConnectionState, RegisterProviderConnection, RevokeProviderConnection,
+    validate_state,
 };
 use crate::provider_connection::constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS};
 use crate::provider_connection::credential_release::{
@@ -32,7 +34,7 @@ use crate::provider_connection::credential_release::{
 use crate::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::management::ProviderConnectionManagement;
-use crate::provider_connection::tests::registration;
+use crate::provider_connection::tests::{registered_event, registration};
 use crate::provider_connection::validation::{ProviderValidationReceipts, tests::publish_fixture_with_pin};
 
 const STREAM: &str = "PROVIDER_CUSTODY_REQUEST_TEST";
@@ -42,6 +44,80 @@ const VALIDATOR: &str = "model-validator";
 const REFERENCE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const BODY: &[u8] = br#"{"model":"gpt-4.1","input":"fixture","stream":true}"#;
 const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n";
+
+#[tokio::test]
+async fn custody_inventory_accepts_reviewed_static_key_schemes_only() {
+    let approved_uri = "https://api.openai.com/v1/responses".parse::<Uri>().unwrap();
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let client = server.client().await;
+    let js = jetstream::new(client);
+    js.create_stream(jetstream::stream::Config {
+        name: CUSTODY_STREAM.to_owned(),
+        subjects: vec![CUSTODY_SUBJECTS.to_owned()],
+        allow_atomic_publish: true,
+        deny_delete: true,
+        deny_purge: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let registration = stored_registration(&approved_uri);
+    let configuration = registration.configuration.as_option().unwrap();
+    inventory
+        .publish(
+            serde_json::from_value(serde_json::json!({
+                "tenant": tenant.as_str(),
+                "secret_ref": REFERENCE,
+                "parent_node_id": configuration.parent.as_option().unwrap().value,
+                "provider_id": configuration.provider.as_option().unwrap().value,
+                "base_url": "https://api.openai.com/v1",
+                "credential_owner": "model-provider-test",
+                "credential_id": uuid::Uuid::new_v4().to_string()
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    for scheme in [
+        v1alpha1::AuthorizationScheme::BearerToken,
+        v1alpha1::AuthorizationScheme::XApiKey,
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+        v1alpha1::AuthorizationScheme::HecToken,
+        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+    ] {
+        let registration = stored_registration_with_scheme(&approved_uri, scheme);
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(&registration))
+            .unwrap();
+        validate_state(state.as_ref()).unwrap();
+        let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
+        let binding = registration.initial_binding.as_option().unwrap();
+        let pinned = ModelCredentialBinding::new(
+            tenant.clone(),
+            connection,
+            CredentialBindingId::try_from(binding.id.as_option().unwrap()).unwrap(),
+        );
+        let mappings = inventory.resolve(&pinned, &state).await;
+        if matches!(
+            scheme,
+            v1alpha1::AuthorizationScheme::BearerToken
+                | v1alpha1::AuthorizationScheme::XApiKey
+                | v1alpha1::AuthorizationScheme::XGoogApiKey
+        ) {
+            mappings
+                .unwrap()
+                .verify_pending_binding(&pinned, &state, &approved_uri)
+                .unwrap();
+        } else {
+            assert!(mappings.is_err());
+        }
+    }
+
+    drop(server);
+}
 
 /// The validator receipt, upstream listener and in-memory key backend are
 /// fixtures. Management, receipt verification, release and TLS run end to end.
@@ -463,6 +539,13 @@ async fn wait_for_release_server(client: &async_nats::Client, tenant: &TenantAcc
 }
 
 fn stored_registration(uri: &Uri) -> v1alpha1::ProviderConnectionRegistration {
+    stored_registration_with_scheme(uri, v1alpha1::AuthorizationScheme::BearerToken)
+}
+
+fn stored_registration_with_scheme(
+    uri: &Uri,
+    scheme: v1alpha1::AuthorizationScheme,
+) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut config = registration.configuration.take().unwrap();
     config.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
@@ -485,7 +568,7 @@ fn stored_registration(uri: &Uri) -> v1alpha1::ProviderConnectionRegistration {
                 secret_ref: MessageField::some(v1alpha1::SecretRef {
                     value: REFERENCE.to_owned(),
                 }),
-                authorization: v1alpha1::AuthorizationScheme::BearerToken.into(),
+                authorization: scheme.into(),
             },
         )),
     );

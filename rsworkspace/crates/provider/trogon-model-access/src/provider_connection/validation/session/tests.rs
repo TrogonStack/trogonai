@@ -23,6 +23,7 @@ use super::super::{
 };
 use super::*;
 use crate::provider_connection::{
+    anthropic,
     commands::{ActivateProviderConnection, RevokeProviderConnection},
     constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS},
     credential_release::{ModelCredentialMapping, credential_digest},
@@ -45,6 +46,11 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
 #[tokio::test]
 async fn managed_session_bedrock_converse_uses_validated_custody_and_records_completion() {
     managed_session(None, bedrock::MODEL).await;
+}
+
+#[tokio::test]
+async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody() {
+    managed_session(None, "claude-sonnet-4-5-20250929").await;
 }
 
 #[tokio::test]
@@ -91,6 +97,12 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
             BEDROCK_HOST,
             bedrock::base_url("us-east-1").unwrap(),
             "PROVIDER_PROTOCOL_BEDROCK_CONVERSE",
+        )
+    } else if model.starts_with("claude-") {
+        (
+            "api.anthropic.com",
+            anthropic::BASE_URL,
+            "PROVIDER_PROTOCOL_ANTHROPIC_MESSAGES",
         )
     } else {
         (
@@ -145,6 +157,8 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     let digest = Sha256Digest::of(b"catalog definition");
     let approved = if model == bedrock::MODEL {
         ApprovedModel::bedrock("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
+    } else if model.starts_with("claude-") {
+        ApprovedModel::anthropic(model.into(), "claude-sonnet".into(), "1".into(), digest)
     } else {
         ApprovedModel::new(model.into(), "gpt-4.1".into(), "1".into(), digest)
     }
@@ -257,6 +271,11 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
             routes.check_binding(project, &other).await.is_err(),
             "mutation {mutation}"
         );
+    }
+    if model.starts_with("claude-") {
+        custody.shutdown().await;
+        session.history.cancel().await;
+        return;
     }
     let name = format!("{}/{model}", registration.configuration.provider.value);
     session.history.write_turns(&name).await;

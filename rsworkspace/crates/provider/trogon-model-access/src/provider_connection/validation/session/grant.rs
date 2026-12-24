@@ -277,6 +277,12 @@ where
             PrimaryTarget::Responses => {
                 invocation.check_profile(&self.route.identity.primary().route.provider_model.value, true)?
             }
+            PrimaryTarget::ChatCompletions(_, output_limit) => invocation
+                .check_chat_completions(&self.route.identity.primary().route.provider_model.value, output_limit)?,
+            PrimaryTarget::AnthropicMessages(_) => {
+                invocation.check_messages(&self.route.identity.primary().route.provider_model.value)?
+            }
+            PrimaryTarget::GoogleGemini(_) => invocation.check_google()?,
             PrimaryTarget::OAuth(protocol) | PrimaryTarget::OAuthStream(protocol) => invocation.check_oauth(
                 &self.route.identity.primary().route.provider_model.value,
                 protocol,

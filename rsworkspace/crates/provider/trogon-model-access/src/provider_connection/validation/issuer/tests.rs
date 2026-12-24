@@ -22,10 +22,40 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::super::PROVIDER_VALIDATION_SUBJECTS;
 use super::*;
-use crate::provider_connection::bedrock;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
 use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
 use crate::provider_connection::tests::{register_command, registration};
+use crate::provider_connection::{anthropic, bedrock};
+
+#[test]
+fn anthropic_approval_uses_the_messages_model_validator() {
+    let approve = |model: &str| {
+        ApprovedModel::anthropic(
+            model.to_owned(),
+            "claude".to_owned(),
+            "approved".to_owned(),
+            Sha256Digest::of(b"approved catalog definition"),
+        )
+    };
+    for pinned in [
+        "claude-sonnet-4-5-20250929",
+        "claude-opus-4-20250514",
+        "claude-sonnet-4-6",
+    ] {
+        assert!(approve(pinned).is_ok(), "{pinned}");
+    }
+    for refused in [
+        "claude-3-7-sonnet-20250219",
+        "claude-internal-20250101",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5-20250230",
+    ] {
+        assert!(
+            matches!(approve(refused), Err(ProviderProbeError::InvalidApproval)),
+            "{refused}"
+        );
+    }
+}
 
 #[test]
 fn admits_only_a_dated_model_in_the_independent_catalog() {
@@ -60,6 +90,7 @@ fn admits_only_a_dated_model_in_the_independent_catalog() {
         configuration_digest: Sha256Digest::of(b"configuration"),
         binding_digest: Sha256Digest::of(b"binding"),
         provider: "openai",
+        protocol: v1alpha1::ProviderProtocol::OpenaiResponses,
         base_url: OPENAI_BASE_URL,
         served_model: &approved.served_model,
         provider_revision: None,
@@ -67,6 +98,7 @@ fn admits_only_a_dated_model_in_the_independent_catalog() {
         catalog_version: &approved.catalog_version,
         catalog_digest: approved.catalog_digest.clone(),
         provider_subject: SubjectEvidence::Unavailable,
+        output_limit_field: None,
     };
     assert!(approved.permits(&route));
 
@@ -300,6 +332,8 @@ where
     let model = &validator.approved.served_model;
     let host = if model == bedrock::MODEL {
         BEDROCK_HOST
+    } else if model.starts_with("claude-") {
+        "api.anthropic.com"
     } else {
         "api.openai.com"
     };
@@ -364,6 +398,20 @@ pub(in crate::provider_connection::validation) fn validator_registration(
             .version_ref
             .get_or_insert_default()
             .model_id = "nova-micro".into();
+    } else if model.starts_with("claude-") {
+        configuration.provider.get_or_insert_default().value = "anthropic".into();
+        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::AnthropicMessages.into()];
+        configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
+            Box::new(v1alpha1::NetworkEndpoint {
+                base_url: anthropic::BASE_URL.into(),
+            }),
+        ));
+        configuration.allowed_models[0]
+            .catalog_pin
+            .get_or_insert_default()
+            .version_ref
+            .get_or_insert_default()
+            .model_id = "claude-sonnet".into();
     } else {
         configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
     }
@@ -385,6 +433,9 @@ pub(in crate::provider_connection::validation) fn validator_registration(
     auth.secret_ref = MessageField::some(v1alpha1::SecretRef {
         value: reference.to_owned(),
     });
+    if model.starts_with("claude-") {
+        auth.authorization = v1alpha1::AuthorizationScheme::XApiKey.into();
+    }
     binding.configuration_bytes = configuration.encode_to_vec();
     binding.configuration_digest = MessageField::some(digest(&binding.configuration_bytes));
     binding.configuration = MessageField::some(configuration);
@@ -451,19 +502,32 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
                 .lines()
                 .any(|line| line.eq_ignore_ascii_case(&format!("host: {BEDROCK_HOST}")))
         );
+    } else if model.starts_with("claude-") {
+        assert!(headers.starts_with("POST /v1/messages HTTP/1.1\r\n"));
+        assert!(
+            headers
+                .lines()
+                .any(|line| { line.eq_ignore_ascii_case("anthropic-version: 2023-06-01") })
+        );
     } else {
         assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
     }
+    let credential_header = if model.starts_with("claude-") {
+        "x-api-key"
+    } else {
+        "authorization"
+    };
     let mut authorization = headers.lines().filter_map(|line| {
         let (name, value) = line.split_once(':')?;
-        name.eq_ignore_ascii_case("authorization").then_some(value.trim())
+        name.eq_ignore_ascii_case(credential_header).then_some(value.trim())
     });
-    assert!(
-        authorization
-            .next()
-            .and_then(|header| header.strip_prefix("Bearer "))
+    assert!(authorization.next().is_some_and(|header| {
+        model
+            .starts_with("claude-")
+            .then_some(header)
+            .or_else(|| header.strip_prefix("Bearer "))
             .is_some_and(matches)
-    );
+    }));
     assert!(authorization.next().is_none());
     let length = headers
         .lines()
@@ -486,6 +550,14 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
         serde_json::json!({
             "output":{"message":{"role":"assistant","content":[{"text":"OK"}]}},
             "stopReason":"end_turn","usage":{"inputTokens":4,"outputTokens":1,"totalTokens":5}
+        })
+    } else if model.starts_with("claude-") {
+        assert_eq!(body["model"], model);
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["max_tokens"], MAX_OUTPUT_TOKENS);
+        serde_json::json!({
+            "id":"msg_fixture","type":"message","role":"assistant","model":model,"stop_reason":"end_turn","stop_sequence":null,
+            "content":[{"type":"text","text":"OK"}],"usage":{"input_tokens":4,"output_tokens":1}
         })
     } else {
         assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));

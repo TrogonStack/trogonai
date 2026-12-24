@@ -1,7 +1,7 @@
 use super::protocol::PersonalProtocol;
 use super::{GrantError, constants::MAX_BODY_BYTES};
 use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
-use crate::provider_connection::messages;
+use crate::provider_connection::{chat_completions, messages};
 use sha2::{Digest as _, Sha256};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
@@ -72,6 +72,62 @@ impl PrimaryInvocation<'_> {
 
     pub(super) fn check_profile(&self, model: &str, streaming: bool) -> Result<[u8; 32], GrantError> {
         self.check_responses(model, streaming, !streaming)
+    }
+
+    pub(super) fn check_messages(&self, model: &str) -> Result<[u8; 32], GrantError> {
+        let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        let text = request["messages"][0]["content"].as_str().ok_or(GrantError::Request)?;
+        if !crate::provider_connection::messages::valid_model(model)
+            || text.trim().is_empty()
+            || text.len() > MAX_TURN_PROMPT_BYTES
+            || self.body
+                != crate::provider_connection::messages::encode(model, text, true).map_err(|_| GrantError::Request)?
+        {
+            return Err(GrantError::Request);
+        }
+        Ok(Sha256::digest(text.as_bytes()).into())
+    }
+
+    pub(super) fn check_chat_completions(
+        &self,
+        model: &str,
+        output_limit: chat_completions::OutputLimitField,
+    ) -> Result<[u8; 32], GrantError> {
+        let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        let text = request["messages"][0]["content"].as_str().ok_or(GrantError::Request)?;
+        if text.trim().is_empty()
+            || text.len() > MAX_TURN_PROMPT_BYTES
+            || !chat_completions::validate_request(self.body, model, output_limit)
+            || self.body
+                != chat_completions::request_body(model, text, PRIMARY_MAX_OUTPUT_TOKENS, output_limit)
+                    .map_err(|_| GrantError::Request)?
+        {
+            return Err(GrantError::Request);
+        }
+        Ok(Sha256::digest(text.as_bytes()).into())
+    }
+
+    pub(super) fn check_google(&self) -> Result<[u8; 32], GrantError> {
+        let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        let contents = request["contents"].as_array().ok_or(GrantError::Request)?;
+        let [content] = contents.as_slice() else {
+            return Err(GrantError::Request);
+        };
+        let parts = content["parts"].as_array().ok_or(GrantError::Request)?;
+        let [part] = parts.as_slice() else {
+            return Err(GrantError::Request);
+        };
+        let text = part["text"].as_str().ok_or(GrantError::Request)?;
+        if content["role"].as_str().unwrap_or("user") != "user"
+            || text.trim().is_empty()
+            || text.len() > MAX_TURN_PROMPT_BYTES
+            || self.body
+                != crate::provider_connection::google::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS)
+                    .map_err(|_| GrantError::Request)?
+        {
+            return Err(GrantError::Request);
+        }
+        Ok(Sha256::digest(text.as_bytes()).into())
     }
 
     fn check_responses(&self, model: &str, streaming: bool, bounded_prompt: bool) -> Result<[u8; 32], GrantError> {

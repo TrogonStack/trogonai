@@ -74,6 +74,31 @@ fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
 }
 
 #[test]
+fn managed_messages_admission_requires_the_canonical_streaming_request() {
+    let model = "claude-sonnet-4-6";
+    let valid = crate::provider_connection::messages::encode(model, "hello", true).unwrap();
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::from_u128(1),
+            body,
+        }
+        .check_messages(model)
+    };
+    assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+    for invalid in [
+        serde_json::json!({"model":model,"messages":[{"role":"user","content":"hello"}],"stream":false,"max_tokens":4096}),
+        serde_json::json!({"model":model,"messages":[{"role":"assistant","content":"hello"}],"stream":true,"max_tokens":4096}),
+        serde_json::json!({"model":model,"messages":[{"role":"user","content":""}],"stream":true,"max_tokens":4096}),
+        serde_json::json!({"model":"claude-opus-5","messages":[{"role":"user","content":"hello"}],"stream":true,"max_tokens":4096}),
+    ] {
+        assert!(matches!(
+            check(&serde_json::to_vec(&invalid).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
+}
+
+#[test]
 fn oauth_admission_requires_a_non_stored_text_request_in_the_bound_mode() {
     let model = "gpt-4.1-2025-04-14";
     let check = |stream, store, input: &str, streaming| {

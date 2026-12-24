@@ -12,6 +12,14 @@ pub enum ProviderEndpoint {
     #[serde(rename = "bedrock-us-east-1")]
     #[value(name = "bedrock-us-east-1")]
     BedrockUsEast1,
+    /// Anthropic Messages over the reviewed public API endpoint.
+    #[serde(rename = "anthropic-messages")]
+    #[value(name = "anthropic-messages")]
+    AnthropicMessages,
+    /// Gemini generateContent over the reviewed public Generative Language endpoint.
+    #[serde(rename = "google-gemini")]
+    #[value(name = "google-gemini")]
+    GoogleGemini,
 }
 
 impl ProviderEndpoint {
@@ -19,6 +27,8 @@ impl ProviderEndpoint {
         match self {
             Self::OpenAi => "openai",
             Self::BedrockUsEast1 => "bedrock",
+            Self::AnthropicMessages => "anthropic",
+            Self::GoogleGemini => "google-gemini",
         }
     }
 
@@ -26,24 +36,49 @@ impl ProviderEndpoint {
         self,
         key: &trogon_credential_domain::CredentialKey,
     ) -> crate::release_policy_wire::ReleasePolicyWire {
-        crate::release_policy_wire::ReleasePolicyWire::for_static_bearer(
-            key,
-            self.host(),
-            vec!["model-access".to_owned(), "model-validator".to_owned()],
-        )
+        let runtime_services = vec!["model-access".to_owned(), "model-validator".to_owned()];
+        match self {
+            Self::AnthropicMessages | Self::GoogleGemini => {
+                crate::release_policy_wire::ReleasePolicyWire::for_static_header(
+                    key,
+                    self.host(),
+                    runtime_services,
+                    if self == Self::AnthropicMessages {
+                        "x-api-key"
+                    } else {
+                        "x-goog-api-key"
+                    },
+                )
+            }
+            Self::OpenAi | Self::BedrockUsEast1 => {
+                crate::release_policy_wire::ReleasePolicyWire::for_static_bearer(key, self.host(), runtime_services)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_header(self) -> &'static str {
+        match self {
+            Self::AnthropicMessages => "x-api-key",
+            Self::GoogleGemini => "x-goog-api-key",
+            Self::OpenAi | Self::BedrockUsEast1 => "authorization",
+        }
     }
 
     pub(crate) fn host(self) -> &'static str {
         match self {
             Self::OpenAi => "api.openai.com",
             Self::BedrockUsEast1 => "bedrock-runtime.us-east-1.amazonaws.com",
+            Self::AnthropicMessages => "api.anthropic.com",
+            Self::GoogleGemini => "generativelanguage.googleapis.com",
         }
     }
 
     pub(super) fn base_url(self) -> String {
         let path = match self {
             Self::OpenAi => "/v1",
-            Self::BedrockUsEast1 => "",
+            Self::BedrockUsEast1 | Self::AnthropicMessages => "",
+            Self::GoogleGemini => "/v1beta",
         };
         format!("https://{}{path}", self.host())
     }

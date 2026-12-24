@@ -8,7 +8,8 @@ use axum::{Router, routing::post};
 use nkeys::KeyPair;
 use tower::ServiceExt;
 use trogon_credential_domain::{
-    AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, ReleaseHost, RuntimeServiceId,
+    AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion, ReleaseHost,
+    RuntimeServiceId,
 };
 use trogon_secrets_client::{
     FakeOutcome, FakeSecretsService, ReleaseClient, ReleaseClientConfig, ReleaseDestination, ReleaseError,
@@ -230,7 +231,11 @@ async fn applies_an_x_api_key_only_to_the_approved_provider_request() {
     for (name, value) in [
         ("x-api-key", "caller-supplied"),
         ("authorization", "Bearer caller-supplied"),
+        ("proxy-authorization", "Bearer caller-supplied"),
+        ("x-goog-api-key", "caller-supplied"),
+        ("cf-aig-authorization", "Bearer caller-supplied"),
         ("host", "other.example"),
+        ("anthropic-version", "caller-supplied"),
     ] {
         let conflicting_request = Request::post(approved.clone())
             .header(name, value)
@@ -283,6 +288,247 @@ async fn applies_an_x_api_key_only_to_the_approved_provider_request() {
         observed[0].request().location.as_option().unwrap().value,
         Some(Value::Header("x-api-key".to_owned()))
     );
+}
+
+#[tokio::test]
+async fn applies_provider_specific_authorization_headers_without_fallback() {
+    for (scheme, header, expected) in [
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            "x-goog-api-key",
+            "provider-key",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::HecToken,
+            "authorization",
+            "Splunk provider-key",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+            "cf-aig-authorization",
+            "Bearer provider-key",
+        ),
+    ] {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
+        let state = active(&registration);
+        let mappings =
+            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
+                .unwrap();
+        let fake = FakeSecretsService::new();
+        let service = release_service(&fake, mappings);
+        let fixture = SecretString::new("provider-key").unwrap();
+        fake.script(FakeOutcome::release(
+            fixture,
+            UNIX_EPOCH + Duration::from_secs(NOW + 30),
+            0,
+        ));
+        let approved = "https://model-provider.example:8443/v1/responses"
+            .parse::<Uri>()
+            .unwrap();
+        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let request = service
+            .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+            .await
+            .unwrap()
+            .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
+            .unwrap();
+
+        let value = request.headers().get(header).unwrap();
+        assert!(value.is_sensitive(), "{scheme:?}");
+        assert_eq!(value.to_str().unwrap(), expected, "{scheme:?}");
+        assert!(request.headers().get(HOST_HEADER).is_none(), "{scheme:?}");
+        if header != "authorization" {
+            assert!(request.headers().get(AUTHORIZATION).is_none(), "{scheme:?}");
+        }
+        let observed = fake.received();
+        assert_eq!(observed.len(), 1, "{scheme:?}");
+        assert_eq!(
+            observed[0].request().location.as_option().unwrap().value,
+            Some(Value::Header(header.to_owned())),
+            "{scheme:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn hec_and_cloudflare_reject_caller_credentials_before_custody_release() {
+    for scheme in [
+        v1alpha1::AuthorizationScheme::HecToken,
+        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+    ] {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
+        let state = active(&registration);
+        let mappings =
+            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
+                .unwrap();
+        let fake = FakeSecretsService::new();
+        let service = release_service(&fake, mappings);
+        let approved = "https://model-provider.example:8443/v1/responses"
+            .parse::<Uri>()
+            .unwrap();
+
+        for (name, value) in [
+            ("authorization", "Splunk caller-supplied"),
+            ("cf-aig-authorization", "Bearer caller-supplied"),
+            ("x-api-key", "caller-supplied"),
+            ("host", "other.example"),
+        ] {
+            let request = Request::post(approved.clone())
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap();
+            assert!(
+                matches!(
+                    service
+                        .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+                        .await,
+                    Err(ModelCredentialReleaseError::ConflictingRequestHeader)
+                ),
+                "{scheme:?} {name}",
+            );
+        }
+        assert!(fake.received().is_empty(), "{scheme:?}");
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_bytes_for_provider_specific_authorization_headers() {
+    for scheme in [
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+        v1alpha1::AuthorizationScheme::HecToken,
+        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+    ] {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
+        let state = active(&registration);
+        let mappings =
+            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
+                .unwrap();
+        let fake = FakeSecretsService::new();
+        let service = release_service(&fake, mappings);
+        let fixture = SecretString::new("invalid\ncredential").unwrap();
+        fake.script(FakeOutcome::release(
+            fixture,
+            UNIX_EPOCH + Duration::from_secs(NOW + 30),
+            0,
+        ));
+        let approved = "https://model-provider.example:8443/v1/responses"
+            .parse::<Uri>()
+            .unwrap();
+        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let result = service
+            .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+            .await;
+        let expected = match scheme {
+            v1alpha1::AuthorizationScheme::XGoogApiKey => {
+                matches!(result, Err(ModelCredentialReleaseError::InvalidGoogleApiKeyHeader))
+            }
+            v1alpha1::AuthorizationScheme::HecToken => {
+                matches!(result, Err(ModelCredentialReleaseError::InvalidHecHeader))
+            }
+            v1alpha1::AuthorizationScheme::CloudflareAiGateway => {
+                matches!(result, Err(ModelCredentialReleaseError::InvalidCloudflareHeader))
+            }
+            _ => false,
+        };
+        assert!(expected, "{scheme:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_credential_is_fenced_by_version_digest_expiry_and_revocation() {
+    for scheme in [
+        v1alpha1::AuthorizationScheme::BearerToken,
+        v1alpha1::AuthorizationScheme::XApiKey,
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+    ] {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
+        let state = active(&registration);
+        let key = credential("custody.owner");
+        let mappings = ModelCredentialMappings::new([mapping(pinned.clone(), &registration, key.clone())]).unwrap();
+        let digest = mappings.credential_digest(&pinned).unwrap();
+        let fake = FakeSecretsService::new();
+        let service = release_service(&fake, mappings);
+        let approved = "https://model-provider.example:8443/v1/responses"
+            .parse::<Uri>()
+            .unwrap();
+        let request = || Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let validated = CredentialVersion::new(3).unwrap();
+        let valid_until = UNIX_EPOCH + Duration::from_secs(NOW + 30);
+        let release = |version| {
+            FakeOutcome::release_static_version(SecretString::new("provider-key").unwrap(), valid_until, version)
+        };
+
+        fake.script(release(validated));
+        let authorized = service
+            .authorize_pinned_request(
+                &pinned,
+                &state,
+                &approved,
+                correlation_id(),
+                request(),
+                (validated, &digest),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authorized.credential_version(), Some(validated), "{scheme:?}");
+        assert!(matches!(
+            authorized.into_request_at(valid_until),
+            Err(ModelCredentialReleaseError::RequestExpired)
+        ));
+
+        fake.script(release(CredentialVersion::new(4).unwrap()));
+        assert!(
+            service
+                .authorize_pinned_request(
+                    &pinned,
+                    &state,
+                    &approved,
+                    correlation_id(),
+                    request(),
+                    (validated, &digest),
+                )
+                .await
+                .is_err(),
+            "{scheme:?}",
+        );
+        assert_eq!(fake.received().len(), 2, "{scheme:?}");
+
+        let other = Sha256Digest::of(b"another credential");
+        assert!(matches!(
+            service
+                .authorize_pinned_request(
+                    &pinned,
+                    &state,
+                    &approved,
+                    correlation_id(),
+                    request(),
+                    (validated, &other),
+                )
+                .await,
+            Err(ModelCredentialReleaseError::CredentialPinMismatch)
+        ));
+        let revoked = evolve(state.clone().into(), &revoked_event(&registration))
+            .unwrap()
+            .into();
+        assert!(matches!(
+            service
+                .authorize_pinned_request(
+                    &pinned,
+                    &revoked,
+                    &approved,
+                    correlation_id(),
+                    request(),
+                    (validated, &digest),
+                )
+                .await,
+            Err(ModelCredentialReleaseError::IneligibleBinding)
+        ));
+        assert_eq!(fake.received().len(), 2, "{scheme:?}");
+    }
 }
 
 #[tokio::test]
@@ -417,17 +663,6 @@ async fn rejects_foreign_tenant_refs_and_changed_artifacts_before_exchange() {
             .release(&pinned, &active(&wrong_configuration), &endpoint, correlation_id())
             .await,
         Err(ModelCredentialReleaseError::MissingMapping)
-    ));
-    let unsupported = stored_registration(
-        "https://model-provider.example:8443/v1",
-        CUSTODY_REF,
-        v1alpha1::AuthorizationScheme::XGoogApiKey,
-    );
-    assert!(matches!(
-        service
-            .release(&pinned, &active(&unsupported), &endpoint, correlation_id())
-            .await,
-        Err(ModelCredentialReleaseError::UnsupportedAuthentication)
     ));
     let stale_mapping = ModelCredentialMapping::new(
         pinned.clone(),

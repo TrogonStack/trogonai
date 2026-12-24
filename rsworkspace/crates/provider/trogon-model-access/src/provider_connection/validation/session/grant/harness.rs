@@ -3,6 +3,7 @@
 mod completion;
 
 use super::super::oauth::OAuthReply;
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 use trogon_decider_runtime::StreamAppend;
 use trogon_session_store::AssistantOutcomeAuthority;
@@ -26,7 +27,7 @@ use trogonai_harness_types::{
 };
 
 use super::super::constants::{COMPLETION_METADATA_BYTES, MAX_CONVERSE_JSON_BYTES};
-use super::super::{PrimaryCompletionJournal, bedrock, journal::Scope};
+use super::super::{PrimaryCompletionJournal, bedrock, chat_completions, google, journal::Scope};
 use super::*;
 
 /// The driver identity and audience must come from the trusted deployment.
@@ -192,6 +193,11 @@ fn encode(
     }
     let bytes = match target {
         PrimaryTarget::Converse(_) => bedrock::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
+        PrimaryTarget::ChatCompletions(_, output_limit) => {
+            chat_completions::request_body(model, content, PRIMARY_MAX_OUTPUT_TOKENS, *output_limit)
+        }
+        PrimaryTarget::AnthropicMessages(_) => crate::provider_connection::messages::encode(model, content, true),
+        PrimaryTarget::GoogleGemini(_) => google::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS),
         PrimaryTarget::OAuth(super::PersonalProtocol::Messages) => {
             crate::provider_connection::messages::request_body(model, content)
         }
@@ -246,6 +252,130 @@ fn converse_events(mut body: trogonai_harness_host::http::ResponseBody) -> Event
         })
     };
     finite_events(read)
+}
+
+fn google_events(mut body: trogonai_harness_host::http::ResponseBody) -> EventStream {
+    let read = async move {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|_| uncertain())?;
+            if chunk.len() > MAX_CONVERSE_JSON_BYTES.saturating_sub(bytes.len()) {
+                return Err(uncertain());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let reply = google::decode_response(&bytes, PRIMARY_MAX_OUTPUT_TOKENS).ok_or_else(uncertain)?;
+        if reply.text.is_empty() || reply.text.len() > PRIMARY_MAX_TEXT_BYTES {
+            return Err(uncertain());
+        }
+        Ok(ProviderCompletion {
+            content: Some(reply.text),
+            finish_reason: Some(FinishReason::Stop),
+            usage: ProviderUsage {
+                input_tokens: Some(reply.input_tokens.into()),
+                output_tokens: Some(reply.output_tokens.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    finite_events(read)
+}
+
+struct ChatState {
+    body: trogonai_harness_host::http::ResponseBody,
+    validator: chat_completions::StreamValidator,
+    content: String,
+    finish_reason: Option<String>,
+    usage: Option<chat_completions::TokenUsage>,
+    pending: VecDeque<StreamEvent>,
+    done_seen: bool,
+    finished: bool,
+}
+
+fn chat_events(body: trogonai_harness_host::http::ResponseBody, model: &str) -> EventStream {
+    let state = ChatState {
+        body,
+        validator: chat_completions::StreamValidator::new(model),
+        content: String::new(),
+        finish_reason: None,
+        usage: None,
+        pending: VecDeque::new(),
+        done_seen: false,
+        finished: false,
+    };
+    Box::pin(stream::unfold(Some(state), |state| async move {
+        let mut state = state?;
+        loop {
+            if let Some(event) = state.pending.pop_front() {
+                return Some((Ok(event), Some(state)));
+            }
+            if state.finished {
+                return None;
+            }
+            match state.body.next().await {
+                Some(Ok(chunk)) => {
+                    let events = match state.validator.push(&chunk) {
+                        Ok(events) => events,
+                        Err(_) => return Some((Err(uncertain()), None)),
+                    };
+                    for event in events {
+                        if event.done {
+                            state.done_seen = true;
+                            continue;
+                        }
+                        if let Some(text) = event.content {
+                            if text.len() > PRIMARY_MAX_TEXT_BYTES.saturating_sub(state.content.len()) {
+                                return Some((Err(uncertain()), None));
+                            }
+                            state.content.push_str(&text);
+                            if !text.is_empty() {
+                                state.pending.push_back(StreamEvent::Content(text));
+                            }
+                        }
+                        if let Some(reason) = event.finish_reason {
+                            if state.finish_reason.as_deref().is_some_and(|prior| prior != reason) {
+                                return Some((Err(uncertain()), None));
+                            }
+                            state.finish_reason = Some(reason);
+                        }
+                        if let Some(usage) = event.usage {
+                            if state.usage.is_some() || usage.completion_tokens > PRIMARY_MAX_OUTPUT_TOKENS {
+                                return Some((Err(uncertain()), None));
+                            }
+                            state.usage = Some(usage);
+                        }
+                    }
+                }
+                Some(Err(_)) => return Some((Err(uncertain()), None)),
+                None => {
+                    if !state.done_seen || state.validator.finish().is_err() || state.content.trim().is_empty() {
+                        return Some((Err(uncertain()), None));
+                    }
+                    let finish_reason = state.finish_reason.as_deref().and_then(FinishReason::parse_legacy);
+                    let Some(finish_reason) = finish_reason else {
+                        return Some((Err(uncertain()), None));
+                    };
+                    let Some(usage) = state.usage.take() else {
+                        return Some((Err(uncertain()), None));
+                    };
+                    state
+                        .pending
+                        .push_back(StreamEvent::Finished(Box::new(ProviderCompletion {
+                            content: Some(std::mem::take(&mut state.content)),
+                            finish_reason: Some(finish_reason),
+                            usage: ProviderUsage {
+                                input_tokens: Some(usage.prompt_tokens),
+                                output_tokens: Some(usage.completion_tokens),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })));
+                    state.finished = true;
+                }
+            }
+        }
+    }))
 }
 
 fn finite_events(
@@ -363,6 +493,15 @@ where
                     Box::pin(bytes),
                     &grant.route.identity.primary().route.provider_model.value,
                 )),
+                PrimaryTarget::ChatCompletions(_, _) => Ok(chat_events(
+                    Box::pin(bytes),
+                    &grant.route.identity.primary().route.provider_model.value,
+                )),
+                PrimaryTarget::AnthropicMessages(_) => Ok(crate::provider_connection::messages::stream::events(
+                    Box::pin(bytes),
+                    &grant.route.identity.primary().route.provider_model.value,
+                )),
+                PrimaryTarget::GoogleGemini(_) => Ok(google_events(Box::pin(bytes))),
                 PrimaryTarget::Converse(_) => Ok(converse_events(Box::pin(bytes))),
                 PrimaryTarget::OAuth(_) | PrimaryTarget::OAuthStream(_) => {
                     Err(DispatchError::Admission(GrantError::Denied))

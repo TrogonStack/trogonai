@@ -67,6 +67,297 @@ fn derives_the_exact_native_endpoint_from_active_model_configuration() {
 }
 
 #[test]
+fn derives_the_exact_anthropic_messages_endpoint_and_protocol_headers() {
+    let binding_configuration = v1alpha1::CredentialBindingConfiguration {
+        contract_version: "1".to_owned(),
+        authentication: Some(
+            v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                v1alpha1::StoredApiKeyAuthentication {
+                    secret_ref: MessageField::some(v1alpha1::SecretRef {
+                        value: "secret://providers/anthropic/binding-1".to_owned(),
+                    }),
+                    authorization: EnumValue::from(v1alpha1::AuthorizationScheme::XApiKey),
+                },
+            )),
+        ),
+    };
+    let state = ProviderConnectionState::from(state_v1::State {
+        state: Some(state_v1::state::State::Present(Box::new(
+            state_v1::ProviderConnection {
+                lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                    eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                    ..Default::default()
+                }),
+                configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                    provider: MessageField::some(v1alpha1::ProviderId {
+                        value: "anthropic".to_owned(),
+                    }),
+                    access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                    endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                            v1alpha1::NetworkEndpoint {
+                                base_url: "https://api.anthropic.com".to_owned(),
+                            },
+                        ))),
+                    }),
+                    allowed_models: vec![v1alpha1::ProviderModelOffering {
+                        identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                            value: "claude-sonnet-4-5-20250929".to_owned(),
+                        }),
+                        ..Default::default()
+                    }],
+                    supported_protocols: vec![EnumValue::from(v1alpha1::ProviderProtocol::AnthropicMessages)],
+                    ..Default::default()
+                }),
+                bindings: vec![state_v1::BindingState {
+                    lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                    binding: MessageField::some(v1alpha1::CredentialBinding {
+                        id: MessageField::some(v1alpha1::CredentialBindingId {
+                            value: "binding-1".to_owned(),
+                        }),
+                        configuration: MessageField::some(binding_configuration),
+                        ..Default::default()
+                    }),
+                }],
+                ..Default::default()
+            },
+        ))),
+    });
+    let model = "claude-sonnet-4-5-20250929";
+    assert_eq!(
+        configured_uri(&state, model, true).unwrap(),
+        "https://api.anthropic.com/v1/messages".parse::<Uri>().unwrap()
+    );
+    assert_eq!(
+        configured_anthropic_uri(&state, model).unwrap(),
+        configured_uri(&state, model, true).unwrap()
+    );
+    let request = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 256,
+        "stream": true
+    });
+    let (uri, headers) = request_endpoint(&state, model, &serde_json::to_vec(&request).unwrap()).unwrap();
+    assert_eq!(uri, "https://api.anthropic.com/v1/messages".parse::<Uri>().unwrap());
+    assert_eq!(headers["anthropic-version"], "2023-06-01");
+    assert_eq!(headers[ACCEPT], "text/event-stream");
+    assert_eq!(headers[CONTENT_TYPE], "application/json");
+    assert!(headers.get("x-api-key").is_none());
+    assert!(matches!(
+        request_endpoint(&state, model, br#"{}"#),
+        Err(ModelRequestError::InvalidRequest)
+    ));
+}
+
+#[test]
+fn derives_the_exact_google_gemini_stream_endpoint_and_protocol_headers() {
+    let binding_configuration = v1alpha1::CredentialBindingConfiguration {
+        contract_version: "1".to_owned(),
+        authentication: Some(
+            v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                v1alpha1::StoredApiKeyAuthentication {
+                    secret_ref: MessageField::some(v1alpha1::SecretRef {
+                        value: "secret://providers/google-gemini/binding-1".to_owned(),
+                    }),
+                    authorization: EnumValue::from(v1alpha1::AuthorizationScheme::XGoogApiKey),
+                },
+            )),
+        ),
+    };
+    let state = ProviderConnectionState::from(state_v1::State {
+        state: Some(state_v1::state::State::Present(Box::new(
+            state_v1::ProviderConnection {
+                lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                    eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                    ..Default::default()
+                }),
+                configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                    provider: MessageField::some(v1alpha1::ProviderId {
+                        value: "google-gemini".to_owned(),
+                    }),
+                    access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                    endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                            v1alpha1::NetworkEndpoint {
+                                base_url: "https://generativelanguage.googleapis.com/v1beta".to_owned(),
+                            },
+                        ))),
+                    }),
+                    allowed_models: vec![v1alpha1::ProviderModelOffering {
+                        identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                            value: "gemini-2.5-flash".to_owned(),
+                        }),
+                        ..Default::default()
+                    }],
+                    supported_protocols: vec![EnumValue::from(v1alpha1::ProviderProtocol::GeminiGenerateContent)],
+                    ..Default::default()
+                }),
+                bindings: vec![state_v1::BindingState {
+                    lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                    binding: MessageField::some(v1alpha1::CredentialBinding {
+                        id: MessageField::some(v1alpha1::CredentialBindingId {
+                            value: "binding-1".to_owned(),
+                        }),
+                        configuration: MessageField::some(binding_configuration),
+                        ..Default::default()
+                    }),
+                }],
+                ..Default::default()
+            },
+        ))),
+    });
+    let model = "gemini-2.5-flash";
+    assert_eq!(
+        configured_google_uri(&state, model).unwrap(),
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            .parse::<Uri>()
+            .unwrap()
+    );
+    let request = serde_json::json!({
+        "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+        "generationConfig": {"maxOutputTokens": 256}
+    });
+    let (uri, headers) = request_endpoint(&state, model, &serde_json::to_vec(&request).unwrap()).unwrap();
+    assert_eq!(uri, configured_google_uri(&state, model).unwrap());
+    assert_eq!(headers[ACCEPT], "text/event-stream");
+    assert_eq!(headers[CONTENT_TYPE], "application/json");
+    assert!(headers.get("x-goog-api-key").is_none());
+    assert!(matches!(
+        request_endpoint(&state, model, br#"{}"#),
+        Err(ModelRequestError::InvalidRequest)
+    ));
+}
+
+#[test]
+fn managed_drivers_refuse_unreviewed_destinations_and_models() {
+    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| {
+        ProviderConnectionState::from(state_v1::State {
+            state: Some(state_v1::state::State::Present(Box::new(
+                state_v1::ProviderConnection {
+                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                        ..Default::default()
+                    }),
+                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                        provider: MessageField::some(v1alpha1::ProviderId {
+                            value: provider.to_owned(),
+                        }),
+                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                                v1alpha1::NetworkEndpoint {
+                                    base_url: base_url.to_owned(),
+                                },
+                            ))),
+                        }),
+                        allowed_models: vec![v1alpha1::ProviderModelOffering {
+                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                                value: model.to_owned(),
+                            }),
+                            ..Default::default()
+                        }],
+                        supported_protocols: vec![EnumValue::from(protocol)],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ))),
+        })
+    };
+    let openai = |base_url: &str| {
+        configured_uri(
+            &state(
+                "openai",
+                v1alpha1::ProviderProtocol::OpenaiResponses,
+                base_url,
+                "gpt-4.1",
+            ),
+            "gpt-4.1",
+            false,
+        )
+    };
+    assert_eq!(
+        openai("https://api.openai.com/v1").unwrap(),
+        "https://api.openai.com/v1/responses".parse::<Uri>().unwrap()
+    );
+    for base_url in ["https://provider.example/v1", "https://api.openai.com/other"] {
+        assert!(
+            matches!(openai(base_url), Err(ModelRequestError::RouteDenied)),
+            "{base_url}"
+        );
+    }
+
+    let legacy = "claude-3-7-sonnet-20250219";
+    assert!(matches!(
+        configured_uri(
+            &state(
+                "anthropic",
+                v1alpha1::ProviderProtocol::AnthropicMessages,
+                "https://api.anthropic.com",
+                legacy,
+            ),
+            legacy,
+            false,
+        ),
+        Err(ModelRequestError::RouteDenied)
+    ));
+}
+
+#[test]
+fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
+    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
+
+    let supports = |provider: &str, protocol: Protocol, scheme: Scheme| {
+        let authentication = v1alpha1::StoredApiKeyAuthentication {
+            authorization: EnumValue::from(scheme),
+            ..Default::default()
+        };
+        let configuration = v1alpha1::ProviderConnectionConfiguration {
+            provider: MessageField::some(v1alpha1::ProviderId {
+                value: provider.to_owned(),
+            }),
+            supported_protocols: vec![EnumValue::from(protocol)],
+            ..Default::default()
+        };
+        let connection = state_v1::ProviderConnection {
+            lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+            bindings: vec![state_v1::BindingState {
+                lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                binding: MessageField::some(v1alpha1::CredentialBinding {
+                    configuration: MessageField::some(v1alpha1::CredentialBindingConfiguration {
+                        authentication: Some(
+                            v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                                authentication,
+                            )),
+                        ),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        };
+        configured_driver_supports_binding(&connection, &configuration)
+    };
+
+    for (provider, protocol, reviewed) in [
+        ("openai", Protocol::OpenaiResponses, Scheme::BearerToken),
+        ("bedrock", Protocol::BedrockConverse, Scheme::BearerToken),
+        ("anthropic", Protocol::AnthropicMessages, Scheme::XApiKey),
+        ("google-gemini", Protocol::GeminiGenerateContent, Scheme::XGoogApiKey),
+    ] {
+        assert!(supports(provider, protocol, reviewed), "{provider}");
+        for scheme in [Scheme::HecToken, Scheme::CloudflareAiGateway] {
+            assert!(!supports(provider, protocol, scheme), "{provider} {scheme:?}");
+        }
+    }
+}
+
+#[test]
 fn parses_a_custody_provisioned_route_with_no_material_field() {
     let tenant = KeyPair::new_account().public_key();
     let service_xkey = XKey::new().public_key();
@@ -128,4 +419,22 @@ fn registration_preview_requires_the_target_connection_and_responses_protocol() 
         configured_responses_uri(&pending, &target.model),
         Err(ModelRequestError::RouteDenied)
     ));
+}
+
+#[test]
+fn response_media_types_are_protocol_specific_and_parameter_tolerant() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    assert!(content_type_is(&headers, "text/event-stream"));
+    assert!(!content_type_is(&headers, "application/json"));
+
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    assert!(content_type_is(&headers, "application/json"));
+    assert!(!content_type_is(&headers, "text/event-stream"));
 }

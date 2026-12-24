@@ -22,21 +22,39 @@ where the row uses a real external provider.
 | `Not implemented` | The choice is named by the contract, but no managed driver or release path exists. |
 | `Pending evidence` | Source or local fixtures exist, but process, hosted or real-provider acceptance is not established. |
 
-The current end-to-end managed implementation still accepts only a stored API
-key with bearer authorization. The release layer additionally supports
-`x-api-key`, but custody inventory and enrollment have not admitted that scheme.
-The bearer path requires managed access scope and injects an `Authorization:
-Bearer` header through the custody release path in
-`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs:523-543`.
-Managed route dispatch currently accepts only OpenAI Responses and Bedrock
-Converse in
+## Current managed rows
+
+Each row binds one provider, protocol, endpoint, model catalog scope,
+authentication method and authorization scheme. Combinations absent from this
+table are refused until they receive their own driver and evidence.
+
+| Provider | Protocol | Endpoint, region and model scope | Authentication | Authorization | Status | Evidence boundary |
+| --- | --- | --- | --- | --- | --- | --- |
+| OpenAI | Responses | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming. Rotation or revocation fencing and hosted provider acceptance remain open |
+| OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation are locally covered. Hosted provider acceptance and broader Chat Completions features remain open |
+| Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and local fixtures. Hosted provider acceptance and broader Messages features remain open |
+| Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and managed dispatch are locally covered. Hosted provider acceptance remains open |
+| Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming lifecycle. Hosted provider acceptance remains open |
+
+The current managed implementation accepts stored API keys with bearer
+authorization for OpenAI Responses, OpenAI Chat Completions and Bedrock
+Converse, `x-api-key` for the reviewed Anthropic Messages route and
+`x-goog-api-key` for the reviewed Gemini route. Provider-specific compatibility
+beyond those rows, process acceptance and hosted provider evidence remain open.
+The bearer path
+requires managed access scope and injects an `Authorization: Bearer` header
+through the custody release path in
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs:558-580`.
+Managed route dispatch currently accepts OpenAI Responses, OpenAI Chat
+Completions, Bedrock Converse, the reviewed Anthropic Messages route and the
+reviewed Gemini `generateContent` route in
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session.rs:440-489`.
 
 ## Authentication methods
 
 | Authentication method | Current status | Current runtime scope | Work required |
 | --- | --- | --- | --- |
-| Stored credential | `MVP runtime` | Stored API key plus bearer authorization for the managed OpenAI Responses and Bedrock Converse routes | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
+| Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions and Bedrock Converse, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
 | Subscription | `Authoring only` | Provider-management authoring preserves a client-owned subscription choice | Define client-owned subscription forwarding and provider-specific lifecycle without platform-token fallback |
 | Passthrough | `Authoring only` | Provider-management authoring preserves caller credential forwarding | Authenticate the caller, forward only the permitted credential and prove omission, mismatch and revocation behavior |
 | No authentication | `Authoring only` | Binding validation permits no credential only for a deployment-local endpoint shape | Define the approved no-auth endpoint policy or narrow the advertised capability, then prove egress and no-injection behavior |
@@ -53,28 +71,39 @@ runtime paths and do not change the managed status above.
 
 | Authorization scheme | Current status | Current managed use | Work required |
 | --- | --- | --- | --- |
-| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses and Bedrock Converse | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
-| `x-api-key` | `Partial` | The release layer injects a sensitive `x-api-key` header, but custody inventory and enrollment still reject the scheme before managed routing | Admit the scheme through inventory and enrollment, then prove provider compatibility and hosted lifecycle behavior |
-| `x-goog-api-key` | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Implement exact header injection, provider compatibility and negative tests |
-| HEC token | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Define the driver-owned presentation and implement release, redaction and lifecycle checks |
-| Cloudflare AI Gateway | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Define the driver-owned presentation and implement endpoint, header and lifecycle checks |
+| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions and Bedrock Converse | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
+| `x-api-key` | `MVP runtime` | Anthropic Messages uses a sensitive `x-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to other compatible providers |
+| `x-goog-api-key` | `MVP runtime` | Gemini `generateContent` uses a sensitive `x-goog-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to Google `generateContent` and `rawPredict` rows |
+| HEC token | `Partial` | Typed release injects `Authorization: Splunk <value>`; no managed HEC-compatible protocol driver exists | Define the supported provider row, inventory policy and lifecycle checks |
+| Cloudflare AI Gateway | `Partial` | Typed release injects `cf-aig-authorization: Bearer <value>`; gateway-only modes and dispatch remain unimplemented | Implement gateway authentication modes, endpoint policy and lifecycle evidence |
 
 The authorization enum in
 `proto/trogonai/model_access/provider_connections/v1alpha1/protocol.proto:29-39`
 is explicitly descriptive until a driver defines wire spelling, precedence and
 protocol compatibility.
 
+The typed release layer currently covers these exact wire presentations. Their
+presence in this table does not admit a provider route.
+
+| Scheme | Wire presentation |
+| --- | --- |
+| Bearer token | `Authorization: Bearer <value>` |
+| `x-api-key` | `x-api-key: <value>` |
+| `x-goog-api-key` | `x-goog-api-key: <value>` |
+| HEC token | `Authorization: Splunk <value>` |
+| Cloudflare AI Gateway | `cf-aig-authorization: Bearer <value>` |
+
 ## Protocols
 
 | Protocol | Managed provider-connection status | Separate path | Current scope or gap |
 | --- | --- | --- | --- |
-| OpenAI Chat Completions | `Not implemented` | None recorded | Add request, response, streaming, count, error and output-limit handling |
-| OpenAI Responses | `MVP runtime` | Personal OAuth Responses | Managed route is limited to the reviewed OpenAI endpoint and bearer release. Prove other applicable credential modes and hosted acceptance |
-| Anthropic Messages | `Not implemented` | Personal OAuth Messages | Add a managed driver with provider-specific headers, streaming, tools, count and credential compatibility |
-| Gemini `generateContent` | `Not implemented` | None recorded | Add request, response, streaming and credential compatibility |
+| OpenAI Chat Completions | `MVP runtime` | None recorded | Complete process and hosted acceptance, then extend model limits, tools and count behavior |
+| OpenAI Responses | `MVP runtime` | Personal OAuth Responses | Managed route is limited to the reviewed OpenAI endpoint. Bearer is the qualified managed scheme. Other authorization schemes still need provider compatibility and hosted acceptance |
+| Anthropic Messages | `MVP runtime` | Personal OAuth Messages | Complete process and hosted acceptance, then add tools, count behavior and additional credential compatibility |
+| Gemini `generateContent` | `MVP runtime` | None recorded | Complete process and hosted acceptance, then add streaming semantics and OAuth compatibility |
 | Bedrock `InvokeModel` | `Not implemented` | None recorded | Add the protocol driver and the approved AWS identity or credential path |
-| Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro and the bearer release path. Generalize model, region and applicable credential support |
-| Google `generateContent` | `Not implemented` | None recorded | Add request, response, streaming and credential compatibility |
+| Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro and the qualified bearer release path. Generalize model, region and applicable credential support |
+| Google `generateContent` | `Not implemented` | None recorded | This is the separate Google protocol enum. The current Gemini row targets the public Generative Language API and does not implement this protocol. Add its endpoint, request, response, streaming and credential compatibility |
 | Google `rawPredict` | `Not implemented` | None recorded | Add endpoint, body, response and credential compatibility |
 
 The protocol vocabulary in
@@ -88,25 +117,33 @@ credential compatibility and acceptance evidence exist.
 | Provider endpoint | Current status | Current runtime scope | Work required |
 | --- | --- | --- | --- |
 | OpenAI | `MVP runtime` | `https://api.openai.com/v1` | Add the remaining protocols and credential modes, then qualify the live managed route |
+| Anthropic | `MVP runtime` | `https://api.anthropic.com`, reviewed static `x-api-key` enrollment policy | Add hosted evidence and broader Messages features |
+| Google Gemini | `MVP runtime` | `https://generativelanguage.googleapis.com/v1beta`, reviewed static `x-goog-api-key` enrollment policy | Add hosted evidence and Google `generateContent` or `rawPredict` rows |
 | Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro Converse | Add InvokeModel, additional reviewed models or regions and applicable identity paths |
 | Other declared or future providers | `Not implemented` | No enrolled endpoint in the current provider-key inventory | Add reviewed endpoint inventory, model catalog pins, egress policy and provider-specific drivers |
 
-The current enrollment inventory contains only OpenAI and Bedrock `us-east-1`
-in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provider_endpoint.rs:5-49`.
+The current enrollment inventory contains OpenAI, Anthropic Messages, Google Gemini and Bedrock `us-east-1`
+in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provider_endpoint.rs:5-61`.
 
 ## Ordered implementation backlog
 
 ### Matrix and contracts
 
-- [ ] Keep this matrix aligned with the protobuf enums and provider-management authoring contract.
+- [x] Keep this matrix aligned with the protobuf enums and provider-management authoring contract.
 - [ ] Add a row for each provider, protocol, authentication method, authorization scheme, endpoint, region and model combination that the product intends to support.
 - [ ] Mark semantically invalid combinations as `not applicable` and make them fail closed. Do not silently fall back to bearer or another credential mode.
-- [ ] Define row-level evidence fields for driver, release location, tests, process acceptance, hosted acceptance and lifecycle behavior.
+- [x] Define row-level evidence fields for driver, release location, tests, process acceptance, hosted acceptance and lifecycle behavior.
 
 ### Typed credential release
 
-- [ ] Replace bearer-only extraction with a typed credential presentation and release plan.
-- [ ] Complete exact injection behavior for the remaining schemes and wire `x-api-key` through inventory and enrollment.
+- [x] Replace bearer-only extraction with a typed credential presentation and release plan for bearer and `x-api-key`.
+- [x] Wire `x-api-key` through the typed release layer and local custody inventory tests.
+- [x] Define and test exact injection behavior for `x-goog-api-key`, HEC and Cloudflare AI Gateway.
+- [x] Add the reviewed Anthropic Messages static enrollment policy for `x-api-key`.
+- [x] Admit `x-api-key` and `x-goog-api-key` through compatible custody inventory, enrollment and provider drivers.
+- [ ] Admit HEC and Cloudflare AI Gateway through compatible custody inventory and provider or gateway drivers.
+- [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent` and Bedrock Converse driver pairs.
+- [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
 - [ ] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, rotation, revocation and version pins for every scheme.
 - [ ] Add negative tests for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked material.
 
@@ -122,9 +159,9 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 ### Protocol and provider drivers
 
 - [ ] Generalize OpenAI Responses beyond the current managed MVP.
-- [ ] Add OpenAI Chat Completions.
-- [ ] Add managed Anthropic Messages.
-- [ ] Add Gemini `generateContent`.
+- [x] Add OpenAI Chat Completions.
+- [x] Add managed Anthropic Messages.
+- [x] Add Gemini `generateContent`.
 - [ ] Add Bedrock `InvokeModel`.
 - [ ] Generalize Bedrock Converse beyond Nova Micro in `us-east-1`.
 - [ ] Add Google `generateContent`.
@@ -140,7 +177,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [ ] Add contract and matrix tests for every supported row and explicit refusal tests for every unsupported row.
 - [ ] Run process acceptance with real JetStream, independent restore fencing, OpenBao KV and Transit and a deterministic OAuth provider fixture.
 - [ ] Run hosted acceptance for each supported provider and protocol, including finite responses, streaming, counts, tools, rotation, expiry, refresh, replay, lost-response recovery, disconnect and unauthorized denial.
-- [ ] Repair and rerun `mise run check:provider-management`; a validation worker failure is not runtime qualification.
+- [x] Run `mise run check:provider-management`; the current schema, Protovalidate and provider-management combination suites pass. This check does not replace managed-route or hosted-provider qualification.
 - [ ] Update the schema comments and reader documentation whenever a row changes status.
 
 ## Completion rule

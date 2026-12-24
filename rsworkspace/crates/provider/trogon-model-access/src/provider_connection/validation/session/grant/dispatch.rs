@@ -35,6 +35,9 @@ impl PrimaryTarget {
     pub(super) fn direct_endpoint(&self) -> Result<(Uri, &'static str), GrantError> {
         match self {
             Self::Responses => Ok((Uri::from_static(OPENAI_RESPONSES_URI), "text/event-stream")),
+            Self::ChatCompletions(uri, _) => Ok((uri.clone(), "text/event-stream")),
+            Self::AnthropicMessages(uri) => Ok((uri.clone(), "text/event-stream")),
+            Self::GoogleGemini(uri) => Ok((uri.clone(), "application/json")),
             Self::Converse(uri) => Ok((uri.clone(), "application/json")),
             Self::OAuth(_) | Self::OAuthStream(_) => Err(GrantError::Denied),
         }
@@ -175,6 +178,11 @@ where
             ))
             .await?
             .map_err(|_| DispatchError::Custody)?;
+        let authorized = if matches!(self.ticket.target, PrimaryTarget::AnthropicMessages(_)) {
+            authorized.with_anthropic_version()
+        } else {
+            authorized
+        };
 
         // A release may overlap Session cancellation or provider revocation.
         self.revalidate_invocation(invocation.id).await?;
