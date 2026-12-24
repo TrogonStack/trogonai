@@ -11,7 +11,7 @@ use crate::docker::constants::{
     SIDECAR_READY_POLL, SIDECAR_READY_TIMEOUT, SIDECAR_TMPFS_OPTIONS, WORKLOAD_NO_PROXY, WORKLOAD_NO_PROXY_ENV,
     WORKLOAD_PROXY_ENV, WORKLOAD_PROXY_USER,
 };
-use crate::local_docker_sidecar_launch::EgressSidecarLaunch;
+use crate::local_docker_sidecar_launch::{EgressSidecarLaunch, EgressSidecarPlacement};
 use crate::local_docker_sidecar_ready::SidecarReadyMarker;
 use crate::{
     ContainerHardening, ContainerRunSpec, DockerError, EgressProxyToken, EgressRulesError, EgressViolationEvents,
@@ -62,8 +62,7 @@ async fn write_policy_file(dir: &Path, policy_json: &str) -> Result<PathBuf, Doc
 impl LocalDockerProvider {
     pub(crate) async fn launch_egress_sidecar(
         &self,
-        container_name: &str,
-        sandbox_container_id: &str,
+        placement: EgressSidecarPlacement<'_>,
         policy: &NetworkPolicy,
         ca_host_path: Option<&Path>,
         lease_id: Option<&LeaseId>,
@@ -109,13 +108,13 @@ impl LocalDockerProvider {
         let proxy_uid = ProxyUid::EGRESS_PROXY;
 
         let sidecar_spec = ContainerRunSpec {
-            name: format!("{container_name}-egress-proxy"),
+            name: format!("{}-egress-proxy", placement.container_name),
             image: self.egress_proxy_image.clone(),
             memory_mib: 128,
             cpu: 0.25,
             env,
             binds,
-            network_mode: format!("container:{sandbox_container_id}"),
+            network_mode: placement.network_mode.to_string(),
             entrypoint_override: Some(vec![]),
             cmd_override: Some(vec![
                 "sh".to_string(),
@@ -140,7 +139,7 @@ impl LocalDockerProvider {
             },
             disk_mib: None,
             cap_drop: vec!["ALL".to_string()],
-            exposed_ports: vec![],
+            exposed_ports: placement.exposed_ports.to_vec(),
             labels: self.owner_labels(
                 "egress-sidecar",
                 lease_id.map(LeaseId::as_str),
@@ -153,8 +152,8 @@ impl LocalDockerProvider {
             .create_and_start(sidecar_spec)
             .await
             .map_err(|error| error.during("docker run failed for egress sidecar"));
-        let container_id = match started {
-            Ok(started) => started.container_id,
+        let (container_id, port_endpoints) = match started {
+            Ok(started) => (started.container_id, started.port_endpoints),
             Err(error) => {
                 ready.remove().await;
                 return Err(error);
@@ -173,6 +172,7 @@ impl LocalDockerProvider {
         Ok(EgressSidecarLaunch {
             container_id,
             policy_file_path,
+            port_endpoints,
         })
     }
 

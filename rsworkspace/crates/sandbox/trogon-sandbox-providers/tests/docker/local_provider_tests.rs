@@ -264,8 +264,11 @@ async fn user_defined_policy_launches_a_sidecar_and_cancel_kills_both() -> TestR
 
         let creates = daemon.create_requests();
         assert_eq!(creates.len(), 2);
-        let workload = &creates[0].1;
-        assert_eq!(workload["HostConfig"]["NetworkMode"], "bridge");
+        let sidecar = &creates[0].1;
+        let workload = &creates[1].1;
+        let sidecar_id = format!("id-{}", creates[0].0);
+        assert_eq!(sidecar["HostConfig"]["NetworkMode"], "bridge");
+        assert_eq!(workload["HostConfig"]["NetworkMode"], format!("container:{sidecar_id}"));
         assert!(env_of(workload).iter().any(|entry| entry.starts_with("SSL_CERT_FILE=")));
         assert!(
             binds_of(workload)
@@ -275,7 +278,6 @@ async fn user_defined_policy_launches_a_sidecar_and_cancel_kills_both() -> TestR
         let dropped = strings(&workload["HostConfig"]["CapDrop"]);
         assert!(dropped.contains(&"SETUID".to_string()));
 
-        let sidecar = &creates[1].1;
         assert_eq!(sidecar["Image"], SIDECAR_IMAGE);
         assert_eq!(sidecar["User"], "0");
         assert_eq!(sidecar["Labels"][DOCKER_LABEL_ROLE], "egress-sidecar");
@@ -308,7 +310,7 @@ async fn passthrough_policy_does_not_touch_the_workload_trust_store() -> TestRes
         let handle = provider.launch(spec).await?;
         let creates = daemon.create_requests();
         assert!(
-            !env_of(&creates[0].1)
+            !env_of(&creates[1].1)
                 .iter()
                 .any(|entry| entry.starts_with("SSL_CERT_FILE="))
         );
@@ -338,15 +340,20 @@ async fn the_proxy_uid_cannot_run_a_workload_behind_the_sidecar() -> TestResult 
 }
 
 #[tokio::test]
-async fn sidecar_failure_kills_the_workload() -> TestResult {
+async fn sidecar_failure_never_creates_or_starts_the_workload() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, provider) = provider().await?;
         daemon.fail_sidecars();
         let mut spec = sample::spec();
+        spec.boot_mode = trogon_sandbox_contract::BootMode::EntrypointDefault;
         spec.network_policy = Some(sample::passthrough_policy()?);
         let result = provider.launch(spec).await;
         assert!(is_docker_error(&result));
-        assert_eq!(daemon.requests_matching("/kill").len(), 1);
+        let creates = daemon.create_requests();
+        assert_eq!(creates.len(), 1);
+        assert!(creates[0].0.ends_with("-egress-proxy"));
+        assert_eq!(daemon.requests_matching("/start").len(), 0);
+        assert_eq!(daemon.requests_matching("/kill").len(), 0);
         Ok(())
     })
     .await?
@@ -356,12 +363,107 @@ async fn sidecar_failure_kills_the_workload() -> TestResult {
 async fn sidecar_failure_with_a_failing_kill_still_reports_the_launch_error() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, provider) = provider().await?;
-        daemon.fail_sidecars();
+        daemon.fail_sidecar_rules();
         daemon.fail_kills();
         let mut spec = sample::spec();
         spec.network_policy = Some(sample::passthrough_policy()?);
         let result = provider.launch(spec).await;
         assert!(is_docker_error(&result));
+        let creates = daemon.create_requests();
+        assert_eq!(creates.len(), 1);
+        assert!(creates[0].0.ends_with("-egress-proxy"));
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn the_sidecar_firewall_is_ready_before_the_workload_is_created_or_started() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, provider) = provider().await?;
+        let mut spec = sample::spec();
+        spec.boot_mode = trogon_sandbox_contract::BootMode::EntrypointDefault;
+        spec.network_policy = Some(sample::passthrough_policy()?);
+        spec.exposed_ports = vec![80];
+        let handle = provider.launch(spec).await?;
+
+        let creates = daemon.create_requests();
+        assert_eq!(creates.len(), 2);
+        let sidecar_name = creates[0].0.clone();
+        let workload_name = creates[1].0.clone();
+        assert!(sidecar_name.ends_with("-egress-proxy"));
+        assert!(!workload_name.ends_with("-egress-proxy"));
+        let sidecar_id = format!("id-{sidecar_name}");
+        let workload_id = format!("id-{workload_name}");
+        assert_eq!(handle.id(), workload_id);
+        assert_eq!(handle.sidecar_id(), Some(sidecar_id.as_str()));
+        assert_eq!(creates[0].1["HostConfig"]["NetworkMode"], "bridge");
+        assert_eq!(
+            creates[1].1["HostConfig"]["NetworkMode"],
+            format!("container:{sidecar_id}")
+        );
+        assert_eq!(creates[0].1["HostConfig"]["PortBindings"]["80/tcp"][0]["HostPort"], "0");
+        assert!(creates[1].1["HostConfig"]["PortBindings"].is_null());
+        assert_eq!(
+            handle.port_endpoints().get(&80).map(String::as_str),
+            Some("127.0.0.1:380")
+        );
+
+        let mut order = Vec::new();
+        for request in daemon.requests() {
+            if request.method == "POST" && request.target.contains("/containers/create") {
+                if let Some(name) = request
+                    .target
+                    .split("name=")
+                    .nth(1)
+                    .and_then(|query| query.split('&').next())
+                    && name.starts_with("sandbox-")
+                {
+                    order.push(format!("create:{name}"));
+                }
+            } else if request.method == "POST" && request.target.contains("/start") {
+                for (label, id) in [("sidecar", &sidecar_id), ("workload", &workload_id)] {
+                    if request.target.contains(&format!("/containers/{id}/start")) {
+                        order.push(format!("start:{label}"));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            order,
+            vec![
+                format!("create:{sidecar_name}"),
+                "start:sidecar".to_string(),
+                format!("create:{workload_name}"),
+                "start:workload".to_string(),
+            ]
+        );
+
+        if let Some(path) = handle.policy_file_path() {
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn workload_start_failure_kills_the_sidecar() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, provider) = provider().await?;
+        daemon.fail_workload_starts();
+        let mut spec = sample::spec();
+        spec.network_policy = Some(sample::passthrough_policy()?);
+        let result = provider.launch(spec).await;
+        assert!(is_docker_error(&result));
+        assert_eq!(daemon.create_requests().len(), 2);
+        let killed: Vec<String> = daemon
+            .requests_matching("/kill")
+            .into_iter()
+            .map(|request| request.target)
+            .collect();
+        assert_eq!(killed.len(), 1, "the sidecar must be killed: {killed:?}");
+        assert!(killed[0].contains("-egress-proxy"));
         Ok(())
     })
     .await?
@@ -385,7 +487,7 @@ async fn the_sidecar_rejects_non_tcp_egress_on_both_families_before_the_proxy_st
         let mut spec = sample::spec();
         spec.network_policy = Some(sample::passthrough_policy()?);
         let handle = provider.launch(spec).await?;
-        let script = sidecar_script(&daemon.create_requests()[1].1);
+        let script = sidecar_script(&daemon.create_requests()[0].1);
         let proxy_start = script
             .find("exec setpriv")
             .ok_or("the sidecar never starts the proxy")?;
@@ -416,7 +518,7 @@ async fn the_workload_reaches_names_through_the_proxy_it_is_pointed_at() -> Test
         spec.network_policy = Some(sample::passthrough_policy()?);
         let handle = provider.launch(spec).await?;
         let creates = daemon.create_requests();
-        let (workload, sidecar) = (&creates[0].1, &creates[1].1);
+        let (sidecar, workload) = (&creates[0].1, &creates[1].1);
 
         assert_eq!(
             env_value(sidecar, "EGRESS_PROXY_MUX_LISTEN_ADDR").as_deref(),
@@ -456,8 +558,8 @@ async fn each_lease_gets_its_own_proxy_token() -> TestResult {
             }
         }
         let creates = daemon.create_requests();
-        let first = env_value(&creates[1].1, "EGRESS_PROXY_MUX_TOKEN");
-        let second = env_value(&creates[3].1, "EGRESS_PROXY_MUX_TOKEN");
+        let first = env_value(&creates[0].1, "EGRESS_PROXY_MUX_TOKEN");
+        let second = env_value(&creates[2].1, "EGRESS_PROXY_MUX_TOKEN");
         assert!(first.is_some());
         assert_ne!(first, second);
         Ok(())
@@ -477,13 +579,16 @@ async fn a_sidecar_that_cannot_install_its_rules_fails_the_launch_closed() -> Te
             is_docker_error(&result),
             "the launch must fail when the rules are not installed"
         );
+        let creates = daemon.create_requests();
+        assert_eq!(creates.len(), 1, "the workload must never be created");
+        assert!(creates[0].0.ends_with("-egress-proxy"));
         let killed: Vec<String> = daemon
             .requests_matching("/kill")
             .into_iter()
             .map(|request| request.target)
             .collect();
-        assert_eq!(killed.len(), 2, "both containers must be killed: {killed:?}");
-        assert!(killed.iter().any(|target| target.contains("-egress-proxy")));
+        assert_eq!(killed.len(), 1, "the sidecar must be killed: {killed:?}");
+        assert!(killed[0].contains("-egress-proxy"));
         Ok(())
     })
     .await?
