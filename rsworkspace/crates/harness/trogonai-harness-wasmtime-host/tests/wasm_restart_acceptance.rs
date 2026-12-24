@@ -197,6 +197,27 @@ impl Typed {
     async fn open(disk: &Disk, backend: Arc<dyn SessionBackend>, provider: Arc<Provider>) -> anyhow::Result<Self> {
         let engine = engine()?;
         let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
+        Self::open_component(disk, backend, provider, engine, component).await
+    }
+
+    async fn open_precompiled(
+        disk: &Disk,
+        backend: Arc<dyn SessionBackend>,
+        provider: Arc<Provider>,
+        component_digest: &str,
+    ) -> anyhow::Result<Self> {
+        let engine = engine()?;
+        let component = support::load_embed_for_worker(&engine, &disk.root, component_digest)?;
+        Self::open_component(disk, backend, provider, engine, component).await
+    }
+
+    async fn open_component(
+        disk: &Disk,
+        backend: Arc<dyn SessionBackend>,
+        provider: Arc<Provider>,
+        engine: wasmtime::Engine,
+        component: Component,
+    ) -> anyhow::Result<Self> {
         let capabilities = NativeCapabilityOptions::default()
             .with_workspace_info(disk.info())
             .with_tool_roles(disk.roles().await?);
@@ -617,6 +638,7 @@ fn restart_subprocess_worker() -> anyhow::Result<()> {
         workspace: root.join("workspace"),
         root,
     });
+    let component_digest = std::env::var(support::WORKER_COMPONENT_DIGEST_ENV)?;
     let after_effect = std::env::var_os(WORKER_EFFECT).is_some();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -628,7 +650,7 @@ fn restart_subprocess_worker() -> anyhow::Result<()> {
             } else {
                 Reply::Hold(ready)
             });
-            let mut typed = Typed::open(&disk, disk.backend().await?, provider).await?;
+            let mut typed = Typed::open_precompiled(&disk, disk.backend().await?, provider, &component_digest).await?;
             std::fs::write(disk.root.join("session-id"), &typed.id)?;
             assert_eq!(typed.prompt(PROMPT).await?.disposition, Disposition::Pending);
             if after_effect {
@@ -653,11 +675,13 @@ impl Drop for OwnedChild {
 
 async fn kill_owned_guest(after_effect: bool) -> anyhow::Result<()> {
     let disk = Disk::new()?;
+    let component_digest = support::precompile_embed_for_worker(&disk.root)?;
     let log = std::fs::File::create(disk.root.join("worker.log"))?;
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
         .args(["--exact", "restart_subprocess_worker", "--nocapture"])
         .env(WORKER_ROOT, &disk.root)
+        .env(support::WORKER_COMPONENT_DIGEST_ENV, &component_digest)
         .env_remove(WORKER_EFFECT)
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
