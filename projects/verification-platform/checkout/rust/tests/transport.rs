@@ -2,7 +2,7 @@
 
 mod support;
 
-use std::{io, sync::Arc, time::Duration};
+use std::{env, io, sync::Arc, time::Duration};
 
 use async_nats::jetstream::{
     self, AckKind, Message,
@@ -190,8 +190,19 @@ fn projection_controls(history: &[StreamEvent]) -> Result<()> {
 
 #[tokio::test]
 async fn checkout_survives_conflict_rollback_and_lost_ack() -> Result<()> {
-    let server = JetStreamTestServer::start_with_atomic_batches().await;
-    let js = server.jetstream().await;
+    // CHECKOUT_NATS_URL must point to a fresh, isolated JetStream account.
+    // Without it, the embedded server keeps this test self-contained.
+    let (js, _embedded_server) = match env::var("CHECKOUT_NATS_URL") {
+        Ok(url) => {
+            let client = async_nats::connect(url).await?;
+            (jetstream::new(client), None)
+        }
+        Err(env::VarError::NotPresent) => {
+            let server = JetStreamTestServer::start_with_atomic_batches().await;
+            (server.jetstream().await, Some(server))
+        }
+        Err(error) => return Err(error.into()),
+    };
     let stream = js
         .create_stream(jetstream::stream::Config {
             name: "CHECKOUT".into(),
