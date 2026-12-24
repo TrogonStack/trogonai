@@ -68,12 +68,13 @@ clients and do not support protected codecs.
 
 ### Structured Wasm checkpoints
 
-The guest currently saves and restores one signed 64-bit integer.
+The Wasm guest can save and restore a bounded, versioned byte state. The
+legacy signed 64-bit checkpoint remains available for existing guests.
 
-- [ ] Round-trip bounded, versioned application state containing multiple
+- [x] Round-trip bounded, versioned application state containing multiple
   fields. Resume after worker loss without repeating earlier effects.
-  Test existing integer guests, unknown versions and oversize state.
-  Keep [guest version pinning](docs/wasm-runtime.md#module-identity) intact.
+  Tests cover existing integer guests, unknown formats and schemas, oversize
+  state, live NATS recovery and offline replay. Keep [guest version pinning](docs/wasm-runtime.md#module-identity) intact.
 
 ### SDK parity and durable loops
 
