@@ -25,7 +25,14 @@ const receipts = object({
   initialState: null as Receipt | null,
   handlers: {
     save(ctx, receipt: Receipt) {
-      if (ctx.state !== null) throw new ObjectCommandConflictError();
+      if (ctx.state !== null) {
+        const same = ctx.state.id === receipt.id
+          && ctx.state.index === receipt.index
+          && ctx.state.delta === receipt.delta
+          && ctx.state.result === receipt.result;
+        if (!same) throw new ObjectCommandConflictError();
+        return ctx.state;
+      }
       ctx.state = receipt;
     },
   },
@@ -69,6 +76,9 @@ export class KeyedCounters {
     private readonly width: number,
   ) {
     validateIdentifier(name, "name");
+    if (!client.origin || client.origin.includes("\0") || Buffer.byteLength(client.origin) > 4096) {
+      throw new TypeError("Invalid workflow origin namespace");
+    }
     if (!Number.isInteger(width) || width < 1 || width > 1024) {
       throw new RangeError("Expected 1 to 1024 counters");
     }
