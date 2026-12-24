@@ -61,8 +61,8 @@ recorded at all today (the event metadata documentation lists it as not
 recorded), and [ADR#0069](./0069-event-envelope-records-issuer-and-times.md)
 (draft) proposes to add it.
 
-**The promises already made have no contract behind them.** ADR 0085 (agent
-egress proxy, proposed) Decision 5 says every egress decision emits one audit
+**The promises already made have no contract behind them.**
+[ADR#0085](./0085-agent-egress-proxy.md) (agent egress proxy, draft) Decision 5 says every egress decision emits one audit
 event carrying the decision id, tenant, agent, Session, destination, the
 `PolicyRuleRef` list and projection revision, the TLS mode, the fault code, and
 the binding and credential ids when a credential was injected; that no event
@@ -90,8 +90,7 @@ not invent them.
 A **record** is one `AuditRecord`. A **writer** is one process instance that
 publishes records. A **point** is a process that enforces or releases something,
 such as a policy enforcement point or the secrets service, and a **layer** is
-one of its policy layers. ADR 0085 is proposed and not yet merged, so it is
-cited by number only and its terms are used by name.
+one of its policy layers.
 
 ### 1. One envelope, `trogonai.platform.audit.v1.AuditRecord`, with typed detail
 
@@ -569,4 +568,4 @@ every consumer.
 - [ADR#0082: Inside the Bus the Principal Is Derived from the Subject, and Proof of Possession Is Enforced Only at the External Edge](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
 - [ADR#0083: Credential Material, Claim-Check Blobs, and Sensitive Tenant Streams Under a Customer Managed Key Are Sealed in an Owned AEAD Envelope, and Nothing Else Is](./0083-sealed-content-envelope.md)
 - [ADR#0084: Every Policy Enforcement Point Enforces by Default and Refuses to Start Unenforced](./0084-policy-enforcement-posture.md)
-- [ADR 0085: Agent Egress Proxy (proposal, not yet merged)](https://github.com/TrogonStack/trogonai/pull/746)
+- [ADR#0085: Agent Outbound HTTP(S) Goes Through a Dedicated Egress Proxy That Admits by Exact Destination and Intercepts TLS Only to Inject a Credential](./0085-agent-egress-proxy.md)
