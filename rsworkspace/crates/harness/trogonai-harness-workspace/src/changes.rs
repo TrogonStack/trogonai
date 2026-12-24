@@ -177,17 +177,29 @@ impl EntryState {
 struct ObservedAfter {
     path: PathBuf,
     state: EntryState,
+    extra: Option<(PathBuf, EntryState)>,
 }
 
 impl ObservedAfter {
     async fn is_current(&self, files: &dyn FileSystem) -> bool {
-        match self.state {
+        let current = match self.state {
             EntryState::Unobserved => true,
             EntryState::Absent => matches!(EntryState::observe(files, &self.path).await, EntryState::Absent),
             EntryState::Contents(expected) => {
                 matches!(EntryState::observe(files, &self.path).await, EntryState::Contents(actual) if actual == expected)
             }
-        }
+        };
+        current
+            && match &self.extra {
+                None => true,
+                Some((_path, EntryState::Unobserved)) => true,
+                Some((path, EntryState::Absent)) => {
+                    matches!(EntryState::observe(files, path).await, EntryState::Absent)
+                }
+                Some((path, EntryState::Contents(expected))) => {
+                    matches!(EntryState::observe(files, path).await, EntryState::Contents(actual) if actual == *expected)
+                }
+            }
     }
 }
 
@@ -278,10 +290,14 @@ impl ChangeTracker {
             _ => change.path().to_path_buf(),
         };
         let state = EntryState::observe(files, &path).await;
+        let extra = match &change {
+            FileChange::Renamed { to, .. } => Some((to.clone(), EntryState::observe(files, to).await)),
+            _ => None,
+        };
         self.push(RecordedChange {
             at,
             change,
-            after: Some(ObservedAfter { path, state }),
+            after: Some(ObservedAfter { path, state, extra }),
         });
     }
 
@@ -393,6 +409,7 @@ async fn take_back(
             *after = Some(ObservedAfter {
                 path: path.clone(),
                 state: EntryState::Absent,
+                extra: None,
             });
             *change = FileChange::Written { path, previous };
             if let FileChange::Written { path, previous } = change {

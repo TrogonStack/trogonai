@@ -2685,14 +2685,17 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
             Ok(Undone::Nothing) => {
                 SemanticNotice::new("undo", trogonai_harness_types::NoticeTone::Neutral, "Nothing to undo.")
             }
-            Err(UndoError::NotCaptured(path)) => SemanticNotice::new(
-                "undo",
-                trogonai_harness_types::NoticeTone::Warning,
-                format!(
-                    "Cannot undo {}: its previous contents were never captured.",
-                    display(&path)
-                ),
-            ),
+            Err(UndoError::NotCaptured(path)) => {
+                tracker.discard_last();
+                SemanticNotice::new(
+                    "undo",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    format!(
+                        "Cannot undo {}: its previous contents were never captured.",
+                        display(&path)
+                    ),
+                )
+            }
             Err(UndoError::ChangedSince(path)) | Err(UndoError::Replaced(path)) => {
                 tracker.discard_last();
                 SemanticNotice::new(
@@ -7894,6 +7897,7 @@ impl NativeAppRuntimeComposition<'_> {
         source: &SessionId,
         turn: trogonai_harness_session::fork::ForkTurn,
     ) -> Result<trogonai_harness_session::fork::SessionFork, String> {
+        self.change_tracker.lock().await.clear();
         let host = self.session_host();
         let snapshots = EntryRecoveredSnapshots {
             repair: &self.image_repair,
@@ -7956,6 +7960,7 @@ impl NativeAppRuntimeComposition<'_> {
 
     async fn start_fresh_writable_observing_latest(&self, observe: bool) -> Result<(), String> {
         self.prepare_live_session_transition();
+        self.change_tracker.lock().await.clear();
         let _previous = self
             .writable
             .lock()
