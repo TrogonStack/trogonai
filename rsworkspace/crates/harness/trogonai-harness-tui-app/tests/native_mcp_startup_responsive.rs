@@ -46,6 +46,10 @@ fn native_required_startup_failure_remains_fatal() {
     let output = pty_harness::read_master_until(&master, pty_harness::HANG_GUARD, |bytes| {
         pty_harness::contains(bytes, b"required MCP server failed before publication: wire")
     });
+    // The expected error is the assertion target. Keep the shepherd watchdog
+    // out of the subsequent drain so a watchdog kill cannot masquerade as a
+    // clean startup failure.
+    shepherd.hold_watchdog(pty_harness::HANG_GUARD);
     let status = shepherd
         .wait_for_exit_while_draining(&master, pty_harness::HANG_GUARD)
         .expect("required failure must end startup");
@@ -153,7 +157,7 @@ fn native_startup_remains_responsive_during_held_initialize() {
     BufReader::new(server.stdout.take().unwrap())
         .read_line(&mut port)
         .unwrap();
-    std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"type":"http","url":format!("http://127.0.0.1:{}/mcp",port.trim()),"startup_timeout_ms":30000}}}).to_string()).unwrap();
+    std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"type":"http","url":format!("http://127.0.0.1:{}/mcp",port.trim()),"startup_timeout_ms":300000}}}).to_string()).unwrap();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let trace = profile.home().join("startup-trace.internal.trogonai.md");
         let mut pty = pty_harness::AcceptancePty::start_with_environment(

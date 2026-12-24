@@ -169,7 +169,7 @@ async fn pid_of(path: &Path) -> String {
     fs::read_to_string(path).expect("pid file").trim().to_owned()
 }
 
-const BACKGROUND_CHILD: &str = "sleep 60 & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; echo $$ > shell.pid.tmp && mv shell.pid.tmp shell.pid; wait";
+const BACKGROUND_CHILD: &str = "while :; do sleep 1; done & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; echo $$ > shell.pid.tmp && mv shell.pid.tmp shell.pid; wait";
 
 async fn assert_family_gone(root: &TempRoot, settle: &ProcessSettle) {
     let shell = pid_of(&root.marker("shell.pid")).await;

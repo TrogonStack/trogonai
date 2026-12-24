@@ -1544,7 +1544,7 @@ fn direct_command_cancellation_case(test: &str, setup: DirectCommandSetup) {
             "printf ready > direct-setup-ready; while [ ! -f direct-setup-release ]; do sleep 0.01; done; sleep 6; "
         }
     };
-    terminal.submit(&format!("!{setup}sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > direct-command.pids; printf 'TROGONAI_%s\\n' 'PTY_DIRECT_RUNNING'; wait \"$child\"; printf 'TROGONAI_%s\\n' 'PTY_MUST_NOT_CONTINUE'"));
+    terminal.submit(&format!("!{setup}while :; do sleep 1; done & child=$!; printf '%s\\n' \"$$\" \"$child\" > direct-command.pids; printf 'TROGONAI_%s\\n' 'PTY_DIRECT_RUNNING'; wait \"$child\"; printf 'TROGONAI_%s\\n' 'PTY_MUST_NOT_CONTINUE'"));
     if !setup.is_empty() {
         while !startup_ready.exists() {
             assert!(Instant::now() < workflow_deadline, "real direct shell setup must start");
@@ -1621,7 +1621,9 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
             ),
         ],
     );
-    terminal.submit("!sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"");
+    terminal.submit(
+        "!while :; do sleep 1; done & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"",
+    );
     let pid_path = profile.home().join("workspace/lost-start.pids");
     // The shell's `>` redirection creates (or truncates) `lost-start.pids`
     // before `printf` ever runs, so the file can exist, empty, for a window
@@ -4756,6 +4758,8 @@ fn hand_terminal_gives_the_real_trogonai_process_the_foreground_group_of_the_pty
         spawned_pid,
         "hand_terminal did not make the real trogonai process's group the pty's foreground group"
     );
+
+    send_exit_gesture(&master);
 
     // Not tested here: the shepherd reclaiming the pty's foreground group
     // for itself after trogonai ends. Production never does this either -- the
