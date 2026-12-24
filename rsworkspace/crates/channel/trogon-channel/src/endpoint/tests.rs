@@ -110,3 +110,23 @@ fn principal_id_deserialize_rejects_an_unsafe_token() {
     let err = serde_json::from_str::<PrincipalId>("\"abc.def\"").expect_err("dot is unsafe");
     assert_eq!(err.classify(), serde_json::error::Category::Data, "{err}");
 }
+
+/// A room's principal is named after the room, so it can never be mistaken
+/// for a person's, and every chat's is distinct.
+#[test]
+fn a_rooms_principal_is_named_after_the_room() {
+    let room = Endpoint::new("telegram", "mybot", "-100").expect("endpoint");
+    assert_eq!(PrincipalId::room(&room).as_str(), "room-8-telegram-5-mybot-4--100");
+    let other = Endpoint::new("telegram", "mybot", "-200").expect("endpoint");
+    assert_ne!(PrincipalId::room(&room), PrincipalId::room(&other));
+}
+
+/// An account and a peer may both contain `-`, which must not make two rooms
+/// one: they would share a principal, and whoever opened the second would
+/// replace the first's opener.
+#[test]
+fn rooms_whose_parts_run_together_have_principals_of_their_own() {
+    let one = Endpoint::new("telegram", "bot", "-100").expect("endpoint");
+    let other = Endpoint::new("telegram", "bot-", "100").expect("endpoint");
+    assert_ne!(PrincipalId::room(&one), PrincipalId::room(&other));
+}

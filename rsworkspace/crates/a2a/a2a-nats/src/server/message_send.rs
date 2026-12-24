@@ -1,11 +1,11 @@
 use tracing::{instrument, warn};
 use trogon_semconv::span::A2A_SERVER_MESSAGE_SEND;
 
-use crate::constants::MESSAGE_SEND_METHOD as METHOD;
 use crate::server::handler::{A2aError, A2aExecutor};
 use crate::server::wire::{
     encode_error_reply, encode_success_reply, is_notification, parse_request_params, publish_reply,
 };
+use a2a::jsonrpc::methods::SEND_MESSAGE as METHOD;
 
 #[instrument(
     name = A2A_SERVER_MESSAGE_SEND,
@@ -26,7 +26,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("message/send received without reply subject; dropping");
+        warn!("SendMessage received without reply subject; dropping");
         return;
     };
 
@@ -42,7 +42,7 @@ pub async fn handle<H, N>(
         Ok(resp) => encode_success_reply(headers, &resp),
         Err(e) => encode_error_reply(headers, e.code, e.message, None),
     };
-    publish_reply(nats, &reply, encoded, "message/send reply").await;
+    publish_reply(nats, &reply, encoded, "SendMessage reply").await;
 }
 
 fn parse_error() -> A2aError {

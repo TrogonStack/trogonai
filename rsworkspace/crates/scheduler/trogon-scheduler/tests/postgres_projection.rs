@@ -6,10 +6,13 @@ use std::collections::HashSet;
 use buffa::MessageField;
 use buffa_types::google::protobuf::{Duration, Timestamp};
 use sqlx::Row;
+use sqlx::postgres::PgPoolOptions;
+use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
 use trogon_scheduler::{
-    GetScheduleCommand, ListSchedulesCommand, PostgresSchedulesProjection, ScheduleId, projection_queries,
-    projections_v1,
+    GetScheduleCommand, ListSchedulesCommand, PostgresSchedulesProjection, PostgresUrl, ScheduleId, ScheduleOwner,
+    projection_queries, projections_v1,
 };
+use trogon_std::env::InMemoryEnv;
 
 fn fixture_schedule_id(label: &str) -> String {
     match label {
@@ -28,6 +31,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    trogon_scheduler::commands::domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 fn id(raw: &str) -> ScheduleId {
     ScheduleId::parse(&fixture_schedule_id(raw)).unwrap()
 }
@@ -38,9 +49,11 @@ fn schedule_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
         schedule_id: fixture_schedule_id(id),
         schedule: MessageField::some(projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -229,13 +242,13 @@ async fn projection_queries_read_through_the_backend() {
         .await
         .unwrap()
         .expect("orders present");
-    assert_eq!(fetched.id, fixture_schedule_id("orders"));
+    assert_eq!(fetched.id, schedule_object_id("orders"));
 
     let listed = projection_queries::list_schedules(&store, ListSchedulesCommand)
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, fixture_schedule_id("orders"));
+    assert_eq!(listed[0].id, schedule_object_id("orders"));
 
     assert!(
         projection_queries::get_schedule(&store, GetScheduleCommand::new(id("absent")))
@@ -262,6 +275,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
     });
     let definitions = [
         projections_v1::Schedule {
+            catchup_window: MessageField::some(Duration::from_secs_nanos(600, 42)),
             kind: Some(
                 projections_v1::schedule::At {
                     at: MessageField::some(timestamp(1_800_000_000)),
@@ -270,6 +284,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: MessageField::some(Duration::default()),
             kind: Some(
                 projections_v1::schedule::Cron {
                     expr: "0 9 * * *".to_string(),
@@ -279,6 +294,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::RRule {
                     dtstart: MessageField::some(timestamp(1_800_000_000)),
@@ -291,12 +307,14 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::some(Duration {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -454,7 +472,7 @@ async fn query_listing_skips_a_binary_payload_the_storage_layer_can_read() {
         .unwrap();
 
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, fixture_schedule_id("ok"));
+    assert_eq!(schedules[0].id, schedule_object_id("ok"));
 }
 
 #[tokio::test]
@@ -480,6 +498,62 @@ async fn future_schema_discriminators_do_not_hide_supported_rows() {
             .await
             .unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, fixture_schedule_id("ok"));
+        assert_eq!(listed[0].id, schedule_object_id("ok"));
     }
+}
+
+#[tokio::test]
+async fn connect_refuses_a_server_without_tls_unless_tls_is_disabled_explicitly() {
+    let (_container, address) = postgres::start_server().await;
+
+    let verified = PostgresUrl::parse(&address, &InMemoryEnv::new()).unwrap();
+    let Err(error) = PostgresSchedulesProjection::connect(&verified, PgPoolOptions::new().max_connections(1)).await
+    else {
+        panic!("verify-full must refuse a server that does not offer TLS");
+    };
+    let refusal = std::error::Error::source(&error).and_then(|source| source.downcast_ref::<sqlx::Error>());
+    assert!(
+        matches!(refusal, Some(sqlx::Error::Tls(reason)) if reason.to_string() == "server does not support TLS"),
+        "verify-full must reach the TLS upgrade and be refused by the server: {error}"
+    );
+
+    let disabled = PostgresUrl::parse(&format!("{address}?sslmode=disable"), &InMemoryEnv::new()).unwrap();
+    PostgresSchedulesProjection::connect(&disabled, PgPoolOptions::new().max_connections(1))
+        .await
+        .expect("an explicit sslmode=disable connects without TLS");
+}
+
+#[tokio::test]
+async fn postgres_queries_filter_schedules_by_owner() {
+    let (_container, store) = start().await;
+    let owner = |id| {
+        ScheduleOwner::from_principal(&CommandPrincipal::new(
+            PrincipalKind::Service,
+            PrincipalId::new(id).unwrap(),
+        ))
+    };
+    let (office, home) = (owner("office"), owner("home"));
+    for namespace in [office, home] {
+        let mut projection = schedule_projection("alpha");
+        projection.schedule_id = namespace.schedule_id(1).storage_key();
+        store.upsert_projection(&projection).await.unwrap();
+    }
+    let get = |owner: ScheduleOwner| GetScheduleCommand::new(owner.schedule_id(1).into());
+    assert!(
+        projection_queries::get_schedule_for_owner(&store, office, get(home))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let own = projection_queries::get_schedule_for_owner(&store, office, get(office))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.id, office.schedule_id(1).to_string());
+    assert_eq!(
+        projection_queries::list_schedules_for_owner(&store, office)
+            .await
+            .unwrap(),
+        vec![own]
+    );
 }

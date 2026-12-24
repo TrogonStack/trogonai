@@ -1,115 +1,96 @@
 name: cd / canary container images
 
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
 
+# A scheduled run resolves the current main tip once, then publishes that whole
+# batch even if main advances. Cancelling an in-progress publish could leave
+# the images and charts only partially published.
 concurrency:
   group: canary-container-images-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
-permissions:
-  actions: write
-  contents: read
-  id-token: write
-  packages: write
+permissions: {}
 
 jobs:
-  build-and-push:
-    name: Build and push (${{ matrix.service }})
+  resolve:
+    name: Resolve main canary target
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    env:
-      IMAGE: ghcr.io/trogonstack/images/trogonai/${{ matrix.service }}
-    strategy:
-      fail-fast: false
-      matrix:
-        service:
-          - trogon-gateway
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      published: ${{ steps.resolve.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 1
 
       - name: Install mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
           cache: false
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check whether this commit is already published
-        id: published
+      - name: Resolve the current main tip and publication status
+        id: resolve
         env:
-          IMAGE_REF: ${{ env.IMAGE }}:${{ github.sha }}
-        run: mise run --skip-tools github-actions:image-published
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: mise run --skip-tools github:workflows:canary-container-images:resolve-canary-target
 
-      - name: Resolve image metadata
-        if: steps.published.outputs.published == 'false'
-        id: meta
+  publish:
+    name: Publish main canary artifacts
+    needs: resolve
+    if: ${{ needs.resolve.result == 'success' && needs.resolve.outputs.published == 'false' }}
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/container-artifacts.yml
+    secrets: inherit
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      image_tag: ${{ needs.resolve.outputs.sha }}
+      image_tags: |
+        type=raw,value=canary
+        type=raw,value=${{ needs.resolve.outputs.sha }}
+      chart_version: 0.0.0-sha-${{ needs.resolve.outputs.sha }}
+      chart_image_tag: ${{ needs.resolve.outputs.sha }}
+      cache_scope: canary
+
+  mark:
+    name: Mark the main canary commit published
+    needs: [resolve, publish]
+    if: ${{ needs.resolve.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: false
+          cache: false
+
+      - name: Mark the resolved main commit as published
         env:
-          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=canary
-            type=sha,format=long,prefix=
-
-      - name: Build and push canary image
-        if: steps.published.outputs.published == 'false'
-        id: build_image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: devops/docker/images/${{ matrix.service }}/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha,scope=${{ matrix.service }}-canary
-          cache-to: type=gha,scope=${{ matrix.service }}-canary,mode=max
-          sbom: true
-          provenance: mode=max
-
-      - name: Resolve image digest
-        id: image
-        env:
-          DIGEST: ${{ steps.published.outputs.digest || steps.build_image.outputs.digest }}
-        run: echo "digest=${DIGEST}" >>"$GITHUB_OUTPUT"
-
-      - name: Scan image for vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE }}@${{ steps.image.outputs.digest }}
-          scanners: vuln
-          format: table
-          output: trivy-results.txt
-          ignore-unfixed: true
-          exit-code: 0
-
-      - name: Generate SBOM
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
-        with:
-          image: ${{ env.IMAGE }}@${{ steps.image.outputs.digest }}
-          artifact-name: sbom-${{ matrix.service }}-spdx
-          format: spdx-json
-
-      - name: Document image security audit
-        shell: bash
-        env:
-          SERVICE: ${{ matrix.service }}
-          IMAGE_NAME: ${{ env.IMAGE }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          RUNTIME_BASE: debian:bookworm-20260518-slim
-        run: mise run --skip-tools github-actions:image-audit-summary
+          CANARY_SHA: ${{ needs.resolve.outputs.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: mise run --skip-tools github:workflows:canary-container-images:mark-canary-published

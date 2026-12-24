@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Build the Docker execution test image and export its id"
+set -euo pipefail
+
+# The tests take the image from TROGONAI_AGENT_DOCKER_TEST_IMAGE. In Actions
+# the id goes to GITHUB_ENV for later steps; locally, export the printed line.
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+crate="$root/rsworkspace/crates/harness/trogonai-harness-exec-docker"
+docker build -t trogonai-execution-test:local -f "$crate/image/Dockerfile" "$crate"
+image="$(docker image inspect --format '{{.Id}}' trogonai-execution-test:local)"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "TROGONAI_AGENT_DOCKER_TEST_IMAGE=$image" >>"$GITHUB_ENV"
+fi
+echo "TROGONAI_AGENT_DOCKER_TEST_IMAGE=$image"

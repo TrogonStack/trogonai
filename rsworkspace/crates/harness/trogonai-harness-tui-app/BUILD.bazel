@@ -1,0 +1,93 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+# The file-tool components and the Herdr hook.
+_TEST_COMPONENTS = "//rsworkspace/crates/harness:release_terminal_test_components"
+
+cargo_build_script(
+    name = "trogonai-harness-tui-app_bs",
+    # The build script reads the components from this directory, and marks the
+    # tests that need a missing one ignored. Only a `-c opt` build puts the
+    # file tools in the binary, and without them it exits at start-up, so only
+    # that build names the directory.
+    build_script_env = select({
+        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": {
+            "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath {})".format(_TEST_COMPONENTS),
+        },
+        "//conditions:default": {},
+    }),
+    crate_root = "build.rs",
+    data = select({
+        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": [_TEST_COMPONENTS],
+        "//conditions:default": [],
+    }),
+    srcs = [
+        "build.rs",
+        "build/constants.rs",
+        # The list of component names `build/constants.rs` includes.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-tui-app_bs",
+    # The binary compiles the CLI binary's modules by path, and the terminal tests
+    # include the CLI's test helpers the same way.
+    compile_data = [
+        "//rsworkspace/crates/harness/trogonai-harness-cli:binary_sources",
+        "//rsworkspace/crates/harness/trogonai-harness-cli:test_support",
+    ],
+    # The tests start the CLI's MCP fixture servers.
+    data = ["//rsworkspace/crates/harness/trogonai-harness-cli:test_fixtures"],
+    integration_tests = {
+        # Reads the test sources, to find a test that names the binary without
+        # the guard in `tests/support/tui_binary.rs`.
+        "launch_entry_point": {"data": ["tests/*.rs"]},
+        # The tests tagged `manual` below launch trogonai-tui, which needs the
+        # file-tool components that only a `-c opt` build carries. In the
+        # default build that `bazel test //...` uses, each such test is ignored or
+        # fails at once naming the missing components.
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo. To run one under Bazel, pass `-c opt`.
+        "full_transcript_pty": {"tags": ["manual"]},
+        "native_approval_recovery": {"tags": ["manual"]},
+        "native_crash_recovery": {"tags": ["manual"]},
+        "native_durable_turn_queue": {"tags": ["manual"]},
+        "native_exit_bounded": {"tags": ["manual"]},
+        "native_mcp_auth_reload": {"tags": ["manual"]},
+        "native_mcp_on_use": {"tags": ["manual"]},
+        "native_mcp_remembered_tools": {"tags": ["manual"]},
+        "native_mcp_startup_responsive": {"tags": ["manual"]},
+        "native_queue_recovery": {"tags": ["manual"]},
+        "native_recovery_hardness": {"tags": ["manual"]},
+        "native_terminal_environment": {"tags": ["manual"]},
+        "native_worker_hardness": {"tags": ["manual"]},
+        # One of its tests loads the Herdr hook from the component directory.
+        "release_binary_pty": {
+            "data": [_TEST_COMPONENTS],
+            "rustc_env": {"TROGONAI_HARNESS_COMPONENTS_DIR": "{package}/../release_terminal_test_components"},
+            "tags": ["manual"],
+        },
+        # These also drive it in tmux, which the Bazel sandbox does not have: even
+        # with `-c opt` they pass there without running.
+        "effort_menu_pty": {"tags": ["manual"]},
+        "file_picker_pty": {"tags": ["manual"]},
+        "fork_session_pty": {"tags": ["manual"]},
+        "fresh_session_scrollback_pty": {"tags": ["manual"]},
+        "model_catalog_freshness_pty": {"tags": ["manual"]},
+        "tmux_image_paste_pty": {"tags": ["manual"]},
+        "tmux_reset_pty": {"tags": ["manual"]},
+    },
+    # The tests find the fixture servers through CARGO_MANIFEST_DIR, relative to
+    # the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_args = [
+        # This runs the file tools, which are components Bazel does not build
+        # (`mise run harness:components` does, with cargo). Under `cargo test`
+        # it runs against them, and fails naming `mise run harness:components`
+        # when they are missing.
+        "--skip",
+        "interactive::tests::native_runtime_composition_owns_a_worker_and_forwards_queued_prompts",
+    ],
+)

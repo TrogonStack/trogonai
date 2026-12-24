@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// ScheduleService exposes the schedule state machine over Connect-RPC.
+service ScheduleService {
+  rpc Get(ScheduleServiceGetRequest) returns (ScheduleServiceGetResponse);
+  rpc Create(ScheduleServiceCreateRequest) returns (ScheduleServiceCreateResponse);
+  rpc Delete(ScheduleServiceDeleteRequest) returns (ScheduleServiceDeleteResponse);
+  rpc Search(ScheduleServiceSearchRequest) returns (ScheduleServiceSearchResponse);
+}
+
+// ---- Request / Response messages ----
+
+message ScheduleServiceGetRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message ScheduleServiceGetResponse {
+  Schedule schedule = 1;
+}
+
+message ScheduleServiceCreateRequest {
+  string origin = 1;
+  string id = 2;
+  string cron = 3;
+  string promise_id = 4;
+  int64 promise_timeout = 5;
+  Value promise_param = 6;
+  map<string, string> promise_tags = 7;
+}
+
+message ScheduleServiceCreateResponse {
+  Schedule schedule = 1;
+  // 200 = created, 409 = already exists
+  int32 status = 2;
+}
+
+message ScheduleServiceDeleteRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message ScheduleServiceDeleteResponse {
+  int32 status = 1;
+}
+
+message ScheduleServiceSearchRequest {
+  string origin = 1;
+  optional int64 limit = 2;
+  optional string cursor = 3;
+}
+
+message ScheduleServiceSearchResponse {
+  repeated Schedule schedules = 1;
+  optional string cursor = 2;
+}

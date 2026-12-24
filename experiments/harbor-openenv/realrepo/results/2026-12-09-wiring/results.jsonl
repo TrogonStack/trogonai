@@ -1,0 +1,1 @@
+{"harness": "trogonai-agent", "task": "tomlkit-663", "attempt": 1, "trial": "tomlkit-663-a1-tomlkit-663-0f40b0ab", "reward": 1.0, "ok": true, "exception": null, "turns": 58, "seconds": 756, "agent_version": "0.0.1", "input_tokens": 1861761, "cache_tokens": 0, "output_tokens": 54785, "started_at": "2026-12-09T10:21:40.091118Z", "finished_at": "2026-12-09T10:34:13.631095Z"}

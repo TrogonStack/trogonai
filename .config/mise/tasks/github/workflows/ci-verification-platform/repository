@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Exercise a Git checkout, local proof reviews, dashboard and release receipt with disposable identities"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise run --skip-tools trogon -- verify --help >/dev/null
+export VERIFY_REPOSITORY=1
+exec python3 -B projects/verification-platform/integrations/test_repository.py -v RepositoryTest

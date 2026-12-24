@@ -59,6 +59,12 @@ fn is_valid_agent_identifier_rejects_local_over_255_bytes() {
 }
 
 #[test]
+fn is_valid_agent_identifier_accepts_a_local_of_exactly_255_bytes() {
+    let id = format!("aauth:{}@agent.example", "a".repeat(255));
+    assert!(is_valid_agent_identifier(&id));
+}
+
+#[test]
 fn verify_act_chain_accepts_single_hop() {
     let a = act("aauth:asst@agent.example", None);
     verify_act_chain(&a).expect("single hop is valid");
@@ -152,4 +158,38 @@ fn delegation_error_display_messages_are_distinct() {
         format!("{}", DelegationError::TooDeep),
     ];
     assert_ne!(cases[0], cases[1]);
+}
+
+fn chain_of(hops: usize) -> Option<Act> {
+    (0..hops).fold(None, |inner, hop| {
+        Some(act(&format!("aauth:hop{hop}@agent.example"), inner))
+    })
+}
+
+#[test]
+fn an_extended_chain_checks_the_intermediary_too() {
+    let err = verify_extended_act_chain("Not An Agent", None).unwrap_err();
+    assert!(matches!(err, DelegationError::InvalidAgentIdentifier { depth: 0, .. }));
+    verify_extended_act_chain("aauth:intermediary@agent.example", None).expect("a first hop is valid");
+}
+
+#[test]
+fn an_extended_chain_counts_the_intermediary_hop_against_the_depth_limit() {
+    let intermediary = "aauth:intermediary@agent.example";
+    let full = chain_of(MAX_CHAIN_DEPTH);
+    let one_short = chain_of(MAX_CHAIN_DEPTH - 1);
+
+    verify_act_chain(full.as_ref().unwrap()).expect("the upstream chain alone is within the limit");
+    assert!(matches!(
+        verify_extended_act_chain(intermediary, full.as_ref()),
+        Err(DelegationError::TooDeep)
+    ));
+    verify_extended_act_chain(intermediary, one_short.as_ref()).expect("one hop below the limit extends");
+}
+
+#[test]
+fn an_extended_chain_reports_upstream_entries_at_their_extended_depth() {
+    let upstream = act("aauth:hop@agent.example", Some(act("Bad", None)));
+    let err = verify_extended_act_chain("aauth:intermediary@agent.example", Some(&upstream)).unwrap_err();
+    assert!(matches!(err, DelegationError::InvalidAgentIdentifier { depth: 2, .. }));
 }

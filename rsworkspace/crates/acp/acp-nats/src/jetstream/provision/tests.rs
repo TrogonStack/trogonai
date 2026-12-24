@@ -49,5 +49,30 @@ async fn provision_is_idempotent() {
     let ctx = MockJetStreamContext::new();
     provision_streams(&ctx, &p("acp")).await.unwrap();
     provision_streams(&ctx, &p("acp")).await.unwrap();
-    assert_eq!(ctx.created_streams().len(), 10);
+    assert_eq!(ctx.created_streams().len(), 5);
+    assert_eq!(ctx.stream_writes(), 5);
+}
+
+#[tokio::test]
+async fn provision_reports_a_mutation_time_ownership_refusal() {
+    let ctx = MockJetStreamContext::new();
+    provision_streams(&ctx, &p("acp")).await.unwrap();
+    ctx.refuse_next_owned_reconciliation();
+
+    let error = provision_streams(&ctx, &p("acp")).await.unwrap_err();
+
+    assert!(matches!(error, ProvisionError::OwnershipMismatch { stream, .. } if stream == "ACP_COMMANDS"));
+}
+
+#[tokio::test]
+async fn provision_refuses_a_stream_with_another_retention_without_writing() {
+    let ctx = MockJetStreamContext::new();
+    let mut limits = crate::nats::AcpStream::Commands.config(&p("acp"));
+    limits.retention = async_nats::jetstream::stream::RetentionPolicy::Limits;
+    ctx.get_or_create_stream(limits.clone()).await.unwrap();
+
+    let result = provision_streams(&ctx, &p("acp")).await;
+
+    assert!(matches!(result, Err(ProvisionError::RetentionMismatch { .. })));
+    assert_eq!(ctx.created_streams(), [limits]);
 }

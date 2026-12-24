@@ -1,0 +1,19 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    integration_tests = {
+        "*": {"compile_data": ["tests/*/mod.rs"]},
+        # These start a NATS server in a container through Docker.
+        "targeted_process": {"tags": ["requires-network"]},
+        "domain": {"tags": ["requires-network"]},
+        "ssh_handlers": {"tags": ["requires-network"]},
+        "terminal_ssh": {"tags": ["requires-network"]},
+        "kube_virt_worker": {"tags": ["requires-network"]},
+        # Reads the stack chart's network policies through CARGO_MANIFEST_DIR/../,
+        # relative to the runfiles root.
+        "chart_guest_policy": {
+            "data": ["//devops/helm/charts:sandbox_network_policies"],
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+        },
+    },
+)

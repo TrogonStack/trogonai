@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc cdf4e43c0fc7ea722381de093d8f099d5fcfe37050d9d43bc3788d6e64e2bf75 # shrinks to mut case = Case { artifact: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chunk: 1, offset: 0, length: 2, cap: 2, verification: Required }
+cc b6c135dedffdb820455bdc87b1e267eff3dd731bcac9e733f8c2fc06420b3824 # shrinks to mut case = Case { artifact: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chunk: 5, offset: 0, length: 6, cap: 6, verification: Required }, manifest = true
+cc 7adaae647e6ee5717faab5709410c11ebba1fc55df17a63991819d7f91ee39cb # shrinks to case = Case { artifact: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chunk: 4, offset: 0, length: 1, cap: 1, verification: NotRequired }
+cc 8c81643ffa666c5e265bbf9c2b7ff7997c1717cbebccafa380a8fa72f16930dd # shrinks to case = Case { artifact: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chunk: 15, offset: 0, length: 31, cap: 31, verification: Required }, manifest = true
+cc a8378f18a7a110a4dcefe65877d1c5875c2fab72142c4d80fe2f71975fbbed21 # shrinks to case = Case { artifact: [238, 231, 141, 97, 245, 67, 124, 202, 132, 12, 170, 22, 95, 92, 213, 79, 223, 145, 9, 112, 54, 4, 166, 200, 93, 113, 169], chunk: 15, offset: 3, length: 13, cap: 26, verification: Required }, manifest = true
+cc 3a731b9b34644f554b9588c5a50b9704d464398a1b4367039cf73cbfa86e23cf # shrinks to mut case = Case { artifact: [117, 240, 117, 90, 95, 45, 201, 26, 66, 75, 210, 238, 59, 108, 206, 58, 183, 66, 41, 115, 123, 20, 118, 233, 138, 136, 100, 66, 160, 243, 114, 131], chunk: 14, offset: 12, length: 3, cap: 41, verification: Required }
+cc d268c1091563f52d972d97591ca6df4d19e4b94e1e173f6e4c0ed9da5c569c1a # shrinks to case = Case { artifact: [218, 99], chunk: 2, offset: 0, length: 43, cap: 43, verification: Required }, manifest = false

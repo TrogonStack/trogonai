@@ -5,12 +5,11 @@ use trogonai_proto::convert::{TimestampConversionError, timestamp_from_datetime}
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::domain::{
-    RRuleCursor, Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
+    Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
     ScheduleOccurrenceSequenceError,
 };
-use crate::constants::PAST_OCCURRENCE_GRACE;
 
-/// Arms the next recurrence occurrence for an enabled RRULE schedule.
+/// Arms the next occurrence for an enabled schedule of any kind.
 ///
 /// Issued by the execution processor when it observes a schedule becoming
 /// schedulable (created or resumed). The aggregate calculates the next concrete
@@ -20,6 +19,7 @@ use crate::constants::PAST_OCCURRENCE_GRACE;
 pub struct ScheduleNextOccurrence {
     pub id: ScheduleId,
     pub now: DateTime<Utc>,
+    activated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -59,31 +59,31 @@ pub enum ScheduleNextOccurrenceError {
 
 impl ScheduleNextOccurrence {
     pub fn new(id: ScheduleId, now: DateTime<Utc>) -> Self {
-        Self { id, now }
+        Self {
+            id,
+            now,
+            activated_at: now,
+        }
+    }
+
+    pub(crate) fn activated_at(mut self, at: DateTime<Utc>) -> Self {
+        self.activated_at = at.min(self.now);
+        self
     }
 }
 
 impl Decider for ScheduleNextOccurrence {
     type StreamId = ScheduleId;
-    type State = state_v1::State;
+    type State = trogon_scheduler_domain::ScheduleState;
     type Event = v1::ScheduleEvent;
     type DecideError = ScheduleNextOccurrenceError;
-    type EvolveError = super::EvolveError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.id
     }
 
-    fn initial_state() -> Self::State {
-        super::state::initial_state()
-    }
-
-    fn evolve(state: Self::State, event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        super::state::evolve(state, event)
-    }
-
-    fn decide(state: &state_v1::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(ScheduleNextOccurrenceError::MissingStateValue);
         };
@@ -122,16 +122,15 @@ impl Decider for ScheduleNextOccurrence {
                     None => None,
                 };
 
-                let floor = command.now - PAST_OCCURRENCE_GRACE;
-                let cursor = match last_occurrence_at {
-                    Some(last) => RRuleCursor::after(last),
-                    None => RRuleCursor::at_or_after(floor),
-                };
-
                 let recurrence = Recurrence::try_from(schedule)
                     .map_err(|source| ScheduleNextOccurrenceError::NextOccurrence { source })?;
                 let step = recurrence
-                    .plan_next(cursor)
+                    .plan_activation(
+                        last_occurrence_at,
+                        command.activated_at,
+                        command.now,
+                        schedule.catchup_window.is_set(),
+                    )
                     .map_err(|source| ScheduleNextOccurrenceError::NextOccurrence { source })?;
 
                 let event = recurrence_event(&command.id.to_string(), step, last_sequence, command.now)?;

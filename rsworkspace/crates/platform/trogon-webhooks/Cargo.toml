@@ -1,0 +1,32 @@
+[package]
+name = "trogon-webhooks"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-nats = { workspace = true, features = ["jetstream"] }
+axum = { workspace = true }
+base64 = "0.22"
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+bytes = { workspace = true }
+hmac = { workspace = true }
+http-body-util = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-std = { workspace = true }
+trogonai-proto = { workspace = true, features = ["gateway"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }

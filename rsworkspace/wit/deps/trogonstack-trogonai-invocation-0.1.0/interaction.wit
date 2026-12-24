@@ -1,0 +1,75 @@
+package trogonstack:trogonai-invocation@0.1.0;
+
+/// Human interaction for an admitted local effect or an ordinary question.
+/// MCP elicitation remains in `trogonstack:trogonai-mcp` and automatic review
+/// outcomes never enter this human-answer interface.
+interface interaction {
+  use types.{tool-call-id, tool-name, workspace-path, revision, invocation-error};
+  use invocation-context.{invocation};
+
+  enum mutation-operation { create, replace, remove, rename, copy }
+  record prepared-change {
+    operation: mutation-operation,
+    target: workspace-path,
+    source-revision: option<revision>,
+    prepared-revision: revision,
+  }
+
+  variant admitted-target {
+    tool,
+    workspace(workspace-path),
+    command(workspace-path),
+    url(string),
+  }
+
+  record permission-subject {
+    call: tool-call-id,
+    tool: tool-name,
+    target: admitted-target,
+    change: option<prepared-change>,
+    authority-generation: u64,
+    label: string,
+  }
+
+  record question-choice { id: string, label: string }
+  record question-subject {
+    prompt: string,
+    choices: list<question-choice>,
+    multiple: bool,
+    freeform: bool,
+  }
+
+  variant interaction-subject {
+    permission(permission-subject),
+    question(question-subject),
+  }
+
+  enum permission-answer { allow-once, allow-session, deny }
+  variant question-answer {
+    selected(list<string>),
+    text(string),
+    cancelled,
+  }
+  variant human-answer {
+    permission(permission-answer),
+    question(question-answer),
+  }
+
+  record interaction-info {
+    id: u64,
+    expires-monotonic-nanos: option<u64>,
+    subject: interaction-subject,
+  }
+
+  resource request {
+    info: func() -> interaction-info;
+    /// Single-use. The host rejects a mismatched kind, disallowed answer,
+    /// expiry, cancellation, stale prepared change, or revoked authority.
+    answer: async func(value: human-answer) -> result<_, invocation-error>;
+    abandon: async func() -> result<_, invocation-error>;
+  }
+
+  /// Requests belong to this invocation and cannot be polled by tool-role
+  /// components, which must never answer their own approval.
+  next: async func(context: borrow<invocation>) -> result<option<request>, invocation-error>;
+}

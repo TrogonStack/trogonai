@@ -12,7 +12,7 @@ impl JetStreamKvKeys for ConcurrentDeletion {
     async fn keys(&self) -> Result<Self::Keys, kv::HistoryError> {
         Ok(futures::stream::iter(vec![
             Ok("removed".to_string()),
-            Ok("present".to_string()),
+            Ok("0198fa2f6d0a7b1a8cf9f762e73a1c01".to_string()),
         ]))
     }
 }
@@ -25,9 +25,11 @@ impl JetStreamKvGet for ConcurrentDeletion {
         let view = crate::projections_v1::ScheduleProjection {
             schedule_id: key,
             schedule: buffa::MessageField::some(crate::projections_v1::Schedule {
+                catchup_window: Default::default(),
                 kind: Some(
                     crate::projections_v1::schedule::Every {
                         every: buffa::MessageField::none(),
+                        starts_at: buffa::MessageField::none(),
                     }
                     .into(),
                 ),
@@ -54,5 +56,5 @@ async fn deletion_after_key_enumeration_does_not_hide_the_remaining_schedules() 
     let schedules = run(&ConcurrentDeletion, ListSchedules).await.unwrap();
 
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, "present");
+    assert_eq!(schedules[0].id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
 }

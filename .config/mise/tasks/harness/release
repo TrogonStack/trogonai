@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Build the release binaries, trogonai-agent and trogonai-tui, carrying every component they embed; TARGET picks a Rust target triple"
+#MISE depends=["harness:components"]
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+# The binaries carry their components, so nothing ships beside them. Naming
+# each one makes a missing component fail the build instead of producing a
+# release that quietly lacks it.
+components="$(realpath target/components)"
+
+target_args=()
+release_dir="target/release"
+if [[ -n "${TARGET:-}" ]]; then
+    target_args=(--target "$TARGET")
+    release_dir="target/${TARGET}/release"
+fi
+
+# The file-tool, check and host-native components also ship precompiled for the
+# target, so the binary loads them without compiling (a host that cannot run that code
+# compiles the component instead). They are compiled here, from the components
+# just built, into a directory nothing else writes (outside target/components,
+# which the component cache and provenance records cover): the binary trusts this code
+# as its own, so it must come from these components and this release.
+# Resolve the parent, which mkdir makes exist, rather than the target directory:
+# `realpath -m` resolves a missing path only on GNU, and macOS has BSD realpath.
+mkdir -p target/precompiled-components
+precompiled="$(realpath target/precompiled-components)/${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+rm -rf "$precompiled"
+precompile=()
+for name in workspace-read list-files grep glob write edit create-folder delete rename copy check; do
+    precompile+=("$components/trogonai-$name-tool.wasm")
+done
+for name in contract-checker contract-approver herdr-hook otlp-exporter; do
+    precompile+=("$components/trogonai-$name.wasm")
+done
+cargo run --release --quiet -p trogonai-harness-tool-roles --bin trogonai-precompile-components -- \
+    "${precompiled##*/}" "$precompiled" "${precompile[@]}"
+
+TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS="$precompiled" \
+TROGONAI_AGENT_EMBED_HERDR_HOOK="$components/trogonai-herdr-hook.wasm" \
+TROGONAI_AGENT_EMBED_CONTRACT_CHECKER="$components/trogonai-contract-checker.wasm" \
+TROGONAI_AGENT_EMBED_CONTRACT_APPROVER="$components/trogonai-contract-approver.wasm" \
+TROGONAI_AGENT_EMBED_OTLP_EXPORTER="$components/trogonai-otlp-exporter.wasm" \
+TROGONAI_AGENT_EMBED_TOOL_COMPONENTS="$components" \
+    cargo build --release ${target_args[@]+"${target_args[@]}"} \
+    -p trogonai-harness-cli --bin trogonai-agent \
+    -p trogonai-harness-tui-app --bin trogonai-tui
+
+for binary in trogonai-agent trogonai-tui; do
+    echo "Binary: $(realpath "$release_dir/$binary")"
+done

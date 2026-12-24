@@ -106,15 +106,19 @@ impl NatsObjectStore {
         let bucket = config.bucket.clone();
         match js.create_object_store(config).await {
             Ok(store) => Ok(Self { store }),
-            Err(err) if err.kind() == CreateKeyValueErrorKind::BucketCreate => {
-                let store = js
-                    .get_object_store(&bucket)
-                    .await
-                    .map_err(ProvisionObjectStoreError::Get)?;
-                Ok(Self { store })
-            }
+            Err(err) if err.kind() == CreateKeyValueErrorKind::BucketCreate => Self::open(js, &bucket).await,
             Err(err) => Err(ProvisionObjectStoreError::Create(err)),
         }
+    }
+
+    /// Open an existing bucket without creating it, for a reader whose
+    /// credentials need not let it.
+    pub async fn open(js: &async_nats::jetstream::Context, bucket: &str) -> Result<Self, ProvisionObjectStoreError> {
+        let store = js
+            .get_object_store(bucket)
+            .await
+            .map_err(ProvisionObjectStoreError::Get)?;
+        Ok(Self { store })
     }
 
     /// Open an existing claim bucket without creating it or touching its
@@ -129,18 +133,12 @@ impl NatsObjectStore {
         js: &async_nats::jetstream::Context,
         bucket: ClaimBucket,
     ) -> Result<ClaimBucketBinding<Self>, ProvisionObjectStoreError> {
-        let store = js
-            .get_object_store(bucket.as_str())
-            .await
-            .map_err(ProvisionObjectStoreError::Get)?;
-        Ok(ClaimBucketBinding {
-            store: Self { store },
-            bucket,
-        })
+        let store = Self::open(js, bucket.as_str()).await?;
+        Ok(ClaimBucketBinding { store, bucket })
     }
 
     /// Provision a bucket that backs claim-check payloads, sizing its `max_age`
-    /// from [`ClaimRetention`] so the object always outlives the messages that
+    /// from [`ClaimRetention`](super::ClaimRetention) so the object always outlives the messages that
     /// reference it. Callers cannot forget the retention or let it drift from
     /// the owning stream.
     ///

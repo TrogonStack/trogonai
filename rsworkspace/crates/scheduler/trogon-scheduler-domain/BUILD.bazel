@@ -1,0 +1,15 @@
+load("//.config/bazel:rust.bzl", "workspace_compile_fail_library", "workspace_crate")
+
+# The ObjectId derive reads Cargo.toml to find the crate it generates paths for.
+workspace_crate(compile_data = ["Cargo.toml"])
+
+workspace_compile_fail_library(
+    compile_data = ["Cargo.toml"],
+    crate_features = [
+        "default",
+        "schedule-validation",
+    ],
+    dependency_overrides = {
+        "//rsworkspace/crates/platform/trogonai-proto:trogonai-proto": "//rsworkspace/crates/platform/trogonai-proto:trogonai-proto_compile_fail",
+    },
+)

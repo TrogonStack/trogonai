@@ -1,18 +1,22 @@
+use trogon_identity_types::SubjectPrincipal;
+
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/pushNotificationConfig/set` — register a webhook for task lifecycle events.
+/// `CreateTaskPushNotificationConfig` — register a webhook for task lifecycle events.
 #[derive(Debug)]
 pub struct PushSetSubject {
     prefix: A2aPrefix,
     agent_id: A2aAgentId,
+    caller: SubjectPrincipal,
 }
 
 impl PushSetSubject {
-    pub fn new(prefix: &A2aPrefix, agent_id: &A2aAgentId) -> Self {
+    pub fn new(prefix: &A2aPrefix, agent_id: &A2aAgentId, caller: &SubjectPrincipal) -> Self {
         Self {
             prefix: prefix.clone(),
             agent_id: agent_id.clone(),
+            caller: caller.clone(),
         }
     }
 }
@@ -21,9 +25,10 @@ impl std::fmt::Display for PushSetSubject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}.v1.agents.{}.push.set",
+            "{}.v1.agents.{}.{}.push.set",
             self.prefix.as_str(),
-            self.agent_id.as_str()
+            self.agent_id.as_str(),
+            self.caller
         )
     }
 }

@@ -1,5 +1,5 @@
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -7,17 +7,22 @@ use axum::response::IntoResponse;
 use bytes::Bytes;
 use futures_util::stream::{self, Stream};
 use serde_json::json;
+use trogon_std::log_capture::{CapturedLog, CapturedLogs, LogLevel};
 
 use a2a_auth_callout::CALLER_JWT_HEADER_NAME;
 use a2a_nats::ReqId;
 use a2a_nats::constants::{GATEWAY_CALLER_ID_HEADER, GATEWAY_CALLER_ID_HTTP, REQ_ID_HEADER};
 
 use crate::auth::StubAuthCalloutMint;
+use crate::constants::BRIDGE_PRESENTER;
+use crate::edge_auth::BearerOnlyGuard;
+use crate::edge_signing_harness::post;
 use crate::error::BridgeError;
 use crate::identity::BridgeUserJwt;
 
 use super::*;
 
+mod edge_tests;
 mod nats_port_tests;
 
 /// Bootstrap replies are built from the SDK response type rather than hand-written
@@ -54,31 +59,41 @@ fn bootstrap_bare_message() -> Vec<u8> {
     )))
 }
 
+/// The record of a stream the fixture principal opened as `corr-1`.
+fn stream_record() -> BridgedRequestRecord {
+    BridgedRequestRecord::new(
+        RecordedCaller::SubjectPrincipal(SubjectPrincipal::from_tokens("person", "harness").unwrap()),
+        ReqId::from_header("corr-1"),
+    )
+}
+
+/// Whether `log` names `caller` by `source`, the bridge as the presenter, and
+/// `req_id`.
+fn records_request(log: &CapturedLog, caller: &str, source: &str, req_id: &str) -> bool {
+    [
+        format!("caller={caller:?}"),
+        format!("caller_source={source:?}"),
+        format!("presenter={BRIDGE_PRESENTER:?}"),
+        format!("req_id={req_id:?}"),
+    ]
+    .iter()
+    .all(|field| log.message.contains(field.as_str()))
+}
+
+fn messages(logs: &[CapturedLog]) -> Vec<&str> {
+    logs.iter().map(|log| log.message.as_str()).collect()
+}
+
 #[test]
 fn default_a2a_prefix_constructs() {
     assert_eq!(default_a2a_prefix().as_str(), "a2a");
 }
 
 #[test]
-fn gateway_method_to_subject_dots_replaces_slashes() {
-    assert_eq!(gateway_method_to_subject_dots("message/stream"), "message.stream");
-    assert_eq!(gateway_method_to_subject_dots("tasks/get"), "tasks.get");
-}
-
-#[test]
-fn build_gateway_subject_formats_expected_subject() {
-    let prefix = default_a2a_prefix();
-    assert_eq!(
-        build_gateway_subject(&prefix, "planner", "message/send"),
-        "a2a.v1.gateway.planner.message.send"
-    );
-}
-
-#[test]
 fn is_sse_jsonrpc_method_recognizes_streaming_methods() {
-    assert!(is_sse_jsonrpc_method("message/stream"));
-    assert!(is_sse_jsonrpc_method("tasks/resubscribe"));
-    assert!(!is_sse_jsonrpc_method("message/send"));
+    assert!(is_sse_jsonrpc_method("SendStreamingMessage"));
+    assert!(is_sse_jsonrpc_method("SubscribeToTask"));
+    assert!(!is_sse_jsonrpc_method("SendMessage"));
 }
 
 #[test]
@@ -115,11 +130,16 @@ fn gateway_reply_is_jsonrpc_error_detects_error_envelope() {
 
 #[test]
 fn sse_plan_builds_message_stream_and_resubscribe_plans() {
-    let stream_body = json!({"method": "message/stream", "params": {}});
+    let stream_body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_task("task-7");
-    let plan = sse_plan("message/stream", &stream_body, &bootstrap, &ReqId::from_header("req-9"))
-        .unwrap()
-        .expect("a task means a consumer");
+    let plan = sse_plan(
+        "SendStreamingMessage",
+        &stream_body,
+        &bootstrap,
+        &ReqId::from_header("req-9"),
+    )
+    .unwrap()
+    .expect("a task means a consumer");
     match plan {
         SseConsumePlan::MessageStreamBootstrap { task_id, req_id } => {
             assert_eq!(task_id.as_str(), "task-7");
@@ -129,10 +149,10 @@ fn sse_plan_builds_message_stream_and_resubscribe_plans() {
     }
 
     let resub_body = json!({
-        "method": "tasks/resubscribe",
+        "method": "SubscribeToTask",
         "params": { "taskId": "task-1", "lastSequence": 3 }
     });
-    let plan = sse_plan("tasks/resubscribe", &resub_body, b"", &ReqId::from_header("req-9")).unwrap();
+    let plan = sse_plan("SubscribeToTask", &resub_body, b"", &ReqId::from_header("req-9")).unwrap();
     assert!(matches!(
         plan,
         Some(SseConsumePlan::TasksResubscribe { last_seq: 3, .. })
@@ -140,18 +160,21 @@ fn sse_plan_builds_message_stream_and_resubscribe_plans() {
 }
 
 #[test]
-fn plan_consumer_demuxes_a_live_subscription_but_not_a_resume() {
+fn plan_consumer_reads_only_the_callers_events_and_demuxes_a_live_subscription_but_not_a_resume() {
     let prefix = default_a2a_prefix();
     let task_id = A2aTaskId::new("task-7").unwrap();
+    let caller = SubjectPrincipal::from_tokens("person", "harness").unwrap();
 
-    let (_cfg, demux) = SseConsumePlan::MessageStreamBootstrap {
+    let (cfg, demux) = SseConsumePlan::MessageStreamBootstrap {
         task_id: task_id.clone(),
         req_id: ReqId::from_header("req-9"),
     }
-    .consumer(&prefix);
+    .consumer(&prefix, &caller);
+    assert_eq!(cfg.filter_subject, "a2a.v1.tasks.task-7.person.harness.events");
     assert_eq!(demux.map(|r| r.as_str().to_owned()), Some("req-9".to_owned()));
 
-    let (_cfg, demux) = SseConsumePlan::TasksResubscribe { task_id, last_seq: 4 }.consumer(&prefix);
+    let (cfg, demux) = SseConsumePlan::TasksResubscribe { task_id, last_seq: 4 }.consumer(&prefix, &caller);
+    assert_eq!(cfg.filter_subject, "a2a.v1.tasks.task-7.person.harness.events");
     assert!(demux.is_none(), "a resume replays events of the original request");
 }
 
@@ -171,12 +194,12 @@ fn event_forwards_only_when_it_carries_the_subscriptions_req_id() {
 
 #[test]
 fn sse_plan_returns_no_consumer_when_the_reply_carries_no_task() {
-    // `message/stream` may answer with a bare `Message`; no task means no
+    // `SendStreamingMessage` may answer with a bare `Message`; no task means no
     // events, so opening a consumer would just leak one.
-    let body = json!({"method": "message/stream", "params": {}});
+    let body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_bare_message();
     assert!(
-        sse_plan("message/stream", &body, &bootstrap, &ReqId::from_header("req-9"))
+        sse_plan("SendStreamingMessage", &body, &bootstrap, &ReqId::from_header("req-9"))
             .unwrap()
             .is_none()
     );
@@ -184,9 +207,9 @@ fn sse_plan_returns_no_consumer_when_the_reply_carries_no_task() {
 
 #[test]
 fn sse_plan_rejects_a_task_id_that_is_not_a_nats_token() {
-    let body = json!({"method": "message/stream", "params": {}});
+    let body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_task("task.*");
-    let err = sse_plan("message/stream", &body, &bootstrap, &ReqId::from_header("req-9")).unwrap_err();
+    let err = sse_plan("SendStreamingMessage", &body, &bootstrap, &ReqId::from_header("req-9")).unwrap_err();
     assert!(matches!(err, BridgeError::StreamingParams(_)));
 }
 
@@ -210,7 +233,7 @@ fn gateway_req_headers_propagate_correlation_and_caller_id() {
 
 #[test]
 fn gateway_publish_headers_include_minted_user_jwt() {
-    let jwt = BridgeUserJwt::new("eyJhbGciOiJub25lIn0.eyJzdWIiOiJoYXJuZXNzIn0.sig").unwrap();
+    let jwt = BridgeUserJwt::new("eyJhbGciOiJub25lIn0.eyJzdWIiOiJoYXJuZXNzIiwiY2FsbGVyX2lkIjoiaGFybmVzcyIsInByaW5jaXBhbF9raW5kIjoicGVyc29uIn0.sig").unwrap();
     let headers = gateway_publish_headers(ReqId::from_header("req-2"), &jwt, None).unwrap();
     assert!(headers.get(CALLER_JWT_HEADER_NAME).is_some());
 }
@@ -231,6 +254,10 @@ impl TaskJetStreamPort for EmptyTaskJetStream {
 
 fn caller_headers(agent_id: &str, caller_id: Option<&str>) -> HeaderMap {
     let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::HeaderName::from_static("a2a-version"),
+        HeaderValue::from_static("1.0"),
+    );
     headers.insert(
         axum::http::header::AUTHORIZATION,
         HeaderValue::from_static("Bearer fixture-token"),
@@ -254,13 +281,14 @@ fn test_state(publisher: Arc<dyn InboundGatewayPublish>) -> AppState {
         publisher,
         Arc::new(EmptyTaskJetStream),
         default_a2a_prefix(),
+        Arc::new(BearerOnlyGuard),
     )
 }
 
 #[tokio::test]
 async fn handle_jsonrpc_missing_authorization_errors() {
     let state = test_state(Arc::new(RecordingInboundPublisher::new()));
-    let err = handle_jsonrpc(HeaderMap::new(), Bytes::new(), &state)
+    let err = handle_jsonrpc(post(HeaderMap::new(), Bytes::new()), &state)
         .await
         .unwrap_err();
     assert!(matches!(err, BridgeError::MissingAuthorization));
@@ -274,7 +302,7 @@ async fn handle_jsonrpc_missing_agent_header_errors() {
         axum::http::header::AUTHORIZATION,
         HeaderValue::from_static("Bearer fixture-token"),
     );
-    let err = handle_jsonrpc(headers, Bytes::new(), &state).await.unwrap_err();
+    let err = handle_jsonrpc(post(headers, Bytes::new()), &state).await.unwrap_err();
     assert!(matches!(err, BridgeError::MissingAgentHeader));
 }
 
@@ -286,19 +314,90 @@ async fn handle_jsonrpc_unary_publish_records_gateway_subject() {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "tasks/get",
+            "method": "GetTask",
             "params": { "id": "task-1" }
         })
         .to_string(),
     );
-    let response = handle_jsonrpc(caller_headers("planner", None), body, &state)
+    let response = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
         .await
-        .expect("tasks/get should succeed");
+        .expect("GetTask should succeed");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         publisher.peek_subject().as_deref(),
-        Some("a2a.v1.gateway.planner.tasks.get")
+        Some("a2a.v1.gateway.planner.person.harness.tasks.get")
     );
+}
+
+#[tokio::test]
+async fn handle_jsonrpc_names_the_minted_principal_whatever_the_caller_id_header_claims() {
+    let publisher = Arc::new(RecordingInboundPublisher::new());
+    let state = test_state(publisher.clone());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {}}).to_string());
+    handle_jsonrpc(post(caller_headers("planner", Some("mallory")), body), &state)
+        .await
+        .expect("GetTask should succeed");
+    assert_eq!(
+        publisher.peek_subject().as_deref(),
+        Some("a2a.v1.gateway.planner.person.harness.tasks.get")
+    );
+}
+
+#[tokio::test]
+async fn handle_jsonrpc_routes_each_method_on_its_ingress_suffix() {
+    for (method, expected) in [
+        ("SendMessage", "a2a.v1.gateway.planner.person.harness.message.send"),
+        ("GetExtendedAgentCard", "a2a.v1.gateway.planner.person.harness.card"),
+        (
+            "CreateTaskPushNotificationConfig",
+            "a2a.v1.gateway.planner.person.harness.push.set",
+        ),
+        (
+            "DeleteTaskPushNotificationConfig",
+            "a2a.v1.gateway.planner.person.harness.push.delete",
+        ),
+    ] {
+        let publisher = Arc::new(RecordingInboundPublisher::new());
+        let state = test_state(publisher.clone());
+        let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}).to_string());
+        handle_jsonrpc(post(caller_headers("planner", None), body), &state)
+            .await
+            .unwrap_or_else(|error| panic!("{method} should be forwarded: {error}"));
+        assert_eq!(publisher.peek_subject().as_deref(), Some(expected), "{method}");
+    }
+}
+
+#[tokio::test]
+async fn handle_jsonrpc_rejects_a_method_outside_the_a2a_method_set() {
+    let publisher = Arc::new(RecordingInboundPublisher::new());
+    let state = test_state(publisher.clone());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "tasks/subscribe", "params": {}}).to_string());
+    let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::UnknownJsonRpcMethod), "{err}");
+    assert!(publisher.peek_subject().is_none());
+}
+
+#[tokio::test]
+async fn handle_jsonrpc_refuses_a_minted_token_that_names_no_principal() {
+    let publisher = Arc::new(RecordingInboundPublisher::new());
+    let state = AppState::new(
+        Arc::new(
+            StubAuthCalloutMint::new("eyJhbGciOiJub25lIn0.eyJzdWIiOiJoYXJuZXNzIiwiY2FsbGVyX2lkIjoiaGFybmVzcyJ9.sig")
+                .unwrap(),
+        ),
+        publisher.clone(),
+        Arc::new(EmptyTaskJetStream),
+        default_a2a_prefix(),
+        Arc::new(BearerOnlyGuard),
+    );
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {}}).to_string());
+    let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::MintedPrincipal(_)), "{err}");
+    assert!(publisher.peek_subject().is_none());
 }
 
 #[tokio::test]
@@ -306,9 +405,10 @@ async fn handle_jsonrpc_rejects_a_streaming_request_without_a_usable_id() {
     for id in [json!(null), json!({})] {
         let publisher = Arc::new(RecordingInboundPublisher::new());
         let state = test_state(publisher.clone());
-        let body =
-            Bytes::from(json!({ "jsonrpc": "2.0", "id": id, "method": "message/stream", "params": {} }).to_string());
-        let err = handle_jsonrpc(caller_headers("planner", None), body, &state)
+        let body = Bytes::from(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "SendStreamingMessage", "params": {} }).to_string(),
+        );
+        let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
             .await
             .unwrap_err();
         assert!(matches!(err, BridgeError::MissingJsonRpcId), "id {id} was accepted");
@@ -364,7 +464,7 @@ fn gateway_req_headers_omits_caller_id_when_none() {
 #[tokio::test]
 async fn handle_jsonrpc_invalid_json_returns_deserialize() {
     let state = test_state(Arc::new(RecordingInboundPublisher::new()));
-    let err = handle_jsonrpc(caller_headers("planner", None), Bytes::from("not-json"), &state)
+    let err = handle_jsonrpc(post(caller_headers("planner", None), Bytes::from("not-json")), &state)
         .await
         .unwrap_err();
     assert!(matches!(err, BridgeError::Deserialize(_)));
@@ -373,7 +473,7 @@ async fn handle_jsonrpc_invalid_json_returns_deserialize() {
 #[tokio::test]
 async fn handle_jsonrpc_missing_method_returns_error() {
     let state = test_state(Arc::new(RecordingInboundPublisher::new()));
-    let err = handle_jsonrpc(caller_headers("planner", None), Bytes::from("{}"), &state)
+    let err = handle_jsonrpc(post(caller_headers("planner", None), Bytes::from("{}")), &state)
         .await
         .unwrap_err();
     assert!(matches!(err, BridgeError::MissingJsonRpcMethod));
@@ -391,7 +491,7 @@ async fn handle_jsonrpc_invalid_agent_header_errors() {
         axum::http::HeaderName::from_static(AGENT_ID_HEADER),
         HeaderValue::from_static("bad agent"),
     );
-    let err = handle_jsonrpc(headers, Bytes::new(), &state).await.unwrap_err();
+    let err = handle_jsonrpc(post(headers, Bytes::new()), &state).await.unwrap_err();
     assert!(matches!(err, BridgeError::InvalidAgent(_)));
 }
 
@@ -417,6 +517,7 @@ async fn every_sse_frame_is_a_json_rpc_response_carrying_the_caller_id() {
         bootstrap,
         Box::pin(tail),
         json!("corr-1"),
+        stream_record(),
     ))
     .await;
 
@@ -448,13 +549,39 @@ async fn a_json_object_that_answers_nothing_leaves_as_an_error_frame() {
         Box::pin(stream::iter(vec![
             Ok(Bytes::from(serde_json::to_vec(&json!({})).unwrap())),
             Ok(Bytes::from(
-                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"message/stream","params":{}})).unwrap(),
+                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{}}))
+                    .unwrap(),
             )),
         ])),
         json!("corr-1"),
+        stream_record(),
     ))
     .await;
 
+    for frame in &frames[1..] {
+        let value: serde_json::Value = serde_json::from_str(frame).unwrap();
+        assert_eq!(value["id"], "corr-1");
+        assert_eq!(value["error"]["code"], INTERNAL_ERROR, "{value}");
+        assert!(value["result"].is_null(), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn a_json_value_that_is_no_object_leaves_as_an_error_frame() {
+    // Valid JSON is not yet an envelope. An array or a bare number has no field to
+    // stamp the caller's id onto, so it answers nothing either.
+    let frames = sse_frames(sse_from_bootstrap_and_payloads(
+        serde_json::to_vec(&json!({"jsonrpc":"2.0","id":"transport-9","result":{"taskId":"t-1"}})).unwrap(),
+        Box::pin(stream::iter(vec![
+            Ok(Bytes::from(serde_json::to_vec(&json!([{"result":{}}])).unwrap())),
+            Ok(Bytes::from_static(b"42")),
+        ])),
+        json!("corr-1"),
+        stream_record(),
+    ))
+    .await;
+
+    assert_eq!(frames.len(), 3);
     for frame in &frames[1..] {
         let value: serde_json::Value = serde_json::from_str(frame).unwrap();
         assert_eq!(value["id"], "corr-1");
@@ -485,6 +612,7 @@ async fn an_event_an_older_agent_published_reaches_the_caller_as_a_response() {
         serde_json::to_vec(&json!({"jsonrpc":"2.0","id":"transport-9","result":{"taskId":"t-1"}})).unwrap(),
         Box::pin(stream::iter(vec![Ok(Bytes::from(legacy))])),
         json!("corr-1"),
+        stream_record(),
     ))
     .await;
 
@@ -492,4 +620,80 @@ async fn an_event_an_older_agent_published_reaches_the_caller_as_a_response() {
     assert_eq!(event["jsonrpc"], "2.0");
     assert_eq!(event["id"], "corr-1");
     assert_eq!(event["result"]["statusUpdate"]["taskId"], "t-1");
+}
+
+#[tokio::test]
+async fn an_undecodable_stream_payload_is_recorded_against_the_caller_and_the_bridge() {
+    let Some(logs) = CapturedLogs::isolated() else {
+        return;
+    };
+    sse_frames(sse_from_bootstrap_and_payloads(
+        serde_json::to_vec(&json!({"jsonrpc":"2.0","id":"transport-9","result":{"taskId":"t-1"}})).unwrap(),
+        Box::pin(stream::iter(vec![Ok(Bytes::from_static(b"not-an-envelope"))])),
+        json!("corr-1"),
+        stream_record(),
+    ))
+    .await;
+
+    let records = logs.records();
+    let undecodable = records
+        .iter()
+        .find(|log| log.message.contains("stream payload is not a JSON-RPC envelope"));
+    assert!(
+        undecodable.is_some_and(|log| log.level == LogLevel::Warn
+            && records_request(log, "person.harness", "subject_principal", "corr-1")
+            && log.message.contains(r#"payload="not-an-envelope""#)),
+        "{:?}",
+        messages(&records)
+    );
+}
+
+/// Remembers the `Trogon-Req-Id` a request was published under.
+#[derive(Default)]
+struct ReqIdRecordingPublisher(Mutex<Option<String>>);
+
+impl ReqIdRecordingPublisher {
+    fn published_under(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl InboundGatewayPublish for ReqIdRecordingPublisher {
+    async fn publish_unary_to_gateway(
+        &self,
+        _subject: &str,
+        _jwt: &BridgeUserJwt,
+        headers: async_nats::HeaderMap,
+        _payload: &[u8],
+    ) -> Result<Bytes, BridgeError> {
+        *self.0.lock().unwrap() = headers.get(REQ_ID_HEADER).map(|value| value.as_str().to_owned());
+        Ok(Bytes::from(static_json_ok()))
+    }
+}
+
+#[tokio::test]
+async fn a_request_without_an_id_is_recorded_under_the_id_it_is_published_with() {
+    let Some(logs) = CapturedLogs::isolated() else {
+        return;
+    };
+    let publisher = Arc::new(ReqIdRecordingPublisher::default());
+    let state = test_state(publisher.clone());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "method": "GetTask", "params": {}}).to_string());
+
+    handle_jsonrpc(post(caller_headers("planner", None), body), &state)
+        .await
+        .unwrap();
+
+    let published = publisher.published_under().unwrap();
+    let records = logs.records();
+    let presented = records
+        .iter()
+        .find(|log| log.message.contains("presenting the request to the gateway"));
+    assert!(
+        presented.is_some_and(|log| log.level == LogLevel::Info
+            && records_request(log, "person.harness", "subject_principal", &published)),
+        "published under {published}: {:?}",
+        messages(&records)
+    );
 }

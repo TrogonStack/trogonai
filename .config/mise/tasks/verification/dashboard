@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Show the dashboard URL and pending decision for the submitted commit"
+set -euo pipefail
+
+exec "$MISE_PROJECT_ROOT/projects/verification-platform/bin/trogon" verify --repo "${MISE_ORIGINAL_CWD:-$PWD}" status "$@"

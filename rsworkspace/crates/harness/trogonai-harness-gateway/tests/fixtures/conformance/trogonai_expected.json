@@ -1,0 +1,346 @@
+{
+  "anthropic_max_tokens": {
+    "protocol": "anthropic",
+    "text": "This answer is cut",
+    "streamed_text": "This answer is cut",
+    "reasoning": null,
+    "replay_state": true,
+    "tool_calls": [],
+    "stop": "Length",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 3210,
+      "output": 4096,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_midstream_error": {
+    "protocol": "anthropic",
+    "text": null,
+    "streamed_text": "Partial",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "ProviderError",
+    "failure_cause": null,
+    "failure_detail": "Overloaded",
+    "usage": {
+      "input": 3210,
+      "output": 1,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_parallel_tools_unicode": {
+    "protocol": "anthropic",
+    "text": null,
+    "streamed_text": null,
+    "reasoning": null,
+    "replay_state": true,
+    "tool_calls": [
+      {
+        "id": "toolu_a",
+        "name": "read_file",
+        "arguments": {
+          "path": "café/日本.md"
+        }
+      },
+      {
+        "id": "toolu_b",
+        "name": "grep",
+        "arguments": {
+          "pattern": "a\"b",
+          "limit": 5
+        }
+      }
+    ],
+    "stop": "ToolCalls",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 10,
+      "output": 17,
+      "cache_read": 0,
+      "cache_write": 0,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_redacted_thinking": {
+    "protocol": "anthropic",
+    "text": "Done.",
+    "streamed_text": "Done.",
+    "reasoning": null,
+    "replay_state": true,
+    "tool_calls": [],
+    "stop": "Stop",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 3210,
+      "output": 9,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_refusal": {
+    "protocol": "anthropic",
+    "text": "I can't help with that.",
+    "streamed_text": "I can't help with that.",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "ContentFilter",
+    "failure_cause": "NonRetryable",
+    "failure_detail": "The provider declined this request (unspecified).",
+    "usage": {
+      "input": 3210,
+      "output": 7,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_tool_turn": {
+    "protocol": "anthropic",
+    "text": "Reading it now.",
+    "streamed_text": "Reading it now.",
+    "reasoning": "The config is in the root.",
+    "replay_state": true,
+    "tool_calls": [
+      {
+        "id": "toolu_01",
+        "name": "read_file",
+        "arguments": {
+          "path": "app.toml"
+        }
+      }
+    ],
+    "stop": "ToolCalls",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 3210,
+      "output": 42,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "anthropic_truncated": {
+    "protocol": "anthropic",
+    "text": null,
+    "streamed_text": "Partial",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": null,
+    "failure_cause": null,
+    "failure_detail": "anthropic messages stream ended before completion",
+    "usage": {
+      "input": 3210,
+      "output": 1,
+      "cache_read": 3000,
+      "cache_write": 200,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "chat_content_filter": {
+    "protocol": "openai-chat",
+    "text": "I",
+    "streamed_text": "I",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "ContentFilter",
+    "failure_cause": "NonRetryable",
+    "failure_detail": "The provider declined this request (content_filter).",
+    "usage": {
+      "input": 20,
+      "output": 1,
+      "cache_read": null,
+      "cache_write": null,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "chat_length": {
+    "protocol": "openai-chat",
+    "text": "This answer is cut",
+    "streamed_text": "This answer is cut",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "Length",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 20,
+      "output": 4096,
+      "cache_read": null,
+      "cache_write": null,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "chat_tool_turn": {
+    "protocol": "openai-chat",
+    "text": "Reading it now.",
+    "streamed_text": "Reading it now.",
+    "reasoning": "The config is in the root.",
+    "replay_state": true,
+    "tool_calls": [
+      {
+        "id": "call_1",
+        "name": "read_file",
+        "arguments": {
+          "path": "app.toml"
+        }
+      },
+      {
+        "id": "call_2",
+        "name": "grep",
+        "arguments": {
+          "pattern": "x"
+        }
+      }
+    ],
+    "stop": "ToolCalls",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 3210,
+      "output": 42,
+      "cache_read": 3000,
+      "cache_write": null,
+      "reasoning": 12,
+      "charged_micros": null
+    }
+  },
+  "chat_truncated": {
+    "protocol": "openai-chat",
+    "streamed_text": "Partial",
+    "reasoning": null,
+    "error": "transport failure: chat completions stream ended before completion"
+  },
+  "responses_failed": {
+    "protocol": "openai-responses",
+    "text": null,
+    "streamed_text": null,
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "ProviderError",
+    "failure_cause": null,
+    "failure_detail": "server_error: The server had an error",
+    "usage": {
+      "input": null,
+      "output": null,
+      "cache_read": null,
+      "cache_write": null,
+      "reasoning": null,
+      "charged_micros": null
+    }
+  },
+  "responses_incomplete_content_filter": {
+    "protocol": "openai-responses",
+    "text": "I",
+    "streamed_text": "I",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "ContentFilter",
+    "failure_cause": "NonRetryable",
+    "failure_detail": "The provider declined this request (content_filter).",
+    "usage": {
+      "input": 20,
+      "output": 1,
+      "cache_read": 0,
+      "cache_write": null,
+      "reasoning": 0,
+      "charged_micros": null
+    }
+  },
+  "responses_incomplete_max_tokens": {
+    "protocol": "openai-responses",
+    "text": "This answer is cut",
+    "streamed_text": "This answer is cut",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "Length",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 20,
+      "output": 4096,
+      "cache_read": 0,
+      "cache_write": null,
+      "reasoning": 100,
+      "charged_micros": null
+    }
+  },
+  "responses_text_stop": {
+    "protocol": "openai-responses",
+    "text": "Paris.",
+    "streamed_text": "Paris.",
+    "reasoning": null,
+    "replay_state": false,
+    "tool_calls": [],
+    "stop": "Stop",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 20,
+      "output": 3,
+      "cache_read": 0,
+      "cache_write": null,
+      "reasoning": 0,
+      "charged_micros": null
+    }
+  },
+  "responses_tool_turn": {
+    "protocol": "openai-responses",
+    "text": "Reading it now.",
+    "streamed_text": "Reading it now.",
+    "reasoning": "Look in the root.\n\n",
+    "replay_state": true,
+    "tool_calls": [
+      {
+        "id": "call_abc",
+        "name": "read_file",
+        "arguments": {
+          "path": "app.toml"
+        }
+      }
+    ],
+    "stop": "ToolCalls",
+    "failure_cause": null,
+    "failure_detail": null,
+    "usage": {
+      "input": 3210,
+      "output": 42,
+      "cache_read": 3000,
+      "cache_write": null,
+      "reasoning": 12,
+      "charged_micros": null
+    }
+  },
+  "responses_truncated": {
+    "protocol": "openai-responses",
+    "streamed_text": "Partial",
+    "reasoning": null,
+    "error": "transport failure: responses stream ended before completion"
+  }
+}

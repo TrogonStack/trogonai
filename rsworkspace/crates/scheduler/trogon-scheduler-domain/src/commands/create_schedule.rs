@@ -1,11 +1,11 @@
 use buffa::MessageField;
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::convert::DurationConversionError;
+use trogonai_proto::convert::{DurationConversionError, duration_from_std};
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::domain::{
-    Delivery, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId,
-    ScheduleMessage,
+    CatchupWindow, Delivery, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule,
+    ScheduleEventStatus, ScheduleId, ScheduleMessage,
 };
 
 #[derive(Debug, Clone)]
@@ -13,6 +13,7 @@ pub struct CreateSchedule {
     pub id: ScheduleId,
     pub status: ScheduleEventStatus,
     pub schedule: Schedule,
+    pub catchup_window: Option<CatchupWindow>,
     pub delivery: Delivery,
     pub message: ScheduleMessage,
 }
@@ -36,10 +37,9 @@ pub enum CreateScheduleDecideError {
 
 impl Decider for CreateSchedule {
     type StreamId = ScheduleId;
-    type State = state_v1::State;
+    type State = super::state::ScheduleState;
     type Event = v1::ScheduleEvent;
     type DecideError = CreateScheduleDecideError;
-    type EvolveError = super::EvolveError;
 
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
@@ -47,15 +47,7 @@ impl Decider for CreateSchedule {
         &self.id
     }
 
-    fn initial_state() -> Self::State {
-        super::state::initial_state()
-    }
-
-    fn evolve(state: Self::State, event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        super::state::evolve(state, event)
-    }
-
-    fn decide(state: &state_v1::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(CreateScheduleDecideError::MissingStateValue);
         };
@@ -64,7 +56,14 @@ impl Decider for CreateSchedule {
         };
         match current_state {
             state_v1::StateValue::STATE_VALUE_MISSING => {
-                let schedule = ScheduleEventSchedule::from(&command.schedule);
+                let mut schedule = v1::Schedule::try_from(&ScheduleEventSchedule::from(&command.schedule))
+                    .map_err(|source| CreateScheduleDecideError::DurationConversion { source })?;
+                schedule.catchup_window = command
+                    .catchup_window
+                    .map(|window| duration_from_std(window.as_duration()))
+                    .transpose()
+                    .map_err(|source| CreateScheduleDecideError::DurationConversion { source })?
+                    .into();
                 let delivery = ScheduleEventDelivery::from(&command.delivery);
 
                 Ok(Decision::event(v1::ScheduleEvent {
@@ -72,10 +71,7 @@ impl Decider for CreateSchedule {
                         v1::ScheduleCreated {
                             schedule_id: command.id.to_string(),
                             status: MessageField::some(v1::ScheduleStatus::from(command.status)),
-                            schedule: MessageField::some(
-                                v1::Schedule::try_from(&schedule)
-                                    .map_err(|source| CreateScheduleDecideError::DurationConversion { source })?,
-                            ),
+                            schedule: MessageField::some(schedule),
                             delivery: MessageField::some(
                                 v1::Delivery::try_from(&delivery)
                                     .map_err(|source| CreateScheduleDecideError::DurationConversion { source })?,

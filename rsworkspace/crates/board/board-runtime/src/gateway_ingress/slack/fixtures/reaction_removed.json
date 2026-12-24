@@ -1,0 +1,19 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "reaction_removed",
+    "user": "U0123",
+    "reaction": "thumbsup",
+    "item_user": "U0456",
+    "item": {
+      "type": "message",
+      "channel": "C0123",
+      "ts": "1730000000.000100"
+    },
+    "event_ts": "1730000005.000600"
+  },
+  "event_id": "Ev0128",
+  "event_time": 1730000005
+}

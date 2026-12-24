@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+#MISE description="Show that a fix's tests fail when the lines that connect the fix are commented out or undone"
+"""Show that a fix's tests fail without the fix.
+
+Usage:
+    mise run rust:fix-proof [--base <rev>] [--manifest-path <path>] [--lib | --test <name>] [--ignored] <crate> <test-filter> <file>:<line>[-<end>] [...]
+
+Example:
+    mise run rust:fix-proof trogonai-harness-agent \\
+        a_script_that_repeats_the_same_invalid_call \\
+        rsworkspace/crates/harness/trogonai-harness-agent/src/step_dispatch.rs:1007-1009
+
+For a standalone crate, pass its Cargo.toml with --manifest-path.
+By default Cargo builds all test targets. Use --lib or --test <name> to
+select the same test target for the original and reverted builds.
+Use --ignored for tests that require infrastructure such as Docker.
+
+The check runs the tests that match <test-filter> with the fix, then
+comments out the given lines and runs them again. It always restores the
+files, and checks that they match the originals byte for byte.
+
+The workspace denies warnings, so a reverted fix can stop compiling only
+because its imports, constants or functions are now unused. The reverted
+build therefore runs with lints capped to warnings, for the workspace
+crates only (a rustc wrapper adds --cap-lints=warn), so dependencies keep
+their cached builds. The build with the fix stays as strict as CI. A real
+compile error still ends in INCONCLUSIVE.
+
+With --base <rev>, it does not comment the lines out. It undoes every
+change since <rev> that touches them, putting back what the lines were
+before (git apply -R on those hunks of `git diff <rev>`). Use it when the
+fix replaced a line, so commenting it out cannot compile:
+
+    mise run rust:fix-proof --base origin/main <crate> <test-filter> <file>:<line>
+
+Point at a line the fix replaced or added. For a line the fix deleted,
+point at the line just before where it was.
+
+Exit codes:
+    0  PROVEN        the tests pass with the fix and fail without it
+    1  NOT PROVEN    the tests still pass without the fix
+    2  usage error, the tests fail even with the fix, or the task itself fails
+    3  INCONCLUSIVE  without the fix the crate does not compile (an error, not
+                     a lint: lints are capped to warnings there), the tests
+                     time out or do not run, the run fails with no test
+                     failing, or every failing test failed in a container
+                     fixture, so the failure says nothing about the
+                     behaviour the fix changes
+
+A failure counts as a fixture failure when a panic comes from
+trogon_nats::test_support (its own tests excluded), or when a panic message
+or returned error is one of its container start errors. This holds for a fix
+to the fixture itself too: its test must assert on the result, not panic
+inside the fixture. So does a test that returns or unwraps
+trogon_std::ContainerFixtureError, the error of a container started with the
+docker command. An engine error from the code under test still counts as proof.
+
+Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
+run may take once it is built.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+MARKER = "// fix-proof: "
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Panics that usually mean the test lost its setup, not that an assertion caught the behaviour.
+SETUP_PANIC = re.compile(r"called `(?:Option|Result)::unwrap\(\)` on|index out of bounds|attempt to \w+ with overflow")
+RUNNING = re.compile(r"^\s*Running (.+?) \(.*$", re.MULTILINE)
+PANIC = re.compile(r"^thread '.*' (?:\(\d+\) )?panicked at (.+):\d+:\d+:$", re.MULTILINE)
+# The shared container fixtures. Their own tests assert on behaviour, so a panic there is a real failure.
+FIXTURE_PATH = re.compile(r"(?:^|/)crates/platform/trogon-nats/src/test_support(?:\.rs$|/(?!(?:.*/)?tests(?:\.rs$|/)))")
+# The fixtures also return start errors, which a test unwraps in its own file. This is how those errors print:
+# the two type names with {:?}, and the attempt count every one of them carries with {}.
+# A test that runs the docker command itself returns trogon_std::ContainerFixtureError, which prints its marker both ways.
+FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupError) \{|\(attempts made: \d+\)|container fixture failed: ")
+# A stop signal never raises in the handler, which could fire anywhere, even
+# halfway through restoring the files. It records the signal and kills the
+# running cargo; prove() then stops at the next safe point.
+STOPPING: dict = {"pending": None, "process": None}
+PROVEN, NOT_PROVEN, USAGE, INCONCLUSIVE = 0, 1, 2, 3
+
+
+@dataclass
+class Target:
+    path: Path
+    start: int
+    end: int
+
+
+@dataclass
+class Undo:
+    """The hunks of `git diff <base>` for one file that touch the given lines."""
+
+    path: Path
+    top: Path
+    patch: str
+    hunks: list[str]
+
+
+@dataclass
+class Run:
+    code: int | None
+    output: str
+
+    @property
+    def timed_out(self) -> bool:
+        return self.code is None
+
+
+def roots() -> tuple[Path, Path]:
+    root = os.environ.get("MISE_PROJECT_ROOT") or subprocess.run(
+        ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(root), Path(root) / "rsworkspace"
+
+
+def resolve(raw: str) -> Path | None:
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate if candidate.is_file() else None
+    root, workspace = roots()
+    bases = [Path(os.environ["MISE_ORIGINAL_CWD"])] if os.environ.get("MISE_ORIGINAL_CWD") else []
+    for base in [*bases, root, workspace]:
+        if (base / candidate).is_file():
+            return (base / candidate).resolve()
+    return None
+
+
+def parse_target(raw: str, commenting: bool = True) -> Target:
+    match = re.fullmatch(r"(.+):(\d+)(?:-(\d+))?", raw)
+    if not match:
+        raise SystemExit(usage(f"'{raw}' is not <file>:<line> or <file>:<line>-<end>"))
+    path = resolve(match.group(1))
+    if path is None:
+        raise SystemExit(usage(f"no such file: {match.group(1)}"))
+    start = int(match.group(2))
+    end = int(match.group(3) or start)
+    lines = path.read_text().splitlines()
+    if not 1 <= start <= end <= len(lines):
+        raise SystemExit(usage(f"{raw}: {path.name} has {len(lines)} lines"))
+    if commenting and all(not line.strip() or line.lstrip().startswith("//") for line in lines[start - 1 : end]):
+        raise SystemExit(usage(f"{raw}: those lines are blank or already comments"))
+    return Target(path, start, end)
+
+
+def usage(message: str) -> int:
+    print(f"fix-proof: {message}", file=sys.stderr)
+    print("usage: mise run rust:fix-proof [--base <rev>] [--manifest-path <path>] [--lib | --test <name>] [--ignored] <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
+    return USAGE
+
+
+def capped_wrapper(directory: str) -> str:
+    """A rustc wrapper that caps lints to warnings. Cargo runs it for workspace crates only."""
+    path = Path(directory) / "cap-lints-rustc"
+    # bash, not sh: dash drops variables whose names are not shell identifiers,
+    # and Cargo sets CARGO_BIN_EXE_<name> for binaries with hyphenated names.
+    path.write_text('#!/usr/bin/env bash\nexec "$@" --cap-lints=warn\n')
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def cargo(args: list[str], timeout: float | None = None, capped: str | None = None) -> Run:
+    """Run cargo; `capped` is a capped_wrapper, which turns lint errors in workspace crates into warnings."""
+    _, workspace = roots()
+    env = {**os.environ, "CARGO_TERM_COLOR": "never"}
+    # Uncaptured output has no section per failing test, so a fixture failure could not be told apart.
+    env.pop("RUST_TEST_NOCAPTURE", None)
+    if capped:
+        env["RUSTC_WORKSPACE_WRAPPER"] = capped
+    process = subprocess.Popen(
+        ["cargo", *args],
+        cwd=workspace,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        start_new_session=True,
+    )
+    STOPPING["process"] = process
+    if STOPPING["pending"] is not None:
+        kill_group(process)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return Run(process.returncode, output)
+    except subprocess.TimeoutExpired:
+        kill_group(process)
+        output, _ = process.communicate()
+        return Run(None, output)
+    except BaseException:
+        kill_group(process)
+        process.wait()
+        raise
+    finally:
+        STOPPING["process"] = None
+
+
+def on_stop(signum: int, _frame: object) -> None:
+    STOPPING["pending"] = signum
+    if STOPPING["process"] is not None:
+        kill_group(STOPPING["process"])
+
+
+def stop_if_asked() -> None:
+    if STOPPING["pending"] is not None:
+        sys.exit(128 + STOPPING["pending"])
+
+
+def kill_group(process: subprocess.Popen) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def build(crate: str, selection: list[str], capped: str | None = None) -> Run:
+    return cargo(["test", "-p", crate, "--all-features", *selection, "--no-run"], capped=capped)
+
+
+def test(crate: str, selection: list[str], test_filter: str, timeout: float, ignored: bool, capped: str | None = None) -> Run:
+    # --no-fail-fast keeps running later test binaries after one fails, so a
+    # test that did not run is told apart from one that was never reached.
+    harness = ["--ignored"] if ignored else []
+    return cargo(
+        ["test", "-p", crate, "--all-features", *selection, "--no-fail-fast", "--", *harness, test_filter],
+        timeout,
+        capped,
+    )
+
+
+def tests_with(output: str, outcome: str, test_filter: str) -> list[str]:
+    """Tests with this outcome, named by test binary too, since two binaries can share a test name.
+
+    A test that runs its own binary as a child and lets it print to stdout puts the child's result lines here too. The
+    outer test prints its own result after the child's, so the last one counts. A child test that the outer run does
+    not run itself either does not match the filter or is reported as ignored.
+    """
+    outcomes, binary = {}, ""
+    for line in output.splitlines():
+        running = RUNNING.match(line)
+        if running:
+            binary = running.group(1)
+            continue
+        result = re.match(r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:$|, )", line)
+        if result and test_filter in result.group(1):
+            name = f"{binary}: {result.group(1)}" if binary else result.group(1)
+            if outcomes.get(name) != "ignored":
+                outcomes[name] = result.group(2)
+    return [name for name, last in outcomes.items() if last == outcome]
+
+
+def compile_errors(output: str) -> str:
+    lines = ANSI.sub("", output).splitlines()
+    picked = []
+    for index, line in enumerate(lines):
+        if line.startswith("error"):
+            picked.append(line)
+            following = lines[index + 1] if index + 1 < len(lines) else ""
+            if following.lstrip().startswith("-->"):
+                picked.append(following)
+    return "\n".join(picked[:12])
+
+
+def failure_sections(output: str) -> dict[str, str]:
+    """What libtest prints for each failing test (a panic, or the Err a test returned), named as tests_with names it."""
+    sections = {}
+    # Splitting on the one group gives: text before any binary, then binary, text, binary, text...
+    first, *rest = RUNNING.split(output)
+    for binary, text in [("", first), *zip(rest[::2], rest[1::2])]:
+        for name, body in re.findall(
+            r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----$|^failures:$|\Z)", text, re.MULTILINE | re.DOTALL
+        ):
+            lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
+            sections[f"{binary}: {name}" if binary else name] = "\n".join(lines)
+    return sections
+
+
+def failures(output: str) -> str:
+    return "\n\n".join(f"---- {name}\n{body}" for name, body in failure_sections(output).items())
+
+
+def failed_in_fixture(section: str) -> bool:
+    """Whether a container fixture failed this test, so the failure says nothing about the code under test."""
+    # Only panics and a returned Err count: the log lines before them can mention a start that was retried.
+    _, *panics = PANIC.split(section)
+    if panics:
+        paths, messages = panics[::2], panics[1::2]
+        return any(FIXTURE_PATH.search(path) for path in paths) or any(FIXTURE_ERROR.search(text) for text in messages)
+    _, _, returned = f"\n{section}".rpartition("\nError: ")
+    return bool(FIXTURE_ERROR.search(returned))
+
+
+def comment_out(target: Target) -> None:
+    lines = target.path.read_text().splitlines(keepends=True)
+    for index in range(target.start - 1, target.end):
+        line = lines[index]
+        indent = line[: len(line) - len(line.lstrip())]
+        if line.strip():
+            lines[index] = f"{indent}{MARKER}{line.lstrip()}"
+    target.path.write_text("".join(lines))
+
+
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def git(top: Path, *args: str, stdin: str | None = None) -> str:
+    result = subprocess.run(["git", "-C", str(top), *args], input=stdin, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(usage(f"git {' '.join(args)}: {result.stderr.strip()}"))
+    return result.stdout
+
+
+def plan_undo(base: str, targets: list[Target]) -> list[Undo]:
+    """Pick, per file, the hunks changed since <base> whose new lines overlap a target."""
+    undos = []
+    for path in dict.fromkeys(target.path for target in targets):
+        top = Path(git(path.parent, "rev-parse", "--show-toplevel").strip())
+        relative = path.relative_to(top).as_posix()
+        diff = git(top, "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", relative)
+        header, hunks = [], []
+        for line in diff.splitlines(keepends=True):
+            if line.startswith("@@"):
+                hunks.append([line])
+            elif hunks:
+                hunks[-1].append(line)
+            else:
+                header.append(line)
+        wanted = [(target.start, target.end) for target in targets if target.path == path]
+        picked, hit = [], set()
+        for hunk in hunks:
+            match = HUNK.match(hunk[0])
+            first, count = int(match.group(1)), int(match.group(2) or 1)
+            if count:
+                last = first + count - 1
+            else:
+                # A pure deletion sits after line `first`; only that line (or
+                # line 1, for a deletion at the top) points at it.
+                first = last = max(first, 1)
+            overlapping = {(start, end) for start, end in wanted if start <= last and first <= end}
+            if overlapping:
+                picked.append(hunk)
+                hit |= overlapping
+        # Every range must touch a change, or the check would quietly undo less than asked.
+        for start, end in wanted:
+            if (start, end) not in hit:
+                raise SystemExit(usage(f"{relative}:{start}-{end}: those lines have no change since {base}"))
+        patch = "".join(header) + "".join("".join(hunk) for hunk in picked)
+        undos.append(Undo(path, top, patch, [hunk[0].strip() for hunk in picked]))
+    return undos
+
+
+def undo(change: Undo) -> None:
+    git(change.top, "apply", "-R", "--unidiff-zero", "--whitespace=nowarn", "-", stdin=change.patch)
+
+
+def report(verdict: str, detail: str) -> None:
+    print()
+    print("================================================================")
+    print(verdict)
+    print("================================================================")
+    if detail:
+        print(detail)
+
+
+def prove(
+    crate: str,
+    selection: list[str],
+    test_filter: str,
+    targets: list[Target],
+    timeout: float,
+    base: str | None = None,
+    undos: list[Undo] | None = None,
+    ignored: bool = False,
+) -> int:
+    undos = undos or []
+    for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(stop, on_stop)
+    print(f"fix-proof: building {crate} with the fix")
+    built = build(crate, selection)
+    stop_if_asked()
+    if built.code != 0:
+        report("ERROR: the crate does not build with the fix", compile_errors(built.output))
+        return USAGE
+    print(f"fix-proof: running tests matching '{test_filter}' with the fix")
+    with_fix = test(crate, selection, test_filter, timeout, ignored)
+    stop_if_asked()
+    passed = tests_with(with_fix.output, "ok", test_filter)
+    if with_fix.timed_out or with_fix.code != 0:
+        report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
+        return USAGE
+    if not passed:
+        report(f"ERROR: no test matches '{test_filter}'", "")
+        return USAGE
+    print(f"fix-proof: {len(passed)} test(s) pass with the fix")
+
+    originals = {target.path: target.path.read_bytes() for target in targets}
+    wrapper_dir = tempfile.TemporaryDirectory()
+    capped = capped_wrapper(wrapper_dir.name)
+    try:
+        for change in undos:
+            undo(change)
+            print(f"fix-proof: undid {len(change.hunks)} change(s) since {base} in {change.path}: {', '.join(change.hunks)}")
+        for target in targets if not base else []:
+            comment_out(target)
+            print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
+        stop_if_asked()
+        print(f"fix-proof: building {crate} without the fix, with workspace lints capped to warnings")
+        built = build(crate, selection, capped)
+        stop_if_asked()
+        if built.code == 0:
+            print(f"fix-proof: running tests matching '{test_filter}' without the fix")
+            without_fix = test(crate, selection, test_filter, timeout, ignored, capped)
+            stop_if_asked()
+    finally:
+        wrapper_dir.cleanup()
+        for path, original in originals.items():
+            path.write_bytes(original)
+        restored = all(path.read_bytes() == original for path, original in originals.items())
+        print(f"fix-proof: restored {len(originals)} file(s)" if restored else "fix-proof: RESTORE FAILED")
+    stop_if_asked()
+    if not restored:
+        return USAGE
+
+    if built.code != 0:
+        report(
+            "INCONCLUSIVE: the crate does not compile without the fix",
+            "Pick lines whose removal still compiles, such as the call that connects\n"
+            "the fix, not a definition it needs. If the fix replaced a line, use\n"
+            "--base <rev> to put the old line back.\n\n" + compile_errors(built.output),
+        )
+        return INCONCLUSIVE
+
+    if without_fix.timed_out:
+        report(
+            f"INCONCLUSIVE: the tests did not finish within {timeout:.0f}s without the fix",
+            "A test that hangs without the fix shows the fix matters, but not which\n"
+            "behaviour it checks. Give the test its own deadline and assert on the result.",
+        )
+        return INCONCLUSIVE
+    failed = tests_with(without_fix.output, "FAILED", test_filter)
+    still_passing = tests_with(without_fix.output, "ok", test_filter)
+    missing = [name for name in passed if name not in still_passing and name not in failed]
+    if missing:
+        report(
+            "INCONCLUSIVE: some tests did not run without the fix",
+            "These passed with the fix but did not run without it. Comment out the\n"
+            "code under test, not the test itself:\n  " + "\n  ".join(missing),
+        )
+        return INCONCLUSIVE
+    if without_fix.code == 0:
+        report("NOT PROVEN: the tests still pass without the fix", "Still passing:\n  " + "\n  ".join(still_passing))
+        return NOT_PROVEN
+    if not failed:
+        report(
+            "INCONCLUSIVE: the test run failed without the fix, but no test reported a failure",
+            "The run aborted or crashed before a test could fail:\n\n" + without_fix.output[-2000:],
+        )
+        return INCONCLUSIVE
+    detail = failures(without_fix.output)
+    sections = failure_sections(without_fix.output)
+    # libtest marks a should_panic test on its result line, but not in its section.
+    in_fixture = [name for name in failed if failed_in_fixture(sections.get(name.removesuffix(" - should panic"), ""))]
+    proving = [name for name in failed if name not in in_fixture]
+    if not proving:
+        report(
+            f"INCONCLUSIVE: {len(in_fixture)} test(s) failed without the fix, but only in a container fixture",
+            "The container engine or the fixture failed, so the tests never showed what\n"
+            "the fix changes. Check the engine and run this again. If the fix is in the\n"
+            "fixture itself, make its test assert on the result instead.\n\n"
+            "Failed in a fixture:\n  " + "\n  ".join(in_fixture) + "\n\n" + detail,
+        )
+        return INCONCLUSIVE
+    fixture_note = ""
+    if in_fixture:
+        fixture_note = "\n\nNot counted, failed in a container fixture:\n  " + "\n  ".join(in_fixture)
+    caution = ""
+    if SETUP_PANIC.search(detail):
+        caution = (
+            "\n\nCheck: a failure above is an unwrap, index or overflow panic. That often\n"
+            "means the test lost setup it needs, not that an assertion caught the\n"
+            "behaviour the fix changes. Quote it only if it is the behaviour itself."
+        )
+    report(
+        f"PROVEN: {len(proving)} of {len(passed)} test(s) fail without the fix",
+        "Failing without the fix:\n  " + "\n  ".join(proving) + fixture_note + "\n\n" + detail + caution,
+    )
+    return PROVEN
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return USAGE if len(argv) < 3 else PROVEN
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--base")
+    parser.add_argument("--manifest-path")
+    parser.add_argument("--ignored", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lib", action="store_true")
+    group.add_argument("--test")
+    parser.add_argument("crate")
+    parser.add_argument("test_filter")
+    parser.add_argument("targets", nargs="+")
+    args = parser.parse_args(argv)
+    base = args.base
+    selection = ["--tests"]
+    if args.lib:
+        selection = ["--lib"]
+    elif args.test:
+        selection = ["--test", args.test]
+    if args.manifest_path:
+        manifest = resolve(args.manifest_path)
+        if manifest is None or manifest.name != "Cargo.toml":
+            return usage(f"expected a Cargo.toml file at {args.manifest_path}")
+        selection.extend(["--manifest-path", str(manifest)])
+    targets = [parse_target(raw, commenting=base is None) for raw in args.targets]
+    # Plan the undo before any build, so a bad --base or line fails fast.
+    undos = plan_undo(base, targets) if base else []
+    timeout = float(os.environ.get("FIX_PROOF_TIMEOUT", "600"))
+    return prove(args.crate, selection, args.test_filter, targets, timeout, base, undos, args.ignored)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        # Exit 1 means NOT PROVEN, so an unexpected failure must not use it.
+        print(f"fix-proof: ERROR: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(USAGE)

@@ -1,0 +1,57 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The features Cargo resolves for djs-core through djs-embed's default
+# features, copied from the crate_universe rendering. They are hashed into
+# SOURCE_HASH, so a list that drifts from Cargo's changes the snapshot hash.
+_FEATURES = [
+    "embed",
+    "regexp-unicode-props",
+    "unicode",
+    "unicode-normalization",
+]
+
+# The build script reads CARGO_MANIFEST_DIR/src, ../djs-libm/src and
+# ../../builtins/gen/*.js; the runner lays these files out in the same
+# relative places because they are all in this repository.
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    crate_features = _FEATURES,
+    crate_name = "build_script_build",
+    data = glob(["src/**"]) + [
+        "//:prelude",
+        "//crates/djs-libm:srcs",
+    ],
+    edition = "2024",
+    pkg_name = "djs-core",
+    rustc_flags = ["--cap-lints=allow"],
+    version = "0.0.0",
+)
+
+rust_library(
+    name = "djs_core",
+    srcs = glob(["src/**/*.rs"]),
+    # include_str! and include_bytes! of the sources' neighbors, and of
+    # builtins/gen/prelude*.js four directories above them.
+    compile_data = glob(
+        ["src/**"],
+        exclude = ["src/**/*.rs"],
+    ) + ["//:prelude"],
+    crate_features = _FEATURES,
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = ["--cap-lints=allow"],
+    tags = [
+        "manual",
+        "noclippy",
+        "norustfmt",
+    ],
+    version = "0.0.0",
+    deps = [
+        ":build_script",
+        "//crates/djs-libm:djs_libm",
+    ],
+)

@@ -1,0 +1,24 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = [
+        "tests/fixtures/**",
+        # The tests include the agent crate's portable journal fixture.
+        "//rsworkspace/crates/harness/trogonai-harness-agent:portable_journal_fixtures",
+    ],
+    data = ["tests/fixtures/**"],
+    integration_tests = {
+        "native_composition": {
+            "args": [
+                # This reaches a loopback HTTPS peer through the platform
+                # certificate verifier, which the Bazel sandbox on macOS
+                # refuses. It passes under `cargo test` and unsandboxed.
+                "--skip",
+                "actual_native_https_claimed_dispatch_reaches_same_durable_callback_operation",
+            ],
+        },
+    },
+    # The tests read their own source through CARGO_MANIFEST_DIR, relative to
+    # the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+)

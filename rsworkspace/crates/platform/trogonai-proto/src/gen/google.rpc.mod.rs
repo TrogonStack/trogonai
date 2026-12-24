@@ -17,12 +17,6 @@ include!("google.rpc.status.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("google.rpc.error_details.__view.rs");
-        include!("google.rpc.status.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__ERROR_INFO_JSON_ANY);
@@ -42,49 +36,5 @@ pub mod __buffa {
         reg.register_json_any(super::__STATUS_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ErrorInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::ErrorInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DebugInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::DebugInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QuotaFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::QuotaFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PreconditionFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::PreconditionFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BadRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::BadRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RequestInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::RequestInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResourceInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::ResourceInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HelpView;
-#[doc(inline)]
-pub use self::__buffa::view::HelpOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LocalizedMessageView;
-#[doc(inline)]
-pub use self::__buffa::view::LocalizedMessageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StatusView;
-#[doc(inline)]
-pub use self::__buffa::view::StatusOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

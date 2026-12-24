@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run Codex through a permitted provider demo worker using its assigned Responses model"
+#MISE raw=true
+set -euo pipefail
+
+exec node "$MISE_PROJECT_ROOT/devops/docker/compose/provider-demo/codex.mjs" "$@"

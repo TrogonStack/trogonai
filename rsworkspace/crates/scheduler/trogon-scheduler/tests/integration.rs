@@ -4,16 +4,19 @@ use std::time::Duration;
 
 use async_nats::Request;
 use async_nats::jetstream;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use tracing::instrument::WithSubscriber;
 use trogon_decider_runtime::{
-    CommandExecution, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead,
-    SnapshotWrite, StreamRead, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
+    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, StreamRead,
+    TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
+use trogon_scheduler::commands::domain::Schedule;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, RecordScheduleOccurrence, RemoveSchedule,
     ResumeSchedule, ScheduleEventCase, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId, ScheduleNextOccurrence,
-    commands::domain as command_domain, connect_store, get_schedule, list_schedules, state_v1, v1,
+    ScheduleOwner, commands::domain as command_domain, connect_store, get_schedule, get_schedule_for_owner,
+    list_schedules, list_schedules_for_owner, state_v1, v1,
 };
 use trogon_std::log_capture::{CapturedLogs, LogLevel};
 
@@ -44,6 +47,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 fn command_schedule_id(id: &str) -> command_domain::ScheduleId {
     command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap()
 }
@@ -54,6 +65,7 @@ fn query_schedule_id(id: &str) -> ScheduleId {
 
 fn base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: command_schedule_id(id),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(Duration::from_secs(2)).unwrap(),
@@ -104,7 +116,7 @@ async fn catch_up_skips_invalid_events_without_losing_valid_state_or_checkpoint_
         .await
         .unwrap();
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, fixture_schedule_id("eventful"));
+    assert_eq!(schedules[0].id, schedule_object_id("eventful"));
     assert_eq!(schedules[0].status, ScheduleEventStatus::Paused);
     let target = js
         .get_stream(trogon_scheduler::constants::EVENTS_STREAM)
@@ -245,7 +257,7 @@ async fn listing_skips_a_corrupt_row_and_restart_repairs_it_from_history() {
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, fixture_schedule_id("second"));
+    assert_eq!(listed[0].id, schedule_object_id("second"));
     CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
         .execute()
         .await
@@ -294,7 +306,7 @@ async fn failed_projection_writes_leave_checkpoint_behind_until_replay_can_repai
     if let Some(logs) = logs {
         let records = logs.records();
         let position = format!("stream_position={}", appended.stream_position.as_u64());
-        let schedule_id = format!("schedule_id={}", fixture_schedule_id("eventful"));
+        let schedule_id = format!("schedule_id={}", schedule_object_id("eventful"));
         assert!(records.iter().any(|record| {
             record.level == LogLevel::Error
                 && record.target == "trogon_scheduler::store::event_store"
@@ -580,7 +592,7 @@ async fn projection_preserves_canonical_schedule_ids_through_live_and_catch_up()
         .collect();
     assert_eq!(live.len(), labels.len(), "unexpected live listing: {live:?}");
     for label in labels {
-        let id = fixture_schedule_id(label);
+        let id = schedule_object_id(label);
         assert!(live.contains(&id), "live projection missing {label}");
     }
 
@@ -595,7 +607,7 @@ async fn projection_preserves_canonical_schedule_ids_through_live_and_catch_up()
         .collect();
     assert_eq!(rebuilt.len(), labels.len(), "unexpected rebuilt listing: {rebuilt:?}");
     for label in labels {
-        let id = fixture_schedule_id(label);
+        let id = schedule_object_id(label);
         assert!(rebuilt.contains(&id), "catch-up rebuild missing {label}");
         assert!(
             get_schedule(
@@ -850,11 +862,13 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
         .unwrap();
     let info = store.event_store.events_stream().get_info().await.unwrap();
     assert_eq!(info.state.last_sequence, result.stream_position.as_u64());
+    let expected_payload = result.state.as_ref().clone();
+    let snapshot_payload: state_v1::State = result.state.into();
     store
         .event_store
         .write_snapshot(WriteSnapshotRequest {
             snapshot_id: &id,
-            snapshot: Snapshot::new(result.stream_position, result.state.clone()),
+            snapshot: Snapshot::new(result.stream_position, snapshot_payload),
         })
         .await
         .unwrap();
@@ -873,7 +887,7 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
         .unwrap();
     let snapshot = snapshot.snapshot.unwrap();
     assert_eq!(snapshot.position, result.stream_position);
-    assert_eq!(snapshot.payload, result.state);
+    assert_eq!(snapshot.payload, expected_payload);
 
     js.delete_key_value(trogon_scheduler::constants::COMMAND_SNAPSHOT_BUCKET)
         .await
@@ -882,4 +896,137 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
         trogon_scheduler::open_command_snapshot_bucket(&js).await.err().unwrap(),
         trogon_scheduler::SchedulerError::Kv { .. }
     ));
+}
+
+#[tokio::test]
+async fn queries_follow_occurrences_of_every_schedule_kind() {
+    let (_server, client) = nats_support::start().await;
+    let store = connect_store(client.clone()).await.unwrap();
+    let now = "2026-06-19T11:55:00Z".parse::<DateTime<Utc>>().unwrap();
+    let first = now + TimeDelta::minutes(5);
+    let tomorrow = first + TimeDelta::days(1);
+    for (name, schedule, next) in [
+        ("eventful", Schedule::At { at: first }, None),
+        (
+            "recurring",
+            Schedule::every(Duration::from_secs(300)).unwrap(),
+            Some(first + TimeDelta::minutes(5)),
+        ),
+        ("nightly", Schedule::cron("0 0 12 * * *", None).unwrap(), Some(tomorrow)),
+        (
+            "finite",
+            Schedule::rrule(first.to_rfc3339(), "FREQ=DAILY;COUNT=2", None).unwrap(),
+            Some(tomorrow),
+        ),
+    ] {
+        let mut create = base_schedule(name);
+        create.schedule = schedule;
+        let id = create.id.clone();
+        let arm = ScheduleNextOccurrence::new(id.clone(), now);
+        let get = || async {
+            let row = get_schedule(
+                &store.schedules_bucket,
+                GetScheduleCommand::new(query_schedule_id(name)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let listed = list_schedules(&store.schedules_bucket, ListSchedulesCommand)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|schedule| schedule.id == row.id)
+                .unwrap();
+            assert_eq!(listed, row);
+            row
+        };
+        CommandExecution::new(&store.event_store, &create)
+            .execute()
+            .await
+            .unwrap();
+        CommandExecution::new(&store.event_store, &arm).execute().await.unwrap();
+        let armed = get().await;
+        assert_eq!(armed.next_occurrence_at, Some(first), "{name}");
+        assert_eq!(armed.last_occurrence_at, None);
+
+        CommandExecution::new(&store.event_store, &PauseSchedule::new(id.clone()))
+            .execute()
+            .await
+            .unwrap();
+        let paused = get().await;
+        assert!(!paused.is_enabled());
+        assert_eq!(paused.next_occurrence_at, None, "a paused {name} has no due time");
+
+        CommandExecution::new(&store.event_store, &ResumeSchedule::new(id.clone()))
+            .execute()
+            .await
+            .unwrap();
+        assert_eq!(get().await.next_occurrence_at, None);
+        CommandExecution::new(&store.event_store, &arm).execute().await.unwrap();
+        assert_eq!(get().await, armed);
+
+        CommandExecution::new(&store.event_store, &RecordScheduleOccurrence::new(id, first, first))
+            .execute()
+            .await
+            .unwrap();
+        let fired = get().await;
+        assert_eq!(fired.last_occurrence_at, Some(first), "{name}");
+        assert_eq!(fired.next_occurrence_at, next, "{name}");
+        assert_eq!(fired.completed, next.is_none());
+    }
+
+    let live = list_schedules(&store.schedules_bucket, ListSchedulesCommand)
+        .await
+        .unwrap();
+    purge_schedules_bucket(&jetstream::new(client.clone())).await;
+    let rebuilt = connect_store(client).await.unwrap();
+    let replay = list_schedules(&rebuilt.schedules_bucket, ListSchedulesCommand)
+        .await
+        .unwrap();
+    assert_eq!(replay.len(), 4);
+    for row in live {
+        assert!(replay.contains(&row));
+    }
+}
+
+#[tokio::test]
+async fn owner_queries_reject_other_namespaces_and_misfiled_rows() {
+    let (_server, client) = nats_support::start().await;
+    let store = connect_store(client).await.unwrap();
+    let bucket = &store.schedules_bucket;
+    let owner = |id| {
+        ScheduleOwner::from_principal(&CommandPrincipal::new(
+            PrincipalKind::Service,
+            PrincipalId::new(id).unwrap(),
+        ))
+    };
+    let (office, home) = (owner("office"), owner("home"));
+    for namespace in [office, home] {
+        let mut create = base_schedule("alpha");
+        create.id = namespace.schedule_id(1);
+        CommandExecution::new(&store.event_store, &create)
+            .execute()
+            .await
+            .unwrap();
+    }
+    let foreign = home.schedule_id(1);
+    let foreign_row = bucket.get(foreign.storage_key()).await.unwrap().unwrap();
+    let wrong_key = office.schedule_id(2);
+    bucket.put(wrong_key.storage_key(), foreign_row).await.unwrap();
+
+    for id in [foreign, wrong_key] {
+        assert!(
+            get_schedule_for_owner(bucket, office, GetScheduleCommand::new(id.into()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let own_id = office.schedule_id(1);
+    let own = get_schedule_for_owner(bucket, office, GetScheduleCommand::new(own_id.clone().into()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.id, own_id.to_string());
+    assert_eq!(list_schedules_for_owner(bucket, office).await.unwrap(), vec![own]);
 }

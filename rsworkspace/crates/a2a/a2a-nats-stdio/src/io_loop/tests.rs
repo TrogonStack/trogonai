@@ -5,6 +5,7 @@ use bytes::Bytes;
 use jsonrpc_nats::{Message as JrpcMessage, ResponseId, encode};
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
+use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::AdvancedMockNatsClient;
 use trogon_nats::jetstream::mocks::MockJetStreamConsumerFactory;
 
@@ -16,7 +17,13 @@ fn make_client<N: RequestClient>(
 ) -> A2aClient<N, MockJetStreamConsumerFactory> {
     let prefix = A2aPrefix::new("a2a").unwrap();
     let agent_id = A2aAgentId::new("bot").unwrap();
-    A2aClient::new(prefix, agent_id, nats, js)
+    A2aClient::new(
+        prefix,
+        agent_id,
+        SubjectPrincipal::from_tokens("person", "alice").unwrap(),
+        nats,
+        js,
+    )
 }
 
 #[derive(Clone)]
@@ -35,6 +42,16 @@ impl RequestClient for PendingRequests {
     ) -> Result<async_nats::Message, Self::RequestError> {
         self.started.send(()).expect("request observer remains alive");
         std::future::pending().await
+    }
+
+    async fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
     }
 }
 
@@ -86,7 +103,7 @@ async fn io_loop_exits_on_shutdown_signal() {
 async fn io_loop_skips_blank_lines() {
     let nats = AdvancedMockNatsClient::new();
     let (headers, body) = task_response("t-blank");
-    nats.set_response_wire("a2a.v1.agents.bot.tasks.get", headers, body);
+    nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.get", headers, body);
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
 
     let (stdin_reader, mut stdin_writer) = tokio::io::duplex(4096);
@@ -95,9 +112,11 @@ async fn io_loop_skips_blank_lines() {
     // Two blank lines, then a real request, then EOF.
     stdin_writer.write_all(b"\n   \n").await.unwrap();
     stdin_writer
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"t-blank\",\"tenant\":\"\"}}\n")
-            .await
-            .unwrap();
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"t-blank\",\"tenant\":\"\"}}\n",
+        )
+        .await
+        .unwrap();
     drop(stdin_writer);
 
     let _ = run_io_loop(client, stdin_reader, stdout_writer, std::future::pending::<()>()).await;
@@ -114,13 +133,13 @@ async fn io_loop_skips_blank_lines() {
 async fn io_loop_handles_valid_request() {
     let nats = AdvancedMockNatsClient::new();
     let (headers, body) = task_response("t1");
-    nats.set_response_wire("a2a.v1.agents.bot.tasks.get", headers, body);
+    nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.get", headers, body);
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
 
     let (stdin_reader, mut stdin_writer) = tokio::io::duplex(4096);
     let (mut stdout_reader, stdout_writer) = tokio::io::duplex(4096);
 
-    let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"t1\",\"tenant\":\"\",\"historyLength\":null}}\n";
+    let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"t1\",\"tenant\":\"\",\"historyLength\":null}}\n";
     stdin_writer.write_all(request).await.unwrap();
     drop(stdin_writer);
 
@@ -182,8 +201,7 @@ async fn io_loop_shutdown_preempts_blocking_dispatch_acquire() {
     let (stdin_reader, mut stdin_writer) = tokio::io::duplex(64 * 1024);
     let (_stdout_reader, stdout_writer) = tokio::io::duplex(64 * 1024);
 
-    let line =
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"never\",\"tenant\":\"\"}}\n";
+    let line = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"never\",\"tenant\":\"\"}}\n";
     for _ in 0..(MAX_INFLIGHT_DISPATCH + 4) {
         stdin_writer.write_all(line).await.unwrap();
     }
@@ -256,7 +274,7 @@ impl tokio::io::AsyncWrite for FailingWriter {
 async fn run_with_failing_writer(writes_until_fail: usize, fail_on_flush: bool) -> std::io::Result<()> {
     let nats = AdvancedMockNatsClient::new();
     let (headers, body) = task_response("t-fw");
-    nats.set_response_wire("a2a.v1.agents.bot.tasks.get", headers, body);
+    nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.get", headers, body);
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
 
     let (stdin_reader, mut stdin_writer) = tokio::io::duplex(4096);
@@ -265,7 +283,7 @@ async fn run_with_failing_writer(writes_until_fail: usize, fail_on_flush: bool) 
         fail_on_flush,
     };
 
-    let req = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"t-fw\",\"tenant\":\"\"}}\n";
+    let req = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"t-fw\",\"tenant\":\"\"}}\n";
     stdin_writer.write_all(req).await.unwrap();
     drop(stdin_writer);
 

@@ -1,0 +1,36 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "trogonai/platform/sealing/v1/aad_descriptor.proto";
+import "trogonai/platform/sealing/v1/data_key_ref.proto";
+import "trogonai/platform/sealing/v1/dek_wrap.proto";
+import "trogonai/platform/sealing/v1/sealing_algorithm.proto";
+
+// The envelope that replaces a payload inside an event envelope, a KV record, a
+// claim-check blob or an object. It names its keys and its associated data
+// layout, never a provider (ADR#0083 Decision 2). Wraps follow tenant-state
+// order, platform share first.
+message SealedContent {
+  SealingAlgorithm algorithm = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  DataKeyRef key_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  // A random 96-bit nonce.
+  bytes nonce = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.len = 12
+  ];
+  // The ciphertext with the 128-bit GCM tag appended.
+  bytes ciphertext = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.min_len = 16
+  ];
+  repeated DekWrap wrapped_deks = 5 [(buf.validate.field).repeated.min_items = 1];
+  AadDescriptor aad_descriptor = 6 [features.field_presence = LEGACY_REQUIRED];
+}

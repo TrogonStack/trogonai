@@ -1,0 +1,92 @@
+[package]
+name = "durable-nats"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Durable execution server on NATS JetStream with promises, tasks, and schedules."
+
+[lib]
+name = "durable_nats"
+path = "src/lib.rs"
+# Generated connectrpc service code carries doc examples that cannot compile
+# as doctests in this crate's context.
+doctest = false
+
+[[bin]]
+name = "durable-nats"
+path = "src/main.rs"
+
+[dependencies]
+durable-nats-tracing = { path = "telemetry", features = ["otlp"] }
+anyhow = "1"
+async-nats = "0.42"
+axum = "0.8"
+buffa = "=0.8.1"
+connectrpc = { version = "=0.8.1", features = ["server", "axum"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+clap = { version = "4", features = ["derive"] }
+croner = "2"
+futures = "0.3"
+humantime = "2"
+rand = "0.8"
+reqwest = { version = "0.12", features = ["json"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+testcontainers = "0.27"
+thiserror = "1"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+validator = { version = "0.18", features = ["derive"] }
+
+[build-dependencies]
+connectrpc-build = "=0.8.0"
+
+[dev-dependencies]
+durable-nats-sdk = { path = "sdks/rust/durable-nats-sdk" }
+opentelemetry = "=0.33.1"
+opentelemetry_sdk = { version = "=0.33.1", features = ["testing"] }
+connectrpc = { version = "=0.8.1", features = ["client"] }
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["full", "test-util"] }
+# Ties every test container to the test process, so it goes however the process ends (abort, SIGKILL).
+trogon-nats = { path = "../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"] }
+
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+# A dev-dependency only, so the `dev` command keeps its own shutdown.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.27", features = ["watchdog"] }
+
+# For the build cache, not speed: below 3, aws-lc-sys's build script leaves the
+# registry source path in its C objects, so mbx cannot reuse them in a checkout
+# at another path. See the same override in rsworkspace/Cargo.toml (#3586).
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
+
+# ---- Interop tests --------------------------------------------------------
+
+[[test]]
+name = "connect_write_nats_read"
+path = "tests/interop/connect_write_nats_read.rs"
+
+[[test]]
+name = "nats_write_connect_read"
+path = "tests/interop/nats_write_connect_read.rs"
+
+[[test]]
+name = "connect_settle_sdk_get"
+path = "tests/interop/connect_settle_sdk_get.rs"
+
+[[test]]
+name = "grpc_smoke"
+path = "tests/grpc_smoke.rs"
+
+[[test]]
+name = "repair_live_test"
+path = "tests/repair_live_test.rs"

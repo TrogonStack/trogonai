@@ -22,23 +22,41 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
     // `trogon_decider_wit::WIT_DIR` is this crate's own dependency on `trogon-decider-wit`,
     // resolved (and baked into a `&'static str`) when *this* proc-macro crate was compiled.
     // Reading it here, rather than emitting `env!("CARGO_MANIFEST_DIR")` into the generated
-    // tokens, keeps `wit_bindgen::generate!`'s `path:` absolute and independent of the
-    // directory depth of whichever crate calls `export_decider!`.
-    let wit_dir = trogon_decider_wit::WIT_DIR;
-    if !std::path::Path::new(wit_dir).is_dir() {
+    // tokens, keeps `wit_bindgen::generate!`'s `path:` independent of the directory depth of
+    // whichever crate calls `export_decider!`. Bazel supplies a package-relative path, so make
+    // it absolute from this compile action's working directory before handing it to wit-bindgen.
+    let configured_wit_dir = std::path::PathBuf::from(trogon_decider_wit::WIT_DIR);
+    let wit_dir = if configured_wit_dir.is_absolute() {
+        configured_wit_dir
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(configured_wit_dir),
+            Err(error) => {
+                return syn::Error::new(
+                    proc_macro2::Span::call_site(),
+                    format!("export_decider!: cannot resolve WIT contract directory: {error}"),
+                )
+                .to_compile_error()
+                .into();
+            }
+        }
+    };
+    if !wit_dir.is_dir() {
         return syn::Error::new(
             proc_macro2::Span::call_site(),
             format!(
-                "export_decider!: WIT contract directory not found at '{wit_dir}' \
+                "export_decider!: WIT contract directory not found at '{}' \
                  (resolved from trogon_decider_wit::WIT_DIR); this points at the \
                  trogon-decider-wit crate that trogon-decider-guest-macros itself \
                  depends on, so a missing directory means that crate's checkout is \
                  incomplete or its `wit/` directory was moved",
+                wit_dir.display(),
             ),
         )
         .to_compile_error()
         .into();
     }
+    let wit_dir = wit_dir.to_string_lossy();
 
     let canonical = &commands[0];
     let canonical_ty = &canonical.ty;
@@ -73,6 +91,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         let ty = &command.ty;
         let type_url = &command.type_url;
         let proto = &command.proto;
+        let stream_id = quote! { <#ty as ::trogon_decider::Decider>::stream_id(&command) };
+        let stream_id = match &command.stream_id {
+            Some(render) => quote! { (#render)(#stream_id) },
+            None => quote! { #stream_id.to_string() },
+        };
         quote! {
             #type_url => {
                 let command = ::trogon_decider_guest_sdk::decode_command::<
@@ -81,7 +104,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     #ty,
                     __trogon_decider_bindings::DomainError,
                 >(#type_url, envelope)?;
-                Ok(<#ty as ::trogon_decider::Decider>::stream_id(&command).to_string())
+                Ok(#stream_id)
             }
         }
     });
@@ -334,7 +357,6 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         impl __trogon_decider_bindings::GuestSession for Session #bundle_bounds {
             fn new(snapshot: Option<Vec<u8>>) -> Self {
                 let state = ::trogon_decider_guest_sdk::load_or_initial::<
-                    #canonical_ty,
                     <#canonical_ty as ::trogon_decider::Decider>::State,
                 >(snapshot, #state_schema_version);
                 Self {
@@ -379,7 +401,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
             }
 
             fn snapshot(&self) -> Option<Vec<u8>> {
-                Some(::trogon_decider_guest_sdk::encode_current::<
+                Some(::trogon_decider_guest_sdk::encode_current_state::<
                     <#canonical_ty as ::trogon_decider::Decider>::State,
                 >(&self.state.borrow(), #state_schema_version))
             }
@@ -398,6 +420,7 @@ struct CommandSpec {
     module: syn::LitStr,
     version: syn::LitStr,
     state_schema_version: syn::Expr,
+    stream_id: Option<syn::Expr>,
 }
 
 impl syn::parse::Parse for CommandSpec {
@@ -410,6 +433,7 @@ impl syn::parse::Parse for CommandSpec {
         let mut module = None;
         let mut version = None;
         let mut state_schema_version = None;
+        let mut stream_id = None;
 
         while !content.is_empty() {
             let key: syn::Ident = content.parse()?;
@@ -420,6 +444,7 @@ impl syn::parse::Parse for CommandSpec {
                 "module" => module = Some(content.parse()?),
                 "version" => version = Some(content.parse()?),
                 "state_schema_version" => state_schema_version = Some(content.parse()?),
+                "stream_id" => stream_id = Some(content.parse()?),
                 other => return Err(syn::Error::new(key.span(), format!("unknown field '{other}'"))),
             }
             if content.peek(Token![,]) {
@@ -435,6 +460,7 @@ impl syn::parse::Parse for CommandSpec {
             version: version.ok_or_else(|| syn::Error::new(input.span(), "missing version"))?,
             state_schema_version: state_schema_version
                 .ok_or_else(|| syn::Error::new(input.span(), "missing state_schema_version"))?,
+            stream_id,
         })
     }
 }

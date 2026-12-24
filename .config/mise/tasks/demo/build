@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the demo's binaries (acp-host, board-acp-worker, trogonai-agent, trogonai-demo) over the built harness components"
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+exec cargo build --locked -p acp-host -p board-acp-worker -p trogonai-harness-cli -p board-demo

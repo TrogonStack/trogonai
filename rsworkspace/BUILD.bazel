@@ -1,0 +1,46 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+    "clippy.toml",
+    "deny.toml",
+    "rustfmt.toml",
+])
+
+# The WIT READMEs that documentation pages link to, copied next to the docs build output so its
+# link check finds them.
+copy_to_bin(
+    name = "wit_readmes",
+    srcs = glob(["wit/**/README.md"]),
+    visibility = ["//docs:__pkg__"],
+)
+
+# The WIT packages the harness and sandbox guests generate their bindings from. Every guest
+# reads them at `../../../wit` from its own directory.
+filegroup(
+    name = "wit",
+    srcs = glob(["wit/**"]),
+    visibility = [
+        "//rsworkspace/crates/harness:__subpackages__",
+        "//rsworkspace/crates/provider/trogon-model-access:__pkg__",
+        "//rsworkspace/crates/sandbox:__subpackages__",
+    ],
+)
+
+# Code the harness guests include with `#[path]`, because it runs against each
+# guest's own generated bindings and so cannot be a crate.
+filegroup(
+    name = "wasm_shared",
+    srcs = glob(["wasm-shared/**"]),
+    visibility = ["//rsworkspace/crates/harness:__subpackages__"],
+)
+
+genrule(
+    name = "verification_schedule_component",
+    testonly = True,
+    srcs = ["//rsworkspace/wasm-components/trogon-schedules-decider:component"],
+    outs = ["dist/decider/schedules.wasm"],
+    cmd = "cp $< $@",
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)

@@ -61,11 +61,16 @@ pub enum AppendFailure {
     /// The stream did not satisfy the write precondition, because another
     /// writer appended between this execution's read and its append.
     WriteConflict,
-    /// Anything else. The same append attempted again fails the same way.
+    /// Stop the conflict retry loop. A lost acknowledgement can leave the
+    /// commit outcome unknown. Inspect the store error before deciding how to recover.
     Fatal,
 }
 
-/// Appends event envelopes to a stream.
+/// Appends a command's events atomically, in order, to one logical stream.
+///
+/// The stream ID and write precondition belong to the same aggregate. Distinct
+/// streams may live in independent stores, where one write can commit while
+/// another fails. Workflows spanning aggregates coordinate separate commands.
 ///
 /// Implementations should preserve the caller's precondition semantics while
 /// translating them to the backend's native concurrency primitive.

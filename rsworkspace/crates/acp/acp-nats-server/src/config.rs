@@ -4,12 +4,16 @@ use std::net::IpAddr;
 use trogon_std::env::ReadEnv;
 
 use crate::constants::{DEFAULT_HOST, DEFAULT_PORT};
+use crate::operation::Operation;
 
 #[derive(Parser, Debug)]
 #[command(name = "acp-nats-server")]
 #[command(about = "ACP transport server bridging agent-client protocol to NATS", long_about = None)]
 pub struct Args {
-    #[arg(long = "acp-prefix")]
+    #[command(subcommand)]
+    pub operation: Option<Operation>,
+
+    #[arg(long = "acp-prefix", global = true)]
     pub acp_prefix: Option<String>,
 
     #[arg(long)]
@@ -50,7 +54,7 @@ pub fn config_from_args<E: ReadEnv>(args: Args, env_provider: &E) -> Result<Serv
         .unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());
     let prefix = AcpPrefix::new(raw_prefix)?;
     Ok(ServerConfig {
-        acp: Config::with_prefix(prefix, NatsConfig::from_env(env_provider)),
+        acp: Config::new(prefix, NatsConfig::from_env(env_provider)),
         host: args
             .host
             .or(read_env_var(env_provider, "ACP_SERVER_HOST")?)

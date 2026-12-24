@@ -1,0 +1,10 @@
+edition = "2024";
+
+package trogonai.scheduler.schedules.queries.v1;
+
+import "trogonai/scheduler/schedules/queries/v1/schedule_summary.proto";
+
+// A missing schedule and another principal's schedule both yield NOT_FOUND.
+message GetScheduleResponse {
+  ScheduleSummary schedule = 1 [features.field_presence = LEGACY_REQUIRED];
+}

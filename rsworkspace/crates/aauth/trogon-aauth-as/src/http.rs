@@ -131,7 +131,11 @@ fn error_response(err: &AccessServerError) -> Response {
         AccessServerError::Denied { .. } => (StatusCode::FORBIDDEN, "denied"),
         AccessServerError::UnknownPendingRequest(_) => (StatusCode::NOT_FOUND, "invalid_request"),
     };
-    (status, Json(ErrorResponse::new(code).with_detail(err.to_string()))).into_response()
+    let mut body = ErrorResponse::new(code);
+    if let Some(detail) = err.client_detail() {
+        body = body.with_detail(detail);
+    }
+    (status, Json(body)).into_response()
 }
 
 fn verification_status(err: &RequestVerificationError) -> (StatusCode, &'static str) {
@@ -142,15 +146,15 @@ fn verification_status(err: &RequestVerificationError) -> (StatusCode, &'static 
         | RequestVerificationError::AgentTokenIsSubagent
         | RequestVerificationError::SubagentToken(_)
         | RequestVerificationError::SubagentParentMismatch { .. }
-        | RequestVerificationError::SubagentTokenIsItselfSubagent
+        | RequestVerificationError::SubagentTokenWithoutParentAgent
         | RequestVerificationError::ResourceTokenSubagentKeyMismatch
         | RequestVerificationError::ResourceTokenSubagentIdentifierMismatch
         | RequestVerificationError::ResourceTokenAgentKeyMismatch
         | RequestVerificationError::ResourceTokenAgentIdentifierMismatch
         | RequestVerificationError::MalformedParentAgentClaim(_) => (StatusCode::BAD_REQUEST, "invalid_agent_token"),
-        RequestVerificationError::UpstreamToken(_) | RequestVerificationError::UpstreamUntrustedIssuer(_) => {
-            (StatusCode::BAD_REQUEST, "invalid_request")
-        }
+        RequestVerificationError::UpstreamToken(_)
+        | RequestVerificationError::UpstreamUntrustedIssuer(_)
+        | RequestVerificationError::UpstreamActChain(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
     }
 }
 

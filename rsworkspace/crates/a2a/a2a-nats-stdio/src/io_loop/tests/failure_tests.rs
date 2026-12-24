@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use super::*;
 
 const REQUEST: &[u8] =
-    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
 
 struct ObservedLines {
     lines: VecDeque<Vec<u8>>,
@@ -165,6 +165,16 @@ impl RequestClient for PanickingRequests {
     ) -> Result<async_nats::Message, Self::RequestError> {
         panic!("request transport failed while producing a reply");
     }
+
+    async fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 #[tokio::test]
@@ -192,7 +202,7 @@ async fn completed_dispatches_free_capacity_and_every_reply_drains_on_eof() {
     let count = MAX_INFLIGHT_DISPATCH + 5;
     let nats = AdvancedMockNatsClient::new();
     let (headers, body) = task_response("capacity-reused");
-    nats.set_response_wire("a2a.v1.agents.bot.tasks.get", headers, body);
+    nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.get", headers, body);
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
     let (stdin, mut input) = tokio::io::duplex(64 * 1024);
     let (mut output, writer) = tokio::io::duplex(64 * 1024);

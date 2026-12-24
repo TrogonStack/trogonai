@@ -1,0 +1,63 @@
+name: CI pnpm Lockfiles
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - 'docs/package.json'
+      - 'docs/pnpm-lock.yaml'
+      - 'docs/pnpm-workspace.yaml'
+      - 'tsworkspace/**/package.json'
+      - 'tsworkspace/pnpm-lock.yaml'
+      - 'tsworkspace/pnpm-workspace.yaml'
+      - 'tsworkspace/.npmrc'
+      - '.config/mise/tasks/github/workflows/ci-pnpm-lockfiles/**'
+      - '.github/workflows/ci-pnpm-lockfiles.yml'
+
+concurrency:
+  group: ci-pnpm-lockfiles-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  relay-install:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      # One runner per matrix leg: a routed label runs one job, so legs
+      # sharing a single runner output would leave all but the first queued.
+      # Keep count equal to the number of workspaces below.
+      jobs: |
+        install: { os: linux, count: 2 }
+
+  install:
+    name: pnpm lockfile (${{ matrix.workspace }})
+    needs: relay-install
+    runs-on: ${{ fromJSON(needs.relay-install.outputs.runners).install[strategy.job-index] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [docs, tsworkspace]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node and pnpm
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: node pnpm
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Waive the minimum release age policy
+        if: contains(github.event.pull_request.labels.*.name, 'pnpm:skip:release-age')
+        run: mise run --skip-tools github:workflows:ci-pnpm-lockfiles:waive-release-age
+
+      - name: Install from the lockfile
+        env:
+          PNPM_WORKSPACE: ${{ matrix.workspace }}
+        run: mise run --skip-tools github:workflows:ci-pnpm-lockfiles:install

@@ -6,7 +6,7 @@ use std::time::Duration;
 use buffa::MessageField;
 use trogon_decider_runtime::CommandExecution;
 use trogon_scheduler::{
-    CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, PostgresSchedulesProjection,
+    CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, PostgresSchedulesProjection, PostgresUrl,
     RemoveSchedule, ResumeSchedule, ScheduleEventStatus, ScheduleId, SchedulesProjector,
     commands::domain as command_domain, connect_store, projection_queries, projections_v1,
 };
@@ -28,14 +28,24 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 /// A complete-but-event-less projection, used to seed an orphan row.
 fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
         schedule_id: fixture_schedule_id(id),
         schedule: MessageField::some(projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -57,6 +67,7 @@ fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
 
 fn base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap(),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(Duration::from_secs(2)).unwrap(),
@@ -212,12 +223,12 @@ async fn projector_folds_event_stream_into_postgres() {
         .map(|schedule| schedule.id)
         .collect();
     assert!(
-        !ids.contains(&fixture_schedule_id("ghost")),
+        !ids.contains(&schedule_object_id("ghost")),
         "orphan must be reconciled away: {ids:?}"
     );
     assert_eq!(
         ids,
-        vec![fixture_schedule_id("orders")],
+        vec![schedule_object_id("orders")],
         "removed schedules stay absent after replay"
     );
 }

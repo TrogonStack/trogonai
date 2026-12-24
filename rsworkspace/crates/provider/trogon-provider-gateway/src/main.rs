@@ -1,12 +1,29 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+#[cfg(test)]
+use trogon_model_access::test_registration;
+
+mod activation;
+mod claude;
 mod cli;
 mod config;
+mod connection_approval;
+mod connection_status;
+mod console;
 mod constants;
+mod credential_directory;
 mod error;
+mod model_request;
+mod provider_connection_cli;
+mod registration;
+mod revocation;
 mod server;
+mod settings_rpc;
 mod telemetry;
+#[cfg(test)]
+mod test_gateway_history;
+mod validation;
 
 use clap::Parser;
 use trogon_std::env::SystemEnv;
@@ -16,15 +33,79 @@ use trogon_std::fs::SystemFs;
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
+    if let Some(command) = cli.command {
+        if !matches!(
+            command,
+            cli::Command::ServeClaude { .. } | cli::Command::ServeLlm { .. }
+        ) {
+            init_runtime();
+        }
+        let result: Result<(), error::Error> = match command {
+            cli::Command::ServeLlm { settings } => {
+                return trogon_provider_gateway::llm::serve(&settings).await.map_err(Into::into);
+            }
+            cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
+            cli::Command::ServeProviderConsole {
+                origin,
+                issuer,
+                client_id,
+                proxy_audience,
+                tenant,
+                port,
+                provider_oauth,
+            } => console::run(
+                &origin,
+                &issuer,
+                client_id.as_deref(),
+                proxy_audience.as_deref(),
+                &tenant,
+                port,
+                provider_oauth.as_deref(),
+            )
+            .await
+            .map_err(Into::into),
+            cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
+                .await
+                .map_err(Into::into),
+            cli::Command::ServeProviderConnectionStatus { access } => {
+                settings_rpc::run(access, connection_status::serve)
+                    .await
+                    .map_err(Into::into)
+            }
+            cli::Command::ServeProviderRegistrations { access } => {
+                settings_rpc::run(access, registration::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderValidations { access } => {
+                settings_rpc::run(access, validation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderActivations { access } => {
+                settings_rpc::run(access, activation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderRevocations { access } => {
+                settings_rpc::run(access, revocation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
+            cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)
+                .await
+                .map_err(Into::into),
+            cli::Command::ExportProviderCredential { tenant, secret_ref } => {
+                provider_connection_cli::export_credential(&tenant, &secret_ref)
+                    .await
+                    .map_err(Into::into)
+            }
+            cli::Command::ProviderConnection { settings, operation } => {
+                provider_connection_cli::run(&settings, operation)
+                    .await
+                    .map_err(Into::into)
+            }
+        };
+        let shutdown = shutdown_telemetry();
+        result?;
+        shutdown?;
+        return Ok(());
+    }
     let config = config::load(&cli, &SystemEnv)?;
-    trogon_std::tls::install_default_crypto_provider();
-
-    trogon_telemetry::init_logger(
-        trogon_telemetry::ServiceName::TrogonProviderGateway,
-        [],
-        &SystemEnv,
-        &SystemFs,
-    );
+    init_runtime();
 
     let health = trogon_provider_gateway::Health::default();
     let result = match server::bind(config.bind_addr()).await {
@@ -39,12 +120,27 @@ async fn main() -> Result<(), error::Error> {
         }
         Err(error) => Err(error),
     };
+    let shutdown = shutdown_telemetry();
+    result?;
+    shutdown?;
+    Ok(())
+}
+
+fn init_runtime() {
+    trogon_std::tls::install_default_crypto_provider();
+    trogon_telemetry::init_logger(
+        trogon_telemetry::ServiceName::TrogonProviderGateway,
+        [],
+        &SystemEnv,
+        &SystemFs,
+    );
+}
+
+fn shutdown_telemetry() -> Result<(), trogon_telemetry::TelemetryShutdownError> {
     let shutdown = trogon_telemetry::shutdown_otel();
     if let Err(error) = &shutdown {
         tracing::error!(%error, "OpenTelemetry shutdown failed");
     }
 
-    result?;
-    shutdown?;
-    Ok(())
+    shutdown
 }

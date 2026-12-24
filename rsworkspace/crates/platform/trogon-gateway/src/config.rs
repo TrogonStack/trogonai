@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::credential::commands::domain::{CredentialKind, CredentialOwnerId, CredentialScope, SourceKind};
-use crate::secret_store::{StaticConfigSecretInput, StaticConfigSecretStore, StaticConfigSecretStoreError};
 use crate::source::datadog::DatadogWebhookToken;
 use crate::source::discord::config::DiscordBotToken;
+use crate::source::enroute::config::EnrouteConfig as EnrouteSourceConfig;
+use crate::source::enroute::{EnrouteEndpoint, EnrouteHookKey};
 use crate::source::github::config::GitHubWebhookSecret;
 use crate::source::gitlab::GitLabSigningToken;
 use crate::source::google_pubsub::config::{GooglePubSubTransportConfig, StreamingPullConfig};
@@ -13,6 +13,8 @@ use crate::source::google_pubsub::{MaxOutstandingMessages, PubSubSubscriptionNam
 use crate::source::incidentio::config::IncidentioConfig as IncidentioSourceConfig;
 use crate::source::incidentio::incidentio_signing_secret::IncidentioSigningSecret;
 use crate::source::linear::config::LinearWebhookSecret;
+use crate::source::livekit::config::LiveKitConfig as LiveKitSourceConfig;
+use crate::source::livekit::{LiveKitApiKey, LiveKitApiSecret};
 use crate::source::microsoft_graph::MicrosoftGraphClientState;
 use crate::source::notion::NotionVerificationToken;
 use crate::source::plaid::config::PlaidConfig as PlaidSourceConfig;
@@ -31,27 +33,37 @@ use crate::source::telegram::config::{
     TelegramBotToken, TelegramPublicWebhookUrl, TelegramWebhookRegistrationConfig, TelegramWebhookSecret,
 };
 use crate::source::twitter::config::TwitterConsumerSecret;
+use crate::source::whatsapp::{
+    HTTP_BODY_SIZE_MAX as WHATSAPP_BODY_SIZE_MAX, MetaObjectId, WhatsAppConfig, WhatsAppWebhookConfig,
+};
 use crate::source::zoom::config::ZoomConfig as ZoomSourceConfig;
 use crate::source::zoom::zoom_secret_token::ZoomSecretToken;
-use crate::source_integration_id::{SourceIntegrationId, SourceIntegrationIdError};
+use crate::static_config_secret_store::{
+    StaticConfigSecretInput, StaticConfigSecretStore, StaticConfigSecretStoreError,
+};
 use axum::http::HeaderName;
 use confique::Config;
 use trogon_config_value::{ConfigValue, ConfigValueError};
+use trogon_credential_domain::{
+    CredentialKind, CredentialOwnerId, CredentialScope, SourceIntegrationId, SourceIntegrationIdError, SourceKind,
+};
 #[cfg(test)]
 use trogon_nats::NatsAuth;
 use trogon_nats::jetstream::StreamMaxAge;
-use trogon_nats::{NatsToken, SubjectTokenViolationError};
+use trogon_nats::{DottedNatsToken, NatsToken, SubjectTokenViolationError};
 use trogon_service_config::{NatsArgs, NatsArgsError, NatsConfigSection, load_config, resolve_nats};
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogon_std::{ByteSize, HttpBodySizeMax, NonZeroDuration, ZeroDurationError};
+use trogon_std::{ByteSize, HttpBodySizeMax, NonZeroDuration, SecretString, ZeroDurationError};
 
 use crate::constants::{
-    DEFAULT_GITLAB_TIMESTAMP_TOLERANCE_SECS, DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS,
-    DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS, DEFAULT_NATS_ACK_TIMEOUT_SECS, DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_ENROUTE_TIMESTAMP_TOLERANCE_SECS, DEFAULT_GITLAB_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS, DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS, DEFAULT_NATS_ACK_TIMEOUT_SECS, DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS,
     DEFAULT_SLACK_TIMESTAMP_MAX_DRIFT_SECS, DEFAULT_STREAM_MAX_AGE_SECS, DEFAULT_ZOOM_TIMESTAMP_TOLERANCE_SECS,
     SENTRY_MAX_ACK_TIMEOUT_SECS,
 };
 use crate::source_status::SourceStatus;
+use crate::webhooks::WebhookConfig;
 
 #[derive(Debug, thiserror::Error)]
 enum DurationTooLongError {
@@ -90,7 +102,10 @@ impl SecretInput {
         env: &impl ReadEnv,
     ) -> Result<String, SecretInputError> {
         let secret = StaticConfigSecretStore::resolve(scope, kind, self.into(), env)?;
-        let plaintext = secret.into_plaintext()?;
+        Self::decode(secret.into_plaintext()?)
+    }
+
+    fn decode(plaintext: SecretString) -> Result<String, SecretInputError> {
         ConfigValue::parse(plaintext.as_str().to_string())
             .map(ConfigValue::into_string)
             .map_err(SecretInputError::InvalidValue)
@@ -298,6 +313,21 @@ pub enum ConfigValidationError {
         field: &'static str,
         violation: SubjectTokenViolationError,
     },
+    #[error(
+        "{first}: subject_prefix `{first_prefix}` overlaps {second}: subject_prefix `{second_prefix}`; each stream needs its own subjects"
+    )]
+    OverlappingSubjectPrefix {
+        first: String,
+        first_prefix: String,
+        second: String,
+        second_prefix: String,
+    },
+    #[error("{first} and {second} both use stream_name `{stream_name}`")]
+    DuplicateStreamName {
+        first: String,
+        second: String,
+        stream_name: String,
+    },
 }
 
 impl ConfigValidationError {
@@ -432,6 +462,7 @@ struct GatewayConfig {
     nats: NatsConfigSection,
     #[config(nested)]
     sources: SourcesConfig,
+    webhooks: Option<crate::webhooks::WebhookConfigInput>,
 }
 
 #[derive(Config)]
@@ -472,6 +503,30 @@ struct SourcesConfig {
     zoom: ZoomConfig,
     #[config(nested)]
     plaid: PlaidConfig,
+    #[config(nested)]
+    livekit: LiveKitConfig,
+    #[config(nested)]
+    enroute: EnrouteConfig,
+    #[config(nested)]
+    whatsapp: WhatsAppConfigInput,
+}
+
+#[derive(Config)]
+#[config(layer_attr(serde(deny_unknown_fields)))]
+struct WhatsAppConfigInput {
+    status: Option<String>,
+    #[config(default = {})]
+    integrations: BTreeMap<String, SourceIntegrationInput<WhatsAppWebhookInput>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WhatsAppWebhookInput {
+    waba_id: Option<String>,
+    phone_number_id: Option<String>,
+    verify_token: Option<SecretInput>,
+    app_secret: Option<SecretInput>,
+    max_body_bytes: Option<ByteCountInput>,
 }
 
 #[derive(Config)]
@@ -580,6 +635,22 @@ struct DatadogConfig {
     status: Option<String>,
     #[config(default = {})]
     integrations: BTreeMap<String, SourceIntegrationInput<DatadogWebhookConfig>>,
+}
+
+#[derive(Config)]
+#[config(layer_attr(serde(deny_unknown_fields)))]
+struct LiveKitConfig {
+    status: Option<String>,
+    #[config(default = {})]
+    integrations: BTreeMap<String, SourceIntegrationInput<LiveKitWebhookConfig>>,
+}
+
+#[derive(Config)]
+#[config(layer_attr(serde(deny_unknown_fields)))]
+struct EnrouteConfig {
+    status: Option<String>,
+    #[config(default = {})]
+    integrations: BTreeMap<String, SourceIntegrationInput<EnrouteWebhookConfig>>,
 }
 
 #[derive(Config)]
@@ -733,6 +804,22 @@ struct ZoomWebhookConfig {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EnrouteWebhookConfig {
+    endpoint_url: Option<IdentifierInput>,
+    public_keys: Option<Vec<IdentifierInput>>,
+    timestamp_tolerance_secs: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveKitWebhookConfig {
+    api_key: Option<IdentifierInput>,
+    api_secret: Option<SecretInput>,
+    token_leeway_secs: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PlaidWebhookConfig {
     client_id: Option<IdentifierInput>,
     secret: Option<SecretInput>,
@@ -775,6 +862,10 @@ pub struct ResolvedConfig {
     pub datadog: Vec<SourceIntegration<crate::source::datadog::DatadogConfig>>,
     pub zoom: Vec<SourceIntegration<crate::source::zoom::ZoomConfig>>,
     pub plaid: Vec<SourceIntegration<crate::source::plaid::PlaidConfig>>,
+    pub livekit: Vec<SourceIntegration<crate::source::livekit::LiveKitConfig>>,
+    pub enroute: Vec<SourceIntegration<crate::source::enroute::EnrouteConfig>>,
+    pub whatsapp: Vec<SourceIntegration<WhatsAppConfig>>,
+    pub webhooks: Option<WebhookConfig>,
 }
 
 impl ResolvedConfig {
@@ -805,6 +896,10 @@ impl ResolvedConfig {
             .chain(self.datadog.iter().map(|i| i.config.stream_max_age))
             .chain(self.zoom.iter().map(|i| i.config.stream_max_age))
             .chain(self.plaid.iter().map(|i| i.config.stream_max_age))
+            .chain(self.livekit.iter().map(|i| i.config.stream_max_age))
+            .chain(self.enroute.iter().map(|i| i.config.stream_max_age))
+            .chain(self.whatsapp.iter().map(|i| i.config.stream_max_age))
+            .chain(self.webhooks.iter().map(|config| config.stream_max_age))
     }
 
     pub fn has_any_source(&self) -> bool {
@@ -823,6 +918,10 @@ impl ResolvedConfig {
             || !self.datadog.is_empty()
             || !self.zoom.is_empty()
             || !self.plaid.is_empty()
+            || !self.livekit.is_empty()
+            || !self.enroute.is_empty()
+            || !self.whatsapp.is_empty()
+            || self.webhooks.is_some()
     }
 }
 
@@ -835,6 +934,148 @@ fn longest_stream_max_age(ages: impl Iterator<Item = StreamMaxAge>) -> Option<St
         (StreamMaxAge::ExpireAfter(a), StreamMaxAge::ExpireAfter(b)) if b > a => next,
         (StreamMaxAge::ExpireAfter(_), StreamMaxAge::ExpireAfter(_)) => acc,
     })
+}
+
+/// The JetStream stream one source owns: the label it reports under, the
+/// subject prefix its stream captures, and the stream's name.
+struct StreamBinding<'a> {
+    owner: String,
+    subject_prefix: &'a str,
+    stream_name: &'a str,
+}
+
+impl<'a> StreamBinding<'a> {
+    fn new(owner: String, subject_prefix: &'a str, stream_name: &'a str) -> Self {
+        Self {
+            owner,
+            subject_prefix,
+            stream_name,
+        }
+    }
+
+    /// Whether both streams would capture a common subject. A prefix captures
+    /// itself and everything below it, so two prefixes overlap when they are
+    /// equal or one is a token-wise ancestor of the other.
+    fn overlaps(&self, other: &Self) -> bool {
+        let (a, b) = (self.subject_prefix, other.subject_prefix);
+        a == b || is_subject_ancestor(a, b) || is_subject_ancestor(b, a)
+    }
+}
+
+fn is_subject_ancestor(ancestor: &str, subject: &str) -> bool {
+    subject.strip_prefix(ancestor).is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn integration_bindings<'a, T: 'a>(
+    source: &'static str,
+    integrations: &'a [SourceIntegration<T>],
+    stream: impl Fn(&'a T) -> (&'a DottedNatsToken, &'a NatsToken) + 'a,
+) -> impl Iterator<Item = StreamBinding<'a>> + 'a {
+    integrations.iter().map(move |integration| {
+        let (subject_prefix, stream_name) = stream(&integration.config);
+        StreamBinding::new(format!("{source}/{}", integration.id), subject_prefix, stream_name)
+    })
+}
+
+impl ResolvedConfig {
+    fn stream_bindings(&self) -> Vec<StreamBinding<'_>> {
+        let credential = StreamBinding::new(
+            "gateway credentials".to_string(),
+            crate::credential::constants::CREDENTIAL_EVENT_SUBJECT_PREFIX,
+            crate::credential::constants::CREDENTIAL_STREAM,
+        );
+        let discord = self
+            .discord
+            .iter()
+            .map(|c| StreamBinding::new("discord".to_string(), &c.subject_prefix, &c.stream_name));
+        let webhooks = self
+            .webhooks
+            .iter()
+            .map(|config| StreamBinding::new("webhooks".to_string(), &config.subject_prefix, &config.stream_name));
+        std::iter::once(credential)
+            .chain(discord)
+            .chain(webhooks)
+            .chain(integration_bindings("github", &self.github, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("slack", &self.slack, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("telegram", &self.telegram, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("twitter", &self.twitter, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("gitlab", &self.gitlab, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("google_pubsub", &self.google_pubsub, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("incidentio", &self.incidentio, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("linear", &self.linear, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("microsoft_graph", &self.microsoft_graph, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("notion", &self.notion, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("sentry", &self.sentry, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("datadog", &self.datadog, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("zoom", &self.zoom, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("plaid", &self.plaid, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("livekit", &self.livekit, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("enroute", &self.enroute, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("whatsapp", &self.whatsapp, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .collect()
+    }
+}
+
+/// JetStream refuses a stream whose subjects overlap an existing stream, and a
+/// stream name can be bound only once, so a clash would otherwise surface as a
+/// provisioning failure at startup instead of a config error.
+fn validate_stream_bindings(config: &ResolvedConfig) -> Vec<ConfigValidationError> {
+    let bindings = config.stream_bindings();
+    let mut errors = Vec::new();
+    for (index, first) in bindings.iter().enumerate() {
+        for second in &bindings[index + 1..] {
+            if first.overlaps(second) {
+                errors.push(ConfigValidationError::OverlappingSubjectPrefix {
+                    first: first.owner.clone(),
+                    first_prefix: first.subject_prefix.to_string(),
+                    second: second.owner.clone(),
+                    second_prefix: second.subject_prefix.to_string(),
+                });
+            }
+            if first.stream_name == second.stream_name {
+                errors.push(ConfigValidationError::DuplicateStreamName {
+                    first: first.owner.clone(),
+                    second: second.owner.clone(),
+                    stream_name: first.stream_name.to_string(),
+                });
+            }
+        }
+    }
+    errors
 }
 
 #[cfg(test)]
@@ -854,6 +1095,14 @@ fn resolve(cfg: GatewayConfig, nats_overrides: &NatsArgs, env: &impl ReadEnv) ->
     let nats = resolve_nats(&cfg.nats, nats_overrides, env).map_err(ConfigError::Nats)?;
     let mut errors = Vec::new();
 
+    let webhooks = cfg.webhooks.and_then(|input| match input.resolve() {
+        Ok(config) => config,
+        Err(error) => {
+            errors.push(ConfigValidationError::invalid("webhooks", "configuration", error));
+            None
+        }
+    });
+
     let github = resolve_github_integrations(cfg.sources.github, env, &mut errors);
     let discord = resolve_discord(cfg.sources.discord, env, &mut errors);
     let slack = resolve_slack_integrations(cfg.sources.slack, env, &mut errors);
@@ -869,12 +1118,15 @@ fn resolve(cfg: GatewayConfig, nats_overrides: &NatsArgs, env: &impl ReadEnv) ->
     let datadog = resolve_datadog_integrations(cfg.sources.datadog, env, &mut errors);
     let zoom = resolve_zoom_integrations(cfg.sources.zoom, env, &mut errors);
     let plaid = resolve_plaid_integrations(cfg.sources.plaid, env, &mut errors);
+    let livekit = resolve_livekit_integrations(cfg.sources.livekit, env, &mut errors);
+    let enroute = resolve_enroute_integrations(cfg.sources.enroute, env, &mut errors);
+    let whatsapp = resolve_whatsapp_integrations(cfg.sources.whatsapp, env, &mut errors);
 
     if !errors.is_empty() {
         return Err(ConfigError::Validation(AggregateValidationError(errors)));
     }
 
-    Ok(ResolvedConfig {
+    let config = ResolvedConfig {
         http_server: ResolvedHttpServerConfig {
             port: cfg.http_server.port,
         },
@@ -894,7 +1146,18 @@ fn resolve(cfg: GatewayConfig, nats_overrides: &NatsArgs, env: &impl ReadEnv) ->
         datadog,
         zoom,
         plaid,
-    })
+        livekit,
+        enroute,
+        whatsapp,
+        webhooks,
+    };
+
+    let errors = validate_stream_bindings(&config);
+    if !errors.is_empty() {
+        return Err(ConfigError::Validation(AggregateValidationError(errors)));
+    }
+
+    Ok(config)
 }
 
 fn resolve_github_integrations(
@@ -1026,7 +1289,7 @@ fn resolve_discord(
         crate::source::discord::config::default_intents()
     };
 
-    let subject_prefix = match NatsToken::new(subject_prefix.as_deref().unwrap_or("discord")) {
+    let subject_prefix = match DottedNatsToken::new(subject_prefix.as_deref().unwrap_or("discord")) {
         Ok(t) => t,
         Err(e) => {
             errors.push(ConfigValidationError::invalid_subject_token(
@@ -2147,6 +2410,257 @@ fn resolve_zoom_integrations(
     integrations
 }
 
+fn resolve_livekit_integrations(
+    section: LiveKitConfig,
+    env: &impl ReadEnv,
+    errors: &mut Vec<ConfigValidationError>,
+) -> Vec<SourceIntegration<LiveKitSourceConfig>> {
+    let LiveKitConfig {
+        status,
+        integrations: configured_integrations,
+    } = section;
+    let mut integrations = Vec::new();
+    if !resolve_source_status("livekit", status.as_deref(), errors) {
+        return integrations;
+    }
+    for (raw_id, integration) in configured_integrations {
+        let Some(id) = resolve_integration_id("livekit", raw_id, errors) else {
+            continue;
+        };
+        if !resolve_integration_source_status("livekit", &id, integration.status.as_deref(), errors) {
+            continue;
+        }
+        let Some(webhook) = integration.webhook else {
+            errors.push(ConfigValidationError::missing_integration("livekit", &id, "webhook"));
+            continue;
+        };
+        let Some(secret) = require_integration_value(
+            SourceKind::LiveKit,
+            &id,
+            "api_secret",
+            CredentialKind::SigningSecret,
+            webhook.api_secret,
+            env,
+            errors,
+        ) else {
+            continue;
+        };
+        let api_secret = match LiveKitApiSecret::new(secret) {
+            Ok(secret) => secret,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit",
+                    &id,
+                    "api_secret",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let Some(raw_api_key) = webhook.api_key else {
+            errors.push(ConfigValidationError::missing_integration("livekit", &id, "api_key"));
+            continue;
+        };
+        let raw_api_key = match raw_api_key.resolve(env) {
+            Ok(raw_api_key) => raw_api_key,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit", &id, "api_key", error,
+                ));
+                continue;
+            }
+        };
+        let api_key = match LiveKitApiKey::new(raw_api_key) {
+            Ok(api_key) => api_key,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit", &id, "api_key", error,
+                ));
+                continue;
+            }
+        };
+        let Some((subject_prefix, stream_name, stream_max_age, nats_ack_timeout)) = resolve_common_integration_fields(
+            CommonIntegrationFieldsInput {
+                source: "livekit",
+                id: &id,
+                subject_source_prefix: "livekit",
+                stream_source_prefix: "LIVEKIT",
+                subject_prefix: integration.subject_prefix,
+                stream_name: integration.stream_name,
+                stream_max_age_secs: integration.stream_max_age_secs,
+                nats_ack_timeout_secs: integration.nats_ack_timeout_secs,
+                default_nats_ack_timeout_secs: DEFAULT_NATS_ACK_TIMEOUT_SECS,
+            },
+            errors,
+        ) else {
+            continue;
+        };
+        let token_leeway =
+            match NonZeroDuration::from_secs(webhook.token_leeway_secs.unwrap_or(DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS)) {
+                Ok(duration) => duration,
+                Err(error) => {
+                    errors.push(ConfigValidationError::invalid_integration(
+                        "livekit",
+                        &id,
+                        "token_leeway_secs",
+                        error,
+                    ));
+                    continue;
+                }
+            };
+        integrations.push(SourceIntegration::new(
+            id,
+            LiveKitSourceConfig {
+                api_key,
+                api_secret,
+                subject_prefix,
+                stream_name,
+                stream_max_age,
+                nats_ack_timeout,
+                token_leeway,
+            },
+        ));
+    }
+    integrations
+}
+
+fn resolve_enroute_integrations(
+    section: EnrouteConfig,
+    env: &impl ReadEnv,
+    errors: &mut Vec<ConfigValidationError>,
+) -> Vec<SourceIntegration<EnrouteSourceConfig>> {
+    let EnrouteConfig {
+        status,
+        integrations: configured_integrations,
+    } = section;
+    let mut integrations = Vec::new();
+    if !resolve_source_status("enroute", status.as_deref(), errors) {
+        return integrations;
+    }
+    for (raw_id, integration) in configured_integrations {
+        let Some(id) = resolve_integration_id("enroute", raw_id, errors) else {
+            continue;
+        };
+        if !resolve_integration_source_status("enroute", &id, integration.status.as_deref(), errors) {
+            continue;
+        }
+        let Some(webhook) = integration.webhook else {
+            errors.push(ConfigValidationError::missing_integration("enroute", &id, "webhook"));
+            continue;
+        };
+        let Some(raw_endpoint_url) = webhook.endpoint_url else {
+            errors.push(ConfigValidationError::missing_integration(
+                "enroute",
+                &id,
+                "endpoint_url",
+            ));
+            continue;
+        };
+        let raw_endpoint_url = match raw_endpoint_url.resolve(env) {
+            Ok(raw_endpoint_url) => raw_endpoint_url,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "endpoint_url",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let endpoint = match EnrouteEndpoint::new(raw_endpoint_url) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "endpoint_url",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let raw_public_keys = match webhook.public_keys {
+            Some(raw_public_keys) if !raw_public_keys.is_empty() => raw_public_keys,
+            _ => {
+                errors.push(ConfigValidationError::missing_integration(
+                    "enroute",
+                    &id,
+                    "public_keys",
+                ));
+                continue;
+            }
+        };
+        let mut public_keys = Vec::with_capacity(raw_public_keys.len());
+        let mut keys_valid = true;
+        for raw_public_key in raw_public_keys {
+            let key = raw_public_key
+                .resolve(env)
+                .map_err(|error| ConfigValidationError::invalid_integration("enroute", &id, "public_keys", error))
+                .and_then(|raw| {
+                    EnrouteHookKey::new(raw).map_err(|error| {
+                        ConfigValidationError::invalid_integration("enroute", &id, "public_keys", error)
+                    })
+                });
+            match key {
+                Ok(key) => public_keys.push(key),
+                Err(error) => {
+                    errors.push(error);
+                    keys_valid = false;
+                }
+            }
+        }
+        if !keys_valid {
+            continue;
+        }
+        let Some((subject_prefix, stream_name, stream_max_age, nats_ack_timeout)) = resolve_common_integration_fields(
+            CommonIntegrationFieldsInput {
+                source: "enroute",
+                id: &id,
+                subject_source_prefix: "enroute",
+                stream_source_prefix: "ENROUTE",
+                subject_prefix: integration.subject_prefix,
+                stream_name: integration.stream_name,
+                stream_max_age_secs: integration.stream_max_age_secs,
+                nats_ack_timeout_secs: integration.nats_ack_timeout_secs,
+                default_nats_ack_timeout_secs: DEFAULT_NATS_ACK_TIMEOUT_SECS,
+            },
+            errors,
+        ) else {
+            continue;
+        };
+        let timestamp_tolerance = match NonZeroDuration::from_secs(
+            webhook
+                .timestamp_tolerance_secs
+                .unwrap_or(DEFAULT_ENROUTE_TIMESTAMP_TOLERANCE_SECS),
+        ) {
+            Ok(duration) => duration,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "timestamp_tolerance_secs",
+                    error,
+                ));
+                continue;
+            }
+        };
+        integrations.push(SourceIntegration::new(
+            id,
+            EnrouteSourceConfig {
+                endpoint,
+                public_keys,
+                subject_prefix,
+                stream_name,
+                stream_max_age,
+                nats_ack_timeout,
+                timestamp_tolerance,
+            },
+        ));
+    }
+    integrations
+}
+
 fn resolve_plaid_integrations(
     section: PlaidConfig,
     env: &impl ReadEnv,
@@ -2561,6 +3075,125 @@ fn resolve_datadog_integrations(
     integrations
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the verification token and app secret must be distinct")]
+struct WhatsAppCredentialReuseError;
+
+#[derive(Debug, thiserror::Error)]
+#[error("must not exceed Meta's {0} byte payload limit")]
+struct WhatsAppPayloadLimitError(usize);
+
+fn resolve_whatsapp_integrations(
+    section: WhatsAppConfigInput,
+    env: &impl ReadEnv,
+    errors: &mut Vec<ConfigValidationError>,
+) -> Vec<SourceIntegration<WhatsAppConfig>> {
+    const SOURCE: &str = "whatsapp";
+    let mut integrations = Vec::new();
+    if !resolve_source_status(SOURCE, section.status.as_deref(), errors) {
+        return integrations;
+    }
+    for (raw_id, integration) in section.integrations {
+        let Some(id) = resolve_integration_id(SOURCE, raw_id, errors) else {
+            continue;
+        };
+        if !resolve_integration_source_status(SOURCE, &id, integration.status.as_deref(), errors) {
+            continue;
+        }
+        let fields = resolve_common_integration_fields(
+            CommonIntegrationFieldsInput {
+                source: SOURCE,
+                id: &id,
+                subject_source_prefix: SOURCE,
+                stream_source_prefix: "WHATSAPP",
+                subject_prefix: integration.subject_prefix,
+                stream_name: integration.stream_name,
+                stream_max_age_secs: integration.stream_max_age_secs,
+                nats_ack_timeout_secs: integration.nats_ack_timeout_secs,
+                default_nats_ack_timeout_secs: DEFAULT_NATS_ACK_TIMEOUT_SECS,
+            },
+            errors,
+        );
+        let Some((subject_prefix, stream_name, stream_max_age, nats_ack_timeout)) = fields else {
+            continue;
+        };
+        let webhook = match resolve_whatsapp_webhook(&id, integration.webhook, env) {
+            Ok(webhook) => webhook,
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        };
+        integrations.push(SourceIntegration::new(
+            id,
+            WhatsAppConfig {
+                webhook,
+                subject_prefix,
+                stream_name,
+                stream_max_age,
+                nats_ack_timeout,
+            },
+        ));
+    }
+    integrations
+}
+
+fn resolve_whatsapp_webhook(
+    id: &SourceIntegrationId,
+    input: Option<WhatsAppWebhookInput>,
+    env: &impl ReadEnv,
+) -> Result<WhatsAppWebhookConfig, ConfigValidationError> {
+    let webhook = input.ok_or_else(|| ConfigValidationError::missing_integration("whatsapp", id, "webhook"))?;
+    let waba_id = require_whatsapp_field(id, "waba_id", webhook.waba_id, MetaObjectId::new)?;
+    let phone_number_id = require_whatsapp_field(id, "phone_number_id", webhook.phone_number_id, MetaObjectId::new)?;
+    let resolve_secret = |input: SecretInput| -> Result<SecretString, SecretInputError> {
+        let plaintext = StaticConfigSecretInput::from(input).resolve_plaintext(env)?;
+        SecretString::new(SecretInput::decode(plaintext)?)
+            .map_err(|error| StaticConfigSecretStoreError::EmptySecretError(error).into())
+    };
+    let verify_token = require_whatsapp_field(id, "verify_token", webhook.verify_token, resolve_secret)?;
+    let app_secret = require_whatsapp_field(id, "app_secret", webhook.app_secret, resolve_secret)?;
+    if verify_token.as_str() == app_secret.as_str() {
+        return Err(ConfigValidationError::invalid_integration(
+            "whatsapp",
+            id,
+            "app_secret",
+            WhatsAppCredentialReuseError,
+        ));
+    }
+    let max_body_bytes = webhook
+        .max_body_bytes
+        .map(|value| value.resolve(env))
+        .transpose()
+        .map_err(|error| ConfigValidationError::invalid_integration("whatsapp", id, "max_body_bytes", error))?
+        .unwrap_or(WHATSAPP_BODY_SIZE_MAX);
+    if max_body_bytes.as_usize() > WHATSAPP_BODY_SIZE_MAX.as_usize() {
+        return Err(ConfigValidationError::invalid_integration(
+            "whatsapp",
+            id,
+            "max_body_bytes",
+            WhatsAppPayloadLimitError(WHATSAPP_BODY_SIZE_MAX.as_usize()),
+        ));
+    }
+    Ok(WhatsAppWebhookConfig {
+        waba_id,
+        phone_number_id,
+        verify_token,
+        app_secret,
+        max_body_bytes,
+    })
+}
+
+fn require_whatsapp_field<T, U, E: std::error::Error + Send + Sync + 'static>(
+    id: &SourceIntegrationId,
+    field: &'static str,
+    input: Option<T>,
+    resolve: impl FnOnce(T) -> Result<U, E>,
+) -> Result<U, ConfigValidationError> {
+    let input = input.ok_or_else(|| ConfigValidationError::missing_integration("whatsapp", id, field))?;
+    resolve(input).map_err(|error| ConfigValidationError::invalid_integration("whatsapp", id, field, error))
+}
+
 fn resolve_integration_id(
     source: &'static str,
     raw_id: String,
@@ -2627,7 +3260,7 @@ struct CommonIntegrationFieldsInput<'a> {
 fn resolve_common_integration_fields(
     input: CommonIntegrationFieldsInput<'_>,
     errors: &mut Vec<ConfigValidationError>,
-) -> Option<(NatsToken, NatsToken, StreamMaxAge, NonZeroDuration)> {
+) -> Option<(DottedNatsToken, NatsToken, StreamMaxAge, NonZeroDuration)> {
     let CommonIntegrationFieldsInput {
         source,
         id,
@@ -2640,7 +3273,7 @@ fn resolve_common_integration_fields(
         default_nats_ack_timeout_secs,
     } = input;
 
-    let subject_prefix = match NatsToken::new(
+    let subject_prefix = match DottedNatsToken::new(
         subject_prefix.unwrap_or_else(|| default_integration_subject_prefix(subject_source_prefix, id)),
     ) {
         Ok(token) => token,

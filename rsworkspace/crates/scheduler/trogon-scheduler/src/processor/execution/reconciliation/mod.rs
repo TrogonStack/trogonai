@@ -5,7 +5,6 @@ mod request;
 mod rrule_wakeup_payload;
 mod schedule_subject;
 
-pub(crate) use crate::commands::domain::RecurrenceError as RRuleExpansionError;
 pub(crate) use crate::constants::CORRUPT_CHECKPOINT_PLACEHOLDER_ROUTE;
 #[cfg(test)]
 pub(crate) use crate::constants::EVENT_SUBJECT_PREFIX;

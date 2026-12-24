@@ -1,0 +1,17 @@
+[package]
+name = "trogon-sandbox-wasmcloud-guest-env-probe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Test guest for the wasmCloud sandbox: succeeds only when GUEST_VAR is set and TROGON_RUN_TOKEN is not"
+
+[lib]
+name = "trogon_sandbox_wasmcloud_guest_env_probe"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }

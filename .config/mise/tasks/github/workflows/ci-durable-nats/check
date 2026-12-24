@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run one durable-nats check through Bazel"
+set -euo pipefail
+
+: "${CHECK:?CHECK is required (conformance, broker, replicated, lean, tlc, rust_fmt, recovery_quickstart, python_package, python_sdk, engine, wasm_worker or typescript)}"
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT"
+
+exec bazel run --config=ci "//projects/durable-nats:$CHECK"

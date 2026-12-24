@@ -145,7 +145,7 @@ function buildSocketClientClass(sdkPath: string, silentLogger: unknown): Constru
       ${onMessage}
       ${send}
     }
-    module.exports = SocketModeClientUnderTest;`,
+    return SocketModeClientUnderTest;`,
     {
       EventEmitter,
       silentLogger,
@@ -159,7 +159,7 @@ function buildSocketClientClass(sdkPath: string, silentLogger: unknown): Constru
   ) as Constructor<SocketClientUnderTest>;
 }
 
-export function createOracle(options: OracleOptions): BoltOracle {
+export async function createOracle(options: OracleOptions): Promise<BoltOracle> {
   const { boltPath, sdkPath } = options;
   const silentLogger = createRecordingLogger();
   const socketClientClass = buildSocketClientClass(sdkPath, silentLogger);
@@ -170,17 +170,25 @@ export function createOracle(options: OracleOptions): BoltOracle {
     overrides: new Map<string, ModuleExports>([[helpersIndex, { createFakeLogger: createRecordingLogger }]]),
   });
 
-  const helpers = loader.load(path.join(boltPath, 'src/helpers.ts')) as unknown as Helpers;
-  const events = loader.load(path.join(boltPath, 'test/unit/helpers/events.ts'));
-  const HTTPReceiver = loader.load(path.join(boltPath, 'src/receivers/HTTPReceiver.ts'))
-    .default as Constructor<HttpReceiverUnderTest>;
-  const SocketModeReceiver = loader.load(path.join(boltPath, 'src/receivers/SocketModeReceiver.ts'))
-    .default as Constructor<SocketReceiverUnderTest>;
+  let helpers: Helpers;
+  let events: ModuleExports;
+  let HTTPReceiver: Constructor<HttpReceiverUnderTest>;
+  let SocketModeReceiver: Constructor<SocketReceiverUnderTest>;
+  try {
+    helpers = (await loader.load(path.join(boltPath, 'src/helpers.ts'))) as unknown as Helpers;
+    events = await loader.load(path.join(boltPath, 'test/unit/helpers/events.ts'));
+    HTTPReceiver = (await loader.load(path.join(boltPath, 'src/receivers/HTTPReceiver.ts')))
+      .default as Constructor<HttpReceiverUnderTest>;
+    SocketModeReceiver = (await loader.load(path.join(boltPath, 'src/receivers/SocketModeReceiver.ts')))
+      .default as Constructor<SocketReceiverUnderTest>;
+  } finally {
+    loader.close();
+  }
 
   const appSource = readFileSync(path.join(boltPath, 'src/App.ts'), 'utf8');
   const buildSource = evaluateSnippet(
     `${extractBlock(appSource, /function buildSource</, /\): AuthorizeSourceData<IsEnterpriseInstall> \{/)}
-    module.exports = buildSource;`,
+    return buildSource;`,
     { IncomingEventType: helpers.IncomingEventType, assertNever: helpers.assertNever },
   ) as (type: number, conversationId: string | undefined, body: JsonObject, enterprise: boolean) => BoltSource;
 

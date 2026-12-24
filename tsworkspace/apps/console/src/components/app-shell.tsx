@@ -1,9 +1,11 @@
 import { Link, useRouterState } from '@tanstack/react-router';
 import {
   BirdIcon,
+  CalendarClockIcon,
   FolderKanbanIcon,
   KeyRoundIcon,
   KeySquareIcon,
+  KanbanIcon,
   LayersIcon,
   MonitorIcon,
   MoonIcon,
@@ -11,11 +13,15 @@ import {
   PanelLeftIcon,
   PlugZapIcon,
   SunIcon,
+  UsersRoundIcon,
   WebhookIcon,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { ConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
+import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
@@ -23,12 +29,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useBackendQuery, useCustodyQuery } from '@/features/custody/queries';
 import { useEnvironmentQuery, useEnvironmentsQuery } from '@/features/environments/queries';
 import { useSourceQuery, useSourcesQuery } from '@/features/gateway-sources/queries';
+import { useWebhookEndpointsQuery } from '@/features/gateway-sources/webhook-queries';
 import type { NodeId } from '@/features/hierarchy/domain/node-id';
 import { useHierarchyView } from '@/features/hierarchy/queries';
 import { ProjectSwitcher } from '@/features/projects/components/project-switcher';
 import { useCurrentProject } from '@/features/projects/current-project';
 import { useProjectQuery, useProjectsQuery } from '@/features/projects/queries';
 import { useConnectionQuery, useConnectionsQuery } from '@/features/provider-connections/queries';
+import { useSchedulesQuery } from '@/features/schedules/queries';
 import { useCredentialQuery, useCredentialsQuery, useVaultQuery } from '@/features/secrets/queries';
 import { cn } from '@/lib/utils';
 
@@ -51,7 +59,7 @@ const themeOptions: readonly SegmentedOption<ThemePreference>[] = [
 const nextTheme: Record<ThemePreference, ThemePreference> = { light: 'dark', dark: 'system', system: 'light' };
 const themeIcons: Record<ThemePreference, LucideIcon> = { light: SunIcon, dark: MoonIcon, system: MonitorIcon };
 
-function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function ThemeToggle({ collapsed }: { collapsed: boolean }) {
   const { preference, setPreference } = useTheme();
   const CurrentIcon = themeIcons[preference];
   return (
@@ -110,6 +118,8 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
   const environments = useEnvironmentsQuery();
   const custody = useCustodyQuery();
   const sources = useSourcesQuery();
+  const webhooks = useWebhookEndpointsQuery();
+  const schedules = useSchedulesQuery();
   const label = collapsed ? 'hidden' : 'hidden lg:inline';
   const block = collapsed ? 'hidden' : 'hidden lg:flex';
   return (
@@ -237,7 +247,10 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
             />
             <WebhookIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className={label}>Sources</span>
-            <NavCount collapsed={collapsed} count={sources.data?.length} />
+            <NavCount
+              collapsed={collapsed}
+              count={sources.data && webhooks.data ? sources.data.length + webhooks.data.length : undefined}
+            />
           </Link>
         </div>
         <div className="flex flex-col gap-1">
@@ -257,6 +270,38 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
             <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className={label}>Environments</span>
             <NavCount collapsed={collapsed} count={environments.data?.length} />
+          </Link>
+        </div>
+        <div className="flex flex-col gap-1">
+          <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Board</p>
+          <Link
+            to="/boards"
+            title="Board"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <KanbanIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Board</span>
+          </Link>
+        </div>
+        <div className="flex flex-col gap-1">
+          <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Automation</p>
+          <Link
+            to="/teams"
+            title="Agent teams"
+            aria-label="Agent teams"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <UsersRoundIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Agent teams</span>
+          </Link>
+          <Link
+            to="/schedules"
+            title="Schedules"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <CalendarClockIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Schedules</span>
+            <NavCount collapsed={collapsed} count={schedules.data?.length} />
           </Link>
         </div>
       </nav>
@@ -426,6 +471,14 @@ function SourceCrumbs({ integrationId }: { integrationId: string }) {
   return <ScopedCrumbs crumbs={[{ label: 'Sources', to: '/sources' }, { label: name }]} />;
 }
 
+function WebhookCrumbs({ endpointId }: { endpointId: string }) {
+  const query = useWebhookEndpointsQuery();
+  const endpoint = query.data?.find((entry) => entry.id === endpointId);
+  return (
+    <ScopedCrumbs crumbs={[{ label: 'Sources', to: '/sources' }, { label: endpoint?.displayName ?? endpointId }]} />
+  );
+}
+
 function Breadcrumbs({ crumbs }: { crumbs: readonly Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
@@ -482,7 +535,28 @@ function RouteBreadcrumbs() {
     }
     return <ScopedCrumbs crumbs={[{ label: 'Secrets' }]} />;
   }
+  if (segments[0] === 'boards') {
+    if (segments.length === 1) return <Breadcrumbs crumbs={[{ label: 'Board' }]} />;
+    return <Breadcrumbs crumbs={[{ label: 'Board', to: '/boards' }, { label: decodeURIComponent(segments[1]!) }]} />;
+  }
+  if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
+  if (segments[0] === 'schedules') {
+    return (
+      <ScopedCrumbs
+        crumbs={
+          segments.length === 1
+            ? [{ label: 'Schedules' }]
+            : [
+                { label: 'Schedules', to: '/schedules' },
+                { label: segments[1] === 'new' ? 'Create schedule' : decodeURIComponent(segments[1]!) },
+              ]
+        }
+      />
+    );
+  }
   if (segments[0] === 'sources') {
+    if (segments[1] === 'webhooks' && segments[2])
+      return <WebhookCrumbs endpointId={decodeURIComponent(segments[2])} />;
     if (segments[1]) return <SourceCrumbs integrationId={decodeURIComponent(segments[1])} />;
     return <ScopedCrumbs crumbs={[{ label: 'Sources' }]} />;
   }
@@ -500,6 +574,7 @@ function RouteBreadcrumbs() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const features = useDashboardCapabilities();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
   useEffect(() => {
@@ -512,6 +587,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="bg-background text-foreground flex min-h-screen">
+      <OnboardingDialog />
       <a
         href="#main"
         className="bg-card sr-only z-50 rounded-md px-3 py-1.5 text-[13px] shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
@@ -520,7 +596,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <Sidebar collapsed={collapsed} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="border-border bg-background/80 sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b px-4 backdrop-blur-md">
+        <header className="border-border bg-background/80 sticky top-0 z-30 flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2 backdrop-blur-md">
           <Button
             type="button"
             variant="ghost"
@@ -533,11 +609,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             <PanelLeftIcon />
           </Button>
           <RouteBreadcrumbs />
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-3">
             <span className="micro border-border text-muted-foreground inline-flex h-6 items-center gap-2 rounded-sm border px-2 text-[10px]">
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
-              In-memory fake
+              Sample data
             </span>
+            {features.has('gateway') && (
+              <a href="/gateway" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
+            <a href="/provider-settings?view=personal" className="text-xs underline underline-offset-4">
+              Provider settings
+            </a>
+            <ConsoleSignOut />
           </div>
         </header>
         <main id="main" className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-6 py-6">

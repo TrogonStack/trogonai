@@ -1,0 +1,112 @@
+{
+  "meta": {
+    "builds": 8,
+    "jobs": 8,
+    "nproc": 16,
+    "load_before": [
+      1.17626953125,
+      0.52734375,
+      1.05908203125
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 73.9,
+      "mean_completion_s": 73.3,
+      "first_done_s": 72.5,
+      "build_end_s": [
+        72.5,
+        72.7,
+        73.2,
+        73.2,
+        73.6,
+        73.7,
+        73.9,
+        73.9
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14821,
+      "min_mem_available_mb": 49172,
+      "rep": 0
+    },
+    {
+      "arm": "host-budget cpu=16",
+      "makespan_s": 73.8,
+      "mean_completion_s": 45.9,
+      "first_done_s": 18.1,
+      "build_end_s": [
+        18.1,
+        18.2,
+        36.6,
+        36.7,
+        55.0,
+        55.0,
+        73.6,
+        73.8
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.1,
+        18.2,
+        36.6,
+        36.7,
+        54.9,
+        55.0
+      ],
+      "peak_tree_rss_mb": 4519,
+      "min_mem_available_mb": 54777,
+      "rep": 0
+    },
+    {
+      "arm": "host-budget cpu=16",
+      "makespan_s": 74.5,
+      "mean_completion_s": 46.3,
+      "first_done_s": 18.3,
+      "build_end_s": [
+        18.3,
+        18.3,
+        36.9,
+        37.1,
+        55.6,
+        55.9,
+        74.1,
+        74.5
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.3,
+        18.3,
+        36.9,
+        37.1,
+        55.5,
+        55.9
+      ],
+      "peak_tree_rss_mb": 4395,
+      "min_mem_available_mb": 54777,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 78.1,
+      "mean_completion_s": 77.1,
+      "first_done_s": 76.0,
+      "build_end_s": [
+        76.0,
+        76.6,
+        76.9,
+        77.0,
+        77.2,
+        77.3,
+        77.6,
+        78.1
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 15046,
+      "min_mem_available_mb": 49328,
+      "rep": 1
+    }
+  ]
+}

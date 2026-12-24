@@ -1,0 +1,180 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Host-opened workspace reads. A workspace id names one root admitted when
+/// the component instance was created. Relative paths cannot select a second
+/// root, and the host refuses traversal or symlink resolution outside it. An
+/// approved external path is represented by another host-admitted workspace
+/// id, never an absolute path supplied by the guest.
+interface workspace-read {
+  use types.{page-request, workspace-error, workspace-path, workspace-revision};
+
+  enum entry-kind {
+    file,
+    directory,
+    symlink,
+    other,
+  }
+
+  record metadata {
+    kind: entry-kind,
+    len: u64,
+    modified-unix-millis: option<u64>,
+    revision: workspace-revision,
+  }
+
+  record entry {
+    name: string,
+    metadata: metadata,
+  }
+
+  record directory-page {
+    entries: list<entry>,
+    next: option<string>,
+    truncated: bool,
+  }
+
+  /// A child as its directory names it: no child is opened to say so.
+  record named-entry {
+    name: string,
+    kind: entry-kind,
+  }
+
+  /// The names the host read from one directory, in name order.
+  record named-entries {
+    entries: list<named-entry>,
+    /// The directory held more than the host read.
+    truncated: bool,
+  }
+
+  resource file {
+    metadata: async func() -> result<metadata, workspace-error>;
+
+    /// The host enforces its byte ceiling even when `max-bytes` is larger.
+    /// A changed identity or revision returns `conflict` rather than reading
+    /// from a retargeted path.
+    read: async func(offset: u64, max-bytes: u32) -> result<list<u8>, workspace-error>;
+  }
+
+  open: async func(path: workspace-path) -> result<file, workspace-error>;
+  stat: async func(path: workspace-path) -> result<metadata, workspace-error>;
+
+  /// Cursors are host-minted and bound to workspace, directory identity, and
+  /// revision. A cursor cannot be replayed for another path.
+  directory: async func(path: workspace-path, page: page-request) -> result<directory-page, workspace-error>;
+
+  /// One directory level by name and kind, read from the directory alone,
+  /// as `wasi:filesystem`'s `read-directory` reads it.
+  ///
+  /// Unlike `directory`, no child is opened, hashed, or snapshotted, so a
+  /// child the host can see but not read, or a directory too large to take a
+  /// complete snapshot of, is still named. An entry carries no revision and
+  /// is not evidence of any child's content. The host reads at most
+  /// `max-entries` names, within its own ceiling, and says when there were
+  /// more; which names a cut-short read holds is the directory's order, not
+  /// name order.
+  entries: async func(path: workspace-path, max-entries: u32) -> result<named-entries, workspace-error>;
+
+  /// The one path this call named outside the primary workspace, as the host
+  /// resolved it and permission policy approved it.
+  record admitted-target {
+    /// Where to reach it: a workspace id the host admitted for this call
+    /// alone, and the one path within it that id reaches.
+    path: workspace-path,
+    /// The canonical path to name back to the model. A label for output,
+    /// never authority: no function takes it.
+    shown: string,
+  }
+
+  /// The external target admitted for this call, if any.
+  ///
+  /// The id reaches exactly the approved file (`open` and `stat`) or the
+  /// approved directory (`entries` and `stat`) and nothing beside or below
+  /// it. A call that named no external path, or one the host did not admit,
+  /// has none, and every other path stays confined to its own root.
+  target: func() -> option<admitted-target>;
+}
+
+/// Host-staged workspace mutation. This is intentionally a separate import
+/// from `workspace-read`; importing read authority cannot stage or commit.
+interface workspace-mutate {
+  use types.{workspace-error, workspace-path, workspace-revision};
+
+  variant precondition {
+    absent,
+    matches(workspace-revision),
+  }
+
+  record target {
+    path: workspace-path,
+    expected: precondition,
+  }
+
+  record write-change {
+    target: target,
+    bytes: list<u8>,
+  }
+
+  record move-change {
+    source: target,
+    destination: target,
+  }
+
+  enum permission-policy {
+    preserve-source,
+    host-defaults,
+  }
+
+  record copy-change {
+    source: target,
+    destination: target,
+    permissions: permission-policy,
+  }
+
+  enum directory-creation {
+    single,
+    parents,
+  }
+
+  record directory-change {
+    target: target,
+    creation: directory-creation,
+  }
+
+  variant change {
+    write(write-change),
+    remove(target),
+    rename(move-change),
+    copy(copy-change),
+    create-directory(directory-change),
+  }
+
+  record preview {
+    affected: list<workspace-path>,
+    diff: string,
+    truncated: bool,
+  }
+
+  enum authorization {
+    allowed,
+    denied,
+  }
+
+  resource staged-change {
+    /// The preview is immutable for this resource. A truncated preview cannot
+    /// be authorized.
+    preview: func() -> preview;
+
+    /// Host policy settles authorization. The guest cannot assert approval.
+    authorize: async func() -> result<authorization, workspace-error>;
+
+    /// Commit rechecks root, identities, revisions, and authorization, then
+    /// applies this one prepared change atomically.
+    commit: async func() -> result<_, workspace-error>;
+    abort: func();
+  }
+
+  /// Staging has no visible filesystem effect. Dropping the returned resource
+  /// before commit aborts the change. The host refuses writes above its byte
+  /// ceiling before creating the resource.
+  stage: async func(change: change) -> result<staged-change, workspace-error>;
+}

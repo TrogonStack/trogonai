@@ -1,0 +1,11 @@
+//@ async = true
+package trogonai:wasip3-proof;
+
+interface host {
+  launch: async func(target: string) -> bool;
+}
+
+world guest {
+  import host;
+  export probe: async func(target: string) -> bool;
+}

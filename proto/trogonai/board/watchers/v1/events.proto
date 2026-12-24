@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.board.watchers.v1;
+
+// DeadLetterEvent is one change to the dead letters of a push watcher.
+message DeadLetterEvent {
+  oneof event {
+    DeliveryDeadLettered delivery_dead_lettered = 1;
+  }
+}
+
+// DeliveryDeadLettered records that one watcher delivery exhausted its retries.
+message DeliveryDeadLettered {
+  // delivery_id names the delivery: board, watcher, registration, and feed cursor.
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string board = 2 [features.field_presence = LEGACY_REQUIRED];
+  string watcher = 3 [features.field_presence = LEGACY_REQUIRED];
+  string cursor = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempts = 5 [features.field_presence = LEGACY_REQUIRED];
+}

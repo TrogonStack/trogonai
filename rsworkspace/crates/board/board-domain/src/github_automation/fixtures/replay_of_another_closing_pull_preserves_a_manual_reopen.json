@@ -1,0 +1,159 @@
+[
+  [
+    {
+      "type": "pull_request_observed",
+      "data": {
+        "repository_id": 42,
+        "number": 7,
+        "state": "closed",
+        "draft": false,
+        "merged": true,
+        "base_branch": "main",
+        "head_sha": "head-1",
+        "merge_commit_sha": "merge-1",
+        "updated_at": "2026-12-02T09:00:00Z",
+        "last_trigger": "merged",
+        "last_fingerprint": "9bd1bd5c3fcfb9f9b5fb264cd3dbe1115c08a9934f73fe8030eaa4cffe53c416",
+        "order": {
+          "updated_at_ms": 1796202000000,
+          "rank": 100,
+          "delivery_id": "merged-7"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 5,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 8,
+        "rule_version": 1,
+        "trigger": "reevaluation",
+        "outcome": "pending_verification",
+        "reason": "pending_verification",
+        "previous_status": null,
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "merged-7",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "pending:42:8:issue-1:merged-7"
+      }
+    }
+  ],
+  [
+    {
+      "type": "pull_request_observed",
+      "data": {
+        "repository_id": 42,
+        "number": 8,
+        "state": "closed",
+        "draft": false,
+        "merged": true,
+        "base_branch": "main",
+        "head_sha": "head-1",
+        "merge_commit_sha": "merge-1",
+        "updated_at": "2026-12-02T09:00:00Z",
+        "last_trigger": "merged",
+        "last_fingerprint": "1564dcf73bbafae9834f0d8226eb21ce4193341b29aefe647a9dabbcc2c1c3c7",
+        "order": {
+          "updated_at_ms": 1796202000000,
+          "rank": 100,
+          "delivery_id": "merged-8"
+        }
+      }
+    },
+    {
+      "type": "transition_planned",
+      "data": {
+        "id": "4f744b34f1fc035e8e14da086635f4951b0940cc2833a73df5d5e944ee23e12b",
+        "issue_id": "issue-1",
+        "link_key": "42:8:issue-1",
+        "repository_id": 42,
+        "pull_number": 8,
+        "rule_id": "github-default",
+        "rule_version": 1,
+        "trigger": "merged",
+        "expected_issue_revision": 3,
+        "previous_status": "in_progress",
+        "previous_step_id": "wfs_in-progress",
+        "target": {
+          "base_status": "done",
+          "step_id": "wfs_custom-done"
+        },
+        "state": "pending",
+        "blocked_reason": null,
+        "resulting_issue_revision": null,
+        "actor": "workload:connector",
+        "delivery_id": "merged-8",
+        "observed_at_ms": 1796202000000,
+        "created_at_ms": 10,
+        "settled_at_ms": null
+      }
+    }
+  ],
+  [
+    {
+      "type": "transition_settled",
+      "data": {
+        "operation_id": "4f744b34f1fc035e8e14da086635f4951b0940cc2833a73df5d5e944ee23e12b",
+        "state": "applied",
+        "reason": null,
+        "resulting_issue_revision": 4,
+        "previous_step_id": "wfs_in-progress",
+        "resulting_step_id": "wfs_custom-done",
+        "settled_at_ms": 11
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 9,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 8,
+        "rule_version": 1,
+        "trigger": "merged",
+        "outcome": "applied",
+        "reason": null,
+        "previous_status": "in_progress",
+        "resulting_status": "done",
+        "step_id": "wfs_custom-done",
+        "previous_step_id": "wfs_in-progress",
+        "resulting_step_id": "wfs_custom-done",
+        "actor": "workload:connector",
+        "delivery_id": "merged-8",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 11,
+        "dedupe_key": "operation:4f744b34f1fc035e8e14da086635f4951b0940cc2833a73df5d5e944ee23e12b"
+      }
+    }
+  ],
+  [
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 10,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "merged",
+        "outcome": "skipped",
+        "reason": "manual_override",
+        "previous_status": "in_progress",
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "merged-7",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "manual-override:1:42:7:issue-1"
+      }
+    }
+  ]
+]

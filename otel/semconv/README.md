@@ -24,7 +24,9 @@ otel/semconv/
     a2a.yaml         # a2a-nats
     gateway.yaml     # trogon-gateway webhooks and credentials
     std.yaml         # trogon-std (HTTP server span)
-    provider.yaml    # trogon-provider-gateway (standard HTTP duration)
+    provider.yaml    # LLM Gateway HTTP and GenAI inference telemetry
+    secrets.yaml     # trogon-secrets-client (release cache and invalidation reader)
+    egress_proxy.yaml # trogon-egress-proxy (accepted connections)
   policies/          # Rego policies (metric + attribute naming)
     trogon_naming.rego
   templates/         # Weaver Forge codegen templates, one subtree per target
@@ -45,7 +47,7 @@ All commands run through `mise`:
 - `mise run semconv:generate` regenerates the Rust bindings, then `cargo fmt`s
   them.
 
-CI runs `semconv:check` (via the `otel/weaver` image) on any change under
+CI Bazel runs the same check as `//otel/semconv:check_test` on any change under
 `otel/semconv/`. Generation is a developer step whose output is committed, exactly
 like `proto:generate`.
 
@@ -63,6 +65,11 @@ Coverage includes `trogon-scheduler`, `acp-nats`, `trogon-nats`, `mcp-nats`,
 `a2a-nats`, `trogon-gateway`, `trogon-provider-gateway` and `trogon-std`. Standard
 HTTP request duration retains its OpenTelemetry name and seconds-based buckets;
 the naming policy permits that registered standard metric in the HTTP namespace.
+The LLM Gateway also uses the
+[OpenAI inference conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/openai.md).
+The [client inference metrics](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/client-inference.md)
+include seconds to first output and time between output chunks. Keep the
+standard metric allowlist synchronized with the registry.
 
 Runtime code uses the generated `trogon-semconv` constants for metric names,
 span names, and attribute keys. Regenerate and commit bindings whenever the

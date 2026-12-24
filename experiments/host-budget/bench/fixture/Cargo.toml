@@ -1,0 +1,18 @@
+[package]
+name = "hb-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A mid-sized build (~200 crates incl. C code via ring) that stands in for one agent's `cargo build`.
+[workspace]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syn = { version = "2", features = ["full", "extra-traits", "visit-mut"] }
+tokio = { version = "1", features = ["full"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

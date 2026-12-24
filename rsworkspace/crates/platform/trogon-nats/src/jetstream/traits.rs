@@ -25,6 +25,7 @@ pub enum ProvisionedStreamField {
     Subjects,
     DuplicateWindow,
     MaxAge,
+    NoAck,
 }
 
 impl ProvisionedStreamField {
@@ -33,6 +34,7 @@ impl ProvisionedStreamField {
             Self::Subjects => live.subjects.clone_from(&declared.subjects),
             Self::DuplicateWindow => live.duplicate_window = declared.duplicate_window,
             Self::MaxAge => live.max_age = declared.max_age,
+            Self::NoAck => live.no_ack = declared.no_ack,
         }
     }
 }
@@ -90,6 +92,21 @@ pub trait JetStreamContext: Send + Sync + Clone + 'static {
         desired: S,
         owned: &[ProvisionedStreamField],
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Reconcile only when the live stream still belongs to `subject_namespace`.
+    ///
+    /// The ownership check is performed immediately before an update. A false
+    /// result means the stream was observed with subjects outside that
+    /// namespace and no write was attempted. Implementations cannot make the
+    /// read and `STREAM.UPDATE` atomic because JetStream exposes no expected
+    /// revision for stream updates; callers must treat a true result as a
+    /// mutation-time check, not a cross-process transaction.
+    fn create_or_reconcile_stream_if_owned<S: Into<stream::Config> + Send>(
+        &self,
+        desired: S,
+        owned: &[ProvisionedStreamField],
+        subject_namespace: &str,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
 pub trait JetStreamKeyValueStatus: Send + Sync + Clone + 'static {
@@ -179,7 +196,7 @@ pub trait JetStreamPublishMessage: Send + Sync + Clone + 'static {
 
 pub trait JetStreamGetStream: Send + Sync + Clone + 'static {
     type Error: Error + Send + Sync;
-    type Stream: JetStreamCreateConsumer + Send;
+    type Stream: JetStreamCreateConsumer + JetStreamDeleteConsumer + Send;
 
     fn get_stream<T: AsRef<str> + Send>(
         &self,
@@ -194,8 +211,36 @@ pub trait JetStreamLastRawMessageBySubject: Send + 'static {
     ) -> impl Future<Output = Result<StreamMessage, LastRawMessageError>> + Send;
 }
 
+/// Reads, from the stream leader, the first message on `subject` at or after
+/// `sequence`.
+pub trait JetStreamFirstRawMessageBySubject: Send + Sync + 'static {
+    fn get_first_raw_message_by_subject(
+        &self,
+        subject: &str,
+        sequence: u64,
+    ) -> impl Future<Output = Result<StreamMessage, stream::RawMessageError>> + Send;
+}
+
 pub trait JetStreamGetStreamInfo: Send + Sync + Clone + 'static {
     fn get_info(&self) -> impl Future<Output = Result<stream::Info, stream::InfoError>> + Send;
+}
+
+/// The info a stream handle was opened with, read without a request.
+pub trait JetStreamCachedInfo: Send + Sync + Clone + 'static {
+    fn cached_info(&self) -> stream::Info;
+}
+
+/// Which messages a stream no longer holds: everything below `first_sequence`,
+/// and the sequences in `deleted` above it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeletedSequences {
+    pub first_sequence: u64,
+    pub deleted: Vec<u64>,
+}
+
+/// Reads [`DeletedSequences`] in one request (stream info with deleted details).
+pub trait JetStreamDeletedSequences: Send + Sync + Clone + 'static {
+    fn deleted_sequences(&self) -> impl Future<Output = Result<DeletedSequences, stream::InfoError>> + Send;
 }
 
 pub trait JetStreamGetRawMessage: Send + Sync + Clone + 'static {
@@ -229,6 +274,13 @@ pub trait JetStreamCreateConsumer: Send + 'static {
 
     fn create_consumer(&self, config: pull::Config)
     -> impl Future<Output = Result<Self::Consumer, Self::Error>> + Send;
+}
+
+pub trait JetStreamDeleteConsumer: Send + Sync + 'static {
+    type Error: Error + Send + Sync;
+    type Response: Send;
+
+    fn delete_consumer(&self, name: &str) -> impl Future<Output = Result<Self::Response, Self::Error>> + Send;
 }
 
 pub trait JetStreamConsumer: Send + Sync + 'static {
@@ -342,9 +394,28 @@ impl JetStreamCreateConsumer for jetstream::stream::Stream {
     }
 }
 
+impl<I: Send + Sync + 'static> JetStreamDeleteConsumer for jetstream::stream::Stream<I> {
+    type Error = stream::ConsumerError;
+    type Response = stream::DeleteStatus;
+
+    async fn delete_consumer(&self, name: &str) -> Result<Self::Response, Self::Error> {
+        jetstream::stream::Stream::delete_consumer(self, name).await
+    }
+}
+
 impl JetStreamLastRawMessageBySubject for jetstream::stream::Stream {
     async fn get_last_raw_message_by_subject(&self, subject: &str) -> Result<StreamMessage, LastRawMessageError> {
         jetstream::stream::Stream::get_last_raw_message_by_subject(self, subject).await
+    }
+}
+
+impl JetStreamFirstRawMessageBySubject for jetstream::stream::Stream {
+    async fn get_first_raw_message_by_subject(
+        &self,
+        subject: &str,
+        sequence: u64,
+    ) -> Result<StreamMessage, stream::RawMessageError> {
+        jetstream::stream::Stream::get_first_raw_message_by_subject(self, subject, sequence).await
     }
 }
 
@@ -360,6 +431,22 @@ impl JetStreamSubjectPurger for jetstream::stream::Stream {
 impl JetStreamGetStreamInfo for jetstream::stream::Stream {
     async fn get_info(&self) -> Result<stream::Info, stream::InfoError> {
         jetstream::stream::Stream::get_info(self).await
+    }
+}
+
+impl JetStreamCachedInfo for jetstream::stream::Stream {
+    fn cached_info(&self) -> stream::Info {
+        jetstream::stream::Stream::cached_info(self).clone()
+    }
+}
+
+impl JetStreamDeletedSequences for jetstream::stream::Stream {
+    async fn deleted_sequences(&self) -> Result<DeletedSequences, stream::InfoError> {
+        let state = self.info_builder().with_deleted(true).fetch().await?.info.state;
+        Ok(DeletedSequences {
+            first_sequence: state.first_sequence,
+            deleted: state.deleted.unwrap_or_default(),
+        })
     }
 }
 

@@ -95,6 +95,9 @@ mod replay_chunk_size;
 mod replay_limit;
 /// Snapshot read/write contracts and payload codec traits.
 pub mod snapshot;
+/// Reusable conformance checks for retained Decider event stores.
+#[cfg(feature = "test-support")]
+pub mod store_contract;
 /// Stream read/write contracts shared by event store backends.
 pub mod stream;
 
@@ -114,11 +117,12 @@ pub use execution::ImmediateSnapshotTaskScheduler;
 pub use execution::{
     CommandError, CommandExecution, CommandResult, CommandSnapshotPolicy, DecideSnapshot,
     DiscardAndReplaySnapshotFailure, DrainableSnapshotTaskScheduler, ExecutionResult, ExecutionSnapshots,
-    FailOnSnapshotFailure, FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, PreconditionConflictError,
-    ReplayContext, ReplayLimitExceeded, RevisionAheadOfStream, SnapshotAheadOfStream, SnapshotDecision,
-    SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy, SnapshotPolicy,
-    SnapshotTaskScheduler, Snapshots, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler, WithoutSnapshots,
-    ensure_replay_within_limit, ensure_snapshot_not_ahead, read_stream_for_execution, resolve_write_precondition,
+    FailOnSnapshotFailure, FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, ObservedExecution,
+    PreconditionConflictError, ReplayContext, ReplayLimitExceeded, RevisionAheadOfStream, SnapshotAheadOfStream,
+    SnapshotDecision, SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy,
+    SnapshotPolicy, SnapshotTaskScheduler, Snapshots, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler,
+    WithoutSnapshots, ensure_replay_within_limit, ensure_snapshot_not_ahead, read_stream_for_execution,
+    resolve_write_precondition,
 };
 pub use headers::{FromEntriesError, HeaderName, HeaderNameError, HeaderValue, HeaderValueError, Headers};
 #[cfg(feature = "test-support")]
@@ -139,5 +143,8 @@ pub use stream::{
 pub use trogon_decider::testing;
 #[cfg(feature = "test-support")]
 pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
-pub use trogon_decider::{Act, ActBuilder, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+pub use trogon_decider::{
+    Act, ActBuilder, Decider, DeciderState, Decision, Events, Evolve, EvolveError, SnapshotCadence, StateSnapshot,
+    WritePrecondition,
+};
 pub use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};

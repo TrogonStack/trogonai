@@ -5,7 +5,7 @@ use crate::AgentHandler;
 use crate::agent::test_support::MockJs;
 use crate::config::Config;
 use agent_client_protocol::ErrorCode;
-use agent_client_protocol::schema::v1::{ExtNotification, ExtRequest, PromptRequest, PromptResponse, StopReason};
+use agent_client_protocol::v1::schema::{ExtNotification, ExtRequest, PromptRequest, PromptResponse, StopReason};
 use trogon_nats::AdvancedMockNatsClient;
 
 fn mock_bridge() -> (
@@ -76,7 +76,7 @@ async fn ext_method_returns_agent_unavailable_when_nats_fails() {
         .ext_method(ExtRequest::new("ext", empty_raw_value()))
         .await
         .unwrap_err();
-    assert_eq!(err.code, ErrorCode::Other(crate::error::AGENT_UNAVAILABLE));
+    assert_eq!(err.code, ErrorCode::new(crate::error::AGENT_UNAVAILABLE));
 }
 
 #[tokio::test]
@@ -89,3 +89,24 @@ async fn ext_notification_returns_ok_even_when_publish_fails() {
             .is_ok()
     );
 }
+
+// Each method's own tests.
+mod authenticate_tests;
+mod cancel_tests;
+mod close_session_tests;
+mod delete_session_tests;
+mod ext_method_tests;
+mod ext_notification_tests;
+mod fork_session_tests;
+mod initialize_tests;
+mod list_sessions_tests;
+mod load_session_tests;
+mod logout_tests;
+mod new_session_tests;
+mod prompt_tests;
+mod providers_disable_tests;
+mod providers_list_tests;
+mod providers_set_tests;
+mod resume_session_tests;
+mod set_session_config_option_tests;
+mod set_session_mode_tests;

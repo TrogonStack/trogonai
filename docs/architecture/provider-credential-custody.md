@@ -60,6 +60,12 @@ activation or resolution fails closed. There is no fallback that adds a raw
 value, ciphertext, environment-variable locator, or provider-native secret path
 to a provider stream.
 
+[Provider authentication and managed OAuth](provider-authentication.md) applies
+this boundary to client credential passthrough and a platform-connected OAuth
+account. Its managed authoring message references the existing connection
+lifecycle; it does not add token material to provider configuration or make the
+current admitted API-key binding support OAuth.
+
 The reference type and its issuance rules still need agreement with the secrets
 work. Do not publish a new provider-specific reference format to get around
 that dependency. Contract design can proceed around the reference boundary

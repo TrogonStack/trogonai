@@ -53,6 +53,23 @@ pub const DECIDER_SERVICE_NAME: &str = "DeciderService";
 /// The one `rpc` that service declares, and so the one endpoint it exposes.
 pub const DECIDE_METHOD_NAME: &str = "Decide";
 
+/// The NATS wildcard matching exactly one subject token.
+pub const SUBJECT_TOKEN_WILDCARD: &str = "*";
+
+/// Stands in for each wildcard when the subscription is checked as the
+/// shortest subject it can match.
+pub const NARROWEST_TOKEN: &str = "_";
+
+/// Tenant position of a host inside a tenant's own account, whose subjects
+/// carry no tenant token.
+pub const TENANT_POSITION_ABSENT: &str = "absent";
+
+/// Tenant position of a host in the platform account, whose subjects lead with
+/// the tenant they were published for.
+///
+/// A host refuses to start at it until decider state is scoped by tenant.
+pub const TENANT_POSITION_WILDCARD: &str = "wildcard";
+
 /// The developer-facing description on a service error, per ADR#0016.
 pub const NATS_SERVICE_ERROR_HEADER: &str = "Nats-Service-Error";
 
@@ -69,6 +86,12 @@ pub const PROTOBUF_CONTENT_TYPE: &str = "application/protobuf";
 
 /// Environment variable naming the subject namespace.
 pub const ENV_DECIDER_SUBJECT_PREFIX: &str = "DECIDER_SUBJECT_PREFIX";
+
+/// Environment variable naming the tenant position the host subscribes with.
+///
+/// A host serves one tenant account until decider state is scoped by tenant,
+/// so only [`TENANT_POSITION_ABSENT`] starts one.
+pub const ENV_DECIDER_TENANT_POSITION: &str = "DECIDER_TENANT_POSITION";
 
 /// Environment variable naming the queue group.
 pub const ENV_DECIDER_QUEUE_GROUP: &str = "DECIDER_QUEUE_GROUP";
@@ -109,6 +132,21 @@ pub const MODULE_OBJECT_KEY_SEPARATOR: char = '/';
 /// reasons it groups without being told where to look. A rejection uses the
 /// module's name instead, because the module, not the host, owns that code.
 pub const DECIDER_ERROR_DOMAIN: &str = "trogonai.decider.v1";
+
+/// The reason a query names a service or method this host does not answer.
+pub const QUERY_UNROUTABLE_REASON: &str = "QUERY_UNROUTABLE";
+
+/// The reason a query's content type or payload is malformed.
+pub const QUERY_REQUEST_MALFORMED_REASON: &str = "QUERY_REQUEST_MALFORMED";
+
+/// Longest error message a query reply carries.
+///
+/// The message travels in a header and again in the body, and both must fit
+/// under the server's `max_payload`.
+pub const MAX_ERROR_TEXT_BYTES: usize = 1024;
+
+/// Ends an error message cut to [`MAX_ERROR_TEXT_BYTES`].
+pub const ERROR_TEXT_TRUNCATION_MARK: &str = "...";
 
 /// The quota a shed command contended for, as `QuotaFailure.Violation.quota_metric`.
 pub const CONCURRENCY_QUOTA_METRIC: &str = "trogonai.decider.v1/concurrent_executions";

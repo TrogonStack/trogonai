@@ -1,0 +1,18 @@
+# One node with a local-directory bucket: enough for development, and it needs
+# conditional writes, which a file:// bucket supports.
+[bucket]
+uri = "file:///var/lib/enroute/objects"
+
+[node]
+data_dir = "/var/lib/enroute/data"
+
+[listen]
+git = "0.0.0.0:8080"
+api = "0.0.0.0:50051"
+
+# Only the two hooks the gateway serves. It answers authorize and visible_refs
+# with 501, which fails every Git request.
+[hooks]
+enabled = ["pre_receive", "post_receive"]
+endpoint_url = "${ENROUTE_HOOKS_URL}"
+signing_key = "${ENROUTE_HOOK_SIGNING_KEY}"

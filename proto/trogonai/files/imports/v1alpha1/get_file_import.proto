@@ -1,0 +1,54 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// Asks for an import's status. Accepted only from Board's service principal,
+// and answered only when requester_ref is in the requester set.
+message GetFileImportRequest {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GetFileImportResponse {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  FileImportStatus status = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The latest attempt; outcomes of earlier attempts are stale.
+  uint32 latest_attempt = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
+}
+
+// The status of the latest attempt.
+message FileImportStatus {
+  oneof kind {
+    FileImportPending pending = 1;
+    FileImportStoredStatus stored = 2;
+    FileImportFailedStatus failed = 3;
+  }
+}
+
+// The latest attempt is open.
+message FileImportPending {
+  // Whether a worker started the attempt.
+  bool started = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message FileImportStoredStatus {
+  trogonai.files.types.v1alpha1.ClaimCheck claim_check = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 size = 2 [features.field_presence = LEGACY_REQUIRED];
+  string media_type = 3;
+  google.protobuf.Timestamp stored_at = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message FileImportFailedStatus {
+  FetchFailureReason reason = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool retryable = 2 [features.field_presence = LEGACY_REQUIRED];
+}

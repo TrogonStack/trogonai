@@ -1,0 +1,86 @@
+common --enable_bzlmod
+common --enable_platform_specific_config
+
+# C toolchain detection must not pick up a mise shim that happens to come first
+# on PATH; the system compiler is the one Xcode provides.
+common:macos --repo_env=CC=/usr/bin/clang
+
+# Linux compiles with the pinned LLVM toolchain from MODULE.bazel. Without this,
+# Bazel still autodetects the host compiler and registers it as a fallback, and
+# its host-specific files become inputs of any action that resolves to it.
+common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
+# The pinned clang defaults to position-independent executables, and Go's race detector
+# runtime cannot map its shadow memory in one (ThreadSanitizer aborts at startup).
+build:linux --linkopt=-no-pie
+build --color=yes
+build --workspace_status_command=.config/bazel/workspace_status.sh
+test --test_output=errors
+
+# CI logs have no terminal to redraw the progress line in place, so every update
+# became a new line and buried the errors. Keep warnings, errors, failing test
+# output, cache statistics and the test summary.
+common:ci --curses=no
+
+# Bazel's default lockfile mode rewrites a stale MODULE.bazel.lock inside the
+# runner and carries on, so a pull request that changed Cargo.toml, Cargo.lock or
+# the mise tool pins merged without refreshing it. In CI a stale lock fails the
+# command that loads the module graph (github:workflows:ci-bazel:validate-pr runs
+# `bazel mod deps` on pull requests, verify on full runs). Refresh it with
+# `bazel mod deps --lockfile_mode=update`.
+common:ci --lockfile_mode=error
+common:ci --noshow_loading_progress
+common:ci --show_progress_rate_limit=60
+build:ci --show_result=0
+test:ci --test_summary=terse
+
+# The GitHub Actions cache has a 10 GB quota per repository, shared with the
+# Cargo, pnpm and mise caches, and a restored disk cache only ever grew. Bazel
+# trims it only after the server has been idle for the delay, so CI waits for
+# that before saving the cache (github:workflows:ci-bazel:trim-disk-cache).
+common:ci --experimental_disk_cache_gc_max_size=4G
+common:ci --experimental_disk_cache_gc_idle_delay=0s
+
+# Lint checks run as aspects over the Rust targets, so that `bazel build
+# --config=lint //...` checks the same targets CI builds. Select only the check
+# output groups to avoid rebuilding ordinary artifacts after coverage;
+# --keep_going reports every finding instead of the first.
+build:lint --keep_going
+build:lint --aspects=//.config/bazel:rustfmt.bzl%rustfmt_aspect
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:lint --output_groups=rustfmt_checks,clippy_checks
+build:lint --@rules_rust//rust/settings:clippy.toml=//rsworkspace:clippy.toml
+# Crate lint levels replace the aspect's default of denying warnings.
+build:lint --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+
+# The Trogon policy lints (CI Dylint's lints) as a per-crate aspect. The driver
+# links rustc_private crates, so the whole graph builds with the nightly
+# toolchain that carries rustc-dev; it is cached separately from stable builds.
+build:dylint --keep_going
+build:dylint --aspects=//.config/bazel:dylint.bzl%dylint_aspect
+build:dylint --output_groups=dylint_checks
+build:dylint --@rules_rust//rust/toolchain/channel=nightly
+
+# CI runs the tests through `bazel coverage`, which also builds every target
+# that is not a test, so one command and one configuration cover both. Only the
+# repository's own Rust crates are instrumented, as `cargo cov` measures only
+# the rsworkspace members.
+build:coverage --collect_code_coverage
+# trogonai-proto is left out: instrumenting its 1.3M generated lines pushed one rustc
+# past 5 GB, and the report already ignores src/gen. Its 20k hand-written lines
+# are covered by the Cargo coverage job.
+build:coverage --instrumentation_filter=^//rsworkspace[/:],-^//rsworkspace/crates/platform/trogonai-proto[/:]
+# Integration tests are test targets, which Bazel leaves uninstrumented by default,
+# so the library code they exercise would count as never run. cargo llvm-cov
+# instruments every test binary.
+build:coverage --instrument_test_targets
+build:coverage --combined_report=lcov
+# Opted-in native contract tests retain counters across fork, exec and _exit.
+build:coverage --@rules_rust//rust/settings:extra_rustc_flag=-Cllvm-args=-runtime-counter-relocation
+# cargo llvm-cov compiles with these cfgs, and on the nightly toolchain the
+# coverage job uses, `coverage_nightly` turns `#[coverage(off)]` on. Bazel builds
+# with the stable toolchain, which accepts that attribute only in bootstrap mode.
+build:coverage --@rules_rust//rust/settings:extra_rustc_flag=--cfg=coverage
+build:coverage --@rules_rust//rust/settings:extra_rustc_flag=--cfg=coverage_nightly
+build:coverage --action_env=RUSTC_BOOTSTRAP=1
+
+try-import %workspace%/.bazelrc.local

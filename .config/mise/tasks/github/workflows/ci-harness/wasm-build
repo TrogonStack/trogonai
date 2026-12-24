@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Build the harness crates that must stay host independent for wasm32-unknown-unknown"
+set -euo pipefail
+
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+# shellcheck source=../../../../lib/harness-host-independent.sh
+source "$ROOT/.config/mise/lib/harness-host-independent.sh"
+cd "$ROOT/rsworkspace"
+
+# The build proves these crates compile with no OS. It does not catch a
+# std::fs, std::process or std::net call: on wasm32-unknown-unknown those
+# compile to stubs that fail at run time. wasm-host-guard rejects them.
+cargo build --locked --target wasm32-unknown-unknown "${HARNESS_HOST_INDEPENDENT_PACKAGES[@]}"

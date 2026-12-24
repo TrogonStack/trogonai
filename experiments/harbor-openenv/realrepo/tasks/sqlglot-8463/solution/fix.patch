@@ -1,0 +1,40 @@
+diff --git a/sqlglot/expressions/query.py b/sqlglot/expressions/query.py
+index af249540afeaae07291e545885bd5d80085bb947..f9a6a4df27e0bb587cb457ebb78c6107d5e741db 100644
+--- a/sqlglot/expressions/query.py
++++ b/sqlglot/expressions/query.py
+@@ -804,6 +804,15 @@ class Lateral(Expression, UDTF):
+         "ordinality": False,
+     }
+ 
++    @property
++    def selects(self) -> list[Expr]:
++        columns = super().selects
++        # UNNEST ... WITH ORDINALITY stores the ordinality column's name in Unnest.offset
++        offset = self.this.args.get("offset")
++        if isinstance(offset, Identifier):
++            columns = columns + [offset]
++        return columns
++
+ 
+ class TableFromRows(Expression, UDTF):
+     arg_types = {
+diff --git a/sqlglot/generator.py b/sqlglot/generator.py
+index 4a548341a0a8412f3750ad56af728d4c9eef2d6e..249a3adb24e16df4531a490f2e467a6ba66987c6 100644
+--- a/sqlglot/generator.py
++++ b/sqlglot/generator.py
+@@ -2959,7 +2959,14 @@ class Generator:
+             op_sql = self.seg(f"LATERAL VIEW{' OUTER' if expression.args.get('outer') else ''}")
+             return f"{op_sql}{self.sep()}{this}{table}{columns}"
+ 
+-        alias = self.sql(expression, "alias")
++        table_alias = expression.args.get("alias")
++        offset = expression.this.args.get("offset")
++        if self.UNNEST_WITH_ORDINALITY and table_alias and isinstance(offset, exp.Identifier):
++            # UNNEST ... WITH ORDINALITY stores the ordinality column's name in Unnest.offset
++            table_alias = table_alias.copy()
++            table_alias.append("columns", offset.copy())
++
++        alias = self.sql(table_alias)
+         alias = f" AS {alias}" if alias else ""
+ 
+         ordinality = expression.args.get("ordinality") or ""

@@ -1,0 +1,14 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # Gateway ingress tests embed their fixtures with include_bytes!.
+    compile_data = [
+        "src/test_support.rs",
+        "src/**/fixtures/*.json",
+    ],
+    integration_tests = {
+        "*": {"tags": ["requires-network"]},
+    },
+    # The unit tests start NATS in a container through Docker.
+    unit_test_tags = ["requires-network"],
+)

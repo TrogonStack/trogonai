@@ -1,0 +1,59 @@
+name: CI Sandbox Deploy Checks
+
+# Lints and renders the sandbox Helm charts and checks and unit-tests the
+# Prometheus alert rules they ship, so a chart change that breaks a render or
+# an alert fails before it reaches a cluster.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'devops/helm/**'
+      - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
+      - '.config/mise/tasks/check/board-deployment'
+      - '.config/mise/tasks/check/console-deployment'
+      - '.config/mise/tasks/check/gateway-deployment'
+      - '.github/workflows/ci-sandbox-deploy-checks.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'devops/helm/**'
+      - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
+      - '.config/mise/tasks/check/board-deployment'
+      - '.config/mise/tasks/check/console-deployment'
+      - '.config/mise/tasks/check/gateway-deployment'
+      - '.github/workflows/ci-sandbox-deploy-checks.yml'
+
+concurrency:
+  group: ci-sandbox-deploy-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+
+permissions:
+  contents: read
+
+jobs:
+  relay-check-charts:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
+  check-charts:
+    name: Helm lint, helm template, promtool
+    needs: relay-check-charts
+    runs-on: ${{ needs.relay-check-charts.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install chart tools
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus kubeconform
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint, render and check the alert rules
+        run: mise run --skip-tools github:workflows:ci-sandbox-deploy-checks:check-charts

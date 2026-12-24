@@ -61,7 +61,7 @@ where
 
     let response = tokio::time::timeout(
         timeout,
-        client.request_with_headers(subject.clone(), headers, Bytes::from(body)),
+        client.request_with_headers_and_timeout(subject.clone(), headers, Bytes::from(body), timeout),
     )
     .await
     .map_err(|_| RequestError::Timeout {

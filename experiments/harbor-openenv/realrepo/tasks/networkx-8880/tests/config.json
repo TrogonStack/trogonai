@@ -1,0 +1,43 @@
+{
+ "repo": "networkx/networkx",
+ "pr": 8880,
+ "issue": 8559,
+ "base": "73cb92bbaed12828848f2609340442119e7e0fe8",
+ "merge": "0e3f58edd891bbef8f8013f147e8b679deba9970",
+ "srcdir": "",
+ "pytest": [
+  "networkx/algorithms/centrality/tests/test_group.py"
+ ],
+ "fail_to_pass": [
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_disconnected_directed_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_many_groups_directed_graph"
+ ],
+ "pass_to_pass": [
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_directed_weighted",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_disconnected_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_many_groups",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_no_paths_through_group",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_node_not_in_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_normalized",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_single_node",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_value_zero",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_group_betweenness_with_endpoints",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupBetweennessCentrality::test_two_group_betweenness_value_zero",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupClosenessCentrality::test_group_closeness_disconnected",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupClosenessCentrality::test_group_closeness_multiple_node",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupClosenessCentrality::test_group_closeness_node_not_in_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupClosenessCentrality::test_group_closeness_single_node",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupDegreeCentrality::test_group_degree_centrality_multiple_node",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupDegreeCentrality::test_group_degree_centrality_node_not_in_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupDegreeCentrality::test_group_degree_centrality_single_node",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupDegreeCentrality::test_group_in_degree_centrality",
+  "networkx.algorithms.centrality.tests.test_group.TestGroupDegreeCentrality::test_group_out_degree_centrality",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_group_betweenness_directed_weighted",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_disconnected_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_greedy_algorithm",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_node_not_in_graph",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_normalized_endpoints",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_single_node",
+  "networkx.algorithms.centrality.tests.test_group.TestProminentGroup::test_prominent_group_with_c"
+ ]
+}

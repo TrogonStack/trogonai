@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// RequesterRef is the opaque reference of one requester of an import. Files
+// compares it for equality only; Board fills it from its own attachment
+// records (ADR#0108, section 5).
+message RequesterRef {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 256
+  ];
+}

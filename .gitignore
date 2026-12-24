@@ -76,6 +76,12 @@ coverage-*.xml
 
 # Misc
 tmp
+/bazel-*
+.bazelrc.local
 
 # Python
 __pycache__
+
+# Packaged chart dependencies that `helm dependency update` writes.
+devops/helm/charts/*/charts/
+devops/helm/charts/*/Chart.lock

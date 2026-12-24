@@ -1,0 +1,35 @@
+diff --git a/rsworkspace/crates/harness/trogonai-harness-cli/src/ask/run/options.rs b/rsworkspace/crates/harness/trogonai-harness-cli/src/ask/run/options.rs
+index 84be782bcf..6897108955 100644
+--- a/rsworkspace/crates/harness/trogonai-harness-cli/src/ask/run/options.rs
++++ b/rsworkspace/crates/harness/trogonai-harness-cli/src/ask/run/options.rs
+@@ -145,6 +145,11 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
+     } else {
+         read_prompt_from_stdin_source(stdin)?
+     };
++    // EXPERIMENT ONLY, never commit: attach a harness reminder to the user turn.
++    if let Some(path) = std::env::var_os("TROGONAI_EXPERIMENT_TURN_REMINDER_FILE") {
++        let reminder = std::fs::read_to_string(path).expect("experiment reminder file");
++        opts.prompt = format!("{}\n\n<harness-reminder>\n{}</harness-reminder>", opts.prompt, reminder);
++    }
+
+     if !trogonai_harness_text::is_model_safe(opts.prompt.as_bytes()) {
+         return Err(AskOptionsError::InvalidPromptText);
+diff --git a/rsworkspace/crates/harness/trogonai-harness-cli/src/entry/mod.rs b/rsworkspace/crates/harness/trogonai-harness-cli/src/entry/mod.rs
+index 8881108d44..3ec22a246c 100644
+--- a/rsworkspace/crates/harness/trogonai-harness-cli/src/entry/mod.rs
++++ b/rsworkspace/crates/harness/trogonai-harness-cli/src/entry/mod.rs
+@@ -250,7 +250,13 @@ impl EntryConfigKind {
+
+     fn prompt_policy(self) -> PromptPolicy {
+         match self {
+-            Self::Full => builtin_prompt::policy(),
++            // EXPERIMENT ONLY, never commit: swap the system prompt from a file.
++            Self::Full => match std::env::var_os("TROGONAI_EXPERIMENT_SYSTEM_PROMPT_FILE") {
++                Some(path) => PromptPolicy::new(
++                    std::fs::read_to_string(path).expect("experiment prompt file"),
++                ),
++                None => builtin_prompt::policy(),
++            },
+             Self::Local | Self::Empty => PromptPolicy::new(""),
+         }
+     }

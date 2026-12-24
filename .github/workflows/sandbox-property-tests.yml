@@ -1,0 +1,46 @@
+name: Sandbox Property Tests
+
+# Runs the broker property tests nightly and on demand with many more generated
+# sequences than a pull request does. Every run draws new sequences, so a
+# failure here is not caused by the latest commit: the log prints the shortest
+# failing sequence to pin as an ordinary test.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Generated sequences per test (the NATS tests run a quarter of it)
+        type: string
+        default: '8192'
+
+concurrency:
+  group: sandbox-property-tests
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+  CARGO_NET_RETRY: '10'
+
+permissions: {}
+
+jobs:
+  property-tests:
+    name: Broker property tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Run the property tests
+        env:
+          PROPTEST_CASES: ${{ inputs.cases || '8192' }}
+        run: mise run --skip-tools github:workflows:sandbox-property-tests:run

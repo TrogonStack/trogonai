@@ -1,0 +1,72 @@
+use async_nats::client::SubscribeError;
+use async_nats::jetstream::consumer::StreamError;
+use async_nats::jetstream::context::GetStreamError;
+use async_nats::jetstream::stream::ConsumerError;
+use tokio::task::JoinError;
+use trogon_nats::{ConnectError, NatsToken};
+use trogon_secret_store::OpenBaoLoginError;
+
+use super::authorization_code_custody::NativeCodeExchangeError;
+use super::broker_nats::BrokerNatsError;
+use super::capsule::CapsuleServerError;
+use super::constants::INVALIDATION_STREAM;
+use super::custody_startup::NativeCustodyError;
+use super::{ConfigSetting, InvalidationPublisherError, InvalidationStreamMismatchError, ReleaseServerError};
+
+/// Why the secrets service refused to start, or stopped serving before it was
+/// told to. Either way it exits rather than serve without one of the parts a
+/// release needs.
+#[derive(Debug, thiserror::Error)]
+pub enum SecretsServiceError {
+    #[error("the NATS connection {} names cannot be used", ConfigSetting::NatsUrl)]
+    Connect(#[source] ConnectError),
+    #[error(
+        "credential stream {stream}, named by {}, cannot be read",
+        ConfigSetting::CredentialStream
+    )]
+    CredentialStream {
+        stream: NatsToken,
+        #[source]
+        source: GetStreamError,
+    },
+    #[error("the configured static credential history cannot be opened")]
+    StaticHistory(#[source] crate::provider_key::ProviderKeyError),
+    /// The service checks the invalidation stream and never creates it, so a
+    /// deployment that has not provisioned it cannot announce a revocation.
+    #[error(
+        "invalidation stream '{INVALIDATION_STREAM}' cannot be read; the secrets service checks it and never creates it"
+    )]
+    InvalidationStream(#[source] GetStreamError),
+    #[error(
+        "invalidation stream '{INVALIDATION_STREAM}' would weaken a guarantee holders rely on, checked with the replicas {} asks for",
+        ConfigSetting::InvalidationStreamReplicas
+    )]
+    InvalidationStreamMismatch(#[source] InvalidationStreamMismatchError),
+    #[error(
+        "the OpenBao {} names cannot be used for the AppRole login",
+        ConfigSetting::OpenBaoAddress
+    )]
+    OpenBaoLogin(#[source] OpenBaoLoginError),
+    #[error("the release endpoint stopped serving")]
+    Serve(#[source] ReleaseServerError<SubscribeError>),
+    #[error("the credential broker stopped serving")]
+    Broker(#[source] BrokerNatsError),
+    #[cfg(feature = "connector-authority")]
+    #[error("the native stored-OAuth Broker could not be configured")]
+    BrokerStartup(#[from] crate::broker::BrokerStartupError),
+    #[cfg(feature = "connector-authority")]
+    #[error("the native OAuth refresh recovery worker could not start or stopped serving")]
+    NativeOAuthRecovery(#[source] crate::broker::startup::NativeOAuthRecoveryDeliveryError),
+    #[error("the PKCE capsule service could not start or stopped serving")]
+    Capsule(#[source] CapsuleServerError),
+    #[error("the protected custody service could not start or stopped serving")]
+    NativeCustody(#[source] NativeCustodyError),
+    #[error("the authorization-code exchange could not start or stopped serving")]
+    NativeCodeExchange(#[from] NativeCodeExchangeError),
+    /// A service that can no longer announce revocations stops releasing
+    /// values whose revocation would go unannounced (ADR#0074).
+    #[error("the invalidation publisher stopped publishing")]
+    Publish(#[source] InvalidationPublisherError<ConsumerError, StreamError>),
+    #[error("the audit writer stopped before its final drain")]
+    AuditDrain(#[source] JoinError),
+}

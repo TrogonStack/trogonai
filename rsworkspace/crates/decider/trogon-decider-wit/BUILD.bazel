@@ -1,0 +1,23 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+# The WIT contract, for crates whose `export_decider!` expansion reads it.
+filegroup(
+    name = "wit",
+    srcs = glob(["wit/**"]),
+    visibility = ["//visibility:public"],
+)
+
+workspace_crate(
+    compile_data = [":wit"],
+    data = [":wit"],
+    integration_tests = {
+        # Runs nested cargo builds of this crate per feature and target, which Bazel
+        # cannot provide.
+        "feature_build": {"tags": ["manual"]},
+    },
+    # `export_decider!` resolves this package-relative manifest path from each
+    # consuming action's working directory. An absolute execroot path would bake
+    # one runner's cache location into the proc macro and break cache reuse on
+    # every other runner.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+)

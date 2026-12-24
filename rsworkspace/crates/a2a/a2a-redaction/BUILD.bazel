@@ -1,0 +1,13 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = ["tests/fixtures/**"],
+    data = ["tests/fixtures/**"],
+)
+
+# The gateway's tests load these modules through CARGO_MANIFEST_DIR/../.
+filegroup(
+    name = "fixtures",
+    srcs = glob(["tests/fixtures/**"]),
+    visibility = ["//rsworkspace/crates/a2a/a2a-gateway:__pkg__"],
+)

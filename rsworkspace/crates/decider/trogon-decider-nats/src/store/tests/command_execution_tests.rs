@@ -1,26 +1,33 @@
 use std::{
     convert::Infallible,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 use async_nats::jetstream::{self, kv};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
     CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
     EventIdentity, EventType, ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead,
     StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::{
     JetStreamStore, JetStreamStoreError, OptimisticConcurrencyConflictError, StreamStoreError, StreamSubject,
     StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
 
+mod recovery_tests;
+
 const CREATED_EVENT_TYPE: &str = "test.command-execution.created.v1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum CreateState {
+    #[default]
     Missing,
     Created,
 }
@@ -88,19 +95,10 @@ impl Decider for CreateCommand {
     type State = CreateState;
     type Event = CreatedEvent;
     type DecideError = AlreadyExistsError;
-    type EvolveError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
-    }
-
-    fn initial_state() -> Self::State {
-        CreateState::Missing
-    }
-
-    fn evolve(_state: Self::State, _event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        Ok(CreateState::Created)
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -176,22 +174,13 @@ impl AppendCommand {
 
 impl Decider for AppendCommand {
     type StreamId = str;
-    type State = u32;
+    type State = AppendState;
     type Event = AppendedEvent;
     type DecideError = Infallible;
-    type EvolveError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
-    }
-
-    fn initial_state() -> Self::State {
-        0
-    }
-
-    fn evolve(state: Self::State, _event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        Ok(state + 1)
     }
 
     fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -220,22 +209,13 @@ impl ExistingAppendCommand {
 
 impl Decider for ExistingAppendCommand {
     type StreamId = str;
-    type State = u32;
+    type State = AppendState;
     type Event = AppendedEvent;
     type DecideError = Infallible;
-    type EvolveError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamExists;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
-    }
-
-    fn initial_state() -> Self::State {
-        0
-    }
-
-    fn evolve(state: Self::State, _event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        Ok(state + 1)
     }
 
     fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -262,10 +242,9 @@ impl UnguardedAppendCommand {
 
 impl Decider for UnguardedAppendCommand {
     type StreamId = str;
-    type State = u32;
+    type State = AppendState;
     type Event = AppendedEvent;
     type DecideError = Infallible;
-    type EvolveError = Infallible;
     #[cfg_attr(
         dylint_lib = "trogon_dylint_lints",
         allow(
@@ -277,14 +256,6 @@ impl Decider for UnguardedAppendCommand {
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
-    }
-
-    fn initial_state() -> Self::State {
-        0
-    }
-
-    fn evolve(state: Self::State, _event: &Self::Event) -> Result<Self::State, Self::EvolveError> {
-        Ok(state + 1)
     }
 
     fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -352,6 +323,25 @@ impl Harness {
             JetStreamStore::builder(js, events_stream, snapshot_bucket).with_subject_resolver(TestSubjectResolver);
 
         Self { _server: server, store }
+    }
+}
+
+#[tokio::test]
+async fn retained_store_contract() {
+    let harness = Harness::start().await;
+    let race = assert_store_contract(&harness.store).await;
+    if let Some(path) = SystemEnv.var_os("TROGONAI_DECIDER_STORE_TRACE") {
+        let replies = if race.first_won {
+            ["committed", "conflict"]
+        } else {
+            ["conflict", "committed"]
+        };
+        let observations = [
+            json!({"state": {"history": &race.history[..1]}}),
+            json!({"state": {"reply": replies, "history": race.history}}),
+            json!({"state": {"reply": replies, "suffix": race.suffix, "readDone": true, "observed": race.history.len()}}),
+        ];
+        std::fs::write(PathBuf::from(path), serde_json::to_vec(&observations).unwrap()).unwrap();
     }
 }
 
@@ -493,7 +483,7 @@ async fn a_stream_exists_command_accepts_an_already_created_stream() {
         .await
         .expect("StreamExists should accept a stream with a prior event");
 
-    assert_eq!(result.state, 2);
+    assert_eq!(result.state, AppendState(2));
 }
 
 #[tokio::test]
@@ -513,7 +503,7 @@ async fn an_expected_revision_matching_the_current_position_is_accepted() {
         .await
         .expect("an expected revision matching the current position should succeed");
 
-    assert_eq!(result.state, 2);
+    assert_eq!(result.state, AppendState(2));
 }
 
 #[tokio::test]
@@ -746,4 +736,23 @@ async fn a_resolver_inside_its_declared_scope_is_left_alone() {
         .expect("a subject inside the declared scope is written normally");
 
     assert_eq!(result.state, CreateState::Created);
+}
+
+impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
+    type Error = Infallible;
+
+    fn evolve(self, _event: &CreatedEvent) -> Result<Self, Self::Error> {
+        Ok(CreateState::Created)
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AppendState(u32);
+
+impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
+    type Error = Infallible;
+
+    fn evolve(self, _event: &AppendedEvent) -> Result<Self, Self::Error> {
+        Ok(Self(self.0 + 1))
+    }
 }

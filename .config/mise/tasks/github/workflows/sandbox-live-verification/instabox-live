@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+#MISE description="Run or recover the InstaBox worker live verification"
+set -euo pipefail
+
+export TROGON_SANDBOX_INSTABOX_LIVE_TEST=1
+
+run_live_test() {
+  cargo test --locked --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-instabox-worker --test live -- --ignored
+}
+
+if [[ "${TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY:-}" != 1 ]]; then
+  : "${TROGON_SANDBOX_INSTABOX_STATE_DIR:?}"
+  run_live_test
+  exit
+fi
+
+: "${RUNNER_TEMP:?}"
+status=0
+for state_dir in "$RUNNER_TEMP/instabox-worker-state" "$RUNNER_TEMP/instabox-live-state"; do
+  if [[ ! -f "$state_dir/owner" ]]; then
+    if [[ -e "$state_dir/dispatch.db" ]]; then
+      echo "::error::Cannot recover ${state_dir##*/} without its saved owner."
+      status=1
+    fi
+    continue
+  fi
+  if TROGON_SANDBOX_INSTABOX_STATE_DIR="$state_dir" run_live_test; then
+    rm -rf -- "$state_dir"
+  else
+    echo "::error::InstaBox recovery failed for ${state_dir##*/}. State remains on the runner."
+    status=1
+  fi
+done
+exit "$status"

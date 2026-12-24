@@ -18,10 +18,12 @@ use a2a_nats::audit::envelope::{AuditEnvelope, AuditEnvelopeFields, AuditOutcome
 use async_nats::{HeaderMap, Subject};
 use bytes::Bytes;
 use tracing::warn;
+use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::PublishClient;
 
 use crate::runtime::audit_publish::spawn_gateway_audit_publish;
 use crate::runtime::env::json_rpc_audit_req_id;
+use crate::runtime::platform_audit::{DecisionSite, DenyReason};
 use crate::runtime::reply::reply_error;
 use crate::runtime::tier1::enrich_audit_caller;
 
@@ -32,20 +34,23 @@ use crate::runtime::tier1::enrich_audit_caller;
 pub struct Tier1DenialCtx<'a> {
     pub a2a_prefix: &'a A2aPrefix,
     pub agent_id: &'a A2aAgentId,
-    pub method_slashes: &'a str,
+    pub method_name: &'a str,
     pub payload: &'a Bytes,
     pub trace_id: &'a str,
     pub audit_enabled: bool,
     pub started_wall_ms: u64,
     pub started_mono: Instant,
-    pub audit_caller_id: &'a str,
-    pub audit_caller_source: &'a Option<String>,
+    pub caller: &'a SubjectPrincipal,
+    /// Where the platform audit record of the denial goes, when platform audit is on.
+    pub site: Option<&'a DecisionSite<'a>>,
 }
 
 /// Reply to the caller with the pre-built JSON-RPC denied envelope
 /// `body` and (if `audit_enabled`) publish a matching `-32801` audit
 /// envelope. Best-effort on both sides -- a publish failure surfaces
-/// only as a warning so other ingress requests stay served.
+/// only as a warning so other ingress requests stay served. The platform audit
+/// record follows the reply and is awaited; the denial stands whether or not it
+/// is taken.
 ///
 /// The body is built by the caller (typically via
 /// `ingress_gateway_policy_denied_response_bytes`) so this helper has
@@ -57,7 +62,7 @@ where
 {
     warn!(
         agent_id = ctx.agent_id.as_str(),
-        method = ctx.method_slashes,
+        method = ctx.method_name,
         "tier-1 SpiceDB denied ingress"
     );
     reply_error(client, reply, HeaderMap::new(), body).await;
@@ -69,7 +74,7 @@ where
         ctx.agent_id.clone(),
         AuditEnvelope::new(
             ctx.agent_id,
-            ctx.method_slashes,
+            ctx.method_name,
             json_rpc_audit_req_id(ctx.payload.as_ref()),
             ctx.started_wall_ms,
             latency_ms,
@@ -85,11 +90,14 @@ where
                     tier1_decision: Some(Tier1Decision::Deny),
                     ..Default::default()
                 },
-                ctx.audit_caller_id,
-                ctx.audit_caller_source,
+                ctx.caller,
             ),
         ),
     );
+    if let Some(site) = ctx.site {
+        site.deny(DenyReason::Tier1Spicedb, &["gateway.tier1.spicedb_denied".into()])
+            .await;
+    }
 }
 
 #[cfg(test)]

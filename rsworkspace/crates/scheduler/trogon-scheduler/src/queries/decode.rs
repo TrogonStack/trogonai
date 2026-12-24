@@ -12,6 +12,7 @@ use projections_v1::__buffa::oneof::delivery::nats_message::source::Kind as Sour
 use projections_v1::__buffa::oneof::schedule::Kind as ScheduleKind;
 use projections_v1::__buffa::oneof::schedule_status::Kind as ScheduleStatusKind;
 
+use super::ScheduleId;
 use super::read_model::{
     MessageContent, MessageEnvelope, MessageHeaders, Schedule, ScheduleEventDelivery, ScheduleEventSamplingSource,
     ScheduleEventSchedule, ScheduleEventStatus,
@@ -37,11 +38,27 @@ pub(crate) fn schedule_from_view(view: &projections_v1::ScheduleProjection) -> R
     let delivery = view.delivery.as_option().ok_or_else(|| malformed("missing delivery"))?;
     let message = view.message.as_option().ok_or_else(|| malformed("missing message"))?;
 
+    let id = ScheduleId::parse(&view.schedule_id)
+        .map_err(|source| SchedulerError::kv_source("projected schedule view has an invalid schedule id", source))?;
+    let status = status_from_proto(view.status.as_option());
+    let completed = view.completed.unwrap_or(false);
     Ok(Schedule {
-        id: view.schedule_id.clone(),
-        status: status_from_proto(view.status.as_option()),
-        completed: view.completed.unwrap_or(false),
-        next_occurrence_at: view.next_occurrence_at.as_option().map(timestamp_to_datetime),
+        id: id.to_string(),
+        status,
+        completed,
+        catchup_window: schedule
+            .catchup_window
+            .as_option()
+            .map(trogonai_proto::convert::std_from_duration)
+            .transpose()
+            .map_err(|_| malformed("invalid catch-up window"))?,
+        // The aggregate can still record an in-flight wakeup while paused.
+        // That retained timestamp is not a future run.
+        next_occurrence_at: view
+            .next_occurrence_at
+            .as_option()
+            .filter(|_| !completed && status == ScheduleEventStatus::Scheduled)
+            .map(timestamp_to_datetime),
         last_occurrence_at: view.last_occurrence_at.as_option().map(timestamp_to_datetime),
         schedule: schedule_from_proto(schedule)?,
         delivery: delivery_from_proto(delivery)?,
@@ -79,6 +96,7 @@ fn schedule_from_proto(schedule: &projections_v1::Schedule) -> Result<ScheduleEv
         }),
         Some(ScheduleKind::Every(inner)) => Ok(ScheduleEventSchedule::Every {
             every: inner.every.as_option().map(duration_from_proto).unwrap_or_default(),
+            starts_at: inner.starts_at.as_option().map(timestamp_to_datetime),
         }),
         Some(ScheduleKind::Cron(inner)) => Ok(ScheduleEventSchedule::Cron {
             expr: inner.expr.clone(),

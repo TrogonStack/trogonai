@@ -1,0 +1,51 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/money.proto";
+import "trogonai/session/sessions/v1alpha1/token_usage.proto";
+
+// A pricing catalog identity, not a provider implementation or connection ID.
+message ProviderPricingSourceId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Choosing a cost basis neither asserts a price nor authorizes spending.
+message ProviderPricingBasis {
+  ProviderPricingSourceId source = 1;
+}
+
+// Exact amounts per million tokens. An absent amount is unknown, never free;
+// a present zero amount records a known zero rate. These are catalog rates,
+// not settled usage costs or a permission to bypass budget admission.
+message ProviderTokenPricing {
+  google.type.Money input_per_million_tokens = 1 [(buf.validate.field).cel = {
+    id: "provider_token_pricing.input_money"
+    message: "input pricing requires an uppercase ISO currency and nonnegative exact money"
+    expression: "this.currency_code.matches('^[A-Z]{3}$') && this.units >= 0 && this.nanos >= 0 && this.nanos <= 999999999"
+  }];
+  google.type.Money output_per_million_tokens = 2 [(buf.validate.field).cel = {
+    id: "provider_token_pricing.output_money"
+    message: "output pricing requires an uppercase ISO currency and nonnegative exact money"
+    expression: "this.currency_code.matches('^[A-Z]{3}$') && this.units >= 0 && this.nanos >= 0 && this.nanos <= 999999999"
+  }];
+  option (buf.validate.message).cel = {
+    id: "provider_token_pricing.currency_agreement"
+    message: "input and output rates must use the same currency when both are present"
+    expression: "!has(this.input_per_million_tokens) || !has(this.output_per_million_tokens) || this.input_per_million_tokens.currency_code == this.output_per_million_tokens.currency_code"
+  };
+}
+
+// An observed price snapshot. Refreshing this projection never reprices a
+// recorded Session cost or mutates an admitted route.
+message ProviderModelPricing {
+  ProviderPricingSourceId source = 1;
+  trogonai.session.sessions.v1alpha1.PriceRateId rate_id = 2;
+  ProviderTokenPricing token_rates = 3;
+  google.protobuf.Timestamp observed_at = 4;
+}

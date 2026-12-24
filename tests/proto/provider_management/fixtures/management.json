@@ -1,0 +1,1808 @@
+[
+  {
+    "name": "management-entry-legacy-serving-and-new-desired-artifact",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "desiredConfiguration": {
+        "specificationVersion": "1",
+        "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MQ==",
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+        },
+        "requiredFeatures": [
+          {
+            "value": "provider_management.specification.v1"
+          }
+        ]
+      },
+      "admittedConnection": {
+        "id": {
+          "value": "saved-example"
+        },
+        "configuration": {
+          "parent": {
+            "value": "project-example"
+          },
+          "provider": {
+            "value": "provider-example"
+          },
+          "endpoint": {
+            "network": {
+              "baseUrl": "https://api.example.invalid/v1"
+            }
+          },
+          "accessScope": "PROVIDER_ACCESS_SCOPE_GATEWAY_ONLY",
+          "allowedModels": [
+            {
+              "identifier": {
+                "value": "model-example"
+              }
+            }
+          ],
+          "supportedProtocols": [
+            "PROVIDER_PROTOCOL_OPENAI_CHAT_COMPLETIONS"
+          ],
+          "contractVersion": "1"
+        },
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+        },
+        "configurationBytes": "ChEKD3Byb2plY3QtZXhhbXBsZRISChBwcm92aWRlci1leGFtcGxlGiIKIAoeaHR0cHM6Ly9hcGkuZXhhbXBsZS5pbnZhbGlkL3YxIAIqEQoPCg1tb2RlbC1leGFtcGxlMgEBSgEx",
+        "profile": {
+          "displayName": "Saved example",
+          "description": "Preserved V1 connection"
+        },
+        "routingPolicy": {
+          "preference": 0,
+          "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_ENABLED"
+        },
+        "lifecycle": "PROVIDER_CONNECTION_LIFECYCLE_ACTIVE",
+        "bindings": [
+          {
+            "binding": {
+              "id": {
+                "value": "binding-example"
+              },
+              "configuration": {
+                "contractVersion": "1",
+                "gateway": {
+                  "noAuthentication": {}
+                }
+              },
+              "configurationDigest": {
+                "algorithm": "sha256",
+                "value": "WFjYK5OjitCCt8euHnSMJzzyTSiobq48EBJROXQgVM8="
+              },
+              "configurationBytes": "IgExGgIqAA=="
+            },
+            "lifecycle": "CREDENTIAL_BINDING_LIFECYCLE_ACTIVE"
+          }
+        ]
+      },
+      "savedRoutes": {
+        "connectionId": {
+          "value": "saved-example"
+        },
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+        },
+        "observedRevision": "3",
+        "models": [
+          {
+            "identifier": {
+              "value": "model-example"
+            }
+          }
+        ]
+      },
+      "discoveryPreview": {
+        "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING"
+      },
+      "support": {
+        "specificationVersions": [
+          "1"
+        ],
+        "supportedFeatures": [
+          {
+            "value": "provider_management.specification.v1"
+          }
+        ]
+      },
+      "issues": [
+        {
+          "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REMOVES_LISTED_MODELS",
+          "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING",
+          "fieldPath": "model_selection",
+          "detail": "Saving removes listed models. Switch back to keep them.",
+          "affectedModelCount": "8"
+        }
+      ]
+    }
+  },
+  {
+    "name": "management-entry-managed-service",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "managed-example"
+      },
+      "managedService": {
+        "connectionId": {
+          "value": "managed-example"
+        },
+        "balance": {
+          "currencyCode": "USD",
+          "units": "1"
+        },
+        "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+        "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+        "includedModelCount": "2",
+        "billingRequiredModelCount": "204"
+      }
+    }
+  },
+  {
+    "name": "management-snapshot-with-preset-catalog",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSnapshot",
+    "valid": true,
+    "message": {
+      "presetCatalog": {
+        "presets": [
+          {
+            "id": {
+              "value": "anthropic"
+            },
+            "displayName": "Anthropic",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://api.anthropic.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "subscription": {
+                  "presentation": {
+                    "apiKeyHeader": {
+                      "name": "x-api-key",
+                      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+                    }
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "claude-fable-5"
+                    },
+                    {
+                      "value": "claude-haiku-4-5-20251001"
+                    },
+                    {
+                      "value": "claude-haiku-4-5"
+                    },
+                    {
+                      "value": "claude-opus-4-6"
+                    },
+                    {
+                      "value": "claude-opus-4-7"
+                    },
+                    {
+                      "value": "claude-opus-4-8"
+                    },
+                    {
+                      "value": "claude-opus-5"
+                    },
+                    {
+                      "value": "claude-sonnet-4-5"
+                    },
+                    {
+                      "value": "claude-sonnet-4-6"
+                    },
+                    {
+                      "value": "claude-sonnet-5"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES"
+                  ]
+                }
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "anthropic"
+            }
+          },
+          {
+            "id": {
+              "value": "bedrock"
+            },
+            "displayName": "AWS Bedrock",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    },
+                    {
+                      "value": "us.anthropic.claude-opus-4-7"
+                    },
+                    {
+                      "value": "us.anthropic.claude-opus-4-8"
+                    },
+                    {
+                      "value": "us.anthropic.claude-opus-5"
+                    },
+                    {
+                      "value": "us.anthropic.claude-sonnet-4-6"
+                    },
+                    {
+                      "value": "us.anthropic.claude-sonnet-5"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_BEDROCK_MODEL_INVOKE",
+                    "PROVIDER_API_FORMAT_BEDROCK_CONVERSE"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "AWS Bedrock"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "bedrock"
+            }
+          },
+          {
+            "id": {
+              "value": "crusoe"
+            },
+            "displayName": "Crusoe",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://api.inference.crusoecloud.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "deepseek-ai/DeepSeek-V3-0324"
+                    },
+                    {
+                      "value": "deepseek-ai/Deepseek-V4-Flash"
+                    },
+                    {
+                      "value": "deepseek-ai/DeepSeek-V4-Pro"
+                    },
+                    {
+                      "value": "google/gemma-4-31b-it"
+                    },
+                    {
+                      "value": "meta-llama/Llama-3.3-70B-Instruct"
+                    },
+                    {
+                      "value": "moonshotai/Kimi-K2.6"
+                    },
+                    {
+                      "value": "nvidia/Nemotron-3-Nano-Omni-Reasoning-30B-A3B"
+                    },
+                    {
+                      "value": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"
+                    },
+                    {
+                      "value": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B"
+                    },
+                    {
+                      "value": "openai/gpt-oss-120b"
+                    },
+                    {
+                      "value": "Qwen/Qwen3-235B-A22B-Instruct-2507"
+                    },
+                    {
+                      "value": "yutori/n1.5"
+                    },
+                    {
+                      "value": "zai/GLM-5.1"
+                    },
+                    {
+                      "value": "zai/GLM-5.2"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Crusoe"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "crusoe"
+            }
+          },
+          {
+            "id": {
+              "value": "vertex"
+            },
+            "displayName": "Gemini Enterprise Agent Platform",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://aiplatform.googleapis.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "gemini-3-pro-preview"
+                    },
+                    {
+                      "value": "gemini-3-flash-preview"
+                    },
+                    {
+                      "value": "gemini-2.5-flash"
+                    },
+                    {
+                      "value": "gemini-2.5-flash-lite"
+                    },
+                    {
+                      "value": "gemini-2.5-pro"
+                    },
+                    {
+                      "value": "claude-opus-4-6"
+                    },
+                    {
+                      "value": "claude-sonnet-4-6"
+                    },
+                    {
+                      "value": "claude-opus-4-5@20251101"
+                    },
+                    {
+                      "value": "claude-haiku-4-5@20251001"
+                    },
+                    {
+                      "value": "claude-sonnet-4-5@20250929"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_GOOGLE_GENERATE_CONTENT",
+                    "PROVIDER_API_FORMAT_GOOGLE_RAW_PREDICT",
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Gemini Enterprise Agent Platform"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "vertex"
+            }
+          },
+          {
+            "id": {
+              "value": "gemini"
+            },
+            "displayName": "Google AI Studio",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://generativelanguage.googleapis.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "apiKeyHeader": {
+                      "name": "x-goog-api-key",
+                      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+                    }
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "gemini-2.5-flash"
+                    },
+                    {
+                      "value": "gemini-2.5-pro"
+                    },
+                    {
+                      "value": "gemini-2.5-flash-lite"
+                    },
+                    {
+                      "value": "gemini-3.1-pro-preview"
+                    },
+                    {
+                      "value": "gemini-3.1-flash-lite"
+                    },
+                    {
+                      "value": "gemini-3.5-flash"
+                    },
+                    {
+                      "value": "gemini-3.5-flash-lite"
+                    },
+                    {
+                      "value": "gemini-3.6-flash"
+                    },
+                    {
+                      "value": "gemini-3.7-flash"
+                    },
+                    {
+                      "value": "gemma-4-26b-a4b-it"
+                    },
+                    {
+                      "value": "gemma-4-31b-it"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_GEMINI_GENERATE_CONTENT"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Google AI Studio"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "gemini"
+            }
+          },
+          {
+            "id": {
+              "value": "mistral"
+            },
+            "displayName": "Mistral AI",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://api.mistral.ai",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "mistral-large-latest"
+                    },
+                    {
+                      "value": "mistral-small-latest"
+                    },
+                    {
+                      "value": "codestral-latest"
+                    },
+                    {
+                      "value": "ministral-14b-latest"
+                    },
+                    {
+                      "value": "ministral-8b-latest"
+                    },
+                    {
+                      "value": "ministral-3b-latest"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Mistral AI"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "mistral"
+            }
+          },
+          {
+            "id": {
+              "value": "ollama-cloud"
+            },
+            "displayName": "Ollama Cloud",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://ollama.com",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "deepseek-v4.1-flash"
+                    },
+                    {
+                      "value": "deepseek-v4-pro:0813"
+                    },
+                    {
+                      "value": "gemma4:31b"
+                    },
+                    {
+                      "value": "glm-5.2"
+                    },
+                    {
+                      "value": "glm-5.3"
+                    },
+                    {
+                      "value": "glm-5.3-flash"
+                    },
+                    {
+                      "value": "gpt-oss:20b"
+                    },
+                    {
+                      "value": "gpt-oss:120b"
+                    },
+                    {
+                      "value": "kimi-k2.6"
+                    },
+                    {
+                      "value": "kimi-k2.7-code"
+                    },
+                    {
+                      "value": "kimi-k3"
+                    },
+                    {
+                      "value": "minimax-m2.7"
+                    },
+                    {
+                      "value": "minimax-m3"
+                    },
+                    {
+                      "value": "mistral-large-3:675b"
+                    },
+                    {
+                      "value": "nemotron-3-nano:30b"
+                    },
+                    {
+                      "value": "nemotron-3-super"
+                    },
+                    {
+                      "value": "nemotron-3-ultra"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                    "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Ollama Cloud"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "ollama-cloud"
+            }
+          },
+          {
+            "id": {
+              "value": "openai"
+            },
+            "displayName": "OpenAI",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://chatgpt.com/backend-api/codex",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "subscription": {}
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "gpt-5.5"
+                    },
+                    {
+                      "value": "gpt-5.5-pro"
+                    },
+                    {
+                      "value": "gpt-5.6-luna"
+                    },
+                    {
+                      "value": "gpt-5.6-sol"
+                    },
+                    {
+                      "value": "gpt-5.6-terra"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                    "PROVIDER_API_FORMAT_OPENAI_RESPONSES"
+                  ]
+                }
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "openai"
+            },
+            "authenticationVariants": [
+              {
+                "variantId": "shared-key",
+                "displayName": "API key",
+                "defaults": {
+                  "contractVersion": "1",
+                  "endpoint": {
+                    "network": {
+                      "baseUrl": "https://api.openai.com",
+                      "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                    }
+                  },
+                  "authentication": {
+                    "storedCredential": {
+                      "presentation": {
+                        "bearerToken": {}
+                      }
+                    }
+                  },
+                  "modelSelection": {
+                    "listedModels": {
+                      "models": [
+                        {
+                          "value": "chat-latest"
+                        },
+                        {
+                          "value": "codex-auto-review"
+                        },
+                        {
+                          "value": "gpt-5.5"
+                        },
+                        {
+                          "value": "gpt-5.5-pro"
+                        },
+                        {
+                          "value": "gpt-5.6-luna"
+                        },
+                        {
+                          "value": "gpt-5.6-sol"
+                        },
+                        {
+                          "value": "gpt-5.6-terra"
+                        },
+                        {
+                          "value": "gpt-6-luna"
+                        }
+                      ]
+                    }
+                  },
+                  "compatibility": {
+                    "defaultFormats": {
+                      "formats": [
+                        "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                        "PROVIDER_API_FORMAT_OPENAI_RESPONSES"
+                      ]
+                    },
+                    "modelOverrides": [
+                      {
+                        "match": {
+                          "pattern": "gpt-6-luna"
+                        },
+                        "replacementFormats": {
+                          "formats": [
+                            "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": {
+              "value": "openrouter"
+            },
+            "displayName": "OpenRouter",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://openrouter.ai/api/",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "anthropic/claude-fable-5"
+                    },
+                    {
+                      "value": "anthropic/claude-haiku-4.5"
+                    },
+                    {
+                      "value": "anthropic/claude-opus-5"
+                    },
+                    {
+                      "value": "anthropic/claude-opus-5-fast"
+                    },
+                    {
+                      "value": "anthropic/claude-sonnet-5"
+                    },
+                    {
+                      "value": "deepseek/deepseek-v4-flash-0731"
+                    },
+                    {
+                      "value": "deepseek/deepseek-v4-pro-0813"
+                    },
+                    {
+                      "value": "google/gemini-3.5-flash-lite"
+                    },
+                    {
+                      "value": "google/gemini-3.1-pro-preview"
+                    },
+                    {
+                      "value": "google/gemini-3.7-flash"
+                    },
+                    {
+                      "value": "google/gemma-4-31b-it"
+                    },
+                    {
+                      "value": "meta/muse-glimmer-30b"
+                    },
+                    {
+                      "value": "meta/muse-spark-1.2"
+                    },
+                    {
+                      "value": "minimax/minimax-m3"
+                    },
+                    {
+                      "value": "mistralai/mistral-medium-3-5"
+                    },
+                    {
+                      "value": "moonshotai/kimi-k2.7-code"
+                    },
+                    {
+                      "value": "moonshotai/kimi-k3"
+                    },
+                    {
+                      "value": "nvidia/nemotron-3-ultra-550b-a55b"
+                    },
+                    {
+                      "value": "nvidia/nemotron-3.5-lightning"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-luna"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-sol"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-terra"
+                    },
+                    {
+                      "value": "openai/gpt-oss-120b"
+                    },
+                    {
+                      "value": "qwen/qwen3.8-2.4t-a95b"
+                    },
+                    {
+                      "value": "qwen/qwen3.8-27b"
+                    },
+                    {
+                      "value": "qwen/qwen3.8-max"
+                    },
+                    {
+                      "value": "thinkingmachines/inkling"
+                    },
+                    {
+                      "value": "x-ai/grok-4.6"
+                    },
+                    {
+                      "value": "xiaomi/mimo-v2.5-pro"
+                    },
+                    {
+                      "value": "z-ai/glm-5.3"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                    "PROVIDER_API_FORMAT_OPENAI_RESPONSES",
+                    "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "OpenRouter"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "openrouter"
+            }
+          },
+          {
+            "id": {
+              "value": "test-harness"
+            },
+            "displayName": "Test Harness",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "http://127.0.0.1:41891",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "noAuthentication": {}
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "claude-sonnet-4-6"
+                    },
+                    {
+                      "value": "gpt-5"
+                    }
+                  ]
+                },
+                "discovery": {
+                  "mode": "PROVIDER_DISCOVERY_MODE_SELECTED"
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+                  ]
+                }
+              },
+              "profile": {
+                "displayName": "Test Harness"
+              },
+              "pricingBasis": {
+                "source": {
+                  "value": "vercel"
+                }
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "openai"
+            }
+          },
+          {
+            "id": {
+              "value": "vercel"
+            },
+            "displayName": "Vercel AI Gateway",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://ai-gateway.vercel.sh",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": [
+                    {
+                      "value": "anthropic/claude-fable-5"
+                    },
+                    {
+                      "value": "anthropic/claude-haiku-4.5"
+                    },
+                    {
+                      "value": "anthropic/claude-opus-5"
+                    },
+                    {
+                      "value": "anthropic/claude-opus-5-fast"
+                    },
+                    {
+                      "value": "anthropic/claude-sonnet-5"
+                    },
+                    {
+                      "value": "deepseek/deepseek-v4-flash-0731"
+                    },
+                    {
+                      "value": "deepseek/deepseek-v4-pro-0813"
+                    },
+                    {
+                      "value": "google/gemini-3.5-flash-lite"
+                    },
+                    {
+                      "value": "google/gemini-3.1-pro-preview"
+                    },
+                    {
+                      "value": "google/gemini-3.7-flash"
+                    },
+                    {
+                      "value": "google/gemma-4-31b-it"
+                    },
+                    {
+                      "value": "meta/muse-glimmer-30b"
+                    },
+                    {
+                      "value": "meta/muse-spark-1.2"
+                    },
+                    {
+                      "value": "minimax/minimax-m3"
+                    },
+                    {
+                      "value": "mistral/mistral-medium-3.5"
+                    },
+                    {
+                      "value": "moonshotai/kimi-k2.7-code"
+                    },
+                    {
+                      "value": "moonshotai/kimi-k3"
+                    },
+                    {
+                      "value": "nvidia/nemotron-3-ultra-550b-a55b"
+                    },
+                    {
+                      "value": "nvidia/nemotron-3.5-lightning"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-luna"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-sol"
+                    },
+                    {
+                      "value": "openai/gpt-5.6-terra"
+                    },
+                    {
+                      "value": "openai/gpt-oss-120b"
+                    },
+                    {
+                      "value": "alibaba/qwen3.8-2.4t-a95b"
+                    },
+                    {
+                      "value": "alibaba/qwen3.8-27b"
+                    },
+                    {
+                      "value": "alibaba/qwen3.8-max"
+                    },
+                    {
+                      "value": "thinkingmachines/inkling"
+                    },
+                    {
+                      "value": "spacexai/grok-4.6"
+                    },
+                    {
+                      "value": "xiaomi/mimo-v2.5-pro"
+                    },
+                    {
+                      "value": "zai/glm-5.3"
+                    },
+                    {
+                      "value": "typesafe-ai/jev"
+                    },
+                    {
+                      "value": "openai/gpt-6-luna-decisions"
+                    }
+                  ]
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                    "PROVIDER_API_FORMAT_OPENAI_RESPONSES",
+                    "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES"
+                  ]
+                },
+                "modelOverrides": [
+                  {
+                    "match": {
+                      "pattern": "typesafe-ai/*"
+                    },
+                    "replacementFormats": {
+                      "formats": [
+                        "PROVIDER_API_FORMAT_SYSTEM_ONE",
+                        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+                      ]
+                    }
+                  },
+                  {
+                    "match": {
+                      "pattern": "openai/gpt-6-luna-decisions"
+                    },
+                    "replacementFormats": {
+                      "formats": [
+                        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "profile": {
+                "displayName": "Vercel AI Gateway"
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "vercel"
+            }
+          },
+          {
+            "id": {
+              "value": "custom"
+            },
+            "displayName": "Custom Provider",
+            "defaults": {
+              "contractVersion": "1",
+              "endpoint": {
+                "network": {
+                  "baseUrl": "",
+                  "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+                }
+              },
+              "authentication": {
+                "storedCredential": {
+                  "presentation": {
+                    "bearerToken": {}
+                  }
+                }
+              },
+              "modelSelection": {
+                "listedModels": {
+                  "models": []
+                }
+              },
+              "compatibility": {
+                "defaultFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+                  ]
+                }
+              }
+            },
+            "nativeSelectorDefault": {
+              "value": "custom"
+            }
+          }
+        ],
+        "nativeSelectorOptions": [
+          {
+            "displayName": "Select a provider\u2026"
+          },
+          {
+            "displayName": "OpenAI",
+            "presetId": {
+              "value": "openai"
+            }
+          },
+          {
+            "displayName": "Anthropic",
+            "presetId": {
+              "value": "anthropic"
+            }
+          },
+          {
+            "displayName": "AWS Bedrock",
+            "presetId": {
+              "value": "bedrock"
+            }
+          },
+          {
+            "displayName": "Gemini Enterprise Agent Platform",
+            "presetId": {
+              "value": "vertex"
+            }
+          },
+          {
+            "displayName": "Google AI Studio",
+            "presetId": {
+              "value": "gemini"
+            }
+          },
+          {
+            "displayName": "Mistral AI",
+            "presetId": {
+              "value": "mistral"
+            }
+          },
+          {
+            "displayName": "Vercel AI Gateway",
+            "presetId": {
+              "value": "vercel"
+            }
+          },
+          {
+            "displayName": "OpenRouter",
+            "presetId": {
+              "value": "openrouter"
+            }
+          },
+          {
+            "displayName": "Ollama Cloud",
+            "presetId": {
+              "value": "ollama-cloud"
+            }
+          },
+          {
+            "displayName": "Crusoe",
+            "presetId": {
+              "value": "crusoe"
+            }
+          },
+          {
+            "displayName": "Custom Provider",
+            "presetId": {
+              "value": "custom"
+            }
+          }
+        ]
+      },
+      "entries": [
+        {
+          "connectionId": {
+            "value": "saved-example"
+          },
+          "desiredConfiguration": {
+            "specificationVersion": "1",
+            "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MQ==",
+            "configurationDigest": {
+              "algorithm": "sha256",
+              "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+            },
+            "requiredFeatures": [
+              {
+                "value": "provider_management.specification.v1"
+              }
+            ]
+          },
+          "admittedConnection": {
+            "id": {
+              "value": "saved-example"
+            },
+            "configuration": {
+              "parent": {
+                "value": "project-example"
+              },
+              "provider": {
+                "value": "provider-example"
+              },
+              "endpoint": {
+                "network": {
+                  "baseUrl": "https://api.example.invalid/v1"
+                }
+              },
+              "accessScope": "PROVIDER_ACCESS_SCOPE_GATEWAY_ONLY",
+              "allowedModels": [
+                {
+                  "identifier": {
+                    "value": "model-example"
+                  }
+                }
+              ],
+              "supportedProtocols": [
+                "PROVIDER_PROTOCOL_OPENAI_CHAT_COMPLETIONS"
+              ],
+              "contractVersion": "1"
+            },
+            "configurationDigest": {
+              "algorithm": "sha256",
+              "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+            },
+            "configurationBytes": "ChEKD3Byb2plY3QtZXhhbXBsZRISChBwcm92aWRlci1leGFtcGxlGiIKIAoeaHR0cHM6Ly9hcGkuZXhhbXBsZS5pbnZhbGlkL3YxIAIqEQoPCg1tb2RlbC1leGFtcGxlMgEBSgEx",
+            "profile": {
+              "displayName": "Saved example",
+              "description": "Preserved V1 connection"
+            },
+            "routingPolicy": {
+              "preference": 0,
+              "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_ENABLED"
+            },
+            "lifecycle": "PROVIDER_CONNECTION_LIFECYCLE_ACTIVE",
+            "bindings": [
+              {
+                "binding": {
+                  "id": {
+                    "value": "binding-example"
+                  },
+                  "configuration": {
+                    "contractVersion": "1",
+                    "gateway": {
+                      "noAuthentication": {}
+                    }
+                  },
+                  "configurationDigest": {
+                    "algorithm": "sha256",
+                    "value": "WFjYK5OjitCCt8euHnSMJzzyTSiobq48EBJROXQgVM8="
+                  },
+                  "configurationBytes": "IgExGgIqAA=="
+                },
+                "lifecycle": "CREDENTIAL_BINDING_LIFECYCLE_ACTIVE"
+              }
+            ]
+          },
+          "savedRoutes": {
+            "connectionId": {
+              "value": "saved-example"
+            },
+            "configurationDigest": {
+              "algorithm": "sha256",
+              "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+            },
+            "observedRevision": "3",
+            "models": [
+              {
+                "identifier": {
+                  "value": "model-example"
+                }
+              }
+            ]
+          },
+          "discoveryPreview": {
+            "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING"
+          },
+          "support": {
+            "specificationVersions": [
+              "1"
+            ],
+            "supportedFeatures": [
+              {
+                "value": "provider_management.specification.v1"
+              }
+            ]
+          },
+          "issues": [
+            {
+              "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REMOVES_LISTED_MODELS",
+              "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING",
+              "fieldPath": "model_selection",
+              "detail": "Saving removes listed models. Switch back to keep them.",
+              "affectedModelCount": "8"
+            }
+          ]
+        },
+        {
+          "connectionId": {
+            "value": "managed-example"
+          },
+          "managedService": {
+            "connectionId": {
+              "value": "managed-example"
+            },
+            "balance": {
+              "currencyCode": "USD",
+              "units": "1"
+            },
+            "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+            "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+            "includedModelCount": "2",
+            "billingRequiredModelCount": "204"
+          }
+        }
+      ],
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "management-editor-warning-retains-affected-model-count",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REMOVES_LISTED_MODELS",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING",
+      "fieldPath": "model_selection",
+      "detail": "Saving removes listed models. Switch back to keep them.",
+      "affectedModelCount": "8"
+    }
+  },
+  {
+    "name": "management-first-time-empty-result",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementListResult",
+    "valid": true,
+    "message": {
+      "query": {
+        "search": ""
+      },
+      "snapshot": {
+        "entries": []
+      },
+      "totalCount": "0"
+    }
+  },
+  {
+    "name": "management-filtered-empty-result",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementListResult",
+    "valid": true,
+    "message": {
+      "query": {
+        "search": "missing-example"
+      },
+      "snapshot": {
+        "entries": []
+      },
+      "totalCount": "3"
+    }
+  },
+  {
+    "name": "management-duplicate-connection-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSnapshot",
+    "valid": false,
+    "message": {
+      "entries": [
+        {
+          "connectionId": {
+            "value": "managed-example"
+          },
+          "managedService": {
+            "connectionId": {
+              "value": "managed-example"
+            },
+            "balance": {
+              "currencyCode": "USD",
+              "units": "1"
+            },
+            "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+            "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+            "includedModelCount": "2",
+            "billingRequiredModelCount": "204"
+          }
+        },
+        {
+          "connectionId": {
+            "value": "managed-example"
+          },
+          "managedService": {
+            "connectionId": {
+              "value": "managed-example"
+            },
+            "balance": {
+              "currencyCode": "USD",
+              "units": "1"
+            },
+            "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+            "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+            "includedModelCount": "2",
+            "billingRequiredModelCount": "204"
+          }
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "management-admitted-identity-mismatch-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "desiredConfiguration": {
+        "specificationVersion": "1",
+        "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MQ==",
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+        },
+        "requiredFeatures": [
+          {
+            "value": "provider_management.specification.v1"
+          }
+        ]
+      },
+      "admittedConnection": {
+        "id": {
+          "value": "different-example"
+        },
+        "configuration": {
+          "parent": {
+            "value": "project-example"
+          },
+          "provider": {
+            "value": "provider-example"
+          },
+          "endpoint": {
+            "network": {
+              "baseUrl": "https://api.example.invalid/v1"
+            }
+          },
+          "accessScope": "PROVIDER_ACCESS_SCOPE_GATEWAY_ONLY",
+          "allowedModels": [
+            {
+              "identifier": {
+                "value": "model-example"
+              }
+            }
+          ],
+          "supportedProtocols": [
+            "PROVIDER_PROTOCOL_OPENAI_CHAT_COMPLETIONS"
+          ],
+          "contractVersion": "1"
+        },
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+        },
+        "configurationBytes": "ChEKD3Byb2plY3QtZXhhbXBsZRISChBwcm92aWRlci1leGFtcGxlGiIKIAoeaHR0cHM6Ly9hcGkuZXhhbXBsZS5pbnZhbGlkL3YxIAIqEQoPCg1tb2RlbC1leGFtcGxlMgEBSgEx",
+        "profile": {
+          "displayName": "Saved example",
+          "description": "Preserved V1 connection"
+        },
+        "routingPolicy": {
+          "preference": 0,
+          "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_ENABLED"
+        },
+        "lifecycle": "PROVIDER_CONNECTION_LIFECYCLE_ACTIVE",
+        "bindings": [
+          {
+            "binding": {
+              "id": {
+                "value": "binding-example"
+              },
+              "configuration": {
+                "contractVersion": "1",
+                "gateway": {
+                  "noAuthentication": {}
+                }
+              },
+              "configurationDigest": {
+                "algorithm": "sha256",
+                "value": "WFjYK5OjitCCt8euHnSMJzzyTSiobq48EBJROXQgVM8="
+              },
+              "configurationBytes": "IgExGgIqAA=="
+            },
+            "lifecycle": "CREDENTIAL_BINDING_LIFECYCLE_ACTIVE"
+          }
+        ]
+      },
+      "savedRoutes": {
+        "connectionId": {
+          "value": "saved-example"
+        },
+        "configurationDigest": {
+          "algorithm": "sha256",
+          "value": "MD6ZdKrqs+RDk5UyKCsBLnEsPH4gL4hTqXwVfVT+gk8="
+        },
+        "observedRevision": "3",
+        "models": [
+          {
+            "identifier": {
+              "value": "model-example"
+            }
+          }
+        ]
+      },
+      "discoveryPreview": {
+        "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING"
+      },
+      "support": {
+        "specificationVersions": [
+          "1"
+        ],
+        "supportedFeatures": [
+          {
+            "value": "provider_management.specification.v1"
+          }
+        ]
+      },
+      "issues": [
+        {
+          "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REMOVES_LISTED_MODELS",
+          "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING",
+          "fieldPath": "model_selection",
+          "detail": "Saving removes listed models. Switch back to keep them.",
+          "affectedModelCount": "8"
+        }
+      ]
+    },
+    "violations": [
+      "must match the management entry"
+    ]
+  },
+  {
+    "name": "management-managed-identity-mismatch-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "different-example"
+      },
+      "managedService": {
+        "connectionId": {
+          "value": "managed-example"
+        },
+        "balance": {
+          "currencyCode": "USD",
+          "units": "1"
+        },
+        "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+        "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+        "includedModelCount": "2",
+        "billingRequiredModelCount": "204"
+      }
+    },
+    "violations": [
+      "must match the management entry"
+    ]
+  },
+  {
+    "name": "management-unknown-issue-kind-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": false,
+    "message": {
+      "kind": 999,
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING",
+      "fieldPath": "model_selection",
+      "detail": "Saving removes listed models. Switch back to keep them.",
+      "affectedModelCount": "8"
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "management-issue-required-field",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REQUIRED_FIELD",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-invalid-value",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_INVALID_VALUE",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-unsupported-version",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_UNSUPPORTED_VERSION",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-unsupported-feature",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_UNSUPPORTED_FEATURE",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-requires-saved-provider",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_REQUIRES_SAVED_PROVIDER",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-no-discovery-source",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_NO_DISCOVERY_SOURCE",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-issue-pricing-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationIssue",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_CONFIGURATION_ISSUE_KIND_PRICING_REQUIRED",
+      "severity": "PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR"
+    }
+  },
+  {
+    "name": "management-absent-observation-targets-are-draft-state",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "savedRoutes": {},
+      "discoveryPreview": {
+        "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING"
+      },
+      "probes": [
+        {
+          "status": "PROVIDER_PROBE_STATUS_NOT_RUN",
+          "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "observedAt": "2026-12-02T00:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "name": "management-saved-route-target-mismatch-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "savedRoutes": {
+        "connectionId": {
+          "value": "other-example"
+        }
+      }
+    },
+    "violations": [
+      "saved routes must belong"
+    ]
+  },
+  {
+    "name": "management-preview-target-mismatch-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "discoveryPreview": {
+        "savedConnectionId": {
+          "value": "other-example"
+        }
+      }
+    },
+    "violations": [
+      "saved preview target must belong"
+    ]
+  },
+  {
+    "name": "management-probe-target-mismatch-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "probes": [
+        {
+          "status": "PROVIDER_PROBE_STATUS_NOT_RUN",
+          "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectionId": {
+            "value": "other-example"
+          },
+          "observedAt": "2026-12-02T00:00:00Z"
+        }
+      ]
+    },
+    "violations": [
+      "probe connection targets must belong"
+    ]
+  }
+]

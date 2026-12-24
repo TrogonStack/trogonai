@@ -1,0 +1,90 @@
+use anyhow::{Result, ensure};
+
+use crate::{
+    Store,
+    access::{AccessError, Caller, WriteReceipt},
+    connector_change::ConnectorChangeInput,
+    connector_import::ConnectorPostInput,
+    connector_intake::{intake_thread, verify_intake_origin},
+};
+
+pub use crate::connector_intake::ConnectorIntake;
+
+impl Store {
+    pub async fn import_admitted_connector_root(
+        &self,
+        board: &str,
+        caller: &Caller,
+        intake: &ConnectorIntake,
+        request: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        self.refresh_connector_intake(board, caller, intake).await?;
+        ensure!(
+            request.key == intake.key().as_str() && request.channel == intake.channel(),
+            AccessError::Denied
+        );
+        verify_intake_origin(intake, request.origin.as_ref())?;
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            None,
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+        ))
+        .await
+    }
+
+    pub async fn import_admitted_connector_reply(
+        &self,
+        board: &str,
+        caller: &Caller,
+        intake: &ConnectorIntake,
+        thread: &str,
+        request: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        self.refresh_connector_intake(board, caller, intake).await?;
+        ensure!(
+            request.key == intake.key().as_str() && request.channel == intake.channel(),
+            AccessError::Denied
+        );
+        verify_intake_origin(intake, request.origin.as_ref())?;
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            Some(thread),
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+        ))
+        .await
+    }
+
+    pub async fn change_admitted_connector_message(
+        &self,
+        board: &str,
+        caller: &Caller,
+        intake: &ConnectorIntake,
+        request: ConnectorChangeInput<'_>,
+    ) -> Result<Option<String>> {
+        self.refresh_connector_intake(board, caller, intake).await?;
+        ensure!(request.key == intake.key().as_str(), AccessError::Denied);
+        match &request.target {
+            crate::connector_change::ConnectorTargetInput::Origin { thread, .. }
+            | crate::connector_change::ConnectorTargetInput::RootOrigin(thread) => {
+                ensure!(intake_thread(intake, thread), AccessError::Denied);
+            }
+            crate::connector_change::ConnectorTargetInput::Message(_)
+            | crate::connector_change::ConnectorTargetInput::NativeMessage { .. } => {}
+        }
+        Box::pin(self.change_connector_message_scoped(
+            board,
+            caller,
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+            None,
+        ))
+        .await
+    }
+}

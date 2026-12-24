@@ -1,0 +1,13 @@
+package trogonstack:trogonai-telemetry@0.1.0;
+
+/// An OTLP/HTTP exporter. It reaches the network only through `wasi:http`,
+/// and the host grants it `POST` to the configured endpoints' origins and
+/// nothing else. The monotonic clock paces retries and the random source
+/// jitters them; no filesystem and no sockets.
+world otlp-exporter {
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:http/client@0.3.0;
+  export exporter;
+}

@@ -24,11 +24,13 @@ pub(super) fn status_to_projection(value: v1::ScheduleStatus) -> projections_v1:
 
 pub(super) fn schedule_to_projection(value: v1::Schedule) -> projections_v1::Schedule {
     projections_v1::Schedule {
+        catchup_window: value.catchup_window,
         kind: value.kind.map(|kind| match kind {
             EventScheduleKind::At(at) => ViewScheduleKind::At(Box::new(projections_v1::schedule::At { at: at.at })),
-            EventScheduleKind::Every(every) => {
-                ViewScheduleKind::Every(Box::new(projections_v1::schedule::Every { every: every.every }))
-            }
+            EventScheduleKind::Every(every) => ViewScheduleKind::Every(Box::new(projections_v1::schedule::Every {
+                every: every.every,
+                starts_at: every.starts_at,
+            })),
             EventScheduleKind::Cron(cron) => ViewScheduleKind::Cron(Box::new(projections_v1::schedule::Cron {
                 expr: cron.expr,
                 timezone: cron.timezone,

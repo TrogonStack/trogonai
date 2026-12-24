@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Fail if a harness Criterion median from the bench step exceeds its ceiling"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/harness/bench-check

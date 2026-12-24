@@ -7,6 +7,11 @@ date: 2026-10-30
 
 # ADR#0083: Credential Material, Claim-Check Blobs, and Sensitive Tenant Streams Under a Customer Managed Key Are Sealed in an Owned AEAD Envelope, and Nothing Else Is
 
+> **Proposed Files refinement:** [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) remains a draft. For Files objects, a unique per-delivery name, `imports/{file_import_id}/{attempt}/{delivery_nonce}`, recorded exactly in the claim check, replaces Decision 6's keyed-digest naming, because a streamed object has no digest when it is named. It also proposes a chunked object layout whose chunks each name their data key, so a lease can renew and a generation can change within one object (Decision 7). Decision 1 lists sealed classes exhaustively, so Files objects are added as a new class, sealed for every tenant like claim-check blobs, and the Files event stream is declared a sensitive stream, because its events carry the provider file name and the location hint. This note does not change either ADR's status.
+
+> **Proposed connector refinement:** [ADR#0092](./0092-third-party-connection-model.md) remains a draft. Connector drafts name their sensitive streams and keep token material sealed for every tenant within the existing custody scope. This note does not change either ADR's status.
+
+
 ## Context
 
 [ADR#0081](./0081-nats-tls-by-default-and-operator-mode-admission.md) puts TLS
@@ -57,7 +62,7 @@ The workspace declares no `aes-gcm`, `chacha20poly1305`, `zeroize`, `secrecy` or
 on aws-lc-rs 1.18.1 (`:187`, `trogon-std/src/tls.rs:24-28`), which has
 AES-256-GCM with random nonces, HKDF and HMAC but no HPKE; zeroize 1.8.2 is
 locked transitively. The dev compose runs OpenBao 2.6.2
-(`devops/docker/compose/compose.yml:101`), whose bootstrap enables Transit with
+(`devops/docker/compose/compose.yaml:101`), whose bootstrap enables Transit with
 upsert disabled and creates one key, `local-dev-kek`, that every caller shares
 (`devops/docker/compose/services/openbao/bootstrap.sh:16-17`, `:51-62`).
 

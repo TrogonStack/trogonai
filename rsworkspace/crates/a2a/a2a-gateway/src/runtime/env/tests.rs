@@ -136,14 +136,14 @@ fn json_rpc_params_returns_empty_object_for_malformed_payload() {
 
 #[test]
 fn json_rpc_params_returns_empty_object_when_field_missing() {
-    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"tasks/get"}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"GetTask"}"#;
     let params = json_rpc_params(payload);
     assert_eq!(params, serde_json::Value::Object(Default::default()));
 }
 
 #[test]
 fn json_rpc_params_extracts_present_params_object() {
-    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"tasks/get","params":{"id":"t-1"}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"GetTask","params":{"id":"t-1"}}"#;
     let params = json_rpc_params(payload);
     assert_eq!(params["id"], "t-1");
 }
@@ -185,19 +185,19 @@ fn json_rpc_audit_req_id_returns_none_for_notification() {
     // A JSON-RPC notification (no id field) must not synthesize a
     // correlation key -- the audit consumer joins on this and a
     // fake id would alias unrelated notifications onto the same row.
-    let payload = br#"{"jsonrpc":"2.0","method":"tasks/get","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","method":"GetTask","params":{}}"#;
     assert!(json_rpc_audit_req_id(payload).is_none());
 }
 
 #[test]
 fn json_rpc_audit_req_id_returns_request_id_when_present() {
-    let payload = br#"{"jsonrpc":"2.0","id":"req-42","method":"tasks/get","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"req-42","method":"GetTask","params":{}}"#;
     assert_eq!(json_rpc_audit_req_id(payload).as_deref(), Some("req-42"));
 }
 
 #[test]
 fn json_rpc_audit_req_id_renders_a_numeric_id_as_its_decimal_text() {
-    let payload = br#"{"jsonrpc":"2.0","id":42,"method":"tasks/get","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":42,"method":"GetTask","params":{}}"#;
     assert_eq!(json_rpc_audit_req_id(payload).as_deref(), Some("42"));
 }
 
@@ -206,6 +206,6 @@ fn json_rpc_audit_req_id_matches_the_req_id_header_the_bridge_would_mint() {
     // The audit row joins the request through `Trogon-Req-Id`, and the bridge
     // mints that from a string id as its bare text. Quoting it here would
     // produce a row that joins nothing.
-    let payload = br#"{"jsonrpc":"2.0","id":"corr-1","method":"tasks/get","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"corr-1","method":"GetTask","params":{}}"#;
     assert_eq!(json_rpc_audit_req_id(payload).as_deref(), Some("corr-1"));
 }

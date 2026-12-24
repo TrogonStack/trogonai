@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+// The authenticated encryption suite that sealed a payload. An opener refuses
+// an unknown value and has no fallback suite. Evolution adds values and never
+// reuses one (ADR#0083). Unspecified and unknown values are invalid.
+enum SealingAlgorithm {
+  SEALING_ALGORITHM_UNSPECIFIED = 0;
+  // AES-256-GCM with a random 96-bit nonce under a data key derived by
+  // HKDF-SHA256 from the shares.
+  SEALING_ALGORITHM_AES256_GCM_HKDF_SHA256 = 1;
+}

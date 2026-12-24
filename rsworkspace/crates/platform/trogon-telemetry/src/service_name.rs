@@ -3,12 +3,15 @@
 /// guarantees the values are path-safe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceName {
+    A2aGateway,
     AcpNatsStdio,
     AcpNatsServer,
+    AcpHost,
     McpNatsStdio,
     McpNatsServer,
     TrogonGateway,
     TrogonProviderGateway,
+    TrogonAiLlmGateway,
     TrogonSourceDiscord,
     TrogonSourceGithub,
     TrogonSourceGitlab,
@@ -16,18 +19,29 @@ pub enum ServiceName {
     TrogonSourceSlack,
     TrogonSourceTelegram,
     ChannelBridgeTelegram,
+    ChannelBridgeDiscord,
+    ChannelBridgeSlack,
+    ChannelDownloaderTelegram,
+    ChannelDownloaderDiscord,
+    ChannelDownloaderSlack,
+    T3CodeScheduler,
     TrogonDeciderNatsServer,
+    TrogonEgressProxy,
+    RexNats,
 }
 
 impl ServiceName {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::A2aGateway => "a2a-gateway",
             Self::AcpNatsStdio => "acp-nats-stdio",
             Self::AcpNatsServer => "acp-nats-server",
+            Self::AcpHost => "acp-host",
             Self::McpNatsStdio => "mcp-nats-stdio",
             Self::McpNatsServer => "mcp-nats-server",
-            Self::TrogonGateway => "trogon-gateway",
+            Self::TrogonGateway => "trogonai-gateway",
             Self::TrogonProviderGateway => "trogon-provider-gateway",
+            Self::TrogonAiLlmGateway => "trogonai-llm-gateway",
             Self::TrogonSourceDiscord => "trogon-source-discord",
             Self::TrogonSourceGithub => "trogon-source-github",
             Self::TrogonSourceGitlab => "trogon-source-gitlab",
@@ -35,7 +49,15 @@ impl ServiceName {
             Self::TrogonSourceSlack => "trogon-source-slack",
             Self::TrogonSourceTelegram => "trogon-source-telegram",
             Self::ChannelBridgeTelegram => "channel-bridge-telegram",
+            Self::ChannelBridgeDiscord => "channel-bridge-discord",
+            Self::ChannelBridgeSlack => "channel-bridge-slack",
+            Self::ChannelDownloaderTelegram => "channel-downloader-telegram",
+            Self::ChannelDownloaderDiscord => "channel-downloader-discord",
+            Self::ChannelDownloaderSlack => "channel-downloader-slack",
+            Self::T3CodeScheduler => "t3code-scheduler",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
+            Self::TrogonEgressProxy => "trogon-egress-proxy",
+            Self::RexNats => "rex-nats",
         }
     }
 }

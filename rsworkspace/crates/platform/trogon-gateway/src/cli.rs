@@ -1,7 +1,7 @@
 use trogon_service_config::RuntimeConfigArgs;
 
 #[derive(clap::Parser, Clone)]
-#[command(name = "trogon-gateway", about = "Unified gateway ingestion binary")]
+#[command(name = "trogonai-gateway", about = "Unified gateway ingestion binary")]
 pub struct Cli {
     #[command(flatten)]
     pub runtime: RuntimeConfigArgs,

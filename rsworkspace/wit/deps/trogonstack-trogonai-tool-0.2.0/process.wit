@@ -1,0 +1,33 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Host-owned process spawn. Custom because WASI 0.3 has no process package,
+/// and `wasi:cli/run` is the guest's own entry, not a way to spawn children.
+/// The host applies allowlists, timeouts, and working-directory policy.
+interface process {
+  use execution-values.{command, execution-error, exit-status};
+
+  record output-chunk {
+    bytes: list<u8>,
+    total-bytes: u64,
+    truncated: bool,
+  }
+
+  variant event {
+    stdout(output-chunk),
+    stderr(output-chunk),
+    exited(exit-status),
+  }
+
+  /// One host-owned child. Events are single-consumer. Waiting is repeatable.
+  /// Dropping without waiting cancels and reaps the child.
+  resource running-command {
+    events: func() -> result<stream<result<event, execution-error>>, execution-error>;
+    write-input: async func(bytes: list<u8>) -> result<_, execution-error>;
+    close-input: async func() -> result<_, execution-error>;
+    cancel: func();
+    wait: async func() -> result<exit-status, execution-error>;
+  }
+
+  start: async func(command: command) -> result<running-command, execution-error>;
+}
+//@ async = true

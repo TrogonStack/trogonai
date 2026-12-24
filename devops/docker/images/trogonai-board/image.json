@@ -1,0 +1,10 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "board-server:board-server"
+  ],
+  "tools": [
+    "rust",
+    "buf"
+  ]
+}

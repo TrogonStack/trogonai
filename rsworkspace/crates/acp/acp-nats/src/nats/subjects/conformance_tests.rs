@@ -40,8 +40,14 @@ fn published(p: &AcpPrefix) -> Vec<(&'static str, String)> {
         ("InitializeSubject", global::InitializeSubject::new(p).to_string()),
         ("AuthenticateSubject", global::AuthenticateSubject::new(p).to_string()),
         ("LogoutSubject", global::LogoutSubject::new(p).to_string()),
+        ("AuthStatusSubject", global::AuthStatusSubject::new(p).to_string()),
+        ("QuotaStatusSubject", global::QuotaStatusSubject::new(p).to_string()),
         ("SessionNewSubject", global::SessionNewSubject::new(p).to_string()),
         ("SessionListSubject", global::SessionListSubject::new(p).to_string()),
+        (
+            "SessionOptionsSubject",
+            global::SessionOptionsSubject::new(p).to_string(),
+        ),
         ("ProvidersListSubject", global::ProvidersListSubject::new(p).to_string()),
         ("ProvidersSetSubject", global::ProvidersSetSubject::new(p).to_string()),
         (
@@ -62,6 +68,10 @@ fn published(p: &AcpPrefix) -> Vec<(&'static str, String)> {
         ("ResumeSubject", commands::ResumeSubject::new(p, &s).to_string()),
         ("CloseSubject", commands::CloseSubject::new(p, &s).to_string()),
         ("DeleteSubject", commands::DeleteSubject::new(p, &s).to_string()),
+        ("SetTitleSubject", commands::SetTitleSubject::new(p, &s).to_string()),
+        ("StatusSubject", commands::StatusSubject::new(p, &s).to_string()),
+        ("UnarchiveSubject", commands::UnarchiveSubject::new(p, &s).to_string()),
+        ("ArchiveSubject", commands::ArchiveSubject::new(p, &s).to_string()),
         ("CancelledSubject", responses::CancelledSubject::new(p, &s).to_string()),
         ("ExtReadySubject", responses::ExtReadySubject::new(p, &s).to_string()),
         ("ResponseSubject", responses::ResponseSubject::new(p, &s).to_string()),
@@ -109,6 +119,7 @@ fn published(p: &AcpPrefix) -> Vec<(&'static str, String)> {
             "TerminalWaitForExitSubject",
             client_ops::TerminalWaitForExitSubject::new(p, &s).to_string(),
         ),
+        ("ClientExtSubject", client_ops::ExtSubject::new(p, &s, &m).to_string()),
     ]
 }
 

@@ -1,0 +1,53 @@
+diff --git a/tests/dialects/test_dialect.py b/tests/dialects/test_dialect.py
+index 66b7f13156c2ef43efda358e890d5781970ae5b5..e66bd4a7232658a4c22cf5a0756a0b37311ae520 100644
+--- a/tests/dialects/test_dialect.py
++++ b/tests/dialects/test_dialect.py
+@@ -4784,6 +4784,7 @@ FROM subquery2""",
+             "SELECT SUM(x) FILTER(WHERE c = 'US'), COUNT(*) FILTER(WHERE c > 1), COUNT(DISTINCT x) FILTER(WHERE c > 1) FROM t",
+             write={
+                 "bigquery": "SELECT SUM(IF(c = 'US', x, NULL)), COUNTIF(c > 1), COUNT(DISTINCT IF(c > 1, x, NULL)) FROM t",
++                "doris": "SELECT SUM(IF(c = 'US', x, NULL)), COUNT(IF(c > 1, 1, NULL)), COUNT(DISTINCT IF(c > 1, x, NULL)) FROM t",
+                 "snowflake": "SELECT SUM(IFF(c = 'US', x, NULL)), COUNT_IF(c > 1), COUNT(DISTINCT IFF(c > 1, x, NULL)) FROM t",
+                 "tsql": "SELECT SUM(IIF(c = 'US', x, NULL)), COUNT(IIF(c > 1, 1, NULL)), COUNT_BIG(DISTINCT IIF(c > 1, x, NULL)) FROM t",
+             },
+diff --git a/tests/dialects/test_doris.py b/tests/dialects/test_doris.py
+index 4f828e3861742e5182e8ec9ad16a249bd71597da..77d8c269315df996e15876c21294146d835ee5fd 100644
+--- a/tests/dialects/test_doris.py
++++ b/tests/dialects/test_doris.py
+@@ -33,6 +33,36 @@ class TestDoris(Validator):
+             with self.subTest(sql=sql), self.assertRaises(UnsupportedError):
+                 parse_one(sql, read="postgres").sql("doris", unsupported_level=ErrorLevel.RAISE)
+ 
++    def test_aggregate_filter(self):
++        for func in ("COUNT", "SUM", "AVG", "MIN", "MAX", "ANY_VALUE"):
++            with self.subTest(func=func):
++                self.validate_all(
++                    f"SELECT {func}(IF(p, x, NULL)) FROM t",
++                    read={"postgres": f"SELECT {func}(x) FILTER (WHERE p) FROM t"},
++                )
++
++        self.validate_all(
++            "SELECT COUNT(IF(p, 1, NULL)) FROM t",
++            read={"duckdb": "SELECT COUNT() FILTER (WHERE p) FROM t"},
++        )
++
++        for dialect, aggregate in (
++            ("postgres", "ARRAY_AGG(x) FILTER (WHERE p)"),
++            ("postgres", "COUNT(t.*) FILTER (WHERE p)"),
++            ("postgres", "COUNT(DISTINCT t.*) FILTER (WHERE p)"),
++            ("postgres", "COUNT(DISTINCT (x, y)) FILTER (WHERE p)"),
++            ("postgres", "SUM(x ORDER BY x) FILTER (WHERE p)"),
++            ("postgres", "SUM(x) FILTER (WHERE p) OVER ()"),
++            ("spark", "COUNT(DISTINCT x, y) FILTER (WHERE p)"),
++        ):
++            with (
++                self.subTest(aggregate=aggregate),
++                self.assertRaisesRegex(UnsupportedError, "FILTER"),
++            ):
++                parse_one(f"SELECT {aggregate} FROM t", read=dialect).sql(
++                    "doris", unsupported_level=ErrorLevel.RAISE
++                )
++
+     def test_array_constructor(self):
+         for dialect, sql, expected in (
+             ("postgres", "SELECT ARRAY[1, NULL, 2] AS xs", "SELECT ARRAY(1, NULL, 2) AS xs"),

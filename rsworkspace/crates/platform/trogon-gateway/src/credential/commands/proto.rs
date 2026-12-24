@@ -13,7 +13,7 @@ use super::domain::{
 use crate::source_integration_id::{SourceIntegrationId, SourceIntegrationIdError};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum CredentialProtoDecodeError {
+pub enum CredentialProtoDecodeError {
     #[error("credential field '{field}' is missing")]
     MissingField { field: CredentialFieldPath },
     #[error("credential field '{field}' is invalid: {reason}")]
@@ -25,7 +25,7 @@ pub(crate) enum CredentialProtoDecodeError {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum CredentialFieldInvalidError {
+pub enum CredentialFieldInvalidError {
     #[error(transparent)]
     CredentialId(#[from] CredentialIdError),
     #[error(transparent)]
@@ -56,7 +56,7 @@ pub(crate) enum CredentialFieldInvalidError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum UnspecifiedEnumKind {
+pub enum UnspecifiedEnumKind {
     SourceKind,
     CredentialKind,
     CredentialStatus,
@@ -75,7 +75,7 @@ impl fmt::Display for UnspecifiedEnumKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CredentialFieldPath(Cow<'static, str>);
+pub struct CredentialFieldPath(Cow<'static, str>);
 
 impl CredentialFieldPath {
     pub(crate) fn child(&self, name: &'static str) -> Self {
@@ -365,6 +365,7 @@ fn proto_source_kind(value: SourceKind) -> v1::CredentialSource {
         SourceKind::GooglePubSub => v1::CredentialSource::CREDENTIAL_SOURCE_GOOGLE_PUBSUB,
         SourceKind::Zoom => v1::CredentialSource::CREDENTIAL_SOURCE_ZOOM,
         SourceKind::Plaid => v1::CredentialSource::CREDENTIAL_SOURCE_PLAID,
+        SourceKind::LiveKit => v1::CredentialSource::CREDENTIAL_SOURCE_LIVEKIT,
     }
 }
 
@@ -417,6 +418,7 @@ fn decode_source_kind(
         v1::CredentialSource::CREDENTIAL_SOURCE_GOOGLE_PUBSUB => Ok(SourceKind::GooglePubSub),
         v1::CredentialSource::CREDENTIAL_SOURCE_ZOOM => Ok(SourceKind::Zoom),
         v1::CredentialSource::CREDENTIAL_SOURCE_PLAID => Ok(SourceKind::Plaid),
+        v1::CredentialSource::CREDENTIAL_SOURCE_LIVEKIT => Ok(SourceKind::LiveKit),
         v1::CredentialSource::CREDENTIAL_SOURCE_UNSPECIFIED => Err(invalid_field(
             field,
             CredentialFieldInvalidError::UnspecifiedEnum(UnspecifiedEnumKind::SourceKind),

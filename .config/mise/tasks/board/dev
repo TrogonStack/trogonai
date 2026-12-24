@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Serve a Board gateway for local development with one static token; prints BOARD_ENDPOINT, BOARD_TOKEN and BOARD_ID. Needs demo:up. Never for a deployment"
+# Extra arguments go to board-dev (--create-board NAME, --listen, --token); see `board-dev --help`.
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+# A default in the environment, so an explicit --nats-url still wins.
+export BOARD_DEV_NATS_URL="${BOARD_DEV_NATS_URL:-nats://127.0.0.1:${DEMO_NATS_PORT:-34222}}"
+exec cargo run --locked --quiet -p board-demo --bin board-dev -- "$@"

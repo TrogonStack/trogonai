@@ -1,0 +1,39 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Values shared by process and PTY services without importing either service.
+interface execution-values {
+  enum execution-error {
+    unsupported,
+    denied,
+    not-found,
+    timed-out,
+    cancelled,
+    failed,
+    conflict,
+  }
+
+  enum parent-environment {
+    kept,
+    cleared,
+  }
+
+  record command {
+    program: string,
+    args: list<string>,
+    cwd: option<string>,
+    env: list<tuple<string, string>>,
+    parent-environment: parent-environment,
+    timeout-millis: option<u64>,
+    stdin: option<list<u8>>,
+  }
+
+  variant exit-status {
+    code(s32),
+    signal(u32),
+  }
+
+  record terminal-size {
+    columns: u16,
+    rows: u16,
+  }
+}

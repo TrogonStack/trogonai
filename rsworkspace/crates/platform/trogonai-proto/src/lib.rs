@@ -10,16 +10,51 @@
 )]
 #[cfg(any(
     feature = "gateway",
+    feature = "board",
+    feature = "board-issues",
+    feature = "tenants",
     feature = "schedules",
     feature = "decider",
-    feature = "grpc-nats-micro"
+    feature = "peers",
+    feature = "teams",
+    feature = "files",
+    feature = "grpc-nats-micro",
+    feature = "rex",
+    feature = "policy",
+    feature = "model-access",
+    feature = "audit",
+    feature = "sealing",
+    feature = "secrets-exchange",
+    feature = "evaluation"
 ))]
 mod r#gen;
 
-#[cfg(any(feature = "gateway", feature = "schedules"))]
+#[cfg(any(
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "schedules",
+    feature = "peers",
+    feature = "teams",
+    feature = "files"
+))]
 mod codec;
 
 pub mod constants;
+
+#[cfg(feature = "session-contracts")]
+#[allow(clippy::all)]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        acyclic_modules,
+        reason = "Buffa emits message and view modules that reference each other"
+    )
+)]
+mod session_gen;
+
+#[cfg(feature = "session-contracts")]
+pub mod session_contracts;
 
 #[cfg(feature = "chrono")]
 pub mod convert;
@@ -27,11 +62,27 @@ pub mod convert;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 
+#[cfg(feature = "board")]
+pub mod board;
+
+#[cfg(feature = "board-issues")]
+pub mod issues;
 #[cfg(feature = "schedules")]
 pub mod scheduler;
+#[cfg(feature = "tenants")]
+pub mod tenants;
 
 #[cfg(feature = "decider")]
 pub mod decider;
+
+#[cfg(feature = "peers")]
+pub mod peers;
+
+#[cfg(feature = "teams")]
+pub mod teams;
+
+#[cfg(feature = "files")]
+pub mod files;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
@@ -39,8 +90,56 @@ pub use crate::r#gen::trogon::content;
 #[cfg(feature = "grpc-nats-micro")]
 pub use crate::r#gen::trogon::nats;
 
-#[cfg(any(feature = "schedules", feature = "decider", feature = "grpc-nats-micro"))]
+#[cfg(any(
+    feature = "schedules",
+    feature = "decider",
+    feature = "grpc-nats-micro",
+    feature = "rex",
+    feature = "policy"
+))]
 pub mod google;
+
+#[cfg(feature = "rex")]
+pub use crate::r#gen::trogonai::rex;
+
+#[cfg(any(feature = "policy", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::policy;
+
+#[cfg(feature = "model-access")]
+pub use crate::r#gen::trogonai::model_access;
+
+#[cfg(any(feature = "audit", feature = "policy"))]
+pub use crate::r#gen::trogonai::platform;
+
+#[cfg(feature = "sealing")]
+pub use crate::r#gen::trogonai::platform::sealing;
+
+#[cfg(feature = "key-custody")]
+pub use crate::r#gen::trogonai::platform::key_custody;
+
+#[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::session;
+
+#[cfg(feature = "secrets-exchange")]
+pub use crate::r#gen::trogonai::secrets;
+
+#[cfg(feature = "evaluation")]
+pub mod evaluation;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
+pub use crate::r#gen::trogonai::connections;
+
+#[cfg(feature = "credential-broker")]
+pub use crate::r#gen::trogonai::tools;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
+pub use crate::r#gen::trogonai::projects;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+pub use crate::r#gen::trogon::hierarchy;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::agents;
 
 #[cfg(feature = "grpc-nats-micro")]
 pub use crate::r#gen::trogonai::grpc_nats_micro;
@@ -95,5 +194,17 @@ pub fn decode_event_to_json(type_url: &str, payload: &[u8]) -> Result<Option<Str
 #[cfg(all(test, feature = "schedules"))]
 mod tests;
 
-#[cfg(all(test, any(feature = "schedules", feature = "decider", feature = "grpc-nats-micro")))]
+#[cfg(all(
+    test,
+    any(
+        feature = "schedules",
+        feature = "decider",
+        feature = "grpc-nats-micro",
+        feature = "policy",
+        feature = "model-access",
+        feature = "audit",
+        feature = "secrets-exchange",
+        feature = "evaluation"
+    )
+))]
 mod codec_conformance_tests;

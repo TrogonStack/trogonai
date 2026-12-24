@@ -18,10 +18,11 @@ use trogonai_proto::scheduler::schedules::{
 
 use crate::commands::domain::{
     CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
-    EveryDurationError, MessageContent, RRuleDateTime, RRuleDateTimeError, RRuleExpression, RRuleExpressionError,
-    SamplingSource, SamplingSubjectError, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleHeadersError,
-    ScheduleId, ScheduleIdError, ScheduleMessage, ScheduleOccurrenceSequence, ScheduleOccurrenceSequenceError,
-    ScheduleTimezone, TimeZoneError, TtlDuration, TtlDurationError, TzdbVersion, TzdbVersionError,
+    EveryDurationError, EveryStartsAt, EveryStartsAtError, MessageContent, RRuleDateTime, RRuleDateTimeError,
+    RRuleExpression, RRuleExpressionError, SamplingSource, SamplingSubjectError, Schedule, ScheduleEventStatus,
+    ScheduleHeaders, ScheduleHeadersError, ScheduleId, ScheduleIdError, ScheduleMessage, ScheduleOccurrenceSequence,
+    ScheduleOccurrenceSequenceError, ScheduleTimezone, TimeZoneError, TtlDuration, TtlDurationError, TzdbVersion,
+    TzdbVersionError,
 };
 
 use super::reconcile::{ScheduleChange, ScheduleDefinition};
@@ -58,6 +59,12 @@ pub enum ScheduleEventDecodeError {
     EveryDuration {
         #[source]
         source: EveryDurationError,
+    },
+    /// The persisted `every` start time is no longer valid.
+    #[error("every starts_at is invalid: {source}")]
+    EveryStartsAt {
+        #[source]
+        source: EveryStartsAtError,
     },
     /// The persisted delivery TTL is no longer valid.
     #[error("ttl duration is invalid: {source}")]
@@ -181,7 +188,7 @@ pub fn lane_route_from_stream_event(stream_event: &StreamEvent) -> (String, Deco
         schedule_change_from_stream_event(stream_event)
     }));
     match decoded {
-        Ok(Ok(Some(change))) => (change.schedule_id().to_string(), DecodedScheduleEvent::Change(change)),
+        Ok(Ok(Some(change))) => (change.schedule_id().storage_key(), DecodedScheduleEvent::Change(change)),
         Ok(Ok(None)) => (stream_lane_id(stream_event), DecodedScheduleEvent::Foreign),
         Ok(Err(error)) => {
             tracing::warn!(
@@ -203,10 +210,13 @@ pub fn lane_route_from_stream_event(stream_event: &StreamEvent) -> (String, Deco
     }
 }
 
-/// Returns whether the stream envelope id resolves to the same lane as the
+/// Returns whether the stream envelope id names the same schedule as the
 /// decoded payload schedule id.
+///
+/// The envelope id is the storage key when it comes from a delivered subject
+/// and the object id when it comes from a typed stream read.
 pub fn stream_routing_matches_payload(stream_event: &StreamEvent, change: &ScheduleChange) -> bool {
-    change.schedule_id().to_string() == stream_event.stream_id
+    ScheduleId::parse(&stream_event.stream_id).is_ok_and(|id| id == *change.schedule_id())
 }
 
 /// Decodes a fully materialized `v1::ScheduleEvent` into a schedule change.
@@ -245,6 +255,7 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
                 "occurrence_at",
             )?;
             Ok(ScheduleChange::OccurrenceRecorded {
+                expired: recorded.expired.unwrap_or_default(),
                 schedule_id,
                 occurrence_sequence,
                 occurrence_at,
@@ -332,9 +343,9 @@ pub(crate) fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, S
             )?;
             Ok(Schedule::At { at })
         }
-        ScheduleKind::Every(every) => {
+        ScheduleKind::Every(every_start) => {
             let duration = proto_duration_to_std(
-                every
+                every_start
                     .every
                     .as_option()
                     .ok_or(ScheduleEventDecodeError::MissingField { field: "every" })?,
@@ -342,7 +353,15 @@ pub(crate) fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, S
             )?;
             let every =
                 EveryDuration::new(duration).map_err(|source| ScheduleEventDecodeError::EveryDuration { source })?;
-            Ok(Schedule::Every { every })
+            let starts_at = every_start
+                .starts_at
+                .as_option()
+                .map(|timestamp| {
+                    EveryStartsAt::new(timestamp_to_datetime(timestamp, "every.starts_at")?)
+                        .map_err(|source| ScheduleEventDecodeError::EveryStartsAt { source })
+                })
+                .transpose()?;
+            Ok(Schedule::Every { every, starts_at })
         }
         ScheduleKind::Cron(cron) => {
             let expr = CronExpression::new(cron.expr.clone())

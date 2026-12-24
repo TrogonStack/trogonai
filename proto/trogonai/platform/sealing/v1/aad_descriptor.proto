@@ -1,0 +1,18 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "trogonai/platform/sealing/v1/aad_layout.proto";
+
+// Names the associated data layout and nothing else. The opener supplies the
+// context itself (ADR#0083 Decision 3).
+message AadDescriptor {
+  AadLayout layout = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}

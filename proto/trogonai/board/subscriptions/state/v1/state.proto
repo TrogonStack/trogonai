@@ -1,0 +1,9 @@
+edition = "2024";
+
+package trogonai.board.subscriptions.state.v1;
+
+// SubscriptionStateSnapshot is the complete rebuildable subscription state. An
+// absent position means the subscriber is not subscribed.
+message SubscriptionStateSnapshot {
+  uint64 position = 1;
+}

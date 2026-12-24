@@ -1,0 +1,59 @@
+enabled: false
+replicaCount: 1
+metricsPort: 8117
+# Set exactly one HTTPS origin. endpointDomain also permits subdomains.
+endpointOrigin: ""
+endpointDomain: ""
+credentialsSecret:
+  name: sandbox-docker-sandboxes
+  userKey: user
+  patKey: pat
+# Optional existing Secret for a NATS connection URL containing credentials.
+natsUrlSecret:
+  name: ""
+  key: url
+# Required for a custom NATS URL when global.networkPolicy.enabled is true.
+# Select sameRelease or configure destination CIDRs and/or a namespace with pod labels.
+natsEgress:
+  port: 4222
+  sameRelease: false
+  cidrs: []
+  namespace: ""
+  podLabels: {}
+workerId: ""
+maxLeases: 4
+bootTimeoutSeconds: 90
+# Creates every sandbox for one architecture, arm64 or amd64, and advertises that guest platform to the broker.
+# Leave it unset to let Docker choose and advertise none. Sets TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE.
+guestArchitecture: null
+stateDir: /var/lib/trogon-sandbox-docker-sandboxes/state
+persistence:
+  existingClaim: ""
+  mountPath: /var/lib/trogon-sandbox-docker-sandboxes
+startupProbe:
+  failureThreshold: 120
+terminationGracePeriodSeconds: 600
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+serviceImage:
+  repository: ""
+  tag: ""
+  digest: ""

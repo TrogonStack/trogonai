@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Leave the tailnet and stop the cache writer's tailscaled and bridge"
+set -euo pipefail
+
+exec "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/tasks/github/workflows/ci-bazel/tailnet-writer-cleanup"

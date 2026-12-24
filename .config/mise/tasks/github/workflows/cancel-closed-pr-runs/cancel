@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Cancel the unfinished original runs of a closed pull request"
+set -euo pipefail
+
+repo="repos/${GITHUB_REPOSITORY:?}"
+pr=$(jq -ce '.pull_request | select(.number and .head.repo.full_name and .head.ref and .head.sha and .closed_at)
+  | {number, created_at, closed_at, head: (.head | {ref, sha, repo: {full_name: .repo.full_name}})}' "${GITHUB_EVENT_PATH:?}")
+branch=$(jq -r '.head.ref' <<<"$pr")
+owner=$(jq -r '.head.repo.full_name | split("/")[0]' <<<"$pr")
+sha=$(jq -r '.head.sha' <<<"$pr")
+
+# GitHub can return an empty pull_requests array after merge. Only infer
+# ownership if this branch unambiguously identifies this one closure.
+same_closure() {
+  gh api --paginate -X GET "$repo/pulls" -f head="$owner:$branch" -f state=all -f per_page=100 |
+    jq -s --argjson pr "$pr" '
+      add | length == 1 and .[0].number == $pr.number and .[0].state == "closed" and
+      .[0].closed_at == $pr.closed_at and .[0].head.sha == $pr.head.sha and
+      .[0].head.repo.full_name == $pr.head.repo.full_name and .[0].head.ref == $pr.head.ref'
+}
+
+eligible() {
+  jq -r --argjson pr "$pr" --arg self "${GITHUB_RUN_ID:?}" '
+    select(.event == "pull_request" and .run_attempt == 1 and
+      .head_repository.full_name == $pr.head.repo.full_name and
+      .head_branch == $pr.head.ref and .head_sha == $pr.head.sha and
+      .created_at >= $pr.created_at and .created_at < $pr.closed_at and
+      (.id | tostring) != $self and .path != ".github/workflows/cancel-closed-pr-runs.yml" and
+      all(.pull_requests[]; .number == $pr.number) and
+      (.status | IN("queued", "pending", "waiting", "requested", "in_progress")))
+    | .id'
+}
+
+ids=$(gh api --paginate -X GET "$repo/actions/runs" -f event=pull_request -f head_sha="$sha" \
+  -f branch="$branch" -f per_page=100 | jq -c '.workflow_runs[]' | eligible)
+while read -r id; do
+  [[ -n "$id" ]] || continue
+  # A queued cleanup or a stale list must not cancel an intentional rerun.
+  closed=$(same_closure)
+  [[ "$closed" == true ]] || exit 0
+  current=$(gh api "$repo/actions/runs/$id" | eligible)
+  [[ "$current" == "$id" ]] || continue
+  if ! gh api -X POST "$repo/actions/runs/$id/cancel" --silent; then
+    current=$(gh api "$repo/actions/runs/$id" | eligible)
+    [[ -z "$current" ]] || exit 1
+  fi
+done <<<"$ids"

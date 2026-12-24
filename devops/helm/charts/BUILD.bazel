@@ -1,0 +1,13 @@
+# The chart files the sandbox crates' tests read at run time. The charts are
+# Helm sources, not Bazel packages, so one package owns every file listed here.
+filegroup(
+    name = "sandbox_chart_values",
+    srcs = glob(["trogon-sandbox-*/values.yaml"]),
+    visibility = ["//rsworkspace/crates/sandbox:__subpackages__"],
+)
+
+filegroup(
+    name = "sandbox_network_policies",
+    srcs = ["trogon-sandbox/templates/networkpolicies.yaml"],
+    visibility = ["//rsworkspace/crates/sandbox/trogon-sandbox-kubevirt-worker:__pkg__"],
+)

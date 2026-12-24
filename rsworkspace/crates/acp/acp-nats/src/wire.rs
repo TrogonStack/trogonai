@@ -40,29 +40,25 @@ pub fn decode_notification_params<Req: DeserializeOwned>(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Req, WireError> {
-    match decode(Direction::Request, Some(method), headers, body)? {
-        Message::Notification { params, .. } => serde_json::from_value(params).map_err(WireError::Deserialize),
-        _ => Err(WireError::UnexpectedMessage),
+    decode_params(method, headers, body, |message| match message {
+        Message::Notification { params, .. } => Some(params),
+        _ => None,
+    })
+}
+
+pub fn acp_request_id(id: &ResponseId) -> agent_client_protocol::v1::schema::RequestId {
+    match id {
+        ResponseId::Number(n) => agent_client_protocol::v1::schema::RequestId::Number(*n),
+        ResponseId::String(s) => agent_client_protocol::v1::schema::RequestId::Str(s.clone()),
+        ResponseId::Null => agent_client_protocol::v1::schema::RequestId::Null,
     }
 }
 
-pub fn merge_jsonrpc_headers(base: HeaderMap, overlay: HeaderMap) -> HeaderMap {
-    jsonrpc_nats::merge_jsonrpc_headers(base, overlay)
-}
-
-pub fn acp_request_id(id: &ResponseId) -> agent_client_protocol::schema::v1::RequestId {
+pub fn response_id_from_acp(id: &agent_client_protocol::v1::schema::RequestId) -> ResponseId {
     match id {
-        ResponseId::Number(n) => agent_client_protocol::schema::v1::RequestId::Number(*n),
-        ResponseId::String(s) => agent_client_protocol::schema::v1::RequestId::Str(s.clone()),
-        ResponseId::Null => agent_client_protocol::schema::v1::RequestId::Null,
-    }
-}
-
-pub fn response_id_from_acp(id: &agent_client_protocol::schema::v1::RequestId) -> ResponseId {
-    match id {
-        agent_client_protocol::schema::v1::RequestId::Number(n) => ResponseId::Number(*n),
-        agent_client_protocol::schema::v1::RequestId::Str(s) => ResponseId::String(s.clone()),
-        agent_client_protocol::schema::v1::RequestId::Null => ResponseId::Null,
+        agent_client_protocol::v1::schema::RequestId::Number(n) => ResponseId::Number(*n),
+        agent_client_protocol::v1::schema::RequestId::Str(s) => ResponseId::String(s.clone()),
+        agent_client_protocol::v1::schema::RequestId::Null => ResponseId::Null,
     }
 }
 
@@ -86,14 +82,13 @@ pub fn encode_success<Res: Serialize>(id: ResponseId, result: &Res) -> Result<En
 }
 
 /// Encode an agent error response (complete body; code projected to `Jsonrpc-Error-Code`).
-pub fn encode_agent_error(id: ResponseId, error: &agent_client_protocol::Error) -> Result<Encoded, WireError> {
-    encode(&Message::Error {
+pub fn encode_agent_error(id: ResponseId, error: &agent_client_protocol::Error) -> Encoded {
+    Encoded::from(&Message::Error {
         id,
         code: i32::from(error.code),
         message: error.message.clone(),
         data: error.data.clone(),
     })
-    .map_err(WireError::from)
 }
 
 /// Decode a JSON-RPC response into a typed result or structured agent error.
@@ -121,10 +116,21 @@ pub fn decode_request_params<Req: DeserializeOwned>(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Req, WireError> {
-    match decode(Direction::Request, Some(method), headers, body)? {
-        Message::Request { params, .. } => serde_json::from_value(params).map_err(WireError::Deserialize),
-        _ => Err(WireError::UnexpectedMessage),
-    }
+    decode_params(method, headers, body, |message| match message {
+        Message::Request { params, .. } => Some(params),
+        _ => None,
+    })
+}
+
+fn decode_params<Req: DeserializeOwned>(
+    method: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+    params: fn(Message) -> Option<serde_json::Value>,
+) -> Result<Req, WireError> {
+    let params =
+        params(decode(Direction::Request, Some(method), headers, body)?).ok_or(WireError::UnexpectedMessage)?;
+    serde_json::from_value(params).map_err(WireError::Deserialize)
 }
 
 /// Extract the response id from request headers for reply correlation.

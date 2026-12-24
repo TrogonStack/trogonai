@@ -1,0 +1,119 @@
+[
+  [
+    {
+      "type": "review_observed",
+      "data": {
+        "pull": "42:7",
+        "review": {
+          "review_id": 2,
+          "reviewer": "github:user:42",
+          "bot": false,
+          "state": "approved",
+          "commit_id": "head-1",
+          "submitted_at": "2026-12-02T09:00:30Z",
+          "delivery_id": "approval"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 4,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "reevaluation",
+        "outcome": "pending_verification",
+        "reason": "pending_verification",
+        "previous_status": null,
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "approval",
+        "observed_at_ms": 1796202030000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "pending:42:7:issue-1:approval"
+      }
+    }
+  ],
+  [
+    {
+      "type": "review_observed",
+      "data": {
+        "pull": "42:7",
+        "review": {
+          "review_id": 2,
+          "reviewer": "github:user:42",
+          "bot": false,
+          "state": "dismissed",
+          "commit_id": "head-1",
+          "submitted_at": "2026-12-02T09:00:30Z",
+          "delivery_id": "dismissal"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 6,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "reevaluation",
+        "outcome": "pending_verification",
+        "reason": "pending_verification",
+        "previous_status": null,
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "dismissal",
+        "observed_at_ms": 1796202030000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "pending:42:7:issue-1:dismissal"
+      }
+    }
+  ],
+  [
+    {
+      "type": "review_observed",
+      "data": {
+        "pull": "42:7",
+        "review": {
+          "review_id": 3,
+          "reviewer": "github:user:42",
+          "bot": false,
+          "state": "approved",
+          "commit_id": "head-1",
+          "submitted_at": "2026-12-02T09:00:30Z",
+          "delivery_id": "fresh-review"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 8,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "reevaluation",
+        "outcome": "pending_verification",
+        "reason": "pending_verification",
+        "previous_status": null,
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "fresh-review",
+        "observed_at_ms": 1796202030000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "pending:42:7:issue-1:fresh-review"
+      }
+    }
+  ]
+]

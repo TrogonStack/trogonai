@@ -1,0 +1,636 @@
+[
+  {
+    "name": "probe-complete-observation-with-authority-reference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "bindingId": {
+        "value": "binding-example"
+      },
+      "bindingConfigurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "authorityEvidenceRef": {
+        "receiptId": "receipt-example"
+      }
+    }
+  },
+  {
+    "name": "probe-model-access-purpose",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_MODEL_ACCESS",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "model": {
+        "value": "Example/Native:alias"
+      },
+      "apiFormat": "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+    }
+  },
+  {
+    "name": "probe-federation-purpose",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_FEDERATION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "probe-discovery-purpose",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_DISCOVERY",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "probe-failure-detail-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_FAILED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    },
+    "violations": [
+      "failure detail is present exactly"
+    ]
+  },
+  {
+    "name": "probe-failure-detail-for-failure-only",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "failure": {
+        "kind": "PROVIDER_PROBE_FAILURE_KIND_DEADLINE"
+      }
+    },
+    "violations": [
+      "failure detail is present exactly"
+    ]
+  },
+  {
+    "name": "probe-binding-connection-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "bindingId": {
+        "value": "binding-example"
+      },
+      "bindingConfigurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      }
+    },
+    "violations": [
+      "identifies its connection"
+    ]
+  },
+  {
+    "name": "probe-binding-digest-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "bindingId": {
+        "value": "binding-example"
+      }
+    },
+    "violations": [
+      "supplied together"
+    ]
+  },
+  {
+    "name": "probe-binding-identity-required-with-digest",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "bindingConfigurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      }
+    },
+    "violations": [
+      "supplied together"
+    ]
+  },
+  {
+    "name": "probe-evidence-cannot-complete-checking-status",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_CHECKING",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "authorityEvidenceRef": {
+        "receiptId": "receipt-example"
+      }
+    },
+    "violations": [
+      "cannot claim completed evidence"
+    ]
+  },
+  {
+    "name": "probe-unsupported-features-only-unsupported-status",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "unsupportedFeatures": [
+        {
+          "value": "example.future-feature"
+        }
+      ]
+    },
+    "violations": [
+      "only to unsupported probes"
+    ]
+  },
+  {
+    "name": "probe-status-unknown",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": 999,
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "probe-epoch-observation-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": false,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "1970-01-01T00:00:00Z"
+    },
+    "violations": [
+      "greater than"
+    ]
+  },
+  {
+    "name": "probe-status-not-run",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_NOT_RUN",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "probe-status-checking",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_CHECKING",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "probe-status-succeeded",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "probe-status-failed",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_FAILED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "failure": {
+        "kind": "PROVIDER_PROBE_FAILURE_KIND_AUTHENTICATION_REJECTED"
+      }
+    }
+  },
+  {
+    "name": "probe-status-unsupported",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "valid": true,
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_UNSUPPORTED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z",
+      "unsupportedFeatures": [
+        {
+          "value": "example.future-feature"
+        }
+      ]
+    }
+  },
+  {
+    "name": "probe-failure-kind-invalid-configuration",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_INVALID_CONFIGURATION"
+    }
+  },
+  {
+    "name": "probe-failure-kind-credential-unavailable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_CREDENTIAL_UNAVAILABLE"
+    }
+  },
+  {
+    "name": "probe-failure-kind-authentication-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_AUTHENTICATION_REJECTED"
+    }
+  },
+  {
+    "name": "probe-failure-kind-authorization-denied",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_AUTHORIZATION_DENIED"
+    }
+  },
+  {
+    "name": "probe-failure-kind-endpoint-unavailable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_ENDPOINT_UNAVAILABLE"
+    }
+  },
+  {
+    "name": "probe-failure-kind-deadline",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_DEADLINE"
+    }
+  },
+  {
+    "name": "probe-failure-kind-throttled",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_THROTTLED"
+    }
+  },
+  {
+    "name": "probe-failure-kind-model-unavailable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_MODEL_UNAVAILABLE"
+    }
+  },
+  {
+    "name": "probe-failure-kind-protocol-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_PROTOCOL_REJECTED"
+    }
+  },
+  {
+    "name": "probe-failure-kind-federation-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_FEDERATION_REJECTED"
+    }
+  },
+  {
+    "name": "probe-failure-kind-integrity",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeFailure",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_PROBE_FAILURE_KIND_INTEGRITY"
+    }
+  },
+  {
+    "name": "support-explicit-versions-and-capabilities",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": true,
+    "message": {
+      "specificationVersions": [
+        "1",
+        "future-supported-example"
+      ],
+      "supportedFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "example.future-feature"
+        }
+      ],
+      "apiFormats": [
+        "PROVIDER_API_FORMAT_SYSTEM_ONE",
+        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+      ],
+      "authenticationMethods": [
+        "PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION",
+        "PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH",
+        "PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL",
+        "PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION",
+        "PROVIDER_AUTHENTICATION_KIND_FEDERATION"
+      ],
+      "credentialPresentations": [
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_BEARER_TOKEN",
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_API_KEY_HEADER"
+      ],
+      "federationTargets": [
+        "PROVIDER_FEDERATION_TARGET_KIND_ANTHROPIC",
+        "PROVIDER_FEDERATION_TARGET_KIND_GOOGLE"
+      ]
+    }
+  },
+  {
+    "name": "support-version-list-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "at least 1"
+    ]
+  },
+  {
+    "name": "support-duplicate-version-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": false,
+    "message": {
+      "specificationVersions": [
+        "1",
+        "1"
+      ],
+      "supportedFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "example.future-feature"
+        }
+      ],
+      "apiFormats": [
+        "PROVIDER_API_FORMAT_SYSTEM_ONE",
+        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+      ],
+      "authenticationMethods": [
+        "PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION",
+        "PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH",
+        "PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL",
+        "PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION",
+        "PROVIDER_AUTHENTICATION_KIND_FEDERATION"
+      ],
+      "credentialPresentations": [
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_BEARER_TOKEN",
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_API_KEY_HEADER"
+      ],
+      "federationTargets": [
+        "PROVIDER_FEDERATION_TARGET_KIND_ANTHROPIC",
+        "PROVIDER_FEDERATION_TARGET_KIND_GOOGLE"
+      ]
+    },
+    "violations": [
+      "unique"
+    ]
+  },
+  {
+    "name": "support-duplicate-feature-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": false,
+    "message": {
+      "specificationVersions": [
+        "1",
+        "future-supported-example"
+      ],
+      "supportedFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ],
+      "apiFormats": [
+        "PROVIDER_API_FORMAT_SYSTEM_ONE",
+        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+      ],
+      "authenticationMethods": [
+        "PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION",
+        "PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH",
+        "PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL",
+        "PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION",
+        "PROVIDER_AUTHENTICATION_KIND_FEDERATION"
+      ],
+      "credentialPresentations": [
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_BEARER_TOKEN",
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_API_KEY_HEADER"
+      ],
+      "federationTargets": [
+        "PROVIDER_FEDERATION_TARGET_KIND_ANTHROPIC",
+        "PROVIDER_FEDERATION_TARGET_KIND_GOOGLE"
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "support-unknown-api-format-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": false,
+    "message": {
+      "specificationVersions": [
+        "1",
+        "future-supported-example"
+      ],
+      "supportedFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "example.future-feature"
+        }
+      ],
+      "apiFormats": [
+        999
+      ],
+      "authenticationMethods": [
+        "PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION",
+        "PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH",
+        "PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL",
+        "PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION",
+        "PROVIDER_AUTHENTICATION_KIND_FEDERATION"
+      ],
+      "credentialPresentations": [
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_BEARER_TOKEN",
+        "PROVIDER_CREDENTIAL_PRESENTATION_KIND_API_KEY_HEADER"
+      ],
+      "federationTargets": [
+        "PROVIDER_FEDERATION_TARGET_KIND_ANTHROPIC",
+        "PROVIDER_FEDERATION_TARGET_KIND_GOOGLE"
+      ]
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  }
+]

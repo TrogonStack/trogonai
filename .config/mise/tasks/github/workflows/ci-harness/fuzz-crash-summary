@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Tell the step summary how to keep the crash FUZZ_TARGET produced as a committed seed"
+set -euo pipefail
+
+target="${FUZZ_TARGET:?FUZZ_TARGET names the fuzz target}"
+
+{
+  echo "### Fuzz crash in \`${target}\`"
+  echo
+  echo "Download the \`harness-fuzz-crash-${target}\` artifact, then add the crash to the committed seeds:"
+  echo
+  echo '```sh'
+  echo "mise run harness:fuzz-promote ${target} <downloaded-artifact>/<crash-file> <short-bug-name>"
+  echo '```'
+} >> "${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is set by GitHub Actions}"

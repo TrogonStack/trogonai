@@ -1,0 +1,7 @@
+invoice_id,customer,invoice_date,terms,amount_usd,paid
+OPN-201,Halvard Supply,2026-03-05,Net 30,4120.00,no
+OPN-202,Brightwell Co,2026-04-02,Net 30,980.50,no
+OPN-203,Tamsin Labs,2026-04-10,Net 30,2210.00,no
+OPN-204,Orrin Freight,2026-03-20,Net 30,615.75,no
+OPN-205,Quill & Ash,2026-04-20,Net 30,3300.00,no
+OPN-206,Halvard Supply,2026-02-14,Net 30,1475.25,no

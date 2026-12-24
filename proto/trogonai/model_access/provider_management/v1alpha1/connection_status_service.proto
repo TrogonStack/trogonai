@@ -1,0 +1,64 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/lifecycle.proto";
+
+// The authenticated caller determines the tenant. Authorize the parent and
+// verify the connection belongs to it before returning its current status.
+service ProviderConnectionStatusService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Reads provider connection status for Provider Settings"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc GetConnectionStatus(GetConnectionStatusRequest) returns (GetConnectionStatusResponse);
+}
+
+message GetConnectionStatusRequest {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+}
+
+message GetConnectionStatusResponse {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionLifecycle lifecycle = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  uint64 revision = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}

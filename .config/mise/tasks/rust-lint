@@ -3,16 +3,18 @@
 #
 # Usage: mise run rust-lint
 #
-# Mirrors the `lint` job in .github/workflows/ci-rust.yml exactly, in order, so a
-# green run locally means a green lint job in CI. Each step prints PASS/FAIL on
-# its own line and the script stops at the first failure, so the offending gate
-# is unambiguous before you push. This exists because fixing one lint error and
+# Runs with Cargo the lint gates CI runs through Bazel (.github/workflows/ci-bazel.yml)
+# and Dylint (.github/workflows/ci-dylint.yml). Each step prints PASS/FAIL on its
+# own line and the script stops at the first failure, so the offending gate is
+# unambiguous before you push. This exists because fixing one lint error and
 # pushing only surfaces the next gate; run this to catch them all at once.
 set -u
 set -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 RSWS="$ROOT/rsworkspace"
+# shellcheck source=../lib/rustup-path.sh
+source "$ROOT/.config/mise/lib/rustup-path.sh"
 if ! cd "$RSWS"; then
     echo "Unable to enter workspace: $RSWS" >&2
     exit 1
@@ -36,27 +38,14 @@ step() {
     fi
 }
 
-# 1. Crate licenses: mirrors CI 'Enforce crate licenses'.
-step "license" python3 - <<'PY'
-import json, subprocess, sys, tomllib
-
-meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
-violations = []
-for pkg in meta["packages"]:
-    with open(pkg["manifest_path"], "rb") as manifest_file:
-        manifest = tomllib.load(manifest_file)
-    declared_license = manifest.get("package", {}).get("license")
-    if pkg.get("license") != "Apache-2.0" or declared_license != "Apache-2.0":
-        violations.append(f'{pkg["manifest_path"]}: license is {pkg.get("license") or "missing"}')
-
-if violations:
-    print('Every Rust crate must declare license = "Apache-2.0" in Cargo.toml.', file=sys.stderr)
-    print("\n".join(violations), file=sys.stderr)
-    sys.exit(1)
-PY
+# 1. Crate licenses: run the same check as Bazel.
+step "license" python3 "$ROOT/.config/bazel/rust_license_test.py" --manifest "$RSWS/Cargo.toml"
 
 # 2. TLS policy: mirrors CI 'Enforce TLS policy (ADR#0015)'.
 step "deny-bans" cargo deny check bans
+
+# Workspace pins: mirrors CI 'Validate Bazel packages and workflows'.
+step "workspace-pins" mise run --skip-tools rust:workspace-pins
 
 # 3. Formatting: mirrors CI 'Check formatting'.
 step "fmt-check" cargo fmt --all -- --check
@@ -103,13 +92,15 @@ if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
     step "policy-lint-components" rustup component add "${DYLINT_COMPONENTS[@]}" --toolchain "$DYLINT_TOOLCHAIN"
 fi
 
-# Mirrors CI 'Test repo Rust policy lints'.
-step "policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test' _ "$DYLINT_TOOLCHAIN"
+# Mirrors CI 'Check repo Rust policy lint crate builds from its lockfile'.
+step "policy-lint-lockfile-check" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo check --locked' _ "$DYLINT_TOOLCHAIN"
+
+ensure_wrapped_target
 
 # Mirrors CI 'Run repo Rust policy lints': note `--all-targets` so test-target
 # violations (inline test modules, function-local `use`, ...) are caught too.
-step "policy-lints" env -u RUSTUP_TOOLCHAIN RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" rustup run "$DYLINT_TOOLCHAIN" \
-    cargo dylint --all --workspace --no-deps -- --all-features --all-targets
+step "policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" rustup run "$DYLINT_TOOLCHAIN" \
+    python3 "$ROOT/.config/mise/lib/dylint-target-lock.py" cargo dylint --all --workspace --no-deps -- --all-features --all-targets
 
 # 5. clippy: mirrors CI 'Run clippy'.
 step "clippy" cargo clippy --all-targets --all-features

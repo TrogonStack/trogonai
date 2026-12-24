@@ -61,7 +61,7 @@ where
 
     let msg = tokio::time::timeout(
         timeout,
-        nats.request_with_headers(subject.to_string(), headers, encoded.body),
+        nats.request_with_headers_and_timeout(subject.to_string(), headers, encoded.body, timeout),
     )
     .await
     .map_err(|_| ClientError::Timeout {

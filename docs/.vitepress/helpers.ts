@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
+import type { MarkdownRenderer } from "vitepress";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { RELEASE_COMPONENTS, RELEASE_COMPONENT_LABELS } from "./theme/releaseComponents";
+import { compareReleaseNotes, parseReleaseNote, type ReleaseNote } from "./theme/releaseNote";
+import { compareVersions } from "./theme/releaseVersion";
 
 const AdrFrontmatter = z.object({
   number: z.string().regex(/^\d{4}$/),
@@ -64,6 +69,7 @@ const GLOSSARY_SECTION_ORDER = [
   "Protocols and transports",
   "Event sourcing and the decider",
   "Agent execution model",
+  "Third-party connections",
   "Channels and conversations",
   "Messaging and storage infrastructure",
   "WebAssembly execution",
@@ -206,4 +212,139 @@ function readTitle(filePath: string, content: string) {
 
 function parseAdrNumber(number: string) {
   return Number.parseInt(number, 10);
+}
+
+type ProductAreaRecord = {
+  link: string;
+  name: string;
+  order: number;
+};
+
+export async function readProductAreaRecords(rootDir: string): Promise<ProductAreaRecord[]> {
+  const productDir = path.join(rootDir, "product");
+  const entries = await fs.promises.readdir(productDir, { withFileTypes: true });
+  const pages = [
+    ...entries
+      .filter(isFile)
+      .map(toFileName)
+      .filter(isNonIndexMarkdownFile)
+      .map((fileName) => ({ filePath: path.join(productDir, fileName), link: `/product/${path.basename(fileName, ".md")}` })),
+    ...entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => ({ filePath: path.join(productDir, entry.name, "index.md"), link: `/product/${entry.name}/` }))
+      .filter((page) => fs.existsSync(page.filePath)),
+  ];
+
+  return pages
+    .map(({ filePath, link }) => {
+      const product = matter(fs.readFileSync(filePath, "utf-8")).data.product;
+
+      if (typeof product?.name !== "string" || typeof product?.order !== "number") {
+        throw new Error(`${filePath}\n\nProduct pages must set product.name and product.order in frontmatter.`);
+      }
+
+      return { link, name: product.name, order: product.order };
+    })
+    .sort((left, right) => left.order - right.order);
+}
+
+export function toProductNavItem(record: ProductAreaRecord) {
+  return { text: record.name, link: record.link };
+}
+
+function isNonIndexMarkdownFile(fileName: string) {
+  return path.extname(fileName) === ".md" && fileName !== "index.md";
+}
+
+const repositoryUrl = "https://github.com/TrogonStack/trogonai";
+
+/**
+ * Pages link to repository files outside `docs/` with plain relative paths, which GitHub resolves
+ * and the site cannot serve. The build turns those links into links to the same path on GitHub, so
+ * the source keeps no host or branch and VitePress never sees a dead link.
+ */
+export function linkRepositoryFiles(md: MarkdownRenderer, rootDir: string, ref: string): void {
+  const repoRoot = path.resolve(rootDir, "..");
+  md.core.ruler.push("repository_links", (state) => {
+    const page: string | undefined = state.env.relativePath;
+    if (!page) return;
+    for (const token of state.tokens) {
+      for (const child of token.children ?? []) {
+        if (child.type !== "link_open") continue;
+        const href = child.attrGet("href");
+        if (!href || /^[a-z][a-z0-9+.-]*:|^[#/]/i.test(href)) continue;
+        const hashAt = href.indexOf("#");
+        const beforeFragment = hashAt === -1 ? href : href.slice(0, hashAt);
+        const fragment = hashAt === -1 ? undefined : href.slice(hashAt + 1);
+        const queryAt = beforeFragment.indexOf("?");
+        const target = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+        const query = queryAt === -1 ? "" : beforeFragment.slice(queryAt);
+        const resolved = path.resolve(rootDir, path.dirname(page), target);
+        if (!path.relative(rootDir, resolved).startsWith("..")) continue;
+        const repoPath = path.relative(repoRoot, resolved);
+        if (repoPath.startsWith("..") || !fs.existsSync(resolved)) {
+          throw new Error(`${page}: ${href} does not point at a file in the repository`);
+        }
+        const kind = fs.statSync(resolved).isDirectory() ? "tree" : "blob";
+        const url = `${repositoryUrl}/${kind}/${ref}/${repoPath.split(path.sep).join("/")}${query}`;
+        child.attrSet("href", fragment === undefined ? url : `${url}#${fragment}`);
+      }
+    }
+  });
+}
+
+export function parseReleaseMarkdown(source: string, relativePath: string, markdown: string): ReleaseNote {
+  // YAML 1.2 keeps dates as strings so an impossible day cannot roll over before validation.
+  const { data } = matter(markdown, { engines: { yaml: (text: string) => parseYaml(text) } });
+  return parseReleaseNote(source, relativePath, data.release);
+}
+
+export async function readReleaseNotes(rootDir: string): Promise<ReleaseNote[]> {
+  const releasesDir = path.join(rootDir, "releases");
+  const entries = await fs.promises.readdir(releasesDir, { withFileTypes: true });
+  const notes: ReleaseNote[] = [];
+
+  for (const entry of entries.filter((candidate) => candidate.isDirectory())) {
+    const versions = await fs.promises.readdir(path.join(releasesDir, entry.name), { withFileTypes: true });
+
+    for (const version of versions.filter((candidate) => candidate.isDirectory() && candidate.name.startsWith("v"))) {
+      const filePath = path.join(releasesDir, entry.name, version.name, "index.md");
+
+      if (!fs.existsSync(filePath)) {
+        continue;
+      }
+
+      const relativePath = `releases/${entry.name}/${version.name}/index.md`;
+      notes.push(parseReleaseMarkdown(filePath, relativePath, fs.readFileSync(filePath, "utf-8")));
+    }
+  }
+
+  return notes.sort(compareReleaseNotes);
+}
+
+/**
+ * One collapsible entry per release component, which is the tag prefix in `<component>@v<version>`,
+ * holding its versions newest first. The first component starts open; VitePress opens any other
+ * one when the current page is among its versions.
+ */
+export function toReleaseSidebarGroups(notes: ReleaseNote[]) {
+  const components = RELEASE_COMPONENTS.filter((component) => notes.some((note) => note.component === component));
+
+  if (components.length === 0) {
+    return [];
+  }
+
+  return [
+    {
+      text: "Release notes",
+      items: components.map((component, index) => ({
+        text: RELEASE_COMPONENT_LABELS[component],
+        collapsed: index > 0,
+        items: notes
+          .filter((note) => note.component === component)
+          .sort((left, right) => compareVersions(right.version, left.version))
+          .map((note) => ({ text: `v${note.version}`, link: note.url, docFooterText: note.title })),
+      })),
+    },
+  ];
 }

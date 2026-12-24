@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check native Atlas storage keys and combined analysis through real binaries"
+set -euo pipefail
+
+exec mise run --skip-tools check:native-atlas-storage

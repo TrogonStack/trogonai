@@ -772,18 +772,6 @@ pub mod message_options {
         from_json: ::buffa::type_registry::any_from_json::<MetadataEntry>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::TemplateView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::TemplateOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::HelpLinkView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::HelpLinkOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::MetadataEntryView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::MetadataEntryOwnedView;
 }
 /// FieldOptions defines field-level options for error payload message fields.
 ///
@@ -937,18 +925,21 @@ impl ::buffa::Message for FieldOptions {
         self.value_policy = ::core::option::Option::None;
     }
 }
-impl<'de> serde::Deserialize<'de> for FieldOptions {
-    fn deserialize<D: serde::Deserializer<'de>>(
+impl<'de> ::serde::Deserialize<'de> for FieldOptions {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
         d: D,
     ) -> ::core::result::Result<Self, D::Error> {
         struct _V;
-        impl<'de> serde::de::Visitor<'de> for _V {
+        impl<'de> ::serde::de::Visitor<'de> for _V {
             type Value = FieldOptions;
-            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
                 f.write_str("struct FieldOptions")
             }
             #[allow(clippy::field_reassign_with_default)]
-            fn visit_map<A: serde::de::MapAccess<'de>>(
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(
                 self,
                 mut map: A,
             ) -> ::core::result::Result<FieldOptions, A::Error> {
@@ -963,9 +954,9 @@ impl<'de> serde::Deserialize<'de> for FieldOptions {
                         "visibility" => {
                             __f_visibility = Some({
                                 struct _S;
-                                impl<'de> serde::de::DeserializeSeed<'de> for _S {
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<Visibility>;
-                                    fn deserialize<D: serde::Deserializer<'de>>(
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
@@ -992,7 +983,7 @@ impl<'de> serde::Deserialize<'de> for FieldOptions {
                             if let Some(v) = v {
                                 if __oneof_value_policy.is_some() {
                                     return Err(
-                                        serde::de::Error::custom(
+                                        ::serde::de::Error::custom(
                                             "multiple oneof fields set for 'value_policy'",
                                         ),
                                     );
@@ -1016,7 +1007,7 @@ impl<'de> serde::Deserialize<'de> for FieldOptions {
                             if let Some(v) = v {
                                 if __oneof_value_policy.is_some() {
                                     return Err(
-                                        serde::de::Error::custom(
+                                        ::serde::de::Error::custom(
                                             "multiple oneof fields set for 'value_policy'",
                                         ),
                                     );
@@ -1027,7 +1018,7 @@ impl<'de> serde::Deserialize<'de> for FieldOptions {
                             }
                         }
                         _ => {
-                            map.next_value::<serde::de::IgnoredAny>()?;
+                            map.next_value::<::serde::de::IgnoredAny>()?;
                         }
                     }
                 }
@@ -1067,6 +1058,4 @@ pub mod field_options {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_options::ValuePolicy;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_options::ValuePolicy as ValuePolicyView;
 }
