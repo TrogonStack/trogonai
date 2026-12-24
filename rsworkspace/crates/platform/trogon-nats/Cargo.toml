@@ -32,7 +32,6 @@ testcontainers-modules = { workspace = true, optional = true }
 # Declared here as well as under `cfg(unix)` below: crate_universe resolves an optional dependency for Bazel only
 # when it is declared outside a target table, so Bazel would build this crate without `signal_hook`.
 signal-hook = { workspace = true, optional = true }
-libc = { workspace = true }
 rcgen = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 

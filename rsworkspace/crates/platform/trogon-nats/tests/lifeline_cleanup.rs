@@ -10,6 +10,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
 use std::time::{Duration, Instant};
 
 use testcontainers_modules::testcontainers::bollard::{
@@ -97,6 +100,7 @@ async fn spawn_child(mode: &str, directory: &Path) -> Result<(Child, PathBuf, Pa
         .env(RELEASE_FILE, &release_file)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
     Ok((child, ids_file, release_file))
@@ -159,7 +163,11 @@ async fn check_cleanup(kill: bool) -> Result<(), Box<dyn std::error::Error>> {
     let plain = create_container(&docker, &image, None).await?;
 
     if kill {
-        child.kill().await?;
+        let group = child.id().ok_or("child has no process id")? as i32;
+        // SAFETY: the child was started in its own process group above.
+        if unsafe { libc::killpg(group, libc::SIGKILL) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
         let _ = child.wait_with_output().await?;
     } else {
         std::fs::write(&release_file, b"go\n")?;
