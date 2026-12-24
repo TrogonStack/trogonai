@@ -23,6 +23,15 @@ export function populateNatsAdministrationInventory(now: Date = new Date()): Nat
       domain: 'platform',
       jetstreamEnabled: true,
     },
+    sections: [
+      { kind: 'operators', state: 'observed' },
+      { kind: 'accounts', state: 'stale' },
+      { kind: 'streams', state: 'observed' },
+      { kind: 'consumers', state: 'observed' },
+      { kind: 'key_value_buckets', state: 'observed_redacted' },
+      { kind: 'object_stores', state: 'stale' },
+      { kind: 'leaf_nodes', state: 'observed' },
+    ],
     resources: [
       {
         kind: 'server',

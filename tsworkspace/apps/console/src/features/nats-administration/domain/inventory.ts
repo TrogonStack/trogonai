@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 export const NATS_ADMINISTRATION_INVENTORY_CONTRACT_VERSION = 1;
 
-const identifier = z.string().min(1).max(128);
+const identifier = z.string().min(1).max(256);
+const resourceId = z.string().min(1).max(1_024);
+const byteLimit = z.union([z.literal(-1), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)]);
 const instant = z
   .string()
   .datetime()
@@ -36,18 +38,19 @@ const redactedFields = z
   .refine((fields) => new Set(fields).size === fields.length, { message: 'redacted fields must be unique' });
 
 // Configured is present in platform configuration but has not been observed yet.
-// Observed, validated, stale and redacted all retain their observation time.
+// Observation evidence is optional because the current RPC reports section state
+// without observation timestamps. Local fixtures may still carry those values.
 export const natsAdministrationResourceStateSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('configured'), configuredAt: instant }),
-  z.strictObject({ kind: z.literal('observed'), observedAt: instant }),
-  z.strictObject({ kind: z.literal('validated'), observedAt: instant, validatedAt: instant }),
-  z.strictObject({ kind: z.literal('stale'), observedAt: instant, staleSince: instant }),
+  z.strictObject({ kind: z.literal('observed'), observedAt: instant.optional() }),
+  z.strictObject({ kind: z.literal('validated'), observedAt: instant.optional(), validatedAt: instant.optional() }),
+  z.strictObject({ kind: z.literal('stale'), observedAt: instant.optional(), staleSince: instant.optional() }),
   z.strictObject({
     kind: z.literal('unavailable'),
     reason: z.enum(['connection', 'authorization', 'timeout', 'invalid_response']),
     lastObservedAt: instant.optional(),
   }),
-  z.strictObject({ kind: z.literal('redacted'), observedAt: instant, fields: redactedFields }),
+  z.strictObject({ kind: z.literal('redacted'), observedAt: instant.optional(), fields: redactedFields.optional() }),
 ]);
 
 export type NatsAdministrationResourceState = z.output<typeof natsAdministrationResourceStateSchema>;
@@ -67,17 +70,70 @@ const environmentHealth = z.strictObject({
   jetstreamEnabled: z.boolean(),
 });
 
+export const natsAdministrationInventorySectionKinds = [
+  'operators',
+  'accounts',
+  'streams',
+  'consumers',
+  'key_value_buckets',
+  'object_stores',
+  'leaf_nodes',
+] as const;
+
+export type NatsAdministrationInventorySectionKind = (typeof natsAdministrationInventorySectionKinds)[number];
+export type NatsAdministrationInventorySectionState =
+  | 'observed'
+  | 'observed_redacted'
+  | 'stale'
+  | 'unavailable'
+  | 'unspecified';
+
+const inventorySection = z.strictObject({
+  kind: z.enum(natsAdministrationInventorySectionKinds),
+  state: z.enum(['observed', 'observed_redacted', 'stale', 'unavailable', 'unspecified']),
+  reason: z.enum(['connection', 'authorization', 'timeout', 'invalid_response']).optional(),
+});
+
+const inventorySections = z
+  .array(inventorySection)
+  .length(natsAdministrationInventorySectionKinds.length)
+  .superRefine((sections, context) => {
+    const kinds = sections.map((section) => section.kind);
+    if (new Set(kinds).size !== kinds.length) {
+      context.addIssue({ code: 'custom', path: ['sections'], message: 'inventory section kinds must be unique' });
+      return;
+    }
+    for (const [index, section] of sections.entries()) {
+      if (section.state === 'unavailable' && section.reason === undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['sections', index, 'reason'],
+          message: 'unavailable inventory sections require a reason',
+        });
+      }
+      if (section.state !== 'unavailable' && section.reason !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['sections', index, 'reason'],
+          message: 'only unavailable inventory sections may report a reason',
+        });
+      }
+    }
+  });
+
+export type NatsAdministrationInventorySection = z.output<typeof inventorySection>;
+
 const resource = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('server'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     address: serverAddress,
     state: resourceState,
   }),
   z.strictObject({
     kind: z.literal('operator'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     publicKey: z.string().min(1).max(256),
     issuer: z.string().max(256),
@@ -86,9 +142,9 @@ const resource = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('account'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
-    operatorId: identifier,
+    operatorId: identifier.optional(),
     isSystem: z.boolean(),
     expired: z.boolean(),
     complete: z.boolean(),
@@ -100,21 +156,21 @@ const resource = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('user'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     accountId: identifier,
     state: resourceState,
   }),
   z.strictObject({
     kind: z.literal('credential'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     mode: z.enum(['none', 'credentials_file', 'jwt_and_seed', 'nkey', 'token']),
     state: resourceState,
   }),
   z.strictObject({
     kind: z.literal('stream'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     environmentId: identifier,
     subjects: z.array(z.string().min(1).max(512)).max(1_000),
@@ -127,9 +183,9 @@ const resource = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('consumer'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
-    streamId: identifier,
+    streamId: resourceId,
     ackPending: z.number().int().nonnegative(),
     redelivered: z.number().int().nonnegative(),
     waiting: z.number().int().nonnegative(),
@@ -142,34 +198,34 @@ const resource = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('key_value_bucket'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     environmentId: identifier,
     description: z.string().max(1_024),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
     history: z.number().int().nonnegative(),
-    maxBytes: z.number().int().nonnegative(),
+    maxBytes: byteLimit,
     storage: z.enum(['file', 'memory']),
     replicas: z.number().int().min(1).max(255),
     state: resourceState,
   }),
   z.strictObject({
     kind: z.literal('object_store'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     environmentId: identifier,
     description: z.string().max(1_024),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
-    maxBytes: z.number().int().nonnegative(),
+    maxBytes: byteLimit,
     storage: z.enum(['file', 'memory']),
     replicas: z.number().int().min(1).max(255),
     state: resourceState,
   }),
   z.strictObject({
     kind: z.literal('leaf_node'),
-    id: identifier,
+    id: resourceId,
     displayName: identifier,
     serverId: identifier,
     accountId: identifier,
@@ -195,6 +251,7 @@ export const natsAdministrationInventorySchema = z
     mode: z.literal('read-only'),
     generatedAt: instant,
     health: environmentHealth,
+    sections: inventorySections,
     resources: z.array(resource).max(10_000),
   })
   .superRefine((inventory, context) => {
@@ -210,7 +267,7 @@ export const natsAdministrationInventorySchema = z
     const servers = new Set([inventory.health.serverId]);
     const streams = new Set(inventory.resources.filter((entry) => entry.kind === 'stream').map((entry) => entry.id));
     for (const [index, entry] of inventory.resources.entries()) {
-      if (entry.kind === 'account' && !operators.has(entry.operatorId)) {
+      if (entry.kind === 'account' && entry.operatorId !== undefined && !operators.has(entry.operatorId)) {
         context.addIssue({
           code: 'custom',
           path: ['resources', index, 'operatorId'],

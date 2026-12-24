@@ -50,15 +50,17 @@ export function natsResourceEvidence(state: NatsAdministrationResourceState): st
     case 'configured':
       return `Configured ${instant(state.configuredAt)}`;
     case 'observed':
-      return `Observed ${instant(state.observedAt)}`;
+      return state.observedAt ? `Observed ${instant(state.observedAt)}` : 'Observation time not reported';
     case 'validated':
-      return `Validated ${instant(state.validatedAt)}`;
+      return state.validatedAt
+        ? `Validated ${instant(state.validatedAt)}`
+        : 'Validation time not reported';
     case 'stale':
-      return `Stale since ${instant(state.staleSince)}`;
+      return state.staleSince ? `Stale since ${instant(state.staleSince)}` : 'Stale since unknown';
     case 'unavailable':
       return state.lastObservedAt ? `Last observed ${instant(state.lastObservedAt)}` : 'No observation retained';
     case 'redacted':
-      return `Observed ${instant(state.observedAt)}`;
+      return state.observedAt ? `Observed ${instant(state.observedAt)}` : 'Redacted observation';
   }
 }
 
@@ -69,7 +71,7 @@ export function natsResourceScope(resource: NatsAdministrationResource): string 
     case 'operator':
       return 'Operator';
     case 'account':
-      return `Operator ${resource.operatorId}`;
+      return resource.operatorId ? `Operator ${resource.operatorId}` : 'Operator unknown';
     case 'user':
       return `Account ${resource.accountId}`;
     case 'credential':
@@ -102,9 +104,9 @@ export function natsResourceDetails(resource: NatsAdministrationResource): strin
     case 'consumer':
       return `${count(resource.ackPending)} ack pending · ${count(resource.waiting)} waiting`;
     case 'key_value_bucket':
-      return `${count(resource.messages)} entries · history ${resource.history}`;
+      return `${count(resource.messages)} messages · history ${resource.history}`;
     case 'object_store':
-      return `${count(resource.messages)} objects · ${bytes(resource.bytes)}`;
+      return `${count(resource.messages)} messages · ${bytes(resource.bytes)}`;
     case 'leaf_node':
       return `${count(resource.subscriptions)} subscriptions`;
   }

@@ -20,9 +20,11 @@ export class InMemoryNatsAdministrationClient implements NatsAdministrationClien
   }
 
   async loadInventory(environmentId: string): Promise<NatsAdministrationInventory> {
-    void environmentId;
     if (this.authorization.kind === 'denied') {
       throw new NatsAdministrationFault(this.authorization.reason === 'forbidden' ? 'FORBIDDEN' : 'UNAUTHENTICATED');
+    }
+    if (environmentId !== this.inventory.health.environmentId) {
+      throw new NatsAdministrationFault('FORBIDDEN');
     }
     return structuredClone(this.inventory);
   }

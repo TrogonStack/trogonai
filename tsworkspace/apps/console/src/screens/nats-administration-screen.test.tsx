@@ -39,6 +39,8 @@ describe('NATS Administration', () => {
       expect(within(table).getByText(name)).toBeInTheDocument();
     }
     expect(within(table).getByText('nats://<redacted>@nats-secondary.internal:4222')).toBeInTheDocument();
+    expect(within(table).getByText('72 messages · history 10')).toBeInTheDocument();
+    expect(within(table).getByText('46 messages · 18 MiB')).toBeInTheDocument();
     expect(screen.queryByText(/operator:credential/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Redacted').length).toBeGreaterThan(0);
     expect(screen.getAllByText(/seed|jwt|token/).length).toBeGreaterThan(0);
@@ -68,6 +70,13 @@ describe('NATS Administration', () => {
     table = screen.getByRole('table', { name: 'NATS inventory' });
     expect(within(table).getByText('Artifact store')).toBeInTheDocument();
     expect(within(table).queryByText('Main operator')).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText('Search NATS inventory'));
+    await user.type(screen.getByLabelText('Search NATS inventory'), 'stale');
+    table = screen.getByRole('table', { name: 'NATS inventory' });
+    expect(within(table).getByText('Platform account')).toBeInTheDocument();
+    expect(within(table).getByText('Platform settings')).toBeInTheDocument();
+    expect(within(table).queryByText('Main operator')).not.toBeInTheDocument();
   });
 
   it('shows an explicit empty inventory state', async () => {
@@ -78,6 +87,23 @@ describe('NATS Administration', () => {
     expect(await screen.findByText('No NATS inventory yet')).toBeInTheDocument();
     expect(screen.getByText('0 of 0 resources')).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'NATS inventory' })).not.toBeInTheDocument();
+  });
+
+  it('identifies an unavailable section even when it returned no rows', async () => {
+    const source = populateNatsAdministrationInventory();
+    const inventory = {
+      ...source,
+      resources: [],
+      sections: source.sections.map((section) =>
+        section.kind === 'streams' ? { ...section, state: 'unavailable' as const, reason: 'connection' as const } : section,
+      ),
+    };
+    const backend = createFakeBackend({ natsAdministration: { inventory } });
+    renderApp('/nats-administration', backend, ['nats-administration']);
+
+    expect(await screen.findByText('No NATS inventory yet')).toBeInTheDocument();
+    expect(screen.getAllByText('Unavailable sections: Streams (connection)').length).toBeGreaterThan(0);
+    expect(screen.getByText('0 of 0 resources')).toBeInTheDocument();
   });
 
   it('shows an authorization-denied state without inventory', async () => {

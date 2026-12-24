@@ -27,13 +27,18 @@ export async function fetchNatsAdministrationInventory(
   environmentId: string,
   signal?: AbortSignal,
 ): Promise<NatsAdministrationInventory> {
+  let response: Awaited<ReturnType<typeof inventoryClient.getEnvironmentInventory>>;
   try {
-    const response = await inventoryClient.getEnvironmentInventory({ environmentId }, { signal, timeoutMs: 15_000 });
-    return natsAdministrationInventoryFromProtobuf(response);
+    response = await inventoryClient.getEnvironmentInventory({ environmentId }, { signal, timeoutMs: 15_000 });
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof NatsAdministrationFault) throw error;
     throw new NatsAdministrationFault(connectFault(error));
+  }
+  try {
+    return natsAdministrationInventoryFromProtobuf(response);
+  } catch {
+    throw new NatsAdministrationFault('INVALID_RESPONSE');
   }
 }
 

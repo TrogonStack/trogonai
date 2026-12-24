@@ -49,6 +49,7 @@ export function consoleFeatures(
 ): ReadonlySet<DashboardFeature> {
   const supported: DashboardFeature[] = ['provider-settings'];
   if (backend === 'relay' || (backend === 'compose' && boardAvailable)) supported.push('board');
+  if (backend === 'relay') supported.push('nats-administration');
   if (backend !== 'relay') supported.push('request-history');
   if (backend === 'compose') supported.push('gateway', 'worker-access', 'setup', 'sample-dashboard');
   const enabled: DashboardFeature[] = configured.has('provider-settings')

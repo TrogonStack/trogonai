@@ -11,7 +11,10 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import type { NatsAdministrationResource } from '@/features/nats-administration/domain/inventory';
+import type {
+  NatsAdministrationResource,
+  NatsAdministrationInventorySectionKind,
+} from '@/features/nats-administration/domain/inventory';
 import { useNatsAdministrationInventoryQuery } from '@/features/nats-administration/queries';
 import {
   natsInventorySection,
@@ -33,8 +36,18 @@ const sectionLabels: Record<NatsInventorySection, string> = {
   leaf: 'Leaf',
 };
 
-function RedactedFields({ fields }: { fields: readonly string[] }) {
-  if (fields.length === 0) return null;
+const inventorySectionKindLabels: Record<NatsAdministrationInventorySectionKind, string> = {
+  operators: 'Operators',
+  accounts: 'Accounts',
+  streams: 'Streams',
+  consumers: 'Consumers',
+  key_value_buckets: 'KV buckets',
+  object_stores: 'Object Stores',
+  leaf_nodes: 'Leaf nodes',
+};
+
+function RedactedFields({ fields }: { fields?: readonly string[] }) {
+  if (!fields || fields.length === 0) return null;
   return (
     <span className="flex flex-wrap gap-1">
       {fields.map((field) => (
@@ -95,16 +108,20 @@ function NatsAdministrationInventoryScreen({ environmentId }: { environmentId: s
   const inventory = query.data;
   const resources = inventory?.resources ?? [];
   const summary = inventory ? summarizeNatsInventory(inventory) : undefined;
+  const unavailableSections = inventory?.sections.filter((section) => section.state === 'unavailable') ?? [];
   const visible = resources.filter((resource) => {
     if (section !== 'all' && natsInventorySection(resource) !== section) return false;
     const needle = search.trim().toLowerCase();
     if (needle === '') return true;
+    const state = natsResourceStateView(resource.state);
     return [
       resource.displayName,
       resource.id,
       natsResourceKindLabels[resource.kind],
       natsResourceScope(resource),
       natsResourceDetails(resource),
+      state.label,
+      resource.state.kind,
     ]
       .join(' ')
       .toLowerCase()
@@ -196,13 +213,26 @@ function NatsAdministrationInventoryScreen({ environmentId }: { environmentId: s
               led="[--led:var(--primary)]"
             />
           </StatStrip>
-          {summary && summary.attention > 0 ? (
+          {summary && (summary.attention > 0 || unavailableSections.length > 0) ? (
             <div
               role="status"
-              className="border-warning/35 bg-warning-soft text-warning-ink flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px]"
+              className="border-warning/35 bg-warning-soft text-warning-ink flex flex-col gap-1 rounded-lg border px-3 py-2 text-[13px]"
             >
-              <TriangleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
-              {summary.attention} resources are stale or unavailable.
+              <span className="flex items-center gap-2">
+                <TriangleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+                {summary.attention} resources are stale or unavailable.
+              </span>
+              {unavailableSections.length > 0 ? (
+                <span>
+                  Unavailable sections:{' '}
+                  {unavailableSections
+                    .map(
+                      (section) =>
+                        `${inventorySectionKindLabels[section.kind]} (${section.reason ?? 'invalid_response'})`,
+                    )
+                    .join(' · ')}
+                </span>
+              ) : null}
             </div>
           ) : null}
           <section aria-label="NATS inventory" className="border-border bg-card overflow-hidden rounded-lg border">
@@ -236,7 +266,14 @@ function NatsAdministrationInventoryScreen({ environmentId }: { environmentId: s
                 title={resources.length === 0 ? 'No NATS inventory yet' : 'No matching resources'}
                 message={
                   resources.length === 0
-                    ? 'The Console server returned no read-only resources for this environment.'
+                    ? unavailableSections.length > 0
+                      ? `Unavailable sections: ${unavailableSections
+                          .map(
+                            (section) =>
+                              `${inventorySectionKindLabels[section.kind]} (${section.reason ?? 'invalid_response'})`,
+                          )
+                          .join(' · ')}`
+                      : 'The Console server returned no read-only resources for this environment.'
                     : 'Try another search or choose a different inventory section.'
                 }
               />

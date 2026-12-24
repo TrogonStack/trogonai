@@ -12,6 +12,41 @@ describe('NATS Administration inventory contract', () => {
     expect(parseNatsAdministrationInventory(wire)).toEqual(fixture);
   });
 
+  it('accepts the RPC identifier limits, composite ids, unlimited limits and unknown ownership', () => {
+    const accepted = structuredClone(wire) as typeof fixture & {
+      resources: { kind: string; id: string; operatorId?: string; maxBytes?: number }[];
+    };
+    accepted.health.environmentId = 'e'.repeat(256);
+    for (const resource of accepted.resources) {
+      if ('environmentId' in resource) resource.environmentId = 'e'.repeat(256);
+    }
+    const account = accepted.resources.find((resource) => resource.kind === 'account')!;
+    account.id = 'a'.repeat(256);
+    delete account.operatorId;
+    for (const resource of accepted.resources) {
+      if (resource.kind === 'user' || resource.kind === 'leaf_node') resource.accountId = 'a'.repeat(256);
+    }
+    const consumer = accepted.resources.find((resource) => resource.kind === 'consumer')!;
+    consumer.id = `stream:${'s'.repeat(256)}:${'c'.repeat(256)}`;
+    const bucket = accepted.resources.find((resource) => resource.kind === 'key_value_bucket')!;
+    bucket.maxBytes = -1;
+
+    expect(() => parseNatsAdministrationInventory(accepted)).not.toThrow();
+  });
+
+  it('requires one complete section record for every inventory section', () => {
+    const sections = structuredClone(wire) as typeof fixture & {
+      sections: { kind: string; state: string; reason?: string }[];
+    };
+    sections.sections[2] = { kind: 'streams', state: 'unavailable' };
+    expect(() => parseNatsAdministrationInventory(sections)).toThrow(
+      /unavailable inventory sections require a reason/,
+    );
+
+    sections.sections[2] = { kind: 'streams', state: 'unavailable', reason: 'connection' };
+    expect(() => parseNatsAdministrationInventory(sections)).not.toThrow();
+  });
+
   it('represents every public state without inventing a success state', () => {
     const states = fixture.resources.map((resource) => resource.state.kind).sort();
     expect(new Set(states)).toEqual(

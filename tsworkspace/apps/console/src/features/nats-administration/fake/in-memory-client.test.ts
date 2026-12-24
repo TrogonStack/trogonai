@@ -34,6 +34,12 @@ describe('in-memory NATS Administration client', () => {
     },
   );
 
+  it('rejects an environment that the fake backend is not configured to serve', async () => {
+    const client = new InMemoryNatsAdministrationClient({ clock: () => now });
+    const fault = await rejection(client.loadInventory('staging'));
+    expect(fault.reason).toBe('FORBIDDEN');
+  });
+
   it('exposes only the read operation', () => {
     const client = new InMemoryNatsAdministrationClient();
     const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(client)).filter((name) => name !== 'constructor');

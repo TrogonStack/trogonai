@@ -4,7 +4,8 @@ import {
   NATS_ADMINISTRATION_INVENTORY_CONTRACT_VERSION,
   type NatsAdministrationEnvironmentHealthState,
   type NatsAdministrationInventory,
-  type NatsAdministrationRedactedField,
+  type NatsAdministrationInventorySection,
+  type NatsAdministrationInventorySectionKind,
   type NatsAdministrationResource,
   type NatsAdministrationResourceState,
   type NatsAdministrationUnavailableReason,
@@ -25,8 +26,6 @@ export function natsAdministrationInventoryFromProtobuf(
   const keyValueBuckets = required(response.keyValueBuckets, 'key value buckets');
   const objectStores = required(response.objectStores, 'object stores');
   const leafNodes = required(response.leafNodes, 'leaf nodes');
-  const parentOperator = operators.operators[0]?.publicKey;
-
   const resources: NatsAdministrationResource[] = [
     ...operators.operators.map(
       (operator): NatsAdministrationResource => ({
@@ -36,7 +35,7 @@ export function natsAdministrationInventoryFromProtobuf(
         publicKey: operator.publicKey,
         issuer: operator.issuer,
         expiresAt: unixDate(operator.expiresAtUnixSeconds),
-        state: sectionState(operators.section, now, ['jwt']),
+        state: resourceState(operators.section),
       }),
     ),
     ...accounts.accounts.map(
@@ -44,7 +43,6 @@ export function natsAdministrationInventoryFromProtobuf(
         kind: 'account',
         id: account.accountId,
         displayName: account.name || account.accountId,
-        operatorId: required(parentOperator, 'account parent operator'),
         isSystem: account.isSystem,
         expired: account.expired,
         complete: account.complete,
@@ -52,13 +50,13 @@ export function natsAdministrationInventoryFromProtobuf(
         leafnodeConnections: count(account.leafnodeConnections),
         clientConnections: count(account.clientConnections),
         subscriptions: count(account.subscriptions),
-        state: sectionState(accounts.section, now, ['jwt']),
+        state: resourceState(accounts.section),
       }),
     ),
     ...streams.streams.map(
       (stream): NatsAdministrationResource => ({
         kind: 'stream',
-        id: stream.name,
+        id: `stream:${stream.name}`,
         displayName: stream.name,
         environmentId: health.environmentId,
         subjects: stream.subjects,
@@ -67,15 +65,15 @@ export function natsAdministrationInventoryFromProtobuf(
         consumerCount: stream.consumerCount,
         storage: storage(stream.storage),
         replicas: stream.replicas,
-        state: sectionState(streams.section, now, ['token']),
+        state: resourceState(streams.section),
       }),
     ),
     ...consumers.consumers.map(
       (consumer): NatsAdministrationResource => ({
         kind: 'consumer',
-        id: `${consumer.streamName}:${consumer.name}`,
+        id: `consumer:${consumer.streamName}:${consumer.name}`,
         displayName: consumer.name,
-        streamId: consumer.streamName,
+        streamId: `stream:${consumer.streamName}`,
         ackPending: count(consumer.ackPending),
         redelivered: count(consumer.redelivered),
         waiting: count(consumer.waiting),
@@ -84,38 +82,38 @@ export function natsAdministrationInventoryFromProtobuf(
         deliveredStreamSequence: count(consumer.deliveredStreamSequence),
         ackFloorConsumerSequence: count(consumer.ackFloorConsumerSequence),
         ackFloorStreamSequence: count(consumer.ackFloorStreamSequence),
-        state: sectionState(consumers.section, now, ['token']),
+        state: resourceState(consumers.section),
       }),
     ),
     ...keyValueBuckets.buckets.map(
       (bucket): NatsAdministrationResource => ({
         kind: 'key_value_bucket',
-        id: bucket.bucket,
+        id: `kv:${bucket.bucket}`,
         displayName: bucket.bucket,
         environmentId: health.environmentId,
         description: bucket.description,
         messages: count(bucket.messages),
         bytes: count(bucket.bytes),
         history: count(bucket.history),
-        maxBytes: count(bucket.maxBytes),
+        maxBytes: byteLimit(bucket.maxBytes),
         storage: storage(bucket.storage),
         replicas: bucket.replicas,
-        state: sectionState(keyValueBuckets.section, now, ['token']),
+        state: resourceState(keyValueBuckets.section),
       }),
     ),
     ...objectStores.objectStores.map(
       (store): NatsAdministrationResource => ({
         kind: 'object_store',
-        id: store.bucket,
+        id: `object-store:${store.bucket}`,
         displayName: store.bucket,
         environmentId: health.environmentId,
         description: store.description,
         messages: count(store.messages),
         bytes: count(store.bytes),
-        maxBytes: count(store.maxBytes),
+        maxBytes: byteLimit(store.maxBytes),
         storage: storage(store.storage),
         replicas: store.replicas,
-        state: sectionState(objectStores.section, now, ['token']),
+        state: resourceState(objectStores.section),
       }),
     ),
     ...leafNodes.leafNodes.map(
@@ -135,7 +133,7 @@ export function natsAdministrationInventoryFromProtobuf(
         cluster: health.cluster,
         domain: health.domain,
         subscriptions: count(leaf.subscriptions),
-        state: sectionState(leafNodes.section, now, ['credentials_file']),
+        state: resourceState(leafNodes.section),
       }),
     ),
   ];
@@ -156,6 +154,15 @@ export function natsAdministrationInventoryFromProtobuf(
           domain: health.domain,
           jetstreamEnabled: health.jetstreamEnabled,
         },
+        sections: [
+          inventorySection('operators', operators.section),
+          inventorySection('accounts', accounts.section),
+          inventorySection('streams', streams.section),
+          inventorySection('consumers', consumers.section),
+          inventorySection('key_value_buckets', keyValueBuckets.section),
+          inventorySection('object_stores', objectStores.section),
+          inventorySection('leaf_nodes', leafNodes.section),
+        ],
         resources,
       }),
     ),
@@ -167,21 +174,35 @@ function required<T>(value: T | undefined, name: string): T {
   return value;
 }
 
-function sectionState(
+function inventorySection(
+  kind: NatsAdministrationInventorySectionKind,
   section: natsAdministration.InventorySection | undefined,
-  now: Date,
-  fields: readonly NatsAdministrationRedactedField[],
-): NatsAdministrationResourceState {
+): NatsAdministrationInventorySection {
   const state = section?.state ?? natsAdministration.InventorySectionState.UNSPECIFIED;
   switch (state) {
     case natsAdministration.InventorySectionState.OBSERVED:
-      return { kind: 'observed', observedAt: now };
+      return { kind, state: 'observed' };
     case natsAdministration.InventorySectionState.OBSERVED_REDACTED:
-      return { kind: 'redacted', observedAt: now, fields: [...fields] };
+      return { kind, state: 'observed_redacted' };
     case natsAdministration.InventorySectionState.STALE:
-      return { kind: 'stale', observedAt: now, staleSince: now };
+      return { kind, state: 'stale' };
     case natsAdministration.InventorySectionState.UNAVAILABLE:
-      return { kind: 'unavailable', reason: unavailableReason(section?.reason ?? ''), lastObservedAt: now };
+      return { kind, state: 'unavailable', reason: unavailableReason(section?.reason ?? '') };
+    default:
+      return { kind, state: 'unspecified' };
+  }
+}
+
+function resourceState(section: natsAdministration.InventorySection | undefined): NatsAdministrationResourceState {
+  switch (section?.state ?? natsAdministration.InventorySectionState.UNSPECIFIED) {
+    case natsAdministration.InventorySectionState.OBSERVED:
+      return { kind: 'observed' };
+    case natsAdministration.InventorySectionState.OBSERVED_REDACTED:
+      return { kind: 'redacted' };
+    case natsAdministration.InventorySectionState.STALE:
+      return { kind: 'stale' };
+    case natsAdministration.InventorySectionState.UNAVAILABLE:
+      return { kind: 'unavailable', reason: unavailableReason(section?.reason ?? '') };
     default:
       return { kind: 'unavailable', reason: 'invalid_response' };
   }
@@ -189,7 +210,7 @@ function sectionState(
 
 function unavailableReason(reason: string): NatsAdministrationUnavailableReason {
   if (/authorization|denied/i.test(reason)) return 'authorization';
-  if (/timeout/i.test(reason)) return 'timeout';
+  if (/timeout|timed out/i.test(reason)) return 'timeout';
   if (/connection|unavailable/i.test(reason)) return 'connection';
   return 'invalid_response';
 }
@@ -215,6 +236,11 @@ function count(value: bigint): number {
     throw new Error('NATS inventory returned an unsafe count.');
   }
   return Number(value);
+}
+
+function byteLimit(value: bigint): number {
+  if (value === -1n) return -1;
+  return count(value);
 }
 
 function unixDate(seconds: bigint): Date | undefined {

@@ -204,6 +204,15 @@ describe('NATS Administration Connect client', () => {
     expect((await rejection(fetchNatsAdministrationInventory('production'))).reason).toBe('UNAVAILABLE');
   });
 
+  it('maps a successful RPC with invalid inventory data to INVALID_RESPONSE', async () => {
+    const invalidStorage = create(natsAdministration.GetEnvironmentInventoryResponseSchema, response);
+    invalidStorage.streams!.streams[0]!.storage = 'quarantine';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(protoResponse(invalidStorage)));
+
+    const fault = await rejection(fetchNatsAdministrationInventory('production'));
+    expect(fault.reason).toBe('INVALID_RESPONSE');
+  });
+
   it('exposes only the read operation', () => {
     const client = createNatsAdministrationClient();
     expect(Object.keys(client)).toEqual(['loadInventory']);

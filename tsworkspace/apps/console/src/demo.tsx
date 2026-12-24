@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
-import { DashboardCapabilities } from './components/dashboard-capabilities';
+import { DashboardCapabilities, useDashboardCapabilities } from './components/dashboard-capabilities';
 import { createFakeBackend } from './fake-backend';
 import { CardCaptureProvider } from './features/agent-vault/capture/context';
 import { selectCardCaptureMode } from './features/agent-vault/capture/select';
@@ -20,6 +20,7 @@ import { SecretsClientProvider } from './features/secrets/context';
 import { getRouter } from './router';
 
 export default function Demo() {
+  const capabilities = useDashboardCapabilities();
   const [{ queryClient, backend, router, agentVaultClients, cardCaptureMode }] = useState(() => {
     const queryClient = new QueryClient();
     const backend = createFakeBackend({ latencyMs: 250 });
@@ -46,7 +47,7 @@ export default function Demo() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <DashboardCapabilities value={new Set(['provider-settings', 'nats-administration'])}>
+      <DashboardCapabilities value={new Set(['provider-settings', ...capabilities])}>
         <ProviderConnectionsClientProvider client={backend.providerConnections}>
           <HierarchyClientProvider client={backend.hierarchy}>
             <ProjectsClientProvider client={backend.projects}>
