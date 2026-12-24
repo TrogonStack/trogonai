@@ -322,8 +322,7 @@ fn start_cleanup_watchdog(id: &str) -> Option<ChildStdin> {
         .arg(&label)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
+        .stderr(Stdio::null());
     let mut child = command.spawn().ok()?;
     child.stdin.take()
 }
