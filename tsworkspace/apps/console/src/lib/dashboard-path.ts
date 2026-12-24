@@ -12,6 +12,7 @@ const sections = new Set([
   'keys',
   'sources',
   'workspaces',
+  'nats-administration',
 ]);
 const details = new Set(['environments', 'projects', 'providers', 'schedules', 'sources', 'workspaces']);
 const keySections = new Set(['backends', 'keys', 'migrations']);
@@ -39,7 +40,7 @@ export function isBoardPath(path: string): boolean {
 
 export function isDashboardPath(path: string): boolean {
   if (isBoardPath(path)) return true;
-  if (path.length > 512 || !/^\/[a-z]+(?:\/[A-Za-z0-9_-]+){0,2}\/?$/.test(path)) return false;
+  if (path.length > 512 || !/^\/[a-z][a-z-]*(?:\/[A-Za-z0-9_-]+){0,2}\/?$/.test(path)) return false;
   const [, section, child, id] = path.replace(/\/$/, '').split('/');
   if (!child) return sections.has(section);
   if (section === 'keys') return keySections.has(child);

@@ -1,0 +1,251 @@
+import { z } from 'zod';
+
+export const NATS_ADMINISTRATION_INVENTORY_CONTRACT_VERSION = 1;
+
+const identifier = z.string().min(1).max(128);
+const instant = z
+  .string()
+  .datetime()
+  .transform((value) => new Date(value));
+
+export type NatsServerScheme = 'nats' | 'tls' | 'ws' | 'wss';
+const serverSchemes = ['nats', 'tls', 'ws', 'wss'] as const satisfies readonly NatsServerScheme[];
+
+export interface NatsServerAddress {
+  readonly scheme: NatsServerScheme;
+  readonly host: string;
+  readonly port?: number;
+  readonly userInfo: 'absent' | 'redacted';
+}
+
+const serverAddress = z.strictObject({
+  scheme: z.enum(serverSchemes),
+  host: z.string().min(1).max(253),
+  port: z.number().int().min(1).max(65_535).optional(),
+  userInfo: z.enum(['absent', 'redacted']),
+});
+
+export type NatsAdministrationUnavailableReason = 'connection' | 'authorization' | 'timeout' | 'invalid_response';
+
+export type NatsAdministrationRedactedField = 'seed' | 'jwt' | 'token' | 'password' | 'credentials_file';
+
+const redactedFields = z
+  .array(z.enum(['seed', 'jwt', 'token', 'password', 'credentials_file']))
+  .min(1)
+  .max(16)
+  .refine((fields) => new Set(fields).size === fields.length, { message: 'redacted fields must be unique' });
+
+// Configured is present in platform configuration but has not been observed yet.
+// Observed, validated, stale and redacted all retain their observation time.
+export const natsAdministrationResourceStateSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('configured'), configuredAt: instant }),
+  z.strictObject({ kind: z.literal('observed'), observedAt: instant }),
+  z.strictObject({ kind: z.literal('validated'), observedAt: instant, validatedAt: instant }),
+  z.strictObject({ kind: z.literal('stale'), observedAt: instant, staleSince: instant }),
+  z.strictObject({
+    kind: z.literal('unavailable'),
+    reason: z.enum(['connection', 'authorization', 'timeout', 'invalid_response']),
+    lastObservedAt: instant.optional(),
+  }),
+  z.strictObject({ kind: z.literal('redacted'), observedAt: instant, fields: redactedFields }),
+]);
+
+export type NatsAdministrationResourceState = z.output<typeof natsAdministrationResourceStateSchema>;
+
+const resourceState = natsAdministrationResourceStateSchema;
+
+const resource = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('server'),
+    id: identifier,
+    displayName: identifier,
+    address: serverAddress,
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('operator'),
+    id: identifier,
+    displayName: identifier,
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('account'),
+    id: identifier,
+    displayName: identifier,
+    operatorId: identifier,
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('user'),
+    id: identifier,
+    displayName: identifier,
+    accountId: identifier,
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('credential'),
+    id: identifier,
+    displayName: identifier,
+    mode: z.enum(['none', 'credentials_file', 'jwt_and_seed', 'nkey', 'token']),
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('stream'),
+    id: identifier,
+    displayName: identifier,
+    accountId: identifier,
+    subjects: z.array(z.string().min(1).max(512)).max(1_000),
+    messages: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+    consumerCount: z.number().int().nonnegative(),
+    storage: z.enum(['file', 'memory']),
+    replicas: z.number().int().min(1).max(255),
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('consumer'),
+    id: identifier,
+    displayName: identifier,
+    streamId: identifier,
+    ackPending: z.number().int().nonnegative(),
+    redelivered: z.number().int().nonnegative(),
+    waiting: z.number().int().nonnegative(),
+    pending: z.number().int().nonnegative(),
+    deliveredConsumerSequence: z.number().int().nonnegative(),
+    deliveredStreamSequence: z.number().int().nonnegative(),
+    ackFloorConsumerSequence: z.number().int().nonnegative(),
+    ackFloorStreamSequence: z.number().int().nonnegative(),
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('key_value_bucket'),
+    id: identifier,
+    displayName: identifier,
+    accountId: identifier,
+    messages: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+    history: z.number().int().nonnegative(),
+    maxBytes: z.number().int().nonnegative(),
+    storage: z.enum(['file', 'memory']),
+    replicas: z.number().int().min(1).max(255),
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('object_store'),
+    id: identifier,
+    displayName: identifier,
+    accountId: identifier,
+    messages: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+    maxBytes: z.number().int().nonnegative(),
+    storage: z.enum(['file', 'memory']),
+    replicas: z.number().int().min(1).max(255),
+    state: resourceState,
+  }),
+  z.strictObject({
+    kind: z.literal('leaf_node'),
+    id: identifier,
+    displayName: identifier,
+    serverId: identifier,
+    cluster: z.string().max(256),
+    domain: z.string().max(256),
+    connections: z.number().int().nonnegative(),
+    subscriptions: z.number().int().nonnegative(),
+    state: resourceState,
+  }),
+]);
+
+// This is the only public NATS Administration payload. It deliberately has no
+// field for private seeds, JWTs, tokens, passwords or credential-file contents.
+export const natsAdministrationInventorySchema = z
+  .strictObject({
+    contractVersion: z.literal(NATS_ADMINISTRATION_INVENTORY_CONTRACT_VERSION),
+    mode: z.literal('read-only'),
+    generatedAt: instant,
+    resources: z.array(resource).max(10_000),
+  })
+  .superRefine((inventory, context) => {
+    const ids = inventory.resources.map((entry) => entry.id);
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({ code: 'custom', path: ['resources'], message: 'resource ids must be unique' });
+      return;
+    }
+    const operators = new Set(
+      inventory.resources.filter((entry) => entry.kind === 'operator').map((entry) => entry.id),
+    );
+    const accounts = new Set(inventory.resources.filter((entry) => entry.kind === 'account').map((entry) => entry.id));
+    const servers = new Set(inventory.resources.filter((entry) => entry.kind === 'server').map((entry) => entry.id));
+    const streams = new Set(inventory.resources.filter((entry) => entry.kind === 'stream').map((entry) => entry.id));
+    for (const [index, entry] of inventory.resources.entries()) {
+      if (entry.kind === 'account' && !operators.has(entry.operatorId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['resources', index, 'operatorId'],
+          message: 'account parent operator is missing',
+        });
+      }
+      if (entry.kind === 'user' && !accounts.has(entry.accountId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['resources', index, 'accountId'],
+          message: 'user parent account is missing',
+        });
+      }
+      if (
+        (entry.kind === 'stream' || entry.kind === 'key_value_bucket' || entry.kind === 'object_store') &&
+        !accounts.has(entry.accountId)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['resources', index, 'accountId'],
+          message: 'resource parent account is missing',
+        });
+      }
+      if (entry.kind === 'consumer' && !streams.has(entry.streamId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['resources', index, 'streamId'],
+          message: 'consumer parent stream is missing',
+        });
+      }
+      if (entry.kind === 'leaf_node' && !servers.has(entry.serverId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['resources', index, 'serverId'],
+          message: 'leaf node parent server is missing',
+        });
+      }
+    }
+  });
+
+export type NatsAdministrationInventory = z.output<typeof natsAdministrationInventorySchema>;
+export type NatsAdministrationResource = z.output<typeof resource>;
+export type NatsAdministrationResourceKind = NatsAdministrationResource['kind'];
+
+export function parseNatsAdministrationInventory(value: unknown): NatsAdministrationInventory {
+  return natsAdministrationInventorySchema.parse(value);
+}
+
+export function redactedNatsServerAddress(value: string): NatsServerAddress {
+  const url = new URL(value);
+  const scheme = url.protocol.slice(0, -1);
+  if (!serverSchemes.includes(scheme as NatsServerScheme)) {
+    throw new Error('A NATS server address must use nats, tls, ws or wss.');
+  }
+  if ((url.pathname !== '' && url.pathname !== '/') || url.search || url.hash) {
+    throw new Error('A NATS server address must not carry a path, query or fragment.');
+  }
+  return {
+    scheme: scheme as NatsServerScheme,
+    host: url.hostname,
+    port: url.port ? Number(url.port) : undefined,
+    userInfo: url.username || url.password ? 'redacted' : 'absent',
+  };
+}
+
+export function natsServerAddressSummary(address: NatsServerAddress): string {
+  const userInfo = address.userInfo === 'redacted' ? '<redacted>@' : '';
+  const host = address.host.includes(':') ? `[${address.host}]` : address.host;
+  const port = address.port === undefined ? '' : `:${address.port}`;
+  return `${address.scheme}://${userInfo}${host}${port}`;
+}

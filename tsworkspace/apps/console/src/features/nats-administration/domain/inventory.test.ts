@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+
+import { populateNatsAdministrationInventory } from '../fake/seed';
+import { natsServerAddressSummary, parseNatsAdministrationInventory, redactedNatsServerAddress } from './inventory';
+
+const now = new Date('2026-12-24T12:00:00.000Z');
+const fixture = populateNatsAdministrationInventory(now);
+const wire = JSON.parse(JSON.stringify(fixture)) as unknown;
+
+describe('NATS Administration inventory contract', () => {
+  it('round-trips the fixture through the strict public schema', () => {
+    expect(parseNatsAdministrationInventory(wire)).toEqual(fixture);
+  });
+
+  it('represents every public state without inventing a success state', () => {
+    const states = fixture.resources.map((resource) => resource.state.kind).sort();
+    expect(new Set(states)).toEqual(
+      new Set(['configured', 'observed', 'redacted', 'stale', 'unavailable', 'validated']),
+    );
+  });
+
+  it('covers every inventory resource kind with parent relationships', () => {
+    const kinds = fixture.resources.map((resource) => resource.kind).sort();
+    expect(kinds).toEqual([
+      'account',
+      'consumer',
+      'credential',
+      'key_value_bucket',
+      'leaf_node',
+      'object_store',
+      'operator',
+      'server',
+      'server',
+      'stream',
+      'user',
+    ]);
+    const byId = new Map(fixture.resources.map((resource) => [resource.id, resource]));
+    expect(byId.get('nats-consumer-archiver')?.kind).toBe('consumer');
+    expect(byId.get('nats-stream-events')?.kind).toBe('stream');
+    expect(byId.get('nats-leaf-edge')?.kind).toBe('leaf_node');
+  });
+
+  it('rejects unknown fields, duplicate resource ids and broken parents', () => {
+    const unknown = { ...(wire as object), seed: 'not-a-real-seed' };
+    expect(() => parseNatsAdministrationInventory(unknown)).toThrow();
+
+    const duplicate = structuredClone(wire) as typeof fixture & { resources: { id: string }[] };
+    duplicate.resources[1]!.id = duplicate.resources[0]!.id;
+    expect(() => parseNatsAdministrationInventory(duplicate)).toThrow(/resource ids must be unique/);
+
+    const orphan = structuredClone(wire) as typeof fixture & { resources: { accountId?: string }[] };
+    orphan.resources[4]!.accountId = 'missing-account';
+    expect(() => parseNatsAdministrationInventory(orphan)).toThrow(/user parent account is missing/);
+  });
+
+  it('rejects credential material in every resource shape', () => {
+    const credential = structuredClone(wire) as typeof fixture & {
+      resources: { kind: string; seed?: string; password?: string }[];
+    };
+    credential.resources[5]!.seed = 'not-a-real-seed';
+    expect(() => parseNatsAdministrationInventory(credential)).toThrow();
+
+    const emptyRedaction = structuredClone(wire) as typeof fixture & {
+      resources: { state: { fields?: string[] } }[];
+    };
+    emptyRedaction.resources[5]!.state.fields = [];
+    expect(() => parseNatsAdministrationInventory(emptyRedaction)).toThrow();
+  });
+
+  it('redacts server user information without retaining the credential', () => {
+    const address = redactedNatsServerAddress('nats://operator:not-a-real-password@nats.internal:4222');
+    const serialized = JSON.stringify(address);
+    expect(address.userInfo).toBe('redacted');
+    expect(natsServerAddressSummary(address)).toBe('nats://<redacted>@nats.internal:4222');
+    expect(serialized).not.toContain('not-a-real-password');
+  });
+});
