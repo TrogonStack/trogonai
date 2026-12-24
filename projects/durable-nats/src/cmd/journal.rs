@@ -8,6 +8,10 @@ use serde::Serialize;
 use durable_nats::journal::{self, PromiseSource, RunInspection, SearchPage, SearchQuery};
 use durable_nats::protocol::Promise;
 
+use durable_nats::archive::{
+    ArchiveRef, ArchiveState, Blocker, ARCHIVE_CREATE_KIND, ARCHIVE_GET_KIND,
+};
+
 use super::client::{make_envelope, new_client_corr_id, ClientFlags, Envelope};
 
 #[derive(ClapArgs, Debug)]
@@ -77,7 +81,7 @@ struct RetentionItem {
     id: String,
     state: String,
     class: &'static str,
-    reason: &'static str,
+    reason: String,
     settled_at: Option<i64>,
 }
 
@@ -88,11 +92,11 @@ struct RetentionReport {
     items: Vec<RetentionItem>,
 }
 
-fn retention_class(promise: &Promise, now: i64, age_ms: i64) -> (&'static str, &'static str) {
+fn retention_class(promise: &Promise, now: i64, age_ms: i64) -> (&'static str, String) {
     let age_ok = promise
         .settled_at
         .is_some_and(|settled| now.saturating_sub(settled) >= age_ms);
-    if promise.is_pending() {
+    let (class, reason) = if promise.is_pending() {
         ("retain", "pending record may still be needed by a live run")
     } else if promise.settled_at.is_none() {
         ("unknown", "terminal record has no settlement timestamp")
@@ -114,26 +118,112 @@ fn retention_class(promise: &Promise, now: i64, age_ms: i64) -> (&'static str, &
             "eligible",
             "settled root is older than the requested window",
         )
-    }
+    };
+    (class, reason.to_owned())
 }
 
-struct NatsSource {
+/// Asks the engine whether a settled root's journal can be archived. Only the
+/// engine sees the references and child records that decide it.
+async fn archive_class(
+    source: &NatsSource,
+    id: &str,
+    older_than_ms: i64,
+) -> anyhow::Result<(&'static str, String)> {
+    #[derive(Deserialize)]
+    struct Plan {
+        archive: Option<ArchiveRef>,
+        #[serde(default, rename = "alreadyArchived")]
+        already_archived: bool,
+        #[serde(default)]
+        blockers: Vec<Blocker>,
+    }
+    let env = source
+        .request(
+            ARCHIVE_CREATE_KIND,
+            &serde_json::json!({ "id": id, "olderThanMs": older_than_ms, "dryRun": true }),
+        )
+        .await?;
+    // The promise can settle, change or disappear between the two requests, so
+    // an answer that is not a plan is reported instead of assumed.
+    let Ok(plan) = serde_json::from_str::<Plan>(env.data.get()) else {
+        return Ok((
+            "unknown",
+            format!(
+                "the engine did not plan an archive: status {}",
+                env.head.status
+            ),
+        ));
+    };
+    if let Some(archive) = plan.archive.filter(|_| plan.already_archived) {
+        return Ok(match archive.state {
+            ArchiveState::Stored => ("archived", "journal is archived".to_owned()),
+            ArchiveState::Deleted => ("deleted", "archived journal was deleted".to_owned()),
+        });
+    }
+    Ok(match plan.blockers.first() {
+        None => (
+            "eligible",
+            "settled journal can be archived with promises archive".to_owned(),
+        ),
+        Some(blocker) => ("retain", super::retention::describe(blocker)),
+    })
+}
+
+pub(super) struct NatsSource {
     nc: async_nats::Client,
     origin: String,
+    /// Searches this run's archive instead of the live origin.
+    archived_run: Option<String>,
 }
 
 impl NatsSource {
-    async fn connect(flags: &ClientFlags) -> anyhow::Result<Self> {
+    pub(super) async fn connect(flags: &ClientFlags) -> anyhow::Result<Self> {
         let nc = async_nats::connect(&flags.nats_url)
             .await
             .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
         Ok(NatsSource {
             nc,
             origin: flags.origin.clone(),
+            archived_run: None,
         })
     }
 
-    async fn request(&self, kind: &str, payload: &impl Serialize) -> anyhow::Result<Envelope> {
+    /// The archived run that holds `id`, or `None` when its journal is live or
+    /// the engine predates archives.
+    async fn archived_run_of(&self, id: &str) -> anyhow::Result<Option<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Data {
+            archive: Option<ArchiveRef>,
+            run_id: String,
+        }
+        let env = self
+            .request(ARCHIVE_GET_KIND, &serde_json::json!({ "id": id }))
+            .await?;
+        match env.head.status {
+            400 | 404 => Ok(None),
+            410 => anyhow::bail!("the archived journal of {id} was deleted"),
+            status if status > 400 => {
+                anyhow::bail!("{ARCHIVE_GET_KIND} {id}: server error: status {status}")
+            }
+            _ => {
+                let data: Data = serde_json::from_str(env.data.get())?;
+                match data.archive {
+                    Some(archive) if archive.state == ArchiveState::Deleted => {
+                        anyhow::bail!("the archived journal of {id} was deleted")
+                    }
+                    Some(_) => Ok(Some(data.run_id)),
+                    None => Ok(None),
+                }
+            }
+        }
+    }
+
+    pub(super) async fn request(
+        &self,
+        kind: &str,
+        payload: &impl Serialize,
+    ) -> anyhow::Result<Envelope> {
         let mut req = make_envelope(kind, payload)?;
         req.head.corr_id = new_client_corr_id();
         req.head.version = durable_nats::protocol::VERSION.to_string();
@@ -193,7 +283,11 @@ impl PromiseSource for NatsSource {
     }
 
     async fn search(&self, query: &SearchQuery) -> anyhow::Result<SearchPage> {
-        let env = self.request("promise.search", query).await?;
+        let mut query = serde_json::to_value(query)?;
+        if let Some(run) = &self.archived_run {
+            query["archivedRun"] = serde_json::json!(run);
+        }
+        let env = self.request("promise.search", &query).await?;
         if env.head.status >= 400 {
             anyhow::bail!("promise.search: server error: status {}", env.head.status);
         }
@@ -206,7 +300,8 @@ impl PromiseSource for NatsSource {
 }
 
 pub async fn run_journal(a: JournalArgs) -> anyhow::Result<()> {
-    let source = NatsSource::connect(&a.client).await?;
+    let mut source = NatsSource::connect(&a.client).await?;
+    source.archived_run = source.archived_run_of(&a.root_id).await?;
     let Some(found) = journal::walk(&source, &a.root_id).await? else {
         anyhow::bail!("promise {} not found", a.root_id);
     };
@@ -271,7 +366,10 @@ pub async fn run_retention_report(a: RetentionReportArgs) -> anyhow::Result<()> 
             })
             .await?;
         for promise in page.promises {
-            let (class, reason) = retention_class(&promise, now, age_ms);
+            let (mut class, mut reason) = retention_class(&promise, now, age_ms);
+            if class == "eligible" {
+                (class, reason) = archive_class(&source, &promise.id, age_ms).await?;
+            }
             items.push(RetentionItem {
                 id: promise.id,
                 state: promise.state,
@@ -329,36 +427,40 @@ mod tests {
         }
     }
 
+    fn assert_class(actual: (&str, String), expected: (&str, &str)) {
+        assert_eq!((actual.0, actual.1.as_str()), expected);
+    }
+
     #[test]
     fn retention_report_is_conservative() {
-        assert_eq!(
+        assert_class(
             retention_class(&promise("pending", None, false), 10_000, 1),
-            ("retain", "pending record may still be needed by a live run")
+            ("retain", "pending record may still be needed by a live run"),
         );
-        assert_eq!(
+        assert_class(
             retention_class(&promise("resolved", None, false), 10_000, 1),
-            ("unknown", "terminal record has no settlement timestamp")
+            ("unknown", "terminal record has no settlement timestamp"),
         );
-        assert_eq!(
+        assert_class(
             retention_class(&promise("resolved", Some(9_999), false), 10_000, 10),
             (
                 "retain",
-                "settled record is newer than the requested window"
-            )
+                "settled record is newer than the requested window",
+            ),
         );
-        assert_eq!(
+        assert_class(
             retention_class(&promise("resolved", Some(1), true), 10_000, 10),
             (
                 "unknown",
-                "child reachability requires an origin-scoped journal check"
-            )
+                "child reachability requires an origin-scoped journal check",
+            ),
         );
-        assert_eq!(
+        assert_class(
             retention_class(&promise("resolved", Some(1), false), 10_000, 10),
             (
                 "eligible",
-                "settled root is older than the requested window"
-            )
+                "settled root is older than the requested window",
+            ),
         );
     }
 }

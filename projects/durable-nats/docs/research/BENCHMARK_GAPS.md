@@ -356,7 +356,7 @@ same-engine transport comparison and from release qualification.
 | --- | --- | --- |
 | Journal recovery batching | Rust handler coverage and SDK tests cover bounded pages, short pages, legacy 400 responses and slash, dot and detached child IDs. | A controlled NATS versus Connect run on the same engine with the same journal sizes and a fresh process for each trial. |
 | Application checkpoints | Existing guests use the signed 64-bit checkpoint import. Structured byte checkpoints add a size cap, version marker and recovery tests. | Replacement-worker measurements for 50 and 100 entries, plus replay and oversize failure results from the release toolchain. |
-| Retention | `promises retention-report` is read-only and conservative. | Archive and deletion protocol, tombstones, interruption recovery and a proof that retries cannot repeat committed effects. |
+| Retention | [Archive and deletion](../run-retention.md) with interruption, race and retry tests. | A sustained load run that archives while it accepts work, automatic expiry, and retention for tombstones and actor records. |
 | Protected actors | The actor matrix records the missing payload contract. | Deterministic encryption, associated data, key rotation and cross-SDK recovery tests. |
 | Tracing | Engine and SDK spans document transport and journal boundaries. | A sampled production-like trace run with bounded resource use and an explicit latency budget. |
 

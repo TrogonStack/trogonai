@@ -540,6 +540,20 @@ async fn process_message_with_limit(
             }
             return;
         }
+        Err(e @ crate::pipeline::ExecuteError::ArchiveUnavailable) => {
+            durable_nats_tracing::error();
+            tracing::error!(err = %e, origin = %origin, "request needs an unreadable run archive");
+            publish_reply(
+                nc,
+                reply_to,
+                crate::archive::unavailable_response(&req.kind, &req.head.corr_id),
+            )
+            .await;
+            if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+                tracing::warn!(err = %e, "msg term");
+            }
+            return;
+        }
         Err(e) => {
             durable_nats_tracing::error();
             tracing::error!(err = %e, origin = %origin, "execute request");

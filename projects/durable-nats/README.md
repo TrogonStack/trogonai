@@ -420,7 +420,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `dev` | Start with a containerized NATS server and a fresh state KV |
 | `serve` | Connect to an existing NATS server (NATS-only transport) |
 | `connect-serve` | Run NATS server AND Connect-RPC HTTP server side-by-side, sharing state |
-| `promises` | Create, get, settle, register-callback, register-listener, journal, runs, retention-report |
+| `promises` | Create, get, settle, register-callback, register-listener, journal, runs, retention-report, archive, delete-archive |
 | `tasks` | Create, acquire, release, heartbeat, fulfill, suspend, fence, halt, continue |
 | `schedules` | Create, get, delete |
 | `invoke` | Invoke a target with a promise (convenience for function-style calls) |
@@ -430,10 +430,9 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 
 Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
 
-`promises retention-report` is a read-only dry run. It classifies records as
-`retain`, `eligible`, or `unknown` using a requested age window and never
-deletes history. Child reachability remains `unknown` until an origin-scoped
-journal check proves that no live parent or retry needs the record.
+Finished runs stay in their origin until you
+[archive and delete them](docs/run-retention.md).
+`promises retention-report` lists which ones are ready and changes nothing.
 
 ## License
 

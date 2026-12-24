@@ -25,10 +25,12 @@
 
 use std::collections::HashMap;
 
+use crate::archive::{self, ArchiveContext, ArchiveEffect, ArchiveRef};
 use crate::clock::ServerClock;
 use crate::events::{self, OperationalEvent, RecoveryPassKind, Transport};
 use crate::protocol::{OutboxLease, OutgoingMessage, OutgoingTimeout, RawRequest};
 use crate::recovery::OutboxRecovery;
+use crate::state_blob::NatsBlobKv;
 use crate::store::{load_state_bounded, save_state_bounded, Cache, PayloadLimit, StoreError};
 
 pub use crate::constants::MAX_CAS_RETRIES;
@@ -49,9 +51,14 @@ pub struct ExecuteOptions<'a> {
 pub enum ExecuteError {
     Load(StoreError),
     Save(StoreError),
-    StateTooLarge { size: usize, limit: usize },
+    StateTooLarge {
+        size: usize,
+        limit: usize,
+    },
     CasExhausted,
     ClockUnavailable,
+    /// A run archive the request needs is missing or corrupted.
+    ArchiveUnavailable,
 }
 
 impl std::fmt::Display for ExecuteError {
@@ -65,6 +72,9 @@ impl std::fmt::Display for ExecuteError {
             ),
             ExecuteError::ClockUnavailable => write!(f, "workflow clock unavailable"),
             ExecuteError::CasExhausted => write!(f, "CAS retry limit exceeded"),
+            ExecuteError::ArchiveUnavailable => {
+                write!(f, "a run archive is missing or corrupted")
+            }
         }
     }
 }
@@ -204,6 +214,35 @@ pub trait PipelineIo {
         timeouts: &[OutgoingTimeout],
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
 
+    /// Largest run archive object this edge can store. `None` refuses
+    /// archiving, so a caller without object storage cannot lose records.
+    fn archive_chunk_bytes(&self) -> Option<usize> {
+        None
+    }
+
+    fn store_archive(
+        &self,
+        _reference: &ArchiveRef,
+        _encoded: &[u8],
+    ) -> impl std::future::Future<Output = Result<(), StoreError>> + Send {
+        async { Err(StoreError::Kv("run archives are not supported".to_owned())) }
+    }
+
+    /// Returns `None` when the archive is missing or corrupted.
+    fn load_archive(
+        &self,
+        _reference: &ArchiveRef,
+    ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        async { Err(StoreError::Kv("run archives are not supported".to_owned())) }
+    }
+
+    fn delete_archive(
+        &self,
+        _reference: &ArchiveRef,
+    ) -> impl std::future::Future<Output = Result<(), StoreError>> + Send {
+        async { Err(StoreError::Kv("run archives are not supported".to_owned())) }
+    }
+
     /// Rebuilds only timer registrations proven absent from the retained
     /// workflow stream. Test transports leave this disabled by default.
     fn reconcile_timers(
@@ -251,6 +290,27 @@ impl PipelineIo for NatsIo<'_> {
 
     async fn publish_timeouts(&self, timeouts: &[OutgoingTimeout]) -> anyhow::Result<()> {
         crate::server::publish_timeouts(self.js, timeouts).await
+    }
+
+    fn archive_chunk_bytes(&self) -> Option<usize> {
+        Some(PayloadLimit::from_max_payload(self.nc.server_info().max_payload).bytes())
+            .filter(|bytes| *bytes > 0)
+    }
+
+    async fn store_archive(
+        &self,
+        reference: &ArchiveRef,
+        encoded: &[u8],
+    ) -> Result<(), StoreError> {
+        archive::store_objects(&NatsBlobKv { kv: self.kv }, reference, encoded).await
+    }
+
+    async fn load_archive(&self, reference: &ArchiveRef) -> Result<Option<Vec<u8>>, StoreError> {
+        archive::load_objects(&NatsBlobKv { kv: self.kv }, reference).await
+    }
+
+    async fn delete_archive(&self, reference: &ArchiveRef) -> Result<(), StoreError> {
+        archive::delete_objects(&NatsBlobKv { kv: self.kv }, reference).await
     }
 
     async fn reconcile_timers(
@@ -478,6 +538,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             | "object.get"
             | "cancel.get"
             | "compensation.get"
+            // Archiving writes its object before the save can reject a stale
+            // state, so it must not start from one.
+            | archive::ARCHIVE_CREATE_KIND
+            | archive::ARCHIVE_GET_KIND
+            | archive::ARCHIVE_DELETE_KIND
     ) {
         cache.remove(origin);
     }
@@ -493,6 +558,9 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
     };
     let mut conflicts = 0;
     let mut attempts = 0;
+    let mut archive_missing = false;
+    let mut deleted_archive = None;
+    let mut written_archive: Option<ArchiveRef> = None;
     let mut migration_batch = crate::timer_migration::BATCH_SIZE;
     let mut schedule_batch = crate::schedules::CATCH_UP_BATCH_SIZE;
     while attempts < MAX_CAS_RETRIES {
@@ -524,6 +592,35 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         entry.state.task_execution_limit = task_execution_limit;
         let revision = entry.revision;
         entry.state.revision = revision;
+        // Loaded archives belong to one attempt: a deletion committed since
+        // then must be seen.
+        entry.state.archives = ArchiveContext::new(io.archive_chunk_bytes());
+        let needed =
+            archive::required(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
+        archive_missing = false;
+        for (run_id, reference) in needed {
+            let encoded = io
+                .load_archive(&reference)
+                .await
+                .map_err(ExecuteError::Load)?;
+            let inserted = encoded.is_some_and(|encoded| {
+                entry
+                    .state
+                    .archives
+                    .insert(origin, run_id, &encoded)
+                    .is_ok()
+            });
+            if !inserted {
+                archive_missing = true;
+                break;
+            }
+        }
+        if archive_missing {
+            // Usually a deletion that committed after this state was read.
+            conflicts += 1;
+            cache.remove(origin);
+            continue;
+        }
         let before = serde_json::to_vec(&entry.state).ok();
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);
 
@@ -545,6 +642,19 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         crate::invocations::dispatch_messages(&mut entry.state, now);
         drop(transport_guard);
         let attempt_events = events::end_capture();
+        let archive_effect =
+            std::mem::take(&mut cache.get_mut(origin).expect("loaded above").state.archives).effect;
+        // Only the attempt that commits decides. An earlier one may have planned
+        // a deletion that this one refuses.
+        deleted_archive = None;
+        let stored_archive = match archive_effect {
+            Some(ArchiveEffect::Store(reference, encoded)) => Some((reference, encoded)),
+            Some(ArchiveEffect::Delete(reference)) => {
+                deleted_archive = Some(reference);
+                None
+            }
+            None => None,
+        };
 
         if opts.publish_outbox {
             let st = &mut cache.get_mut(origin).expect("loaded above").state;
@@ -565,6 +675,17 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             state_result = Some(cache[origin].state.clone());
             committed_events.clear();
             break;
+        }
+
+        // The archive must exist before the commit that removes the records it
+        // holds. A crash in between leaves both, and a retry finishes.
+        if let Some((reference, encoded)) = stored_archive {
+            let written = io.store_archive(&reference, &encoded).await;
+            written_archive = Some(reference);
+            if let Err(error) = written {
+                cache.remove(origin);
+                return Err(ExecuteError::Save(error));
+            }
         }
 
         let snapshot = cache[origin].state.clone();
@@ -606,7 +727,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         }
     }
 
-    let state = state_result.ok_or(ExecuteError::CasExhausted)?;
+    let state = state_result.ok_or(if archive_missing {
+        ExecuteError::ArchiveUnavailable
+    } else {
+        ExecuteError::CasExhausted
+    })?;
     events::emit_all(committed_events);
     let pending_tasks = state
         .tasks
@@ -648,6 +773,29 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         .unwrap_or(false)
     {
         cache.remove(origin);
+    }
+
+    // The committed reference already says the archive is deleted, so readers
+    // are refused before its objects go. A failure here is retried with the
+    // request, which deletes again.
+    //
+    // The same applies when this request wrote an archive but lost the origin
+    // to one that archived the run and then deleted it. The reference stays
+    // deleted, so no later commit can need these objects.
+    let revived = written_archive.filter(|written| {
+        state
+            .promises
+            .values()
+            .filter_map(archive::reference)
+            .flatten()
+            .any(|kept| {
+                kept.state == archive::ArchiveState::Deleted && kept.digest == written.digest
+            })
+    });
+    if let Some(reference) = deleted_archive.or(revived) {
+        io.delete_archive(&reference)
+            .await
+            .map_err(ExecuteError::Save)?;
     }
 
     Ok(resp)

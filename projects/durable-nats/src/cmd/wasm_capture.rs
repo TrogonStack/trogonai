@@ -105,10 +105,11 @@ async fn snapshot(
     let key = resolve_origin_key_bounded(io, origin, limit)
         .await
         .map_err(|_| anyhow!("cannot identify a unique origin head"))?;
-    let (state, revision) = load_at_key(io, &key, Some(origin), limit)
+    let (mut state, revision) = load_at_key(io, &key, Some(origin), limit)
         .await
         .map_err(|_| anyhow!("cannot read a consistent origin snapshot"))?
         .ok_or_else(|| anyhow!("origin not found"))?;
+    durable_nats::archive::restore(io, &mut state, run).await?;
     let capture = project(&state, run, revision, include_protected)?;
     let bytes = serde_json::to_vec(&capture)?;
 

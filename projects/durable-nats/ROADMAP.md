@@ -34,19 +34,23 @@ the [guest interface](runtimes/wasm-worker/wit/worker.wit).
 
 ### History retention and garbage collection
 
-[Finished workflows](docs/resource-bounds.md) retain settled promises and
-fulfilled tasks. [Actors](docs/durable-actors.md) retain invocation inputs,
-progress and results. Collecting obsolete storage chunks leaves those
-logical records intact.
+Operators can [archive and delete the journal](docs/run-retention.md) of a
+finished run. The settled root stays as a tombstone, so a retry returns the
+recorded result. [Pipeline tests](tests/run_archive_test.rs) cover interruption,
+retries and pending parents, and a [live test](tests/run_archive_live_test.rs)
+compares the replay capture before and after archiving.
 
-- [ ] Define the retention window for each record type, including receipts
-  and deduplication keys. Provide a dry run that explains what can expire
-  and why a pending run or actor still needs a record.
-- [ ] Archive a completed run, retrieve it by ID and replay it after removing
-  its live history. Verify the recorded result without repeating effects.
-- [ ] Interrupt cleanup, restart it and race it against a retry and a pending
-  parent. Verify that live references survive, retries cannot repeat a
-  committed effect, and expired data stops accumulating across cycles.
+Roots still accumulate, and nothing expires on its own.
+[Actors](docs/durable-actors.md) retain invocation inputs, progress and results.
+
+- [ ] Define the retention window for the records an archive does not cover:
+  tombstones, actor invocations, signal deduplication keys and object receipts.
+  Extend the dry run to explain why a pending actor still needs a record.
+- [ ] Bound what a tombstone keeps. Verify that a retry still finds the
+  recorded result after its input is dropped.
+- [ ] Apply a retention window without an operator command. Verify that the
+  sweep yields to live requests and collects archive objects left by an
+  interrupted attempt.
 
 ### Protected actor payloads
 
