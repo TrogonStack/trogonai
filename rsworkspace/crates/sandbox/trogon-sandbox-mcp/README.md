@@ -138,12 +138,17 @@ The tenant comes from `--tenant`. A request may still carry `tenant` when it equ
 
 | Omitted | Default |
 | --- | --- |
-| `provider_pref` | every provider with a live worker, in the broker's listing order (the call fails when none is live) |
+| `provider_pref` | live providers in broker order, excluding `virtax` and including `celesto` only when no other default is available. The call fails if no default has a live worker |
 | `ttl_seconds` | 600 |
 | `cpu_seconds` | 300 |
 | `memory_mib` | 512 |
 | `idempotency_key` | a fresh `mcp-<16 hex digits>` key on every call, so an unkeyed retry after a timeout creates a second lease: pass your own key whenever the call may be retried. A key reused after its lease was cancelled returns the ended lease (#2899), so use a new key for a new lease |
 | workspace | empty |
+
+Without an enforced worker registry, the broker skips providers whose live workers cannot meet the lease
+lifetime, capacity or inferred requirements. It falls back to the first listed provider only when none fits.
+With an enforced registry, the broker tries providers with a likely match first. Name the provider when
+the image requires a particular one. Request `virtax` or `celesto` as the sole provider when selecting either.
 
 The published input schema lists every field. Anything the shorthand fields do not cover goes in `spec`, which takes the contract's `SandboxSpec` fields (for example `platform`, `network_policy`, `working_dir`, or a full `image` object):
 
