@@ -1,6 +1,18 @@
 use super::*;
 use crate::linux::tests::{TestResult, isolated};
 
+/// A sleeping process with a readable image and an empty environment.
+pub(super) fn sleeping(start_time: u64) -> Stat {
+    Stat {
+        state: b'S',
+        parent: 1,
+        kernel_thread: false,
+        threads: 1,
+        start_time,
+        environment_len: Some(0),
+    }
+}
+
 #[test]
 #[expect(
     clippy::panic,
@@ -17,9 +29,14 @@ fn tokens_and_stats_are_validated() {
     };
     assert_eq!((stat.state, stat.parent, stat.start_time), (b'S', 7, 99));
     assert!(matches!(
-        parse_stat(b"12 (sh) Z 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0 0"),
+        parse_stat(b"12 (sh) Z 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 1 0 99 0 0"),
         Ok(stat) if !live(&stat)
     ));
+    // A dead leader with another thread left, or one released during the read, has not ended.
+    for threads in [0, 2] {
+        let line = format!("12 (sh) Z 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 {threads} 0 99 0 0");
+        assert!(matches!(parse_stat(line.as_bytes()), Ok(stat) if live(&stat)));
+    }
     assert!(parse_stat(b"12 (sh) S 7").is_err());
     assert!(parse_stat(b"no boundary").is_err());
     assert!(parse_stat(b"12 (sh) S 7 0").is_err());
@@ -188,11 +205,7 @@ fn marker_binding_contract() {
     // A consistent marker match pins the marked process's exact identity.
     let consistent = move |pid: u32| {
         if pid == child_pid {
-            Ok(Stat {
-                state: b'S',
-                parent: 1,
-                start_time: child_start,
-            })
+            Ok(sleeping(child_start))
         } else {
             read_stat(pid)
         }
@@ -215,11 +228,7 @@ fn marker_binding_contract() {
     let reused = move |pid: u32| {
         if pid == child_pid {
             reads.set(reads.get() + 1);
-            Ok(Stat {
-                state: b'S',
-                parent: 1,
-                start_time: if reads.get() == 1 { child_start } else { child_start + 1 },
-            })
+            Ok(sleeping(if reads.get() == 1 { child_start } else { child_start + 1 }))
         } else {
             read_stat(pid)
         }
@@ -240,22 +249,14 @@ fn marker_binding_contract() {
     };
     let early_sidecar = move |pid: u32| {
         if pid == child_pid {
-            Ok(Stat {
-                state: b'S',
-                parent: 1,
-                start_time: 50,
-            })
+            Ok(sleeping(50))
         } else {
             read_stat(pid)
         }
     };
     let late_process = move |pid: u32| {
         if pid == child_pid {
-            Ok(Stat {
-                state: b'S',
-                parent: 1,
-                start_time: 500,
-            })
+            Ok(sleeping(500))
         } else {
             read_stat(pid)
         }

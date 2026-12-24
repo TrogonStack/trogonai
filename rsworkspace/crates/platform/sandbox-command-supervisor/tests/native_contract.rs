@@ -1899,6 +1899,9 @@ mod harness_regression_tests;
 #[path = "native_contract/signal_dispatch_tests.rs"]
 mod signal_dispatch_tests;
 
+#[path = "native_contract/retirement_exec_tests.rs"]
+mod retirement_exec_tests;
+
 fn write_control_until(input: &mut ChildStdin, mut bytes: &[u8], deadline: Instant) -> std::io::Result<()> {
     let flags = unsafe { libc::fcntl(input.as_raw_fd(), libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(input.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
