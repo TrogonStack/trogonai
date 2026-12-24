@@ -22,7 +22,7 @@ use crate::pipeline::{flush_outbox, has_sendable, NatsIo, OutboxStatus, Pipeline
 use crate::protocol::OutgoingTimeout;
 use crate::store::{load_state_bounded, save_state_bounded, Cache, PayloadLimit, StoreError};
 
-const MAX_TIMER_RECONCILIATION_CANDIDATES: usize = 64;
+const TIMER_REPAIR_BATCH: usize = 64;
 
 /// Origins whose outbox is waiting to be resent, shared by every transport of
 /// one process.
@@ -338,7 +338,7 @@ pub async fn origins_with_sendable_outbox(kv: &Store, clock: &ServerClock) -> Ve
 }
 
 /// Origins whose retained state has scoped timer candidates but no queued
-/// timer outbox. This bounded scan runs only from the periodic recovery sweep.
+/// timer outbox. This scan runs only from the periodic recovery sweep.
 pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
     let keys = match crate::server::collect_kv_keys(kv).await {
         Ok(keys) => keys,
@@ -366,13 +366,6 @@ pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
             continue;
         }
         origins.push(state.origin);
-        if origins.len() == MAX_TIMER_RECONCILIATION_CANDIDATES {
-            tracing::warn!(
-                limit = MAX_TIMER_RECONCILIATION_CANDIDATES,
-                "timer reconciliation candidate scan reached its bound"
-            );
-            break;
-        }
     }
     origins
 }
@@ -447,14 +440,6 @@ async fn reconcile_missing_timers_inner(
         return Ok(false);
     }
     *items_examined = u64::try_from(expected.len()).unwrap_or(u64::MAX);
-    if expected.len() > MAX_TIMER_RECONCILIATION_CANDIDATES {
-        return Err(StoreError::Kv(format!(
-            "timer reconciliation candidate count {} exceeds {}",
-            expected.len(),
-            MAX_TIMER_RECONCILIATION_CANDIDATES
-        )));
-    }
-
     let stream = io
         .js
         .get_stream(STREAM_NAME)
@@ -476,7 +461,11 @@ async fn reconcile_missing_timers_inner(
             Err(error)
                 if error.kind() == async_nats::jetstream::stream::DirectGetErrorKind::NotFound =>
             {
-                missing.push(timer)
+                // Check the full set for mismatches before publishing any repair.
+                // A later pass skips restored subjects and advances to the next batch.
+                if missing.len() < TIMER_REPAIR_BATCH {
+                    missing.push(timer);
+                }
             }
             Err(error) => {
                 return Err(StoreError::Kv(format!(
