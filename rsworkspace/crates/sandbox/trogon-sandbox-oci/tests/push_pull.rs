@@ -46,6 +46,41 @@ async fn pushed_artifact_pulls_back_with_its_layers() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_manifest_read_once_pulls_a_layer_without_reading_it_again() -> TestResult {
+    let registry = FakeRegistry::start().await?;
+    let client = registry.client()?;
+    let layers = vec![layer(b"payload")];
+    let target = build_push_target(
+        &registry.address,
+        "snapshots/acme",
+        ArtifactType::SandboxRootfsV1,
+        &layers,
+        &BTreeMap::new(),
+    )?;
+    client.push_artifact(&target, layers, BTreeMap::new()).await?;
+    let manifest_reads = || {
+        registry
+            .requests()
+            .into_iter()
+            .filter(|request| request.starts_with("GET ") && request.contains("/manifests/"))
+            .count()
+    };
+    let before = manifest_reads();
+
+    let manifest = client.read_manifest(&target).await?;
+    assert_eq!(manifest.summary().layer_annotations.len(), 1);
+    let pulled = client.pull_layer(&manifest, 0).await?;
+
+    assert_eq!(pulled.data, b"payload");
+    assert_eq!(
+        manifest_reads() - before,
+        1,
+        "the manifest was read again to pull a layer"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn push_and_pull_record_metrics() -> TestResult {
     let registry = FakeRegistry::start().await?;
     let metrics = OciMetrics::new()?;

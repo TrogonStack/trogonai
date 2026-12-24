@@ -282,7 +282,7 @@ impl DockerWorkerProvider {
             return;
         }
 
-        let image_ref = match self.restore_snapshot_image(&reference).await {
+        let image_ref = match self.restore_snapshot_image(&reference, None).await {
             Ok(image_ref) => image_ref,
             Err(e) => {
                 warn!(digest = %digest, error = %e, "warm pool refill skipped: restore failed");
