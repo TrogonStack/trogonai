@@ -27,6 +27,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead,
 };
+use trogon_nats::jetstream::ReadConsumer;
 use trogon_scheduler::SchedulerError;
 use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError,
@@ -517,6 +518,7 @@ impl Schedules {
             })
             .await?;
         let count = consumer.cached_info().num_pending.min(limit as u64);
+        let _finished = ReadConsumer::new(store.stream(), &consumer.cached_info().name);
         let mut messages = consumer.messages().await?;
         let mut ids = Vec::new();
         for _ in 0..count {

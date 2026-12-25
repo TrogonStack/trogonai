@@ -20,7 +20,7 @@ use board_domain::{
 use board_runtime::{
     Store,
     access::Caller,
-    feed::EventFilter,
+    feed::{EventFilter, Feed},
     schedules::Schedules,
     watchers::{Egress, RetryPolicy, Watchers},
 };
@@ -140,10 +140,20 @@ async fn finished(schedules: &Schedules, who: &Caller, id: &str) -> u64 {
     }
 }
 
-/// The names of every consumer on a stream.
-async fn consumers(js: &jetstream::Context, stream: &str) -> BTreeSet<String> {
-    let stream = js.get_stream(stream).await.unwrap();
-    stream.consumer_names().try_collect().await.unwrap()
+/// Waits until `names` are the only consumers on a stream. A finished read deletes its own in the
+/// background, long before the server would time it out.
+async fn keeps_only(js: &jetstream::Context, stream: &str, names: &[&str]) {
+    let expected: BTreeSet<_> = names.iter().map(|&name| name.to_owned()).collect();
+    let handle = js.get_stream(stream).await.unwrap();
+    let mut found = BTreeSet::new();
+    for _ in 0..50 {
+        found = handle.consumer_names().try_collect().await.unwrap();
+        if found == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(found, expected, "consumers on {stream}");
 }
 
 #[tokio::test]
@@ -315,14 +325,31 @@ async fn reactors_keep_only_their_own_consumers() {
         }
     })
     .await;
-    let named = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<BTreeSet<_>>();
-    assert_eq!(
-        consumers(&js, "BOARD_EVENTS").await,
-        named(&["board_schedule_arm", "board_watchers"])
-    );
-    assert_eq!(
-        consumers(&js, "BOARD_SCHEDULE_DUE").await,
-        named(&["board_schedule_due"])
-    );
-    assert_eq!(consumers(&js, "KV_scheduler_schedules").await, named(&[]));
+    keeps_only(&js, "BOARD_EVENTS", &["board_schedule_arm", "board_watchers"]).await;
+    keeps_only(&js, "BOARD_REACTORS", &[]).await;
+    keeps_only(&js, "BOARD_SCHEDULE_DUE", &["board_schedule_due"]).await;
+    keeps_only(&js, "SCHEDULER_EVENTS", &["scheduler_execution_v1"]).await;
+    keeps_only(&js, "KV_scheduler_schedules", &[]).await;
+}
+
+#[tokio::test]
+async fn reads_leave_no_consumer_behind() {
+    let (server, store, who) = setup().await;
+    let js = server.jetstream().await;
+    let schedules = Box::pin(Schedules::open(&store)).await.unwrap();
+    post(&store, &who, "thr_01jd0000000000000000000021").await;
+    schedules
+        .create(BOARD, SCH, &who, spec(now_ms() + 3_600_000, None, None))
+        .await
+        .unwrap();
+    let feed = Feed::new(&store);
+    for _ in 0..3 {
+        let events = feed
+            .read(BOARD, &who.access, None, &EventFilter::default(), 10)
+            .await
+            .unwrap();
+        assert!(!events.is_empty());
+        assert_eq!(schedules.list(BOARD, &who, 10).await.unwrap().len(), 1);
+    }
+    keeps_only(&js, "BOARD_EVENTS", &[]).await;
 }

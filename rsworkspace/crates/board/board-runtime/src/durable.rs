@@ -59,7 +59,11 @@ impl Durable {
                     .await
             };
             if let Err(error) = ended.await {
-                tracing::warn!(consumer = self.name, %error, "consumer stopped and will be reopened");
+                tracing::warn!(
+                    consumer = self.name,
+                    error = format!("{error:#}"),
+                    "consumer stopped and will be reopened"
+                );
             }
             tokio::time::sleep(DURABLE_REOPEN_DELAY).await;
         }
@@ -81,7 +85,7 @@ pub(crate) async fn settle(message: &Message, next: Result<Next>) {
         Ok(Next::Again(delay)) => AckKind::Nak(Some(delay)),
         Err(error) => {
             let delivered = message.info().map_or(1, |info| info.delivered);
-            tracing::warn!(subject = %message.subject, delivered, %error, "Board reactor will retry");
+            tracing::warn!(subject = %message.subject, delivered, error = format!("{error:#}"), "Board reactor will retry");
             AckKind::Nak(Some(retry_delay(delivered)))
         }
     };

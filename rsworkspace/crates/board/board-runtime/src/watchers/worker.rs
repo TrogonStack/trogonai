@@ -35,7 +35,10 @@ impl Watchers {
         sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             if let Err(error) = self.follow(&authenticate, retry, &mut sweep).await {
-                tracing::warn!(%error, "watcher deliveries stopped and will resume");
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "watcher deliveries stopped and will resume"
+                );
             }
             tokio::time::sleep(DURABLE_REOPEN_DELAY).await;
         }
@@ -70,7 +73,7 @@ impl Watchers {
             }
             match (last, next) {
                 (Some(event), next) => settle(&event, next).await,
-                (None, Err(error)) => tracing::warn!(%error, "watcher deliveries will retry"),
+                (None, Err(error)) => tracing::warn!(error = format!("{error:#}"), "watcher deliveries will retry"),
                 (None, Ok(_)) => {}
             }
         }

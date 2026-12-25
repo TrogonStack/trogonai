@@ -24,6 +24,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
+use trogon_nats::jetstream::ReadConsumer;
 
 use crate::{
     Store,
@@ -271,9 +272,15 @@ impl<'a> Feed<'a> {
             })
             .await?;
         let pending = consumer.cached_info().num_pending;
+        let finished = ReadConsumer::new(self.store.stream(), &consumer.cached_info().name);
         let messages = consumer.messages().await?;
         let view = self.view(board, caller, filter);
-        Ok((Tail { messages, view }, pending))
+        let tail = Tail {
+            messages,
+            _finished: finished,
+            view,
+        };
+        Ok((tail, pending))
     }
 
     fn view(&self, board: &str, caller: &AccessContext, filter: EventFilter) -> Visibility {
@@ -761,6 +768,8 @@ impl<'a> Feed<'a> {
 
 pub struct Tail {
     messages: pull::Ordered,
+    /// Declared after `messages`, so it drops after them.
+    _finished: ReadConsumer,
     view: Visibility,
 }
 
