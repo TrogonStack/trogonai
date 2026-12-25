@@ -90,7 +90,7 @@ async fn connector_host_binds_control_and_callback_endpoints_together() {
     )
     .await
     .expect("bind connector host");
-    let result = tokio::time::timeout(
+    tokio::time::timeout(
         Duration::from_secs(5),
         host.run(async {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -99,5 +99,4 @@ async fn connector_host_binds_control_and_callback_endpoints_together() {
     .await
     .expect("host shutdown deadline")
     .expect("host stopped cleanly");
-    assert_eq!(result, ());
 }
