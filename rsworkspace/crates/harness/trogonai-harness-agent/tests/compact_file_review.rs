@@ -43,6 +43,7 @@ fn a_saved_single_line_edit_of_a_large_file_keeps_only_its_review_rows() {
             operation: MutationOperation::Edit,
             raw_path: "/workspace/lock.txt".to_owned(),
             previous_content: Some(before.clone()),
+            committed_content: trogonai_harness_types::ContentHash::of(after.as_bytes()),
             committed_at: UnixMillis::new(1),
         },
     );

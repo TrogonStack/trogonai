@@ -5,7 +5,7 @@
 
 use trogonai_harness_contracts::mutation::MutationOperation;
 use trogonai_harness_text::FileChangePreview;
-use trogonai_harness_types::{FileIdentity, ToolLifecycleId, UnixMillis};
+use trogonai_harness_types::{ContentHash, FileIdentity, ToolLifecycleId, UnixMillis};
 use trogonai_harness_workspace::{ChangeTracker, FileChange, Preimage};
 
 /// Why a directory created on the way in could not be removed again.
@@ -122,13 +122,18 @@ pub struct ChangeTrackerHandoff {
     pub raw_path: String,
     /// What was there before, when the file already existed.
     pub previous_content: Option<String>,
+    /// The digest of the bytes this mutation wrote.
+    ///
+    /// Carried rather than read back at publication, because a later mutation in the same
+    /// program, or a save in between, may already have changed the file by then.
+    pub committed_content: ContentHash,
     /// When it committed.
     pub committed_at: UnixMillis,
 }
 
 impl ChangeTrackerHandoff {
     /// Records this committed change, with what it left behind, on `tracker`.
-    pub async fn record_change(&self, tracker: &mut ChangeTracker, files: &dyn trogonai_harness_host::FileSystem) {
+    pub fn record_change(&self, tracker: &mut ChangeTracker) {
         let path = std::path::PathBuf::from(&self.raw_path);
         let previous = match &self.previous_content {
             Some(content) => Preimage::Contents(content.as_bytes().to_vec()),
@@ -140,7 +145,7 @@ impl ChangeTrackerHandoff {
         };
         let millis = u64::try_from(self.committed_at.as_millis().max(0)).unwrap_or(0);
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis);
-        tracker.record_observed(at, change, files).await;
+        tracker.record_committed(at, change, self.committed_content);
     }
 }
 

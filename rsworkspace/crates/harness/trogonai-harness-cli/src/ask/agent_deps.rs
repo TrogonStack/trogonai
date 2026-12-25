@@ -163,7 +163,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> CommittedFilePublisher for AskCon
                 tracker: SecondarySinkOutcome::Skipped,
             };
         };
-        handoff.tracker.record_change(&mut guard, self.files.as_ref()).await;
+        handoff.tracker.record_change(&mut guard);
         drop(guard);
         SecondaryPublicationReport {
             diff: SecondarySinkOutcome::Skipped,

@@ -968,3 +968,30 @@ fn an_observed_rename_leaves_a_dangling_link_at_the_old_name_alone() {
     );
     assert_eq!(contents(&files, "/w/new.txt").as_deref(), Some("moved"));
 }
+
+#[test]
+fn committed_writes_to_one_path_are_each_undone_in_turn() {
+    let files = MemoryFileSystem::new().with_file("/w/note.txt", "second");
+    let mut tracker = ChangeTracker::new();
+    tracker.record_committed(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"original".to_vec()),
+        },
+        ContentHash::of(b"first"),
+    );
+    tracker.record_committed(
+        at(2),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"first".to_vec()),
+        },
+        ContentHash::of(b"second"),
+    );
+
+    block_on(tracker.undo_last(&files)).expect("the second write is undone");
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("first"));
+    block_on(tracker.undo_last(&files)).expect("the first write is undone");
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("original"));
+}

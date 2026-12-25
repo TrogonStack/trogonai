@@ -11188,8 +11188,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
                 .await;
             }
             if let Some(handoff) = &result.committed_file_handoff {
-                let mut guard = self.change_tracker.lock().await;
-                handoff.tracker.record_change(&mut guard, context.host.files()).await;
+                handoff.tracker.record_change(&mut *self.change_tracker.lock().await);
             }
         }
         trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(

@@ -326,6 +326,24 @@ impl ChangeTracker {
         });
     }
 
+    /// Records a write or edit whose committed bytes are known.
+    ///
+    /// The digest is what the change itself wrote, not what the path holds by the time it is
+    /// recorded, so a later write to the same path, or a save in between, is never taken as
+    /// what this change left behind.
+    pub fn record_committed(&mut self, at: SystemTime, change: FileChange, committed: ContentHash) {
+        let path = change.path().to_path_buf();
+        self.push(RecordedChange {
+            at,
+            change,
+            after: Some(ObservedAfter {
+                path,
+                state: EntryState::Contents(committed),
+                extra: None,
+            }),
+        });
+    }
+
     fn push(&mut self, recorded: RecordedChange) {
         if self.stack.len() >= MAX_TRACKED_CHANGES {
             self.stack.remove(0);

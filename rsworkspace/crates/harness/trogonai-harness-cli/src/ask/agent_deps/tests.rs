@@ -37,6 +37,7 @@ fn a_committed_write() -> CommittedFileHandoff {
             operation: MutationOperation::Write,
             raw_path: "src/main.rs".to_owned(),
             previous_content: None,
+            committed_content: trogonai_harness_types::ContentHash::of(b"fn main() {}\n"),
             committed_at: UnixMillis::new(1_700_000_000_000),
         },
     )
@@ -605,5 +606,41 @@ fn a_turn_whose_session_was_replaced_records_nothing_on_the_next_sessions_tracke
             block_on(tracker.lock()).is_empty(),
             "an old turn's change is not undoable from the new session"
         );
+    });
+}
+
+fn a_committed_write_of(previous: &str, written: &str) -> CommittedFileHandoff {
+    let mut handoff = a_committed_write();
+    handoff.tracker.raw_path = "/w/note.txt".to_owned();
+    handoff.tracker.previous_content = Some(previous.to_owned());
+    handoff.tracker.committed_content = trogonai_harness_types::ContentHash::of(written.as_bytes());
+    handoff
+}
+
+#[test]
+fn two_writes_to_one_path_published_after_both_committed_are_each_undone() {
+    with_ask_context(|ctx| {
+        // A program wrote the file twice, and both commits are published only once it ends.
+        let files = trogonai_harness_host::memory::MemoryFileSystem::new().with_file("/w/note.txt", "second");
+        ctx.files = std::sync::Arc::new(files.clone());
+        let (tracker, publication) = a_tracked_session_tracker();
+        ctx.tracker = Some(crate::ask::run::TurnChangeTracker::new(
+            std::sync::Arc::clone(&tracker),
+            publication,
+            3,
+        ));
+        block_on(CommittedFilePublisher::publish(
+            &*ctx,
+            &a_committed_write_of("original", "first"),
+        ));
+        block_on(CommittedFilePublisher::publish(
+            &*ctx,
+            &a_committed_write_of("first", "second"),
+        ));
+
+        let mut tracker = block_on(tracker.lock());
+        block_on(tracker.undo_last(&files)).expect("the second write is undone");
+        block_on(tracker.undo_last(&files)).expect("the first write is undone");
+        assert_eq!(files.snapshot("/w/note.txt").as_deref(), Some("original"));
     });
 }
