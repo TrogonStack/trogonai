@@ -157,7 +157,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         access,
         custody,
         Some(disconnect),
-        None::<std::future::Ready<()>>,
+        None::<(RevocationTiming, std::future::Ready<()>)>,
     )
     .await;
 }
@@ -176,13 +176,13 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         access,
         custody,
         None::<std::future::Ready<()>>,
-        None::<std::future::Ready<()>>,
+        None::<(RevocationTiming, std::future::Ready<()>)>,
     )
     .await;
 }
 
-/// A provider connection revoked while Session authority is unavailable must
-/// invalidate the retained reply after authority recovers.
+/// A provider connection revoked after authority returns, between staging a retained
+/// reply and confirming it, must keep that reply out of the Session.
 pub(in crate::provider_connection::validation::session::tests::managed) async fn during_outage_with_revocation(
     session: &ManagedSession,
     routes: &Arc<Routes>,
@@ -196,9 +196,35 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         access,
         custody,
         None::<std::future::Ready<()>>,
-        Some(revoke),
+        Some((RevocationTiming::BetweenStageAndConfirmation, revoke)),
     )
     .await;
+}
+
+/// A provider connection revoked while Session authority is unavailable must keep
+/// the retained reply out of the Session once authority recovers.
+pub(in crate::provider_connection::validation::session::tests::managed) async fn revoked_while_authority_unavailable(
+    session: &ManagedSession,
+    routes: &Arc<Routes>,
+    access: &Policy,
+    custody: &SessionCustody,
+    revoke: impl Future<Output = ()>,
+) {
+    unconfirmed_reply(
+        session,
+        routes,
+        access,
+        custody,
+        None::<std::future::Ready<()>>,
+        Some((RevocationTiming::WhileAuthorityUnavailable, revoke)),
+    )
+    .await;
+}
+
+#[derive(Clone, Copy)]
+enum RevocationTiming {
+    WhileAuthorityUnavailable,
+    BetweenStageAndConfirmation,
 }
 
 async fn unconfirmed_reply<D, R>(
@@ -207,7 +233,7 @@ async fn unconfirmed_reply<D, R>(
     access: &Policy,
     custody: &SessionCustody,
     disconnect: Option<D>,
-    revoke: Option<R>,
+    revoke: Option<(RevocationTiming, R)>,
 ) where
     D: Future<Output = ()>,
     R: Future<Output = ()>,
@@ -278,8 +304,8 @@ async fn unconfirmed_reply<D, R>(
     .unwrap();
     let mut events = events.unwrap();
     assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == "hi"));
-    let revoked_during_outage = revoke.is_some();
-    if disconnect.is_some() || revoked_during_outage {
+    let timing = revoke.as_ref().map(|(timing, _)| *timing);
+    if disconnect.is_some() || timing.is_some() {
         session.history.set_sealing_admission(TestAdmission::Paused);
     } else {
         session.js.delete_stream(CUSTODY_STREAM).await.unwrap();
@@ -288,20 +314,38 @@ async fn unconfirmed_reply<D, R>(
         events.next().await,
         Some(Err(ProviderError::OutcomeUnknown(_)))
     ));
+    if matches!(timing, Some(RevocationTiming::WhileAuthorityUnavailable))
+        && let Some((_, revocation)) = revoke.take()
+    {
+        revocation.await;
+    }
     session.history.set_sealing_admission(TestAdmission::Enabled);
     assert!(events.next().await.is_none());
     // The paid reply is kept for recovery, which only live authority may use.
     assert_eq!(count(PRIMARY_COMPLETIONS_STREAM).await, sealed + 1);
     assert_eq!(count(SESSION_STREAM).await, facts);
 
-    if revoked_during_outage {
+    if matches!(timing, Some(RevocationTiming::WhileAuthorityUnavailable)) {
+        for recovered in [
+            retained.reconcile_completion().await,
+            replacement.recover_completion().await,
+        ] {
+            assert!(matches!(
+                recovered,
+                Err(SessionError::SourceChanged | SessionError::AuthorityWithdrawn)
+            ));
+        }
+        assert_eq!(count(SESSION_STREAM).await, facts);
+        return;
+    }
+
+    if let Some((_, revocation)) = revoke {
         let gate = Arc::new(crate::provider_connection::validation::session::CompletionGate::new());
         retained.set_completion_gate(gate.clone());
         let reconcile = retained.reconcile_completion();
-        let revoke = revoke.take().expect("revocation future");
         let (reconciled, ()) = tokio::join!(reconcile, async {
             gate.staged.notified().await;
-            revoke.await;
+            revocation.await;
             gate.continue_after_stage.notify_one();
         });
         assert_eq!(count(SESSION_STREAM).await, facts);

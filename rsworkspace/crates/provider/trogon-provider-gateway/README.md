@@ -1419,6 +1419,9 @@ grant. A Converse approval, receipt or grant does not admit it.
   [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html)
   bearer authorization.
 - Pin the InvokeModel driver in the plan.
+- Replace the Converse `[[registrations]]` row, or enroll a second key under its
+  own `secret_ref`. The registration file fails to load when one person and
+  project repeat a reference.
 - The role or user behind the key needs `bedrock:InvokeModel`.
 
 The request body is the Nova
@@ -2602,9 +2605,9 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    confirming the sealed assistant completion, including reported input
    and output token counts. It first rechecks the Session and the provider
    connection. A disconnect during the reply yields `OutcomeUnknown` and
-   nothing is sealed. If that check is unavailable, a stored-key reply is
-   sealed for recovery but not sent to the Session. A failed write yields
-   `OutcomeUnknown`.
+   nothing is sealed. If that check is unavailable, a stored-key reply is not
+   sent to the Session and is sealed for recovery only when the journal write
+   succeeds. A failed write yields `OutcomeUnknown`.
    Call `reconcile_completion()` on the retained backend to retry
    persistence of its original command. This can also retry an interrupted
    journal write. It rechecks access and refuses after a disconnect.

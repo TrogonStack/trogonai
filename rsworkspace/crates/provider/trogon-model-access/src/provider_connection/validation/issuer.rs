@@ -211,11 +211,7 @@ impl ApprovedModel {
         catalog_version: String,
         catalog_digest: Sha256Digest,
     ) -> Result<Self, ProviderProbeError> {
-        if !served_model.starts_with("gemini-")
-            || served_model.len() <= "gemini-".len()
-            || !served_model
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
+        if !google::valid_model(&served_model)
             || catalog_model_id.trim().is_empty()
             || catalog_version.trim().is_empty()
         {

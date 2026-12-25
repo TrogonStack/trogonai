@@ -123,6 +123,16 @@ async fn a_connection_revoked_during_authority_outage_keeps_the_reply_out_of_the
     .await;
 }
 
+#[tokio::test]
+async fn a_connection_revoked_while_authority_is_unavailable_keeps_the_retained_reply_out() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::RevocationWhileAuthorityUnavailable,
+    ))
+    .await;
+}
+
 #[test]
 fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
     let public = crate::provider_connection::google::BASE_URL;
@@ -261,6 +271,7 @@ enum Check {
     DisconnectBeforeConfirmation,
     OutageBeforeConfirmation,
     RevocationDuringOutage,
+    RevocationWhileAuthorityUnavailable,
 }
 
 async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint) {
@@ -480,6 +491,11 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         Check::RevocationDuringOutage => {
             session
                 .check_revocation_during_outage(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::RevocationWhileAuthorityUnavailable => {
+            session
+                .check_revocation_while_authority_unavailable(&routes, &custody, model, revoke)
                 .await;
         }
     }

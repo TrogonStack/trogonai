@@ -313,3 +313,14 @@ fn google_approval_emits_generate_content_and_x_goog_api_key_static_fields() {
     );
     assert_eq!(auth.secret_ref.value, approval.secret_ref);
 }
+
+#[test]
+fn a_google_policy_row_naming_a_moving_alias_does_not_load() {
+    let row = google_policy_row().replace(
+        "served_model = \"gemini-2.5-flash\"",
+        "served_model = \"gemini-flash-latest\"",
+    );
+    let approval: Approval = toml::from_str(&row).unwrap();
+
+    assert!(matches!(approval.validate(), Err(SettingsError::Policy)));
+}

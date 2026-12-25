@@ -270,6 +270,17 @@ impl ManagedSession {
         grants::harness::disconnect::during_outage_with_revocation(self, routes, &access, custody, revoke).await;
     }
 
+    pub(super) async fn check_revocation_while_authority_unavailable(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::revoked_while_authority_unavailable(self, routes, &access, custody, revoke).await;
+    }
+
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {
         let claim = self.supervisor.publish(self.signature).await.unwrap();
         let name = ready_evidence_object_name(
