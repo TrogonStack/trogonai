@@ -8,6 +8,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use super::*;
+use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
 
 #[test]
 fn only_accepts_the_pinned_model_and_a_streaming_request() {
@@ -498,8 +499,6 @@ fn google_protocols_cannot_fall_through_to_a_reviewed_gateway_driver() {
 
 #[test]
 fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
-    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
-
     let supports = |provider: &str, protocol: Protocol, scheme: Scheme| {
         let authentication = v1alpha1::StoredApiKeyAuthentication {
             authorization: EnumValue::from(scheme),
@@ -559,8 +558,6 @@ fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
 
 #[test]
 fn google_protocols_have_no_configured_driver_or_auth_compatibility() {
-    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
-
     let supports = |provider: &str, protocol: Protocol, scheme: Scheme| {
         let authentication = v1alpha1::StoredApiKeyAuthentication {
             authorization: EnumValue::from(scheme),
@@ -603,8 +600,6 @@ fn google_protocols_have_no_configured_driver_or_auth_compatibility() {
 
 #[test]
 fn google_protocols_refuse_authoring_auth_modes_without_platform_key_fallback() {
-    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
-
     let authoring_modes = [
         (
             "passthrough",
