@@ -53,6 +53,7 @@ enum CustodyClientError {
 #[derive(Clone)]
 pub struct NatsSecretExchangeClient {
     client: async_nats::Client,
+    tenant: NatsToken,
     prefix: SubjectPrefix,
     service: ServiceName,
     timeout: Duration,
@@ -76,10 +77,15 @@ impl NatsSecretExchangeClient {
             .map_err(|error| CustodyRouteError::Route(error.to_string()))?;
         Ok(Self {
             client,
+            tenant,
             prefix,
             service,
             timeout: DEFAULT_CUSTODY_TIMEOUT,
         })
+    }
+
+    pub fn tenant(&self) -> &str {
+        self.tenant.as_str()
     }
 
     fn endpoint(&self, method: &str) -> Result<EndpointBinding, CustodyRouteError> {
@@ -403,7 +409,15 @@ fn validate_staged(
             "staged metadata has an invalid promotion target".to_owned(),
         ));
     }
+    let recorded_at = stage
+        .recorded_at
+        .as_option()
+        .cloned()
+        .map(std::time::SystemTime::try_from)
+        .transpose()
+        .map_err(|_| StageError::Invalid("staged metadata recorded_at is invalid".to_owned()))?;
     Ok(StagedBundleFacts {
+        recorded_at,
         staged_bundle_ref: staged_bundle_ref.clone(),
         bundle,
         live_secret_ref,

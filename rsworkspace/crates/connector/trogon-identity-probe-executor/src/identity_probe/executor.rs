@@ -34,7 +34,7 @@ pub struct IdentityProbeExecutor<A, U, R, P, C, Q> {
     provider: P,
     custody: C,
     receipts: Q,
-    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
 impl<A, U, R, P, C, Q> IdentityProbeExecutor<A, U, R, P, C, Q>
@@ -63,13 +63,13 @@ where
             provider,
             custody,
             receipts,
-            clock: Arc::new(system_epoch_seconds),
+            clock: Arc::new(SystemTime::now),
         }
     }
 
     #[must_use]
     pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
-        self.clock = Arc::new(clock);
+        self.clock = Arc::new(move || UNIX_EPOCH + Duration::from_secs(clock().max(0) as u64));
         self
     }
 
@@ -78,7 +78,7 @@ where
     }
 
     fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs((self.clock)().max(0) as u64)
+        (self.clock)()
     }
 
     fn validate_authorization(
@@ -134,8 +134,11 @@ where
         &self,
         authorized: &AuthorizedIdentityProbe,
         connector_release: ConnectorReleaseRef,
+        now: SystemTime,
     ) -> IdentityProbeAuditRequest {
         IdentityProbeAuditRequest {
+            context: authorized.audit.clone(),
+            accepted_at: now,
             worker_id: self.worker.worker_id.clone(),
             attempt_ref: authorized.attempt_ref.clone(),
             staged_bundle_ref: authorized.staged_bundle_ref.clone(),
@@ -288,11 +291,12 @@ where
     Q: IdentityReceiptReader,
 {
     async fn probe(&self, request: IdentityProbeRequest) -> Result<ProbedIdentity, IdentityError> {
-        let now = self.now();
+        let mut now = self.now();
         let authorized = self.authority.authorize(&request).await?;
+        now = now.max(self.now());
         let (connector_release, profile) = self.validate_authorization(&request, &authorized, now)?;
 
-        let audit_request = self.audit_request(&authorized, connector_release);
+        let audit_request = self.audit_request(&authorized, connector_release, now);
         let acceptance = self.audit.accept(&audit_request).await?;
         self.validate_audit(&acceptance, &authorized)?;
 
@@ -346,7 +350,13 @@ where
         opened: &OpenedStagedAccess,
         profile: &'static ReviewedProfile,
     ) -> Result<ProviderAccountIdentityInput, IdentityError> {
-        let response = match self.provider.post_graphql(&profile.query, opened.bearer()).await {
+        let outcome = match &profile.request {
+            profile::ReviewedRequest::Graphql(query) => self.provider.post_graphql(query, opened.bearer()).await,
+            profile::ReviewedRequest::HttpGet(destination) => {
+                self.provider.get_identity(destination, opened.bearer()).await
+            }
+        };
+        let response = match outcome {
             Ok(response) => response,
             Err(IdentityError::Unavailable(_)) => {
                 return Err(IdentityError::ProbeFailed(
@@ -357,12 +367,6 @@ where
         };
         parse_identity(&response, opened.bearer(), profile)
     }
-}
-
-fn system_epoch_seconds() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs().min(i64::MAX as u64) as i64)
 }
 
 fn invalid(message: &'static str) -> IdentityError {

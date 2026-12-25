@@ -21,49 +21,56 @@ pub(super) fn parse_identity(
     profile: &super::profile::ReviewedProfile,
 ) -> Result<ProviderAccountIdentityInput, IdentityError> {
     if response.status != 200 {
-        return Err(probe_failed("GraphQL identity probe returned a non-success status"));
+        return Err(probe_failed("provider identity probe returned a non-success status"));
     }
     if response
         .content_encoding
         .as_deref()
         .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity"))
     {
-        return Err(probe_failed("GraphQL identity response used a content encoding"));
+        return Err(probe_failed("provider identity response used a content encoding"));
     }
-    if !response.content_type.as_deref().is_some_and(is_json_media_type) {
-        return Err(probe_failed("GraphQL identity response was not JSON"));
+    let graphql = matches!(profile.request, super::profile::ReviewedRequest::Graphql(_));
+    if !response
+        .content_type
+        .as_deref()
+        .is_some_and(|value| is_json_media_type(value, graphql))
+    {
+        return Err(probe_failed("provider identity response was not JSON"));
     }
     if response.body.is_empty() || response.body.len() > MAX_IDENTITY_PROVIDER_RESPONSE_BYTES {
-        return Err(probe_failed("GraphQL identity response exceeded its bound"));
+        return Err(probe_failed("provider identity response exceeded its bound"));
     }
     if contains_credential(&response.body, bearer) {
-        return Err(probe_failed("GraphQL identity response echoed the credential"));
+        return Err(probe_failed("provider identity response echoed the credential"));
     }
     let document = StrictJson::new(MAX_JSON_DEPTH)
         .parse(&response.body)
         .map_err(|error| match error {
-            JsonError::DuplicateMember => probe_failed("GraphQL identity response had duplicate JSON members"),
-            JsonError::DepthExceeded => probe_failed("GraphQL identity response was too deep"),
-            JsonError::RootNotObject => probe_failed("GraphQL identity response was not an object"),
-            JsonError::Invalid => probe_failed("GraphQL identity response was not valid JSON"),
+            JsonError::DuplicateMember => probe_failed("provider identity response had duplicate JSON members"),
+            JsonError::DepthExceeded => probe_failed("provider identity response was too deep"),
+            JsonError::RootNotObject => probe_failed("provider identity response was not an object"),
+            JsonError::Invalid => probe_failed("provider identity response was not valid JSON"),
         })?;
     if json_contains_credential(&document, bearer) {
-        return Err(probe_failed("GraphQL identity response echoed the credential"));
+        return Err(probe_failed("provider identity response echoed the credential"));
     }
     let root = document
         .as_object()
-        .ok_or_else(|| probe_failed("GraphQL identity response was not an object"))?;
-    if root.get("errors").is_some_and(|errors| !errors.is_null()) {
-        return Err(probe_failed("GraphQL identity probe returned GraphQL errors"));
+        .ok_or_else(|| probe_failed("provider identity response was not an object"))?;
+    if root.get("errors").is_some_and(|errors| !errors.is_null())
+        || (!graphql && (root.contains_key("error") || root.get("ok").is_some_and(|ok| ok.as_bool() != Some(true))))
+    {
+        return Err(probe_failed("provider identity probe returned errors"));
     }
     let account_id = document
         .pointer(profile.account_pointer)
         .and_then(Value::as_str)
-        .ok_or_else(|| probe_failed("GraphQL identity response had no account id"))?;
+        .ok_or_else(|| probe_failed("provider identity response had no account id"))?;
     let organization_id = document
         .pointer(profile.organization_pointer)
         .and_then(Value::as_str)
-        .ok_or_else(|| probe_failed("GraphQL identity response had no organization id"))?;
+        .ok_or_else(|| probe_failed("provider identity response had no organization id"))?;
     Ok(ProviderAccountIdentityInput {
         account_id: identity_component(account_id)?.into(),
         organization_id: identity_component(organization_id)?.into(),
@@ -71,10 +78,10 @@ pub(super) fn parse_identity(
     })
 }
 
-fn is_json_media_type(content_type: &str) -> bool {
+fn is_json_media_type(content_type: &str, graphql: bool) -> bool {
     let media_type = content_type.split(';').next().unwrap_or_default().trim();
     media_type.eq_ignore_ascii_case("application/json")
-        || media_type.eq_ignore_ascii_case("application/graphql-response+json")
+        || (graphql && media_type.eq_ignore_ascii_case("application/graphql-response+json"))
 }
 
 fn identity_component(value: &str) -> Result<ProviderIdentityComponent, IdentityError> {
@@ -85,7 +92,7 @@ fn identity_component(value: &str) -> Result<ProviderIdentityComponent, Identity
             .chars()
             .any(|character| matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'))
     {
-        return Err(probe_failed("GraphQL identity component is invalid"));
+        return Err(probe_failed("provider identity component is invalid"));
     }
     Ok(ProviderIdentityComponent {
         value: value.to_owned(),

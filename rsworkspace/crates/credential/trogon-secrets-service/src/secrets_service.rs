@@ -1,5 +1,7 @@
 #[cfg(feature = "connector-authority")]
 mod gateway_oauth;
+#[cfg(feature = "connector-authority")]
+mod workload_oauth;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -57,14 +59,14 @@ pub struct SecretsService {
     sources: ReleaseSources,
 }
 
-/// A gateway-only host has no Session plan reader and cannot serve a Session grant.
+/// A host without a Session plan reader cannot serve a Session grant.
 #[cfg(feature = "connector-authority")]
-pub(crate) struct GatewayOnly;
+pub(crate) struct NoSessionAuthority;
 
 #[cfg(feature = "connector-authority")]
-impl SessionEgressContextSource for GatewayOnly {
+impl SessionEgressContextSource for NoSessionAuthority {
     async fn context(&self, _: &SessionEgressQuery) -> Result<SessionEgressContext, AdmissionError> {
-        Err(AdmissionError::Denied("gateway host does not serve sessions"))
+        Err(AdmissionError::Denied("this broker host does not serve sessions"))
     }
 }
 
@@ -205,7 +207,8 @@ impl SecretsService {
         H: crate::provider_grants::ProviderHttp + Clone,
     {
         let broker = broker.with_personal_project_authority(people)?;
-        self.run_stored_oauth(broker, GatewayOnly, inputs, shutdown).await
+        self.run_stored_oauth(broker, NoSessionAuthority, inputs, shutdown)
+            .await
     }
 
     #[cfg(feature = "connector-authority")]
@@ -311,7 +314,7 @@ impl SecretsService {
         CR: CapsuleServiceRegistry + 'static,
     {
         let broker = broker.with_personal_project_authority(people)?;
-        let serve_broker = stored_oauth_runner(&self, broker, GatewayOnly, inputs)?;
+        let serve_broker = stored_oauth_runner(&self, broker, NoSessionAuthority, inputs)?;
         self.run_connector_exchange(
             move |client, limit, stopping| async move { serve_broker(client, limit, stopping).await },
             exchange.capsule_admission,
