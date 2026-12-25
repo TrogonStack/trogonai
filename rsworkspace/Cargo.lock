@@ -1664,6 +1664,7 @@ dependencies = [
  "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "trogon-audit",
  "trogon-decider",
@@ -11434,7 +11435,6 @@ dependencies = [
  "trogon-scheduler",
  "trogon-std",
  "trogon-telemetry",
- "uuid",
 ]
 
 [[package]]

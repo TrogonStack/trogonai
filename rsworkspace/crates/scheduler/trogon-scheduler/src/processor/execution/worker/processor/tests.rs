@@ -579,7 +579,7 @@ async fn arm_is_idempotent_when_completion_was_appended_before_checkpoint_save()
 }
 
 #[tokio::test]
-async fn arm_reports_missing_or_deleted_schedules_for_retry() {
+async fn arm_retries_a_missing_schedule_and_settles_a_deleted_one() {
     let harness = Harness::new();
     let trace_headers = HeaderMap::new();
 
@@ -621,7 +621,7 @@ async fn arm_reports_missing_or_deleted_schedules_for_retry() {
     .await
     .expect("delete schedule");
 
-    let deleted = harness
+    harness
         .processor
         .apply_action(
             &ReconcileAction::ArmNext {
@@ -634,8 +634,8 @@ async fn arm_reports_missing_or_deleted_schedules_for_retry() {
             &trace_headers,
         )
         .await
-        .unwrap_err();
-    assert!(matches!(deleted, RetryableError::ArmSchedule { .. }));
+        .unwrap();
+    assert_eq!(harness.event_store.events("0198fa2f6d0a7b1a8cf9f762e73a1c18").len(), 2);
 }
 
 #[tokio::test]

@@ -104,6 +104,29 @@ using the old storage namespace. It deletes Board data.
   grants are retained, and no migration is provided for data written under
   them.
 
+## Board schedules ring through the scheduler
+
+**Operations.** Board now runs the scheduler and reacts to stored events. Before,
+it listed every timer and looked for new events each second, and left short-lived
+consumers with random names on the broker while it was idle.
+
+- Board needs NATS Server 2.14 or later. It stops at startup on an older server.
+- Board creates the `BOARD_SCHEDULE_DUE` stream, the `BOARD_SCHEDULER_LEASE`
+  bucket, the scheduler's own streams and buckets, and the durable consumers
+  `board_schedule_arm`, `board_schedule_due` and `board_watchers`.
+- Do not run another scheduler in a tenant's Board account.
+- Pending schedules carry over. A schedule that fell due while Board was down is
+  delivered late, whatever the delay.
+- Watcher deliveries start when an event is stored. A watcher whose owner
+  regained access continues within 30 seconds.
+- Reads that open a consumer delete it when they finish. NATS Server 2.15 allows
+  1000 consumers on a stream, and a Board working through a backlog reached that
+  and stopped delivering for a minute.
+- The scheduler no longer retries a schedule that was removed before it processed
+  it. Enough of those kept every later alarm from ringing.
+- After a crash, another Board process takes over within about 35 seconds. An
+  alarm set in the moment of the crash can ring about two minutes late.
+
 ## An Agent Vault secret can be added to a running sandbox
 
 The egress proxy can add a masked binding to a lease that is already running. With the `vault-binding` feature, it

@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{
     Message,
     consumer::{DeliverPolicy, pull},
+    message::StreamMessage,
 };
 use board_domain::{
     board::{
@@ -23,11 +24,14 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
+use trogon_nats::jetstream::ReadConsumer;
 
 use crate::{
     Store,
     access::WORKFLOW_REPOSITORY_HEADER,
     board_id,
+    constants::WATCHER_SCAN,
+    event_reader::EventReader,
     issues::{LedgerEvent, transfers::feed::stage_subject_filter},
     thread_id,
 };
@@ -214,22 +218,13 @@ struct OpenOptions {
 }
 
 impl RecentWindow {
-    async fn next(&mut self) -> Result<Option<(u64, Message)>> {
+    async fn next(&mut self) -> Result<Option<StreamMessage>> {
         if self.pending == 0 {
             return Ok(None);
         }
         self.pending -= 1;
-        let record = self
-            .tail
-            .messages
-            .next()
-            .await
-            .context("ordered Board consumer ended")??;
-        let position = record
-            .info()
-            .map_err(|error| anyhow::anyhow!("invalid JetStream delivery metadata: {error}"))?
-            .stream_sequence;
-        Ok((position <= self.upper).then_some((position, record)))
+        let record = self.tail.next_stored().await?;
+        Ok((record.sequence <= self.upper).then_some(record))
     }
 }
 
@@ -259,6 +254,51 @@ impl<'a> Feed<'a> {
         initial: DeliverPolicy,
         options: OpenOptions,
     ) -> Result<(Tail, u64)> {
+        let (filter, subjects) = self.select(board, caller, filter, options).await?;
+        let deliver_policy = match after {
+            Some(cursor) => DeliverPolicy::ByStartSequence {
+                start_sequence: cursor.next_sequence(board)?,
+            },
+            None => initial,
+        };
+        let consumer = self
+            .store
+            .stream()
+            .create_consumer(pull::OrderedConfig {
+                filter_subjects: subjects,
+                deliver_policy,
+                ..Default::default()
+            })
+            .await?;
+        let pending = consumer.cached_info().num_pending;
+        let finished = ReadConsumer::new(self.store.stream(), &consumer.cached_info().name);
+        let messages = consumer.messages().await?;
+        let view = self.view(board, caller, filter);
+        let tail = Tail {
+            messages,
+            _finished: finished,
+            view,
+        };
+        Ok((tail, pending))
+    }
+
+    fn view(&self, board: &str, caller: &AccessContext, filter: EventFilter) -> Visibility {
+        Visibility {
+            store: self.store.clone(),
+            board: board.to_owned(),
+            caller: caller.clone(),
+            filter,
+        }
+    }
+
+    /// Resolves `filter`'s thread id, and names the subjects that can hold events it selects.
+    async fn select(
+        &self,
+        board: &str,
+        caller: &AccessContext,
+        filter: &EventFilter,
+        options: OpenOptions,
+    ) -> Result<(EventFilter, Vec<String>)> {
         board_id(board)?;
         let mut filter = filter.clone();
         let mut subjects = if let Some(id) = &mut filter.thread {
@@ -294,35 +334,7 @@ impl<'a> Feed<'a> {
                     .as_deref(),
             ));
         }
-        let deliver_policy = match after {
-            Some(cursor) => DeliverPolicy::ByStartSequence {
-                start_sequence: cursor.next_sequence(board)?,
-            },
-            None => initial,
-        };
-        let consumer = self
-            .store
-            .stream()
-            .create_consumer(pull::OrderedConfig {
-                filter_subjects: subjects,
-                deliver_policy,
-                ..Default::default()
-            })
-            .await?;
-        let pending = consumer.cached_info().num_pending;
-        let messages = consumer.messages().await?;
-        Ok((
-            Tail {
-                messages,
-                view: Visibility {
-                    store: self.store.clone(),
-                    board: board.to_owned(),
-                    caller: caller.clone(),
-                    filter,
-                },
-            },
-            pending,
-        ))
+        Ok((filter, subjects))
     }
 
     pub async fn event_at<F, Fut>(
@@ -422,12 +434,14 @@ impl<'a> Feed<'a> {
             .await?;
         let mut events = Vec::new();
         for _ in 0..pending.min(limit as u64) {
-            let record = tail.messages.next().await.context("ordered Board consumer ended")??;
+            let record = tail.next_stored().await?;
             events.push(tail.view.scan_record(record, caller).await?);
         }
         Ok(events)
     }
 
+    /// The first event after `after` the watcher may see, with how far the scan got. A scan is
+    /// bounded, so it can end on an event the watcher does not see.
     pub(crate) async fn scan_for_watcher<A>(
         &self,
         board: &str,
@@ -439,34 +453,26 @@ impl<'a> Feed<'a> {
     where
         A: AsyncFn() -> Result<Option<AccessContext>>,
     {
-        let (mut tail, pending) = self
-            .open(
-                board,
-                caller,
-                Some(after),
-                filter,
-                DeliverPolicy::All,
-                OpenOptions {
-                    scoped: false,
-                    include_history: false,
-                },
-            )
-            .await?;
+        let options = OpenOptions {
+            scoped: false,
+            include_history: false,
+        };
+        let (filter, subjects) = Box::pin(self.select(board, caller, filter, options)).await?;
+        let view = self.view(board, caller, filter);
+        let mut events = EventReader::new(self.store.stream(), subjects, after.next_sequence(board)?);
         let mut last = None;
-        for _ in 0..pending.min(128) {
-            let message = tail.messages.next().await.context("watcher consumer ended")??;
-            let seq = message
-                .info()
-                .map_err(|e| anyhow::anyhow!("invalid watcher delivery metadata: {e}"))?
-                .stream_sequence;
-            last = Some(Cursor::at(board, seq));
-            if tail.view.visible(message.clone(), caller).await?.is_some() {
+        for _ in 0..WATCHER_SCAN {
+            let Some(event) = Box::pin(events.next()).await? else {
+                break;
+            };
+            last = Some(Cursor::at(board, event.sequence));
+            if view.visible(event.clone(), caller).await?.is_some() {
                 // Recheck the selected record after the backlog scan. Membership and redaction
                 // may have changed while earlier records were being filtered.
                 let Some(current) = authenticate().await? else {
                     return Ok((None, None));
                 };
-                return Ok((last, tail.view.visible(message, &current).await?));
+                return Ok((last, view.visible(event, &current).await?));
             }
         }
         Ok((last, None))
@@ -556,7 +562,7 @@ impl<'a> Feed<'a> {
                 .await?;
             let remaining = page.limit - events.len();
             let mut window = VecDeque::new();
-            while let Some((_, record)) = records.next().await? {
+            while let Some(record) = records.next().await? {
                 if let Some(event) = records
                     .tail
                     .view
@@ -647,7 +653,8 @@ impl<'a> Feed<'a> {
                 .open_recent_window(board, caller, &filter, bounds, false, false)
                 .await?;
             let mut window = BTreeMap::new();
-            while let Some((position, record)) = records.next().await? {
+            while let Some(record) = records.next().await? {
+                let position = record.sequence;
                 if let Some(FeedEvent {
                     event: FeedPayload::Thread(event),
                     ..
@@ -760,6 +767,8 @@ impl<'a> Feed<'a> {
 
 pub struct Tail {
     messages: pull::Ordered,
+    /// Declared after `messages`, so it drops after them.
+    _finished: ReadConsumer,
     view: Visibility,
 }
 
@@ -771,6 +780,10 @@ struct Visibility {
 }
 
 impl Tail {
+    async fn next_stored(&mut self) -> Result<StreamMessage> {
+        stored(self.messages.next().await.context("ordered Board consumer ended")??)
+    }
+
     pub async fn next(&mut self) -> Result<FeedEvent> {
         loop {
             if let Some(event) = self.next_record().await? {
@@ -809,7 +822,7 @@ impl Tail {
         &mut self,
         authenticate: impl std::future::Future<Output = Result<AccessContext>>,
     ) -> Result<ScannedEvent> {
-        let record = self.messages.next().await.context("ordered Board consumer ended")??;
+        let record = self.next_stored().await?;
         let caller = authenticate.await?;
         ensure!(
             caller.principal == self.view.caller.principal,
@@ -827,20 +840,36 @@ impl Tail {
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<AccessContext>>,
     {
-        let record = self.messages.next().await.context("ordered Board consumer ended")??;
+        let record = self.next_stored().await?;
         self.view.visible_authorized(record, authenticate, remote, None).await
     }
 
     async fn next_record(&mut self) -> Result<Option<FeedEvent>> {
-        let message = self.messages.next().await.context("ordered Board consumer ended")??;
+        let message = self.next_stored().await?;
         self.view.visible(message, &self.view.caller).await
     }
+}
+
+/// The stored event a consumer delivered.
+fn stored(message: Message) -> Result<StreamMessage> {
+    let info = message
+        .info()
+        .map_err(|error| anyhow::anyhow!("invalid JetStream delivery metadata: {error}"))?;
+    let (sequence, time) = (info.stream_sequence, info.published);
+    let message = message.message;
+    Ok(StreamMessage {
+        subject: message.subject,
+        sequence,
+        headers: message.headers.unwrap_or_default(),
+        payload: message.payload,
+        time,
+    })
 }
 
 impl Visibility {
     async fn visible_authorized<F, Fut>(
         &mut self,
-        record: Message,
+        record: StreamMessage,
         authenticate: &mut F,
         remote: Option<&impl BoardCallers>,
         message_filter: Option<&RecentMessageFilter>,
@@ -857,18 +886,14 @@ impl Visibility {
         Box::pin(self.visible_scoped(record, &caller, remote, message_filter)).await
     }
 
-    async fn scan_record(&self, record: Message, caller: &AccessContext) -> Result<ScannedEvent> {
-        let delivery = record
-            .info()
-            .map_err(|error| anyhow::anyhow!("invalid JetStream delivery metadata: {error}"))?;
-        let position = delivery.stream_sequence;
-        let published = delivery.published;
+    async fn scan_record(&self, record: StreamMessage, caller: &AccessContext) -> Result<ScannedEvent> {
+        let position = record.sequence;
+        let published = record.time;
         let recorded_at = chrono::DateTime::from_timestamp(published.unix_timestamp(), published.nanosecond())
             .context("JetStream timestamp is outside the supported range")?;
         let stored_type = record
             .headers
-            .as_ref()
-            .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
+            .get(TROGON_EVENT_TYPE)
             .context("event has no stored type")?
             .as_str()
             .to_owned();
@@ -877,8 +902,7 @@ impl Visibility {
                 let header = format!("{TROGON_EVENT_HEADER_PREFIX}{WORKFLOW_REPOSITORY_HEADER}");
                 record
                     .headers
-                    .as_ref()
-                    .and_then(|headers| headers.get(header.as_str()))
+                    .get(header.as_str())
                     .map(|value| value.as_str().to_owned())
             } else {
                 None
@@ -901,7 +925,7 @@ impl Visibility {
         })
     }
 
-    async fn visible(&self, message: Message, caller: &AccessContext) -> Result<Option<FeedEvent>> {
+    async fn visible(&self, message: StreamMessage, caller: &AccessContext) -> Result<Option<FeedEvent>> {
         Box::pin(self.visible_scoped(message, caller, None::<&OneBoard<'_>>, None)).await
     }
 
@@ -1038,7 +1062,7 @@ impl Visibility {
 
     async fn visible_scoped(
         &self,
-        message: Message,
+        message: StreamMessage,
         caller: &AccessContext,
         remote: Option<&impl BoardCallers>,
         message_filter: Option<&RecentMessageFilter>,
@@ -1055,8 +1079,7 @@ impl Visibility {
         }
         let event_type = message
             .headers
-            .as_ref()
-            .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
+            .get(TROGON_EVENT_TYPE)
             .context("event has no stored type")?
             .as_str();
         if crate::issues::deletion::is_issue_fence(event_type)
@@ -1085,8 +1108,7 @@ impl Visibility {
         let input = EventData::new(event_type, &message.payload);
         let mut actor = message
             .headers
-            .as_ref()
-            .and_then(|headers| headers.get("Trogon-Header-actor"))
+            .get("Trogon-Header-actor")
             .map(|value| value.as_str().to_owned());
         let event = match family {
             "transfer_stage" => {
@@ -1473,14 +1495,10 @@ impl Visibility {
             }
             _ => return Ok(None),
         };
-        let sequence = message
-            .info()
-            .map_err(|error| anyhow::anyhow!("invalid JetStream delivery metadata: {error}"))?
-            .stream_sequence;
+        let sequence = message.sequence;
         let watcher_origin = message
             .headers
-            .as_ref()
-            .and_then(|h| h.get("Trogon-Header-watcher"))
+            .get("Trogon-Header-watcher")
             .map(|v| v.as_str().to_owned());
         Ok(Some(FeedEvent {
             watcher_origin,

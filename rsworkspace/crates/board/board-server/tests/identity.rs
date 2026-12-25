@@ -635,7 +635,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     );
 
     let delivered = github_schedules_tests::queue(&graph.client, &mount, &tokens[0], "Scheduled by main").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&store, &board, &person_caller, &delivered, true).await?;
 
     let js = broker.jetstream().await;
@@ -665,7 +665,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .to_owned())
     };
     let visible = publish("Visible under the main branch grant").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_watchers_tests::assert_delivery(&mut notifications, "Visible under the main branch grant").await?;
     Box::pin(github_watchers_tests::assert_pull_delivery(
         &graph.client,
@@ -724,7 +724,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         store: reopened,
         auth: authority.clone(),
     };
-    github_schedules_tests::reconcile(&restarted).await?;
+    github_schedules_tests::reconcile(&restarted, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&restarted.store, &board, &person_caller, &revoked, false).await?;
     github_watchers_tests::assert_withheld(&mut notifications).await;
     assert!(

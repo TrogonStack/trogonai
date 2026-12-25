@@ -3,9 +3,14 @@ use board_domain::schedule::ScheduleStatus;
 use board_runtime::{Store, access::Caller, lookup::Lookups, schedules::Schedules};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
-pub(super) async fn reconcile(gateway: &board_server::Gateway) -> Result<()> {
-    let gateway = gateway.clone();
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Runs the reactors until every due schedule is settled and every stored event reached the watchers.
+pub(super) async fn reconcile(gateway: &board_server::Gateway, board: &str, manager: &Caller) -> Result<()> {
+    let (gateway, board, manager) = (gateway.clone(), board.to_owned(), manager.clone());
     tokio::task::spawn_blocking(move || {
         tokio::runtime::Handle::current().block_on(async {
             let reactors = Box::pin(board_server::reactors::Reactors::open_with_env(
@@ -13,10 +18,46 @@ pub(super) async fn reconcile(gateway: &board_server::Gateway) -> Result<()> {
                 &trogon_std::env::SystemEnv,
             ))
             .await?;
-            Box::pin(reactors.reconcile(&gateway)).await
+            let stop = CancellationToken::new();
+            let schedules = Box::pin(Schedules::open(&gateway.store)).await?;
+            let scheduler = schedules.run_scheduler(stop.clone());
+            let settled = async {
+                let settled = tokio::time::timeout(PATIENCE, Box::pin(settled(&gateway.store, &board, &manager)));
+                let settled = tokio::select! {
+                    () = Box::pin(reactors.run(&gateway)) => anyhow::bail!("the reactors stopped"),
+                    settled = settled => settled.context("the reactors did not settle"),
+                };
+                stop.cancel();
+                settled?
+            };
+            tokio::try_join!(Box::pin(scheduler), settled)?;
+            Ok(())
         })
     })
     .await?
+}
+
+async fn settled(store: &Store, board: &str, manager: &Caller) -> Result<()> {
+    let schedules = Box::pin(Schedules::open(store)).await?;
+    let js = async_nats::jetstream::new(store.nats_client());
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
+        let due = Box::pin(schedules.list(board, manager, 100))
+            .await?
+            .iter()
+            .any(|view| match view.status {
+                ScheduleStatus::Pending { due_at_ms } => due_at_ms <= now,
+                ScheduleStatus::Delivering { .. } => true,
+                _ => false,
+            });
+        let events = js.get_stream("BOARD_EVENTS").await?;
+        let watchers = events.consumer_info("board_watchers").await;
+        let woken = watchers.is_ok_and(|info| info.num_pending == 0 && info.num_ack_pending == 0);
+        if !due && woken {
+            return Ok(());
+        }
+    }
 }
 
 pub(super) async fn queue(client: &Client, mount: &str, token: &str, text: &str) -> Result<String> {

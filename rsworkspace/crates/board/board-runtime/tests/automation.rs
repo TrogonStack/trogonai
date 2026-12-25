@@ -106,13 +106,6 @@ async fn schedules_preserve_actor_bound_recurrence_and_stop_on_permission_loss()
         labels: Labels::new(),
     };
     schedules.create(BOARD, SCH, &who, spec.clone()).await.unwrap();
-    assert!(
-        schedules
-            .due()
-            .await
-            .unwrap()
-            .contains(&(BOARD.to_owned(), SCH.to_owned()))
-    );
     let first = Box::pin(schedules.step(BOARD, SCH, async |_| Ok(Some(who.clone()))))
         .await
         .unwrap();
@@ -124,7 +117,6 @@ async fn schedules_preserve_actor_bound_recurrence_and_stop_on_permission_loss()
         .unwrap();
     assert_eq!(second.status, ScheduleStatus::Finished);
     assert_eq!(second.delivered, 2);
-    assert!(restarted.due().await.unwrap().is_empty());
     let filter = EventFilter {
         kinds: ["message.posted".into()].into(),
         ..Default::default()
