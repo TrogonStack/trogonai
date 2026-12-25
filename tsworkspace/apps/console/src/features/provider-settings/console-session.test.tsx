@@ -367,11 +367,11 @@ it('does not extend the session while waiting for capabilities', async () => {
   expectHidden();
 });
 
-function openHosted(session: Response) {
+function openHosted(session: Response, available = capabilities('board')) {
   const request = vi
     .fn<typeof fetch>()
     .mockReturnValueOnce(Promise.resolve(session))
-    .mockResolvedValueOnce(capabilities('board'));
+    .mockResolvedValueOnce(available);
   vi.stubGlobal('fetch', request);
   render(
     <ConsoleSession hosted>
@@ -402,10 +402,18 @@ it.each([
 
 it('preserves the selected environment in the hosted NATS Administration destination', async () => {
   const path = '/nats-administration?environmentId=staging';
-  window.history.replaceState(null, '', path);
+  window.history.replaceState(null, '', '/provider-settings?view=personal#' + path);
   openHosted(expired());
   fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth(), capabilities('nats-administration'));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
 it.each([
