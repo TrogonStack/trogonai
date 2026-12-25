@@ -19,7 +19,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::mpsc::Sender;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
@@ -29,11 +28,11 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
-use super::http_admission::HttpAdmissionRequest;
+use super::http_admission::{HttpAdmissionRequest, ResponseMode, StreamSender};
 use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
 use super::response_policy::{ResponsePolicy, ResponsePolicyError};
 
-/// Effective finite bounds for one relay operation.
+/// Effective bounds for one relay operation.
 ///
 /// Platform defaults may be lowered by the release profile. Values above the
 /// platform default never raise it, and values above the absolute ceiling are
@@ -48,6 +47,7 @@ pub struct TransportLimits {
     pub max_request_target: usize,
     pub connect_timeout: Duration,
     pub total_deadline: Duration,
+    pub model_stream_deadline: Duration,
     pub max_in_flight_per_grant: usize,
 }
 
@@ -69,7 +69,18 @@ impl TransportLimits {
             max_request_target: DEFAULT_MAX_REQUEST_TARGET,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             total_deadline: DEFAULT_TOTAL_DEADLINE,
+            model_stream_deadline: MAX_MODEL_STREAM_DEADLINE,
             max_in_flight_per_grant: DEFAULT_MAX_IN_FLIGHT_PER_GRANT,
+        }
+    }
+
+    // Preserve shorter operator limits, including existing configurations that
+    // only set total_deadline. An explicit release deadline narrows both budgets.
+    pub(super) fn stream_deadline(self) -> Duration {
+        if self.total_deadline < DEFAULT_TOTAL_DEADLINE {
+            self.model_stream_deadline.min(self.total_deadline)
+        } else {
+            self.model_stream_deadline
         }
     }
 
@@ -95,6 +106,7 @@ impl TransportLimits {
             max_request_target: lower_usize(self.max_request_target, profile.max_request_target_bytes, false)?,
             connect_timeout: lower_duration(self.connect_timeout, profile.connect_timeout.as_option())?,
             total_deadline: lower_duration(self.total_deadline, profile.total_deadline.as_option())?,
+            model_stream_deadline: lower_duration(self.stream_deadline(), profile.total_deadline.as_option())?,
             max_in_flight_per_grant: lower_usize(self.max_in_flight_per_grant, profile.max_in_flight_per_grant, false)?,
         })
     }
@@ -108,6 +120,8 @@ impl TransportLimits {
             || self.max_request_target > ABSOLUTE_MAX_REQUEST_TARGET
             || self.connect_timeout > ABSOLUTE_CONNECT_TIMEOUT
             || self.total_deadline > ABSOLUTE_TOTAL_DEADLINE
+            || self.model_stream_deadline > MAX_MODEL_STREAM_DEADLINE
+            || self.model_stream_deadline.is_zero()
             || self.max_in_flight_per_grant > ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT
         {
             return Err(TransportError::InvalidLimits);
@@ -159,6 +173,8 @@ fn lower_duration(
 pub struct EgressPolicy {
     require_https: bool,
     allow_non_public: bool,
+    #[cfg(feature = "test-support")]
+    fixture_port: Option<std::num::NonZeroU16>,
 }
 
 impl EgressPolicy {
@@ -168,6 +184,8 @@ impl EgressPolicy {
         Self {
             require_https: true,
             allow_non_public: false,
+            #[cfg(feature = "test-support")]
+            fixture_port: None,
         }
     }
 
@@ -178,6 +196,19 @@ impl EgressPolicy {
         Self {
             require_https: false,
             allow_non_public: true,
+            #[cfg(feature = "test-support")]
+            fixture_port: None,
+        }
+    }
+
+    /// Keep the admitted destination intact for grant and broker checks, then
+    /// route the network effect exclusively to the loopback test server.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub const fn loopback_fixture_at(port: std::num::NonZeroU16) -> Self {
+        Self {
+            fixture_port: Some(port),
+            ..Self::loopback_fixture()
         }
     }
 
@@ -330,7 +361,7 @@ pub struct PreparedProviderRequest {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     response_policy: Option<ResponsePolicy>,
-    stream_sender: Option<Sender<Vec<u8>>>,
+    stream_sender: Option<StreamSender>,
 }
 
 impl std::fmt::Debug for PreparedProviderRequest {
@@ -346,6 +377,14 @@ impl std::fmt::Debug for PreparedProviderRequest {
 }
 
 impl PreparedProviderRequest {
+    pub(super) fn deadline(&self, limits: TransportLimits) -> Duration {
+        if self.stream_sender.is_some() {
+            limits.stream_deadline()
+        } else {
+            limits.total_deadline
+        }
+    }
+
     #[cfg(test)]
     #[must_use]
     pub fn method(&self) -> &str {
@@ -384,6 +423,12 @@ impl PreparedProviderRequest {
 pub(super) enum ProviderReply {
     Buffered(ProviderResponse),
     Streamed(u64),
+}
+
+enum CheckedReply {
+    Stream,
+    Native(native_responses::ContentType),
+    Finite(Vec<(String, Vec<u8>)>),
 }
 
 /// A fully buffered, policy-checked provider response.
@@ -437,6 +482,7 @@ impl ProviderResponse {
 /// The HTTPS transport. One instance may serve one approved origin.
 #[derive(Clone)]
 pub struct HttpTransport {
+    pub(super) native_responses: bool,
     policy: EgressPolicy,
     response_policies: HashMap<String, ResponsePolicy>,
     limits: TransportLimits,
@@ -474,6 +520,7 @@ impl HttpTransport {
             .build()
             .map_err(|_| TransportError::Client)?;
         Ok(Self {
+            native_responses: false,
             policy,
             response_policies: HashMap::new(),
             limits,
@@ -512,6 +559,9 @@ impl HttpTransport {
         let upstream = proxy.upstream.as_option().ok_or(TransportError::InvalidDestination)?;
         self.validate_upstream(upstream)?;
         let destination = validate_destination(profile, proxy)?;
+        if proxy.credential_role.is_unset() && !binding.is_storage_redirect() {
+            return Err(TransportError::DestinationNotAdmitted);
+        }
 
         let method = request.method();
         if !is_supported_method(method) {
@@ -533,9 +583,11 @@ impl HttpTransport {
         let stream_sender = match proxy.transport_profile.as_known() {
             Some(HttpTransportProfile::FiniteBufferedHttpsV1) => None,
             Some(HttpTransportProfile::ModelSseHttpsV1) => {
-                if destination.file_import_rules.is_set()
+                if (method == "GET" && binding.workload_purpose() != Some(WorkloadPurpose::ModelInference))
+                    || destination.file_import_rules.is_set()
                     || profile.response_policy.is_set()
                     || self.response_policies.contains_key(&binding.binding_id().value)
+                    || super::response_policy::requires_response_policy(proxy)
                 {
                     return Err(TransportError::InvalidBinding);
                 }
@@ -576,11 +628,6 @@ impl HttpTransport {
         }
         enforce_restrictions(restrictions, method, upstream, target.path)?;
         let response_policy = self.response_policies.get(binding.binding_id().value.as_str()).copied();
-        super::response_policy::validate_binding_policy(
-            proxy,
-            profile.response_policy.as_option(),
-            response_policy.as_ref(),
-        )?;
         if let Some(policy) = &response_policy {
             policy.check_request(method, target.path, request.headers())?;
         }
@@ -651,13 +698,18 @@ impl HttpTransport {
             self.read_response(request, response, secrets, received).await
         };
         if let Some(sender) = &request.stream_sender {
-            // Reqwest's timeout alone cannot interrupt a blocked channel send.
-            tokio::select! {
+            // Only a validated stream dispatch may extend the listener's wait for the first byte.
+            sender.mode.send_replace(ResponseMode::ModelStream);
+            let result = tokio::select! {
                 biased;
-                () = sender.closed() => Err(TransportError::ResponseIncomplete),
+                () = sender.chunks.closed() => Err(TransportError::ResponseIncomplete),
                 () = tokio::time::sleep(deadline) => Err(TransportError::ResponseTimeout),
                 reply = dispatch => reply,
+            };
+            if !matches!(result, Ok(ProviderReply::Streamed(_))) {
+                sender.mark_buffered();
             }
+            result
         } else {
             dispatch.await
         }
@@ -694,21 +746,58 @@ impl HttpTransport {
             {
                 return Err(TransportError::ResponseFraming);
             }
-            self.check_response(request, status, raw_headers, &[], secrets)?;
-            return model_sse::forward(response, sender, secrets, self.limits.max_response_content, observation).await;
+            let fallback = match self.check_response(request, status, raw_headers, &[], secrets)? {
+                CheckedReply::Stream => None,
+                CheckedReply::Native(kind) if status == 200 && kind.is_generic() => Some(kind),
+                CheckedReply::Native(content_type) => {
+                    sender.mark_buffered();
+                    let limit = self.limits.max_response_content;
+                    let body = Self::read_body(
+                        response,
+                        observation,
+                        if status >= 400 {
+                            limit.min(MAX_NATIVE_RESPONSES_ERROR_BYTES)
+                        } else {
+                            limit
+                        },
+                    )
+                    .await?;
+                    return content_type.reply(status, body, secrets);
+                }
+                CheckedReply::Finite(_) => return Err(TransportError::ResponseUnsupported),
+            };
+            return model_sse::forward(
+                response,
+                sender,
+                secrets,
+                self.limits.max_response_content,
+                observation,
+                fallback,
+            )
+            .await;
         }
+        let body = Self::read_body(response, observation, self.limits.max_response_content).await?;
+        let CheckedReply::Finite(headers) = self.check_response(request, status, raw_headers, &body, secrets)? else {
+            return Err(TransportError::ResponseUnsupported);
+        };
+        Ok(ProviderReply::Buffered(ProviderResponse { status, headers, body }))
+    }
+
+    async fn read_body(
+        mut response: reqwest::Response,
+        observation: &mut ProviderResponseObservation,
+        limit: usize,
+    ) -> Result<Vec<u8>, TransportError> {
         let mut body = Vec::new();
-        let mut response = response;
         while let Some(chunk) = response.chunk().await.map_err(classify_response_error)? {
-            if body.len().saturating_add(chunk.len()) > self.limits.max_response_content {
-                observation.response_bytes = self.limits.max_response_content as u64;
+            if body.len().saturating_add(chunk.len()) > limit {
+                observation.response_bytes = limit as u64;
                 return Err(TransportError::ResponseContentTooLarge);
             }
             body.extend_from_slice(&chunk);
             observation.response_bytes = body.len() as u64;
         }
-        let headers = self.check_response(request, status, raw_headers, &body, secrets)?;
-        Ok(ProviderReply::Buffered(ProviderResponse { status, headers, body }))
+        Ok(body)
     }
 
     fn check_response(
@@ -718,7 +807,7 @@ impl HttpTransport {
         raw_headers: Vec<(String, Vec<u8>)>,
         body: &[u8],
         secrets: &[&[u8]],
-    ) -> Result<Vec<(String, Vec<u8>)>, TransportError> {
+    ) -> Result<CheckedReply, TransportError> {
         if status == 101 || (100..200).contains(&status) {
             return Err(TransportError::ResponseUnsupported);
         }
@@ -788,9 +877,7 @@ impl HttpTransport {
             return Err(TransportError::ResponseFraming);
         }
         if request.stream_sender.is_some() {
-            if status != 200
-                || !model_sse::content_type(&content_types)
-                || connection_tokens.iter().any(|name| name == "content-type")
+            if connection_tokens.iter().any(|name| name == "content-type")
                 || (has_transfer_encoding && content_length.is_some())
             {
                 return Err(TransportError::ResponseUnsupported);
@@ -798,7 +885,13 @@ impl HttpTransport {
             if raw_headers.iter().any(|(_, value)| contains_secret(value, secrets)) {
                 return Err(TransportError::CredentialEcho);
             }
-            return Ok(Vec::new());
+            if self.native_responses && request.url.path() == "/v1/responses" {
+                return native_responses::check(status, &content_types);
+            }
+            if status == 200 && model_sse::content_type(&content_types) {
+                return Ok(CheckedReply::Stream);
+            }
+            return Err(TransportError::ResponseUnsupported);
         }
         for content_type in content_types {
             let media_type = content_type
@@ -853,7 +946,7 @@ impl HttpTransport {
             headers.push((lower, value));
         }
         headers.push(("trogon-connection-response".to_owned(), b"upstream".to_vec()));
-        Ok(headers)
+        Ok(CheckedReply::Finite(headers))
     }
 
     fn check_response_header_bounds(&self, raw_headers: &[(String, Vec<u8>)]) -> Result<(), TransportError> {
@@ -915,6 +1008,14 @@ impl HttpTransport {
     }
 
     fn provider_url(&self, upstream: &EgressHost, path_query: &str) -> Result<(reqwest::Url, String), TransportError> {
+        #[cfg(feature = "test-support")]
+        let upstream = match self.policy.fixture_port {
+            Some(port) => &EgressHost {
+                host: "127.0.0.1".into(),
+                port: u32::from(port.get()),
+            },
+            None => upstream,
+        };
         let port = u16::try_from(upstream.port).map_err(|_| TransportError::InvalidDestination)?;
         let scheme = if self.policy.require_https { "https" } else { "http" };
         let host = if upstream.host.contains(':') {
@@ -960,7 +1061,7 @@ impl HttpTransport {
                 TransportError::RequestHeadersTooLarge
             });
         }
-        let injection_header = injection_header_name(profile, role)?;
+        let injection_headers = injection_header_names(profile, role)?;
         let mut seen: Vec<String> = Vec::with_capacity(raw.len());
         let mut forwarded: Vec<(String, String)> = Vec::with_capacity(raw.len());
         let mut content_digest: Option<&str> = None;
@@ -1033,7 +1134,7 @@ impl HttpTransport {
             if lower.starts_with("x-forwarded-") || lower.starts_with("trogon-connection-") {
                 return Err(TransportError::ForbiddenHeader);
             }
-            if injection_header.as_deref() == Some(lower.as_str()) {
+            if injection_headers.contains(&lower.as_str()) {
                 return Err(TransportError::ForbiddenHeader);
             }
             forwarded.push((name.clone(), value.clone()));
@@ -1098,13 +1199,13 @@ fn is_supported_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
 }
 
-fn injection_header_name(
-    profile: &ProxyProfile,
+fn injection_header_names<'a>(
+    profile: &'a ProxyProfile,
     role: Option<&trogonai_proto::connections::types::v1alpha1::CredentialRoleName>,
-) -> Result<Option<String>, TransportError> {
-    let mut names: Vec<String> = Vec::new();
+) -> Result<Vec<&'a str>, TransportError> {
+    let mut names = Vec::new();
     for injection in &profile.credential_injections {
-        if injection.role.as_option() != role {
+        if role.is_some() && injection.role.as_option() != role {
             continue;
         }
         if let Some(trogonai_proto::connections::catalog::v1alpha1::credential_injection::Placement::Header(header)) =
@@ -1114,15 +1215,15 @@ fn injection_header_name(
             if !is_field_name(&name) || name != header.name {
                 return Err(TransportError::InvalidHeader);
             }
-            if !names.iter().any(|existing| existing == &name) {
-                names.push(name);
+            if !names.contains(&header.name.as_str()) {
+                names.push(header.name.as_str());
             }
         }
     }
-    if names.len() > 1 {
+    if role.is_some() && names.len() > 1 {
         return Err(TransportError::InvalidHeader);
     }
-    Ok(names.pop())
+    Ok(names)
 }
 
 fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
@@ -1147,13 +1248,21 @@ pub(crate) fn model_request_allowed(
     upstream: &EgressHost,
     path: &str,
 ) -> bool {
-    method == "POST"
-        && matches!(path, "/v1/messages" | "/v1/messages/count_tokens")
-        && restrictions.rules.iter().any(|rule| {
-            rule.host.as_option() == Some(upstream)
-                && rule.path_prefix == path
-                && matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(HttpMethod::Post))
-        })
+    let expected = match (method, path) {
+        ("POST", "/v1/messages" | "/v1/messages/count_tokens" | "/v1/responses") => HttpMethod::Post,
+        ("GET", "/v1/models") if restrictions.rules.len() == 1 => HttpMethod::Get,
+        ("GET", "/api/v1/key")
+            if upstream.host == "openrouter.ai" && upstream.port == 443 && restrictions.rules.len() == 1 =>
+        {
+            HttpMethod::Get
+        }
+        _ => return false,
+    };
+    restrictions.rules.iter().any(|rule| {
+        rule.host.as_option() == Some(upstream)
+            && rule.path_prefix == path
+            && matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(expected))
+    })
 }
 
 pub(crate) fn validate_file_import_rules(
@@ -1184,11 +1293,6 @@ pub(crate) fn validate_destination<'a>(
         .upstream
         .as_option()
         .ok_or(TransportError::DestinationNotAdmitted)?;
-    let role = binding
-        .credential_role
-        .as_option()
-        .filter(|role| !role.value.is_empty())
-        .ok_or(TransportError::DestinationNotAdmitted)?;
     let mut matches = profile
         .api_destinations
         .iter()
@@ -1197,8 +1301,20 @@ pub(crate) fn validate_destination<'a>(
     if matches.next().is_some() || destination.upstream.as_option() != Some(upstream) {
         return Err(TransportError::DestinationNotAdmitted);
     }
-    match destination.authentication.as_ref() {
-        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(destination),
+    match (destination.authentication.as_ref(), binding.credential_role.as_option()) {
+        (Some(ApiDestinationAuthentication::CredentialRole(candidate)), Some(role))
+            if !role.value.is_empty() && candidate.as_ref() == role =>
+        {
+            Ok(destination)
+        }
+        (Some(ApiDestinationAuthentication::Anonymous(_)), None) => {
+            let rules = destination
+                .file_import_rules
+                .as_option()
+                .ok_or(TransportError::RestrictionDenied)?;
+            validate_file_import_rules(binding, rules)?;
+            Ok(destination)
+        }
         _ => Err(TransportError::DestinationNotAdmitted),
     }
 }
@@ -1331,7 +1447,7 @@ fn validate_uri_bytes(value: &str, query: bool) -> Result<(), TransportError> {
             let high = hex_value(bytes.get(offset + 1).copied()).ok_or(TransportError::InvalidTarget)?;
             let low = hex_value(bytes.get(offset + 2).copied()).ok_or(TransportError::InvalidTarget)?;
             let decoded = (high << 4) | low;
-            if matches!(decoded, b'/' | b'\\' | b'.' | 0x00..=0x1f | 0x7f) {
+            if (!query && matches!(decoded, b'/' | b'\\' | b'.')) || matches!(decoded, 0x00..=0x1f | 0x7f) {
                 return Err(TransportError::InvalidTarget);
             }
             offset += 3;
@@ -1374,7 +1490,7 @@ const fn hex_value(byte: Option<u8>) -> Option<u8> {
     }
 }
 
-pub(super) fn validate_dns_name(host: &str) -> Result<(), TransportError> {
+fn validate_dns_name(host: &str) -> Result<(), TransportError> {
     if host.is_empty()
         || host.len() > MAX_DNS_NAME_BYTES
         || !host.is_ascii()
@@ -1572,6 +1688,7 @@ mod tests;
 
 mod constants;
 mod model_sse;
+mod native_responses;
 pub use constants::ABSOLUTE_CONNECT_TIMEOUT;
 pub use constants::ABSOLUTE_MAX_HEADER_FIELDS;
 pub use constants::ABSOLUTE_MAX_HEADER_SECTION;
@@ -1590,4 +1707,7 @@ pub use constants::DEFAULT_MAX_RESPONSE_CONTENT;
 pub use constants::DEFAULT_TOTAL_DEADLINE;
 use constants::MAX_DNS_LABEL_BYTES;
 use constants::MAX_DNS_NAME_BYTES;
+pub(super) use constants::MAX_MODEL_STREAM_DEADLINE;
+pub use constants::MAX_NATIVE_RESPONSES_ERROR_BYTES;
 pub(crate) use constants::RELAY_PATH_PREFIX;
+pub use native_responses::is_native_responses_content_type;
