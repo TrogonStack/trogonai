@@ -1078,6 +1078,240 @@ pub const __RECORD_EXCHANGE_UNKNOWN_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
     from_json: ::buffa::type_registry::any_from_json::<RecordExchangeUnknown>,
     is_wkt: false,
 };
+/// Exchanging or OutcomeUnknown, after the broker has durably staged the
+/// credential. The staged material remains in secrets-service. This fact is a
+/// durable handoff for the identity-probe worker and does not activate the
+/// connection.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RecordAuthorizationCredentialStaged {
+    /// Field 1: `attempt_id`
+    #[serde(rename = "attemptId", alias = "attempt_id")]
+    pub attempt_id: ::buffa::MessageField<
+        super::super::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<super::super::types::v1alpha1::AuthorizationAttemptId>,
+    >,
+    /// Field 2: `staged_bundle_ref`
+    #[serde(rename = "stagedBundleRef", alias = "staged_bundle_ref")]
+    pub staged_bundle_ref: ::buffa::MessageField<
+        super::super::super::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretVersionRef>,
+    >,
+    /// Field 3: `initiating_principal`
+    #[serde(rename = "initiatingPrincipal", alias = "initiating_principal")]
+    pub initiating_principal: ::buffa::MessageField<
+        super::super::types::v1alpha1::PrincipalId,
+        ::buffa::Inline<super::super::types::v1alpha1::PrincipalId>,
+    >,
+    /// Field 4: `resource_parent`
+    #[serde(rename = "resourceParent", alias = "resource_parent")]
+    pub resource_parent: ::buffa::MessageField<
+        super::super::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+    >,
+}
+impl ::core::fmt::Debug for RecordAuthorizationCredentialStaged {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RecordAuthorizationCredentialStaged")
+            .field("attempt_id", &self.attempt_id)
+            .field("staged_bundle_ref", &self.staged_bundle_ref)
+            .field("initiating_principal", &self.initiating_principal)
+            .field("resource_parent", &self.resource_parent)
+            .finish()
+    }
+}
+impl RecordAuthorizationCredentialStaged {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
+}
+::buffa::impl_default_instance!(RecordAuthorizationCredentialStaged);
+impl ::buffa::MessageName for RecordAuthorizationCredentialStaged {
+    const PACKAGE: &'static str = "trogonai.connections.authorization_attempts.v1alpha1";
+    const NAME: &'static str = "RecordAuthorizationCredentialStaged";
+    const FULL_NAME: &'static str = "trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
+}
+impl ::buffa::Message for RecordAuthorizationCredentialStaged {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.staged_bundle_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.staged_bundle_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.initiating_principal.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.initiating_principal.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.resource_parent.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.resource_parent.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt_id.write_to(__cache, buf);
+        }
+        if self.staged_bundle_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.staged_bundle_ref.write_to(__cache, buf);
+        }
+        if self.initiating_principal.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.initiating_principal.write_to(__cache, buf);
+        }
+        if self.resource_parent.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.resource_parent.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.attempt_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.staged_bundle_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.initiating_principal.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.resource_parent.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt_id = ::buffa::MessageField::none();
+        self.staged_bundle_ref = ::buffa::MessageField::none();
+        self.initiating_principal = ::buffa::MessageField::none();
+        self.resource_parent = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RecordAuthorizationCredentialStaged {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __RECORD_AUTHORIZATION_CREDENTIAL_STAGED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged",
+    to_json: ::buffa::type_registry::any_to_json::<RecordAuthorizationCredentialStaged>,
+    from_json: ::buffa::type_registry::any_from_json::<
+        RecordAuthorizationCredentialStaged,
+    >,
+    is_wkt: false,
+};
 /// Exchanging or OutcomeUnknown, at most once, after the broker staged the bundle
 /// and the trusted executor's identity probe observed the account through an
 /// attempt-scoped staged resolve (ADR#0094 Decision 5). The phase does not

@@ -83,6 +83,10 @@ impl AuthorizationAttemptSubjects {
             hex::encode(attempt_id)
         ))?)
     }
+
+    fn project_event_subject_filter(&self) -> String {
+        format!("{}.{}.*", self.prefix, hex::encode(&self.project_id))
+    }
 }
 
 impl StreamSubjectResolver<str> for AuthorizationAttemptSubjects {
@@ -111,6 +115,8 @@ impl StreamSubjectResolver<str> for AuthorizationAttemptSubjects {
 #[derive(Clone)]
 pub struct AuthorizationAttemptStore {
     inner: JetStreamStore<AuthorizationAttemptSubjects>,
+    events: jetstream::stream::Stream,
+    event_subject_filter: String,
     project_id: String,
 }
 
@@ -129,10 +135,25 @@ impl AuthorizationAttemptStore {
             return Err(AuthorizationAttemptStoreError::EventSubjectScope);
         }
         let project_id = subjects.project_id.clone();
+        let event_subject_filter = subjects.project_event_subject_filter();
+        let event_stream = events.clone();
         Ok(Self {
             inner: JetStreamStore::builder(js, events, snapshots).with_subject_resolver(subjects),
+            events: event_stream,
+            event_subject_filter,
             project_id,
         })
+    }
+
+    /// Returns the protected attempt event stream used by the durable
+    /// onboarding continuation worker.
+    pub fn event_stream(&self) -> jetstream::stream::Stream {
+        self.events.clone()
+    }
+
+    /// Returns the exact project-scoped subject filter for attempt events.
+    pub fn event_subject_filter(&self) -> &str {
+        &self.event_subject_filter
     }
 
     fn require_project(

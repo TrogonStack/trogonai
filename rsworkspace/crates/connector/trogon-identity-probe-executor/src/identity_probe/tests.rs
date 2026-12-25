@@ -16,6 +16,7 @@ use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::executor::IdentityProbeExecutor;
+use super::onboarding::onboarding_consumer_name;
 use super::ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
     IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader,
@@ -621,6 +622,14 @@ fn valid_graphql_body() -> String {
     format!(
         r#"{{"data":{{"viewer":{{"id":"{ACCOUNT_ID}","organization":{{"id":"{ORGANIZATION_ID}"}},"displayName":"ignored"}}}},"extensions":{{"ignored":true}}}}"#
     )
+}
+
+#[test]
+fn onboarding_consumer_names_are_project_specific_and_versioned() {
+    let first = onboarding_consumer_name("project-a");
+    let second = onboarding_consumer_name("project-b");
+    assert_ne!(first, second);
+    assert!(first.starts_with("connector-onboarding-continuation-v2-"));
 }
 
 fn assert_no_dispatch(harness: &Harness) {

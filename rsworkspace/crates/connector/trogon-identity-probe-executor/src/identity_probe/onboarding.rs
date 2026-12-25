@@ -1,15 +1,22 @@
 //! Composition of the scoped OAuth callback continuation and protected stores.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
+use async_nats::jetstream::AckKind;
+use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
+use futures::StreamExt;
+use sha2::{Digest as _, Sha256};
+use tokio_util::sync::CancellationToken;
 use trogon_connector_control::authorization_attempts::callback_gateway::{
     StagedCallbackContinuation, VerifiedGatewaySession,
 };
 use trogon_connector_control::authorization_attempts::{
     AttemptStore, AuthorizationAttemptStore, CallbackError, IdentityError, IdentityProbeRequest,
     JetStreamPostExchangeStore, NatsSecretExchangeClient, NatsStageCustody, PostExchangeRequest, PostExchangeService,
-    ReleaseReader, RuntimeReleaseReader, StageCustody,
+    ReleaseReader, RuntimeReleaseReader, StageCustody, decode_credential_staged_event,
 };
+use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
 use trogonai_proto::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
@@ -18,6 +25,8 @@ use super::{
     AttemptIdentityProbeAudit, AuthorizedIdentityProbe, IdentityProbeAuditContext, IdentityProbeAuthority,
     IdentityProbeWorker, NatsIdentityProbeExchange, NatsIdentityProbeExecutor, ReqwestIdentityTransport,
 };
+
+mod constants;
 
 /// One deployment-selected tenant and custody project.
 pub struct OnboardingProject {
@@ -37,6 +46,135 @@ pub struct NatsOnboardingContinuation {
     pub worker: IdentityProbeWorker,
     pub audit: AttemptIdentityProbeAudit,
     pub provider: ReqwestIdentityTransport,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OnboardingWorkerError {
+    #[error("onboarding continuation consumer could not start")]
+    Consumer,
+    #[error("onboarding continuation consumer stopped")]
+    ConsumerClosed,
+    #[error("onboarding continuation event is invalid")]
+    InvalidEvent,
+}
+
+/// Durable worker for the staging fact recorded by connector-control.
+///
+/// The worker receives only non-secret attempt metadata. It obtains the staged
+/// credential through the existing sealed custody exchange when it runs the
+/// continuation.
+pub struct NatsOnboardingContinuationWorker {
+    continuation: Arc<NatsOnboardingContinuation>,
+    consumer: PullConsumer,
+}
+
+impl NatsOnboardingContinuationWorker {
+    pub async fn open(continuation: Arc<NatsOnboardingContinuation>) -> Result<Self, OnboardingWorkerError> {
+        let stream = continuation.attempts.event_stream();
+        let filter_subject = continuation.attempts.event_subject_filter().to_owned();
+        let durable_name = onboarding_consumer_name(&continuation.project.parent.project_id.value);
+        let config = pull::Config {
+            durable_name: Some(durable_name.clone()),
+            filter_subject: filter_subject.clone(),
+            deliver_policy: DeliverPolicy::All,
+            ack_policy: AckPolicy::Explicit,
+            ack_wait: constants::ACK_WAIT,
+            max_deliver: -1,
+            ..Default::default()
+        };
+        let consumer = stream
+            .get_or_create_consumer(&durable_name, config)
+            .await
+            .map_err(|_| OnboardingWorkerError::Consumer)?;
+        let current = &consumer.cached_info().config;
+        if current.filter_subject != filter_subject
+            || !current.filter_subjects.is_empty()
+            || current.deliver_policy != DeliverPolicy::All
+            || current.ack_policy != AckPolicy::Explicit
+            || current.max_deliver > 0
+        {
+            return Err(OnboardingWorkerError::Consumer);
+        }
+        Ok(Self { continuation, consumer })
+    }
+
+    pub async fn run(self, shutdown: CancellationToken) -> Result<(), OnboardingWorkerError> {
+        let mut messages = self
+            .consumer
+            .messages()
+            .await
+            .map_err(|_| OnboardingWorkerError::Consumer)?;
+        loop {
+            let message = tokio::select! {
+                () = shutdown.cancelled() => return Ok(()),
+                delivered = messages.next() => match delivered {
+                    Some(Ok(message)) => message,
+                    Some(Err(_)) => return Err(OnboardingWorkerError::Consumer),
+                    None => return Err(OnboardingWorkerError::ConsumerClosed),
+                },
+            };
+            let result = self.process(&message).await;
+            let ack = match result {
+                Ok(()) => AckKind::Ack,
+                Err(OnboardingWorkerError::InvalidEvent) => return Err(OnboardingWorkerError::InvalidEvent),
+                Err(_) => AckKind::Nak(Some(constants::RETRY_DELAY)),
+            };
+            message
+                .ack_with(ack)
+                .await
+                .map_err(|_| OnboardingWorkerError::Consumer)?;
+        }
+    }
+
+    async fn process(&self, message: &async_nats::jetstream::Message) -> Result<(), OnboardingWorkerError> {
+        let Some(headers) = message.headers.as_ref() else {
+            return Ok(());
+        };
+        let Some(event_type) = headers.get(TROGON_EVENT_TYPE) else {
+            return Ok(());
+        };
+        let Some(staged) = decode_credential_staged_event(event_type.as_str(), &message.payload)
+            .map_err(|_| OnboardingWorkerError::InvalidEvent)?
+        else {
+            return Ok(());
+        };
+        let parent = staged
+            .resource_parent
+            .as_option()
+            .ok_or(OnboardingWorkerError::InvalidEvent)?;
+        if parent != &self.continuation.project.parent {
+            return Err(OnboardingWorkerError::InvalidEvent);
+        }
+        let attempt_id = staged
+            .attempt_id
+            .as_option()
+            .cloned()
+            .ok_or(OnboardingWorkerError::InvalidEvent)?;
+        let staged_bundle_ref = staged
+            .staged_bundle_ref
+            .as_option()
+            .cloned()
+            .ok_or(OnboardingWorkerError::InvalidEvent)?;
+        let principal = staged
+            .initiating_principal
+            .as_option()
+            .ok_or(OnboardingWorkerError::InvalidEvent)?;
+        let session = VerifiedGatewaySession::from_verified_session(
+            self.continuation.project.tenant_account.clone(),
+            principal.value.clone(),
+        )
+        .map_err(|_| OnboardingWorkerError::InvalidEvent)?;
+        let request = PostExchangeRequest::new(attempt_id, staged_bundle_ref);
+        self.continuation
+            .continue_staged(&session, request)
+            .await
+            .map_err(|_| OnboardingWorkerError::Consumer)
+    }
+}
+
+pub(crate) fn onboarding_consumer_name(project_id: &str) -> String {
+    let digest = Sha256::digest(project_id.as_bytes());
+    format!("{}-v2-{}", constants::CONSUMER, hex::encode(digest))
 }
 
 impl StagedCallbackContinuation for NatsOnboardingContinuation {

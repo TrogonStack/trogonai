@@ -25,6 +25,7 @@ use trogon_connector_control::authorization_attempts::{
     ConsentAuthorizer, ConsentConnection, ConsentContext, ConsentCustody, ConsentError, ConsentMutationClaim,
     ConsentMutationCreate, ConsentMutationKey, ConsentMutationPhase, ConsentMutationStore, ConsentRedirect,
     ConsentService, InMemoryConsentMutations, KvConsentMutations, ResolvedStartConnect, StartConnectPrerequisites,
+    decode_credential_staged_event,
 };
 
 fn parent() -> types::ProjectResourceParent {
@@ -209,6 +210,25 @@ fn start_exchange() -> AttemptTransition {
     })
 }
 
+fn credential_staged() -> AttemptTransition {
+    AttemptTransition::RecordCredentialStaged(attempts_v1::RecordAuthorizationCredentialStaged {
+        attempt_id: types::AuthorizationAttemptId {
+            value: "attempt".to_owned(),
+        }
+        .into(),
+        staged_bundle_ref: trogonai_proto::secrets::v1alpha1::SecretVersionRef {
+            secret: capsule_ref().into(),
+            version: 1,
+        }
+        .into(),
+        initiating_principal: types::PrincipalId {
+            value: "principal".to_owned(),
+        }
+        .into(),
+        resource_parent: parent().into(),
+    })
+}
+
 fn fingerprint(byte: u8) -> types::ProviderAccountFingerprint {
     types::ProviderAccountFingerprint {
         value: vec![byte; 32],
@@ -289,6 +309,21 @@ fn decider_walks_the_consent_lifecycle() {
     assert!(!text.contains("verifier-sentinel"));
     assert!(!text.contains("authorization_url"));
 
+    let (state, events) = trogon_decider::evaluate_decision(state, &credential_staged()).expect("staged");
+    assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Exchanging));
+    assert_eq!(
+        events.first().event_type().expect("event type"),
+        attempts_v1::AuthorizationCredentialStaged::FULL_NAME
+    );
+    let payload = events.first().encode().expect("encode staged event");
+    let staged = decode_credential_staged_event(attempts_v1::AuthorizationCredentialStaged::FULL_NAME, &payload)
+        .expect("decode staged event")
+        .expect("staged event");
+    assert_eq!(
+        staged.initiating_principal.as_option().expect("principal").value,
+        "principal"
+    );
+
     let (state, _) = trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     assert!(state.present().expect("present").captured.is_set());
     let (state, _) = trogon_decider::evaluate_decision(state, &complete(1)).expect("complete");
@@ -303,6 +338,8 @@ fn persisted_events_carry_no_oauth_material() {
     events.extend(claim_events.into_vec());
     let (state, exchange_events) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
     events.extend(exchange_events.into_vec());
+    let (state, staged_events) = trogon_decider::evaluate_decision(state, &credential_staged()).expect("staged");
+    events.extend(staged_events.into_vec());
     let (state, capture_events) =
         trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     events.extend(capture_events.into_vec());
@@ -448,7 +485,10 @@ async fn jetstream_store_uses_protected_history_and_recovers_commands() {
         &parent(),
     )
     .expect("protected store");
-
+    assert_eq!(
+        store.event_subject_filter(),
+        "connections.authorization_attempts.events.v1alpha1.70726f6a656374.*"
+    );
     let command_id = CommandId::from_str("00000000-0000-4000-8000-000000000001").expect("command id");
     let begin = BeginAuthorization(begin_command());
     let foreign_parent = types::ProjectResourceParent {

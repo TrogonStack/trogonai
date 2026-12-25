@@ -27,6 +27,11 @@ pub mod authorization_attempt_event {
             ::buffa::alloc::boxed::Box<super::super::super::AuthorizationCancelled>,
         ),
         Expired(::buffa::alloc::boxed::Box<super::super::super::AuthorizationExpired>),
+        CredentialStaged(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::AuthorizationCredentialStaged,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::AuthorizationBegun> for Event {
@@ -128,6 +133,17 @@ pub mod authorization_attempt_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::AuthorizationCredentialStaged> for Event {
+        fn from(v: super::super::super::AuthorizationCredentialStaged) -> Self {
+            Self::CredentialStaged(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AuthorizationCredentialStaged>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::AuthorizationCredentialStaged) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -162,6 +178,9 @@ pub mod authorization_attempt_event {
                 }
                 Self::Expired(v) => {
                     map.serialize_entry("expired", &**v)?;
+                }
+                Self::CredentialStaged(v) => {
+                    map.serialize_entry("credentialStaged", &**v)?;
                 }
             }
             map.end()
