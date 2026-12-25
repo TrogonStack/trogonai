@@ -1,5 +1,6 @@
 mod batch;
 mod capture;
+mod checkpoint;
 mod child;
 mod host;
 mod http;
@@ -11,6 +12,7 @@ mod runtime;
 
 pub use batch::{Batch, BatchEntry, JOURNAL_HEADER};
 pub use capture::{Capture, CaptureError};
+pub use checkpoint::MAX_CHECKPOINT_BYTES;
 pub use child::{FunctionName, JsonArgs, PromiseId};
 pub use host::{Execution, HostValue, WasmWorker};
 pub use http::{
@@ -47,12 +49,21 @@ pub enum WasmError {
     ChildArgsTooLarge { cap: usize, size: usize },
     #[error("guest sent an http request body of {size} bytes, over the cap of {cap}")]
     HttpRequestTooLarge { cap: usize, size: usize },
+    #[error("guest saved a checkpoint of {size} bytes, over the cap of {cap}")]
+    CheckpointTooLarge { cap: usize, size: usize },
+    #[error("checkpoint uses format {found}, which this worker does not support")]
+    UnknownCheckpointFormat { found: u64 },
+    #[error("stored checkpoint is not readable byte state")]
+    NotAByteCheckpoint,
 }
 
 impl From<WasmError> for ClientError {
     fn from(error: WasmError) -> Self {
         match error {
-            WasmError::ModuleMismatch { .. } => ClientError::Transient(error.to_string()),
+            // Another worker may hold the module or understand the format.
+            WasmError::ModuleMismatch { .. } | WasmError::UnknownCheckpointFormat { .. } => {
+                ClientError::Transient(error.to_string())
+            }
             other => ClientError::Terminal(other.to_string()),
         }
     }

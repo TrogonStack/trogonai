@@ -112,6 +112,26 @@ saves its completed count and uses it as the input to the next call.
 A checkpoint preserves application data only. Memory, locals and pending
 operations remain the guest's responsibility.
 
+When a signed integer cannot hold the state, import `byte-checkpoint` and use
+its `save` and `restore`. The same rules apply. A run must use one interface
+throughout. Changing a guest from one to the other changes its journal.
+
+- **Schema version.** The guest sets `schema-version` and receives it back
+  from `restore`. Trap on a version the guest cannot decode instead of
+  starting over. The run is rejected if the checkpoint is its last journal
+  entry. Otherwise the unread entries count as a divergence and the run stays
+  pending.
+- **Size.** `data` can hold 65,536 bytes. A larger save rejects the root before
+  a marker is written. The limit is fixed because the marker stores the encoded
+  state twice, at about four times its raw size, and must fit the broker's
+  default 1 MiB payload.
+- **Storage format.** The worker wraps the state in an envelope with its own
+  format number. A worker that finds a format it does not know releases the
+  task, so a newer worker can resume the run.
+
+A worker built before this interface cannot instantiate a guest that imports
+it, and rejects the root. Existing guests keep working unchanged.
+
 Each marker consumes one journal position. The worker searches for resolved
 markers by parent and function, reads the newest by numeric position, then
 loads the remaining children. Search scans the origin's promises and returns
@@ -503,10 +523,18 @@ for the tested limits.
   that read both orders. An older build that only reads declaration order
   can reject a sorted record even with the correct guest. Route affected
   runs to a compatible worker and keep the journal intact.
-- External waits use the existing promise deadline. Guests have no operation
-  to cancel a wait or choose its deadline. The first settlement wins, even
-  when a late reply arrives after worker replacement. Ending the root does
-  not undo a provider operation.
+- External waits expose `timed-wait-until(id, deadline)` in the WIT workflow
+  interface. `deadline` is an absolute Unix-millisecond `s64`, and the race is
+  recorded by the SDK's durable race choice. A reply, a deadline, or a
+  `rejected_canceled` promise settlement is replayed as the same guest result
+  after worker replacement. A late reply cannot reopen the wait. The losing
+  external promise remains untouched, so ending the root does not undo a
+  provider operation.
+- Guests can call `is-canceled()` to read the current worker cancellation
+  signal without advancing the journal. The operation is deliberately
+  nonblocking. A blocking cancellation wait would depend on a worker-local
+  signal that offline replay cannot reproduce, and a run canceled while
+  suspended is settled by the engine before a replacement executes it.
 - Keep remote children in the caller's group. Inspect the function, subject,
   version and dispatch count in the observed `version_unavailable` reason
   for a parked task. Check the deployment registry and live capacity before

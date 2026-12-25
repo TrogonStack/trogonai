@@ -580,7 +580,11 @@ export function buildHttpBody(origin: string, kind: string, data: unknown): unkn
       };
 
     case "promise.get":
-      return { origin, id: d["id"] };
+      return {
+        origin,
+        id: d["id"],
+        ...(d["journalLimit"] !== undefined ? { journalLimit: d["journalLimit"] } : {}),
+      };
 
     case "promise.create":
       return {
@@ -948,7 +952,19 @@ export function buildResponseData(
       };
     }
 
-    case "promise.get":
+    case "promise.get": {
+      const data = { promise: normalizePromise(body["promise"]) };
+      const journalTail = body["journalTail"];
+      return {
+        ...data,
+        ...(Array.isArray(journalTail)
+          ? { journalTail: journalTail.map(normalizePromise).filter((p): p is DurablePromise => p !== undefined) }
+          : {}),
+        ...(typeof body["journalComplete"] === "boolean"
+          ? { journalComplete: body["journalComplete"] }
+          : {}),
+      };
+    }
     case "promise.create":
     case "promise.settle":
     case "promise.register_callback":

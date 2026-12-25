@@ -181,6 +181,38 @@ pub(crate) fn dispatch_with_schedule_limit(
     let kind = req.kind.as_str();
     let corr_id = req.head.corr_id.as_str();
 
+    match crate::archive::serve(state, req) {
+        Some(crate::archive::Served::Reply(reply)) => return Some(reply),
+        Some(crate::archive::Served::From(mut view)) => {
+            return dispatch_with_schedule_limit(
+                &mut view,
+                req,
+                _headers,
+                _js,
+                now,
+                _debug,
+                schedule_limit,
+            );
+        }
+        Some(crate::archive::Served::Repeat(mut view, run)) => {
+            let before = serde_json::to_value(&view).ok();
+            let reply = dispatch_with_schedule_limit(
+                &mut view,
+                req,
+                _headers,
+                _js,
+                now,
+                _debug,
+                schedule_limit,
+            );
+            if before.is_some() && before == serde_json::to_value(&view).ok() {
+                return reply;
+            }
+            return Some(crate::archive::run_archived_response(kind, corr_id, &run));
+        }
+        None => {}
+    }
+
     Some(match kind {
         "promise.get" => match decode::<PromiseGetRequest>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
@@ -390,8 +422,31 @@ pub(crate) fn dispatch_with_schedule_limit(
         }
         "promise.search" => match decode::<PromiseSearchData>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
-            Ok(data) => crate::promises::handle_promise_search(state, &req.head, &data, now),
+            Ok(data) => match crate::archive::archived_run(req) {
+                Some(_) if !state.archives.is_view() => {
+                    crate::protocol::response(kind, corr_id, 404, "run archive not found")
+                }
+                _ => crate::promises::handle_promise_search(state, &req.head, &data, now),
+            },
         },
+        crate::archive::ARCHIVE_CREATE_KIND => {
+            match decode::<crate::archive::ArchiveCreateData>(&req.data, &req.head) {
+                Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+                Ok(data) => crate::archive::handle_archive_create(state, &req.head, &data, now),
+            }
+        }
+        crate::archive::ARCHIVE_GET_KIND => {
+            match decode::<crate::archive::ArchiveGetData>(&req.data, &req.head) {
+                Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+                Ok(data) => crate::archive::handle_archive_get(state, &req.head, &data),
+            }
+        }
+        crate::archive::ARCHIVE_DELETE_KIND => {
+            match decode::<crate::archive::ArchiveDeleteData>(&req.data, &req.head) {
+                Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+                Ok(data) => crate::archive::handle_archive_delete(state, &req.head, &data, now),
+            }
+        }
         "task.search" => match decode::<TaskSearchData>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
             Ok(data) => crate::tasks::handle_task_search(state, &req.head, &data, now),

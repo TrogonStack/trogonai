@@ -8,7 +8,8 @@ use serde::Serialize;
 use super::client::{
     make_envelope, parse_key_values, print_response, send, ClientFlags, ClientValue,
 };
-use super::journal::{self, InspectArgs, JournalArgs, RunsArgs};
+use super::journal::{self, InspectArgs, JournalArgs, RetentionReportArgs, RunsArgs};
+use super::retention::{self, ArchiveArgs, DeleteArchiveArgs};
 
 #[derive(ClapArgs, Debug)]
 #[command(about = "Manage promises")]
@@ -27,6 +28,9 @@ pub enum Cmd {
     Inspect(InspectArgs),
     Journal(JournalArgs),
     Runs(RunsArgs),
+    RetentionReport(RetentionReportArgs),
+    Archive(ArchiveArgs),
+    DeleteArchive(DeleteArchiveArgs),
 }
 
 // ---- get ----
@@ -137,6 +141,9 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         Cmd::Inspect(a) => journal::run_inspect(a).await,
         Cmd::Journal(a) => journal::run_journal(a).await,
         Cmd::Runs(a) => journal::run_runs(a).await,
+        Cmd::RetentionReport(a) => journal::run_retention_report(a).await,
+        Cmd::Archive(a) => retention::run_archive(a).await,
+        Cmd::DeleteArchive(a) => retention::run_delete_archive(a).await,
     }
 }
 

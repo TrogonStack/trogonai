@@ -406,6 +406,34 @@ defmodule DurableNats.Client do
     end
   end
 
+  @doc false
+  # Reads the promise at `id` and, when `limit` is set, the consecutive journal
+  # entries after it that the engine returned with it.
+  @spec get_journal_page(t(), String.t(), pos_integer() | nil) ::
+          {:ok, [Wire.durable_promise()]} | {:error, term()}
+  def get_journal_page(%__MODULE__{} = client, id, limit) do
+    data = if limit, do: %{"id" => id, "journalLimit" => limit}, else: %{"id" => id}
+
+    case send_request(client, "promise.get", data) do
+      {:ok, %{data: %{promise: promise} = reply}} ->
+        case Map.get(reply, :journal_tail, []) do
+          tail when is_list(tail) -> bounded_page(promise, tail, limit || 1)
+          _ -> {:error, {:malformed_reply, :invalid_journal_tail}}
+        end
+
+      {:ok, _} ->
+        {:error, {:malformed_reply, :missing_journal_promise}}
+
+      error ->
+        error
+    end
+  end
+
+  defp bounded_page(promise, tail, limit) when length(tail) < limit, do: {:ok, [promise | tail]}
+
+  defp bounded_page(_promise, _tail, _limit),
+    do: {:error, {:malformed_reply, :invalid_journal_tail}}
+
   @doc "Resolve a promise with a value."
   @spec resolve_promise(t(), String.t(), term()) ::
           {:ok, Wire.durable_promise()} | {:error, term()}

@@ -4,6 +4,8 @@ How to inspect a run's recorded summary and list runs of a function before you d
 
 For a read-only snapshot of a Wasm run, use [offline capture and replay](how-to/replay-a-wasm-run.md).
 
+These commands also read a run whose journal was [archived](run-retention.md).
+
 The journal layout they read is defined in [`replay-semantics.md`](./replay-semantics.md).
 
 ## Inspect an actor queue

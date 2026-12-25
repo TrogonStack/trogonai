@@ -58,7 +58,7 @@ fn child_is_detached(
         || journal_child_form(parent, child_id) == Some(true)
 }
 
-fn marker_id_belongs_to(owner: &str, marker_id: &str, kind: &str) -> bool {
+pub(crate) fn marker_id_belongs_to(owner: &str, marker_id: &str, kind: &str) -> bool {
     for sep in ['/', '.'] {
         let prefix = format!("{owner}{sep}{kind}{sep}");
         let Some(rest) = marker_id.strip_prefix(&prefix) else {
