@@ -69,19 +69,30 @@ defmodule DurableNats.ActorClient do
   @spec cancel(t(), String.t()) :: reply()
   def cancel(%__MODULE__{} = actor, id), do: invoke(actor, "cancel", id, %{})
 
-  @doc "Suspend a running invocation at a named external wait."
+  @doc "Suspend a queued invocation at a named external wait."
   @spec suspend(t(), String.t(), String.t()) :: reply()
   def suspend(%__MODULE__{} = actor, id, wait_id) do
     identifier!(wait_id, :wait_id)
     invoke(actor, "suspend", id, %{"waitId" => wait_id})
   end
 
-  @doc "Resume a suspended invocation and provide its awaited value."
+  @doc "Resume the named wait without supplying a value. Requires :wait_id."
+  @spec resume(t(), String.t(), keyword()) :: reply()
+  def resume(%__MODULE__{} = actor, id, opts) do
+    invoke(actor, "resume", id, %{"waitId" => wait_id!(opts)})
+  end
+
+  @doc "Resume the named wait with a value. Requires :wait_id."
   @spec resume(t(), String.t(), term(), keyword()) :: reply()
-  def resume(%__MODULE__{} = actor, id, value \\ nil, opts \\ []) do
-    opts = Keyword.validate!(opts, wait_id: nil)
-    fields = if is_nil(opts[:wait_id]), do: %{}, else: %{"waitId" => opts[:wait_id]}
-    invoke(actor, "resume", id, Map.put(fields, "value", Wire.encode(value)))
+  def resume(%__MODULE__{} = actor, id, value, opts) do
+    invoke(actor, "resume", id, %{"waitId" => wait_id!(opts), "value" => Wire.encode(value)})
+  end
+
+  defp wait_id!(opts) do
+    unless Keyword.keyword?(opts), do: raise(ArgumentError, "resume requires a :wait_id option")
+    wait_id = Keyword.validate!(opts, [:wait_id])[:wait_id]
+    identifier!(wait_id, :wait_id)
+    wait_id
   end
 
   @doc "Persist a steering instruction for the invocation's next checkpoint or attempt."

@@ -129,6 +129,15 @@ impl WarmPool {
         self.pools.values().map(|deque| deque.len()).sum()
     }
 
+    /// Whether a refill could add a container for `digest` right now. A release that already fills the
+    /// digest's slot (or the total cap) must not queue a refill that could later start a container after
+    /// another lease claims the returned one.
+    pub fn needs_refill(&self, digest: &Digest) -> bool {
+        self.config.enabled
+            && self.count_for_digest(digest) < self.config.max_pool_size_per_digest
+            && self.total_count() < self.config.max_total_warm
+    }
+
     /// Idle containers per digest; a digest whose pool was drained is absent.
     pub fn population(&self) -> HashMap<Digest, u32> {
         self.pools

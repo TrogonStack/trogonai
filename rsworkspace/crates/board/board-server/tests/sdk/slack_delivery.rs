@@ -16,7 +16,7 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
     let slack_channel = format!("{key}:C012345");
     let target = format!("{slack_channel}:1730000000.000001");
     let origin = fixture.mount.strip_suffix("/compat/vercel").unwrap();
-    let base = format!("{origin}/v1/boards/{}", fixture.board);
+    let base = format!("{origin}/v1alpha1/boards/{}", fixture.board);
     let configure = async |body: Value| {
         http.post(format!("{base}:mutate"))
             .bearer_auth(owner)

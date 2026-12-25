@@ -32,7 +32,10 @@ async fn an_engine_that_never_answers_ends_the_ownership_check_at_its_budget() {
 
 #[tokio::test]
 async fn a_configured_fixture_keeps_its_name_past_taken_ports() {
-    let held: Vec<_> = (0..5).map(|_| taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
     let name = format!("nats-role-fixture-{}", uuid::Uuid::now_v7().simple());
 

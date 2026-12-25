@@ -94,6 +94,9 @@ impl Gateway {
     ) -> ServiceResult<api::IssueView> {
         let req = input.to_owned_message();
         let caller = self.caller(&ctx, &req.board_id).await?;
+        if let Some(filter) = req.filter.as_option() {
+            issues::tenant_filter(filter)?;
+        }
         let filter = req
             .filter
             .into_option()
@@ -105,17 +108,18 @@ impl Gateway {
             .into_option()
             .map(|options| {
                 if let Some(group) = options.multi_select_swimlane.as_option() {
-                    let id = match &group.field {
-                        Some(Field::BoardFieldId(id) | Field::TenantFieldId(id)) => id,
+                    let valid_id = match &group.field {
+                        Some(Field::TenantFieldId(id)) => board_domain::tenant_definitions::valid_definition_id(id),
+                        Some(Field::BoardFieldId(id)) => {
+                            !id.is_empty()
+                                && id.len() <= 128
+                                && id
+                                    .bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                        }
                         None => return Err(invalid("missing multi-select swimlane field")),
                     };
-                    if options.swimlane.as_known() != Some(api::RepositorySwimlane::Unspecified)
-                        || id.is_empty()
-                        || id.len() > 128
-                        || !id
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                    {
+                    if options.swimlane.as_known() != Some(api::RepositorySwimlane::Unspecified) || !valid_id {
                         return Err(invalid("invalid multi-select swimlane field"));
                     }
                 }

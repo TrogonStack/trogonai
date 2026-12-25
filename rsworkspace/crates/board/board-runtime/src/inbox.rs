@@ -36,6 +36,25 @@ use trogonai_proto::board::inbox::v1;
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
 use crate::constants::{INBOX_SCAN_CONFLICT_RETRIES, INBOX_SCAN_PAGE};
 
+/// The Console path for an inbox item. An item without an issue number is a task and opens the channel
+/// inspector. Every ID is a prefixed ULID, so none of them needs escaping.
+fn console_link(board: &str, issue_number: u64, issue_id: &str, thread_id: &str, comment_id: Option<&str>) -> String {
+    if issue_number == 0 {
+        let message = comment_id.map(|id| format!("&message={id}")).unwrap_or_default();
+        format!("/boards/{board}/channels?view=tasks&thread={thread_id}{message}")
+    } else {
+        let comment = comment_id.map(|id| format!("?comment={id}")).unwrap_or_default();
+        format!("/boards/{board}/issues/{issue_id}{comment}")
+    }
+}
+
+fn inbox_thread_id(source: &str) -> Result<String> {
+    if crate::valid_thread_id(source) {
+        return Ok(source.to_owned());
+    }
+    crate::issues::discussion_id(source)
+}
+
 fn permission_source_id(thread_id: &str, permission: &TaskPermission) -> String {
     // The lease holder may reuse session and tool-call IDs. Only the
     // request ID is unique for the entire lease, including after a clear.
@@ -360,7 +379,8 @@ impl Store {
         if self.fail_inbox_subscription {
             anyhow::bail!("simulated inbox subscription read failure");
         }
-        self.subscription_floor(board, caller, issue_id).await
+        self.subscription_floor(board, caller, &inbox_thread_id(issue_id)?)
+            .await
     }
 
     async fn advance_inbox_scan(
@@ -515,12 +535,14 @@ impl Store {
                 )
             }
             FeedPayload::Thread(thread) => {
-                let issue_id = thread.thread_id.clone();
-                if !lookups.can_read_issue(self, board, caller, &issue_id).await?
-                    && !readable_thread(self, board, caller, &issue_id).await?
-                {
+                let candidate = crate::issues::issue_for_thread(&thread.thread_id)?;
+                let issue_id = if lookups.can_read_issue(self, board, caller, &candidate).await? {
+                    candidate
+                } else if readable_thread(self, board, caller, &thread.thread_id).await? {
+                    thread.thread_id.clone()
+                } else {
                     return Ok(true);
-                }
+                };
                 let message = thread.message.as_option();
                 let message_id = message.map(|message| message.id.clone()).unwrap_or_default();
                 let text = message
@@ -565,11 +587,12 @@ impl Store {
                 )
             }
             FeedPayload::IssueRelationship { thread, .. } | FeedPayload::DuplicateRelationship { thread, .. } => {
-                if !lookups.can_read_issue(self, board, caller, thread).await? {
+                let issue_id = crate::issues::issue_for_thread(thread)?;
+                if !lookups.can_read_issue(self, board, caller, &issue_id).await? {
                     return Ok(true);
                 }
                 (
-                    thread.clone(),
+                    issue_id,
                     None,
                     ReasonContext {
                         source_id: thread.clone(),
@@ -614,8 +637,13 @@ impl Store {
                 .and_then(|event| event.case())
             && let Some(permission) = request.permission.as_option()
         {
-            let source_id = permission_source_id(&issue_id, permission);
-            if self.current_permission_source(board, caller, &issue_id).await?.as_ref() == Some(&source_id) {
+            let source_id = permission_source_id(&thread.thread_id, permission);
+            if self
+                .current_permission_source(board, caller, &thread.thread_id)
+                .await?
+                .as_ref()
+                == Some(&source_id)
+            {
                 review = Some(ReviewObservation {
                     source_id: source_id.clone(),
                     // Discovery after an access change must use the same revision
@@ -745,9 +773,14 @@ impl Store {
             let Some(task) = thread.task() else { continue };
             let Some(permission) = task.permission() else { continue };
             let source_id = permission_source_id(&id, permission);
+            let source = if self.is_issue_conversation(board, &id).await? {
+                crate::issues::issue_for_thread(&id)?
+            } else {
+                id
+            };
             if state
                 .items
-                .get(&id)
+                .get(&source)
                 .is_some_and(|item| item.review_revisions.contains_key(&source_id))
                 || self
                     .answerable_permission_source(board, caller, &thread, &permissions)
@@ -764,7 +797,7 @@ impl Store {
             };
             self.record_pending_review_request(PendingReviewRequest {
                 board: board.to_owned(),
-                issue_id: id,
+                issue_id: source,
                 recipient: recipient.clone(),
                 source_id,
                 revision: permission.epoch,
@@ -795,7 +828,8 @@ impl Store {
             }
             // The recipient stream is shared by credentials with different
             // capabilities. Only the task itself can retire its request.
-            let thread = match self.inbox_permission_thread(board, &item.issue_id).await {
+            let thread_id = inbox_thread_id(&item.issue_id)?;
+            let thread = match self.inbox_permission_thread(board, &thread_id).await {
                 Ok(thread) => thread,
                 Err(error) => {
                     tracing::warn!(board, thread = item.issue_id, %error, "Inbox permission retraction deferred");
@@ -808,7 +842,7 @@ impl Store {
                 .filter(|root| !root.is_deleted())
                 .and_then(|_| thread.task())
                 .and_then(|task| pending_permission(task, now))
-                .map(|permission| permission_source_id(&item.issue_id, permission));
+                .map(|permission| permission_source_id(&thread_id, permission));
             for reason in item.reasons.values().filter(|reason| permission_reason(reason)) {
                 if current.as_ref() != Some(&reason.source_id)
                     && let Some(&revision) = item.review_revisions.get(&reason.source_id)
@@ -832,7 +866,7 @@ impl Store {
             };
             let issue = self.inbox_issue(board, caller, &item.issue_id).await?;
             if issue.is_none()
-                && match self.read_thread(board, caller, &item.issue_id).await {
+                && match self.read_thread(board, caller, &inbox_thread_id(&item.issue_id)?).await {
                     Ok(_) => false,
                     Err(error) if authoritatively_unavailable(&error) => true,
                     Err(error) => return Err(error),
@@ -924,7 +958,8 @@ impl Store {
         if !item.unread && !options.include_read {
             return Ok(None);
         }
-        let (thread, permissions) = match self.read_thread_with_permissions(board, caller, &item.issue_id).await {
+        let thread_id = inbox_thread_id(&item.issue_id)?;
+        let (thread, permissions) = match self.read_thread_with_permissions(board, caller, &thread_id).await {
             Ok(result) => result,
             Err(error) if authoritatively_unavailable(&error) => return Ok(None),
             Err(error) if item.reasons.values().any(permission_reason) => {
@@ -934,13 +969,8 @@ impl Store {
             Err(error) => return Err(error),
         };
         let issue = self.inbox_issue(board, caller, &item.issue_id).await?;
-        let (title, body, channel, number) = if let Some(issue) = issue {
-            (
-                issue.data.title,
-                issue.data.body,
-                issue.data.channel.as_str().to_owned(),
-                issue.number,
-            )
+        let (title, body, number) = if let Some(issue) = issue {
+            (issue.data.title, issue.data.body, issue.number)
         } else {
             let Some(root) = thread.root() else {
                 return Ok(None);
@@ -953,7 +983,6 @@ impl Store {
             (
                 body.lines().next().unwrap_or("Task permission request").to_owned(),
                 body,
-                thread.channel.clone().unwrap_or_default(),
                 0,
             )
         };
@@ -999,30 +1028,7 @@ impl Store {
         }
         let latest = reasons.last();
         let comment_id = latest.and_then(|reason| reason.comment_id.clone());
-        let link = if let Some(comment_id) = &comment_id {
-            format!(
-                "/board/inspect?{}",
-                url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("board", board)
-                    .append_pair("channel", &channel)
-                    .append_pair("thread", &item.issue_id)
-                    .append_pair("message", comment_id)
-                    .finish()
-            )
-        } else {
-            let path = if number == 0 { "/board/inspect" } else { "/board" };
-            format!(
-                "{path}?{}",
-                url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("board", board)
-                    .append_pair(
-                        if number == 0 { "view" } else { "issue" },
-                        if number == 0 { "tasks" } else { &item.issue_id }
-                    )
-                    .append_pair("thread", &item.issue_id)
-                    .finish()
-            )
-        };
+        let link = console_link(board, number, &item.issue_id, &thread_id, comment_id.as_deref());
         let preview = latest.map(|reason| reason.preview.clone()).unwrap_or_default();
         Ok(Some(InboxItemView {
             issue_id: item.issue_id.clone(),
@@ -1035,7 +1041,7 @@ impl Store {
             snooze_until_ms: item.snooze_until_ms,
             preview,
             link,
-            thread_id: item.issue_id.clone(),
+            thread_id,
             comment_id,
             reasons,
         }))
@@ -1170,7 +1176,10 @@ impl Store {
 
     pub async fn record_pending_review_request(&self, request: PendingReviewRequest) -> Result<()> {
         board_id(&request.board)?;
-        ensure!(!request.issue_id.is_empty(), crate::InvalidRequest("review issue"));
+        ensure!(
+            board_domain::board::valid_issue_id(&request.issue_id) || crate::valid_thread_id(&request.issue_id),
+            crate::InvalidRequest("review issue")
+        );
         ensure!(!request.source_id.is_empty(), crate::InvalidRequest("review source"));
         let now = current_time();
         let context = ReasonContext {

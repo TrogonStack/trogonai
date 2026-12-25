@@ -67,35 +67,35 @@ fn stream_ids_are_stable_and_separate_integrations_and_locations() {
 #[test]
 fn binding_decide_binds_once_unbinds_and_rebinds() {
     let location = slack_location();
-    let bind = || BindGatewayLocation::new(integration(), location.clone(), "brd-one");
+    let bind = || BindGatewayLocation::new(integration(), location.clone(), "brd_one");
 
     let first = TestCase::new()
         .given_no_history()
         .when(bind())
-        .then([bound(&location, "brd-one")]);
+        .then([bound(&location, "brd_one")]);
     assert_eq!(
         first.resulting_state().binding().unwrap().unwrap().board_id(),
-        "brd-one"
+        "brd_one"
     );
 
     TestCase::new()
-        .given([bound(&location, "brd-one")])
+        .given([bound(&location, "brd_one")])
         .when(bind())
         .then_error(GatewayIngressError::AlreadyBound);
 
     let released = TestCase::new()
-        .given([bound(&location, "brd-one")])
-        .when(UnbindGatewayLocation::new(integration(), location.clone(), "brd-one"))
-        .then([unbound(&location, "brd-one")]);
+        .given([bound(&location, "brd_one")])
+        .when(UnbindGatewayLocation::new(integration(), location.clone(), "brd_one"))
+        .then([unbound(&location, "brd_one")]);
     assert!(released.resulting_state().binding().unwrap().is_none());
 
     let rebound = TestCase::new()
-        .given([bound(&location, "brd-one"), unbound(&location, "brd-one")])
-        .when(BindGatewayLocation::new(integration(), location.clone(), "brd-two"))
-        .then([bound(&location, "brd-two")]);
+        .given([bound(&location, "brd_one"), unbound(&location, "brd_one")])
+        .when(BindGatewayLocation::new(integration(), location.clone(), "brd_two"))
+        .then([bound(&location, "brd_two")]);
     assert_eq!(
         rebound.resulting_state().binding().unwrap().unwrap().board_id(),
-        "brd-two"
+        "brd_two"
     );
 }
 
@@ -104,15 +104,15 @@ fn unbind_rejects_a_different_board() {
     let location = slack_location();
 
     TestCase::new()
-        .given([bound(&location, "brd-one")])
-        .when(UnbindGatewayLocation::new(integration(), location, "brd-two"))
+        .given([bound(&location, "brd_one")])
+        .when(UnbindGatewayLocation::new(integration(), location, "brd_two"))
         .then_error(GatewayIngressError::WrongBoard);
 }
 
 #[test]
 fn binding_decide_rejects_a_stream_id_for_another_location() {
     let integration = integration();
-    let mut bind = BindGatewayLocation::new(integration.clone(), slack_location(), "brd-one");
+    let mut bind = BindGatewayLocation::new(integration.clone(), slack_location(), "brd_one");
     bind.stream_id = gateway_binding_stream_id(&integration, &github_location());
 
     TestCase::new()

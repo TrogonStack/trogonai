@@ -1,0 +1,37 @@
+name: Verify committed proofs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TrogonStack/trogonai
+          ref: "d9720caa5f9e66af85b20e08a9599fc158677300"
+          path: tools
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install: false
+          cache: false
+      - name: Prepare the pinned verification tools
+        working-directory: tools
+        run: mise run --skip-tools github:workflows:trogon-verify:prepare
+      - name: Check committed Lean and TLA+ inputs
+        env:
+          MISE_AUTO_INSTALL: "false"
+        working-directory: project
+        run: mise run --skip-tools github:workflows:trogon-verify:check

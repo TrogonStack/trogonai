@@ -65,7 +65,7 @@ it('routes the Compose dashboard to the protected Console with a fixed destinati
   expect((await demo.send('/')).status).toBe(404);
   const page = await demo.send(settings, { method: 'GET' });
   expect(page.text).toContain(marker);
-  expect(page.text).toContain('trogonai-worker-access');
+  expect(page.text).not.toContain('trogonai-worker-access');
   expect(demo.calls).toHaveLength(0);
 });
 
@@ -109,6 +109,23 @@ it('relays only Console login fields and rotates and clears the authenticated co
     ['/auth/session', 'POST', session, ''],
     ['/auth/logout', 'POST', session, ''],
   ]);
+});
+
+it('refuses to sign out a session other than the one the page names', async () => {
+  const { calls, send } = await fixture(
+    ({ path }, res) => {
+      if (path === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '1234' }).end();
+      res.writeHead(204, { 'set-cookie': '__Host-trogon_console=' + attributes + '0' }).end();
+    },
+    origin,
+    gateway,
+  );
+  const newer = '__Host-trogon_console=' + 'n'.repeat(43);
+  const tag = (await send('/auth/session', { cookie: session })).headers['trogonai-session'];
+  const headers = { 'trogonai-session': tag };
+  expect((await send('/auth/logout', { cookie: newer, headers })).status).toBe(409);
+  expect(calls.map(({ path }) => path)).toEqual(['/auth/session']);
+  expect((await send('/auth/logout', { cookie: session, headers })).status).toBe(204);
 });
 
 it('accepts the required session attributes in any order without relaxing the lifetime for each route', async () => {

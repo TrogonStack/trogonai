@@ -2,6 +2,13 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.v1;
 
+import "buf/validate/validate.proto";
+
 message ResumeSchedule {
-  string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
+  // bare UUID from older callers.
+  string schedule_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "sch_"
+  ];
 }

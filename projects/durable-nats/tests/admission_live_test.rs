@@ -143,14 +143,21 @@ async fn run_scenario(spec: ScenarioSpec) -> anyhow::Result<Value> {
             &healthy_origin,
             Role::Healthy,
             HEALTHY_CONCURRENCY,
-        );
-        let probe_worker = spawn_worker(&broker.nc, &healthy_origin, Role::Probe, 1);
-        let slow_worker = noisy_origin
-            .as_ref()
-            .map(|origin| spawn_worker(&broker.nc, origin, Role::Slow, SLOW_CONCURRENCY));
-        let flaky_worker = noisy_origin
-            .as_ref()
-            .map(|origin| spawn_worker(&broker.nc, origin, Role::Flaky, FLAKY_CONCURRENCY));
+        )
+        .await?;
+        let probe_worker = spawn_worker(&broker.nc, &healthy_origin, Role::Probe, 1).await?;
+        let slow_worker = match &noisy_origin {
+            Some(origin) => {
+                Some(spawn_worker(&broker.nc, origin, Role::Slow, SLOW_CONCURRENCY).await?)
+            }
+            None => None,
+        };
+        let flaky_worker = match &noisy_origin {
+            Some(origin) => {
+                Some(spawn_worker(&broker.nc, origin, Role::Flaky, FLAKY_CONCURRENCY).await?)
+            }
+            None => None,
+        };
 
         let timeout_at = chrono::Utc::now().timestamp_millis() + 600_000;
         if let Some(noisy) = &noisy_origin {
@@ -439,7 +446,8 @@ async fn admission_request_failures_starve_same_partition_as_current_behavior() 
         healthy_origin,
         Role::Healthy,
         HEALTHY_CONCURRENCY,
-    );
+    )
+    .await?;
     broker
         .kv
         .put(

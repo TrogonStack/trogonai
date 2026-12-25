@@ -127,7 +127,13 @@ async fn vercel_files_follow_live_message_and_channel_access() -> anyhow::Result
     assert_eq!(download().send().await?.status(), StatusCode::NOT_FOUND);
 
     let post = |body: Value| http.post(&messages).bearer_auth(&fixture.auth.owner).json(&body);
-    let missing = post(json!({"channel":"secure/files","attachments":["AAAAAAAAAAAAAAAAAAAAAA"]}))
+    let unprefixed = id.strip_prefix("att_").context("prefixed attachment ID")?;
+    let invalid = post(json!({"channel":"secure/files","attachments":[unprefixed]}))
+        .send()
+        .await?;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let missing_id = format!("att_{}", trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator));
+    let missing = post(json!({"channel":"secure/files","attachments":[missing_id]}))
         .send()
         .await?;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);

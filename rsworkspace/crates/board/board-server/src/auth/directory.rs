@@ -76,7 +76,7 @@ impl TenantAuthority {
                 let request = ReadRelationships {
                     consistency: Consistency::fully_consistent(),
                     relationship_filter: RelationshipFilter {
-                        resource_type: "board_tenant",
+                        resource_type: "board_parent",
                         optional_resource_id: self.account.as_str(),
                         optional_relation: relation,
                         optional_subject_filter: SubjectFilter {

@@ -53,12 +53,17 @@ use crate::attachment_claims::AttachmentClaims;
 use crate::reactors::{ProcessManager, ReactorKind};
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000a01";
-const OTHER_BOARD: &str = "brd-01jd0000000000000000000a02";
-const THREAD: &str = "thr-01jd0000000000000000000b01";
-const OTHER_THREAD: &str = "thr-01jd0000000000000000000b02";
-const ATTACHMENT: &str = "attachment-a";
-const OTHER_ATTACHMENT: &str = "attachment-b";
+const BOARD: &str = "brd_01jd0000000000000000000a01";
+const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
+const THREAD: &str = "thr_01jd0000000000000000000b01";
+const OTHER_THREAD: &str = "thr_01jd0000000000000000000b02";
+macro_rules! attachment_fixture {
+    ($number:literal) => {
+        concat!("att_00000000-0000-4000-8000-00000000000", $number)
+    };
+}
+const ATTACHMENT: &str = attachment_fixture!(1);
+const OTHER_ATTACHMENT: &str = attachment_fixture!(2);
 
 struct TestEnv(BTreeMap<String, String>);
 
@@ -368,7 +373,7 @@ async fn harness() -> (Server, Store, Caller, AttachmentImports, FakeFiles) {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let who = caller();
     for board in [BOARD, OTHER_BOARD] {
         store
@@ -784,7 +789,7 @@ async fn reconcile_settles_an_entry_without_an_event_and_resumes_a_crashed_step(
     );
 
     let attachment = provider_attachment(ATTACHMENT, "F2");
-    let thread = "thr-01jd0000000000000000000b03";
+    let thread = "thr_01jd0000000000000000000b03";
     add_attachment(&store, &who, BOARD, thread, &attachment).await;
     let import_id = file_import_id("F2").to_string();
     files.state.lock().unwrap().fail_imports = true;
@@ -904,15 +909,15 @@ async fn a_routed_board_store_keeps_the_tenant_identity() {
     let tenant = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let routed = tenant
         .with_board_routes([(OTHER_BOARD.to_owned(), server.jetstream().await)])
         .unwrap();
 
     let scoped = routed.scoped_to_board(OTHER_BOARD).await.unwrap();
 
-    assert_eq!(scoped.tenant_id(), "tenant-a");
-    assert_eq!(scoped.tenant_store().tenant_id(), "tenant-a");
+    assert_eq!(scoped.parent(), "tenant-a");
+    assert_eq!(scoped.tenant_store().parent(), "tenant-a");
 }
 
 #[tokio::test]
@@ -921,7 +926,7 @@ async fn a_peer_routed_board_does_not_start_import_processing() {
     let tenant = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let routed = tenant
         .with_board_routes([(OTHER_BOARD.to_owned(), server.jetstream().await)])
         .unwrap();
@@ -1374,7 +1379,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
     let files_server = FilesServer::bind(js.client().clone(), host).await.unwrap();
     tokio::spawn(files_server.run(std::future::pending::<()>()));
 
-    let store = Store::open(js.clone()).await.unwrap().with_tenant_id("tenant-a");
+    let store = Store::open(js.clone()).await.unwrap().with_parent("tenant-a");
     let who = caller();
     store
         .mutate_board(BOARD, &who, BoardAction::Create { name: "Files".into() })

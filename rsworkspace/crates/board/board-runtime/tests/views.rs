@@ -14,7 +14,7 @@ async fn views_persist_and_stale_edits_cannot_overwrite_or_recreate_a_view() {
     let nats = common::Server::start().await;
     let js = nats.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let owner = Caller {
         access: AccessContext {
             github: None,

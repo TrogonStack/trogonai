@@ -32,7 +32,7 @@ use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const REPOSITORY: u64 = 987654321;
 const INTEGRATION: &str = "acme";
 
@@ -108,9 +108,9 @@ impl Fixture {
             .await?;
         let mut workflow_revision = 0;
         for (id, name, base_status, position) in [
-            ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
-            ("review-step", "Review", WorkflowBaseStatus::InReview, 4),
-            ("done-step", "Done custom", WorkflowBaseStatus::Done, 5),
+            ("wfs_implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+            ("wfs_review-step", "Review", WorkflowBaseStatus::InReview, 4),
+            ("wfs_done-step", "Done custom", WorkflowBaseStatus::Done, 5),
         ] {
             let workflow = store
                 .change_workflow(
@@ -167,9 +167,9 @@ impl Fixture {
             repository_id: RepositoryId::new(REPOSITORY).unwrap(),
             allowed_base_branch: "main".into(),
             required_approvals: 0,
-            draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
-            review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review-step".into())),
-            merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done-step".into())),
+            draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("wfs_implementing".into())),
+            review_target: WorkflowTarget::new(IssueStatus::InReview, Some("wfs_review-step".into())),
+            merge_target: WorkflowTarget::new(IssueStatus::Done, Some("wfs_done-step".into())),
             revision: 0,
         }
     }
@@ -364,7 +364,7 @@ async fn link_execution(fixture: &Fixture, issue_id: &str, task_id: &str, revisi
             &fixture.manager,
             LinkRequest {
                 issue_id,
-                task_id,
+                task_id: &board_domain::board::thread_task_id(task_id).unwrap(),
                 kind: WorkKind::Execution,
                 closes_issue: true,
                 if_revision: revision,
@@ -383,7 +383,7 @@ async fn closed_events(fixture: &Fixture, issue_id: &str) -> Result<usize> {
             None,
             &EventFilter {
                 kinds: ["issue.closed".into()].into(),
-                thread: Some(issue_id.into()),
+                thread: board_domain::board::issue_thread_id(issue_id),
                 ..Default::default()
             },
             50,
@@ -591,7 +591,7 @@ async fn merge_waits_for_every_closing_pull_request_and_required_approval() -> R
     assert_eq!(audit.rule_version, rule.revision);
     assert_eq!(audit.previous_status, Some(IssueStatus::InProgress));
     assert_eq!(audit.resulting_status, Some(IssueStatus::Done));
-    assert_eq!(audit.step_id.as_deref(), Some("done-step"));
+    assert_eq!(audit.step_id.as_deref(), Some("wfs_done-step"));
     assert_eq!(audit.trigger, AutomationTransition::ReviewSubmitted);
     Ok(())
 }
@@ -863,7 +863,7 @@ async fn closed_unmerged_notifies_once_and_reopened_leaves_closed_issues_unchang
     let snapshot = fixture.snapshot().await?;
     assert_eq!(snapshot.notifications.len(), 1);
     assert!(snapshot.notifications[0].sent);
-    let thread = fixture.store.thread_state(BOARD, &issue.id).await?;
+    let thread = fixture.store.thread_state(BOARD, &issue.thread_id).await?;
     assert!(thread.messages().any(|message| {
         message
             .content
@@ -920,11 +920,11 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
 
     let merge_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
     fixture.link(&merge_first.id, 71, IssueLinkRole::Closing, true).await?;
-    create_task(&fixture, "thr-01jd0000000000000000000011").await?;
+    create_task(&fixture, "thr_01jd0000000000000000000011").await?;
     link_execution(
         &fixture,
         &merge_first.id,
-        "thr-01jd0000000000000000000011",
+        "thr_01jd0000000000000000000011",
         merge_first.revision,
     )
     .await?;
@@ -951,7 +951,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000011",
+            "thr_01jd0000000000000000000011",
             Some("claim-1".into()),
             ThreadAction::Task {
                 command: TaskCommand::Claim { lease_ms: 60_000 },
@@ -959,7 +959,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
             },
         )
         .await?;
-    finish_task(&fixture, "thr-01jd0000000000000000000011", "finish-1").await?;
+    finish_task(&fixture, "thr_01jd0000000000000000000011", "finish-1").await?;
     timeout(Duration::from_secs(5), async {
         loop {
             let work = fixture
@@ -978,11 +978,11 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
 
     let task_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
     fixture.link(&task_first.id, 72, IssueLinkRole::Closing, true).await?;
-    create_task(&fixture, "thr-01jd0000000000000000000012").await?;
+    create_task(&fixture, "thr_01jd0000000000000000000012").await?;
     link_execution(
         &fixture,
         &task_first.id,
-        "thr-01jd0000000000000000000012",
+        "thr_01jd0000000000000000000012",
         task_first.revision,
     )
     .await?;
@@ -991,7 +991,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000012",
+            "thr_01jd0000000000000000000012",
             Some("claim-2".into()),
             ThreadAction::Task {
                 command: TaskCommand::Claim { lease_ms: 60_000 },
@@ -999,7 +999,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
             },
         )
         .await?;
-    finish_task(&fixture, "thr-01jd0000000000000000000012", "finish-2").await?;
+    finish_task(&fixture, "thr_01jd0000000000000000000012", "finish-2").await?;
     timeout(Duration::from_secs(5), async {
         loop {
             let work = fixture
@@ -1052,9 +1052,9 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
     fixture.link(&issue.id, 23, IssueLinkRole::Closing, true).await?;
 
     let mut workflow = fixture.store.board_workflow(BOARD, &fixture.manager).await?;
-    assert_eq!(workflow.reference_count(&step_id("implementing")), 1);
-    assert_eq!(workflow.reference_count(&step_id("review-step")), 1);
-    assert_eq!(workflow.reference_count(&step_id("done-step")), 1);
+    assert_eq!(workflow.reference_count(&step_id("wfs_implementing")), 1);
+    assert_eq!(workflow.reference_count(&step_id("wfs_review-step")), 1);
+    assert_eq!(workflow.reference_count(&step_id("wfs_done-step")), 1);
 
     workflow = fixture
         .store
@@ -1063,7 +1063,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::UpdateStep {
-                step_id: step_id("implementing"),
+                step_id: step_id("wfs_implementing"),
                 name: Some("Building".into()),
                 position: None,
                 make_default: false,
@@ -1089,7 +1089,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
     )
     .await?;
     let reviewed = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(reviewed.workflow_step_id, Some(step_id("review-step")));
+    assert_eq!(reviewed.workflow_step_id, Some(step_id("wfs_review-step")));
     assert_eq!(reviewed.started_at_ms, started_at);
 
     workflow = fixture
@@ -1099,7 +1099,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::CreateStep {
-                step_id: step_id("review-step-2"),
+                step_id: step_id("wfs_review-step-2"),
                 name: "Review replacement".into(),
                 base_status: WorkflowBaseStatus::InReview,
                 position: Some(6),
@@ -1114,8 +1114,8 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::RetireStep {
-                step_id: step_id("review-step"),
-                replacement_id: Some(step_id("review-step-2")),
+                step_id: step_id("wfs_review-step"),
+                replacement_id: Some(step_id("wfs_review-step-2")),
                 confirmed_issue_count: 1,
                 confirmed_rule_count: 1,
             },
@@ -1123,7 +1123,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
         .await?;
     assert_eq!(
         workflow.references["github-automation:github-default:ready_for_review"].step_id,
-        step_id("review-step-2")
+        step_id("wfs_review-step-2")
     );
 
     execute(
@@ -1144,7 +1144,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
     )
     .await?;
     let drafted = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(drafted.workflow_step_id, Some(step_id("implementing")));
+    assert_eq!(drafted.workflow_step_id, Some(step_id("wfs_implementing")));
     assert_eq!(drafted.started_at_ms, started_at);
 
     execute(
@@ -1165,7 +1165,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
     )
     .await?;
     let reviewed_again = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(reviewed_again.workflow_step_id, Some(step_id("review-step-2")));
+    assert_eq!(reviewed_again.workflow_step_id, Some(step_id("wfs_review-step-2")));
     assert_eq!(reviewed_again.started_at_ms, started_at);
 
     let snapshot = fixture.snapshot().await?;
@@ -1177,14 +1177,14 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
     assert_eq!(applied.len(), 2);
     let first = applied
         .iter()
-        .find(|audit| audit.resulting_step_id.as_deref() == Some("review-step"))
+        .find(|audit| audit.resulting_step_id.as_deref() == Some("wfs_review-step"))
         .unwrap();
-    assert_eq!(first.previous_step_id.as_deref(), Some("wfs-in-progress"));
+    assert_eq!(first.previous_step_id.as_deref(), Some("wfs_in-progress"));
     let second = applied
         .iter()
-        .find(|audit| audit.resulting_step_id.as_deref() == Some("review-step-2"))
+        .find(|audit| audit.resulting_step_id.as_deref() == Some("wfs_review-step-2"))
         .unwrap();
-    assert_eq!(second.previous_step_id.as_deref(), Some("implementing"));
+    assert_eq!(second.previous_step_id.as_deref(), Some("wfs_implementing"));
     Ok(())
 }
 
@@ -1205,7 +1205,7 @@ async fn base_only_rules_use_the_board_default_step() -> Result<()> {
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::CreateStep {
-                step_id: step_id("review-default"),
+                step_id: step_id("wfs_review-default"),
                 name: "Review default".into(),
                 base_status: WorkflowBaseStatus::InReview,
                 position: Some(5),
@@ -1239,7 +1239,7 @@ async fn base_only_rules_use_the_board_default_step() -> Result<()> {
     .await?;
     let reviewed = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
     assert_eq!(reviewed.data.status, IssueStatus::InReview);
-    assert_eq!(reviewed.workflow_step_id, Some(step_id("review-default")));
+    assert_eq!(reviewed.workflow_step_id, Some(step_id("wfs_review-default")));
     assert_eq!(reviewed.started_at_ms, started_at);
     Ok(())
 }
@@ -1261,7 +1261,7 @@ async fn same_base_review_target_moves_between_custom_steps() -> Result<()> {
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::CreateStep {
-                step_id: step_id("review-alt"),
+                step_id: step_id("wfs_review-alt"),
                 name: "Review alternate".into(),
                 base_status: WorkflowBaseStatus::InReview,
                 position: Some(6),
@@ -1289,15 +1289,15 @@ async fn same_base_review_target_moves_between_custom_steps() -> Result<()> {
     )
     .await?;
     let first = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(first.workflow_step_id, Some(step_id("review-step")));
+    assert_eq!(first.workflow_step_id, Some(step_id("wfs_review-step")));
 
     let mut updated = fixture.rule(true);
     updated.revision = saved.revision;
-    updated.review_target.step_id = Some("review-alt".into());
+    updated.review_target.step_id = Some("wfs_review-alt".into());
     fixture.save_rule(updated).await?;
     let workflow = fixture.store.board_workflow(BOARD, &fixture.manager).await?;
-    assert_eq!(workflow.reference_count(&step_id("review-step")), 0);
-    assert_eq!(workflow.reference_count(&step_id("review-alt")), 1);
+    assert_eq!(workflow.reference_count(&step_id("wfs_review-step")), 0);
+    assert_eq!(workflow.reference_count(&step_id("wfs_review-alt")), 1);
 
     execute(
         &fixture,
@@ -1318,7 +1318,7 @@ async fn same_base_review_target_moves_between_custom_steps() -> Result<()> {
     .await?;
     let second = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
     assert_eq!(second.data.status, IssueStatus::InReview);
-    assert_eq!(second.workflow_step_id, Some(step_id("review-alt")));
+    assert_eq!(second.workflow_step_id, Some(step_id("wfs_review-alt")));
     assert_eq!(second.started_at_ms, started_at);
     let snapshot = fixture.snapshot().await?;
     let applied: Vec<_> = snapshot
@@ -1328,8 +1328,8 @@ async fn same_base_review_target_moves_between_custom_steps() -> Result<()> {
         .collect();
     assert_eq!(applied.len(), 2);
     assert!(applied.iter().any(|audit| {
-        audit.previous_step_id.as_deref() == Some("review-step")
-            && audit.resulting_step_id.as_deref() == Some("review-alt")
+        audit.previous_step_id.as_deref() == Some("wfs_review-step")
+            && audit.resulting_step_id.as_deref() == Some("wfs_review-alt")
     }));
     Ok(())
 }
@@ -1345,7 +1345,7 @@ async fn unreferenced_step_retires_without_replacement() -> Result<()> {
             &fixture.manager,
             revision,
             WorkflowIntent::CreateStep {
-                step_id: step_id("scratch"),
+                step_id: step_id("wfs_scratch"),
                 name: "Scratch".into(),
                 base_status: WorkflowBaseStatus::InProgress,
                 position: Some(3),
@@ -1360,14 +1360,14 @@ async fn unreferenced_step_retires_without_replacement() -> Result<()> {
             &fixture.manager,
             workflow.revision,
             WorkflowIntent::RetireStep {
-                step_id: step_id("scratch"),
+                step_id: step_id("wfs_scratch"),
                 replacement_id: None,
                 confirmed_issue_count: 0,
                 confirmed_rule_count: 0,
             },
         )
         .await?;
-    assert!(workflow.step(&step_id("scratch")).unwrap().retired);
+    assert!(workflow.step(&step_id("wfs_scratch")).unwrap().retired);
     Ok(())
 }
 
@@ -1375,7 +1375,7 @@ async fn unreferenced_step_retires_without_replacement() -> Result<()> {
 async fn invalid_targets_and_system_reference_writes_are_rejected() -> Result<()> {
     let fixture = Fixture::start().await?;
     let mut invalid = fixture.rule(true);
-    invalid.review_target.step_id = Some("missing-step".into());
+    invalid.review_target.step_id = Some("wfs_missing-step".into());
     let error = fixture.save_rule(invalid).await.unwrap_err();
     assert!(
         error.chain().any(|cause| matches!(
@@ -1411,7 +1411,7 @@ async fn invalid_targets_and_system_reference_writes_are_rejected() -> Result<()
             workflow.revision,
             "github-automation:github-default:manual".into(),
             "github_automation".into(),
-            step_id("implementing"),
+            step_id("wfs_implementing"),
         )
         .await
         .unwrap_err();

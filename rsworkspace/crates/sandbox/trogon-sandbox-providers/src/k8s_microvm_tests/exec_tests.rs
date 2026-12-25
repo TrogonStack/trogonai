@@ -1,5 +1,44 @@
 use super::*;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use crate::k8s_microvm_provider_exec::{MarkerSignalOutcome, ProcessIdentity, marker_signal_outcome};
+
+async fn deadline_requires_confirmed_signal_or_an_explicit_error(signal_hangs: bool) -> TestResult {
+    let mock = MockK8sOps::new(vec![]);
+    let remote = Arc::new(RemoteExecLifetime::default());
+    *mock.remote_exec.locked() = Some(remote.clone());
+    mock.exec_hangs.store(true, Ordering::SeqCst);
+    mock.signal_errors.store(!signal_hangs, Ordering::SeqCst);
+    mock.signal_hangs.store(signal_hangs, Ordering::SeqCst);
+    let result = provider(mock.clone())
+        .exec_in_pod_bounded(
+            "pod",
+            vec!["fixture-held-remote-exec".into()],
+            "SANDBOX_EXECUTION_ID=timeout-ownership",
+            Duration::from_secs(3),
+            1024,
+        )
+        .await;
+    let still_running = remote.running.load(Ordering::SeqCst);
+    let signal_attempts = remote.signal_attempts.load(Ordering::SeqCst);
+    remote.release.cancel();
+    let task = remote.task.locked().take().ok_or("missing value")?;
+    task.await?;
+    assert!(
+        still_running,
+        "the failed signaling fixture must positively retain its independent remote execution"
+    );
+    assert_eq!(
+        signal_attempts, 1,
+        "the public bounded execution must reach its marker kill attempt"
+    );
+    assert!(
+        result.is_err(),
+        "an unconfirmed kill cannot become a terminal timed_out output while the remote execution remains alive: {result:?}"
+    );
+    Ok(())
+}
 
 #[tokio::test(start_paused = true)]
 async fn a_command_past_its_deadline_is_killed_by_marker_and_reported_timed_out() -> TestResult {
@@ -94,14 +133,76 @@ async fn accepted_marker_signal_requires_native_completion_before_timeout_succes
 async fn signal_by_marker_reports_whether_a_process_matched() -> TestResult {
     let mock = MockK8sOps::new(vec![]);
     let p = provider(mock.clone());
-    assert!(
+    assert!(matches!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
-            .await
-    );
+            .await,
+        MarkerSignalOutcome::Confirmed(_)
+    ));
     assert_eq!(
         mock.exec_calls.locked()[0][5],
         "TERM",
         "the signal name is passed to the script"
     );
+    Ok(())
+}
+
+#[test]
+fn a_kill_with_a_survivor_is_not_confirmed() {
+    let survivor = ProcessIdentity {
+        pid: 42,
+        start_time: 1234,
+    };
+    assert!(matches!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b""),
+        MarkerSignalOutcome::Confirmed(alive) if alive.is_empty()
+    ));
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b"42 1234\n"),
+        MarkerSignalOutcome::Survivors(vec![survivor])
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 3, b"42 1234\n"),
+        MarkerSignalOutcome::Survivors(vec![survivor])
+    );
+    assert!(matches!(
+        marker_signal_outcome(UnixSignal::Term, 0, b"42 1234\n"),
+        MarkerSignalOutcome::Confirmed(alive) if alive == [survivor]
+    ));
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Term, 3, b""),
+        MarkerSignalOutcome::Survivors(Vec::new())
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Term, 2, b""),
+        MarkerSignalOutcome::Failed
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b"not a pid\n"),
+        MarkerSignalOutcome::Failed
+    );
+}
+
+#[tokio::test]
+async fn a_kill_with_a_survivor_is_not_confirmed_by_signal_exec_by_marker() -> TestResult {
+    let mock = MockK8sOps::new(vec![]);
+    *mock.signal_output.locked() = Some(PodExecOutput {
+        exit_code: 0,
+        stdout: b"42 1234\n".to_vec(),
+        ..Default::default()
+    });
+    let p = provider(mock);
+    assert_eq!(
+        p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Kill)
+            .await,
+        MarkerSignalOutcome::Survivors(vec![ProcessIdentity {
+            pid: 42,
+            start_time: 1234,
+        }])
+    );
+    assert!(matches!(
+        p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
+            .await,
+        MarkerSignalOutcome::Confirmed(_)
+    ));
     Ok(())
 }

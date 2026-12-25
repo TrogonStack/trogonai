@@ -38,7 +38,7 @@ async fn enrollment_and_transfer_have_one_winner_on_the_source_thread() -> Resul
     ] {
         let issue = store.create_issue(A, &who, data(key), None).await?;
         let command = ThreadCommand {
-            thread_id: issue.id.clone(),
+            thread_id: issue.thread_id.clone(),
             actor: who.actor(),
             actor_profile: None,
             actor_is_workload: false,
@@ -74,9 +74,9 @@ async fn enrollment_and_transfer_have_one_winner_on_the_source_thread() -> Resul
                 retried.downcast_ref::<TransferError>(),
                 Some(TransferError::Enrolled)
             ));
-            assert!(store.read_thread(A, &who, &issue.id).await?.task().is_some());
+            assert!(store.read_thread(A, &who, &issue.thread_id).await?.task().is_some());
         } else {
-            assert!(store.read_thread(B, &who, &issue.id).await?.task().is_none());
+            assert!(store.read_thread(B, &who, &issue.thread_id).await?.task().is_none());
         }
     }
     Ok(())
@@ -155,7 +155,7 @@ async fn locked_conversation_transfer_uses_the_callers_manager_permission_during
         let lock = ThreadAction::Collaborate(ConversationAction {
             action: Some(ConversationActionCase::Lock(Box::default())),
         });
-        store.write_message(A, &manager, &issue.id, None, lock).await?;
+        store.write_message(A, &manager, &issue.thread_id, None, lock).await?;
         if !manages {
             let denied = store
                 .transfer_issue(A, &credentials, &issue.id, B, None, "while-locked")
@@ -179,7 +179,7 @@ async fn locked_conversation_transfer_uses_the_callers_manager_permission_during
                     .write_message(
                         A,
                         &manager,
-                        &issue.id,
+                        &issue.thread_id,
                         None,
                         ThreadAction::Collaborate(ConversationAction {
                             action: Some(ConversationActionCase::Unlock(Box::default())),
@@ -263,7 +263,13 @@ async fn simultaneous_resumes_replay_admission_fence_and_durable_acceptance() ->
         }
         assert_eq!(first.board_state(B).await?.outstanding_transfer_permits().count(), 0);
         assert_eq!(first.resolve_issue_location(A, &credentials, &issue.id).await?.board, B);
-        assert!(first.read_thread(B, &who, &issue.id).await?.transfer_fence.is_none());
+        assert!(
+            first
+                .read_thread(B, &who, &issue.thread_id)
+                .await?
+                .transfer_fence
+                .is_none()
+        );
     }
     Ok(())
 }

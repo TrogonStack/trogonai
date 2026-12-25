@@ -26,11 +26,11 @@ async fn vercel_message_writes_guard_the_content_revision_and_reply_target() -> 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let http = Client::new();
-    let board_url = format!("{endpoint}/v1/boards/{board}");
+    let board_url = format!("{endpoint}/v1alpha1/boards/{board}");
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     native
         .mutate_board(api::MutateBoardRequest {

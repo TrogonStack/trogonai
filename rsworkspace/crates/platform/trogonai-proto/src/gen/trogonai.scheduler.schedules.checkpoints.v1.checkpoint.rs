@@ -415,6 +415,9 @@ impl ::buffa::Enumeration for ReconcileOutcome {
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleCheckpoint {
+    /// Object id of the schedule, `sch_<uuid>`. Older snapshots hold the bare
+    /// UUID, so do not reject a stored one for breaking this rule.
+    ///
     /// Field 1: `schedule_id`
     #[serde(
         rename = "scheduleId",

@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, ensure};
 use async_nats::Client;
 use bollard::Docker;
-use bollard::query_parameters::{EventsOptionsBuilder, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::{EventsOptionsBuilder, RemoveContainerOptionsBuilder};
 use futures::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -29,6 +29,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 use trogon_sandbox_providers::is_missing_container;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
+use trogon_std::docker::list_by_state;
 
 pub const WAIT: Duration = Duration::from_secs(15);
 /// The tenant the conformance suite leases under; the control lease shares it so one cleanup path serves both.
@@ -547,13 +548,11 @@ pub async fn cancel(
     Ok(())
 }
 
-/// Every container, running or not, that carries `owner`.
+/// Every container, running or not, that carries `owner`, listed one state at a time so a container stuck in
+/// `removing` cannot fail the listing; see [`list_by_state`].
 pub async fn owned(docker: &Docker, owner: &str) -> anyhow::Result<Vec<String>> {
     let filters = HashMap::from([("label".to_owned(), vec![format!("{DOCKER_LABEL_OWNER}={owner}")])]);
-    docker
-        .list_containers(Some(
-            ListContainersOptionsBuilder::new().all(true).filters(&filters).build(),
-        ))
+    list_by_state(&filters, |options| docker.list_containers(options))
         .await?
         .into_iter()
         .map(|container| {

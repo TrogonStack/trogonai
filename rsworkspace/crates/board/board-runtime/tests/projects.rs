@@ -10,9 +10,9 @@ use board_runtime::access::Caller;
 use board_runtime::issue_relationships::BoardCallers;
 use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject};
 
-const A: &str = "brd-0000000000000000000000000a";
-const B: &str = "brd-0000000000000000000000000b";
-const PROJECT: &str = "bpr-00000000000000000000000001";
+const A: &str = "brd_0000000000000000000000000a";
+const B: &str = "brd_0000000000000000000000000b";
+const PROJECT: &str = "bpr_00000000000000000000000001";
 
 #[derive(Clone)]
 struct Credentials(Caller);
@@ -83,11 +83,20 @@ async fn grant(store: &Store, owner: &Caller, id: &str, who: &Caller, pattern: &
 #[tokio::test]
 async fn project_progress_is_permission_filtered_durable_and_independent_of_lifecycle() -> anyhow::Result<()> {
     let broker = common::Server::start_restartable().await;
-    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
     let owner = caller("owner");
     let observer = caller("observer");
     let owner_credentials = Credentials(owner.clone());
     let observer_credentials = Credentials(observer.clone());
+    let malformed = PROJECT.replacen("bpr_", "bpr-", 1);
+    let error = store
+        .get_project(&owner_credentials, &owner, &malformed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<board_domain::project::ProjectError>(),
+        Some(&board_domain::project::ProjectError::Invalid("project id"))
+    );
     for board in [A, B] {
         store
             .mutate_board(board, &owner, BoardAction::Create { name: board.into() })
@@ -328,20 +337,20 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     assert_eq!(after_reopen.project.milestones, completed.project.milestones);
 
     let broker = broker.restart().await;
-    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
     let rebuilt = store.get_project(&owner_credentials, &owner, PROJECT).await?;
     assert_eq!(rebuilt.project, after_reopen.project);
     assert_eq!(rebuilt.progress, after_reopen.progress);
     assert_eq!(rebuilt.members, after_reopen.members);
 
-    let isolated = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-b");
+    let isolated = Store::open(broker.jetstream().await).await?.with_parent("tenant-b");
     assert!(isolated.list_projects(&owner_credentials, &owner).await?.is_empty());
     assert!(isolated.get_project(&owner_credentials, &owner, PROJECT).await.is_err());
 
     let other_broker = common::Server::start_dedicated().await;
     let other = Store::open(other_broker.jetstream().await)
         .await?
-        .with_tenant_id("tenant-b");
+        .with_parent("tenant-b");
     other
         .mutate_board(
             B,

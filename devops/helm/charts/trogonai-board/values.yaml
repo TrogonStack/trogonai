@@ -18,18 +18,13 @@ board:
   oidc:
     issuer: ""
     audience: ""
+    # Further audiences a bearer token may carry, such as the Console's OIDC client id.
+    acceptedAudiences: []
   signIn:
-    # Empty preserves automatic direct OIDC when all client settings are present.
-    # Use trusted-proxy with publicUrl and the issuer and audience above.
+    # Empty accepts bearer tokens only.
+    # Use trusted-proxy with publicUrl when an ingress signs people in and forwards their identity.
     mode: ""
     publicUrl: ""
-    clientId: ""
-    clientSecret:
-      existingSecret: ""
-      key: client-secret
-    sessionLifetimeSeconds: 28800
-    # Optional: client_secret_basic or client_secret_post, to match how the client is registered.
-    tokenAuthMethod: ""
   spicedb:
     endpoint: ""
     tokenSecret:
@@ -58,6 +53,9 @@ extraVolumeMounts: []
 extraContainers: []
 
 service:
+  # Defaults to private, or public when the chart creates an Ingress.
+  # Set public when a separate deployment manages the edge route.
+  audience: ""
   port: 8080
 
 containerPort: 8080
@@ -73,6 +71,11 @@ ingress:
   className: ""
   host: ""
   tlsSecretName: ""
+  # Ingress requires a separate Service in this namespace that answers
+  # operational requests with HTTP 404 without forwarding them to Board.
+  notFoundBackend:
+    name: ""
+    port: 80
   annotations: {}
 
 resources:

@@ -1053,13 +1053,7 @@ async fn live_authority_uses_the_real_adapter_for_admission_and_revalidation() {
         IngressAdmissionError::GrantMismatch
     );
 
-    let request = RevalidationRequest::for_test(
-        TENANT.to_owned(),
-        grant_ref(&artifact),
-        invocation,
-        binding.binding_id().clone(),
-        1,
-    );
+    let request = RevalidationRequest::new(TENANT.to_owned(), invocation, &binding);
     assert_eq!(
         inputs.revalidator().revalidate(request).await.unwrap_err(),
         IngressAdmissionError::ConnectionUnavailable

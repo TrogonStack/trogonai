@@ -198,7 +198,7 @@ fn clock() -> Clock {
 }
 
 fn key_for_stream(id: &str) -> String {
-    ScheduleId::parse(id).unwrap().to_string()
+    ScheduleId::parse(id).unwrap().storage_key()
 }
 
 async fn drain(mut reports: mpsc::Receiver<DispatchReport>, expected: usize) -> Vec<DispatchReport> {

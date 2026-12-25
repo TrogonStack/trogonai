@@ -36,7 +36,7 @@ use crate::{
     test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 async fn seed_staged_journal(store: &Store, subject: &str, actor: &str, records: Vec<(&str, Vec<u8>)>) -> Result<()> {
     for (kind, bytes) in records {
@@ -285,8 +285,8 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
             request: "request".into(),
             channel: "dev/batch".into(),
             thread_ids: vec![
-                "thr-01jd0000000000000000000001".into(),
-                "thr-01jd0000000000000000000002".into(),
+                "thr_01jd0000000000000000000001".into(),
+                "thr_01jd0000000000000000000002".into(),
             ],
             reservation_attempt_id: Some("first".into()),
         }
@@ -486,7 +486,7 @@ async fn issue_or_clone_admission_racing_batch_admission_materializes_one_root()
         let mut input = batch(Some("root-race"), "root-race")?;
         input.tasks.remove(0);
         let barrier = Barrier::new(2);
-        let root = "thr-01jd000000brd0000000000000";
+        let root = "thr_01jd000000brd0000000000000";
         let (native, batch) = TEST_ROOT
             .scope(root.into(), async {
                 tokio::join!(
@@ -803,7 +803,7 @@ async fn a_batch_without_its_item_plan_leaves_channel_uncreated() -> Result<()> 
     let subject = receipt_subject(BOARD, &caller.actor(), Some("missing-plan"))?;
     let manifest = TaskBatchManifest {
         channel: "unused".into(),
-        thread_ids: vec!["thr-01jd0000000000000000000001".into()],
+        thread_ids: vec!["thr_01jd0000000000000000000001".into()],
         ..Default::default()
     };
     let channel = manifest.channel.parse()?;
@@ -867,12 +867,12 @@ async fn prerequisite(store: &Store, caller: &Caller) -> Result<String> {
         .write_message(
             BOARD,
             caller,
-            &issue.id,
+            &issue.thread_id,
             None,
             board_domain::thread::ThreadAction::AttachTask,
         )
         .await?;
-    Ok(issue.id)
+    Ok(issue.thread_id)
 }
 
 async fn complete_prerequisite(store: &Store, caller: &Caller, thread: &str) -> Result<()> {

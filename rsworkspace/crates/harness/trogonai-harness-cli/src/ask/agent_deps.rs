@@ -64,12 +64,11 @@ use trogonai_harness_permissions::grant::SessionGrant;
 use trogonai_harness_permissions::{PermissionRequest, PromptAnswer, PromptFailedError, PromptResponse, Prompter};
 use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
-use trogonai_harness_session::log::FailedTailDisposition;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{
     DurableHistory, DurableSessionState, Event, EventLogError, HistoryTurnCommitted, RecoveryCheckpoint,
-    RecoveryCheckpointSet, ReplacementReason,
+    RecoveryCheckpointSet,
 };
 use trogonai_harness_subagent::resume_admission::retain_external_root_user_turn;
 use trogonai_harness_text::FileReview;
@@ -231,8 +230,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 .append_event(
                     trogonai_harness_session::event_log::Event::TaskContractRecorded(Box::new(record)),
                     timestamp,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
                     &host,
                 )
                 .await
@@ -618,15 +615,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             tracer: &self.tracer,
         };
         self.with_writable_session(|mut writable| async move {
-            let result = writable
-                .commit_state_replacement(
-                    state,
-                    ReplacementReason::Compaction,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
-                    &host,
-                )
-                .await;
+            let result = writable.commit_state_replacement(state, &host).await;
             (writable, result)
         })
         .await?;
@@ -695,15 +684,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         };
         let outcome = self
             .with_writable_session(|mut writable| async move {
-                let result = writable
-                    .append_event(
-                        event,
-                        now_ms,
-                        FailedTailDisposition::RetryExpectedTail,
-                        &self.log_options,
-                        &host,
-                    )
-                    .await;
+                let result = writable.append_event(event, now_ms, &host).await;
                 (writable, result)
             })
             .await;
@@ -747,15 +728,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         };
         let outcome = self
             .with_writable_session(|mut writable| async move {
-                let result = writable
-                    .append_event(
-                        event,
-                        now_ms,
-                        FailedTailDisposition::RetryExpectedTail,
-                        &self.log_options,
-                        &host,
-                    )
-                    .await;
+                let result = writable.append_event(event, now_ms, &host).await;
                 (writable, result)
             })
             .await;
@@ -772,15 +745,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                     tracer: &self.tracer,
                 };
                 self.with_writable_session(|mut writable| async move {
-                    let result = writable
-                        .commit_state_replacement(
-                            state,
-                            ReplacementReason::Compaction,
-                            FailedTailDisposition::RetryExpectedTail,
-                            &self.log_options,
-                            &host,
-                        )
-                        .await;
+                    let result = writable.commit_state_replacement(state, &host).await;
                     (writable, result)
                 })
                 .await
@@ -1287,8 +1252,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> RecoveryCheckpointStore for AskCo
                 .append_event(
                     trogonai_harness_session::Event::RecoveryCheckpointCleared,
                     now_ms,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
                     &host,
                 )
                 .await;
@@ -1602,8 +1565,6 @@ impl<T: HttpTransport + Clone + 'static> AskContext<'_, T> {
                 .append_event(
                     trogonai_harness_session::event_log::Event::ReplyUsageRecorded(receipt),
                     timestamp,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
                     &host,
                 )
                 .await;

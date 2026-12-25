@@ -37,6 +37,9 @@ pub struct CommandRuntime {
     seed_name: String,
     failed: AtomicBool,
     volume: OnceCell<String>,
+    /// Set once the artifact's `--probe` reports whether it publishes the family it holds. An artifact that
+    /// does not report it leaves a destroyed custody unprovable, so its retirement must fail closed.
+    reports_family: OnceCell<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -162,7 +165,22 @@ impl CommandRuntime {
             nonce,
             failed: AtomicBool::new(false),
             volume: OnceCell::new(),
+            reports_family: OnceCell::new(),
         })
+    }
+
+    /// Records what the artifact's probe said about family reporting. Only a probe that affirmed it counts;
+    /// an artifact built before the probe carried the flag never proves a family absent.
+    pub fn note_family_reporting(&self, reports_family: Option<bool>) {
+        if reports_family == Some(true) {
+            let _ = self.reports_family.set(true);
+        }
+    }
+
+    /// Whether the artifact publishes the family it holds, so a post-destruction retirement can pin every
+    /// member the supervisor adopted instead of only the family that still carries the execution marker.
+    pub fn reports_family(&self) -> bool {
+        self.reports_family.get().copied().unwrap_or(false)
     }
 
     pub fn digest(&self) -> &str {

@@ -110,10 +110,18 @@ impl Book {
     }
 }
 
+async fn issue_home(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<v1::IssueLocation>> {
+    let home =
+        last_proto::<v1::IssueLocation>(stream, format!("trogonai.board.v1.events.{board}.issue_home.{issue}")).await?;
+    if let Some(home) = &home {
+        bindings::validate_home(home)?;
+        ensure!(home.id == issue, bindings::BindingError::Invalid);
+    }
+    Ok(home)
+}
+
 pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<Transfer>> {
-    let Some(home) =
-        last_proto::<v1::IssueLocation>(stream, format!("trogonai.board.v1.events.{board}.issue_home.{issue}")).await?
-    else {
+    let Some(home) = issue_home(stream, board, issue).await? else {
         return Ok(None);
     };
     let moved = last_proto::<v1::Transfer>(
@@ -241,12 +249,7 @@ impl Store {
 
     async fn routed_binding(&self, board: &str, id: &str) -> Result<Option<Transfer>> {
         let local = self.for_board(board).await?;
-        let Some(home) = last_proto::<v1::IssueLocation>(
-            &local.stream,
-            format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
-        )
-        .await?
-        else {
+        let Some(home) = issue_home(&local.stream, board, id).await? else {
             let book = local.issue_book(board).await?;
             return Ok(book.accepted_transfer(id));
         };

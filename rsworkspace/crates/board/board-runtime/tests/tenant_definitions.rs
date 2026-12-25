@@ -2,6 +2,7 @@
 #[path = "../src/test_support.rs"]
 mod common;
 use anyhow::Result;
+use board_domain::tenant_definitions::constants::{BUG_ID, EFFORT_ID, FEATURE_ID, PRIORITY_ID, TARGET_DATE_ID};
 use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
     issue::{FieldValue, IssueChange, IssueError, NewIssue},
@@ -12,8 +13,12 @@ use std::time::Duration;
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{EventData, EventDecode};
 use trogonai_proto::tenants::{state_v1, v1};
-const FIRST: &str = "brd-01jd0000000000000000000001";
-const SECOND: &str = "brd-01jd0000000000000000000002";
+const PROBLEM_ID: &str = "def_00000000000000000000000001";
+const IMPACT_ID: &str = "def_00000000000000000000000002";
+const P1_ID: &str = "opt_00000000000000000000000003";
+const P2_ID: &str = "opt_00000000000000000000000004";
+const FIRST: &str = "brd_01jd0000000000000000000001";
+const SECOND: &str = "brd_01jd0000000000000000000002";
 const DEFINITIONS_SUBJECT: &str = "trogonai.board.v1.events.tenant.issue_definitions.catalog";
 const STARTER_INITIALIZED_EVENT: &str = "trogonai.board.tenants.v1.StarterInitialized";
 
@@ -31,13 +36,13 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
         kind(),
         field(),
         Definition {
-            id: "effort".into(),
+            id: EFFORT_ID.into(),
             name: "Old effort".into(),
             retired: true,
             ..field()
         },
         Definition {
-            id: "target-date".into(),
+            id: TARGET_DATE_ID.into(),
             name: "Historical target".into(),
             ..field()
         },
@@ -46,7 +51,7 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
         store.change_tenant_issue_definition(&admin, &id, 0, Some(item)).await?;
     }
     store
-        .change_tenant_issue_definition(&admin, "target-date", 1, None)
+        .change_tenant_issue_definition(&admin, TARGET_DATE_ID, 1, None)
         .await?;
     let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
     let before = stream.get_info().await?.state.last_sequence;
@@ -68,19 +73,21 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
     let all = store.list_tenant_issue_definitions(&admin, true).await?;
     assert!(
         all.iter()
-            .all(|d| !matches!(d.id.as_str(), "bug" | "priority" | "target-date"))
+            .all(|d| !matches!(d.id.as_str(), BUG_ID | PRIORITY_ID | TARGET_DATE_ID))
     );
-    let impact = all.iter().find(|d| d.id == "impact").unwrap();
+    let impact = all.iter().find(|d| d.id == IMPACT_ID).unwrap();
     let mut expected = field();
     expected.revision = 1;
     assert_eq!(impact, &expected);
-    assert!(all.iter().any(|d| d.id == "effort" && d.retired && d.revision == 1));
+    assert!(all.iter().any(|d| d.id == EFFORT_ID && d.retired && d.revision == 1));
     let mut custom = impact.clone();
     custom.name = "Urgency".into();
     store
-        .change_tenant_issue_definition(&admin, "impact", 1, Some(custom))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 1, Some(custom))
         .await?;
-    store.change_tenant_issue_definition(&admin, "feature", 1, None).await?;
+    store
+        .change_tenant_issue_definition(&admin, FEATURE_ID, 1, None)
+        .await?;
     let reopened = Store::open(broker.jetstream().await).await?;
     let head = stream.get_info().await?.state.last_sequence;
     reopened.provision_starter_definitions().await?;
@@ -89,7 +96,7 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
     assert!(
         after
             .iter()
-            .all(|d| !matches!(d.id.as_str(), "priority" | "feature" | "target-date"))
+            .all(|d| !matches!(d.id.as_str(), PRIORITY_ID | FEATURE_ID | TARGET_DATE_ID))
     );
     assert!(after.iter().any(|d| d.name == "Urgency" && d.revision == 2));
     Ok(())
@@ -174,7 +181,7 @@ fn caller(id: &str, admin: bool) -> Caller {
 }
 fn kind() -> Definition {
     Definition {
-        id: "problem".into(),
+        id: PROBLEM_ID.into(),
         name: "Bug".into(),
         description: String::new(),
         revision: 0,
@@ -184,7 +191,7 @@ fn kind() -> Definition {
 }
 fn field() -> Definition {
     Definition {
-        id: "impact".into(),
+        id: IMPACT_ID.into(),
         name: "Priority".into(),
         description: "Tenant priority".into(),
         revision: 0,
@@ -192,14 +199,14 @@ fn field() -> Definition {
         kind: DefinitionKind::Field {
             kind: FieldKind::SingleSelect(vec![
                 OptionDefinition {
-                    id: "p1".into(),
+                    id: P1_ID.into(),
                     name: "High".into(),
                     description: "Respond first".into(),
                     color: "ff9900".into(),
                     retired: false,
                 },
                 OptionDefinition {
-                    id: "p2".into(),
+                    id: P2_ID.into(),
                     name: "Normal".into(),
                     description: String::new(),
                     color: "00ff00".into(),
@@ -207,7 +214,7 @@ fn field() -> Definition {
                 },
             ]),
             visibility: Visibility::Restricted,
-            pinned_types: ["problem".into()].into(),
+            pinned_types: [PROBLEM_ID.into()].into(),
             pin_untyped: true,
         },
     }
@@ -224,8 +231,8 @@ fn issue() -> NewIssue {
         milestone: None,
         fields: [("Priority".into(), FieldValue::Text("local".into()))].into(),
         tenant: Assignments {
-            issue_type: Some("problem".into()),
-            fields: [("impact".into(), FieldValue::SingleSelect("p1".into()))].into(),
+            issue_type: Some(PROBLEM_ID.into()),
+            fields: [(IMPACT_ID.into(), FieldValue::SingleSelect(P1_ID.into()))].into(),
             ..Default::default()
         },
     }
@@ -240,7 +247,7 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
     delegated.access.delegated_cap = Some([Permission::Read, Permission::Manage].into());
     assert!(
         store
-            .change_tenant_issue_definition(&delegated, "problem", 0, Some(kind()))
+            .change_tenant_issue_definition(&delegated, PROBLEM_ID, 0, Some(kind()))
             .await
             .is_err()
     );
@@ -256,15 +263,15 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
         .await?;
     assert!(
         store
-            .change_tenant_issue_definition(&reader, "problem", 0, Some(kind()))
+            .change_tenant_issue_definition(&reader, PROBLEM_ID, 0, Some(kind()))
             .await
             .is_err()
     );
     store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(kind()))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 0, Some(kind()))
         .await?;
     store
-        .change_tenant_issue_definition(&admin, "impact", 0, Some(field()))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 0, Some(field()))
         .await?;
     store
         .mutate_board(SECOND, &admin, BoardAction::Create { name: "New".into() })
@@ -291,16 +298,16 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
             .await?;
         let created = store.create_issue(board, &admin, issue(), Some("file")).await?;
         assert_eq!(created.data.tenant.type_name.as_deref(), Some("Bug"));
-        assert_eq!(created.data.tenant.pinned_fields, ["impact".into()].into());
+        assert_eq!(created.data.tenant.pinned_fields, [IMPACT_ID.into()].into());
         let visible = store.get_issue(board, &reader, &created.id).await?;
-        assert_eq!(visible.data.tenant.option_names["impact"], "High");
+        assert_eq!(visible.data.tenant.option_names[IMPACT_ID], "High");
         items.push((board, created.id));
     }
     let mut bug = kind();
     bug.name = "Incident".into();
     let (a, b) = tokio::join!(
-        store.change_tenant_issue_definition(&admin, "problem", 1, Some(bug.clone())),
-        store.change_tenant_issue_definition(&admin, "problem", 1, Some(bug.clone()))
+        store.change_tenant_issue_definition(&admin, PROBLEM_ID, 1, Some(bug.clone())),
+        store.change_tenant_issue_definition(&admin, PROBLEM_ID, 1, Some(bug.clone()))
     );
     assert_ne!(a.is_ok(), b.is_ok());
     let mut priority = field();
@@ -314,18 +321,18 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
         opts[0].color = "aa0000".into();
     }
     store
-        .change_tenant_issue_definition(&admin, "impact", 1, Some(priority.clone()))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 1, Some(priority.clone()))
         .await?;
     for (board, id) in &items {
         let item = store.get_issue(board, &reader, id).await?;
         assert_eq!(item.data.tenant.type_name.as_deref(), Some("Incident"));
-        assert_eq!(item.data.tenant.field_names["impact"], "Urgency");
-        assert_eq!(item.data.tenant.option_names["impact"], "Immediate");
+        assert_eq!(item.data.tenant.field_names[IMPACT_ID], "Urgency");
+        assert_eq!(item.data.tenant.option_names[IMPACT_ID], "Immediate");
         assert_eq!(item.data.fields["Priority"], FieldValue::Text("local".into()));
     }
     bug.retired = true;
     store
-        .change_tenant_issue_definition(&admin, "problem", 2, Some(bug.clone()))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 2, Some(bug.clone()))
         .await?;
     for (board, id) in &items {
         assert!(
@@ -344,7 +351,7 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
                     &admin,
                     id,
                     None,
-                    vec![IssueChange::TenantType(Some("problem".into()))],
+                    vec![IssueChange::TenantType(Some(PROBLEM_ID.into()))],
                     None
                 )
                 .await
@@ -356,25 +363,25 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
     }
     bug.retired = false;
     store
-        .change_tenant_issue_definition(&admin, "problem", 3, Some(bug))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 3, Some(bug))
         .await?;
     priority.retired = true;
     store
-        .change_tenant_issue_definition(&admin, "impact", 2, Some(priority.clone()))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 2, Some(priority.clone()))
         .await?;
     let (board, id) = &items[0];
     assert!(store.get_issue(board, &reader, id).await?.data.tenant.fields.is_empty());
     priority.retired = false;
     store
-        .change_tenant_issue_definition(&admin, "impact", 3, Some(priority.clone()))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 3, Some(priority.clone()))
         .await?;
     drop(store);
     let broker = broker.restart().await;
     let store = Store::open(broker.jetstream().await).await?;
     for (board, id) in &items {
         let issue = store.get_issue(board, &reader, id).await?;
-        assert_eq!(issue.data.tenant.issue_type.as_deref(), Some("problem"));
-        assert_eq!(issue.data.tenant.option_names["impact"], "Immediate");
+        assert_eq!(issue.data.tenant.issue_type.as_deref(), Some(PROBLEM_ID));
+        assert_eq!(issue.data.tenant.option_names[IMPACT_ID], "Immediate");
     }
     if let DefinitionKind::Field {
         kind: FieldKind::SingleSelect(opts),
@@ -384,23 +391,25 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
         opts.remove(0);
     }
     store
-        .change_tenant_issue_definition(&admin, "impact", 4, Some(priority))
+        .change_tenant_issue_definition(&admin, IMPACT_ID, 4, Some(priority))
         .await?;
     assert!(store.get_issue(board, &reader, id).await?.data.tenant.fields.is_empty());
     assert!(
         store
-            .change_tenant_issue_definition(&admin, "impact", 5, Some(field()))
+            .change_tenant_issue_definition(&admin, IMPACT_ID, 5, Some(field()))
             .await
             .is_err()
     );
-    store.change_tenant_issue_definition(&admin, "problem", 4, None).await?;
+    store
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 4, None)
+        .await?;
     let definitions = store.list_tenant_issue_definitions(&admin, true).await?;
     assert_eq!(definitions[0].revision, 6);
     assert!(matches!(&definitions[0].kind,DefinitionKind::Field{pinned_types,..} if pinned_types.is_empty()));
-    store.change_tenant_issue_definition(&admin, "impact", 6, None).await?;
+    store.change_tenant_issue_definition(&admin, IMPACT_ID, 6, None).await?;
     assert!(
         store
-            .change_tenant_issue_definition(&admin, "problem", 5, Some(kind()))
+            .change_tenant_issue_definition(&admin, PROBLEM_ID, 5, Some(kind()))
             .await
             .unwrap_err()
             .is::<IssueError>()
@@ -427,7 +436,7 @@ async fn tenant_definition_events_use_the_protobuf_contract() -> Result<()> {
     let admin = caller("admin", true);
 
     store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(kind()))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 0, Some(kind()))
         .await?;
 
     let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
@@ -457,7 +466,7 @@ async fn tenant_projection_snapshot_round_trips_generated_state() -> Result<()> 
 
     for i in 0..40 {
         let definition = Definition {
-            id: format!("type-{i}"),
+            id: format!("def_{i:026}"),
             name: format!("Type {i}"),
             description: String::new(),
             revision: 0,
@@ -486,7 +495,7 @@ async fn tenant_decider_snapshot_uses_the_protobuf_state_codec() -> Result<()> {
     store.provision_starter_definitions().await?;
     for i in 0..70 {
         let definition = Definition {
-            id: format!("type-{i}"),
+            id: format!("def_{i:026}"),
             name: format!("Type {i}"),
             description: String::new(),
             revision: 0,

@@ -23,7 +23,8 @@ struct Fixture {
     http: Client,
     endpoint: String,
     owner: String,
-    thread_url: String,
+    thread: String,
+    base: String,
     nats: async_nats::Client,
     board: String,
     task: String,
@@ -33,7 +34,7 @@ impl Fixture {
     async fn change(&self, body: Value) -> Result<Value> {
         Ok(self
             .http
-            .post(format!("{}/task:change", self.thread_url))
+            .post(format!("{}/tasks/{}:change", self.base, self.task))
             .bearer_auth(&self.owner)
             .json(&body)
             .send()
@@ -50,7 +51,7 @@ impl Fixture {
     async fn lease(&self) -> Result<Value> {
         let thread: Value = self
             .http
-            .get(&self.thread_url)
+            .get(format!("{}/threads/{}", self.base, self.thread))
             .bearer_auth(&self.owner)
             .send()
             .await?
@@ -72,7 +73,7 @@ impl Fixture {
     async fn probe(&self) -> Result<Value> {
         let response = self
             .http
-            .get(format!("{}/live-run", self.thread_url))
+            .get(format!("{}/threads/{}/live-run", self.base, self.thread))
             .bearer_auth(&self.owner)
             .send()
             .await?
@@ -150,7 +151,7 @@ async fn ready_task(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -159,7 +160,7 @@ async fn ready_task(
         })
         .await?;
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let created: Value = http
         .post(format!("{base}/tasks:change"))
         .bearer_auth(&auth.owner)
@@ -169,12 +170,14 @@ async fn ready_task(
         .error_for_status()?
         .json()
         .await?;
-    let task = created["threadId"].as_str().unwrap().to_owned();
+    let thread = created["threadId"].as_str().unwrap().to_owned();
+    let task = created["taskId"].as_str().unwrap().to_owned();
     let fixture = Arc::new(Fixture {
         http,
         endpoint,
         owner: auth.owner.clone(),
-        thread_url: format!("{base}/threads/{task}"),
+        thread,
+        base,
         nats: broker.jetstream().await.client(),
         board: board.clone(),
         task,
@@ -197,7 +200,7 @@ async fn real_agent_through_board() -> Result<()> {
         .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sdk/real-agent.mjs"))
         .env("BOARD_ENDPOINT", &fixture.endpoint)
         .env("BOARD_ID", &fixture.board)
-        .env("BOARD_TASK_ID", &fixture.task)
+        .env("BOARD_THREAD_ID", &fixture.thread)
         .env("BOARD_TOKEN", &fixture.owner)
         .env("NATS_URL", format!("nats://{}", broker.address()))
         .status()?;

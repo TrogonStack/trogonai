@@ -35,7 +35,7 @@ async fn registration_is_immutable_and_writes_validate_against_the_requested_ver
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
-        thread_id: "thr-01jd0000000000000000000001".into(),
+        thread_id: "thr_01jd0000000000000000000001".into(),
         actor: "alice".into(),
         idempotency_key: None,
         action: ThreadAction::Post {
@@ -48,7 +48,7 @@ async fn registration_is_immutable_and_writes_validate_against_the_requested_ver
             labels: Default::default(),
         },
     };
-    let board_id = "brd-01jd0000000000000000000000";
+    let board_id = "brd_01jd0000000000000000000000";
     assert!(
         store
             .thread(board_id, &cmd)

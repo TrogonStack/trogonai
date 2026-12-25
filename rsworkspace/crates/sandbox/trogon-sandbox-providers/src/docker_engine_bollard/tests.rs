@@ -457,6 +457,26 @@ async fn a_pull_that_stalls_mid_body_fails_naming_the_pull() -> Result<(), Box<d
 }
 
 #[tokio::test]
+async fn a_missing_content_identity_fails_without_asking_a_registry_to_pull() -> Result<(), Box<dyn std::error::Error>>
+{
+    let missing = whole_reply("404 Not Found", &serde_json::json!({}));
+    let identity = format!("sha256:{}", "a".repeat(64));
+    let requested = identity.clone();
+    // Only the inspect is answered. A pull would open a second connection and stall until
+    // the idle deadline, failing with StreamStalled instead of this refusal.
+    let result = stalled_after(vec![missing], move |engine| async move {
+        engine.ensure_image(&requested).await
+    })
+    .await?;
+
+    assert!(
+        matches!(result, Err(DockerError::LocalImageAbsent { ref image }) if image == &identity),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_import_that_stalls_mid_body_fails_naming_the_import() -> Result<(), Box<dyn std::error::Error>> {
     let result = stalled_after(vec![one_progress_line()], |engine| async move {
         engine.import_rootfs(b"tar", "repo", "tag").await

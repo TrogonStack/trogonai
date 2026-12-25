@@ -183,6 +183,7 @@ async fn a_seed_writer_podman_loses_mid_lookup_counts_as_removed() -> TestResult
         seed_name: "seed".into(),
         failed: AtomicBool::new(false),
         volume: OnceCell::new(),
+        reports_family: OnceCell::new(),
     };
 
     runtime.remove_seed_writer(&docker).await?;
@@ -207,4 +208,32 @@ async fn a_verification_download_that_stalls_mid_body_fails_naming_the_call() ->
 
     assert!(verified.is_err_and(|error| error.to_string().starts_with("download_from_container sent no data")));
     Ok(())
+}
+
+/// Only a probe that affirmed family reporting enables a destroyed custody to settle. An artifact that never
+/// said so — one built before family reporting — must leave such a retirement unproven and pending, and a
+/// later absent flag must never take back an affirmative one.
+#[test]
+fn family_reporting_is_proven_only_by_an_affirmative_probe() {
+    let unaffirming = CommandRuntime {
+        artifact: Vec::new().into(),
+        digest: "digest".into(),
+        architecture: GuestArchitecture::Amd64,
+        owner: "owner".into(),
+        nonce: "nonce".into(),
+        volume_name: "volume".into(),
+        seed_name: "seed".into(),
+        failed: AtomicBool::new(false),
+        volume: OnceCell::new(),
+        reports_family: OnceCell::new(),
+    };
+    assert!(!unaffirming.reports_family());
+    unaffirming.note_family_reporting(None);
+    unaffirming.note_family_reporting(Some(false));
+    assert!(!unaffirming.reports_family());
+    unaffirming.note_family_reporting(Some(true));
+    assert!(unaffirming.reports_family());
+    unaffirming.note_family_reporting(None);
+    unaffirming.note_family_reporting(Some(false));
+    assert!(unaffirming.reports_family());
 }

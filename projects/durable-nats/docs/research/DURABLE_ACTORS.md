@@ -9,7 +9,8 @@ This is a showcase proposal based on the [Restate Durable Actors developer
 preview](https://restate.dev/blog/durable-actors) of December 17, 2026 and a
 source review of Durable NATS at `1239cf6f74`. The scenarios below are acceptance
 criteria. The [durable object API](../durable-objects.md) was added after
-that review. Live agent recovery and sandbox behavior remain unverified.
+that review. The [runnable examples](../../README.md#try-a-durable-agent-on-jetstream)
+cover specific crash points. The broader scenarios below remain targets.
 
 Use the [durable actor capability matrix](DURABLE_ACTOR_MATRIX.md) to track
 runtime work and its acceptance tests. The priorities here apply to the
@@ -42,15 +43,15 @@ record of external effects.
 
 | Capability | Evidence today | What the showcase still needs |
 | --- | --- | --- |
-| Identity and turn order | The [actor example](../../sdks/ts/docs/samples/agent-actor.ts) uses a workflow ID and a sequential loop. [Exclusive calls](../durable-objects.md#exclusive-actor-turns) share a FIFO queue per key across SDKs. [Durable submissions](../durable-actors.md) retain their position across attempts. | Show independent conversations under contention and distinguish registration order from message order across retries. |
+| Identity and turn order | The [refund conversation](../../sdks/ts/examples/pi/refund.md) shows Bob finish while Alice waits and preserves the sequence of Alice's repeated follow-up. | Show registration order across process and host changes. |
 | Durable mailbox | The [signal inbox](../signal-inbox.md) assigns sequences per signal name, deduplicates by message ID and carries pending messages across generations. | Replace the sample's slot scan. Show retry, conflicting payload and full-inbox behavior. There is no total order across signal names. |
-| Idle suspension and recovery | The [order quickstart](../../README.md#recover-an-order-on-a-replacement-worker) exercises offline approval and worker replacement. | Repeat with an actual agent harness, a real model and an independently observable tool. |
+| Idle suspension and recovery | [Pi and offline approval](../../sdks/ts/examples/pi/refund.md) accept a decision after all workers exit. The restarted handler uses the saved exchange and reconciles a child payment. | Interrupt commands and cancel an active multi-turn session. |
 | Streaming | The [agent example](../../sdks/ts/docs/actors.md#streaming-is-a-side-channel) uses a simulated model and transient token events. | Reconnect, recover the settled answer and reset partial output on a new attempt. Token replay would require a durable stream. |
-| Steering and views | Signals can carry instructions. Object views read the last committed state independently of a workflow. | Define when an active turn acts on a signal and demonstrate a committed transcript while that turn is waiting. |
-| Agent and workflow calls | [Replay](../replay-semantics.md) can reuse settled children. | Exercise calls in both directions and verify recovery at each handoff. |
-| State and dispatch | The engine persists origin revisions and manages delivery internally. | Establish whether an application can commit a task graph change and an outgoing message atomically. Deduplication alone cannot prove this. |
-| Sandbox placement | [Worker routing](../routing.md) addresses groups. | Route a key to an isolated workspace, replace the sandbox and demonstrate which files survive. Restate's preview also requires an external router for this setup. |
-| Operator experience | [Operational events](../operational-events.md) and inspection provide evidence. | Combine attempts, waits, receipts, worker identities and recovery actions in a timeline. Compare pause, resume, cancel and process termination separately. |
+| Steering and views | [The handler](../../sdks/ts/examples/pi/refund-agent.ts) checkpoints ordered instructions and the validated exchange together. A view reads the committed transcript during review. | Exercise late instructions during token streaming. |
+| Agent and workflow calls | A settled [child actor](../durable-actors.md#wait-for-a-child-actor) wakes its parent. [Workflow replay](../replay-semantics.md) can reuse settled promises. | Exercise calls between agents and workflows in both directions. |
+| State and dispatch | [Actor checkpoints](../durable-actors.md#compose-actor-work-with-other-durable-operations) commit state and same-origin message intents together. | Kill the coordinator at each dispatch boundary and verify recipients and effects separately. |
+| Sandbox placement | [Sandbox workers](../../sdks/ts/docs/sandbox-workers.md) recover actor progress in both storage modes. A private Docker volume also preserves the original file. | Replace the host and account for artifact placement. |
+| Operator experience | [Actor inspection](../inspect-a-run.md#inspect-an-actor-queue) shows queue order, attempts, checkpoints, wait reasons and lease expirations. | Combine snapshots, receipts and [operational events](../operational-events.md) in an interactive timeline. |
 
 The [actor guide](../../sdks/ts/docs/actors.md#known-gap-a-message-that-lands-mid-turn)
 says a message arriving mid-turn can wait for lease expiry. The reviewed

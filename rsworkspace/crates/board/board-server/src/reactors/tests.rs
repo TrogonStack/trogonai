@@ -18,7 +18,7 @@ async fn default_reactor_startup_does_not_create_the_attachment_import_index() {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
 
     Box::pin(Reactors::open_with_env(&store, &EmptyEnv)).await.unwrap();
 

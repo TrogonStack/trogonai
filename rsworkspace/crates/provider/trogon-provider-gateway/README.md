@@ -360,10 +360,72 @@ Check the outcome before retrying.
   Verify Ed25519 over the original statement bytes before interpreting its
   fields. Re-serializing the statement can change those bytes.
 
+
+### Select dashboard modules
+
+All modules are off by default. Edit
+[`tsworkspace/apps/console/dashboard.toml`](../../../../tsworkspace/apps/console/dashboard.toml)
+to enable the pages you want. For example, to use the local gateway,
+worker controls and request history, save this file.
+
+```toml
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["provider-settings", "gateway", "worker-access", "request-history"]
+```
+
+The Console and Vite read the file once at startup. For a standalone
+Console, `--dashboard-config <path>` on the Node entry point replaces the
+default file in full. Set `enabled = []` to turn off all pages. The
+separate deployment file identifies the installation for OAuth registration,
+so changing the page list leaves existing account registrations intact.
+
+Compose mounts the file read-only. To apply edits to a running demo,
+recreate just the Console from the repository root using the same Compose
+project and settings.
+
+```sh
+docker compose -f devops/docker/compose/provider-demo/compose.yaml up -d --no-deps --force-recreate --wait console
+```
+
+| Module | Available on | Enables |
+| --- | --- | --- |
+| `board` | [Console connected to Board](../../../../docs/how-to/board/deploy-the-console.md) | Issue UI and channel inspector |
+| `provider-settings` | Console | Sign-in, provider connections and model tests |
+| `gateway` | Compose Console | Listener status page and probe |
+| `worker-access` | Compose Console | Worker grants and revocation |
+| `request-history` | Compose Console | Account ledgers, traces and worker activity |
+| `setup` | Compose Console | Setup page |
+| `sample-dashboard` | Compose Console | Sample projects, providers, environments, schedules, sources, keys and secrets |
+
+Console modules require `provider-settings` because that page handles sign-in
+and the return from the identity provider. Listing `board` alone leaves the
+Console off. Unknown names, repeated entries and malformed input stop startup.
+The authenticated `GET /api/capabilities` endpoint lists only the modules
+supported and enabled on that server. The backend checks each operation
+against the caller's permissions. Disabling a page does not revoke grants,
+disconnect accounts or stop workers. Revoke access explicitly before
+removing the controls if you also want a worker to stop.
+
+Check the private Console HTTPS listener directly over HTTP/1.1 or HTTP/2.
+`GET /-/liveness` and `GET /-/readiness` return `200` without a body or
+login, even with every page disabled. Readiness changes to `503` before
+in-flight requests finish during shutdown. Compose checks readiness against
+the configured localhost certificate. These checks make no provider requests
+and do not verify a connected account. If you put a proxy in front of the
+Console, return 404 at the edge for `/-/` and `/grpc.health.v1.Health/`.
+
+The separate `serve-provider-console` relay serves the same HTTP probes on
+its loopback port. Readiness stays at `503` during identity setup. Connect
+clients can also use `grpc.health.v1.Health` on that port. Both `Check` and
+`Watch` accept `liveness`, `readiness` and the empty name (readiness).
+
 ### Check the listener in the local Console
 
-From the repository root, start the Console development server on the
-gateway machine.
+Enable `provider-settings` and `gateway` in [dashboard.toml](#select-dashboard-modules)
+and start the [Compose demo](#run-the-provider-demo-with-docker-compose).
+For development redirects, run the following on the gateway machine.
 
 ```sh
 cd tsworkspace/apps/console
@@ -387,14 +449,14 @@ The LLM Gateway dashboard probes the configured listener through the Console
 server. Set `TROGONAI_LLM_GATEWAY_PORT` before starting the Compose Console
 when the listener uses another port. The probe sends only `HEAD /api/hello`,
 uses no provider credentials and makes no model calls. The **Console demo**
-route uses sample data and remains available only after Console
-authentication.
+route requires `sample-dashboard` and a valid Console session.
 
 ### Run the provider demo with Docker Compose
 
 Start Docker with Compose v2.17 or newer. Install the workspace's Node dependencies
 and set up a trusted `mkcert` development CA. Use a trusted, single-user computer.
-From the repository root, run
+Save the [dashboard configuration](#select-dashboard-modules) above, then
+run the following from the repository root.
 
 ```sh
 mise run provider-demo:up
@@ -724,6 +786,7 @@ A previous Console that held its own grant requires one reconnect.
 
 ### Resume local sign-ins after a restart
 
+Keep the same `dashboard.toml` as the initial deployment.
 From the repository root, run
 
 ```sh
@@ -808,8 +871,9 @@ hyphens up to 48 characters. Use `display_name` for the name you want
 people to see, such as `Acme AI Staging`.
 
 Give each deployment a distinct Compose project name to keep its volumes
-separate. From the repository root, set both variables in the shell you use
-for all demo commands, including shutdown and reset.
+separate. Keep the same project and settings file for all demo commands,
+including shutdown and reset. For Provider Settings alone, set
+`enabled = ["provider-settings"]` in [dashboard.toml](#select-dashboard-modules).
 
 ```sh
 export COMPOSE_PROJECT_NAME=trogonai-provider-demo-acme-staging
@@ -1056,7 +1120,8 @@ Console relay. Sign-in still requires a configured issuer, tenant and
 1. In a separate terminal with a trusted local `mkcert` CA, run the managed
    Console from the repository root. It checks the relay origin and that the
    relay loaded a provider policy. Keep `POST /internal/provider-ready` on
-   loopback and exclude it from the public proxy.
+   loopback and exclude it from the public proxy. Enable `provider-settings`
+   in [dashboard.toml](#select-dashboard-modules) for either certificate option.
 
    ```sh
    cd tsworkspace/apps/console
@@ -1081,6 +1146,43 @@ Console relay. Sign-in still requires a configured issuer, tenant and
    or start the dashboard with `VITE_PROVIDER_CONSOLE_ORIGIN=https://localhost:8443`.
    Keep the development server on `127.0.0.1` so the sign-in host is separate.
    Stop the HTTPS server before stopping the relay.
+
+Set `TROGONAI_BOARD_UPSTREAM_URL` to the Board gateway origin to enable the
+Board area. The Console server then also serves the Board pages under
+`/boards` from the same origin, and loads their code only after sign-in, like
+Provider Settings. Set `TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` to the sandbox
+WebSocket gateway origin if the terminal is served elsewhere. Both are
+optional, take an origin with no path, and allow plain `http` only for loopback
+and in-cluster service names. Without a Board upstream, the Console server
+serves only Provider Settings.
+
+With direct OIDC, the Console server calls Board with the signed-in person's
+ID token, which the relay holds and the page never sees. Its audience is the
+Console client ID, so add that ID to `BOARD_OIDC_ACCEPTED_AUDIENCES` on Board.
+Board then resolves the person to the same caller as its own sign-in: same
+issuer, subject and tenant. When nobody is signed in, or the token has expired
+or Board refuses it, the Board pages ask the person to sign in to the Console
+again, which returns them to the page they were on.
+
+The Board terminal in this mode is off until you set
+`TROGONAI_SANDBOX_API_KEY_FILE` to the absolute path of a file holding the
+sandbox gateway API key. The Console server then opens a short sandbox session
+for each signed-in person and closes the socket when that session or the
+person's token expires, whichever comes first. Anyone signed in to the Console
+can open it, so set it only where Console sign-in already limits who reaches
+the sandbox.
+
+The Console does not request an access token for Board. The relay session
+lasts at most an hour and ends with the ID token, so a refreshed access token
+would not keep a person signed in for longer, and refreshing needs the
+`offline_access` scope and a stored refresh token. Revisit this if Console
+sessions grow longer than the issuer's token lifetime.
+
+For local development against a Board that verifies tokens itself, set
+`TROGONAI_BOARD_TOKEN_ENTRY=local-development` instead of
+`TROGONAI_BOARD_DEV_TOKEN`. The Board pages then ask for an access token, which
+the local server keeps in memory behind an HttpOnly cookie until the person
+forgets it or Board refuses it.
 
 ## Route Claude CLI through Model Access
 
@@ -1774,6 +1876,7 @@ trogon-provider-gateway serve-provider-console \
    for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
    keep the provider policy and workers from the
    [direct setup](#serve-signed-in-provider-settings-locally).
+   Enable `provider-settings` in [dashboard.toml](#select-dashboard-modules).
    Start the web listener with `pnpm run serve:settings` using the certificate
    and key file settings from that guide.
 3. Preserve the public Host and the original Origin. Strip incoming credentials
@@ -2600,9 +2703,9 @@ completion, body failures and cancellation. Completion logs carry the request's
 trace and span identifiers. Raw paths, query strings, request bodies,
 authorization and arbitrary headers are excluded.
 
-Every path under `/-/` bypasses request spans, completion logs and duration
-metrics, including unknown operational paths. The existing endpoint responses
-are unchanged. SIGTERM drains requests before the shared providers flush.
+Every path under `/-/` or `/grpc.health.v1.Health/` bypasses request spans,
+completion logs and duration metrics, including unknown operational paths.
+SIGTERM drains requests before the shared providers flush.
 
 
 ## Container image

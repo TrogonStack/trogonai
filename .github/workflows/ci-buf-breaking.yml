@@ -52,13 +52,13 @@ jobs:
           cache_save: false
 
       - name: Test the approval policy
-        run: mise run --skip-tools check:proto-approval
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:test-approval
 
       - name: Verify maintainer approval for new non-alpha messages
         id: approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .config/mise/lib/proto_approval.py
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:approval
 
       - name: Check compatibility and new message versions
         env:

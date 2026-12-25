@@ -18,8 +18,9 @@ or `{:error, reason}`. The statuses are `:queued`, `:running`, `:suspended`,
 | `Client.actor(client, name, key, opts)` | Bind a key. The optional transport is `:connect` or `:nats`. |
 | `ActorClient.submit(actor, method, input, opts)` | Require `:invocation_id`. Set `:max_attempts` from 1 to 100, default 3. |
 | `ActorClient.get(actor, id)` | Return the current record or `{:error, :invocation_not_found}`. |
-| `ActorClient.cancel(actor, id)` | Cancel active or queued work. Retain terminal records. |
-| `ActorClient.suspend(actor, id, wait_id)` and `ActorClient.resume(actor, id, value, opts)` | Release a running lease at a durable wait and make the same FIFO head eligible again. |
+| `ActorClient.cancel(actor, id)` | Cancel running, queued or suspended work. Retain terminal records. |
+| `ActorClient.suspend(actor, id, wait_id)` | Suspend queued work. A running handler returns `{:suspend, wait_id}` to release its lease. Choose a distinct ID for each wait. |
+| `ActorClient.resume(actor, id, value, wait_id: wait_id)` | Resume the wait named in the original approval request on the same attempt. The next worker receives `ctx.resume_value`. A stale or repeated ID returns a 409 conflict. Omit the value with `ActorClient.resume(actor, id, wait_id: wait_id)`. |
 | `ActorClient.steer(actor, id, instruction)` | Retain an instruction for the next actor attempt. |
 | `ActorClient.call_actor(actor, target_name, target_key, method, input, invocation_id: ...)` | Submit a child actor call with a required stable invocation ID. |
 | `ActorClient.start_workflow(actor, workflow_id, function, opts)` | Start a workflow with a stable workflow ID through the existing client workflow API. |

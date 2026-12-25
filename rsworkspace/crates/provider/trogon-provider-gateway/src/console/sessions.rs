@@ -1,5 +1,8 @@
 //! The browser holds only an opaque cookie. A consumed login stays revocable
 //! while the Console relay exchanges the authorization code outside the lock.
+//!
+//! The verified ID token stays here, beside the session it belongs to, so the Console server can attach it to calls
+//! it makes for the person (Board accepts it as a bearer). It lives only as long as the session and is never logged.
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -22,7 +25,7 @@ mod constants;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use aws_lc_rs::{constant_time, rand};
@@ -31,11 +34,33 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 
-use constants::{COOKIE_ATTRIBUTES, COOKIE_NAME, LOGIN_TTL, MAX_ENTRIES, RANDOM_BYTES, SESSION_TTL};
+use constants::{COOKIE_ATTRIBUTES, COOKIE_NAME, LOGIN_TTL, MAX_ENTRIES, RANDOM_BYTES, SESSION_TTL, SWEEP_INTERVAL};
+
+/// The person's verified ID token. A secret: it has no `Debug` output and leaves this module only through `expose`.
+#[derive(Clone)]
+pub struct Credential(String);
+
+impl Credential {
+    pub(super) fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credential(..)")
+    }
+}
+
+type Entries = HashMap<SessionId, Entry>;
 
 #[derive(Clone, Default)]
 pub(super) struct Sessions {
-    entries: Arc<Mutex<HashMap<SessionId, Entry>>>,
+    entries: Arc<Mutex<Entries>>,
 }
 
 pub(super) struct Login {
@@ -58,9 +83,16 @@ struct Entry {
 }
 
 enum Phase {
-    Waiting { state: String, pending: Pending },
+    Waiting {
+        state: String,
+        pending: Pending,
+    },
     Exchanging,
-    Active { person: SubjectPrincipal, login: SessionId },
+    Active {
+        person: SubjectPrincipal,
+        login: SessionId,
+        credential: Credential,
+    },
 }
 
 impl Entry {
@@ -125,7 +157,7 @@ impl Browser {
         Some(browser)
     }
 
-    fn revoke(&self, entries: &mut HashMap<SessionId, Entry>) {
+    fn revoke(&self, entries: &mut Entries) {
         if let Self::Known(id) = self {
             entries.retain(|key, entry| key != id && !entry.replaces(*id));
         }
@@ -133,6 +165,36 @@ impl Browser {
 }
 
 impl Sessions {
+    /// Sessions that also drop expired entries, and the credentials they hold, on a timer. Every session operation
+    /// already prunes them, so this only matters when nobody signs in or calls for a while. The task ends once the
+    /// sessions are dropped.
+    pub(super) fn swept() -> Self {
+        Self::swept_every(SWEEP_INTERVAL)
+    }
+
+    fn swept_every(period: Duration) -> Self {
+        let sessions = Self::default();
+        let entries = Arc::downgrade(&sessions.entries);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(period);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                if !sweep(&entries) {
+                    break;
+                }
+            }
+        });
+        sessions
+    }
+
+    /// The entries with every expired one already removed. At most `MAX_ENTRIES` are scanned.
+    fn lock(&self) -> Option<MutexGuard<'_, Entries>> {
+        let mut entries = self.entries.lock().ok()?;
+        entries.retain(|_, entry| entry.live());
+        Some(entries)
+    }
+
     pub(super) fn begin(&self, headers: &HeaderMap) -> Option<Login> {
         let browser = Browser::parse(headers)?;
         let (id, cookie) = SessionId::issue(LOGIN_TTL)?;
@@ -143,9 +205,8 @@ impl Sessions {
             nonce: random_value()?,
             challenge: URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
         };
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = self.lock()?;
         browser.revoke(&mut entries);
-        entries.retain(|_, entry| entry.live());
         if entries.len() >= MAX_ENTRIES || entries.contains_key(&id) {
             return None;
         }
@@ -171,7 +232,7 @@ impl Sessions {
         let Browser::Known(id) = Browser::parse(headers)? else {
             return None;
         };
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = self.lock()?;
         let entry = entries.get_mut(&id).filter(|entry| entry.live())?;
         let Phase::Waiting { state: expected, .. } = &entry.phase else {
             return None;
@@ -188,8 +249,9 @@ impl Sessions {
         pending: Pending,
         person: SubjectPrincipal,
         expires: SystemTime,
+        credential: Credential,
     ) -> Option<HeaderValue> {
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = self.lock()?;
         let login = entries.remove(&pending.id)?;
         if !matches!(login.phase, Phase::Exchanging) || !login.live() || person.kind() != PrincipalKind::Person {
             return None;
@@ -211,6 +273,7 @@ impl Sessions {
                 phase: Phase::Active {
                     person,
                     login: pending.id,
+                    credential,
                 },
             },
         );
@@ -238,7 +301,7 @@ impl Sessions {
         let Browser::Known(id) = Browser::parse(headers)? else {
             return None;
         };
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = self.lock()?;
         let entry = entries.get(&id)?;
         if !entry.live() {
             entries.remove(&id);
@@ -255,9 +318,26 @@ impl Sessions {
         }
     }
 
+    /// The signed-in person's ID token, for as long as the session is live.
+    pub(super) fn credential(&self, headers: &HeaderMap) -> Option<Credential> {
+        let Browser::Known(id) = Browser::parse(headers)? else {
+            return None;
+        };
+        let mut entries = self.lock()?;
+        let entry = entries.get(&id)?;
+        if !entry.live() {
+            entries.remove(&id);
+            return None;
+        }
+        match &entry.phase {
+            Phase::Active { credential, .. } => Some(credential.clone()),
+            _ => None,
+        }
+    }
+
     pub(super) fn logout(&self, headers: &HeaderMap) -> HeaderValue {
         if let Some(browser) = Browser::parse(headers)
-            && let Ok(mut entries) = self.entries.lock()
+            && let Some(mut entries) = self.lock()
         {
             browser.revoke(&mut entries);
         }
@@ -266,6 +346,17 @@ impl Sessions {
         cookie.set_sensitive(true);
         cookie
     }
+}
+
+/// Removes expired entries. False once the sessions are gone, which ends the sweep.
+fn sweep(entries: &Weak<Mutex<Entries>>) -> bool {
+    let Some(entries) = entries.upgrade() else {
+        return false;
+    };
+    if let Ok(mut entries) = entries.lock() {
+        entries.retain(|_, entry| entry.live());
+    }
+    true
 }
 
 fn random_value() -> Option<String> {

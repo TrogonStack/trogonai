@@ -106,7 +106,7 @@ impl Fixture {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
         };
-        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
@@ -118,7 +118,7 @@ impl Fixture {
             server: server.abort_handle(),
             auth,
             http: Client::new(),
-            native: format!("{origin}/v1/boards/{board}:mutate"),
+            native: format!("{origin}/v1alpha1/boards/{board}:mutate"),
             mount,
         };
         fixture.mutate(json!({"createName":"Provider source access"})).await?;

@@ -1,6 +1,8 @@
 //! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
 mod authentication;
 mod constants;
+#[cfg(test)]
+mod listener_tests;
 mod oauth;
 #[cfg(test)]
 #[path = "console/oidc/tests.rs"]
@@ -135,6 +137,26 @@ async fn session(State(app): State<Arc<Console>>, headers: HeaderMap) -> Respons
         .into_response()
 }
 
+#[derive(serde::Serialize)]
+struct BoardCredential<'a> {
+    token: &'a str,
+}
+
+/// Hands the Console server the signed-in person's ID token so it can call Board for them. The browser never reaches
+/// this path: the Console server does not forward it, and the same-origin check refuses a browser page that tries.
+async fn board_credential(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &app.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match app.sessions.credential(&headers) {
+        Some(credential) => Json(BoardCredential {
+            token: credential.expose(),
+        })
+        .into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
 async fn logout(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
     if !same_origin(&headers, &app.origin) {
         return StatusCode::FORBIDDEN.into_response();
@@ -177,6 +199,7 @@ fn router(mut app: Console, relay: Relay) -> Router {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/auth/session", post(session))
+        .route("/internal/board-credential", post(board_credential))
         .with_state(Arc::new(app));
     provider_router(routes, config, providers, relay)
 }
@@ -240,6 +263,47 @@ pub(crate) async fn run(
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats).map_err(|_| ConsoleError::Connection)?;
     let relay = Relay { tenant, nats };
+    let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+    serve_console(
+        socket,
+        initialize(origin, issuer, client_id, proxy_audience, provider_oauth, public, relay),
+        trogon_std::signal::shutdown_signal(),
+    )
+    .await
+}
+
+async fn serve_console(
+    socket: tokio::net::TcpListener,
+    routes: impl Future<Output = Result<Router, ConsoleError>>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), ConsoleError> {
+    let address = socket.local_addr().map_err(server::ServerError::LocalAddress)?;
+    tracing::info!(%address, "provider Console relay listening");
+    let listener = trogon_std::http::RpcListener::default();
+    let serving = listener.clone().serve(socket, shutdown);
+    tokio::pin!(serving);
+    let result = tokio::select! {
+        biased;
+        result = &mut serving => result,
+        routes = routes => {
+            let telemetry = crate::telemetry::HttpTelemetry::new(trogon_telemetry::meter("trogon-provider-gateway"));
+            listener.publish(telemetry.instrument(routes?));
+            serving.await
+        }
+    };
+    result.map_err(server::ServerError::Serve)?;
+    Ok(())
+}
+
+async fn initialize(
+    origin: &str,
+    issuer: &str,
+    client_id: Option<&str>,
+    proxy_audience: Option<&str>,
+    provider_oauth: Option<&std::path::Path>,
+    public: HeaderValue,
+    relay: Relay,
+) -> Result<Router, ConsoleError> {
     let load_oauth = async || match provider_oauth {
         Some(path) => oauth::Personal::load(path, origin, &relay.tenant, &relay.nats)
             .await
@@ -273,13 +337,5 @@ pub(crate) async fn run(
         }
         _ => return Err(ConsoleError::Configuration),
     };
-    let listener = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
-    server::serve(
-        listener,
-        routes,
-        trogon_provider_gateway::Health::default(),
-        trogon_std::signal::shutdown_signal(),
-    )
-    .await?;
-    Ok(())
+    Ok(routes)
 }

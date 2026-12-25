@@ -633,14 +633,8 @@ fn commit_on_active_log(state: &ServerState<OfflineTransport>, event: trogonai_h
     let active = state.active_session.as_ref().expect("an active session");
     let mut log = block_on(active.log.lock());
     let writable = log.as_mut().expect("a writable session log");
-    block_on(writable.append_event(
-        event,
-        UnixMillis::new(200),
-        trogonai_harness_session::log::FailedTailDisposition::RollbackBeforeAdapterContinue,
-        &trogonai_harness_session::log::Options::default(),
-        &state.host.session_host(),
-    ))
-    .expect("the event commits");
+    block_on(writable.append_event(event, UnixMillis::new(200), &state.host.session_host()))
+        .expect("the event commits");
 }
 
 fn assistant_turn(prompt: &str) -> HistoryTurn {
@@ -1961,7 +1955,6 @@ fn finish_turn(state: &ServerState<OfflineTransport>, prompt: &str) {
     block_on(crate::prompt::history_turn::persist_acp_history_turn(
         active,
         turn,
-        &state.host.log_options,
         &state.host,
         None,
     ))

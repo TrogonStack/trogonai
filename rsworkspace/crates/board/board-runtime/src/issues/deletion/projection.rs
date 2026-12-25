@@ -117,7 +117,7 @@ impl DeletionProjection {
     /// by running the process again: recorded steps are skipped and a fence
     /// that already exists is not written twice.
     pub(super) async fn project(&self, board: &str, record: &DeletedIssue) -> Result<()> {
-        crate::thread_id(&record.id)?;
+        crate::issues::issue_id(&record.id)?;
         let process = format!("{board}.issue_deleted.{}", record.id);
         let state = proto::deleted_issue_to_proto(record);
         self.record(&process, DeletionStep::Started, &state, &record.actor)
@@ -127,7 +127,7 @@ impl DeletionProjection {
             channel: record.channel.clone(),
         };
         self.fence(
-            format!("{board}.thread.{}", record.id),
+            format!("{board}.thread.{}", crate::issues::discussion_id(&record.id)?),
             thread.encode_proto(),
             &record.actor,
         )
@@ -214,7 +214,7 @@ impl ProjectionApply for Apply<'_> {
     async fn apply(&mut self, record: StreamEvent) -> Result<CheckpointSequence, Self::Error> {
         if record.event.r#type == "issue.deleted" {
             let tombstone = decode_tombstone(&record.event.content)
-                .and_then(|tombstone| crate::thread_id(&tombstone.id).map(|()| tombstone))
+                .and_then(|tombstone| crate::issues::issue_id(&tombstone.id).map(|()| tombstone))
                 .context(UnreadableDeletionError);
             let projected = match tombstone {
                 Ok(tombstone) => self.projection.project(self.board, &tombstone).await,

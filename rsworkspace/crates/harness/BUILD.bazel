@@ -82,6 +82,7 @@ harness_component_directory(
     name = "release_tool_components",
     components = _RELEASE_TOOL_COMPONENTS,
     visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
     ],

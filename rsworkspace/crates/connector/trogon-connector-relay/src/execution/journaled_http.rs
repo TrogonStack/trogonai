@@ -3,7 +3,7 @@
 //!
 //! The executor is the only path from an admitted invocation to a provider
 //! effect. It claims the invocation in the relay journal, records the durable
-//! acceptance, acquires a credential through the broker-only port, revalidates
+//! acceptance, acquires any required credential through the broker, revalidates
 //! live authority, appends the send intent, and only then invokes the typed
 //! single-effect port. A lost send-intent acknowledgement never authorizes a
 //! send, and a replay returns safe status without a provider response body.
@@ -54,6 +54,26 @@ impl AdmittedHttpBinding {
         grant: ConnectionGrantRef,
         authorization_generation: u64,
     ) -> Result<Self, HttpAdmissionError> {
+        Self::from_grant(binding, grant, authorization_generation, HttpHolder::Session)
+    }
+
+    pub(super) fn new_file_import(
+        binding: ProxyBinding,
+        grant: ConnectionGrantRef,
+        authorization_generation: u64,
+    ) -> Result<Self, HttpAdmissionError> {
+        if binding.transport_profile != HttpTransportProfile::FiniteBufferedHttpsV1 {
+            return Err(HttpAdmissionError::UnsupportedTransport);
+        }
+        Self::from_grant(binding, grant, authorization_generation, HttpHolder::Files)
+    }
+
+    fn from_grant(
+        binding: ProxyBinding,
+        grant: ConnectionGrantRef,
+        authorization_generation: u64,
+        holder: HttpHolder,
+    ) -> Result<Self, HttpAdmissionError> {
         let binding_id = binding
             .binding_id
             .as_option()
@@ -63,9 +83,9 @@ impl AdmittedHttpBinding {
         if binding
             .credential_role
             .as_option()
-            .is_none_or(|role| role.value.is_empty())
+            .map_or(holder != HttpHolder::Files, |role| role.value.is_empty())
         {
-            return Err(AdmissionError::AnonymousBinding.into());
+            return Err(AdmissionError::MissingCredentialRole.into());
         }
         if binding.relay_origin.is_empty() {
             return Err(HttpAdmissionError::MissingRelayOrigin);
@@ -108,7 +128,7 @@ impl AdmittedHttpBinding {
             authorization_generation,
             grant_expires_at: None,
             restrictions: Vec::new(),
-            holder: HttpHolder::Session,
+            holder,
         })
     }
 
@@ -128,13 +148,8 @@ impl AdmittedHttpBinding {
     }
 
     #[must_use]
-    pub const fn with_workload(mut self, workload: bool) -> Self {
-        self.holder = if workload {
-            HttpHolder::Files
-        } else {
-            HttpHolder::Session
-        };
-        self
+    pub fn is_storage_redirect(&self) -> bool {
+        self.holder == HttpHolder::Files && self.binding.credential_role.is_unset()
     }
 
     pub(super) const fn with_model_grant(mut self, grant_revision: u64) -> Self {
@@ -194,6 +209,12 @@ impl AdmittedHttpBinding {
         if self.workload_purpose() != invocation.workload_use().map(|usage| usage.purpose) {
             return Err(AdmissionError::GrantMismatch);
         }
+        if let Some(workload) = invocation.workload_use()
+            && workload.purpose == WorkloadPurpose::FileImport
+            && self.is_storage_redirect() != workload.provider_account.is_none()
+        {
+            return Err(AdmissionError::BindingMismatch);
+        }
         invocation.require_http_binding(&self.binding, &self.grant)
     }
 
@@ -232,7 +253,7 @@ pub struct PinnedHttpRequest<R> {
     authorization_generation: u64,
     owner_fence: u64,
     request: R,
-    credential: VerifiedCredential,
+    credential: Option<VerifiedCredential>,
 }
 
 impl<R> PinnedHttpRequest<R> {
@@ -264,11 +285,11 @@ impl<R> PinnedHttpRequest<R> {
         &self.request
     }
 
-    pub const fn credential(&self) -> &VerifiedCredential {
-        &self.credential
+    pub const fn credential(&self) -> Option<&VerifiedCredential> {
+        self.credential.as_ref()
     }
 
-    pub fn into_parts(self) -> (R, VerifiedCredential) {
+    pub fn into_parts(self) -> (R, Option<VerifiedCredential>) {
         (self.request, self.credential)
     }
 }
@@ -307,7 +328,7 @@ impl<R> RequestPin<R> {
         }
     }
 
-    fn with_credential(self, credential: VerifiedCredential) -> PinnedHttpRequest<R> {
+    fn with_credential(self, credential: Option<VerifiedCredential>) -> PinnedHttpRequest<R> {
         PinnedHttpRequest {
             binding: self.binding,
             invocation_id: self.invocation_id,
@@ -500,33 +521,27 @@ impl HttpRequestFacts {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RevalidationRequest {
     tenant: String,
-    grant: ConnectionGrantRef,
     invocation_id: InvocationId,
-    binding_id: ProxyBindingId,
-    authorization_generation: u64,
+    binding: AdmittedHttpBinding,
     request_facts: Option<HttpRequestFacts>,
     pub(super) workload_use: Option<WorkloadUse>,
     pub(super) model_grant_revision: Option<u64>,
 }
 
 impl RevalidationRequest {
-    fn new(
-        tenant: String,
-        grant: ConnectionGrantRef,
-        invocation_id: InvocationId,
-        binding_id: ProxyBindingId,
-        authorization_generation: u64,
-    ) -> Self {
+    pub(super) fn new(tenant: String, invocation_id: InvocationId, binding: &AdmittedHttpBinding) -> Self {
         Self {
             tenant,
-            grant,
             invocation_id,
-            binding_id,
-            authorization_generation,
+            binding: binding.clone(),
             request_facts: None,
             workload_use: None,
-            model_grant_revision: None,
+            model_grant_revision: binding.model_grant_revision(),
         }
+    }
+
+    pub(super) const fn pinned_binding(&self) -> &ProxyBinding {
+        self.binding.binding()
     }
 
     pub(super) fn with_workload_use(mut self, workload_use: Option<&WorkloadUse>) -> Self {
@@ -540,24 +555,12 @@ impl RevalidationRequest {
         self
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn for_test(
-        tenant: String,
-        grant: ConnectionGrantRef,
-        invocation_id: InvocationId,
-        binding_id: ProxyBindingId,
-        authorization_generation: u64,
-    ) -> Self {
-        Self::new(tenant, grant, invocation_id, binding_id, authorization_generation)
-    }
-
     pub fn tenant(&self) -> &str {
         &self.tenant
     }
 
     pub const fn grant(&self) -> &ConnectionGrantRef {
-        &self.grant
+        self.binding.grant()
     }
 
     pub const fn invocation_id(&self) -> &InvocationId {
@@ -565,11 +568,11 @@ impl RevalidationRequest {
     }
 
     pub const fn binding_id(&self) -> &ProxyBindingId {
-        &self.binding_id
+        self.binding.binding_id()
     }
 
     pub const fn authorization_generation(&self) -> u64 {
-        self.authorization_generation
+        self.binding.authorization_generation()
     }
 
     #[must_use]
@@ -872,7 +875,7 @@ where
         let request_facts = self.effect.request_facts(&request);
         let pin = RequestPin::new(invocation, binding, owner_fence, request);
 
-        let credential = match self.acquisition.acquire(invocation).await {
+        let credential = match self.acquisition.for_http_binding(binding, invocation).await {
             Ok(credential) => credential,
             Err(_) => {
                 self.record_not_sent(&key, owner_fence, "credential acquisition did not complete")
@@ -881,16 +884,9 @@ where
             }
         };
 
-        let mut revalidation = RevalidationRequest::new(
-            self.tenant.clone(),
-            binding.grant.clone(),
-            invocation.invocation_id().clone(),
-            binding.binding_id.clone(),
-            binding.authorization_generation,
-        )
-        .with_workload_use(invocation.workload_use())
-        .with_request_facts(request_facts);
-        revalidation.model_grant_revision = binding.model_grant_revision();
+        let revalidation = RevalidationRequest::new(self.tenant.clone(), invocation.invocation_id().clone(), binding)
+            .with_workload_use(invocation.workload_use())
+            .with_request_facts(request_facts);
         let authority = match self.revalidator.revalidate(revalidation).await {
             Ok(authority) => authority,
             Err(_) => {

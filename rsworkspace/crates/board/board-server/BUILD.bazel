@@ -28,7 +28,6 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":board-server_bs",
-    compile_data = ["web/**"],
     data = ["//rsworkspace/crates/board/board-client:board"],
     env = {
         "BOARD_TEST_CLI": "$(rootpath //rsworkspace/crates/board/board-client:board)",

@@ -156,7 +156,7 @@ pub(crate) async fn prepare_transfer_history(
 ) -> Result<u64> {
     crate::board_id(source_board)?;
     crate::board_id(destination_board)?;
-    crate::thread_id(issue_id)?;
+    crate::issues::issue_id(issue_id)?;
     validate_transfer_id(transfer_id)?;
     ensure!(source_board != destination_board, "transfer feed boards match");
     let source_events = source_events(source, source_board, issue_id).await?;
@@ -180,7 +180,7 @@ pub(crate) async fn activate_transfer_history(
     revision: u64,
 ) -> Result<()> {
     crate::board_id(destination_board)?;
-    crate::thread_id(issue_id)?;
+    crate::issues::issue_id(issue_id)?;
     validate_transfer_id(transfer_id)?;
     let state = content_state(destination, destination_board, issue_id)
         .await?

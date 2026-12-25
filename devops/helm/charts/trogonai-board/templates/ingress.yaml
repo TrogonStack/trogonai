@@ -1,8 +1,16 @@
 {{- if .Values.ingress.enabled }}
+{{- $board := include "trogonai-board.fullname" . }}
+{{- $backend := .Values.ingress.notFoundBackend }}
+{{- if ne (include "trogonai-board.audience" .) "public" }}
+{{- fail "ingress cannot target the private Board port" }}
+{{- end }}
+{{- if eq $backend.name $board }}
+{{- fail "ingress.notFoundBackend.name must point to a separate Service that returns 404" }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "trogonai-board.fullname" . }}
+  name: {{ $board }}
   labels:
     {{- include "trogonai-board.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
@@ -19,11 +27,20 @@ spec:
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
+          {{- range $prefix := list "/-/" "/grpc.health.v1.Health/" }}
+          - path: {{ $prefix }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ required "ingress.notFoundBackend.name is required when ingress is enabled" $backend.name | quote }}
+                port:
+                  number: {{ $backend.port }}
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: {{ include "trogonai-board.fullname" . }}
+                name: {{ $board }}
                 port:
-                  name: http
+                  name: public
 {{- end }}

@@ -273,6 +273,10 @@ impl K8sWorkerProvider {
             .lock()
             .await
             .retain(|_, launch| launch.lease_id != *lease_id);
+        self.tracked_families
+            .lock()
+            .await
+            .retain(|_, family| family.lease_id != *lease_id);
         self.executions.dispose_lease(lease_id).await;
         self.ssh_sessions.lock().await.retain(|_, (lease, _)| lease != lease_id);
     }

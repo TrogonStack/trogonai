@@ -10,7 +10,7 @@ use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
 use super::feed::FeedError;
 use crate::{Store, access::Caller, relationship_scope::IssueRef, test_support::Server};
 
-const BOARD: &str = "brd-01jd0000000000000000000010";
+const BOARD: &str = "brd_01jd0000000000000000000010";
 
 fn author() -> Caller {
     Caller {

@@ -465,7 +465,7 @@ where
                 break;
             }
             let sequence = next.sequence;
-            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.to_string())
+            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.storage_key())
                 .map_err(|source| RetryableError::ReadPredecessor {
                     source: Box::new(source),
                 })?;

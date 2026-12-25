@@ -285,14 +285,14 @@ class ActorClient:
         return await self._transport_snapshot("suspend", key, invocation_id, waitId=wait_id)
 
     async def resume(
-        self, key: str, invocation_id: str, *, value: Any = _MISSING
+        self, key: str, invocation_id: str, *, wait_id: str, value: Any = _MISSING
     ) -> ActorInvocation:
-        """Make a suspended invocation eligible again, optionally recording a wake value."""
-        fields: dict[str, Any] = {"key": key, "invocationId": invocation_id}
+        """Resume only the named wait, optionally recording a wake value."""
+        _identifier(wait_id, "wait ID")
+        fields: dict[str, Any] = {"waitId": wait_id}
         if value is not _MISSING:
             fields["value"] = self._transport._encode(value).model_dump_wire()
-        record = await self._transport.mutate("resume", **fields)
-        return self._transport.snapshot(record)
+        return await self._transport_snapshot("resume", key, invocation_id, **fields)
 
     async def steer(self, key: str, invocation_id: str, instruction: Any) -> ActorInvocation:
         """Persist the latest steering instruction for the next handler checkpoint."""

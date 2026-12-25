@@ -35,9 +35,9 @@ pub(super) async fn queue(client: &Client, mount: &str, token: &str, text: &str)
     assert_eq!(response["schedule"]["author"]["handle"], "acme/board-fixture");
     let id = response["schedule"]["id"]
         .as_str()
-        .and_then(|id| id.strip_prefix("sch_"))
+        .filter(|id| id.starts_with("sch_"))
         .context("Vercel schedule response is missing a wire schedule ID")?;
-    Ok(format!("sch-{id}"))
+    Ok(id.to_owned())
 }
 
 pub(super) async fn schedule_canceller(

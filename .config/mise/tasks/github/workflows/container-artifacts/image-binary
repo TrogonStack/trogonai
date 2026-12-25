@@ -26,6 +26,11 @@ for pair in $IMAGE_BINARIES; do
     binaries+=("$binary")
 done
 
+# The verified route service is gated alongside the Scheduler target.
+if [[ "$SERVICE" == trogon-verification ]]; then
+    args+=(--features trogon-verification/scheduler-target)
+fi
+
 # Strip after linking: a strip profile override would change how every
 # dependency is fingerprinted and miss the shared release cache.
 cargo build --locked --release "${args[@]}"

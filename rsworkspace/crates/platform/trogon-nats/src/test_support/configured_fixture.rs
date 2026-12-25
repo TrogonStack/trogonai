@@ -203,6 +203,7 @@ pub(super) async fn start(
         .map_err(|_| ConfiguredFixtureError::Authentication)?;
     Ok(TestServer {
         container,
+        _network: None,
         address,
         diagnostics: None,
         admin_auth,

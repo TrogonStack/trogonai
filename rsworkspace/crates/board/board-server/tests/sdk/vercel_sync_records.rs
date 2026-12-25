@@ -25,7 +25,7 @@ async fn slack_text_replies_require_the_live_linked_root_and_keep_idempotent_pro
     let external_channel = format!("{key}:C0123ABC");
     let external_thread = format!("{external_channel}:1730000000.000001");
     let origin = mount.strip_suffix("/compat/vercel").context("native origin")?;
-    let mutate_url = format!("{origin}/v1/boards/{}:mutate", fixture.board);
+    let mutate_url = format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board);
     let mutate = async |body: Value| {
         http.post(&mutate_url)
             .bearer_auth(owner)
@@ -262,7 +262,7 @@ async fn slack_text_root_import_keeps_origin_actor_and_exact_connector_authority
     let slack_thread = format!("{slack_channel}:1730000000.000001");
     let slack_user = format!("{key}:user:U0123ABC");
     let native_origin = mount.strip_suffix("/compat/vercel").context("native origin")?;
-    let mutate_url = format!("{native_origin}/v1/boards/{}:mutate", fixture.board);
+    let mutate_url = format!("{native_origin}/v1alpha1/boards/{}:mutate", fixture.board);
     let mutate = async |body: Value| {
         http.post(&mutate_url)
             .bearer_auth(owner)

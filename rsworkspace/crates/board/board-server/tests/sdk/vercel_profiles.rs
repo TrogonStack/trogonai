@@ -66,7 +66,7 @@ async fn vercel_profiles_preserve_a_verified_principal_and_fixed_handles() -> Re
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let owner = &auth.0.owner;
@@ -75,6 +75,7 @@ async fn vercel_profiles_preserve_a_verified_principal_and_fixed_handles() -> Re
         .store
         .handles
         .issue(
+            gateway.store.parent(),
             &board,
             Owner {
                 github: None,
@@ -88,7 +89,7 @@ async fn vercel_profiles_preserve_a_verified_principal_and_fixed_handles() -> Re
 
     let http = Client::new();
     json_response(
-        http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+        http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
             .bearer_auth(owner)
             .json(&json!({"createName":"Scoped profiles"})),
         StatusCode::OK,
@@ -236,13 +237,13 @@ async fn vercel_channel_scopes_intersect_current_rights_and_never_bleed_through_
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let owner = &auth.0.owner;
     let observer = &auth.0.observer;
     let http = Client::new();
-    let mutate = format!("{endpoint}/v1/boards/{board}:mutate");
+    let mutate = format!("{endpoint}/v1alpha1/boards/{board}:mutate");
     json_response(
         http.post(&mutate)
             .bearer_auth(owner)
@@ -398,13 +399,13 @@ async fn vercel_scoped_collections_hide_profiles_anchors_and_events_outside_the_
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let owner = &auth.0.owner;
     let http = Client::new();
     json_response(
-        http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+        http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
             .bearer_auth(owner)
             .json(&json!({"createName":"Scoped collections"})),
         StatusCode::OK,
@@ -533,7 +534,7 @@ async fn vercel_scoped_collections_hide_profiles_anchors_and_events_outside_the_
 
     let observer = &auth.0.observer;
     json_response(
-        http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+        http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
             .bearer_auth(owner)
             .json(&json!({"grant":{
                 "id":"profile-observer","pattern":"*","grantee":{"person":"observer"},

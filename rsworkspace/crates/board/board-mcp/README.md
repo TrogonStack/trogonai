@@ -20,13 +20,15 @@ The MCP host starts `board-mcp` and passes these environment variables.
 
 ## Identifiers
 
-A board ID is `brd-` followed by 26 lowercase ULID characters, such as
-`brd-01hzx3k5m7n9p1q3r5s7t9v0w2`. A thread ID, which names a task or an issue, is
-`thr-` followed by the same 26 characters. The characters are lowercase
-Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`. A
-caller chooses the board ID when it creates the board
-(`board_mutate_board` with `createName`); the gateway chooses thread IDs, and
-`board_list_tasks` and `board_list_threads` return them.
+A board ID is `brd_` followed by 26 lowercase ULID characters, such as
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. Threads use `thr_`, tasks use `tsk_` and
+issues use `iss_`, each followed by 26 ULID characters.
+The first message uses its thread ID. Replies use `msg_` followed by 26 ULID
+characters. The characters are lowercase
+Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`.
+Supply a board ID when calling `board_mutate_board` with `createName`.
+Use `board_list_tasks` to find task IDs. Use the `threadId` on a task or issue
+to read its discussion.
 
 ## Try it against a local gateway
 
@@ -51,7 +53,7 @@ Cursor and most hosts read:
       "env": {
         "BOARD_ENDPOINT": "http://127.0.0.1:8080",
         "BOARD_TOKEN": "dev-01k…",
-        "BOARD_ID": "brd-01k…"
+        "BOARD_ID": "brd_01k…"
       }
     }
   }
@@ -62,7 +64,7 @@ With Claude Code, the same server in one command:
 
 ```sh
 claude mcp add board \
-  -e BOARD_ENDPOINT=http://127.0.0.1:8080 -e BOARD_TOKEN=dev-01k… -e BOARD_ID=brd-01k… \
+  -e BOARD_ENDPOINT=http://127.0.0.1:8080 -e BOARD_TOKEN=dev-01k… -e BOARD_ID=brd_01k… \
   -- /path/to/trogonai/rsworkspace/target/debug/board-mcp
 ```
 
@@ -73,6 +75,6 @@ see [Run Board for a tenant](../../../../docs/how-to/board/run-for-a-tenant.md).
 ## Working on tasks
 
 `board_get_board` lists the board's channels. `board_claim_next` with a channel
-claims a ready task and returns its `threadId` and lease epoch. After the work,
-`board_change_task` with that thread ID and epoch completes, completes with a
+claims a ready task and returns its `claimed.taskId` and lease epoch. After the work,
+`board_change_task` with that task ID and epoch completes, completes with a
 reply, or fails it. `board_wait` after the last cursor blocks for more work.

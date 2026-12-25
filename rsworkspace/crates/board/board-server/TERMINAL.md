@@ -5,8 +5,8 @@
 1. Enable `BOARD_SUPERVISION_WRITES=true` and `BOARD_LIVE_RUN_DETAILS=true`
    on Board. The latter retains detailed worker metadata in task history.
    Check the channel audience before opting in.
-1. Serve the inspector over HTTPS. Route same-origin `/v1/ws` through your
-   authenticated edge proxy to the sandbox WebSocket gateway that owns the
+1. Serve the Console, whose **Channels** view holds the inspector, over HTTPS.
+   Route same-origin `/v1/ws` through your authenticated edge proxy to the sandbox WebSocket gateway that owns the
    terminal. With multiple replicas, route both devices to that instance.
    If it stops, follow the [gateway recovery procedure](../../../../docs/how-to/sandbox/open-an-interactive-terminal.md#recover-after-a-gateway-restart)
    before resuming on another replica.
@@ -49,7 +49,7 @@ Never include a token, key or session grant in the reference.
 The recorded live run and lease only show what a worker last wrote. A
 crashed worker leaves both behind until the lease expires. Before it offers
 the terminal, and again on each attachment and input, the inspector asks
-`GET /v1/boards/{board}/threads/{thread}/live-run`. Board then probes the
+`GET /v1alpha1/boards/{board}/threads/{thread}/live-run`. Board then probes the
 worker, and the worker asks its agent for the session's `session/status`.
 The worker replies only when the agent answers `open` within a second. Board
 accepts one reply, from one process, that matches the recorded lease epoch

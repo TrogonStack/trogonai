@@ -296,7 +296,7 @@ impl EventRequest {
         if !(1..=128).contains(&value.len()) {
             return Err(INVALID_CURSOR);
         }
-        if value.starts_with("thr-") || value.starts_with("msg-") {
+        if board_runtime::valid_message_id(value) {
             let index = Lookups::open(&self.reads.gateway.store)
                 .await
                 .map_err(|_| ReadError::UNAVAILABLE)?;

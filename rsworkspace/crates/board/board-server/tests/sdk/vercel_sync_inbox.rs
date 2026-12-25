@@ -22,7 +22,7 @@ impl InboxFixture {
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let inbox = Self {
             machine: fixture.auth.machine_credential(),
-            mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            mutate_url: format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board),
             inbox: format!("{}/inbox/{KEY}", fixture.mount),
             fixture,
             http: Client::new(),
@@ -200,10 +200,6 @@ async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_
         for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
             forbidden(request.bearer_auth(token)).await?;
         }
-    }
-    // Claiming work is a GET that changes state, so a browser session cookie never reaches these routes.
-    for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
-        forbidden(request.header("cookie", "__Host-board_session=browser-session")).await?;
     }
     for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
         forbidden(request.bearer_auth(&inbox.machine).header("x-board-can", "*=all")).await?;

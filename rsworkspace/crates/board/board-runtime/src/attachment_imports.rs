@@ -85,7 +85,7 @@ impl AttachmentImports {
         if !enabled {
             return Ok(None);
         }
-        let tenant = TenantAccount::new(store.tenant_id())?;
+        let tenant = TenantAccount::new(store.parent())?;
         let connections = Arc::new(ConfiguredConnectionResolver::from_env(env)?);
         if !connections.is_configured() {
             anyhow::bail!(
@@ -1109,6 +1109,10 @@ impl crate::Store {
         message: &str,
         attachment: &str,
     ) -> Result<RetryAttachmentOutcome> {
+        anyhow::ensure!(
+            crate::attachments::valid_attachment_id(attachment),
+            crate::InvalidRequest("invalid attachment ID")
+        );
         let receipt = self
             .write_message(
                 board,

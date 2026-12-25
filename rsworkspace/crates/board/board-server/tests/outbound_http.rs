@@ -1,8 +1,11 @@
 use std::{collections::BTreeSet, process::Command, sync::Arc, time::Duration};
 
-use a2a_auth_callout::credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl};
+use a2a_auth_callout::credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl, OidcRoots};
 use anyhow::{Context, Result, ensure};
-use axum::{Json, Router, routing::post};
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
 use axum_server::tls_rustls::RustlsConfig;
 use board_domain::board::{AccessContext, Principal};
 use board_runtime::access::Caller;
@@ -185,12 +188,13 @@ fn outbound_probe_in_isolated_process() -> Result<()> {
     })
 }
 
-struct PrivateSpiceDb {
+struct PrivateServer {
     endpoint: String,
     ca: String,
 }
 
-async fn private_spicedb() -> Result<PrivateSpiceDb> {
+/// Serves `routes` over HTTPS on loopback behind a CA no public root knows. `routes` receives the endpoint.
+async fn private_server(routes: impl FnOnce(&str) -> Router) -> Result<PrivateServer> {
     trogon_std::tls::install_default_crypto_provider();
     let mut ca = CertificateParams::default();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -202,17 +206,67 @@ async fn private_spicedb() -> Result<PrivateSpiceDb> {
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
-    let port = listener.local_addr()?.port();
-    let routes = Router::new().route(
-        "/v1/permissions/check",
-        post(|| async { Json(json!({"permissionship": "PERMISSIONSHIP_HAS_PERMISSION"})) }),
-    );
+    let endpoint = format!("https://localhost:{}", listener.local_addr()?.port());
+    let routes = routes(&endpoint);
     let server = axum_server::from_tcp_rustls(listener, tls)?;
     tokio::spawn(async move { server.serve(routes.into_make_service()).await });
-    Ok(PrivateSpiceDb {
-        endpoint: format!("https://localhost:{port}"),
-        ca: ca.pem(),
+    Ok(PrivateServer { endpoint, ca: ca.pem() })
+}
+
+async fn private_spicedb() -> Result<PrivateServer> {
+    private_server(|_| {
+        Router::new().route(
+            "/v1/permissions/check",
+            post(|| async { Json(json!({"permissionship": "PERMISSIONSHIP_HAS_PERMISSION"})) }),
+        )
     })
+    .await
+}
+
+async fn private_issuer() -> Result<PrivateServer> {
+    private_server(|issuer| {
+        let discovery = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks")});
+        Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || async move { Json(discovery) }),
+            )
+            .route("/jwks", get(|| async { Json(json!({"keys": []})) }))
+    })
+    .await
+}
+
+async fn discover(issuer: &str, roots: &OidcRoots) -> Result<TenantAuthority> {
+    TenantAuthority::discover_accepting(
+        issuer,
+        roots,
+        vec!["board".into()],
+        TENANT,
+        REMOTE_SPICEDB,
+        "token".into(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_issuer_behind_a_private_ca_is_trusted_with_its_bundle() -> Result<()> {
+    let issuer = private_issuer().await?;
+    let roots = OidcRoots::from_pem(issuer.ca.as_bytes())?;
+
+    discover(&issuer.endpoint, &roots).await?;
+    JwksOidcVerifier::discover_trusting(OidcIssuerUrl::parse(&issuer.endpoint)?, vec!["board".into()], &roots)
+        .await?
+        .check_keys()
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_issuer_behind_a_private_ca_is_refused_without_its_bundle() -> Result<()> {
+    let issuer = private_issuer().await?;
+
+    assert!(discover(&issuer.endpoint, &OidcRoots::default()).await.is_err());
+    Ok(())
 }
 
 #[tokio::test]

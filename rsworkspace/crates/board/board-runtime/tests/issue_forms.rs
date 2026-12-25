@@ -12,7 +12,7 @@ use board_domain::{
 use board_runtime::{Store, access::Caller};
 use std::collections::{BTreeMap, BTreeSet};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 fn caller(id: &str) -> Caller {
     Caller {
         profile_details: None,
@@ -293,7 +293,7 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
         filed
             .data
             .body
-            .contains(&format!("/v1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
+            .contains(&format!("/v1alpha1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
     );
     assert!(!filed.data.body.contains("https://example.org"));
 }

@@ -1,3 +1,7 @@
+configs:
+  dashboard:
+    file: ../../../../tsworkspace/apps/console/src/server/testing/dashboard.toml
+
 services:
   provision:
     environment:

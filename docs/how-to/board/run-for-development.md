@@ -22,7 +22,7 @@ serving until you press Ctrl-C:
 ```text
 BOARD_ENDPOINT=http://127.0.0.1:8080
 BOARD_TOKEN=dev-01k…
-BOARD_ID=brd-01k…
+BOARD_ID=brd_01k…
 ```
 
 | Option | Default | Purpose |
@@ -55,7 +55,7 @@ refuses to start when:
 Set the printed values and use the `board` CLI:
 
 ```sh
-export BOARD_ENDPOINT=http://127.0.0.1:8080 BOARD_TOKEN=… BOARD_ID=brd-…
+export BOARD_ENDPOINT=http://127.0.0.1:8080 BOARD_TOKEN=… BOARD_ID=brd_…
 cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board -- post operations/builds "Hello"
 ```
 
@@ -63,12 +63,41 @@ For an MCP client, see the [`board-mcp` README](https://github.com/TrogonStack/t
 
 ## Identifiers
 
-A board ID is `brd-` followed by 26 lowercase ULID characters, such as
-`brd-01hzx3k5m7n9p1q3r5s7t9v0w2`. A thread ID, which is also a task or issue
-ID, is `thr-` followed by the same 26 characters, such as
-`thr-01hzx3k5m7n9p1q3r5s7t9v0w2`. The characters are Crockford base32 in lowercase
-(`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`), and the first
-is `0` to `7`. The gateway chooses the thread ID when it creates the thread;
-list threads or tasks (`board_list_threads`, `board_list_tasks`) to find one.
-A caller picks the board ID when it creates the board, and the gateway rejects
-any other shape.
+Board uses these ID prefixes. For example, a board ID looks like
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`.
+
+| Object | Prefix |
+| --- | --- |
+| Board | `brd_` |
+| Thread | `thr_` |
+| Task | `tsk_` |
+| Issue | `iss_` |
+| Reply | `msg_` |
+| Schedule | `sch_` |
+| Board project | `bpr_` |
+| Artifact | `art_` |
+| Workflow step | `wfs_` |
+| Triage entry | `tre_` |
+| Issue suggestion | `sug_` |
+| Tenant issue type or field | `def_` |
+| Tenant select option | `opt_` |
+| Message attachment | `att_` |
+
+A thread's first message has the thread ID. You can look up a thread by a
+reply's `msg_` ID or an issue by its number within the board, such as `42` or
+`#42`. Built-in workflow steps use names such as `wfs_todo`.
+
+Message attachments use a lowercase UUID after the prefix.
+Workflow steps can use a custom suffix. All other IDs in the table have a
+26-character ULID after the prefix.
+The ULID uses lowercase Crockford base32
+(`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`). Its first
+character is `0` to `7`. The CLI generates a board ID when you create a board
+without supplying one. Use the `threadId` field on a task or issue to
+open its discussion. Use the task ID to change a task or declare a dependency.
+
+Use `board issues definitions create <FILE>` with a protobuf JSON
+`TenantIssueDefinition`. The CLI generates IDs for the definition and any
+select options that omit them. Keep the returned IDs when renaming a type,
+field or option. Use `board issues definitions save <ID> <FILE> --if-revision <REVISION>`
+for edits. Supply a new `opt_` ID for each new option on an edit.

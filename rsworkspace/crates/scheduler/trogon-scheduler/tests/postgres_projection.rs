@@ -31,6 +31,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    trogon_scheduler::commands::domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 fn id(raw: &str) -> ScheduleId {
     ScheduleId::parse(&fixture_schedule_id(raw)).unwrap()
 }
@@ -234,13 +242,13 @@ async fn projection_queries_read_through_the_backend() {
         .await
         .unwrap()
         .expect("orders present");
-    assert_eq!(fetched.id, fixture_schedule_id("orders"));
+    assert_eq!(fetched.id, schedule_object_id("orders"));
 
     let listed = projection_queries::list_schedules(&store, ListSchedulesCommand)
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, fixture_schedule_id("orders"));
+    assert_eq!(listed[0].id, schedule_object_id("orders"));
 
     assert!(
         projection_queries::get_schedule(&store, GetScheduleCommand::new(id("absent")))
@@ -464,7 +472,7 @@ async fn query_listing_skips_a_binary_payload_the_storage_layer_can_read() {
         .unwrap();
 
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, fixture_schedule_id("ok"));
+    assert_eq!(schedules[0].id, schedule_object_id("ok"));
 }
 
 #[tokio::test]
@@ -490,7 +498,7 @@ async fn future_schema_discriminators_do_not_hide_supported_rows() {
             .await
             .unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, fixture_schedule_id("ok"));
+        assert_eq!(listed[0].id, schedule_object_id("ok"));
     }
 }
 
@@ -527,7 +535,7 @@ async fn postgres_queries_filter_schedules_by_owner() {
     let (office, home) = (owner("office"), owner("home"));
     for namespace in [office, home] {
         let mut projection = schedule_projection("alpha");
-        projection.schedule_id = namespace.schedule_id(1).to_string();
+        projection.schedule_id = namespace.schedule_id(1).storage_key();
         store.upsert_projection(&projection).await.unwrap();
     }
     let get = |owner: ScheduleOwner| GetScheduleCommand::new(owner.schedule_id(1).into());

@@ -4,7 +4,7 @@ definition board_group {
     relation member: board_identity
 }
 
-definition board_tenant {
+definition board_parent {
     relation person: board_identity
     relation workload: board_identity
     relation viewer: board_identity | board_group#member

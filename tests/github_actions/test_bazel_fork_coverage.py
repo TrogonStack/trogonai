@@ -48,8 +48,8 @@ class ForkCoverageTest(unittest.TestCase):
         self.run = {'id': 100, 'run_attempt': 1, 'run_number': 10, 'workflow_id': 3,
                     'path': '.github/workflows/ci-bazel.yml', 'name': 'CI Bazel', 'event': 'pull_request',
                     'status': 'completed', 'conclusion': 'success', 'head_sha': self.head,
-                    'head_branch': 'change', 'repository': self.repo, 'head_repository': self.fork,
-                    'pull_requests': []}
+                    'head_branch': 'change', 'display_title': 'Full Bazel verification',
+                    'repository': self.repo, 'head_repository': self.fork, 'pull_requests': []}
         self.context = {'version': 1, 'repository': 'example/project', 'repository_id': 1,
                         'run_id': 100, 'run_attempt': 1, 'pr': 7, 'head_sha': self.head,
                         'base_sha': self.base, 'base_ref': 'main', 'measured_sha': self.merge}
@@ -358,6 +358,20 @@ else:
         for endpoint, value in endpoints.items():
             with self.subTest(endpoint=endpoint):
                 self.refused(self.invoke(overrides={endpoint: value}))
+
+    def test_a_newer_noop_run_does_not_make_a_full_run_stale(self):
+        prefix = 'repos/example/project'
+        ignored = {**self.run, 'id': 101, 'run_number': 11, 'display_title': 'Bazel event ignored'}
+        endpoint = prefix + f'/actions/workflows/3/runs?event=pull_request&head_sha={self.head}&per_page=100&page=1'
+        self.archive(misses=0)
+        result = self.invoke(overrides={endpoint: {'total_count': 2, 'workflow_runs': [self.run, ignored]}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.comparison['policy_passed'])
+
+    def test_a_fast_run_cannot_bind_fork_coverage(self):
+        prefix = 'repos/example/project'
+        fast = {**self.run, 'display_title': 'Bazel PR validation'}
+        self.refused(self.invoke(overrides={prefix + '/actions/runs/100/attempts/1': fast}))
 
     def test_archive_paths_context_entities_and_manifest_tampering_fail_closed(self):
         for files in [

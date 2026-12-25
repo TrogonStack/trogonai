@@ -79,7 +79,7 @@ impl Store {
     async fn project_state(&self) -> Result<ProjectState> {
         self.tenant_store()
             .projects
-            .state::<ProjectState, board_domain::project::ProjectEvent>(self.tenant_id())
+            .state::<ProjectState, board_domain::project::ProjectEvent>(self.parent())
             .await
     }
 
@@ -120,7 +120,7 @@ impl Store {
     }
 
     async fn project_rights(&self, callers: &impl BoardCallers, viewer: &Caller, project: &Project) -> Result<Rights> {
-        ensure!(project.tenant_id == self.tenant_id(), ProjectError::TenantMismatch);
+        ensure!(project.parent == self.parent(), ProjectError::TenantMismatch);
         let home_caller = callers.caller(&project.home_board_id).await?;
         let home_board = match &home_caller {
             Some(_) => self
@@ -154,6 +154,10 @@ impl Store {
         viewer: &Caller,
         project_id: &str,
     ) -> Result<(Project, Rights)> {
+        ensure!(
+            board_domain::project::valid_project_id(project_id),
+            ProjectError::Invalid("project id")
+        );
         let project = self
             .project_state()
             .await?
@@ -176,7 +180,7 @@ impl Store {
         let mut members = Vec::new();
         for (board, memberships) in by_board {
             let target = self.for_board(&board).await?;
-            if target.tenant_id() != project.tenant_id {
+            if target.parent() != project.parent {
                 continue;
             }
             let Some(caller) = callers.caller(&board).await? else {
@@ -256,7 +260,7 @@ impl Store {
             .await?
             .ok_or(AccessError::Denied)?;
         let board = home.board_state(&request.home_board_id).await?;
-        ensure!(home.tenant_id() == self.tenant_id(), ProjectError::TenantMismatch);
+        ensure!(home.parent() == self.parent(), ProjectError::TenantMismatch);
         ensure!(
             viewer.actor() == caller.actor() && Self::can_manage_board(&board, &caller),
             AccessError::Denied
@@ -269,7 +273,7 @@ impl Store {
                 );
                 id
             }
-            None => format!("bpr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+            None => format!("bpr_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
         };
         let create = CreateProject {
             home_board_id: request.home_board_id,
@@ -290,7 +294,7 @@ impl Store {
             return self.get_project(callers, viewer, &id).await;
         }
         let command = ProjectCommand {
-            tenant_id: self.tenant_id().to_owned(),
+            parent: self.parent().to_owned(),
             project_id: id.clone(),
             expected_revision: 0,
             actor: viewer.actor(),
@@ -313,7 +317,7 @@ impl Store {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -346,7 +350,7 @@ impl Store {
         for request in requests {
             board_id(&request.board_id)?;
             let target = self.for_board(&request.board_id).await?;
-            ensure!(target.tenant_id() == project.tenant_id, ProjectError::TenantMismatch);
+            ensure!(target.parent() == project.parent, ProjectError::TenantMismatch);
             let caller = callers.caller(&request.board_id).await?.ok_or(ProjectError::Missing)?;
             let issue_id = target
                 .readable_issue_id(&request.board_id, &caller, &request.issue_id)
@@ -361,7 +365,7 @@ impl Store {
             memberships.insert(membership.coordinate(), membership);
         }
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -388,11 +392,11 @@ impl Store {
         ensure!(rights.can_edit, AccessError::Denied);
         board_id(board_id_to_unlink)?;
         let target = self.for_board(board_id_to_unlink).await?;
-        ensure!(target.tenant_id() == project.tenant_id, ProjectError::TenantMismatch);
+        ensure!(target.parent() == project.parent, ProjectError::TenantMismatch);
         let caller = callers.caller(board_id_to_unlink).await?.ok_or(ProjectError::Missing)?;
         let issue_id = target.readable_issue_id(board_id_to_unlink, &caller, issue_id).await?;
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -426,7 +430,7 @@ impl Store {
             created_at_ms: clock_ms()?,
         };
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -449,7 +453,7 @@ impl Store {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -472,7 +476,7 @@ impl Store {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),
@@ -495,7 +499,7 @@ impl Store {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
         let command = ProjectCommand {
-            tenant_id: project.tenant_id,
+            parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
             actor: viewer.actor(),

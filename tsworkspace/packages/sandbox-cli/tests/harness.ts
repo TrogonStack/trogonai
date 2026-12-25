@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import type { WsFrame } from '@trogonai/sandbox-ws-client';
@@ -80,3 +82,78 @@ export function baseArgv(gateway: FakeGateway, extra: string[]): string[] {
     ...extra,
   ];
 }
+
+export const statusFixtureCredential = 'fixture-api-credential';
+export const statusFixtureToken = 'fixture-session-token';
+export const statusFixtureTenant = 'fixture-tenant';
+
+export async function startStatusGateway(
+  options: {
+    result?: unknown;
+    error?: { code: string; message: string };
+    sessionStatus?: number;
+  } = {},
+) {
+  const requests: { method: string | undefined; url: string | undefined; authenticated: boolean }[] = [];
+  const frames: Extract<WsFrame, { kind: 'request' }>[] = [];
+  const server = createServer((request, response) => {
+    requests.push({
+      method: request.method,
+      url: request.url,
+      authenticated: request.headers['x-sandbox-api-key'] === statusFixtureCredential,
+    });
+    response.setHeader('content-type', 'application/json');
+    response.statusCode = options.sessionStatus ?? 201;
+    response.end(
+      JSON.stringify(
+        response.statusCode === 201
+          ? { token: statusFixtureToken, expires_at: 9999999999 }
+          : { error: `${statusFixtureCredential} ${statusFixtureToken} ${statusFixtureTenant}` },
+      ),
+    );
+  });
+  const wss = new WebSocketServer({ server });
+  let markClosed: (() => void) | undefined;
+  const closed = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
+  wss.on('connection', (socket) => {
+    socket.once('close', () => markClosed?.());
+    socket.on('message', (raw) => {
+      const frame = JSON.parse(String(raw)) as WsFrame;
+      if (frame.kind !== 'request') return;
+      frames.push(frame);
+      const reply: WsFrame =
+        options.error === undefined
+          ? {
+              kind: 'response',
+              id: frame.id,
+              result: Object.hasOwn(options, 'result') ? options.result : { providers: [] },
+            }
+          : { kind: 'response', id: frame.id, error: options.error };
+      socket.send(JSON.stringify(reply));
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('missing fixture address');
+  const httpUrl = `http://127.0.0.1:${address.port}`;
+  const wsUrl = `ws://127.0.0.1:${address.port}`;
+  return {
+    httpUrl,
+    wsUrl,
+    profile: { gatewayHttp: httpUrl, gatewayWs: wsUrl, apiKey: statusFixtureCredential, tenant: statusFixtureTenant },
+    requests,
+    frames,
+    closed,
+    async [Symbol.asyncDispose]() {
+      for (const socket of wss.clients) socket.terminate();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+export type StatusGateway = Awaited<ReturnType<typeof startStatusGateway>>;

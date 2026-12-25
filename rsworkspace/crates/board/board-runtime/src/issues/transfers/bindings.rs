@@ -52,6 +52,16 @@ impl EventEncode for Binding {
     }
 }
 
+pub(super) fn validate_home(home: &v1::IssueLocation) -> Result<(), BindingError> {
+    if !board_domain::board::valid_board_id(&home.board)
+        || !board_domain::board::valid_issue_id(&home.id)
+        || home.number == 0
+    {
+        return Err(BindingError::Invalid);
+    }
+    Ok(())
+}
+
 impl EventDecode for Binding {
     type Error = BindingError;
     fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
@@ -65,6 +75,12 @@ impl EventDecode for Binding {
             )),
             _ => return Err(BindingError::Invalid),
         };
+        match &event {
+            Binding::Home(home) => validate_home(home)?,
+            Binding::Owner(owner) => {
+                crate::issues::proto::transfer_from_proto(owner).map_err(|_| BindingError::Invalid)?;
+            }
+        }
         Ok(EventDecodeOutcome::Decoded(event))
     }
 }
@@ -76,11 +92,6 @@ impl Bound {
     fn compare(&self, next: &Binding) -> Result<(), BindingError> {
         match (&self.0, next) {
             (None, _) => Ok(()),
-            (Some(Binding::Home(home)), Binding::Home(proposed))
-                if home.board == proposed.board && (home.id.is_empty() || home == proposed) =>
-            {
-                Err(BindingError::AlreadyBound)
-            }
             (Some(Binding::Owner(prior)), Binding::Owner(new)) if prior.receipt.revision < new.receipt.revision => {
                 Ok(())
             }

@@ -204,24 +204,36 @@ one lookup across two worker attempts.
 
 ## Compose actor calls, suspension and steering
 
-P1 actor operations use the same retained invocation ID. A handler can record
+Use a separate wait ID for each decision on an invocation. A handler can record
 a wait and release its lease with `{:suspend, wait_id}`. A caller or signal
-consumer resumes the record with `ActorClient.resume/4`. The next worker
+consumer resumes the record with the original wait ID. The next worker
 re-enters the handler with the saved checkpoint and the supplied value.
+If its lease expires before a checkpoint, the replacement receives that value again.
 
 ```elixir
+alias DurableNats.{ActorClient, ActorWorker, Client, Local}
+
+{:ok, local} = Local.start_link()
+client = Local.client(local, group: "orders")
+
 checkout = fn
   %{checkpoint_index: 0} = ctx, order ->
-    :ok = ActorWorker.checkpoint(ctx, ctx.state, %{order: order, phase: :approval})
+    :ok = ActorWorker.checkpoint(ctx, ctx.state, %{"order" => order, "phase" => "approval"})
     {:suspend, "approval/" <> order}
 
-  %{progress: %{phase: :approval}, state: state, resume_value: approval}, _order ->
-    {Map.put(state, :approved, approval), :ok}
+  %{progress: %{"phase" => "approval"}, state: state, resume_value: approval}, _order ->
+    {Map.put(state, "approved", approval), "ok"}
 end
 
+worker = ActorWorker.new(client,
+  name: "checkout", initial_state: %{}, handlers: %{"review" => checkout})
+alice = Client.actor(client, "checkout", "alice")
+{:ok, _} = ActorClient.submit(alice, "review", "order-7", invocation_id: "payment-4")
 {:ok, %{status: :suspended}} = ActorWorker.run_once(worker)
 {:ok, %{status: :queued}} = ActorClient.resume(alice, "payment-4", true,
   wait_id: "approval/order-7")
+{:ok, %{status: :succeeded, result: "ok"}} = ActorWorker.run_once(worker)
+Local.stop(local)
 ```
 
 Use `ActorWorker.steer/2` to retain an instruction for the next checkpoint or

@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use board_client::{BoardClient, trogonai::board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1alpha1 as api};
 use connectrpc::ErrorCode;
 use serde_json::json;
 
@@ -12,7 +12,7 @@ pub async fn verify(
     board: &str,
     nats: &async_nats::Client,
 ) {
-    let url = format!("{endpoint}/v1/boards/{board}/issue-forms/deployment");
+    let url = format!("{endpoint}/v1alpha1/boards/{board}/issue-forms/deployment");
     let http = reqwest::Client::new();
     let definition = json!({"form":{"name":"Deployment report","channel":"ops","defaultTitle":"Deployment report",
         "elements":[{"question":{"id":"details","label":"Details","required":true,"textarea":{}}},
@@ -77,7 +77,7 @@ pub async fn verify(
     headers.insert("Content-Type", grpc_nats_micro::ContentType::Json.header_value());
     let reply = nats
         .request_with_headers(
-            "trogonai.board.v1.SubmitIssueForm",
+            "trogonai.board.v1alpha1.SubmitIssueForm",
             headers,
             serde_json::to_vec(&submission).unwrap().into(),
         )
@@ -126,7 +126,7 @@ pub async fn verify(
     assert_eq!(downloaded.name, filename);
     assert!(downloaded.content == file_bytes);
     let download_url = format!(
-        "{endpoint}/v1/boards/{board}/issues/{}/attachments/1/download",
+        "{endpoint}/v1alpha1/boards/{board}/issues/{}/attachments/1/download",
         issue.number
     );
     assert_eq!(http.get(&download_url).send().await.unwrap().status(), 401);

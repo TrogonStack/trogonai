@@ -8,9 +8,9 @@ use crate::{
     test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const LEFT: &str = "thr-01jd0000000000000000000001";
-const RIGHT: &str = "thr-01jd0000000000000000000002";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const LEFT: &str = "thr_01jd0000000000000000000001";
+const RIGHT: &str = "thr_01jd0000000000000000000002";
 
 fn command(thread: &str, key: &str, action: ThreadAction) -> ThreadCommand {
     ThreadCommand {
@@ -73,11 +73,11 @@ async fn concurrent_writes_to_one_thread_subject_conflict() {
     let first = store.observe_thread(BOARD, LEFT).await.unwrap();
     let second = store.observe_thread(BOARD, LEFT).await.unwrap();
     store
-        .commit_thread(BOARD, &reply(LEFT, "one", "msg-01jd0000000000000000000001"), &first)
+        .commit_thread(BOARD, &reply(LEFT, "one", "msg_01jd0000000000000000000001"), &first)
         .await
         .unwrap();
     let error = store
-        .commit_thread(BOARD, &reply(LEFT, "two", "msg-01jd0000000000000000000002"), &second)
+        .commit_thread(BOARD, &reply(LEFT, "two", "msg_01jd0000000000000000000002"), &second)
         .await
         .unwrap_err();
     assert!(is_revision_conflict(&error), "{error:#}");
@@ -90,13 +90,13 @@ async fn writes_to_other_thread_subjects_do_not_conflict() {
     store
         .commit_thread(
             BOARD,
-            &reply(RIGHT, "other", "msg-01jd0000000000000000000003"),
+            &reply(RIGHT, "other", "msg_01jd0000000000000000000003"),
             &store.observe_thread(BOARD, RIGHT).await.unwrap(),
         )
         .await
         .unwrap();
     store
-        .commit_thread(BOARD, &reply(LEFT, "mine", "msg-01jd0000000000000000000004"), &seen)
+        .commit_thread(BOARD, &reply(LEFT, "mine", "msg_01jd0000000000000000000004"), &seen)
         .await
         .unwrap();
 }
@@ -104,16 +104,16 @@ async fn writes_to_other_thread_subjects_do_not_conflict() {
 #[tokio::test]
 async fn a_reply_retried_with_the_same_idempotency_key_appends_once() {
     let (_server, store) = started().await;
-    let retry = reply(LEFT, "retry", "msg-01jd0000000000000000000005");
+    let retry = reply(LEFT, "retry", "msg_01jd0000000000000000000005");
     let landed = Box::pin(Lookups::reply(&store, BOARD, &retry)).await.unwrap();
     let again = Box::pin(Lookups::reply(&store, BOARD, &retry)).await;
     assert!(again.is_err(), "the retry must not append a second event");
     let state = store.thread_state(BOARD, LEFT).await.unwrap();
-    assert!(state.message("msg-01jd0000000000000000000005").is_some());
+    assert!(state.message("msg_01jd0000000000000000000005").is_some());
     assert_eq!(
         state
             .messages()
-            .filter(|message| message.id == "msg-01jd0000000000000000000005")
+            .filter(|message| message.id == "msg_01jd0000000000000000000005")
             .count(),
         1
     );
@@ -132,7 +132,7 @@ impl Drop for ReleaseHook {
 #[tokio::test]
 async fn racing_replies_with_one_idempotency_key_land_one_message() {
     let (_server, store) = started().await;
-    let racer = reply(LEFT, "race", "msg-01jd0000000000000000000006");
+    let racer = reply(LEFT, "race", "msg_01jd0000000000000000000006");
     let _release = ReleaseHook;
     // Both writers observe the same Thread revision before either appends.
     race_test_hook::set(Some(race_test_hook::Hook::new(LEFT, 2)));
@@ -161,7 +161,7 @@ async fn racing_replies_with_one_idempotency_key_land_one_message() {
     assert_eq!(
         state
             .messages()
-            .filter(|message| message.id == "msg-01jd0000000000000000000006")
+            .filter(|message| message.id == "msg_01jd0000000000000000000006")
             .count(),
         1
     );

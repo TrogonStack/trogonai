@@ -147,7 +147,7 @@ def result(identity, axioms, controls, directory):
         "assumptions": [
             "One ordered stream, known lifecycle state and well-formed event cases",
             "Charon and the reviewed LLBC evaluator preserve the relevant Rust semantics",
-            "UUID rendering yields the supplied 32 bytes and modeled library calls obey their contracts",
+            "Schedule ID rendering yields the supplied 40 bytes and modeled library calls obey their contracts",
             "Buffa encodes the observed string field using standard protobuf framing",
         ],
         "theorems": axioms, "rejected_variants": controls,

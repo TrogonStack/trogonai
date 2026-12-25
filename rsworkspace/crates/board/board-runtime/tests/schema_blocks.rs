@@ -8,8 +8,8 @@ use board_runtime::{
 };
 use serde_json::{Value, json};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const OTHER: &str = "brd-01jd0000000000000000000001";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const OTHER: &str = "brd_01jd0000000000000000000001";
 
 fn fenced(id: &str, data: &str) -> String {
     format!("~~~json#{id}\n{data}\n~~~")

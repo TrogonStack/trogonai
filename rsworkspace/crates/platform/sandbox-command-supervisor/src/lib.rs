@@ -1,5 +1,6 @@
 mod arguments;
 mod cancellation;
+pub mod capabilities;
 mod certainty;
 mod command;
 mod command_timeout;
@@ -19,6 +20,8 @@ mod protocol_error;
 mod protocol_version;
 mod release_state;
 mod release_timeout;
+#[cfg(target_os = "linux")]
+mod retirement;
 mod signal_number;
 mod signal_request_id;
 mod timeout_state;
@@ -34,6 +37,7 @@ pub mod test_support;
 
 pub use arguments::Arguments;
 pub use cancellation::Cancellation;
+pub use capabilities::ProcessCapabilities;
 pub use certainty::Certainty;
 pub use command::Command;
 pub use command_timeout::CommandTimeout;

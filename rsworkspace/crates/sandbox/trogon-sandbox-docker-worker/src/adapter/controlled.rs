@@ -13,6 +13,9 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{MAX_CUSTODY_ATTEMPTS, VerifiedVerbScope, failed_launch_retry, global_verifier};
 use trogon_sandbox_providers::BoundedDocker;
 
+mod retirement;
+use retirement::DestroyedCustody;
+
 #[derive(Clone)]
 pub(super) struct ControlledExecution {
     pub owner: Owner,
@@ -20,9 +23,17 @@ pub(super) struct ControlledExecution {
     pub controller: Controller,
 }
 
-enum NativeCommandSupport {
+pub(super) enum NativeCommandSupport {
     Ready(RuntimeMount),
     IncompatibleIsolation,
+}
+
+/// What an owner-side probe concluded about a container's isolation for the sealed runtime, shared by strong
+/// launches and the public `command_readiness` answer so both judge a lease by identical evidence.
+pub(super) enum NativeProbeOutcome {
+    Ready(RuntimeMount),
+    IncompatibleIsolation,
+    Unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason),
 }
 
 fn incompatible_capability(capability: &str) -> bool {
@@ -33,9 +44,53 @@ fn incompatible_capability(capability: &str) -> bool {
     )
 }
 
+/// Whether a container's isolation supports a cancellable launch, judged from the capability state
+/// the engine gave the supervisor's probe process.
+///
+/// The engine derives that state from the same container configuration that governs every process
+/// it starts in the container, so the probe's masks witness that configuration for any user: the
+/// bounding set is per-process and inherited unchanged by every fork, thread and exec below it, and
+/// no exec or file capability can grant a process more than it. The inheritable set is separate
+/// from the bounding set and can add capabilities again on an exec whose file inheritable mask
+/// names them, so it is judged on its own. A non-root probe user empties the process's own
+/// effective and permitted masks but changes neither ceiling, so the judgment does not weaken with
+/// the user; the worker still probes as an explicit root user so the evidence never depends on the
+/// launch's user at all. Every mask must stay inside the worker's retained set for the launch to
+/// be cancellable.
+fn strong_isolation_holds(capabilities: &sandbox_command_supervisor::ProcessCapabilities) -> bool {
+    (capabilities.effective
+        | capabilities.permitted
+        | capabilities.inheritable
+        | capabilities.bounding
+        | capabilities.ambient)
+        & !super::constants::STRONG_LAUNCH_CAPABILITIES
+        == 0
+}
+
+/// What the supervisor's capability report says about a container's isolation for a strong launch.
+enum StrongIsolation {
+    /// Every capability mask stayed inside the worker's retained set.
+    Holds,
+    /// The container's processes can hold capabilities outside it.
+    Incompatible,
+}
+
+/// Reads the supervisor's capability report. A report that is missing, malformed or carries unknown
+/// fields is a custody error, never a launch: an unproven container cannot support a cancellable
+/// launch.
+fn strong_isolation_evidence(stdout: &[u8]) -> Result<StrongIsolation, LeaseError> {
+    let capabilities: sandbox_command_supervisor::ProcessCapabilities =
+        serde_json::from_slice(stdout.trim_ascii()).map_err(|_| custody_error())?;
+    Ok(if strong_isolation_holds(&capabilities) {
+        StrongIsolation::Holds
+    } else {
+        StrongIsolation::Incompatible
+    })
+}
+
 fn incompatible_isolation() -> LeaseError {
     invalid(
-        "command launch cancellation requires explicit drop-all capabilities and excludes privileged, ptrace or administration capabilities",
+        "command launch cancellation requires a container whose processes can hold no capability beyond the worker's retained set, and excludes privileged, ptrace or administration capabilities",
     )
 }
 
@@ -119,9 +174,14 @@ fn settled(record: &Record) -> CancelCommandLaunchResponse {
             None => pending("preserved command has no execution identity"),
         }
     } else {
-        CancelCommandLaunchResponse::Canceled {
-            execution_id: record.native.as_ref().and(record.execution_id.clone()),
-        }
+        // A launch whose supervisor was destroyed dropped its native binding, but it did start: its canceled
+        // reply, and every replay of it, keeps the exact execution identity the record still holds.
+        let execution_id = if record.destroyed {
+            record.execution_id.clone()
+        } else {
+            record.native.as_ref().and(record.execution_id.clone())
+        };
+        CancelCommandLaunchResponse::Canceled { execution_id }
     }
 }
 
@@ -236,10 +296,11 @@ impl DockerWorkerProvider {
         owner: &Owner,
         request: &RunCommandRequest,
     ) -> Result<NativeCommandSupport, LeaseError> {
-        let runtime = self
-            .command_runtime
-            .as_ref()
-            .ok_or_else(|| invalid("command launch cancellation requires a configured immutable native supervisor"))?;
+        if self.command_runtime.is_none() {
+            return Err(invalid(
+                "command launch cancellation requires a configured immutable native supervisor",
+            ));
+        }
         let mount = self
             .active
             .lock()
@@ -247,38 +308,134 @@ impl DockerWorkerProvider {
             .get(owner.lease_id.as_str())
             .and_then(|held| held.runtime_mount.clone())
             .ok_or_else(custody_error)?;
-        tokio::time::timeout(Duration::from_secs(15), async {
-            runtime.verify_mount(&self.docker, &owner.container_id, &mount).await.map_err(|_| custody_error())?;
-            let inspected = self.docker.bounded_inspect_container(&owner.container_id, None).await.map_err(|_| custody_error())?;
-            if inspected.id.as_deref() != Some(owner.container_id.as_str()) {
-                return Err(custody_error());
+        match self
+            .probe_native_isolation(&owner.container_id, &mount, request.run_as_user.as_ref())
+            .await
+        {
+            NativeProbeOutcome::Ready(mount) => Ok(NativeCommandSupport::Ready(mount)),
+            NativeProbeOutcome::IncompatibleIsolation => Ok(NativeCommandSupport::IncompatibleIsolation),
+            // Evidence that is missing, unreadable or wider than expected is a custody error, never a
+            // launch: an unproven container cannot support a cancellable launch.
+            NativeProbeOutcome::Unavailable(_) => Err(custody_error()),
+        }
+    }
+
+    /// Judges whether `container_id`'s isolation supports the sealed runtime mounted at `mount`, from the
+    /// capability evidence the engine itself reports plus the supervisor's own probes from inside the
+    /// container. Strong launches and the public `command_readiness` answer both go through it, so a
+    /// lease is judged by the same evidence either way.
+    pub(super) async fn probe_native_isolation(
+        &self,
+        container_id: &str,
+        mount: &RuntimeMount,
+        user: Option<&trogon_sandbox_contract::SandboxUserName>,
+    ) -> NativeProbeOutcome {
+        let Some(runtime) = &self.command_runtime else {
+            return NativeProbeOutcome::Unavailable(
+                trogon_sandbox_contract::CommandReadinessUnavailableReason::RuntimeUnavailable,
+            );
+        };
+        let unavailable = |reason| NativeProbeOutcome::Unavailable(reason);
+        let probe = async {
+            if runtime.verify_mount(&self.docker, container_id, mount).await.is_err() {
+                return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::CustodyUnavailable);
             }
-            let host = inspected.host_config.as_ref().ok_or_else(custody_error)?;
-            let drops_all = host.cap_drop.as_ref().is_some_and(|capabilities| capabilities.iter().any(|capability|
-                matches!(capability.trim().to_ascii_uppercase().as_str(), "ALL" | "CAP_ALL")));
-            if !drops_all || host.privileged == Some(true) || host.cap_add.as_ref().is_some_and(|capabilities|
-                capabilities.iter().any(|capability| incompatible_capability(capability))) {
-                return Ok(NativeCommandSupport::IncompatibleIsolation);
+            let inspected = match self.docker.bounded_inspect_container(container_id, None).await {
+                Ok(inspected) if inspected.id.as_deref() == Some(container_id) => inspected,
+                _ => {
+                    return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::CustodyUnavailable);
+                }
+            };
+            let Some(host) = inspected.host_config.as_ref() else {
+                return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::CustodyUnavailable);
+            };
+            // Privileged containers and explicitly added privileged capabilities are refused from the
+            // engine's own report. A drop of every capability is not: Podman reports `CapDrop: ALL` as
+            // the list of capabilities it expanded the drop to, so the launch is judged below by what
+            // the container's processes can actually hold.
+            if host.privileged == Some(true)
+                || host.cap_add.as_ref().is_some_and(|capabilities| {
+                    capabilities
+                        .iter()
+                        .any(|capability| incompatible_capability(capability))
+                })
+            {
+                return NativeProbeOutcome::IncompatibleIsolation;
             }
-            let output = Self::exec_collect_capped(
-                &self.docker, &owner.container_id, vec![mount.executable(), "--probe".into()],
-                None, &BTreeMap::new(), ExecStdin::None,
-                request.run_as_user.as_ref().map(|user| user.as_str()),
-                None, None, OutputRetention::Buffer, Some(1024), None,
+            let output = match Self::exec_collect_capped(
+                &self.docker,
+                container_id,
+                vec![mount.executable(), "--probe".into()],
+                None,
+                &BTreeMap::new(),
+                ExecStdin::None,
+                user.map(|user| user.as_str()),
+                None,
+                None,
+                OutputRetention::Buffer,
+                Some(1024),
+                None,
                 &trogon_sandbox_protocol::RedactionSet::default(),
-            ).await.map_err(|_| custody_error())?;
-            if output.exit_code != 0 || !output.stderr.is_empty() || output.truncated.is_truncated() {
-                return Err(custody_error());
-            }
+            )
+            .await
+            {
+                Ok(output) if output.exit_code == 0 && output.stderr.is_empty() && output.truncated.is_complete() => {
+                    output
+                }
+                _ => return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::ProbeFailed),
+            };
             let probed = sandbox_command_supervisor::protocol::decode_event(output.stdout.trim_ascii())
                 .map(sandbox_command_supervisor::protocol::Event::into_wire);
-            if !matches!(probed,
-                Ok(sandbox_command_supervisor::protocol::EventWire::Probe { version, supported: sandbox_command_supervisor::protocol::PlatformSupport::Supported })
-                if version == sandbox_command_supervisor::protocol::VERSION) {
-                return Err(custody_error());
+            match probed {
+                Ok(sandbox_command_supervisor::protocol::EventWire::Probe {
+                    version,
+                    supported: sandbox_command_supervisor::protocol::PlatformSupport::Supported,
+                    reports_family,
+                }) if version == sandbox_command_supervisor::protocol::VERSION => {
+                    runtime.note_family_reporting(reports_family);
+                }
+                _ => return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::ProbeFailed),
             }
-            Ok(NativeCommandSupport::Ready(mount))
-        }).await.map_err(|_| custody_error())?
+            // The supervisor reports the container's capability state from inside it, the same way on
+            // every engine. Evidence that is missing or wider than expected is a custody error, never
+            // a launch: an unproven container cannot support a cancellable launch. The report is read
+            // as an explicit root user so the evidence does not depend on the launch's user.
+            let output = match Self::exec_collect_capped(
+                &self.docker,
+                container_id,
+                vec![mount.executable(), "--capabilities".into()],
+                None,
+                &BTreeMap::new(),
+                ExecStdin::None,
+                Some(super::constants::CAPABILITY_PROBE_USER),
+                None,
+                None,
+                OutputRetention::Buffer,
+                Some(256),
+                None,
+                &trogon_sandbox_protocol::RedactionSet::default(),
+            )
+            .await
+            {
+                Ok(output) if output.exit_code == 0 && output.stderr.is_empty() && output.truncated.is_complete() => {
+                    output
+                }
+                _ => {
+                    return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::CustodyUnavailable);
+                }
+            };
+            match strong_isolation_evidence(output.stdout.trim_ascii()) {
+                Ok(StrongIsolation::Holds) => NativeProbeOutcome::Ready(mount.clone()),
+                Ok(StrongIsolation::Incompatible) => NativeProbeOutcome::IncompatibleIsolation,
+                Err(_) => unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::CustodyUnavailable),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(15), probe).await {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                NativeProbeOutcome::Unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::ProbeFailed)
+            }
+        }
     }
 
     pub async fn run_controlled_command(
@@ -609,7 +766,7 @@ impl DockerWorkerProvider {
                 if !self.owner_is_held(&owner).await {
                     return pending("command registration changed before cancellation replay");
                 }
-                return settled(&stored.record);
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             let stored = if stored.record.cancel_requested {
                 stored
@@ -630,7 +787,7 @@ impl DockerWorkerProvider {
                 if !self.owner_is_held(&owner).await {
                     return pending("command registration changed before cancellation settled");
                 }
-                return settled(&stored.record);
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             if stored.record.native.is_none() {
                 return pending("original bootstrap has not established exact native custody");
@@ -645,13 +802,31 @@ impl DockerWorkerProvider {
         pending("command custody changed concurrently")
     }
 
+    /// Answers a settled record, first retrying the streamed exit marker a destroyed settlement may have
+    /// failed to publish: a replay is the last chance to give the broker's log store its termination
+    /// signal, and every settled-return path must take it — not only the one that re-enters the
+    /// controlled flow.
+    async fn settled_with_destroyed_marker(&self, record: &Record) -> CancelCommandLaunchResponse {
+        if record.destroyed {
+            let owner = &record.owner;
+            if let Some(execution_id) = &record.execution_id {
+                self.record_destroyed_completion(execution_id, &owner.lease_id, &owner.container_id)
+                    .await;
+            }
+        }
+        settled(record)
+    }
+
     async fn cancel_controlled_record(&self, mut stored: Stored) -> CancelCommandLaunchResponse {
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             if !self.owner_is_held(&stored.record.owner).await {
                 return pending("command registration or native container changed");
             }
             if matches!(stored.record.phase, Phase::Canceled | Phase::Preserved) {
-                return settled(&stored.record);
+                // A destroyed settlement's streamed exit marker may have failed to publish when the
+                // settlement was written: the replay retries it before answering, so a durable
+                // cancellation never stands without its log termination signal.
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             if !stored.record.cancel_requested {
                 return pending("durable cancellation intent is not established");
@@ -678,11 +853,25 @@ impl DockerWorkerProvider {
                 return pending("native supervisor binding changed");
             }
             if controlled.controller.signal(9).await.is_err() {
-                return pending("native hard cancellation acknowledgement is unconfirmed");
+                return match self
+                    .retire_destroyed_custody(&stored, execution_id, native, &controlled.controller)
+                    .await
+                {
+                    DestroyedCustody::Settled(record) => settled(&record),
+                    DestroyedCustody::Intact => pending("native hard cancellation acknowledgement is unconfirmed"),
+                };
             }
             let absence = match controlled.controller.absent().await {
                 Ok(absence) => absence,
-                Err(_) => return pending("complete native family absence remains unconfirmed"),
+                Err(_) => {
+                    return match self
+                        .retire_destroyed_custody(&stored, execution_id, native, &controlled.controller)
+                        .await
+                    {
+                        DestroyedCustody::Settled(record) => settled(&record),
+                        DestroyedCustody::Intact => pending("complete native family absence remains unconfirmed"),
+                    };
+                }
             };
             if !self.wait_completed(execution_id, Duration::from_secs(5)).await {
                 return pending("native output completion remains unconfirmed");
@@ -794,3 +983,6 @@ impl DockerWorkerProvider {
         self.start_controlled(&request, owner, &key, mount).await
     }
 }
+
+#[cfg(test)]
+mod tests;

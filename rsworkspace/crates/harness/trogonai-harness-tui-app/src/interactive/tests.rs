@@ -5382,6 +5382,47 @@ fn a_finished_turn_save_failure_closes_the_native_worker_queue() {
 }
 
 #[test]
+fn a_poisoned_turn_queue_lock_is_recorded_when_settling_finished_prompts() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        runtime.park_turn_writable();
+        let route = PromptRoute {
+            model: ModelId::new(DEFAULT_MODEL).expect("the test model is valid"),
+            authorization: trogonai_harness_types::ProviderAuthorization::HostManaged,
+            credential_source: None,
+        };
+        let permission = trogonai_harness_agent::prompt_queue::PermissionSnapshot {
+            mode: PermissionMode::Ask,
+        };
+        let queued = QueuedPrompt::new("settle with a poisoned queue lock", route, permission);
+        let turn = HistoryTurn::Assistant(Box::new(trogonai_harness_types::AssistantHistoryTurn::new(
+            trogonai_harness_types::UserTurn::new("original request"),
+            "the answer is never settled",
+        )));
+        {
+            let mut worker = runtime.worker.lock().unwrap();
+            worker
+                .enqueue_prompt(queued, &runtime.tracer)
+                .expect("the turn is admitted");
+            let taken = worker.try_take_next_prompt(&runtime.tracer).expect("the turn starts");
+            let mut finished = FinishedPrompt::new(turn);
+            finished.queued_turn_id = Some(taken.turn_id);
+            worker.push_event(WorkerEvent::FinishPrompt(Box::new(finished)));
+        }
+        // Poison the turn queue lock, so settling cannot resolve the completion owner.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = runtime.durable_queue.lock().unwrap();
+            panic!("poison the turn queue lock");
+        }));
+
+        runtime.owned_turn_runtime().settle_accepted_completions();
+
+        let failure = AppRuntimeComposition::take_shutdown_failure(runtime)
+            .expect("a settle failure the poisoned queue lock caused is recorded");
+        assert!(failure.contains("turn queue lock poisoned"));
+    });
+}
+
+#[test]
 fn shutdown_revokes_callbacks_retained_by_an_unfinished_turn() {
     with_native_writable_tool_result_runtime(|runtime| {
         let live = runtime.live_turn_state();
@@ -6795,14 +6836,17 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 /// Builds a real [`InteractiveApp`] over an in-memory host with the footer session menu's
 /// seams wired, binding the names it is given: the capturing `$output`, the `$window` of
 /// `$rows` rows, the seeded private `$home_handle`, the native `$runtime` and the `$app`.
-/// `$seed` runs against `$home_handle` before the sessions root opens, and `$launch` is the
-/// applied launch the runtime starts with.
+/// `$launch` is the applied launch the runtime starts with, and a `seed` expression runs against
+/// `$home_handle` before the sessions root opens.
 /// A `sleep_gate` name binds the [`SleepGate`] every sleep of the runtime's timer passes.
+/// A `clock` name binds the [`FixedClock`] the runtime tells time by, so a test can
+/// advance it past a timed window.
 macro_rules! session_menu_app {
-    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr, seed: $seed:expr $(, sleep_gate: $gate:ident)?) => {
+    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr $(, seed: $seed:expr)? $(, sleep_gate: $gate:ident)? $(, clock: $clock:ident)?) => {
         let clock = Arc::new(FixedClock::new());
         let sleep_gate = Arc::new(SleepGate::default());
         $(let $gate = Arc::clone(&sleep_gate);)?
+        $(let $clock = Arc::clone(&clock);)?
         let timer = Arc::new(GatedTimer {
             inner: FixedTimer::on((*clock).clone()),
             gate: sleep_gate,
@@ -6812,7 +6856,7 @@ macro_rules! session_menu_app {
             trogonai_harness_types::WindowSize::new($rows, 80).expect("valid terminal size"),
         );
         let $home_handle = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        $seed;
+        $($seed;)?
         let home = PrivateStore::new($home_handle.clone());
         let migration = Arc::new(WorkspaceMigrationSettings::new(
             home.clone(),
@@ -7013,6 +7057,89 @@ macro_rules! session_menu_app {
         )
         .expect("a real App initializes over an in-memory host");
     };
+}
+
+/// The footer's exit hint is painted from the gesture state the app carries
+/// across the provider boundary. Once the confirmation window passes with no
+/// input, the loop's facts pass takes the gesture down and asks the real
+/// native runtime for a footer frame, and that frame no longer shows the hint.
+#[test]
+fn a_lapsed_ctrl_c_exit_hint_repaints_the_native_footer_without_input() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 24,
+        launch: AppliedInteractiveLaunch::default(),
+        clock: clock
+    );
+
+    const EXIT_HINT: &[u8] = b"press ctrl+c again to exit";
+    let shows_hint = |bytes: &[u8]| bytes.windows(EXIT_HINT.len()).any(|window| window == EXIT_HINT);
+
+    runtime
+        .configure_frame_geometry(24, 80)
+        .expect("the capturing window has a layout");
+
+    // Type a draft the way the real loop does: each byte through the input
+    // path, then a facts pass, and one further pass past the cursor probe's
+    // response timeout to replay the bytes the native clear probe retained
+    // while it waited for a terminal that never answers.
+    for byte in b"draft" {
+        app.loop_handle_byte(*byte).expect("a draft byte routes");
+        app.loop_collect_facts().expect("loop facts collect");
+    }
+    clock.advance(trogonai_harness_tui::cursor_probe::RESPONSE_IDLE_TIMEOUT + Duration::from_millis(1));
+    app.loop_collect_facts()
+        .expect("the absent terminal CPR response times out and replays retained input");
+    assert_eq!(runtime.frame.lock().unwrap().composer, "draft");
+
+    app.loop_handle_byte(0x03).expect("the first ctrl-c routes");
+    app.flush_requested_frame().expect("the armed frame commits");
+    assert!(
+        shows_hint(&output.written()),
+        "the first ctrl-c should paint the exit confirmation hint; painted: {:?}",
+        String::from_utf8_lossy(&output.written())
+    );
+
+    // One millisecond short of the window, the hint is still live and no
+    // footer repaint is asked for.
+    clock.advance(Duration::from_millis(2_999));
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(
+        !runtime
+            .transcript
+            .lock()
+            .unwrap()
+            .render_requests
+            .has_reason(Reason::Footer),
+        "a live hint does not ask for a footer repaint"
+    );
+
+    // On the edge of the window, a facts pass with no input takes the hint
+    // down and asks the native runtime for the footer frame that drops it.
+    clock.advance(Duration::from_millis(1));
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(
+        runtime
+            .transcript
+            .lock()
+            .unwrap()
+            .render_requests
+            .has_reason(Reason::Footer),
+        "the lapsed hint asks the native runtime for a footer frame"
+    );
+    let before = output.written().len();
+    app.flush_requested_frame().expect("the expired frame commits");
+    let painted = output.written();
+    let repaint = &painted[before..];
+    assert!(
+        !shows_hint(repaint),
+        "the footer frame painted after the window passed still shows the exit hint: {:?}",
+        String::from_utf8_lossy(repaint)
+    );
 }
 
 /// The footer session-resume menu, reached through a real [`App`] rather
@@ -8600,13 +8727,7 @@ fn resume_a_paused_session_while_the_key_is_loading(runtime: &NativeAppRuntimeCo
             .unwrap()
             .as_mut()
             .expect("the runtime holds a writable session")
-            .commit_state_replacement(
-                paused,
-                trogonai_harness_session::ReplacementReason::Recovery,
-                trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                &SessionLogOptions::default(),
-                &runtime.session_host(),
-            ),
+            .commit_state_replacement(paused, &runtime.session_host()),
     )
     .expect("the paused session saves");
     block_on(AppRuntimeComposition::finish_live_session_resume(runtime)).expect("the session resumes");
@@ -14542,7 +14663,6 @@ fn native_frame_keeps_the_announced_session_while_its_writer_is_checked_out() {
         );
         ctx.writable = Arc::clone(&runtime.writable);
         assert!(Arc::ptr_eq(&ctx.writable, &runtime.writable));
-        let options = SessionLogOptions::default();
         let host = SessionHost {
             clock: &runtime.clock_handle,
             timer: runtime.timer.as_ref(),
@@ -14551,15 +14671,12 @@ fn native_frame_keeps_the_announced_session_while_its_writer_is_checked_out() {
             tracer: &runtime.tracer,
         };
         let append = || {
-            let options = &options;
             let host = &host;
             ctx.with_writable_session(move |mut writable| async move {
                 let result = writable
                     .append_event(
                         trogonai_harness_session::Event::RecoveryCheckpointCleared,
                         UnixMillis::new(0),
-                        trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                        options,
                         host,
                     )
                     .await;

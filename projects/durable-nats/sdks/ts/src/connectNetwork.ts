@@ -929,6 +929,10 @@ export function buildResponseData(
 ): unknown {
   switch (kind) {
     case "object.invoke":
+      // Protobuf JSON omits empty repeated fields.
+      if (body["status"] === "inspected") return { entries: [], ...body };
+      if (requestActionKind === "readsteering") return { instructions: [], ...body };
+      return body;
     case "object.turn":
       return body;
     case "object.get":
@@ -1260,8 +1264,9 @@ export class ConnectNetwork implements Network {
       });
     }
 
-    const requestActionKind =
-      stamped.kind === "task.fence"
+    const requestActionKind = stamped.kind === "object.invoke"
+      ? (stamped.data as { action: string }).action
+      : stamped.kind === "task.fence"
         ? (
             (stamped.data as Record<string, unknown>)["action"] as Record<string, unknown>
           )["kind"] as string | undefined

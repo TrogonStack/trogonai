@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build and start the persistent provider demo without opening a browser"
+#MISE tools={"aqua:FiloSottile/mkcert"="1.4.4"}
 set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"
@@ -11,7 +12,12 @@ node "$demo/prepare-issuer.mjs"
 node "$demo/prepare.mjs"
 "${compose[@]}" up -d --no-build --wait --wait-timeout 210
 port="${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
-curl --ipv4 --fail --silent --show-error --noproxy '*' --cacert "$(mkcert -CAROOT)/rootCA.pem" \
-  --max-time 8 -o /dev/null "https://localhost:$port/provider-settings?view=personal"
+status="$(curl --ipv4 --silent --show-error --noproxy '*' --cacert "$(mkcert -CAROOT)/rootCA.pem" \
+  --max-time 8 -w '%{http_code}' -o /dev/null "https://localhost:$port/provider-settings?view=personal")"
+if [[ "$status" == 404 ]]; then
+  printf 'Provider services are up. To enable the Console, include provider-settings in tsworkspace/apps/console/dashboard.toml.\n'
+  exit 0
+fi
+[[ "$status" == 200 ]] || { printf 'Unexpected Console status %s\n' "$status" >&2; exit 1; }
 printf 'Provider Settings at https://localhost:%s/provider-settings?view=personal\n' "$port"
 printf 'Sign in to Keycloak as billy using TROGONAI_DEMO_PASSWORD from %s/keycloak-demo.env. Use only on a private development machine.\n' "$demo"

@@ -7,8 +7,8 @@ use board_domain::task::{TaskCommand, TaskStatusCase};
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand};
 use board_runtime::Store;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const THREAD: &str = "thr-01jd0000000000000000000001";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const THREAD: &str = "thr_01jd0000000000000000000001";
 
 fn command(actor: &str, key: &str, action: ThreadAction) -> ThreadCommand {
     ThreadCommand {
@@ -24,9 +24,9 @@ fn command(actor: &str, key: &str, action: ThreadAction) -> ThreadCommand {
 
 #[tokio::test]
 async fn reply_ids_reject_cross_thread_races_and_failed_validation_does_not_reserve() {
-    const SECOND: &str = "thr-01jd0000000000000000000002";
-    const MESSAGE: &str = "msg-01jd0000000000000000000001";
-    const RETRY: &str = "msg-01jd0000000000000000000002";
+    const SECOND: &str = "thr_01jd0000000000000000000002";
+    const MESSAGE: &str = "msg_01jd0000000000000000000001";
+    const RETRY: &str = "msg_01jd0000000000000000000002";
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store

@@ -15,7 +15,7 @@ import ProviderSettings from './provider-settings';
 export const first = 'A'.repeat(43);
 export const second = 'E'.repeat(43);
 
-const publicAuthConfig = {
+export const publicAuthConfig = {
   apiVersion: 'trogonai.dev/v1alpha1',
   kind: 'DashboardAuthentication',
   metadata: { name: 'console' },

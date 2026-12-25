@@ -984,7 +984,7 @@ impl Store {
         if let ThreadAction::Reply { id, .. } = &action
             && !id.is_empty()
         {
-            anyhow::ensure!(super::valid_id(id, "msg-"), "invalid reply message id");
+            anyhow::ensure!(super::valid_reply_id(id), "invalid reply message id");
         }
         if let ThreadAction::Task { now_ms, .. } | ThreadAction::VercelTask { now_ms, .. } = &mut action {
             *now_ms = std::time::SystemTime::now()

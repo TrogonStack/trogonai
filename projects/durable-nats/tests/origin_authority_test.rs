@@ -102,7 +102,8 @@ async fn broker() -> anyhow::Result<(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     let kv = durable_nats::stream::ensure_kv(&async_nats::jetstream::new(nc)).await?;
     Ok((container, kv))
 }
@@ -193,7 +194,7 @@ async fn wasm_capture_leaves_overdue_timers_and_queued_deliveries_untouched() ->
     let (container, kv) = broker().await?;
     let port = published_port(&container, 4222).await;
     let address = format!("nats://127.0.0.1:{port}");
-    let client = async_nats::connect(&address).await?;
+    let client = trogon_nats::test_support::connect_nats_when_ready!(&address)?;
     let mut deliveries = client.subscribe("workers.wasm").await?;
     let mut requests = client.subscribe("workflow.requests.>").await?;
     client.flush().await?;

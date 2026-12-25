@@ -1,0 +1,19 @@
+# Nextest runs every test in its own process, and most live engine tests start their own NATS container and engine
+# process. A full parallel run on a many-core host starts one container per test slot and starves the engine, its
+# clients and the load-sensitive admission/resource measurements (#3101). Cap the package's tests together so a
+# full run keeps a bounded number of brokers and engines alive at once; the short offline tests share the pool
+# without meaningfully slowing the run.
+[test-groups.durable-nats]
+max-threads = 8
+
+# Admission, resource-bound and conformance-fixture tests either measure the engine under load or read and write
+# the same committed fixture files, so they must run alone. They reserve every slot of the package pool instead of
+# using a separate group, which would let them run alongside the package's other tests and exceed the shared cap.
+[[profile.default.overrides]]
+filter = "binary(admission_live_test) | (binary(resource_bounds_test) & test(live_broker_and_engine_resource_bounds)) | binary(conformance_fixtures_test)"
+test-group = "durable-nats"
+threads-required = 8
+
+[[profile.default.overrides]]
+filter = "package(durable-nats)"
+test-group = "durable-nats"

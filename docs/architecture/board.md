@@ -4,6 +4,24 @@ Board runs a Rust gateway and background workers for a tenant. JetStream
 stores durable changes and derived views. SpiceDB provides tenant roles and
 membership for Board's resource authorization.
 
+## Ownership parent and delegated credentials
+
+The shared resource-parent relationship is explicit. `parent` is the
+canonical ownership relationship. A tenant is the parent resource of each
+Board, and every Board-owned aggregate is a descendant of that tenant.
+The configured `BOARD_TENANT`, the SpiceDB `board_parent` resource, and the Board runtime store must name the same tenant. A request
+must pass tenant membership before Board grants are evaluated.
+
+Delegated handles use a separate credential-parent relationship. A parent
+credential or grant creates a handle scoped to one tenant, one Board,
+principal, profile, permission cap, and expiry. The handle expiry is enforced at resolution. A handle is rejected when its
+stored tenant or Board does not match the request's scoped store.
+
+Each tenant deployment uses its own NATS account and `BOARD_EVENTS` stream.
+Tenant-wide catalogs remain tenant-scoped through that store and account.
+The stream subject name is an event category and is not an isolation boundary
+by itself.
+
 ## Issues, threads, and tasks
 
 A board organizes threads by channel path. A thread owns its root message,
@@ -109,6 +127,6 @@ acknowledged so the consumer continues.
 
 [ADR#0107](../adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
 
-- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1alpha1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

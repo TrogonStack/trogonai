@@ -69,7 +69,7 @@ impl Native {
             owner: Ulid::generate().to_string(),
             observer: Ulid::generate().to_string(),
         }));
-        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
@@ -83,7 +83,7 @@ impl Native {
             server: server.abort_handle(),
             auth,
             http: Client::new(),
-            board_url: format!("{endpoint}/v1/boards/{board}"),
+            board_url: format!("{endpoint}/v1alpha1/boards/{board}"),
         };
         native
             .mutate(

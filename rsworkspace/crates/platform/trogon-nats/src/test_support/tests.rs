@@ -8,18 +8,34 @@ use testcontainers_modules::testcontainers::{
     bollard::{
         Docker, body_full,
         errors::Error as DockerError,
-        models::ContainerCreateBody,
+        models::{ContainerCreateBody, NetworkCreateRequest},
         query_parameters::{
             CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
             UploadToContainerOptionsBuilder,
         },
     },
-    core::{WaitFor, client::docker_client_instance},
+    core::{
+        WaitFor,
+        client::{ClientError, docker_client_instance},
+    },
 };
 
 use super::*;
 use trogon_std::docker::TEST_LIFELINE_LABEL;
 use trogon_std::env::ReadEnv;
+
+#[test]
+fn an_exhausted_address_pool_says_the_container_engine_is_out_of_networks() {
+    let error = TestcontainersError::Client(ClientError::CreateNetwork(DockerError::DockerResponseServerError {
+        status_code: 400,
+        message: "failed to create a network: Docker responded with status code 400: all predefined address pools \
+                  have been fully subnetted"
+            .into(),
+    }));
+    let message = start_failure("start NATS testcontainer", 1, &error);
+    assert!(message.contains("container engine out of networks"), "{message}");
+    assert!(message.contains("attempts made: 1"), "{message}");
+}
 
 #[test]
 fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
@@ -60,7 +76,10 @@ async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own()
 
 #[tokio::test]
 async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_attempts() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let container = lifeline::start_listener_container(|| {
@@ -78,7 +97,10 @@ async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_
 
 #[tokio::test]
 async fn a_tied_container_starts_past_taken_ports() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let _container = start_tied(|| {
@@ -98,6 +120,27 @@ async fn a_tied_container_starts_past_taken_ports() {
 fn default_jetstream_request_enables_failure_diagnostics() {
     let request = image(&NatsServerCmd::default().with_jetstream());
     assert!(FixtureDiagnostics::for_request(&request).is_some());
+}
+
+#[test]
+fn readiness_probe_uses_client_defaults_and_strips_url_metadata() {
+    assert_eq!(
+        nats_probe_address("nats://127.0.0.1"),
+        Some("127.0.0.1:4222".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("nats://user:secret@[::1]:4333/#local"),
+        Some("[::1]:4333".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("127.0.0.1:4334?name=fixture"),
+        Some("127.0.0.1:4334".to_owned())
+    );
+}
+
+#[test]
+fn readiness_probe_rejects_addresses_without_a_host() {
+    assert_eq!(nats_probe_address("nats:///4222"), None);
 }
 
 #[tokio::test]
@@ -350,8 +393,30 @@ async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confi
     );
 }
 
-/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs. The reclaim
-/// removes those and keeps a live lifeline's containers.
+#[tokio::test]
+async fn a_fixture_network_carries_its_lifeline_label_and_goes_with_the_fixture() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let network = format!("nats-test-{}", uuid::Uuid::now_v7().simple());
+    let server = JetStreamTestServer::start_on_network(&network).await;
+    let inspected = docker
+        .inspect_network(&network, None)
+        .await
+        .expect("inspect the fixture network");
+    let owner = inspected
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.get(TEST_LIFELINE_LABEL))
+        .map(String::as_str);
+    assert_eq!(owner, Some(process_lifeline().await));
+    drop(server);
+    assert!(
+        !failed_start::tests::has_network(&docker, &network).await,
+        "network {network} was left behind"
+    );
+}
+
+/// What a killed test process leaves behind: containers and networks labelled with a lifeline that no longer runs.
+/// The reclaim removes those and keeps a live lifeline's containers and networks.
 #[tokio::test]
 async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
     let docker = docker_client_instance().await.expect("connect to the engine");
@@ -372,6 +437,44 @@ async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
         .await;
     assert!(!orphan_left, "the container of an ended lifeline is still there");
     assert!(kept_left, "the reclaim removed a container of a live lifeline");
+}
+
+#[tokio::test]
+async fn the_reclaim_removes_the_networks_of_ended_lifelines_only() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let live = process_lifeline().await;
+    let ended = uuid::Uuid::new_v4().to_string();
+    let ended_network = reclaim_test_network(&docker, &ended).await;
+    let live_network = reclaim_test_network(&docker, live).await;
+
+    lifeline::reclaim().await.expect("reclaim");
+
+    let ended_left = failed_start::tests::has_network(&docker, &ended_network).await;
+    let live_left = failed_start::tests::has_network(&docker, &live_network).await;
+    if ended_left {
+        let _ = docker.remove_network(&ended_network).await;
+    }
+    if live_left {
+        docker
+            .remove_network(&live_network)
+            .await
+            .expect("remove live test network");
+    }
+    assert!(!ended_left, "the network of an ended lifeline is still there");
+    assert!(live_left, "the reclaim removed a network of a live lifeline");
+}
+
+async fn reclaim_test_network(docker: &Docker, owner: &str) -> String {
+    let name = format!("nats-reclaim-test-{}", uuid::Uuid::new_v4().simple());
+    docker
+        .create_network(NetworkCreateRequest {
+            name: name.clone(),
+            labels: Some(HashMap::from([(TEST_LIFELINE_LABEL.to_owned(), owner.to_owned())])),
+            ..Default::default()
+        })
+        .await
+        .expect("create a reclaim test network");
+    name
 }
 
 /// On rootless Podman a lifeline that ended before the containers tied to it stays behind. The value of its label

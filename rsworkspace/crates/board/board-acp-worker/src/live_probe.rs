@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use acp_nats::AgentHandler;
 use agent_client_protocol::v1::schema::{SessionStatus, SessionStatusRequest, SessionStatusResponse};
 use board_client::live_probe::{ProbeReply, ProbeRequest, probe_subject};
-use board_client::trogonai::board::v1::TaskLiveRun;
+use board_client::trogonai::board::v1alpha1::TaskLiveRun;
 use futures_util::StreamExt;
 use tokio::sync::watch;
 use tracing::{debug, warn};

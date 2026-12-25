@@ -22,6 +22,24 @@ use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connec
         reason = "keep local stack scenarios grouped under the local-stack test directory"
     )
 )]
+#[path = "local_stack_tests/board_issuer.rs"]
+mod board_issuer;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/board_tests.rs"]
+mod board_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
 #[path = "local_stack_tests/enroll_tests.rs"]
 mod enroll_tests;
 #[cfg_attr(
@@ -102,6 +120,7 @@ impl Web {
             .current_dir(app)
             .arg("src/server/start-provider-integration.ts")
             .args([relay.to_string(), https.to_string()])
+            .args(["--dashboard-config", "src/server/testing/dashboard.toml"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)

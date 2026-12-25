@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+#MISE description="Validate Console Helm manifests and deployment configuration boundaries"
+set -euo pipefail
+
+cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+chart="$(pwd)/devops/helm/charts/trogonai-console"
+values="${chart}/ci/render-values.yaml"
+work="$(mktemp -d "${TMPDIR:-/tmp}/console-deployment.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+helm lint --strict "${chart}" -f "${values}"
+helm template ci "${chart}" -f "${values}" > "${work}/default.yaml"
+kubeconform -strict -summary "${work}/default.yaml"
+
+assert_manifest() {
+  yq eval --exit-status "$1" "$2" >/dev/null
+}
+
+assert_manifest '
+  select(.kind == "Deployment") | (
+  .metadata.name == "ci-trogonai-console" and
+  .metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
+  .spec.selector.matchLabels["app.kubernetes.io/name"] == "trogonai-console" and
+  .spec.template.metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
+  ([.spec.template.spec.containers[].name] | join(",")) == "auth-proxy,console,relay")
+' "${work}/default.yaml"
+
+# Every container runs unprivileged on a read-only root, and only the proxy listens on a pod address.
+assert_manifest '
+  select(.kind == "Deployment") | .spec | (
+  .replicas == 1 and .strategy.type == "Recreate" and
+  .template.spec.automountServiceAccountToken == false and
+  .template.spec.securityContext.runAsNonRoot == true and
+  .template.spec.securityContext.runAsUser == 65532 and
+  .template.spec.securityContext.fsGroup == 65532 and
+  .template.spec.securityContext.seccompProfile.type == "RuntimeDefault" and
+  ([.template.spec.containers[] | select(
+    .securityContext.allowPrivilegeEscalation == false and
+    .securityContext.readOnlyRootFilesystem == true and
+    (.securityContext.capabilities.drop | join(",")) == "ALL")] | length) == 3 and
+  ([.template.spec.containers[] | select(has("ports"))] | length) == 1 and
+  .template.spec.containers[0].ports[0].containerPort == 4180 and
+  .template.spec.containers[0].image ==
+    "registry.example.invalid/auth-proxy:v1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" and
+  .template.spec.containers[0].readinessProbe.httpGet.path == "/ping")
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[1] | (
+  (.command | join(" ")) == "node src/server/start-provider-console.ts" and
+  (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
+  (.livenessProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
+  .envFrom[0].configMapRef.name == "ci-trogonai-console" and
+  (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)))
+' "${work}/default.yaml"
+
+# A deployed Console always trusts the proxy in its pod. The explicit entry outranks envFrom.
+assert_trusted_proxy() {
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[1] | (
+    ([.env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE")] | length) == 1 and
+    (.env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "trusted-proxy"))
+  ' "$1"
+}
+assert_trusted_proxy "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[2] | (
+  (.command | join(" ")) == "/usr/local/bin/trogon-provider-gateway" and
+  (.args | join(" ")) == "serve-provider-console --origin https://console.example.invalid --issuer https://id.example.invalid --proxy-audience console-render --tenant render-only-tenant --port 8316" and
+  (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts relay" and
+  (.env[] | select(.name == "TROGONAI_HEALTHCHECK_TARGET") | .value == "relay") and
+  (.volumeMounts[] | select(.name == "nats-credentials") | (.mountPath == "/var/run/console/nats" and .readOnly == true)))
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  (.volumes[] | select(.name == "console-tls") |
+    (.secret.secretName == "existing-console-loopback-tls" and .secret.defaultMode == 288 and
+    ([.secret.items[].key] | join(",")) == "tls.crt,tls.key")) and
+  (.volumes[] | select(.name == "nats-credentials") |
+    (.secret.secretName == "existing-console-nats" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
+  ([.volumes[] | select(.name == "nats-tls" or .name == "provider-oauth")] | length) == 0)
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .VITE_PROVIDER_CONSOLE_ORIGIN == "https://console.example.invalid" and
+  .TROGONAI_CONSOLE_LISTEN_PORT == "8443" and
+  .TROGONAI_PROVIDER_RELAY_PORT == "8316" and
+  .TROGONAI_PROVIDER_TLS_CERT_FILE == "/var/run/console/tls/tls.crt" and
+  .TROGONAI_PROVIDER_TLS_KEY_FILE == "/var/run/console/tls/tls.key" and
+  .TROGONAI_BOARD_UPSTREAM_URL == "http://trogonai-board:8080" and
+  .NATS_URL == "tls://nats.example.invalid:4222" and
+  .NATS_CREDS == "/var/run/console/nats/credentials.creds" and
+  (has("TROGONAI_BOARD_TERMINAL_UPSTREAM_URL") or has("TROGONAI_CONSOLE_AUTH_MODE") or
+   has("NATS_CERT") or has("NATS_KEY") or has("NATS_CA")) == false)
+' "${work}/default.yaml"
+
+helm template ci "${chart}" -f "${values}" \
+  --set-string relay.nats.credentialsSecret.name= \
+  --set-string natsTLS.existingSecret=existing-console-nats-tls \
+  --set-string natsTLS.mountPath=/var/run/console/nats-client \
+  --set-string relay.providerOAuth.existingSecret=existing-console-provider-oauth \
+  --set-string console.board.terminalUpstreamUrl=http://trogonai-board-terminal:8081 \
+  > "${work}/client-certificate.yaml"
+kubeconform -strict -summary "${work}/client-certificate.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .NATS_CERT == "/var/run/console/nats-client/tls.crt" and
+  .NATS_KEY == "/var/run/console/nats-client/tls.key" and
+  .NATS_CA == "/var/run/console/nats-client/ca.crt" and
+  .TROGONAI_BOARD_TERMINAL_UPSTREAM_URL == "http://trogonai-board-terminal:8081" and
+  has("NATS_CREDS") == false)
+' "${work}/client-certificate.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  ([.volumes[] | select(.name == "nats-credentials")] | length) == 0 and
+  (.volumes[] | select(.name == "nats-tls") |
+    (.secret.secretName == "existing-console-nats-tls" and .secret.defaultMode == 288)) and
+  (.containers[2].volumeMounts[] | select(.name == "nats-tls") | .mountPath == "/var/run/console/nats-client") and
+  (.volumes[] | select(.name == "provider-oauth") |
+    (.secret.secretName == "existing-console-provider-oauth" and .secret.defaultMode == 288)) and
+  (.containers[2].volumeMounts[] | select(.name == "provider-oauth") |
+    (.mountPath == "/var/run/console/provider-oauth" and .readOnly == true)) and
+  ([.containers[2].args[] | select(. == "/var/run/console/provider-oauth/provider-oauth.toml")] | length) == 1)
+' "${work}/client-certificate.yaml"
+
+cat > "${work}/extras.yaml" <<'VALUES'
+podAnnotations:
+  example.invalid/owner: console
+  checksum/config: overridden
+podLabels:
+  example.invalid/team: console
+  app.kubernetes.io/name: overridden
+extraEnv:
+  - name: HTTPS_PROXY
+    value: http://127.0.0.1:3128
+extraEnvFrom:
+  - configMapRef:
+      name: existing-console-overrides
+authProxy:
+  envFrom:
+    - secretRef:
+        name: existing-console-auth-proxy
+VALUES
+helm template ci "${chart}" -f "${values}" -f "${work}/extras.yaml" > "${work}/extras-rendered.yaml"
+kubeconform -strict -summary "${work}/extras-rendered.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template | (
+  .metadata.annotations["example.invalid/owner"] == "console" and
+  .metadata.annotations["checksum/config"] != "overridden" and
+  .metadata.labels["example.invalid/team"] == "console" and
+  .metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
+  (.spec.containers[1].env[] | select(.name == "HTTPS_PROXY") | .value == "http://127.0.0.1:3128") and
+  .spec.containers[1].envFrom[1].configMapRef.name == "existing-console-overrides" and
+  .spec.containers[0].envFrom[0].secretRef.name == "existing-console-auth-proxy")
+' "${work}/extras-rendered.yaml"
+assert_trusted_proxy "${work}/extras-rendered.yaml"
+
+assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
+assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
+assert_manifest '
+  select(.kind == "Ingress") | .spec | (
+  .ingressClassName == "render-only" and
+  .tls[0].secretName == "existing-console-ingress-tls" and .tls[0].hosts[0] == "console.example.invalid" and
+  .rules[0].host == "console.example.invalid" and
+  .rules[0].http.paths[0].backend.service.port.name == "http")
+' "${work}/default.yaml"
+if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' "${work}/default.yaml" >/dev/null 2>&1; then
+  echo "The Console must consume existing credentials, without provisioning cluster access" >&2
+  exit 1
+fi
+for container in 1 2; do
+  image="$(yq eval "select(.kind == \"Deployment\") | .spec.template.spec.containers[${container}].image" "${work}/default.yaml")"
+  if ! [[ "${image}" =~ ^ghcr\.io/trogonstack/images/trogonai/trogonai-console:[0-9a-f]{40}@sha256:[0-9a-f]{64}$ ]]; then
+    echo "Console image must be pinned by full commit and digest" >&2
+    exit 1
+  fi
+done
+
+helm template ci "${chart}" -f "${values}" --set ingress.enabled=false \
+  --set serviceAccount.create=false --set serviceAccount.name=existing-console > "${work}/no-ingress.yaml"
+kubeconform -strict -summary "${work}/no-ingress.yaml"
+if yq eval --exit-status 'select(.kind == "Ingress" or .kind == "ServiceAccount")' "${work}/no-ingress.yaml" >/dev/null 2>&1; then
+  echo "A disabled ingress and an existing service account must not render" >&2
+  exit 1
+fi
+
+reject_values() {
+  if helm template ci "${chart}" -f "${values}" "$@" > "${work}/invalid.yaml" 2> "${work}/invalid.log"; then
+    echo "Console unexpectedly accepted: $*" >&2
+    exit 1
+  fi
+  # A tooling failure must not masquerade as the expected configuration rejection.
+  grep -Eq 'values don.t meet|values do not meet|execution error|schema' "${work}/invalid.log"
+}
+
+reject_values --set-string serviceImage.tag=canary
+reject_values --set-string serviceImage.tag=
+reject_values --set-string serviceImage.digest=sha256:invalid
+# The Console trusts only an authenticating proxy pinned by digest.
+reject_values --set-string authProxy.image.repository=
+reject_values --set-string authProxy.image.digest=
+reject_values --set-string authProxy.image.digest=sha256:invalid
+reject_values --set-string console.publicUrl=
+reject_values --set-string console.publicUrl=http://console.example.invalid
+reject_values --set-string console.publicUrl=https://console.example.invalid/
+reject_values --set-string console.publicUrl=https://console.example.invalid/console
+reject_values --set-string console.publicUrl=https://other.example.invalid
+reject_values --set-string console.tls.existingSecret=
+reject_values --set-string console.board.upstreamUrl=http://trogonai-board:8080/board
+reject_values --set-string console.board.terminalUpstreamUrl=ws://trogonai-board:8080
+reject_values --set console.listenPort=8316
+reject_values --set authProxy.containerPort=8443
+reject_values --set-string relay.tenant=
+reject_values --set-string relay.oidc.issuer=
+reject_values --set-string relay.oidc.issuer=http://id.example.invalid
+reject_values --set-string relay.oidc.proxyAudience=
+reject_values --set-string relay.nats.url=
+reject_values --set-string relay.nats.url=nats://nats.example.invalid:4222
+reject_values --set-string relay.nats.credentialsSecret.name=
+reject_values --set-string natsTLS.existingSecret=existing-console-nats-tls
+reject_values --set-string relay.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-console-nats-tls \
+  --set-string natsTLS.mountPath=relative/nats-tls
+reject_values --set-string relay.providerOAuth.existingSecret=existing --set-string relay.providerOAuth.mountPath=relative
+reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string 'extraEnv[0].value=oidc'
+reject_values --set-string console.clientSecret=inline-value
+reject_values --set replicaCount=2
+reject_values --set ingress.enabled=true --set-string ingress.className=
+reject_values --set serviceAccount.create=false
+
+commit="$(yq eval '.serviceImage.tag' "${values}")"
+preview_tag="pr-1234-${commit}"
+preview_version="0.0.0-${preview_tag}"
+helm package "${chart}" --version "${preview_version}" --destination "${work}" >/dev/null
+helm template ci "${work}/trogonai-console-${preview_version}.tgz" -f "${values}" \
+  --set-string "serviceImage.tag=${preview_tag}" > "${work}/preview.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | (
+  (.metadata.labels["helm.sh/chart"] | length) <= 63 and
+  (.spec.template.spec.containers[1].image | test(":pr-1234-[0-9a-f]{40}@sha256:")))
+' "${work}/preview.yaml"
+echo "Console deployment checks passed"

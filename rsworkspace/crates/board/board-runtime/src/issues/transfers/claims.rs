@@ -48,15 +48,15 @@ impl Store {
         lock: &TransferLock,
     ) -> Result<Option<Rejection>> {
         let board = &lock.identity.source.board;
-        let discussion = self.thread_state(board, &lock.issue.id).await?;
+        let discussion = self.thread_state(board, &lock.issue.thread_id).await?;
         let mut message_ids: Vec<_> = discussion.messages.iter().map(|entry| entry.id.clone()).collect();
-        message_ids.push(lock.issue.id.clone());
+        message_ids.push(lock.issue.thread_id.clone());
         message_ids.sort();
         message_ids.dedup();
         let mut manifest = TransferReservationManifest {
             destination_board: lock.identity.destination_board.clone(),
             home_board: lock.home.clone(),
-            root_id: lock.issue.id.clone(),
+            root_id: lock.issue.thread_id.clone(),
             message_ids,
             input_digest: Vec::new(),
         };
@@ -136,7 +136,7 @@ impl Store {
                 .await?
                 .transfers
                 .moved
-                .get(root)
+                .get(&crate::issues::issue_for_thread(root)?)
                 .is_some_and(|prior| prior.home == manifest.home_board)
         {
             acquiring = ClaimAction::Adopt;

@@ -432,6 +432,36 @@ fn initialization(supervisor: &Supervisor) -> Result<Command, ProtocolError> {
     .try_into()
 }
 
+/// A just-signaled child ends on its own schedule, and the census that signaled it may already have reaped
+/// it in the same pass. Wait for the end, and accept the ECHILD of an earlier reaping as the end.
+fn ended_or_reaped(pid: i32) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let observed = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if observed < 0 {
+            let error = io::Error::last_os_error();
+            require(
+                error.raw_os_error() == Some(libc::ECHILD),
+                "the ended owned child was neither waitable nor reaped",
+            )?;
+            return Ok(());
+        }
+        if unsafe { info.si_pid() } == pid as libc::pid_t {
+            return Ok(());
+        }
+        require(Instant::now() < deadline, "the ended owned child did not end")?;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn observe_exit(pid: i32) -> TestResult {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -1218,12 +1248,61 @@ pub(in crate::linux) fn worker_a_root_signal_refusal_still_signals_and_waits_oth
                 guard.state.root.as_ref().is_some_and(|root| root.status.is_some()),
                 "signal refusal skipped root exit observation",
             )?;
-            observe_exit(live.id() as i32)?;
+            ended_or_reaped(live.id() as i32)?;
             assert!(guard.state.reaped >= 1);
             assert!(guard.state.terminal_at.is_none());
             Ok(())
         },
     )
+}
+
+pub(in crate::linux) fn worker_an_unwritable_family_report_drains_the_family() -> TestResult {
+    isolated(
+        "linux::state_tests::an_unwritable_family_report_drains_the_family",
+        || {
+            probe()?;
+            let mut guard = StateGuard::new();
+            guard.initialize()?;
+            guard.state.command(Command::Release {
+                execution_id: guard.state.execution.clone(),
+            });
+            // A full control queue whose output cannot drain cannot carry the adopted member's family
+            // report; the supervisor must not keep a member the holder will never know about, so it retires
+            // the family itself under its own subreaper authority instead of waiting for a report that may
+            // never be written.
+            let (read, write) = super::pipe()?;
+            let flags = unsafe { libc::fcntl(super::AsRawFd::as_raw_fd(&write), libc::F_GETFL) };
+            require(flags >= 0, "could not read the control output flags")?;
+            require(
+                unsafe {
+                    libc::fcntl(
+                        super::AsRawFd::as_raw_fd(&write),
+                        libc::F_SETFL,
+                        flags | libc::O_NONBLOCK,
+                    )
+                } == 0,
+                "could not make the control output non-blocking",
+            )?;
+            require(
+                unsafe { libc::dup2(super::AsRawFd::as_raw_fd(&write), libc::STDOUT_FILENO) } == libc::STDOUT_FILENO,
+                "could not redirect control output",
+            )?;
+            let _read = read;
+            fill_control_queue(&mut guard.state)?;
+            let _companion = guard.companion(false)?;
+            guard.state.tick_family()?;
+            require(
+                matches!(guard.state.phase, Phase::Draining) && guard.state.canceled,
+                "an unwritable family report did not fail closed into a drain",
+            )?;
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn an_unwritable_family_report_drains_the_family() -> TestResult {
+    worker_an_unwritable_family_report_drains_the_family()
 }
 
 #[test]
@@ -1244,7 +1323,9 @@ pub(in crate::linux) fn worker_one_descendant_identity_failure_does_not_skip_lat
             guard.state.begin_drain();
             refuse_argument(libc::SYS_pidfd_open, refused.id() as i32, libc::EPERM)?;
             assert_eq!(guard.state.tick_family(), Err(ErrorCode::IdentityUnknown));
-            observe_exit(live.id() as i32)?;
+            // The census that failed on the refused companion still processed the live one: it ended it, and
+            // may already have reaped it in the same pass.
+            ended_or_reaped(live.id() as i32)?;
             assert!(matches!(guard.state.phase, Phase::Draining));
             assert!(guard.state.terminal_at.is_none());
             Ok(())
@@ -1782,7 +1863,11 @@ pub(in crate::linux) fn worker_root_exit_retries_while_an_owned_child_remains_li
                 .ok_or_else(|| io::Error::other("missing root"))?
                 .pid;
             observe_exit(root_pid)?;
-            let _companion = guard.companion(false)?;
+            let companion = guard.companion(false)?;
+            // This contract is about the root-exit receipt under control pressure; the companion is
+            // already reported, so its presence does not attempt a family report into the full queue.
+            let (member, _, _) = super::identity(companion.id() as i32)?;
+            guard.state.reported.insert(member.pid, member.start_time);
             queued_events(&mut guard.state.writer)?;
             fill_control_queue(&mut guard.state)?;
             guard.state.tick_family()?;
@@ -2279,6 +2364,9 @@ pub(in crate::linux) fn dispatch_worker(name: &str) -> Option<crate::linux::test
         }
         "linux::state_tests::a_root_signal_refusal_still_signals_and_waits_other_owned_children" => {
             Some(worker_a_root_signal_refusal_still_signals_and_waits_other_owned_children())
+        }
+        "linux::state_tests::an_unwritable_family_report_drains_the_family" => {
+            Some(worker_an_unwritable_family_report_drains_the_family())
         }
         "linux::state_tests::one_descendant_identity_failure_does_not_skip_later_owned_children" => {
             Some(worker_one_descendant_identity_failure_does_not_skip_later_owned_children())

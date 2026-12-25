@@ -9,8 +9,8 @@ use board_runtime::{
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-const STUDIO: &str = "brd-01jd0000000000000000000000";
-const LAB: &str = "brd-01jd0000000000000000000001";
+const STUDIO: &str = "brd_01jd0000000000000000000000";
+const LAB: &str = "brd_01jd0000000000000000000001";
 const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
 
 fn schema(name: &str, version: u32) -> NewSchema {

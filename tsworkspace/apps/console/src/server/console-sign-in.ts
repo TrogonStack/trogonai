@@ -1,5 +1,6 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createHash } from 'node:crypto';
 
+import { headerValues, type ConsoleRequest, type ConsoleResponse } from './console-http.ts';
 import type { ManagedLocal } from './managed-local.ts';
 
 const settings = '/provider-settings?view=personal';
@@ -18,6 +19,25 @@ export function sessionCookie(header: string | undefined) {
   const pairs = header?.split(/;\s*/).filter(isSession);
   if (pairs?.length !== 1 || !pairs[0].startsWith(sessionName + '=')) return;
   if (opaque.test(pairs[0].slice(sessionName.length + 1))) return pairs[0];
+}
+
+export function requestCookie(req: ConsoleRequest) {
+  const cookies = headerValues(req, 'cookie');
+  return cookies?.length === 1 ? sessionCookie(cookies[0]) : undefined;
+}
+
+// The one name a direct sign-in has in page code, for sign-out, Board calls and the terminal alike. The relay issues a
+// new random cookie at every sign-in, so a digest of it names the sign-in without giving the page the cookie.
+export function sessionTag(req: ConsoleRequest) {
+  const cookie = requestCookie(req);
+  return cookie && createHash('sha256').update(`trogonai.console.board-session.v1\0${cookie}`).digest('base64url');
+}
+
+// A page names the session it shows. The cookie can belong to a newer one that another tab signed in.
+export function namesAnotherSession(req: ConsoleRequest) {
+  const tags = headerValues(req, 'trogonai-session');
+  if (!tags || !req.headers.cookie?.split(/;\s*/).some(isSession)) return false;
+  return tags.length !== 1 || tags[0] !== sessionTag(req);
 }
 
 export function consoleIssuer(value: unknown) {
@@ -85,11 +105,11 @@ const lifetimeHeader = 'x-trogonai-session-seconds';
 // The Rust backend owns session expiry, revocation and tenant membership.
 // A syntactically valid cookie alone never authorizes a page or operation.
 export async function checkSession(
-  req: IncomingMessage,
+  req: ConsoleRequest,
   lookup: (cookie: string, signal: AbortSignal) => Promise<Response>,
 ) {
   const cookie = sessionCookie(req.headers.cookie);
-  if (req.headersDistinct.cookie?.length !== 1 || !cookie) return { status: 401 } as const;
+  if (headerValues(req, 'cookie')?.length !== 1 || !cookie) return { status: 401 } as const;
   try {
     const reply = await lookup(cookie, AbortSignal.timeout(10_000));
     await reply.body?.cancel();
@@ -111,18 +131,26 @@ export async function checkSession(
   }
 }
 
-export function localSession(req: IncomingMessage, backend: ManagedLocal) {
+export function localSession(req: ConsoleRequest, backend: ManagedLocal) {
   return checkSession(req, (cookie, signal) => backend.request('/auth/session', '', cookie, signal));
 }
 
-export function reportSession(res: ServerResponse, session: Awaited<ReturnType<typeof checkSession>>) {
-  if (session.status === 204) res.setHeader(lifetimeHeader, session.seconds);
+export function reportSession(
+  req: ConsoleRequest,
+  res: ConsoleResponse,
+  session: Awaited<ReturnType<typeof checkSession>>,
+) {
+  if (session.status === 204) {
+    res.setHeader(lifetimeHeader, session.seconds);
+    const tag = sessionTag(req);
+    if (tag) res.setHeader('TrogonAI-Session', tag);
+  }
   res.writeHead(session.status).end();
 }
 
 export async function consoleSignIn(
-  req: IncomingMessage,
-  res: ServerResponse,
+  req: ConsoleRequest,
+  res: ConsoleResponse,
   path: string,
   body: string,
   origin: string,
@@ -134,7 +162,7 @@ export async function consoleSignIn(
   const switchAccount =
     path === login &&
     body === 'prompt=login' &&
-    req.headersDistinct['content-type']?.length === 1 &&
+    headerValues(req, 'content-type')?.length === 1 &&
     req.headers['content-type']?.split(';', 1)[0] === 'application/x-www-form-urlencoded';
   if (path === callback) {
     const fields = callbackBody(req.url ?? '', issuer);
@@ -143,7 +171,7 @@ export async function consoleSignIn(
   } else if (req.method !== 'POST' || req.headers.origin !== origin || (body && !switchAccount)) {
     return res.writeHead(400).end();
   }
-  if (path === '/auth/session') return reportSession(res, await localSession(req, backend));
+  if (path === '/auth/session') return reportSession(req, res, await localSession(req, backend));
   if (req.headers.cookie && !cookie && req.headers.cookie.split(/;\s*/).some(isSession))
     return res.writeHead(401).end();
   const reply = await backend.request(path, body, cookie, AbortSignal.timeout(25_000));

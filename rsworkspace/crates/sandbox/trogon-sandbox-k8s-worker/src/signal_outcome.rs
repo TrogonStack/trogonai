@@ -4,4 +4,5 @@ pub(crate) enum SignalOutcome {
     Signaled,
     AlreadyCompleted,
     NotFound,
+    Unconfirmed,
 }

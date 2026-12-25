@@ -22,7 +22,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -30,7 +30,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
             ..Default::default()
         })
         .await?;
-    let base = format!("{endpoint}/v1/boards/{board}/issues");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}/issues");
     let http = reqwest::Client::new();
     let request = json!({"channel":"triage","title":"Investigate cold starts","body":"The initial handshake times out.","labels":["network","bug"],"assignees":["owner"],"issueType":"Bug","milestone":"v2","fields":{"Priority":{"singleSelect":"High"}}});
     let create = || {
@@ -45,6 +45,33 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     assert_eq!(first["number"], "1");
     assert_eq!(first["state"], "ISSUE_STATE_OPEN");
     let id = first["id"].as_str().unwrap();
+    let thread = first["threadId"].as_str().unwrap();
+    assert!(id.starts_with("iss_"));
+    assert!(thread.starts_with("thr_"));
+    assert_eq!(
+        owner
+            .get_issue(api::GetIssueRequest {
+                board_id: board.clone(),
+                issue_id: thread.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        owner
+            .get_thread(api::GetThreadRequest {
+                board_id: board.clone(),
+                thread_id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidArgument
+    );
     let other = owner
         .create_issue(api::CreateIssueRequest {
             board_id: board.clone(),
@@ -175,7 +202,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     assert_eq!(active.issues[0].id, id);
     let transitions = owner
         .read_events(serde_json::from_value(json!({
-            "boardId":board,"filter":{"threadId":other.id,"kinds":["issue.status_changed"]}
+            "boardId":board,"filter":{"threadId":other.thread_id,"kinds":["issue.status_changed"]}
         }))?)
         .await?
         .into_owned()
@@ -277,7 +304,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
         &auth.owner,
         &auth.observer,
         &board,
-        id,
+        thread,
     ))
     .await?;
     server.abort();
@@ -290,10 +317,10 @@ async fn collaboration_workflow(
     owner: &str,
     reader: &str,
     board: &str,
-    one: &str,
+    thread: &str,
 ) -> anyhow::Result<()> {
-    let mutate = format!("{}/v1/boards/{board}:mutate", base);
-    let api = format!("{base}/v1/boards/{board}/issues/1");
+    let mutate = format!("{}/v1alpha1/boards/{board}:mutate", base);
+    let api = format!("{base}/v1alpha1/boards/{board}/issues/1");
     let client = |verb, path: &str, token: &str| http.request(verb, format!("{api}/{path}")).bearer_auth(token);
     let subscribe = |token: &str, subscribed| {
         client(reqwest::Method::PUT, "subscription", token).json(&json!({"subscribed":subscribed}))
@@ -313,9 +340,11 @@ async fn collaboration_workflow(
     let initial = notify().send().await?.error_for_status()?.json::<Value>().await?;
     assert!(initial["events"].as_array().is_none_or(Vec::is_empty));
     let reply = |token: &str, markdown: &str| {
-        http.post(format!("{base}/v1/boards/{board}/threads/{one}/messages:write"))
-            .bearer_auth(token)
-            .json(&json!({"reply":{"content":{"markdown":markdown}}}))
+        http.post(format!(
+            "{base}/v1alpha1/boards/{board}/threads/{thread}/messages:write"
+        ))
+        .bearer_auth(token)
+        .json(&json!({"reply":{"content":{"markdown":markdown}}}))
     };
     let posted = reply(reader, "Proposed follow-up")
         .send()
@@ -439,8 +468,8 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         observer: Ulid::generate().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await?;
-    let a = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
-    let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let a = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
+    let b = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let store = match destination {
         Some(peer) => store.with_board_routes([(b.clone(), peer.jetstream().await)])?,
         None => store,
@@ -478,7 +507,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    http.put(format!("{endpoint}/v1/boards/{a}/issue-forms/report"))
+    http.put(format!("{endpoint}/v1alpha1/boards/{a}/issue-forms/report"))
         .bearer_auth(&auth.owner)
         .json(
             &serde_json::json!({"form":{"name":"Report","channel":"dev","defaultTitle":"Move across boards",
@@ -496,7 +525,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         )?)
         .await?
         .into_owned();
-    let path = format!("{endpoint}/v1/boards/{a}/issues/1");
+    let path = format!("{endpoint}/v1alpha1/boards/{a}/issues/1");
     let upload = api::CreateIssueArtifactRequest {
         board_id: a.clone(),
         issue_id: made.id.clone(),
@@ -563,7 +592,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     assert_eq!(moved.destination.as_option().unwrap().issue_id, made.id);
     let response = http.get(&path).bearer_auth(&auth.owner).send().await?;
     assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(response.headers()["location"], format!("/v1/boards/{b}/issues/1"));
+    assert_eq!(response.headers()["location"], format!("/v1alpha1/boards/{b}/issues/1"));
     let denied = http.get(&path).bearer_auth(&auth.observer).send().await?;
     assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
     assert!(denied.headers().get("location").is_none());
@@ -634,7 +663,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         ErrorCode::NotFound
     );
     let metadata = http
-        .get(format!("{endpoint}/v1/boards/{b}/issues/1"))
+        .get(format!("{endpoint}/v1alpha1/boards/{b}/issues/1"))
         .bearer_auth(&auth.observer)
         .send()
         .await?
@@ -643,7 +672,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         .await?;
     assert!(!metadata.contains(&a));
     assert!(metadata.contains("report.txt"));
-    let download = format!("{endpoint}/v1/boards/{b}/issues/1/attachments/1/download");
+    let download = format!("{endpoint}/v1alpha1/boards/{b}/issues/1/attachments/1/download");
     assert_eq!(
         http.get(&download)
             .bearer_auth(&auth.observer)
@@ -685,7 +714,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         sdk.get_artifact_media(media(&b)).await.unwrap_err().code,
         ErrorCode::NotFound
     );
-    let base = format!("{endpoint}/v1/boards/{b}");
+    let base = format!("{endpoint}/v1alpha1/boards/{b}");
     let current = format!("{base}/issues/1");
     let as_owner = |url: String| http.get(url).bearer_auth(&auth.owner);
     let create = |url: String, value: serde_json::Value| http.post(url).bearer_auth(&auth.owner).json(&value);
@@ -707,7 +736,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     .error_for_status()?;
     let note:serde_json::Value = create(format!("{current}/artifacts"), serde_json::json!({"name":"Confidential fixture","body":"Original","attachments":[{"name":"draft.gif","content":"R0lGODlh"}]})).send().await?.error_for_status()?.json().await?;
     let comment: serde_json::Value = create(
-        format!("{base}/threads/{}/messages:write", made.id),
+        format!("{base}/threads/{}/messages:write", made.thread_id),
         serde_json::json!({"reply":{"content":{"markdown":"Fixture reply"}}}),
     )
     .send()
@@ -755,7 +784,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         format!("{current}/attachments/1"),
         format!("{base}/issue-comments/{}", comment["messageId"].as_str().unwrap()),
         format!("{base}/events/{}", comment["cursor"].as_str().unwrap()),
-        format!("{base}/threads/{}", made.id),
+        format!("{base}/threads/{}", made.thread_id),
     ] {
         assert!(
             as_owner(url.clone()).send().await?.status().is_client_error(),
@@ -780,6 +809,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     ] {
         let page = as_owner(url).send().await?.error_for_status()?.text().await?;
         assert!(!page.contains(&made.id));
+        assert!(!page.contains(&made.thread_id));
         assert!(!page.contains("Fixture reply"));
     }
     for (url, request) in [
@@ -791,6 +821,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     ] {
         let page = create(url, request).send().await?.error_for_status()?.text().await?;
         assert!(!page.contains(&made.id));
+        assert!(!page.contains(&made.thread_id));
         assert!(!page.contains("Confidential fixture"));
     }
     let next = create(

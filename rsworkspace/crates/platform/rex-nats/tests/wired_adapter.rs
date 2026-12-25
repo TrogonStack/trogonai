@@ -532,6 +532,14 @@ fn error_info(error: &ReplyServiceError) -> ErrorInfo {
         .expect("ErrorInfo")
 }
 
+async fn subscribe_confirmed(client: &async_nats::Client, subject: &'static str) -> async_nats::Subscriber {
+    let subscription = client.subscribe(subject).await.expect("subscription");
+    trogon_nats::test_support::confirm_subscribed(client)
+        .await
+        .expect("confirm subscription");
+    subscription
+}
+
 async fn wait_for_sessions(client: &async_nats::Client, expected: &[&str]) -> ListSessionsResponse {
     timeout(BOUND, async {
         loop {
@@ -646,11 +654,7 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
     assert_eq!(event.len(), 1);
     assert_eq!(event[0].rex_event_seq, Some(1));
 
-    let mut invalidations = caller
-        .subscribe("rex.v1.host.host-a.signals.screen_invalidated")
-        .await
-        .expect("invalidation subscription");
-    caller.flush().await.expect("flush");
+    let mut invalidations = subscribe_confirmed(&caller, "rex.v1.host.host-a.signals.screen_invalidated").await;
     let redraw = json!({
         "type": "session_event",
         "payload": {
@@ -898,8 +902,15 @@ async fn round2_reconnect_refreshes_discovery_and_host_status() {
         .expect("adapter run");
 }
 
+#[path = "wired_adapter/real_rex_tests.rs"]
+mod real_rex_tests;
+#[path = "wired_adapter/startup_telemetry.rs"]
+mod startup_telemetry;
+#[path = "wired_adapter/subscription_readiness_tests.rs"]
+mod subscription_readiness_tests;
+
 #[tokio::test]
-async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
+async fn rex_contract_startup_exports_failed_stream_validation_before_connecting_to_rex() {
     let server = Broker::start().await;
     let rex = FakeRex::start();
     let result = timeout(
@@ -911,6 +922,7 @@ async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
     assert!(
         matches!(result, Err(rex_nats::AdapterError::Stream(rex_nats::StreamValidationError::Missing(name))) if name == "REX_EVENTS")
     );
+    startup_telemetry::assert_validation_failure_exported(&server, &rex.socket_path).await;
     assert_eq!(rex.connections.load(Ordering::Acquire), 0);
 }
 
