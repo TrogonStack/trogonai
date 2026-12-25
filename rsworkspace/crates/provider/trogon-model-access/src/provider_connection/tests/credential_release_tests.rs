@@ -332,11 +332,6 @@ async fn applies_provider_specific_authorization_headers_without_fallback() {
             "authorization",
             "Splunk provider-key",
         ),
-        (
-            v1alpha1::AuthorizationScheme::CloudflareAiGateway,
-            "cf-aig-authorization",
-            "Bearer provider-key",
-        ),
     ] {
         let pinned = pinned_binding(tenant(), "binding-1");
         let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
@@ -427,7 +422,6 @@ async fn rejects_invalid_bytes_for_provider_specific_authorization_headers() {
     for scheme in [
         v1alpha1::AuthorizationScheme::XGoogApiKey,
         v1alpha1::AuthorizationScheme::HecToken,
-        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
     ] {
         let pinned = pinned_binding(tenant(), "binding-1");
         let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
@@ -458,13 +452,90 @@ async fn rejects_invalid_bytes_for_provider_specific_authorization_headers() {
                 v1alpha1::AuthorizationScheme::HecToken => {
                     matches!(result, Err(ModelCredentialReleaseError::InvalidHecHeader))
                 }
-                v1alpha1::AuthorizationScheme::CloudflareAiGateway => {
-                    matches!(result, Err(ModelCredentialReleaseError::InvalidCloudflareHeader))
-                }
                 _ => false,
             };
             assert!(expected, "{scheme:?} {material:?}");
         }
+    }
+}
+
+#[tokio::test]
+async fn a_cloudflare_ai_gateway_token_is_never_requested_from_custody() {
+    const ENDPOINT: &str =
+        "https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/reviewed-gateway/openai";
+    for (protocol, path) in [
+        (v1alpha1::ProviderProtocol::OpenaiChatCompletions, "/chat/completions"),
+        (v1alpha1::ProviderProtocol::OpenaiResponses, "/responses"),
+    ] {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let registration = routed_registration(
+            ENDPOINT,
+            CUSTODY_REF,
+            v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+            "openai",
+            &[protocol],
+        );
+        let mappings = || {
+            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap()
+        };
+        let fake = FakeSecretsService::new();
+        let approved = format!("{ENDPOINT}{path}").parse::<Uri>().unwrap();
+        let request = || Request::post(approved.clone()).body(Body::empty()).unwrap();
+
+        let service = release_service(&fake, mappings());
+        let state = active(&registration);
+        assert!(
+            matches!(
+                service
+                    .authorize_request(&pinned, &state, &approved, correlation_id(), request())
+                    .await,
+                Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+            ),
+            "{protocol:?} inference",
+        );
+        let pin = (CredentialVersion::new(1).unwrap(), &Sha256Digest::of(b"fixture"));
+        assert!(
+            matches!(
+                service
+                    .authorize_pinned_request(&pinned, &state, &approved, correlation_id(), request(), pin)
+                    .await,
+                Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+            ),
+            "{protocol:?} pinned inference",
+        );
+
+        let validator = RuntimeService::new(&RuntimeServiceId::new("model-validator").unwrap()).unwrap();
+        let model = RuntimeService::new(&RuntimeServiceId::new("model-access").unwrap()).unwrap();
+        let validation = ModelCredentialValidation::new(
+            mappings(),
+            ReleaseClient::new(
+                fake.clone(),
+                FixedEpochClock::from_secs(NOW),
+                ReleaseClientConfig::new(validator, fake.service_xkey()),
+            ),
+            &model,
+        )
+        .unwrap();
+        let state = pending(&registration);
+        assert!(
+            matches!(
+                validation
+                    .authorize_request(&pinned, &state, &approved, correlation_id(), request())
+                    .await,
+                Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+            ),
+            "{protocol:?} validation",
+        );
+        assert!(
+            matches!(
+                validation
+                    .authorize_versioned_request(&pinned, &state, &approved, correlation_id(), request())
+                    .await,
+                Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+            ),
+            "{protocol:?} versioned validation",
+        );
+        assert!(fake.received().is_empty(), "{protocol:?}");
     }
 }
 

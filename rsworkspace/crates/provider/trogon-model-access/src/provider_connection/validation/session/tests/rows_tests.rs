@@ -6,6 +6,7 @@ use super::{
     *,
 };
 use crate::provider_connection::tests::{registered_event, revoked_event};
+use crate::test_registration::digest_for;
 
 struct Row {
     registration: v1alpha1::ProviderConnectionRegistration,
@@ -20,7 +21,11 @@ impl Row {
 
     /// Both the connection and the plan agree on `model`, so only the row can refuse it.
     fn with_model(endpoint: Endpoint, model: &str) -> Self {
-        let registration = registration_for_model(endpoint, model, "secret-reference");
+        Self::with_registration(endpoint, registration_for_model(endpoint, model, "secret-reference"))
+    }
+
+    fn with_registration(endpoint: Endpoint, registration: v1alpha1::ProviderConnectionRegistration) -> Self {
+        let model = &registration.configuration.allowed_models[0].identifier.value;
         let binding = &registration.initial_binding;
         let route = serde_json::from_value(serde_json::json!({
             "providerModel":{"value":model},
@@ -146,5 +151,54 @@ fn each_reviewed_row_needs_an_active_connection_binding_and_routing_policy() {
                 v1alpha1::ProviderRoutingEligibility::Disabled.into();
         });
         assert!(row.admit(&row.route, &disabled).is_none(), "{endpoint:?}");
+    }
+}
+
+/// The same OpenAI row with Cloudflare AI Gateway in front of it, for the two ways one
+/// stored key can be declared: the upstream OpenAI key, or the gateway token.
+fn fronted_by_cloudflare(
+    endpoint: Endpoint,
+    authorization: v1alpha1::AuthorizationScheme,
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = registration_for_model(endpoint, ProviderWire(endpoint).model(), "secret-reference");
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
+        Box::new(v1alpha1::NetworkEndpoint {
+            base_url: "https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/reviewed-gateway/openai"
+                .to_owned(),
+        }),
+    ));
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(digest_for(&registration.configuration_bytes));
+    registration.configuration = MessageField::some(configuration);
+
+    let mut binding = registration.initial_binding.take().unwrap();
+    let mut configuration = binding.configuration.take().unwrap();
+    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(stored)) =
+        configuration.authentication.as_mut()
+    else {
+        panic!("the fixture uses a stored API key");
+    };
+    stored.authorization = authorization.into();
+    binding.configuration_bytes = configuration.encode_to_vec();
+    binding.configuration_digest = MessageField::some(digest_for(&binding.configuration_bytes));
+    binding.configuration = MessageField::some(configuration);
+    registration.initial_binding = MessageField::some(binding);
+    registration
+}
+
+#[test]
+fn an_openai_row_fronted_by_cloudflare_ai_gateway_is_not_admitted() {
+    for endpoint in [Endpoint::OpenAi, Endpoint::OpenAiChatCompletions] {
+        for authorization in [
+            v1alpha1::AuthorizationScheme::BearerToken,
+            v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+        ] {
+            let row = Row::with_registration(endpoint, fronted_by_cloudflare(endpoint, authorization));
+            assert!(
+                row.admit(&row.route, &row.active).is_none(),
+                "{endpoint:?} {authorization:?}"
+            );
+        }
     }
 }

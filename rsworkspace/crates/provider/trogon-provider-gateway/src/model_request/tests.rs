@@ -498,6 +498,90 @@ fn google_protocols_cannot_fall_through_to_a_reviewed_gateway_driver() {
 }
 
 #[test]
+fn openai_fronted_by_cloudflare_ai_gateway_has_no_configured_driver() {
+    let state = |protocol: Protocol, scheme: Scheme| {
+        let authentication = v1alpha1::StoredApiKeyAuthentication {
+            authorization: EnumValue::from(scheme),
+            ..Default::default()
+        };
+        ProviderConnectionState::from(state_v1::State {
+            state: Some(state_v1::state::State::Present(Box::new(
+                state_v1::ProviderConnection {
+                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                        ..Default::default()
+                    }),
+                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                        provider: MessageField::some(v1alpha1::ProviderId {
+                            value: "openai".to_owned(),
+                        }),
+                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                                v1alpha1::NetworkEndpoint {
+                                    base_url: "https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/reviewed-gateway/openai".to_owned(),
+                                },
+                            ))),
+                        }),
+                        allowed_models: vec![v1alpha1::ProviderModelOffering {
+                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                                value: "gpt-4.1-2025-04-14".to_owned(),
+                            }),
+                            ..Default::default()
+                        }],
+                        supported_protocols: vec![EnumValue::from(protocol)],
+                        open_ai_output_limit_field: Some(EnumValue::from(
+                            v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens,
+                        )),
+                        ..Default::default()
+                    }),
+                    bindings: vec![state_v1::BindingState {
+                        lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                        binding: MessageField::some(v1alpha1::CredentialBinding {
+                            configuration: MessageField::some(v1alpha1::CredentialBindingConfiguration {
+                                authentication: Some(
+                                    v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                                        authentication,
+                                    )),
+                                ),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }),
+                    }],
+                    ..Default::default()
+                },
+            ))),
+        })
+    };
+
+    let model = "gpt-4.1-2025-04-14";
+    let chat = chat_completions::request_body(
+        model,
+        "hello",
+        16,
+        chat_completions::OutputLimitField::MaxCompletionTokens,
+    )
+    .unwrap();
+    let responses = br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello"}"#.to_vec();
+    for (protocol, body) in [
+        (Protocol::OpenaiChatCompletions, chat),
+        (Protocol::OpenaiResponses, responses),
+    ] {
+        for scheme in [Scheme::BearerToken, Scheme::CloudflareAiGateway] {
+            assert!(
+                matches!(
+                    request_endpoint(&state(protocol, scheme), model, &body),
+                    Err(ModelRequestError::RouteDenied)
+                ),
+                "{protocol:?} {scheme:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
     let supports = |provider: &str, protocol: Protocol, scheme: Scheme| {
         let authentication = v1alpha1::StoredApiKeyAuthentication {

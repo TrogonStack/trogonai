@@ -180,7 +180,7 @@ runtime paths and do not change the managed status above.
 | `x-api-key` | `MVP runtime` | Anthropic Messages uses a sensitive `x-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to other compatible providers |
 | `x-goog-api-key` | `MVP runtime` | Gemini `generateContent` uses a sensitive `x-goog-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence. Google `generateContent` and `rawPredict` remain refused until their provider compatibility is approved |
 | HEC token | `Not applicable` | Typed release can present `Authorization: Splunk <value>`, but HEC ingests event envelopes or raw telemetry and has no model protocol, model catalog or Session response contract. Managed model admission remains refused | Keep HEC in a separate event-ingestion integration. Do not add it to the managed model matrix without a distinct product contract |
-| Cloudflare AI Gateway | `Partial` | Typed release can present `cf-aig-authorization: Bearer <value>`, but no managed gateway row exists. Cloudflare paths may also require an upstream provider key, and BYOK or Unified Billing changes that custody contract | Select one exact gateway mode, then add account and gateway fields, endpoint policy, single- or dual-secret custody, provider drivers and lifecycle evidence |
+| Cloudflare AI Gateway | `Not implemented`, refused | None. Credential release, validation, Session admission and the gateway operator command refuse it | Add a binding that names both secrets, then endpoint policy, custody, driver and evidence as listed under [Cloudflare AI Gateway boundary](#cloudflare-ai-gateway-boundary) |
 
 The authorization enum in
 `proto/trogonai/model_access/provider_connections/v1alpha1/protocol.proto:29-39`
@@ -196,38 +196,66 @@ presence in this table does not admit a provider route.
 | `x-api-key` | `x-api-key: <value>` |
 | `x-goog-api-key` | `x-goog-api-key: <value>` |
 | HEC token | `Authorization: Splunk <value>` |
-| Cloudflare AI Gateway | `cf-aig-authorization: Bearer <value>` |
 
 Custody inventory resolves a stored key only when the connection names one
 reviewed provider and protocol that accept its scheme. Credential release
-repeats that check for bearer, `x-api-key` and `x-goog-api-key` before it
-contacts custody. For every scheme, release then refuses material that is not
+repeats that check for bearer, `x-api-key`, `x-goog-api-key` and Cloudflare AI
+Gateway before it contacts custody, so a Cloudflare gateway token is never
+requested. For every scheme it presents, release then refuses material that is not
 printable ASCII without spaces, the same rule enrollment applies. These refusals
 are covered locally and are not hosted provider evidence.
 
-### HEC and Cloudflare disposition
+### HEC disposition
 
 Splunk HEC is an event-ingestion API, not a model-provider protocol. Its
 `Authorization: Splunk <token>` header is useful for a separate telemetry
 integration, but its event and raw-body endpoints, acknowledgement polling and
 metadata rules do not define a model request or response. The managed model
 gateway therefore refuses HEC routes even though the typed release layer keeps
-the wire presentation available for a future event integration.
+the wire presentation available for a future event integration. HEC remains a
+separate integration decision.
 
-Cloudflare AI Gateway can front provider-native OpenAI paths such as
-`https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai`, where
-the gateway token uses `cf-aig-authorization: Bearer <token>`. A request may
-also need the upstream provider's `Authorization: Bearer` key. BYOK and Unified
-Billing remove that requirement, so a generic one-secret provider binding
-cannot safely choose the account, gateway, provider, billing mode or credential
-precedence. Cloudflare stays fail-closed until one mode receives typed fields,
-an endpoint inventory, a model catalog, a custody plan and a provider-specific
-driver.
+### Cloudflare AI Gateway boundary
 
-The Cloudflare references are the
-[provider usage](https://developers.cloudflare.com/ai-gateway/usage/providers/openai/)
-and [authentication](https://developers.cloudflare.com/ai-gateway/configuration/authentication/)
-documentation. HEC remains a separate integration decision.
+No Cloudflare AI Gateway mode is supported, neither with a stored OpenAI key nor
+with a stored gateway token. The provider-native OpenAI endpoint is
+`https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai`. The
+gateway token goes in `cf-aig-authorization`, and the OpenAI key, when the
+request carries one, goes in `Authorization`. Cloudflare uses a key on the
+request first, then a key stored at Cloudflare, then Unified Billing.
+
+`StoredApiKeyAuthentication` holds one `SecretRef`, which is not enough:
+
+| What the one secret would be | Why it is refused |
+| --- | --- |
+| The gateway token, with the OpenAI key stored at Cloudflare | The OpenAI account that serves and bills the request is Cloudflare configuration. It can change without a new connection digest, and custody cannot pin, rotate or revoke it. [ADR 0032](../adr/0032-model-route-and-credential-binding.md) makes one connection one security and billing boundary |
+| The gateway token, with Unified Billing | Cloudflare credentials serve the request and Cloudflare bills it. No tenant provider credential is bound |
+| The OpenAI key alone | It works only on a gateway without authentication, which anyone holding the URL can send requests through |
+
+The one mode that stays inside the current custody rules sends both headers, so
+Cloudflare consults neither its stored keys nor Unified Billing. Supporting it
+needs all of the following, and none exists:
+
+- A managed binding with two distinct `SecretRef` values, one for the gateway
+  token and one for the OpenAI key.
+- Account and gateway identifiers as typed, reviewed endpoint values.
+- A release policy for each key that names `gateway.ai.cloudflare.com`. The
+  OpenAI key enrolled for `api.openai.com` is not released to another host.
+- A validation receipt that pins both credential versions.
+- A Chat Completions driver that fixes `cf-aig-skip-cache: true` and
+  `cf-aig-max-attempts: 1`, so a reply is neither served from cache nor retried
+  behind the Session, and that decides what Cloudflare may log through
+  `cf-aig-collect-log-payload`.
+
+An OpenAI connection whose endpoint is a Cloudflare URL cannot be activated or
+dispatched, because every reviewed OpenAI route pins `https://api.openai.com/v1`.
+Registration still stores it, since registration does not prove a route.
+
+The Cloudflare references are
+[authentication](https://developers.cloudflare.com/ai-gateway/configuration/authentication/),
+[OpenAI usage](https://developers.cloudflare.com/ai-gateway/usage/providers/openai/),
+[stored keys](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/)
+and [credential precedence](https://developers.cloudflare.com/ai-gateway/features/unified-billing/).
 
 ## Protocols
 
@@ -274,11 +302,12 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 
 - [x] Replace bearer-only extraction with a typed credential presentation and release plan for bearer and `x-api-key`.
 - [x] Wire `x-api-key` through the typed release layer and local custody inventory tests.
-- [x] Define and test exact injection behavior for `x-goog-api-key`, HEC and Cloudflare AI Gateway.
+- [x] Define and test exact injection behavior for `x-goog-api-key` and HEC.
+- [x] Refuse Cloudflare AI Gateway at credential release before custody is contacted.
 - [x] Add the reviewed Anthropic Messages static enrollment policy for `x-api-key`.
 - [x] Admit `x-api-key` and `x-goog-api-key` through compatible custody inventory, enrollment and provider drivers.
 - [x] Keep HEC outside managed model-route admission. Its typed release presentation remains available only for a future event-ingestion integration.
-- [ ] Approve one Cloudflare AI Gateway mode and admit it through compatible custody inventory, endpoint policy and a provider or gateway driver.
+- [ ] Decide whether to build the two-key Cloudflare AI Gateway mode described under [Cloudflare AI Gateway boundary](#cloudflare-ai-gateway-boundary).
 - [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
 - [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
@@ -286,7 +315,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Prove that custody refuses a rotated key for bearer, `x-api-key` and `x-goog-api-key`, through the managed Session and against OpenBao.
 - [x] Map deleted or destroyed OpenBao static versions to fail-closed outcomes across release (explicit `VersionUnreadable` denial), refresh (`Denied`), and candidate-material reconciliation (`Integrity` while recording `Unavailable`).
 - [ ] Implement validated rotation behind one secret reference. Enrollment records only the first version of a key, so a replaced key is refused and never becomes releasable.
-- [ ] Enforce provider and protocol compatibility for HEC and Cloudflare AI Gateway once either has a reviewed route. Custody inventory and route admission refuse both until then.
+- [ ] Enforce provider and protocol compatibility at release for HEC once it has a reviewed route. Custody inventory and route admission refuse it until then.
 
 ### Authentication modes
 
