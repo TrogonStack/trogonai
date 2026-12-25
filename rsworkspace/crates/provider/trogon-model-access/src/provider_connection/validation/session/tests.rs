@@ -2,6 +2,8 @@ mod completions_tests;
 mod history;
 mod managed;
 mod plan;
+mod provider_wire;
+mod rows_tests;
 
 use std::sync::Arc;
 
@@ -19,13 +21,12 @@ use uuid::Uuid;
 use super::super::{
     PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS,
     issuer::{
-        OpenAiResponsesValidator,
-        tests::{BEDROCK_HOST, invoke_model_registration, local_probe, local_tls_fixture, validator_registration},
+        Endpoint, OpenAiResponsesValidator,
+        tests::{fixture_approval, local_probe, local_tls_fixture, validator_registration},
     },
 };
 use super::*;
 use crate::provider_connection::{
-    anthropic,
     commands::{ActivateProviderConnection, RevokeProviderConnection},
     constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS},
     credential_release::{ModelCredentialMapping, credential_digest},
@@ -42,22 +43,32 @@ const AUTHORITY_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 #[tokio::test]
 async fn managed_session_requires_signed_ready_and_live_provider_authority() {
-    managed_session(None, "gpt-4.1-2025-04-14").await;
+    managed_session(None, Endpoint::OpenAi).await;
 }
 
 #[tokio::test]
 async fn managed_session_bedrock_converse_uses_validated_custody_and_records_completion() {
-    managed_session(None, bedrock::MODEL).await;
+    managed_session(None, Endpoint::BedrockEast).await;
 }
 
 #[tokio::test]
 async fn managed_session_bedrock_invoke_model_uses_validated_custody_and_records_completion() {
-    managed_session_over(None, bedrock::MODEL, true).await;
+    managed_session(None, Endpoint::BedrockEastInvokeModel).await;
 }
 
 #[tokio::test]
-async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody() {
-    managed_session(None, "claude-sonnet-4-5-20250929").await;
+async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody_and_records_completion() {
+    managed_session(None, Endpoint::AnthropicMessages).await;
+}
+
+#[tokio::test]
+async fn managed_session_chat_completions_uses_validated_custody_and_records_completion() {
+    managed_session(None, Endpoint::OpenAiChatCompletions).await;
+}
+
+#[tokio::test]
+async fn managed_session_gemini_uses_validated_x_goog_api_key_custody_and_records_completion() {
+    managed_session(None, Endpoint::GoogleGemini).await;
 }
 
 #[test]
@@ -152,15 +163,13 @@ async fn managed_session_delivers_through_bound_guest() {
     let bytes = std::fs::read(path).unwrap();
     assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());
     let guest = Arc::new(ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap());
-    managed_session(Some(guest.clone()), bedrock::MODEL).await;
-    managed_session(Some(guest), "gpt-4.1-2025-04-14").await;
+    managed_session(Some(guest.clone()), Endpoint::BedrockEast).await;
+    managed_session(Some(guest), Endpoint::OpenAi).await;
 }
 
-async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
-    managed_session_over(guest, model, false).await;
-}
-
-async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str, invoke: bool) {
+async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint) {
+    let row = provider_wire::ProviderWire(endpoint);
+    let (model, host) = (row.model(), row.host());
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -187,35 +196,8 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
     let management = ProviderConnectionManagement::open(js.clone(), stream, prefix)
         .await
         .unwrap();
-    let (host, base_url, protocol) = if model == bedrock::MODEL {
-        (
-            BEDROCK_HOST,
-            bedrock::base_url("us-east-1").unwrap(),
-            if invoke {
-                "PROVIDER_PROTOCOL_BEDROCK_MODEL_INVOKE"
-            } else {
-                "PROVIDER_PROTOCOL_BEDROCK_CONVERSE"
-            },
-        )
-    } else if model.starts_with("claude-") {
-        (
-            "api.anthropic.com",
-            anthropic::BASE_URL,
-            "PROVIDER_PROTOCOL_ANTHROPIC_MESSAGES",
-        )
-    } else {
-        (
-            "api.openai.com",
-            "https://api.openai.com/v1",
-            "PROVIDER_PROTOCOL_OPENAI_RESPONSES",
-        )
-    };
     let reference = "A".repeat(43);
-    let registration = if invoke {
-        invoke_model_registration(&reference)
-    } else {
-        validator_registration(model, &reference)
-    };
+    let registration = validator_registration(endpoint, &reference);
     let project = &registration.configuration.parent.value;
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = &registration.initial_binding;
@@ -228,7 +210,7 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
     let version = custody.version;
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},
-        "protocol":protocol,
+        "protocol":row.protocol(),
         "catalogPin":registration.configuration.allowed_models[0].catalog_pin.as_option().unwrap(),
         "connectionId":registration.id.as_option().unwrap(),
         "connectionConfigurationDigest":registration.configuration_digest.as_option().unwrap(),
@@ -257,22 +239,11 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
         credential.clone(),
     )
     .unwrap();
-    let digest = Sha256Digest::of(b"catalog definition");
-    let approved = if invoke {
-        ApprovedModel::bedrock_invoke_model("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
-    } else if model == bedrock::MODEL {
-        ApprovedModel::bedrock("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
-    } else if model.starts_with("claude-") {
-        ApprovedModel::anthropic(model.into(), "claude-sonnet".into(), "1".into(), digest)
-    } else {
-        ApprovedModel::new(model.into(), "gpt-4.1".into(), "1".into(), digest)
-    }
-    .unwrap();
     let validator = OpenAiResponsesValidator::new(
         management.clone(),
         routes.stores.receipts.clone(),
         custody.validator(ModelCredentialMappings::new([mapping]).unwrap()),
-        approved,
+        fixture_approval(endpoint),
     );
     let validation = CommandId::new(Uuid::new_v4());
     let receipt = local_probe(
@@ -331,7 +302,7 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
     ));
     routes.stores.inventory.publish(serde_json::from_value(serde_json::json!({
         "tenant":tenant.as_str(),"secret_ref":reference,"parent_node_id":project,"provider_id":registration.configuration.provider.value,
-        "base_url":base_url,"credential_owner":project,"credential_id":credential.credential_id().to_string()
+        "base_url":endpoint.base_url(),"credential_owner":project,"credential_id":credential.credential_id().to_string()
     })).unwrap()).await.unwrap();
     session.check_authority(&mut routes).await;
     let routes = Arc::new(routes);
@@ -343,7 +314,7 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
         routes.check_binding("another", &route).await,
         Err(SessionRouteError::Route)
     ));
-    for mutation in 0..9 {
+    for mutation in 0..8 {
         let mut other = route.clone();
         match mutation {
             0 => other.provider_model.get_or_insert_default().value = "gpt-4.1-2025-04-15".into(),
@@ -360,19 +331,6 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
             4 => other.credential_binding_id.get_or_insert_default().value = "other".into(),
             5 => other.protocol = None,
             6 => other.provider_subject.get_or_insert_default().value = "unexpected".into(),
-            7 => {
-                other.protocol = Some(
-                    // The other Bedrock API needs its own registration, validation and grant.
-                    if invoke {
-                        ProviderProtocol::BedrockConverse
-                    } else if model == bedrock::MODEL {
-                        ProviderProtocol::BedrockModelInvoke
-                    } else {
-                        ProviderProtocol::BedrockConverse
-                    }
-                    .into(),
-                )
-            }
             _ => other.connection_id.get_or_insert_default().value = "other".into(),
         }
         assert!(
@@ -380,13 +338,18 @@ async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str,
             "mutation {mutation}"
         );
     }
-    if model.starts_with("claude-") {
-        custody.shutdown().await;
-        session.history.cancel().await;
-        return;
+    // Another reviewed API needs its own registration, validation and grant.
+    for other in provider_wire::REVIEWED.into_iter().chain([Endpoint::OpenAi]) {
+        if other != endpoint {
+            let mut route = route.clone();
+            route.protocol = Some(provider_wire::ProviderWire(other).protocol().into());
+            assert!(matches!(
+                routes.check_binding(project, &route).await,
+                Err(SessionRouteError::Route)
+            ));
+        }
     }
-    let name = format!("{}/{model}", registration.configuration.provider.value);
-    session.history.write_turns(&name).await;
+    session.history.write_turns(&row.model_name()).await;
     session
         .check_grants(&routes, &custody, model, async {
             management

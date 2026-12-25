@@ -1,9 +1,8 @@
 mod dispatch;
 pub(super) mod harness;
+mod rows;
 
-use super::*;
-
-use super::ApprovedPrimaryAccess as Policy;
+use super::{ApprovedPrimaryAccess as Policy, provider_wire::ProviderWire, *};
 
 fn invocation() -> PrimaryInvocation<'static> {
     PrimaryInvocation {
@@ -56,67 +55,12 @@ pub(super) async fn check_grants(
     assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
     policy.deadline = Instant::now() + AUTHORITY_LIFETIME;
 
-    let grant = issue(&policy).await.unwrap();
-    if policy.model == bedrock::MODEL {
-        let wrong_profile = invocation();
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &wrong_profile)
-            .await
-            .unwrap();
-        assert!(matches!(
-            grant.admit(&wrong_profile, &proof).await,
-            Err(GrantError::Request)
-        ));
-        let id = grant.primary_invocation_id("same-grant").unwrap();
-        // A signed body for the other Bedrock API cannot spend this grant.
-        let mut other_api = policy.driver.clone();
-        other_api.driver_id = Some(
-            if plan::invokes_model(&policy.driver) {
-                "converse"
-            } else {
-                "invoke-model"
-            }
-            .into(),
-        );
-        let foreign = plan::bedrock_wire(&other_api, "test").1;
-        let foreign = PrimaryInvocation { id, body: &foreign };
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &foreign)
-            .await
-            .unwrap();
-        assert!(matches!(grant.admit(&foreign, &proof).await, Err(GrantError::Request)));
-        let body = plan::bedrock_wire(&policy.driver, "different").1;
-        let changed = PrimaryInvocation { id, body: &body };
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &changed)
-            .await
-            .unwrap();
-        assert!(matches!(grant.admit(&changed, &proof).await, Err(GrantError::Denied)));
-        custody.assert_only_validation();
-        harness::check_backend(session, routes, &policy, custody).await;
-        // Provider grants are capped, and the checks above can outlast the first one.
-        let grant = issue(&policy).await.unwrap();
-        let body = plan::bedrock_wire(&policy.driver, "test").1;
-        let request = PrimaryInvocation { id, body: &body };
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &request)
-            .await
-            .unwrap();
-        revoke.await;
-        assert!(matches!(
-            grant.admit(&request, &proof).await,
-            Err(GrantError::Route(SessionRouteError::Route))
-        ));
-        assert!(matches!(
-            issue(&policy).await,
-            Err(GrantError::Route(SessionRouteError::Route))
-        ));
+    let row = ProviderWire::for_driver(&policy.driver);
+    if row.0 != Endpoint::OpenAi {
+        rows::check(session, routes, &policy, &model_owner, custody, revoke).await;
         return;
     }
+    let grant = issue(&policy).await.unwrap();
     let other = issue(&policy).await.unwrap();
     assert!(matches!(
         grant.primary_invocation_id("no-input"),

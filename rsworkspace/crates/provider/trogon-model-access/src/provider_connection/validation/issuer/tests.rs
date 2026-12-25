@@ -25,7 +25,7 @@ use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
 use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
 use crate::provider_connection::tests::{register_command, registration};
-use crate::provider_connection::{anthropic, bedrock, chat_completions};
+use crate::provider_connection::{bedrock, chat_completions};
 
 #[test]
 fn anthropic_approval_uses_the_messages_model_validator() {
@@ -178,7 +178,7 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
     let receipts = ProviderValidationReceipts::open(&js).await.unwrap();
     let model = "gpt-4.1-2025-04-14";
     let reference = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let registration = validator_registration(model, reference);
+    let registration = validator_registration(Endpoint::OpenAi, reference);
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = registration.initial_binding.as_option().unwrap();
@@ -278,7 +278,7 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
         ));
         let (listener, connector, acceptor) = local_openai_fixture().await;
         let address = listener.local_addr().unwrap();
-        let serve = serve_probe(listener, acceptor, model, false, |bearer| !bearer.is_empty());
+        let serve = serve_probe(listener, acceptor, Endpoint::OpenAi, |bearer| !bearer.is_empty());
         let command = CommandId::new(Uuid::new_v4());
         let linked = std::cell::OnceCell::new();
         let probe = validator.probe_and_issue(
@@ -331,16 +331,9 @@ where
     N::RequestError: 'static,
 {
     let address = listener.local_addr().unwrap();
-    let model = &validator.approved.served_model;
-    let host = if model == bedrock::MODEL {
-        BEDROCK_HOST
-    } else if model.starts_with("claude-") {
-        "api.anthropic.com"
-    } else {
-        "api.openai.com"
-    };
-    let invoke = validator.approved.endpoint == Endpoint::BedrockEastInvokeModel;
-    let serve = serve_probe(listener, acceptor, model, invoke, matches);
+    let endpoint = validator.approved.endpoint;
+    let host = fixture_host(endpoint);
+    let serve = serve_probe(listener, acceptor, endpoint, matches);
     let checks = std::cell::Cell::new(0);
     let linked = std::cell::OnceCell::new();
     let probe = validator.probe_and_issue(
@@ -381,43 +374,74 @@ where
     }
 }
 
+/// The reviewed model each managed row is exercised with.
+pub(in crate::provider_connection::validation) fn fixture_model(endpoint: Endpoint) -> &'static str {
+    match endpoint {
+        Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1-2025-04-14",
+        Endpoint::AnthropicMessages => "claude-sonnet-4-5-20250929",
+        Endpoint::GoogleGemini => "gemini-2.5-flash",
+        Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => bedrock::MODEL,
+    }
+}
+
+pub(in crate::provider_connection::validation) fn fixture_host(endpoint: Endpoint) -> &'static str {
+    match endpoint {
+        Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "api.openai.com",
+        Endpoint::AnthropicMessages => "api.anthropic.com",
+        Endpoint::GoogleGemini => "generativelanguage.googleapis.com",
+        Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "bedrock-runtime.us-east-1.amazonaws.com",
+    }
+}
+
+/// The header that carries the released key, and the text in front of it.
+pub(in crate::provider_connection::validation) fn fixture_credential_header(
+    endpoint: Endpoint,
+) -> (&'static str, &'static str) {
+    match endpoint {
+        Endpoint::AnthropicMessages => ("x-api-key", ""),
+        Endpoint::GoogleGemini => ("x-goog-api-key", ""),
+        Endpoint::OpenAi
+        | Endpoint::OpenAiChatCompletions
+        | Endpoint::BedrockEast
+        | Endpoint::BedrockEastInvokeModel => ("authorization", "Bearer "),
+    }
+}
+
 pub(in crate::provider_connection::validation) fn validator_registration(
+    endpoint: Endpoint,
+    reference: &str,
+) -> v1alpha1::ProviderConnectionRegistration {
+    registration_for_model(endpoint, fixture_model(endpoint), reference)
+}
+
+pub(in crate::provider_connection::validation) fn registration_for_model(
+    endpoint: Endpoint,
     model: &str,
     reference: &str,
 ) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut configuration = registration.configuration.as_option().unwrap().clone();
-    if model == bedrock::MODEL {
-        configuration.provider.get_or_insert_default().value = "bedrock".into();
-        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::BedrockConverse.into()];
-        configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
-            Box::new(v1alpha1::NetworkEndpoint {
-                base_url: bedrock::base_url("us-east-1").unwrap().into(),
-            }),
-        ));
-        configuration.allowed_models[0]
-            .catalog_pin
-            .get_or_insert_default()
-            .version_ref
-            .get_or_insert_default()
-            .model_id = "nova-micro".into();
-    } else if model.starts_with("claude-") {
-        configuration.provider.get_or_insert_default().value = "anthropic".into();
-        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::AnthropicMessages.into()];
-        configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
-            Box::new(v1alpha1::NetworkEndpoint {
-                base_url: anthropic::BASE_URL.into(),
-            }),
-        ));
-        configuration.allowed_models[0]
-            .catalog_pin
-            .get_or_insert_default()
-            .version_ref
-            .get_or_insert_default()
-            .model_id = "claude-sonnet".into();
-    } else {
-        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
+    configuration.provider.get_or_insert_default().value = endpoint.provider_id().into();
+    configuration.supported_protocols = vec![endpoint.protocol().into()];
+    configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
+        Box::new(v1alpha1::NetworkEndpoint {
+            base_url: endpoint.base_url().into(),
+        }),
+    ));
+    configuration.open_ai_output_limit_field = (endpoint == Endpoint::OpenAiChatCompletions)
+        .then(|| v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens.into());
+    configuration.allowed_models[0]
+        .catalog_pin
+        .get_or_insert_default()
+        .version_ref
+        .get_or_insert_default()
+        .model_id = match endpoint {
+        Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1",
+        Endpoint::AnthropicMessages => "claude-sonnet",
+        Endpoint::GoogleGemini => "gemini-flash",
+        Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "nova-micro",
     }
+    .into();
     configuration.provider_subject = MessageField::none();
     configuration.allowed_models[0].identifier = MessageField::some(v1alpha1::ProviderModelIdentifier {
         value: model.to_owned(),
@@ -436,14 +460,44 @@ pub(in crate::provider_connection::validation) fn validator_registration(
     auth.secret_ref = MessageField::some(v1alpha1::SecretRef {
         value: reference.to_owned(),
     });
-    if model.starts_with("claude-") {
-        auth.authorization = v1alpha1::AuthorizationScheme::XApiKey.into();
+    auth.authorization = match endpoint {
+        Endpoint::AnthropicMessages => v1alpha1::AuthorizationScheme::XApiKey,
+        Endpoint::GoogleGemini => v1alpha1::AuthorizationScheme::XGoogApiKey,
+        Endpoint::OpenAi
+        | Endpoint::OpenAiChatCompletions
+        | Endpoint::BedrockEast
+        | Endpoint::BedrockEastInvokeModel => v1alpha1::AuthorizationScheme::BearerToken,
     }
+    .into();
     binding.configuration_bytes = configuration.encode_to_vec();
     binding.configuration_digest = MessageField::some(digest(&binding.configuration_bytes));
     binding.configuration = MessageField::some(configuration);
     registration.initial_binding = MessageField::some(binding);
     registration
+}
+
+/// The model owner's independent approval of the row's fixture registration.
+pub(in crate::provider_connection::validation) fn fixture_approval(endpoint: Endpoint) -> ApprovedModel {
+    let model = fixture_model(endpoint).to_owned();
+    let version = "1".to_owned();
+    let digest = Sha256Digest::of(b"catalog definition");
+    match endpoint {
+        Endpoint::OpenAi => ApprovedModel::new(model, "gpt-4.1".into(), version, digest),
+        Endpoint::OpenAiChatCompletions => ApprovedModel::openai_chat(
+            model,
+            "gpt-4.1".into(),
+            version,
+            digest,
+            chat_completions::OutputLimitField::MaxCompletionTokens,
+        ),
+        Endpoint::AnthropicMessages => ApprovedModel::anthropic(model, "claude-sonnet".into(), version, digest),
+        Endpoint::GoogleGemini => ApprovedModel::google_gemini(model, "gemini-flash".into(), version, digest),
+        Endpoint::BedrockEast => ApprovedModel::bedrock("us-east-1", model, "nova-micro".into(), version, digest),
+        Endpoint::BedrockEastInvokeModel => {
+            ApprovedModel::bedrock_invoke_model("us-east-1", model, "nova-micro".into(), version, digest)
+        }
+    }
+    .unwrap()
 }
 
 fn digest(bytes: &[u8]) -> Digest {
@@ -457,8 +511,6 @@ pub(in crate::provider_connection::validation) async fn local_openai_fixture()
 -> (TcpListener, TlsConnector, TlsAcceptor) {
     local_tls_fixture("api.openai.com").await
 }
-
-pub(in crate::provider_connection::validation) const BEDROCK_HOST: &str = "bedrock-runtime.us-east-1.amazonaws.com";
 
 pub(in crate::provider_connection::validation) async fn local_tls_fixture(
     host: &str,
@@ -483,26 +535,13 @@ pub(in crate::provider_connection::validation) async fn local_tls_fixture(
     )
 }
 
-/// The fixture registration moved from Converse to `InvokeModel`, nothing else changed.
-pub(in crate::provider_connection::validation) fn invoke_model_registration(
-    reference: &str,
-) -> v1alpha1::ProviderConnectionRegistration {
-    let mut registration = validator_registration(bedrock::MODEL, reference);
-    let mut configuration = registration.configuration.as_option().unwrap().clone();
-    configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::BedrockModelInvoke.into()];
-    registration.configuration_bytes = configuration.encode_to_vec();
-    registration.configuration_digest = MessageField::some(digest(&registration.configuration_bytes));
-    registration.configuration = MessageField::some(configuration);
-    registration
-}
-
 async fn serve_probe(
     listener: TcpListener,
     acceptor: TlsAcceptor,
-    model: &str,
-    invoke: bool,
+    endpoint: Endpoint,
     matches: impl FnOnce(&str) -> bool,
 ) {
+    let model = fixture_model(endpoint);
     let (socket, _) = listener.accept().await.unwrap();
     let mut stream = acceptor.accept(socket).await.unwrap();
     let mut received = Vec::new();
@@ -517,42 +556,32 @@ async fn serve_probe(
         assert!(received.len() < 4096);
     };
     let headers = std::str::from_utf8(&received[..header_end]).unwrap();
-    if model == bedrock::MODEL {
-        let operation = if invoke { "invoke" } else { "converse" };
-        assert!(headers.starts_with(&format!(
-            "POST /model/amazon.nova-micro-v1%3A0/{operation} HTTP/1.1\r\n"
-        )));
-        assert!(
-            headers
-                .lines()
-                .any(|line| line.eq_ignore_ascii_case(&format!("host: {BEDROCK_HOST}")))
-        );
-    } else if model.starts_with("claude-") {
-        assert!(headers.starts_with("POST /v1/messages HTTP/1.1\r\n"));
-        assert!(
-            headers
-                .lines()
-                .any(|line| { line.eq_ignore_ascii_case("anthropic-version: 2023-06-01") })
-        );
-    } else {
-        assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
-    }
-    let credential_header = if model.starts_with("claude-") {
-        "x-api-key"
-    } else {
-        "authorization"
+    let path = match endpoint {
+        Endpoint::OpenAi => "/v1/responses",
+        Endpoint::OpenAiChatCompletions => "/v1/chat/completions",
+        Endpoint::AnthropicMessages => "/v1/messages",
+        Endpoint::GoogleGemini => "/v1beta/models/gemini-2.5-flash:generateContent",
+        Endpoint::BedrockEast => "/model/amazon.nova-micro-v1%3A0/converse",
+        Endpoint::BedrockEastInvokeModel => "/model/amazon.nova-micro-v1%3A0/invoke",
     };
+    assert!(headers.starts_with(&format!("POST {path} HTTP/1.1\r\n")));
+    let has_header = |expected: &str| headers.lines().any(|line| line.eq_ignore_ascii_case(expected));
+    assert!(has_header(&format!("host: {}", fixture_host(endpoint))));
+    assert_eq!(
+        has_header("anthropic-version: 2023-06-01"),
+        endpoint == Endpoint::AnthropicMessages
+    );
+    let (credential_header, prefix) = fixture_credential_header(endpoint);
     let mut authorization = headers.lines().filter_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.eq_ignore_ascii_case(credential_header).then_some(value.trim())
     });
-    assert!(authorization.next().is_some_and(|header| {
-        model
-            .starts_with("claude-")
-            .then_some(header)
-            .or_else(|| header.strip_prefix("Bearer "))
+    assert!(
+        authorization
+            .next()
+            .and_then(|header| header.strip_prefix(prefix))
             .is_some_and(matches)
-    }));
+    );
     assert!(authorization.next().is_none());
     let length = headers
         .lines()
@@ -568,29 +597,56 @@ async fn serve_probe(
         body.extend(tail);
     }
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let response = if model == bedrock::MODEL {
-        assert_eq!(body["inferenceConfig"]["maxTokens"], MAX_OUTPUT_TOKENS);
-        assert_eq!(body["messages"][0]["role"], "user");
-        assert_eq!(body["messages"][0]["content"][0]["text"], "Reply with OK.");
-        assert_eq!(body["schemaVersion"].as_str(), invoke.then_some("messages-v1"));
-        serde_json::json!({
-            "output":{"message":{"role":"assistant","content":[{"text":"OK"}]}},
-            "stopReason":"end_turn","usage":{"inputTokens":4,"outputTokens":1,"totalTokens":5}
-        })
-    } else if model.starts_with("claude-") {
-        assert_eq!(body["model"], model);
-        assert_eq!(body["stream"], false);
-        assert_eq!(body["max_tokens"], MAX_OUTPUT_TOKENS);
-        serde_json::json!({
-            "id":"msg_fixture","type":"message","role":"assistant","model":model,"stop_reason":"end_turn","stop_sequence":null,
-            "content":[{"type":"text","text":"OK"}],"usage":{"input_tokens":4,"output_tokens":1}
-        })
-    } else {
-        assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
-        assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
-        assert_eq!(body["stream"], false);
-        assert_eq!(body["max_output_tokens"], MAX_OUTPUT_TOKENS);
-        serde_json::json!({"status": "completed", "model": model})
+    let response = match endpoint {
+        Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => {
+            assert_eq!(body["inferenceConfig"]["maxTokens"], MAX_OUTPUT_TOKENS);
+            assert_eq!(body["messages"][0]["role"], "user");
+            assert_eq!(body["messages"][0]["content"][0]["text"], "Reply with OK.");
+            assert_eq!(
+                body["schemaVersion"].as_str(),
+                (endpoint == Endpoint::BedrockEastInvokeModel).then_some("messages-v1")
+            );
+            serde_json::json!({
+                "output":{"message":{"role":"assistant","content":[{"text":"OK"}]}},
+                "stopReason":"end_turn","usage":{"inputTokens":4,"outputTokens":1,"totalTokens":5}
+            })
+        }
+        Endpoint::AnthropicMessages => {
+            assert_eq!(body["model"], model);
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["max_tokens"], MAX_OUTPUT_TOKENS);
+            serde_json::json!({
+                "id":"msg_fixture","type":"message","role":"assistant","model":model,"stop_reason":"end_turn","stop_sequence":null,
+                "content":[{"type":"text","text":"OK"}],"usage":{"input_tokens":4,"output_tokens":1}
+            })
+        }
+        Endpoint::GoogleGemini => {
+            assert_eq!(body["generationConfig"]["maxOutputTokens"], MAX_OUTPUT_TOKENS);
+            assert_eq!(body["contents"][0]["role"], "user");
+            assert_eq!(body["contents"][0]["parts"][0]["text"], "Reply with OK.");
+            serde_json::json!({
+                "candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],
+                "usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"totalTokenCount":5}
+            })
+        }
+        Endpoint::OpenAiChatCompletions => {
+            assert_eq!(body["model"], model);
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["max_completion_tokens"], MAX_OUTPUT_TOKENS);
+            assert!(body.get("max_tokens").is_none());
+            serde_json::json!({
+                "id":"chatcmpl-fixture","object":"chat.completion","model":model,
+                "choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}
+            })
+        }
+        Endpoint::OpenAi => {
+            assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
+            assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["max_output_tokens"], MAX_OUTPUT_TOKENS);
+            serde_json::json!({"status": "completed", "model": model})
+        }
     }
     .to_string();
     let headers = format!(

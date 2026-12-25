@@ -12,7 +12,7 @@ use trogon_session_plan::{
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
 
-use super::bedrock;
+use super::super::ProviderProtocol;
 
 fn digest(bytes: &[u8]) -> agent::Digest {
     agent::Digest {
@@ -37,14 +37,7 @@ fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
     }
 }
 
-pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
-    let name = if model == super::bedrock::MODEL {
-        "converse"
-    } else if model.starts_with("claude-") {
-        "messages"
-    } else {
-        "responses"
-    };
+fn named_driver(name: &str) -> plan::ModelDriverRef {
     plan::ModelDriverRef {
         driver_id: Some(name.into()),
         version: Some("1".into()),
@@ -53,34 +46,30 @@ pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
     }
 }
 
-/// The Bedrock model ID alone does not name the API, so the route's protocol does.
-pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDriverRef {
-    let invoke = route.protocol.and_then(|value| value.as_known()) == Some(super::ProviderProtocol::BedrockModelInvoke);
-    let mut driver = driver(&route.provider_model.value);
-    if invoke {
-        driver.driver_id = Some("invoke-model".into());
-        driver.definition_digest = digest(b"invoke-model").into();
-    }
-    driver
-}
-
-pub(super) fn invokes_model(driver: &plan::ModelDriverRef) -> bool {
-    driver.driver_id.as_deref() == Some("invoke-model")
-}
-
-/// The exact URI and body the selected Bedrock API must put on the wire.
-pub(super) fn bedrock_wire(driver: &plan::ModelDriverRef, text: &str) -> (axum::http::Uri, Vec<u8>) {
-    if invokes_model(driver) {
-        (
-            bedrock::invoke_model_uri(bedrock::BASE_URL, bedrock::MODEL).unwrap(),
-            bedrock::invoke_request_body(text, 4096).unwrap(),
-        )
+/// The driver for a personal route, whose model family selects the protocol.
+pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
+    named_driver(if model.starts_with("claude-") {
+        "messages"
     } else {
-        (
-            bedrock::converse_uri(bedrock::BASE_URL, bedrock::MODEL).unwrap(),
-            bedrock::request_body(text, 4096).unwrap(),
-        )
+        "responses"
+    })
+}
+
+/// A model ID alone does not name the API, so the route's protocol does.
+pub(super) fn driver_name(protocol: ProviderProtocol) -> &'static str {
+    match protocol {
+        ProviderProtocol::OpenaiResponses => "responses",
+        ProviderProtocol::OpenaiChatCompletions => "chat-completions",
+        ProviderProtocol::AnthropicMessages => "messages",
+        ProviderProtocol::GeminiGenerateContent => "generate-content",
+        ProviderProtocol::BedrockConverse => "converse",
+        ProviderProtocol::BedrockModelInvoke => "invoke-model",
+        other => panic!("no reviewed driver for {other:?}"),
     }
+}
+
+pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDriverRef {
+    named_driver(driver_name(route.protocol.and_then(|value| value.as_known()).unwrap()))
 }
 
 pub(super) fn managed(

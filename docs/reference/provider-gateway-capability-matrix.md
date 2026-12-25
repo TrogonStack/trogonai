@@ -32,14 +32,44 @@ table are refused until they receive their own driver and evidence.
 | Provider | Protocol | Endpoint, region and model scope | Authentication | Authorization | Status | Evidence boundary |
 | --- | --- | --- | --- | --- | --- | --- |
 | OpenAI | Responses | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming. Rotation or revocation fencing and hosted provider acceptance remain open |
-| OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation are locally covered. Hosted provider acceptance and broader Chat Completions features remain open |
-| Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and local fixtures. Hosted provider acceptance and broader Messages features remain open |
-| Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and managed dispatch are locally covered. Hosted provider acceptance remains open |
-| Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming lifecycle. Hosted provider acceptance remains open |
-| Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the managed Session lifecycle against a local TLS fixture. Hosted provider acceptance remains open |
+| OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation, and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Chat Completions features remain open |
+| Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Messages features remain open |
+| Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
+| Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
+| Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
 
 The two Bedrock rows do not share approvals, validation receipts, drivers or
 grants.
+
+### Managed Session grant evidence
+
+OpenAI Chat Completions, Anthropic Messages, Gemini `generateContent`, Bedrock
+Converse and Bedrock `InvokeModel` run the same managed Session scenario. It
+uses a real JetStream server, the credential release service with an in-memory
+secret store and a local TLS server in place of the provider. It runs in one
+test process. It is not evidence for OpenBao, a deployed gateway or a hosted
+provider.
+
+| Behavior | Proven for each of these rows |
+| --- | --- |
+| Plan admission | Session creation and Ready accept the protocol only when the independent plan owner approves the same route and model. Google `generateContent`, Google `rawPredict` and an unspecified protocol are refused even when the owner approves them. An unknown protocol value fails plan decoding |
+| Route admission | An active connection admits only its own protocol, its own pinned model and the reviewed provider URI. A model name the driver does not accept is refused even when the connection allows it |
+| Request admission | A signed body for another row, another model, other text or an unrecorded invocation is refused before custody is asked for the key, and does not consume the invocation |
+| Dispatch | The key is sent once, in the row's own header. A complete reply is recorded once in the Session, and a lost or interrupted reply is never sent to the provider again |
+| Grant renewal | An expired grant stays expired. A new grant continues the recorded invocation, refuses the old proof and cannot dispatch an invocation that was already claimed |
+| Grant withdrawal | Withdrawing the model approval or the launch approval ends the grant, and approving again does not revive it. Revoking one grant leaves another valid grant usable |
+| Disconnect | Revoking the connection refuses issued and new grants before custody is asked for the key and before the invocation is claimed |
+| Revoked binding | A route whose binding is revoked or draining is refused while its connection is still active |
+
+The connection history has no command that revokes a binding on its own.
+Disconnect revokes the connection and its bindings together. The binding check
+is proven against constructed state, not against a recorded event. A disconnect
+that arrives while a provider reply is already streaming is not covered.
+
+The tests are in
+`rsworkspace/crates/session/trogon-session-plan/tests/support/managed_tests.rs`
+and
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session/tests.rs`.
 
 ### Open decision: the next Bedrock model or region
 

@@ -154,30 +154,22 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         if personal {
             return;
         }
-        let (listener, connector, acceptor) = local_tls_fixture(BEDROCK_HOST).await;
+        let row = ProviderWire::for_driver(&access.driver);
+        let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
         *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
-            plan::bedrock_wire(&access.driver, request.text).0,
+            row.uri(),
             listener.local_addr().unwrap(),
-            ServerName::try_from(BEDROCK_HOST).unwrap(),
+            ServerName::try_from(row.host()).unwrap(),
             connector,
             Duration::from_secs(10),
         ));
         let (socket, _) = listener.accept().await.unwrap();
         let mut tls = acceptor.accept(socket).await.unwrap();
-        let (uri, expected) = plan::bedrock_wire(&access.driver, request.text);
+        let expected = row.body(request.text);
         let (headers, body) = read_request(&mut tls, expected.len()).await;
-        assert!(headers.starts_with(format!("POST {} HTTP/1.1\r\n", uri.path()).as_bytes()));
         assert!(body == expected);
-        let reply = serde_json::json!({
-            "output":{"message":{"role":"assistant","content":[{"text":"hi"}]}},
-            "stopReason":"end_turn","usage":{"inputTokens":3,"outputTokens":1,"totalTokens":4}
-        })
-        .to_string();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
-            reply.len()
-        );
-        tls.write_all(response.as_bytes()).await.unwrap();
+        row.assert_request(&headers, &body, request.text, custody);
+        tls.write_all(&row.reply("", 1)).await.unwrap();
         tls.shutdown().await.unwrap();
     };
     let run = async {
