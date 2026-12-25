@@ -233,6 +233,60 @@ async fn a_container_that_moved_between_two_states_is_listed_once() {
     assert_eq!(listed.len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_slow_listing_is_not_cut_off_by_the_settle_limit() {
+    let listed = list_by_state(&HashMap::new(), |options| async move {
+        if requested_statuses(&options).iter().any(|state| state == "running") {
+            tokio::time::sleep(SETTLE_LIMIT + std::time::Duration::from_secs(1)).await;
+        }
+        Ok(vec![summary("alive")])
+    })
+    .await
+    .expect("a loaded engine's listing should finish");
+    let ids: Vec<_> = listed.into_iter().filter_map(|container| container.id).collect();
+    assert_eq!(ids, ["alive"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listing_deadline_bounds_all_state_requests_together() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let error = list_by_state_until(deadline, &HashMap::new(), |_options| async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Ok(vec![summary("alive")])
+    })
+    .await
+    .expect_err("the listing deadline should stop the third state request");
+    assert!(
+        matches!(&error, Error::IOError { err } if err.kind() == std::io::ErrorKind::TimedOut),
+        "{error:?}"
+    );
+    assert_eq!(tokio::time::Instant::now(), deadline);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_is_not_started_after_the_settle_deadline_expires_during_its_pause() {
+    let calls = Mutex::new(0usize);
+    let error = list_by_state(&HashMap::new(), |_options| {
+        let call = {
+            let mut calls = calls.lock().unwrap();
+            *calls += 1;
+            *calls
+        };
+        async move {
+            if call == 1 {
+                tokio::time::sleep(SETTLE_LIMIT - Duration::from_millis(20)).await;
+                Err(unknown_state("stopping"))
+            } else {
+                Ok(vec![summary("alive")])
+            }
+        }
+    })
+    .await
+    .expect_err("the expired settle window must return the decode error instead of retrying");
+    assert!(matches!(&error, Error::JsonDataError { .. }), "{error:?}");
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
 #[test]
 fn the_listed_states_leave_out_removing_and_restarting() {
     for state in LISTED_STATES {

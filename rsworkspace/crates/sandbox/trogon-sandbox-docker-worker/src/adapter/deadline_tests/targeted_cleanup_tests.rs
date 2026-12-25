@@ -29,7 +29,7 @@ async fn receipted_cleanup(lease_held: bool, running: bool) -> Result<Cleanup, B
         Some(worker_id.clone()),
     )?);
     let (provider, lease_id) = stopped_but_present(&api, server.client().await).await?;
-    let provider = provider.with_dispatch_ledger(Arc::clone(&ledger))?;
+    let provider = Arc::new(provider.with_dispatch_ledger(Arc::clone(&ledger))?);
     let tenant = TenantId::new("acme")?;
     let target = DispatchTarget {
         worker_id,

@@ -233,7 +233,7 @@ impl DockerWorkerProvider {
     }
 
     pub async fn cleanup_targeted(
-        &self,
+        self: &Arc<Self>,
         request: &ProviderCleanupRequest,
         tenant: &TenantId,
     ) -> ProviderCleanupResponse {
@@ -248,9 +248,12 @@ impl DockerWorkerProvider {
             return failed(anyhow::anyhow!("Docker targeted cleanup is unavailable"));
         };
         super::disposal_deadline::within_cleanup_budget(ledger.cleanup(request, Some(tenant), |state| async move {
-            let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
+            let deadline = super::disposal_deadline::cleanup_deadline();
+            let _gate = tokio::time::timeout_at(deadline, self.authority_gate(&state.identity.lease_id).lock_owned())
+                .await
+                .map_err(|_| anyhow::anyhow!("waiting for the lease authority gate exceeded the cleanup budget"))?;
             let Some(receipt) = state.receipt else {
-                return self.cleanup_unreceipted(&state.identity, tenant).await;
+                return self.cleanup_unreceipted(&state.identity, tenant, _gate).await;
             };
             ensure!(
                 receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
