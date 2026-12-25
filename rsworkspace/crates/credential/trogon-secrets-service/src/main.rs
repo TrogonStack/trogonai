@@ -29,6 +29,10 @@ async fn main() -> ExitCode {
 
     let args = ServiceArgs::parse();
     let outcome = match args.command {
+        #[cfg(feature = "connector-authority")]
+        Some(ServiceCommand::ServeStoredOauth) => serve(args)
+            .await
+            .map(|()| tracing::info!("trogon-secrets-service stopped")),
         None => serve(args)
             .await
             .map(|()| tracing::info!("trogon-secrets-service stopped")),
@@ -79,6 +83,11 @@ async fn serve(args: ServiceArgs) -> Result<(), Box<dyn Error>> {
         on_signal.cancel();
     });
     let service = SecretsService::new(config.clone(), sources.clone());
+    #[cfg(feature = "connector-authority")]
+    if matches!(args.command, Some(ServiceCommand::ServeStoredOauth)) {
+        service.run_with_configured_workload_oauth(shutdown).await?;
+        return Ok(());
+    }
     if config.broker.enabled {
         let broker = broker::prepare(&config, &sources).await?;
         service.run_with_native_broker(broker, shutdown).await?;

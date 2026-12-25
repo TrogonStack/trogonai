@@ -160,6 +160,8 @@ pub trait AccountIdentity {
 /// orchestrator never invents them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StagedBundleFacts {
+    /// Custody's protected write time. Absent when an older server answers.
+    pub recorded_at: Option<std::time::SystemTime>,
     pub staged_bundle_ref: SecretVersionRef,
     pub bundle: credentials_v1::TokenBundle,
     pub live_secret_ref: SecretRef,
@@ -1508,6 +1510,16 @@ where
                 .ok_or_else(|| PostExchangeError::Blocked("staged bundle is missing".to_owned()))?,
         };
         self.verify_staged(&stage, &request.staged_bundle_ref)?;
+        let mut observed_at = buffa_types::google::protobuf::Timestamp {
+            seconds: (self.clock)(),
+            ..Default::default()
+        };
+        if let Some(recorded_at) = stage.recorded_at {
+            let recorded_at = buffa_types::google::protobuf::Timestamp::from(recorded_at);
+            if recorded_at.seconds == observed_at.seconds {
+                observed_at.nanos = recorded_at.nanos;
+            }
+        }
         let probe = match self
             .identity
             .probe(IdentityProbeRequest {
@@ -1521,11 +1533,7 @@ where
                     .ok_or_else(|| PostExchangeError::Internal("target release is missing".to_owned()))?,
                 identity_probe: reviewed.identity_probe.clone(),
                 correlation_id: request.correlation_id.clone(),
-                observed_at: buffa_types::google::protobuf::Timestamp {
-                    seconds: (self.clock)(),
-                    nanos: 0,
-                    ..Default::default()
-                },
+                observed_at,
             })
             .await
         {
