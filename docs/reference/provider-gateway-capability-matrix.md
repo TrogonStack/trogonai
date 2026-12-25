@@ -267,7 +267,7 @@ and [credential precedence](https://developers.cloudflare.com/ai-gateway/feature
 | Gemini `generateContent` | `MVP runtime` | None recorded | Complete process and hosted acceptance, then add streaming semantics and OAuth compatibility |
 | Bedrock `InvokeModel` | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro, one text turn, a finite response and the bearer release path. Add hosted acceptance, workload identity and further model body schemas |
 | Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro and the qualified bearer release path. Generalize model, region and applicable credential support |
-| Google `generateContent` | `Not applicable` | None recorded | This is the separate Google protocol enum. No `ProviderEndpoint` entry, Vertex project or location fields, reviewed model catalog pin, request/response boundary, streaming contract or credential compatibility exists. The current Gemini row targets the public Generative Language API and is not a fallback for this protocol |
+| Google `generateContent` | `Not applicable` | None recorded | This is the separate Vertex AI protocol enum. An [endpoint and model contract](#vertex-ai-contract-and-blockers) now defines the URL shape, but no route, enrollment, validation receipt or credential release admits it. The public Gemini row targets the Generative Language API and is not a fallback for this protocol |
 | Google `rawPredict` | `Not applicable` | None recorded | No approved Vertex endpoint shape, project or location binding, model catalog pin, body/response contract or credential compatibility exists. The route is refused rather than inferred from the public Gemini driver |
 
 The protocol vocabulary in
@@ -275,6 +275,36 @@ The protocol vocabulary in
 is broader than the current driver dispatch.
 Unsupported protocols must remain explicit route refusals until their driver,
 credential compatibility and acceptance evidence exist.
+
+### Vertex AI contract and blockers
+
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/google_vertex.rs`
+defines the only base URL a future Vertex `generateContent` connection could
+carry in `NetworkEndpoint.base_url`:
+
+```text
+https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google
+https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/google
+```
+
+The project is a project ID, the location is `global` or one region and the host
+must serve the location in the path. The `us` and `eu` multi-regions are refused.
+The model is a Google-publisher Gemini model that is not a moving alias. The
+contract is endpoint validation only. It does not add a protobuf field, admit a
+route, release a credential or reuse the public Gemini request and response
+driver.
+
+The row stays refused until these are settled:
+
+| Blocker | Why |
+| --- | --- |
+| Credential | Google documents OAuth access tokens and API-key variants with different endpoint and lifetime rules. Static custody currently fences a secret to its first version, so a reviewed Vertex credential mode and a live probe are required before enrollment |
+| Project, location and model | An owner has to choose them and decide whether they live in source or deployment configuration. Custody enrollment currently pins a fixed host and base URL for each endpoint |
+| Request, response and stream | Vertex adds response, finish-reason and block-reason fields that are not defined by the public Gemini driver. No Vertex request, response or stream boundary is approved |
+| Hosted acceptance | A Google Cloud project and approved credential are required |
+
+`rawPredict` also needs a publisher choice and its own request contract. It
+cannot inherit the `generateContent` endpoint or model rules.
 
 ## Provider endpoint inventory
 
