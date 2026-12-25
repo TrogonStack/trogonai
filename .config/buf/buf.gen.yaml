@@ -22,7 +22,15 @@ inputs:
       - proto/trogonai/platform/api_keys
       - proto/trogonai/platform/api_keyspaces
       - proto/trogonai/platform/workload_federation
-      - proto/trogonai/policy
+      - proto/trogonai/policy/agent_budgets
+      - proto/trogonai/policy/agent_rate_limits
+      - proto/trogonai/policy/connection_permissions
+      - proto/trogonai/policy/delegation_permissions
+      - proto/trogonai/policy/egress_permissions
+      - proto/trogonai/policy/holds
+      - proto/trogonai/policy/model_ceilings
+      - proto/trogonai/policy/subjects
+      - proto/trogonai/policy/verdict_authorities
       - proto/trogonai/projects/projects/state
       - proto/trogonai/projects/projects/v1alpha1/archive_project.proto
       - proto/trogonai/projects/projects/v1alpha1/create_project.proto

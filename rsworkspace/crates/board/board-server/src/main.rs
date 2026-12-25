@@ -15,6 +15,7 @@ use board_server::{
     trusted_proxy::AuthMode,
 };
 use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
 use trogon_std::http::RpcListener;
 
@@ -24,6 +25,7 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
 
 mod claim_retention;
 mod constants;
+mod scheduler_worker;
 mod store_routes;
 mod transfer_worker;
 use constants::{
@@ -119,6 +121,8 @@ async fn main() -> Result<()> {
     let server = listener.clone().serve(socket, trogon_std::signal::shutdown_signal());
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let mut local_worker = None;
+    let stop_scheduler = CancellationToken::new();
+    let mut scheduler = None;
     let application = async {
         let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
         let store = Store::open(async_nats::jetstream::new(nc.clone()))
@@ -126,6 +130,10 @@ async fn main() -> Result<()> {
             .with_supervision_writes(supervision_writes)
             .with_live_run_details(live_run_details);
         local_worker = Some(tokio::spawn(transfer_worker::run(store.clone(), stopped)));
+        scheduler = Some(tokio::spawn(scheduler_worker::run(
+            store.clone(),
+            stop_scheduler.clone(),
+        )));
         Box::pin(serve(store, nc, env, listener)).await
     };
     let result = tokio::select! {
@@ -134,6 +142,10 @@ async fn main() -> Result<()> {
         result = Box::pin(application) => result,
     };
     let _ = stop.send(());
+    stop_scheduler.cancel();
+    if let Some(scheduler) = scheduler {
+        scheduler.await?;
+    }
     if let Some(worker) = local_worker {
         worker.await?;
     }
@@ -309,15 +321,12 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv, listener: R
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             clock.tick().await;
-            let (tasks, delivery) = tokio::join!(queue.tick_tenant(), reactors.reconcile(&gateway));
-            if let Err(error) = delivery {
-                tracing::warn!(%error,"delivery reconciliation will retry");
-            }
-            if let Err(e) = tasks {
-                tracing::warn!(error=%e,"task reconciliation will retry");
+            if let Err(error) = queue.tick_tenant().await {
+                tracing::warn!(%error, "task reconciliation will retry");
             }
         }
     };
+    let reactors_worker = Box::pin(reactors.run(&gateway));
     let transfer_worker = async {
         let mut clock = tokio::time::interval(Duration::from_secs(10));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -353,6 +362,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv, listener: R
     };
     tokio::select! {
         ()=worker=>{},
+        ()=reactors_worker=>{},
         ()=transfer_worker=>{},
         ()=claim_retention_worker=>{},
         ()=wake_worker=>{},

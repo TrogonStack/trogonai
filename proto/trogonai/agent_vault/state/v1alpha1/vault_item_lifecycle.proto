@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+// Where an item is in its life. UNSPECIFIED means the stream has no events.
+enum VaultItemLifecycle {
+  VAULT_ITEM_LIFECYCLE_UNSPECIFIED = 0;
+  // Reserved; the secret write or card verification has not finished.
+  VAULT_ITEM_LIFECYCLE_RESERVED = 1;
+  // Usable.
+  VAULT_ITEM_LIFECYCLE_ACTIVE = 2;
+  // Disabled by the owner.
+  VAULT_ITEM_LIFECYCLE_DISABLED = 3;
+  // The write was aborted; the item can only be destroyed.
+  VAULT_ITEM_LIFECYCLE_WRITE_ABORTED = 4;
+  // Destruction scheduled; secret material removal is pending.
+  VAULT_ITEM_LIFECYCLE_DESTRUCTION_SCHEDULED = 5;
+  // Destroyed.
+  VAULT_ITEM_LIFECYCLE_DESTROYED = 6;
+}

@@ -77,6 +77,11 @@ release cannot read, even when no new command has arrived. After a rollback, a
 resumed schedule can stay unarmed, and one unreadable timer stops the older
 release from processing any timer. Fix problems by deploying a newer release.
 
+Later releases refuse a bare UUID in commands and queries. Before you deploy
+one, update every caller to send the `sch_` form and let the callers finish
+their unconfirmed commands. A caller that still sends bare UUIDs cannot create,
+change or read any schedule, but its recorded schedules keep running.
+
 ## Schedule a delivery
 
 For Node, follow `tsworkspace/packages/proto/README.md` to generate the

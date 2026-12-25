@@ -1,0 +1,76 @@
+edition = "2024";
+
+package trogonai.agent_vault.processor.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_failure_reason.proto";
+
+// Asks the sandbox side to bind a secret into a session's lease as a masked
+// environment variable. The request names the secret by reference only; the
+// sandbox resolves the value and hands the process a sentinel.
+message SandboxBindRequest {
+  string secret_ref = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string variable_name = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string session_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Names this bind. A repeat of the same bind, after a crash between the
+  // claim and the outcome, carries the same key; the sandbox side binds once
+  // per key and answers a repeat with the original lease.
+  string idempotency_key = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The version of the item's secret to bind. The reference carries none, and
+  // the Secret Store reads an exact version.
+  uint32 secret_version = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {gte: 1}
+  ];
+}
+
+message SandboxBound {
+  string lease_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+}
+
+message SandboxBindFailed {
+  trogonai.agent_vault.types.v1alpha1.VaultUseFailureReason reason = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+message SandboxBindReply {
+  oneof outcome {
+    SandboxBound bound = 1;
+    SandboxBindFailed failed = 2;
+  }
+}

@@ -193,3 +193,47 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
         }
     }
 }
+
+#[tokio::test]
+async fn runtime_settles_schedules_removed_before_it_processed_them() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let context = jetstream::new(client.clone());
+    let store = crate::connect_store(client.clone()).await.unwrap();
+    let id = test_schedule_id();
+    CommandExecution::new(&store.event_store, &create_schedule(id.clone()))
+        .execute()
+        .await
+        .unwrap();
+    let removed = CommandExecution::new(&store.event_store, &crate::RemoveSchedule::new(id.clone()))
+        .execute()
+        .await
+        .unwrap();
+
+    let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
+    let checkpoints = ScheduleCheckpointStore::new(key_value(&context, SCHEDULE_STATE_BUCKET).await);
+    let mut events = store
+        .event_store
+        .events_stream()
+        .get_consumer::<consumer::pull::Config>(crate::constants::SCHEDULE_EVENT_CONSUMER)
+        .await
+        .unwrap();
+    let settled = async {
+        loop {
+            let info = events.info().await.unwrap();
+            if info.num_pending == 0 && info.num_ack_pending == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    };
+    tokio::select! {
+        outcome = runtime.run() => panic!("execution stopped before settling: {outcome:?}"),
+        result = tokio::time::timeout(Duration::from_secs(10), settled) => {
+            result.expect("no event of a removed schedule stays unacknowledged");
+        }
+    }
+    let checkpoint = checkpoints.load(&id).await.unwrap().unwrap().record;
+    assert_eq!(checkpoint.status, ScheduleStatus::Removed);
+    assert_eq!(checkpoint.last_applied_stream_position, removed.stream_position);
+}

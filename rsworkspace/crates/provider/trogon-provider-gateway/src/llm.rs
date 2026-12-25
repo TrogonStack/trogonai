@@ -1,5 +1,8 @@
 //! Standalone native Messages or streaming Responses. Operator policy selects a workload grant,
 //! local identity and loopback port. The broker retains provider credentials.
+mod decision;
+pub use decision::decision_info;
+
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -37,6 +40,7 @@ struct Settings {
     bearer_sha256: String,
     expires_unix_seconds: u64,
     confirmation_seed_file: PathBuf,
+    decision_seed_file: Option<PathBuf>,
     account: GatewaySelection,
     history: History,
 }
@@ -91,7 +95,7 @@ impl History {
     }
 }
 
-async fn confirmation_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>, SettingsError> {
+async fn read_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>, SettingsError> {
     if !path.is_absolute() {
         return Err(SettingsError::Policy);
     }
@@ -154,7 +158,8 @@ async fn run(path: &Path) -> Result<(), SettingsError> {
         .and_then(|expiry| expiry.duration_since(SystemTime::now()).ok())
         .ok_or(SettingsError::Policy)?;
     let expires = now.checked_add(remaining).ok_or(SettingsError::Policy)?;
-    let seed = confirmation_seed(&settings.confirmation_seed_file).await?;
+    let seed = read_seed(&settings.confirmation_seed_file).await?;
+    let signer = decision::signer(&settings, &seed).await?;
     let client = connect_operator(&NatsConfig::from_env(&SystemEnv))
         .await
         .map_err(|_| SettingsError::Connection)?;
@@ -168,7 +173,7 @@ async fn run(path: &Path) -> Result<(), SettingsError> {
     tracing::info!(port = address.1, "managed LLM gateway listening on loopback");
     endpoint
         .serve_standalone_instrumented(account, trogon_std::signal::shutdown_signal(), |router| {
-            telemetry::Ingress::Standalone.instrument(router)
+            telemetry::Ingress::Standalone.instrument(decision::install(router, signer))
         })
         .await
 }

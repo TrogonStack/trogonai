@@ -27,13 +27,17 @@
 //!
 //! - `test-support`: adds `InMemorySecretStore` and `MockOpenBaoSecretStore`,
 //!   in-process stores for tests that exercise the ports without a running
-//!   OpenBao. Off by default; enable it only from `[dev-dependencies]`.
+//!   OpenBao. It also adds `LiveOpenBao`, a real OpenBao dev container tied to
+//!   the test process (Docker required). Off by default; enable it only from
+//!   `[dev-dependencies]`.
 
 mod constants;
 mod fingerprint;
 mod generated_value_error;
 #[cfg(any(test, feature = "test-support"))]
 mod in_memory_secret_store;
+#[cfg(feature = "test-support")]
+mod live_openbao;
 #[cfg(any(test, feature = "test-support"))]
 mod mock_openbao_secret_store;
 mod openbao_app_role;
@@ -67,6 +71,8 @@ mod traits;
 pub use generated_value_error::GeneratedValueError;
 #[cfg(any(test, feature = "test-support"))]
 pub use in_memory_secret_store::InMemorySecretStore;
+#[cfg(feature = "test-support")]
+pub use live_openbao::LiveOpenBao;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock_openbao_secret_store::MockOpenBaoSecretStore;
 pub use openbao_app_role::{OpenBaoAppRole, OpenBaoAppRoleError};

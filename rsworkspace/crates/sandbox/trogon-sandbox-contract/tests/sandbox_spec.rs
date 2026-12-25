@@ -274,7 +274,7 @@ fn debug_output_shows_environment_keys_and_hides_their_values() -> TestResult {
         "SandboxSpec {{ image: {:?}, workspace: {:?}, env: {{\"API_TOKEN\": \"[REDACTED]\", \"MODE\": \"[REDACTED]\"}}, \
          cpu_seconds: {:?}, memory_mib: {:?}, snapshot_out: None, network_policy: None, mounts: [], drives: [], \
          exposed_ports: [], boot_mode: EntrypointDefault, working_dir: None, user: None, privileged: Denied, \
-         wasi_capabilities: None, fs_policy: None, secret_bindings: {:?}, platform: {:?}, idle_timeout_seconds: None, \
+         wasi_capabilities: None, fs_policy: None, secret_bindings: {:?}, vault_binding: None, platform: {:?}, idle_timeout_seconds: None, \
          no_ttl: Bounded, idle_policy: None, vcpu_millis: None, disk_mib: None, retention: {:?} }}",
         spec.image(),
         spec.workspace(),

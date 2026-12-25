@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// VaultId names one AgentVault stream. It is a UUIDv5 under the fixed Agent Vault namespace
+// over the custody project and the owner principal, so one owner has at most one
+// vault stream per project (ADR#0119, section 3).
+message VaultId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^vlt_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+  ];
+}

@@ -1,8 +1,10 @@
 # Run Board for a tenant
 
 Run the gateway in the tenant's identity and authorization scope. Prepare a tenant NATS account with durable
-JetStream storage and a server that supports atomic batch publishing. The
-integration suite exercises NATS Server 2.14.10. Use an OIDC issuer and
+JetStream storage and NATS Server 2.14 or later, which Board needs for atomic
+batch publishing and for the timers behind schedules. The integration suite
+exercises NATS Server 2.14.10. Board runs its own scheduler in that account, so
+do not run another scheduler, such as `t3code-scheduler`, in it. Use an OIDC issuer and
 audience for callers and provision the tenant graph in SpiceDB before
 starting the service. To try Board on one machine with a single token, see
 [Run Board for development](/how-to/board/run-for-development).

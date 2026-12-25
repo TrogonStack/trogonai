@@ -76,6 +76,7 @@ impl DockerWorkerProvider {
             },
         );
         let mut env = env.as_map().clone();
+        trogon_sandbox_protocol::layer_under_command_env(&mut env, self.runtime_environment.current(lease_id).await);
         env.insert(EXECUTION_ID_ENV.to_string(), execution_id.as_str().to_owned());
         let docker = self.docker.clone();
         let executions = Arc::clone(&self.executions);
@@ -316,6 +317,9 @@ impl DockerWorkerProvider {
         supervision: Option<supervised_exec::Launch>,
     ) -> anyhow::Result<trogon_sandbox_contract::RunCommandStartedResponse> {
         let container_id = self.active_container_id(lease_id).await?;
+        // Asked before the process table is locked, so a slow proxy cannot hold up other starts.
+        let runtime_environment = self.runtime_environment.current(lease_id).await;
+        let supervision = supervision.map(|launch| launch.with_runtime_environment(runtime_environment.clone()));
         let execution_id = predetermined_id.unwrap_or_else(|| ExecutionId::new(crate::fresh_id::fresh_id()));
         // Held through the registration below so two starts of one name
         // cannot both pass the existence check.
@@ -408,7 +412,9 @@ impl DockerWorkerProvider {
         let mut env = if supervised {
             std::collections::BTreeMap::new()
         } else {
-            env.clone()
+            let mut env = env.clone();
+            trogon_sandbox_protocol::layer_under_command_env(&mut env, runtime_environment);
+            env
         };
         env.insert(EXECUTION_ID_ENV.to_string(), execution_id.as_str().to_owned());
         let exec_execution_id = execution_id.clone();

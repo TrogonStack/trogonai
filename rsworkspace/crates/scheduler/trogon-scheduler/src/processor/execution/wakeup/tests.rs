@@ -29,7 +29,7 @@ struct MemoryEventStore {
 
 impl MemoryEventStore {
     fn events(&self, stream_id: &str) -> Vec<StreamEvent> {
-        let stream_id = ScheduleId::parse(stream_id).unwrap();
+        let stream_id = ScheduleId::from_recorded(stream_id).unwrap();
         futures::executor::block_on(self.read_stream(ReadStreamRequest {
             stream_id: &stream_id,
             from: ReadFrom::Beginning,
@@ -99,11 +99,11 @@ impl StreamAppend<ScheduleId> for MemoryEventStore {
 }
 
 fn schedule_id() -> ScheduleId {
-    crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c04").unwrap()
+    crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c04").unwrap()
 }
 
 fn other_schedule_id() -> ScheduleId {
-    crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap()
+    crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap()
 }
 
 fn stream_position_for_len(len: usize) -> Option<StreamPosition> {
@@ -395,7 +395,7 @@ fn wakeup_consumer_filter_matches_rrule_subject_prefix() {
 async fn wakeup_subject_must_match_payload_schedule_id() {
     let (store, id) = store_with_schedule(ScheduleEventStatus::Scheduled).await;
     let processor = RRuleWakeupProcessor::new(store);
-    let other = crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c03").unwrap();
+    let other = crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03").unwrap();
 
     let error = processor
         .process(&wakeup_subject(&other), &wakeup_payload(&id))

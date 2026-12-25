@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+/// How long a command start waits for the proxy's runtime environment answer.
+pub const RUNTIME_ENVIRONMENT_TIMEOUT: Duration = Duration::from_secs(2);
+
 pub(crate) const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 pub(crate) const HAS_EPOCH_COLUMN: &str =
     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('attempts') WHERE name='epoch')";

@@ -1,0 +1,29 @@
+[package]
+name = "trogon-agent-vault-domain"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogonai-proto = { workspace = true, features = ["agent-vault"] }
+uuid = { workspace = true, features = ["v5"] }
+
+# The workspace enables uuid's v4 and v7, which need a random source. On
+# wasm32-unknown-unknown uuid refuses to build without one; getrandom's
+# backend there is chosen by the cfg in .cargo/config.toml.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+uuid = { workspace = true, features = ["rng-getrandom"] }
+
+[dev-dependencies]
+trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-runtime = { workspace = true, features = ["test-support"] }

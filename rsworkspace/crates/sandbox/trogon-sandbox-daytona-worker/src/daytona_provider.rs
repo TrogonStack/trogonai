@@ -31,6 +31,7 @@ impl DaytonaWorkerProvider {
     ) -> Result<(NewSandbox, Option<CloneTarget>), DaytonaProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
         reject_unsupported_guest(&req.spec, self.guest)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&req.spec, &PROFILE)?;
         require_unrestricted_egress(req.spec.network_policy())?;
         if !req.spec.mounts().is_empty() {
             return Err(DaytonaProviderError::MountsUnsupported);

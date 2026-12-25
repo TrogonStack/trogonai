@@ -28,6 +28,8 @@ pub enum ProviderError {
     #[error(transparent)]
     GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),
     #[error("Docker Sandboxes cannot enforce a cumulative CPU budget of {cpu_seconds} seconds")]
     CpuBudgetUnsupported { cpu_seconds: u32 },

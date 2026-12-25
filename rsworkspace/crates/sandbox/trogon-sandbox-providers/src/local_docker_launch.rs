@@ -6,13 +6,14 @@ use trogon_sandbox_contract::{BootMode, DispatchAttemptId, LeaseId, NetworkPolic
 use trogon_sandbox_protocol::{ca_trust_env, run_phase};
 
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
-use crate::local_docker_egress::{utf8_path, workload_proxy_env};
+use crate::local_docker_egress::{SidecarLease, utf8_path, workload_proxy_env};
 use crate::local_docker_policy::{network_mode, requires_tls_intercept};
 use crate::local_docker_sidecar_launch::EgressSidecarPlacement;
+use crate::local_docker_vault_binding::refuse_unconfigured;
 use crate::local_docker_workspace::clone_workspace;
 use crate::{
     ContainerRunSpec, DockerError, EgressProxyToken, LocalDockerHandle, LocalDockerProvider, SandboxError,
-    SandboxHandle, SandboxProvider, SandboxSpec, UID_CHANGE_CAPABILITIES, reject_proxy_uid_workload,
+    SandboxHandle, SandboxProvider, SandboxSpec, UID_CHANGE_CAPABILITIES, VaultBindingError, reject_proxy_uid_workload,
 };
 
 /// Entrypoint and command for a boot mode: `Bare` keeps the container alive with nothing else running.
@@ -39,11 +40,19 @@ fn workspace_binds(spec: &SandboxSpec, workspace_dir: &str) -> Result<Vec<String
     Ok(binds)
 }
 
+/// Whether the workload gets the sidecar's CA and is told to trust it: when the policy makes the sidecar terminate
+/// TLS (see [`requires_tls_intercept`]), and when the lease asks for a vault binding, because substituting the real
+/// value for the sentinel needs the sidecar to terminate TLS at the inject hosts, whatever the policy rules say.
+/// Without the CA a vault-only lease would relay HTTPS untouched and the upstream would receive the sentinel.
+fn exposes_ca(spec: &SandboxSpec) -> bool {
+    spec.network_policy.as_ref().is_some_and(requires_tls_intercept) || spec.vault_binding.is_some()
+}
+
 /// Creates the empty CA bundle the sidecar fills in once both containers run.
 ///
 /// It is a host bind mount rather than a copy, so both containers see the same,
-/// eventually populated, file. The workload is told to trust it only when the
-/// policy makes the sidecar terminate TLS (see [`requires_tls_intercept`]).
+/// eventually populated, file. The workload is told to trust it only when
+/// [`exposes_ca`] says so.
 async fn create_ca_file(dir: &Path) -> Result<PathBuf, DockerError> {
     let path = dir.join(format!("sandbox-egress-ca-{}.pem", uuid::Uuid::new_v4()));
     tokio::fs::write(&path, b"")
@@ -69,6 +78,19 @@ impl LocalDockerProvider {
 
         let container_name = format!("sandbox-{}", uuid::Uuid::new_v4());
 
+        let uses_egress_sidecar = matches!(spec.network_policy, Some(NetworkPolicy::UserDefined { .. }));
+        // Decide admission before cloning or starting anything, so a refused lease leaves no resources behind.
+        let vault_binding = match &self.vault_binding {
+            Some(config) => config.endpoint_for(spec.vault_binding.as_ref(), spec.lease_id.as_ref())?,
+            None => {
+                refuse_unconfigured(spec.vault_binding.as_ref())?;
+                None
+            }
+        };
+        if vault_binding.is_some() && !uses_egress_sidecar {
+            return Err(VaultBindingError::NeedsSidecar.into());
+        }
+
         let workspace_dir = format!("/tmp/sandbox-ws/{}-{}", spec.repo.name, spec.resolved_sha.as_str());
 
         if let Some(creds) = spec.clone.as_ref() {
@@ -90,7 +112,6 @@ impl LocalDockerProvider {
         let (entrypoint_override, cmd_override) = boot_overrides(spec.boot_mode);
         let network_mode = network_mode(spec.network_policy.as_ref(), &spec.egress_policy);
 
-        let uses_egress_sidecar = matches!(spec.network_policy, Some(NetworkPolicy::UserDefined { .. }));
         if uses_egress_sidecar && let Some(user) = spec.user.as_deref().or(self.default_user.as_deref()) {
             reject_proxy_uid_workload(user)?;
         }
@@ -105,7 +126,7 @@ impl LocalDockerProvider {
             env.extend(workload_proxy_env(token));
         }
 
-        let ca_host_path = if spec.network_policy.as_ref().is_some_and(requires_tls_intercept) {
+        let ca_host_path = if exposes_ca(&spec) {
             let path = create_ca_file(&std::env::temp_dir()).await?;
             let path_str = utf8_path("ca file", &path)?;
             binds.push(format!("{path_str}:{SANDBOX_CA_PATH}:ro"));
@@ -171,7 +192,10 @@ impl LocalDockerProvider {
                             },
                             policy,
                             ca_host_path.as_deref(),
-                            spec.lease_id.as_ref(),
+                            SidecarLease {
+                                lease_id: spec.lease_id.as_ref(),
+                                vault_binding: vault_binding.as_ref(),
+                            },
                             proxy_token,
                         )
                         .await?;

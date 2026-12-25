@@ -20,6 +20,7 @@ use trogon_decider_nats::{
     CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector, TROGON_EVENT_TYPE, ensure_bucket,
 };
 use trogon_decider_runtime::StreamEvent;
+use trogon_nats::jetstream::ReadConsumer;
 
 #[derive(Clone)]
 pub struct Lookups {
@@ -287,6 +288,7 @@ pub(crate) async fn rows(bucket: &kv::Store, prefix: &str, limit: usize) -> Resu
         })
         .await?;
     let count = consumer.cached_info().num_pending.min(limit as u64);
+    let _finished = ReadConsumer::new(&bucket.stream, &consumer.cached_info().name);
     let mut messages = consumer.messages().await?;
     let mut rows = Vec::new();
     for _ in 0..count {

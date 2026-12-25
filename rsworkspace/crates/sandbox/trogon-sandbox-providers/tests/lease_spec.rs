@@ -293,3 +293,19 @@ fn an_oversized_env_is_rejected_by_the_contract_before_translation() {
     let env: serde_json::Map<String, Value> = (0..=128).map(|i| (format!("K{i}"), json!("v"))).collect();
     assert!(empty_request(json!({"env": env})).is_err());
 }
+
+#[test]
+fn a_lease_keeps_vault_authority_separate_from_environment_variables() -> TestResult {
+    let request = empty_request(json!({
+        "vault_binding": {"session_id":"wanted","inject_hosts":["api.example.com"]},
+        "network_policy": {"user_defined":{"rules":[{"domain":"api.example.com"}],"allow_ranges":[],"deny_ranges":[]}},
+        "env": {
+            "EGRESS_PROXY_VAULT_BINDING_SESSION_ID": "other",
+            "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS": "unlisted.example.com"
+        }
+    }))?;
+    let spec = translate_lease_request_to_sandbox_spec(&request, &lease_id())?;
+    assert_eq!(spec.vault_binding.as_ref(), request.spec.vault_binding());
+    assert_eq!(&spec.env, request.spec.env());
+    Ok(())
+}

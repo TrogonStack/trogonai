@@ -78,7 +78,7 @@ impl TryFrom<RRuleWakeupPayloadWire> for RRuleWakeupPayload {
     type Error = RRuleWakeupPayloadDecodeError;
 
     fn try_from(wire: RRuleWakeupPayloadWire) -> Result<Self, Self::Error> {
-        let schedule_id = ScheduleId::parse(&wire.schedule_id)
+        let schedule_id = ScheduleId::from_recorded(&wire.schedule_id)
             .map_err(|source| RRuleWakeupPayloadDecodeError::ScheduleId { source })?;
         let occurrence_at = DateTime::parse_from_rfc3339(&wire.occurrence_at)
             .map(|datetime| datetime.with_timezone(&Utc))

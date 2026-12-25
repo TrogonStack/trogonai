@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_item_kind.proto";
+
+// One item admitted to the vault.
+message AdmittedItem {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.VaultItemKind item_kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string variable_name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 128
+  }];
+}

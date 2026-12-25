@@ -635,7 +635,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     );
 
     let delivered = github_schedules_tests::queue(&graph.client, &mount, &tokens[0], "Scheduled by main").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&store, &board, &person_caller, &delivered, true).await?;
 
     let js = broker.jetstream().await;
@@ -665,7 +665,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .to_owned())
     };
     let visible = publish("Visible under the main branch grant").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_watchers_tests::assert_delivery(&mut notifications, "Visible under the main branch grant").await?;
     Box::pin(github_watchers_tests::assert_pull_delivery(
         &graph.client,
@@ -724,7 +724,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         store: reopened,
         auth: authority.clone(),
     };
-    github_schedules_tests::reconcile(&restarted).await?;
+    github_schedules_tests::reconcile(&restarted, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&restarted.store, &board, &person_caller, &revoked, false).await?;
     github_watchers_tests::assert_withheld(&mut notifications).await;
     assert!(
@@ -1436,12 +1436,12 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         sdk.get_issue_relationships(read_edges.clone())
             .await?
             .into_owned()
-            .children
+            .child_issue_ids
             .len(),
         1
     );
     let hidden = scoped.get_issue_relationships(read_edges).await?.into_owned();
-    assert!(hidden.children.is_empty());
+    assert!(hidden.child_issue_ids.is_empty());
     assert_eq!(hidden.progress.as_option().unwrap().total, 0);
     let forbidden: api::ChangeIssueRelationshipsRequest =
         serde_json::from_value(json!({"boardId":board,"issueId":"1","addRelated":{"issueId":format!("{partner}/1")}}))?;

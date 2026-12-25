@@ -29,3 +29,20 @@ fn a_mount_plan_the_backend_cannot_express_is_a_profile_error() {
     let error = RuntimeError::launch(cause.context("planning the mounts"));
     assert!(matches!(error, RuntimeError::Profile(_)), "{error}");
 }
+
+#[test]
+fn a_reserved_vault_key_in_the_command_environment_is_refused_by_name_only() {
+    let env = vec![(
+        "TROGON_VAULT_SESSION_ID".to_string(),
+        "session-value-under-test".to_string(),
+    )];
+    let error = RuntimeError::refuse_vault_binding(&env).expect_err("a vault key must be refused");
+    assert!(matches!(&error, RuntimeError::VaultBindingUnsupported { name } if name == "TROGON_VAULT_SESSION_ID"));
+    assert!(!format!("{error:?}").contains("session-value-under-test"));
+}
+
+#[test]
+fn an_environment_without_a_reserved_vault_key_is_allowed() {
+    let env = vec![("PATH".to_string(), "/usr/bin".to_string())];
+    assert!(RuntimeError::refuse_vault_binding(&env).is_ok());
+}

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BootMode, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port, PrivilegedAccess,
-    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, VaultBinding, WasmCapabilityGrant,
+    WorkspaceSource,
 };
 
 /// The JSON shape of a [`SandboxSpec`](crate::SandboxSpec) before its rules are checked.
@@ -41,6 +42,8 @@ pub(crate) struct SandboxSpecWire {
     pub(crate) fs_policy: Option<FsPolicy>,
     #[serde(default, skip_serializing_if = "SecretBindings::is_empty")]
     pub(crate) secret_bindings: SecretBindings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) vault_binding: Option<VaultBinding>,
     #[serde(default, skip_serializing_if = "PlatformOptions::is_default")]
     pub(crate) platform: PlatformOptions,
     #[serde(default, skip_serializing_if = "Option::is_none")]

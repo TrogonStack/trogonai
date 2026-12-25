@@ -102,6 +102,7 @@ import type {
   StdinMode,
   StopCommandResponse,
   UnixSignal,
+  VaultBinding,
   WriteStdinResponse,
 } from './wire.ts';
 import {
@@ -1123,6 +1124,8 @@ export interface CreateSandboxOptions {
    * and targets, and no env target that `env` already sets.
    */
   secrets?: SecretBinding[];
+  /** Agent Vault session and destinations allowed by the lease's network policy. */
+  vaultBinding?: VaultBinding;
   providerPref?: ProviderKind[];
   requiredCapabilities?: CapabilityRequirementsInput;
   /** Requires a browser-capable worker and an explicit operator-supported browser image. */
@@ -1197,6 +1200,14 @@ export const exposedPortsSchema = z
 const createOptionsSchema = z.object({
   ports: exposedPortsSchema.optional(),
   secrets: z.array(secretBindingSchema).max(MAX_SECRET_BINDINGS).optional(),
+  vaultBinding: z
+    .strictObject({
+      session_id: z.string().refine((id) => {
+        return id.trim().length > 0 && new TextEncoder().encode(id).length <= 128 && !/\p{Cc}/u.test(id);
+      }, 'must be nonblank, at most 128 bytes and contain no control characters'),
+      inject_hosts: z.array(nonEmptyString).min(1),
+    })
+    .optional(),
   requiredCapabilities: capabilityRequirementsSchema.optional(),
   guest: guestTargetSchema.optional(),
   browser: z.boolean().optional(),
@@ -1233,11 +1244,12 @@ function attachmentMetadata(value: unknown) {
 }
 
 function parseCreateOptions(
-  opts: Pick<CreateSandboxOptions, 'ports' | 'secrets' | 'requiredCapabilities' | 'browser' | 'guest'>,
+  opts: Pick<CreateSandboxOptions, 'ports' | 'secrets' | 'vaultBinding' | 'requiredCapabilities' | 'browser' | 'guest'>,
   env: Record<string, string>,
 ): {
   ports?: number[];
   secrets?: SecretBinding[];
+  vaultBinding?: VaultBinding;
   requiredCapabilities?: CapabilityRequirements;
   browser?: boolean;
   guest?: GuestTarget;
@@ -1245,6 +1257,7 @@ function parseCreateOptions(
   const parsed = createOptionsSchema.safeParse({
     ports: opts.ports,
     secrets: opts.secrets,
+    vaultBinding: opts.vaultBinding,
     requiredCapabilities: opts.requiredCapabilities,
     browser: opts.browser,
     guest: opts.guest,
@@ -1557,6 +1570,15 @@ export class Sandbox {
     const networkPolicy = opts.networkPolicy ?? opts.network;
     if (networkPolicy !== undefined) {
       spec.network_policy = toWireNetworkPolicy(networkPolicy);
+    }
+    if (typed.vaultBinding !== undefined) {
+      if (spec.vault_binding !== undefined) {
+        throw new SandboxWsError('invalid_request', 'set vaultBinding or spec.vault_binding only once');
+      }
+      spec.vault_binding = typed.vaultBinding;
+    }
+    if (spec.vault_binding !== undefined && typeof spec.network_policy !== 'object') {
+      throw new SandboxWsError('invalid_request', 'vaultBinding requires a user-defined network policy');
     }
     if (opts.size !== undefined) {
       const preset = MACHINE_SIZE_PRESETS[opts.size];

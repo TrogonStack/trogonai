@@ -10,7 +10,7 @@ pub(super) fn decision_out(value: board_domain::triage::TriageDecision) -> api::
         classification: value.classification.unwrap_or_default(),
         assignee: value.assignee.unwrap_or_default(),
         reason: value.reason.unwrap_or_default(),
-        duplicate_of: value.duplicate_of.unwrap_or_default(),
+        duplicate_of_issue_id: value.duplicate_of.unwrap_or_default(),
         decided_by: value.decided_by,
         decided_at_ms: value.decided_at_ms,
         issue_revision: value.issue_revision.unwrap_or_default(),

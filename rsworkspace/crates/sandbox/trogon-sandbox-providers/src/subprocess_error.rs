@@ -5,6 +5,8 @@ use crate::{GitStep, VolumeCacheError};
 pub enum SubprocessError {
     #[error("host_mount workspaces are not supported on the subprocess provider")]
     HostMountUnsupported,
+    #[error("the standalone subprocess provider cannot serve Agent Vault bindings")]
+    VaultBindingUnsupported,
     #[error("NatsKv SecretRef is not supported in SubprocessSandboxProvider; use Literal for local testing")]
     NatsKvSecretUnsupported,
     #[error("clone_url must contain ://")]

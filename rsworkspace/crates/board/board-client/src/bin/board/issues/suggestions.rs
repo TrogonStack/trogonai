@@ -69,7 +69,7 @@ impl Action {
                 })),
                 Self::AddAssignee { id } => Change::AddAssignee(id),
                 Self::CloseIssue { reason } => Change::CloseIssue(reason),
-                Self::CloseAsDuplicate { canonical } => Change::CloseAsDuplicate(canonical),
+                Self::CloseAsDuplicate { canonical } => Change::CloseAsDuplicateOfIssueId(canonical),
             }),
             ..Default::default()
         })

@@ -115,6 +115,7 @@ pub fn spec_parts(
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: SecretBindings::default(),
+        vault_binding: None,
         platform: PlatformOptions::default(),
         idle_timeout_seconds: None,
         no_ttl: LeaseTtl::default(),

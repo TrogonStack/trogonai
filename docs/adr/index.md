@@ -91,6 +91,7 @@ future implementation work.
 - [ADR#0083: Credential Material, Claim-Check Blobs, and Sensitive Tenant Streams Under a Customer Managed Key Are Sealed in an Owned AEAD Envelope, and Nothing Else Is](./0083-sealed-content-envelope.md)
 - [ADR#0084: Every Policy Enforcement Point Enforces by Default and Refuses to Start Unenforced (Draft)](./0084-policy-enforcement-posture.md)
 - [ADR#0085: Agent Outbound HTTP(S) Goes Through a Dedicated Egress Proxy That Admits by Exact Destination and Intercepts TLS Only to Inject a Credential (Draft)](./0085-agent-egress-proxy.md)
+- [ADR#0086: Platform Audit Records Share One Envelope, and an Enforcing Point That Cannot Durably Write a Must-Audit Record Refuses the Action (Draft)](./0086-platform-audit-record-and-must-audit-class.md)
 - [ADR#0087: MCP and ACP Callers Are Known the Same Way A2A Callers Are: the Principal Comes from the Subject, and a Verified Credential Is Required Only at Each Server's HTTP Edge (Draft)](./0087-mcp-acp-caller-identity-from-subject-and-edge-credential.md)
 - [ADR#0092: A Third-Party Connection Is a Consented Provider Authority Pinned to an Immutable Connector Release and Provider App, and Its Aggregates Hold Only Secret References (Draft)](./0092-third-party-connection-model.md)
 - [ADR#0093: A Connection's Custody Project Is Separate from Its Logical Owner, Person-Owned Use Needs an Explicit Revocable Delegation, and Every Owner Kind Has an Offboarding Cascade (Draft)](./0093-connection-ownership-and-delegation.md)
@@ -118,3 +119,5 @@ future implementation work.
 - [ADR#0116: A Team owns membership and refers to Agents by identity (Draft)](./0116-team-membership-and-agent-identity.md)
 - [ADR#0117: The Board Browser UI Becomes a Console Feature Area and the Bundled Board Page Is Retired (Draft)](./0117-board-ui-is-a-console-feature-area.md)
 - [ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb, with Live Viewing Gated on Measurement (Draft)](./0118-device-sessions-as-sandbox-leases.md)
+- [ADR#0119: An Agent Vault Holds a Person's Logins, Cards, Contact Info and Environment Secrets, and Agents Use Them Only Through Trusted Processors (Draft)](./0119-agent-vault-person-owned-items-used-without-plaintext.md)
+- [ADR#0120: Project Membership Is an Event-Sourced Policy-Plane Capability Projected to PROJECT_MEMBERSHIPS (Draft)](./0120-project-membership-is-an-event-sourced-policy-plane-capability.md)

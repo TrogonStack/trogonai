@@ -129,8 +129,8 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     let a_remote = format!("{FIRST}/{}", a.id);
     let local_link = RelationshipEvent {
         event: Some(RelationshipEventCase::RelatedAdded(Box::new(v1::RelatedAdded {
-            issue: a.id.clone(),
-            other: c.id.clone(),
+            issue_id: a.id.clone(),
+            other_issue_id: c.id.clone(),
         }))),
     };
     let mut headers = async_nats::HeaderMap::new();
@@ -336,7 +336,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
         .unwrap();
     assert_eq!(incoming.len(), 1);
     assert!(
-        matches!(&incoming[0].event, board_runtime::feed::FeedPayload::DuplicateRelationship { canonical, .. } if canonical == canonical_id)
+        matches!(&incoming[0].event, board_runtime::feed::FeedPayload::DuplicateRelationship { canonical_issue_id, .. } if canonical_issue_id == canonical_id)
     );
     let no_partner = Credentials {
         only: Some(canonical_board),

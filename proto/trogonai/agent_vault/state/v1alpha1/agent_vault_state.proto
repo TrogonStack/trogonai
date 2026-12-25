@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+import "trogonai/agent_vault/state/v1alpha1/admitted_item.proto";
+import "trogonai/agent_vault/types/v1alpha1/principal_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+
+// The folded state of one AgentVault stream. An unset vault_id means the vault was
+// never opened.
+message AgentVaultState {
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 1;
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 2;
+  trogonai.agent_vault.types.v1alpha1.PrincipalId owner_principal_id = 3;
+  bool open = 4;
+  // In admission order; each item appears once.
+  repeated AdmittedItem items = 5;
+}

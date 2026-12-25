@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::{LeaseError, LeaseId, SandboxIdError};
-use trogon_sandbox_protocol::{AttemptLedgerError, LedgerFailure, ResourceUnsupportedError};
+use trogon_sandbox_protocol::{
+    AttemptLedgerError, LedgerFailure, ResourceUnsupportedError, VaultBindingUnsupportedError,
+};
 
 use crate::api::ApiError;
 use crate::evidence_error::EvidenceError;
@@ -18,6 +20,8 @@ pub(crate) enum ProviderError {
     Rejected(&'static str),
     #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] VaultBindingUnsupportedError),
     #[error("lease is not held by the Celesto worker")]
     NotHeld,
     #[error("provider receipt belongs to a different assignment")]

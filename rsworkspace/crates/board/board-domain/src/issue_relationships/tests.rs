@@ -11,9 +11,9 @@ fn event(case: RelationshipEventCase) -> RelationshipEvent {
 fn attach(child: &str, parent: &str) -> RelationshipEvent {
     event(
         v1::ChildPlaced {
-            child: child.into(),
+            child_issue_id: child.into(),
             parent_issue_id: parent.into(),
-            before: None,
+            before_issue_id: None,
             previous_parent_issue_id: None,
         }
         .into(),
@@ -50,9 +50,9 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
     );
     let place = event(
         v1::ChildPlaced {
-            child: "99".into(),
+            child_issue_id: "99".into(),
             parent_issue_id: "parent".into(),
-            before: Some("0".into()),
+            before_issue_id: Some("0".into()),
             previous_parent_issue_id: Some("parent".into()),
         }
         .into(),
@@ -65,8 +65,8 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
 fn related_and_dependency_edges_keep_sorted_order_and_validation() {
     let related = event(
         v1::RelatedAdded {
-            issue: "b".into(),
-            other: "a".into(),
+            issue_id: "b".into(),
+            other_issue_id: "a".into(),
         }
         .into(),
     );
@@ -77,8 +77,8 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
 
     let dependency = event(
         v1::DependencyAdded {
-            blocked: "b".into(),
-            blocker: "a".into(),
+            blocked_issue_id: "b".into(),
+            blocker_issue_id: "a".into(),
         }
         .into(),
     );
@@ -88,8 +88,8 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
 
     let cycle = event(
         v1::DependencyAdded {
-            blocked: "a".into(),
-            blocker: "b".into(),
+            blocked_issue_id: "a".into(),
+            blocker_issue_id: "b".into(),
         }
         .into(),
     );
@@ -103,16 +103,16 @@ fn relocation_rewrites_every_graph_edge() {
         .unwrap()
         .evolve(&event(
             v1::RelatedAdded {
-                issue: "old".into(),
-                other: "peer".into(),
+                issue_id: "old".into(),
+                other_issue_id: "peer".into(),
             }
             .into(),
         ))
         .unwrap()
         .evolve(&event(
             v1::DependencyAdded {
-                blocked: "old".into(),
-                blocker: "blocker".into(),
+                blocked_issue_id: "old".into(),
+                blocker_issue_id: "blocker".into(),
             }
             .into(),
         ))
@@ -121,8 +121,8 @@ fn relocation_rewrites_every_graph_edge() {
     let graph = graph
         .evolve(&event(
             v1::Relocated {
-                previous: "old".into(),
-                current: "new".into(),
+                previous_issue_id: "old".into(),
+                current_issue_id: "new".into(),
             }
             .into(),
         ))
@@ -142,8 +142,8 @@ fn graph_snapshot_payload_round_trips_through_protobuf() {
         .unwrap()
         .evolve(&event(
             v1::RelatedAdded {
-                issue: "parent".into(),
-                other: "peer".into(),
+                issue_id: "parent".into(),
+                other_issue_id: "peer".into(),
             }
             .into(),
         ))
