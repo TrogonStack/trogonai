@@ -193,6 +193,13 @@ function proxyAuthorization(req: ConsoleRequest) {
   }
 }
 
+function dashboardSignInDestination(target: string, path: string, feature: DashboardFeature | undefined) {
+  if (feature !== 'nats-administration') return path;
+  const params = new URLSearchParams(target.slice(path.length));
+  const environmentId = params.size === 1 ? params.get('environmentId') : undefined;
+  return environmentId ? `${path}?environmentId=${encodeURIComponent(environmentId)}` : path;
+}
+
 // Private chunks need the same verified session as the page, even on a direct asset request.
 async function proxyAssetStatus(req: ConsoleRequest, port: number) {
   const authorization = proxyAuthorization(req);
@@ -465,7 +472,8 @@ export function providerConsole(
       const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
-        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
+        const destination = dashboardSignInDestination(target, path, feature);
+        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + destination }).end();
       }
       if (status !== 204) return res.writeHead(status).end();
       if (capabilitiesRequest) {
