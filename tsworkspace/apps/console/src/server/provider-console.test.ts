@@ -252,6 +252,24 @@ it('serves NATS Administration only when the relay feature is configured', async
   );
 });
 
+it('preserves the selected NATS environment through the hosted sign-in redirect', async () => {
+  const relayPort = await listen((_, res) => res.writeHead(500).end());
+  const consolePort = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+    }),
+  );
+  const reply = await client(consolePort, origin)('GET', '/nats-administration?environmentId=staging', { origin });
+  expect(reply).toMatchObject({
+    status: 303,
+    headers: { location: '/provider-settings?view=personal#/nats-administration?environmentId=staging' },
+    text: '',
+  });
+});
+
 it('binds direct sign-out to the session the page names, without exposing the cookie', async () => {
   const shown = '__Host-trogon_console=' + 's'.repeat(43);
   const newer = '__Host-trogon_console=' + 'n'.repeat(43);
