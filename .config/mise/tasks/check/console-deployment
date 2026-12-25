@@ -79,9 +79,9 @@ assert_manifest '
   (.args | join(" ")) == "serve-nats-administration --origin https://console.example.invalid --tenant render-only-tenant --relay-port 8316 --port 8317 --access /var/run/console/nats-administration/access.toml" and
   (.envFrom[0].configMapRef.name == "ci-trogonai-console") and
   (.env[] | select(.name == "NATS_URL") | .value == "tls://nats.example.invalid:4222") and
-  (.env[] | select(.name == "NATS_CREDS") | .value == "/var/run/console/nats-administration/credentials.creds") and
+  (.env[] | select(.name == "NATS_CREDS") | .value == "/var/run/console/nats-administration-credentials/credentials.creds") and
   (.volumeMounts[] | select(.name == "nats-administration-credentials") |
-    (.mountPath == "/var/run/console/nats-administration" and .readOnly == true)) and
+    (.mountPath == "/var/run/console/nats-administration-credentials" and .readOnly == true)) and
   (.volumeMounts[] | select(.name == "nats-administration-access") |
     (.mountPath == "/var/run/console/nats-administration" and .readOnly == true)))
 ' "${work}/default.yaml"

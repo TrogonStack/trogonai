@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, request, type AddressInfo, type ServerResponse } from 'node:http';
+import { createServer, request, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -103,7 +104,9 @@ export async function fixture(
     };
     calls.push(call);
     reply(call, res);
-  }).listen(backend === 'relay' ? 0 : socket, backend === 'relay' ? '127.0.0.1' : undefined);
+  });
+  if (backend === 'relay') peer.listen(0, '127.0.0.1');
+  else peer.listen(socket);
   await once(peer, 'listening');
   if (backend === 'local') chmodSync(socket, 0o600);
   const start = () =>

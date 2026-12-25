@@ -227,8 +227,16 @@ spec:
               value: {{ required "natsAdministration.nats.url is required when natsAdministration.enabled is true" .Values.natsAdministration.nats.url | quote }}
             {{- if eq (include "trogonai-console.natsAdministrationIdentity" .) "credentials" }}
             - name: NATS_CREDS
-              value: /var/run/console/nats-administration/credentials.creds
+              value: /var/run/console/nats-administration-credentials/credentials.creds
+            - name: NATS_CERT
+              value: ""
+            - name: NATS_KEY
+              value: ""
+            - name: NATS_CA
+              value: ""
             {{- else }}
+            - name: NATS_CREDS
+              value: ""
             {{- $tls := trimSuffix "/" .Values.natsAdministration.tls.mountPath }}
             - name: NATS_CERT
               value: {{ printf "%s/tls.crt" $tls | quote }}
@@ -240,7 +248,7 @@ spec:
           volumeMounts:
             {{- if eq (include "trogonai-console.natsAdministrationIdentity" .) "credentials" }}
             - name: nats-administration-credentials
-              mountPath: /var/run/console/nats-administration
+              mountPath: /var/run/console/nats-administration-credentials
               readOnly: true
             {{- else }}
             - name: nats-administration-tls
