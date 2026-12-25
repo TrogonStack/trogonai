@@ -12,6 +12,7 @@ mod constants;
 
 use axum::http::Uri;
 use serde::{Deserialize, Serialize};
+use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 
 pub use constants::BASE_URL;
 
@@ -168,18 +169,21 @@ pub fn validate_request(bytes: &[u8]) -> bool {
     let Some(contents) = value.get("contents").and_then(serde_json::Value::as_array) else {
         return false;
     };
-    !contents.is_empty()
-        && contents.iter().all(|content| {
-            content
-                .get("parts")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|parts| {
-                    !parts.is_empty()
-                        && parts
-                            .iter()
-                            .all(|part| part.get("text").and_then(serde_json::Value::as_str).is_some())
-                })
-        })
+    let [content] = contents.as_slice() else {
+        return false;
+    };
+    let Some(parts) = content.get("parts").and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    let [part] = parts.as_slice() else {
+        return false;
+    };
+    let Some(text) = part.get("text").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    !text.trim().is_empty()
+        && text.len() <= crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES
+        && request_body(text, PRIMARY_MAX_OUTPUT_TOKENS).is_ok_and(|canonical| canonical == bytes)
 }
 
 #[cfg(test)]

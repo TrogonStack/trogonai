@@ -61,8 +61,24 @@ fn bounds_the_probe_and_rejects_unproven_responses() {
 
 #[test]
 fn admits_only_content_parts_with_text() {
-    assert!(validate_request(br#"{"contents":[{"parts":[{"text":"hello"}]}]}"#));
-    assert!(!validate_request(br#"{}"#));
-    assert!(!validate_request(br#"{"contents":[]}"#));
-    assert!(!validate_request(br#"{"contents":[{"parts":[{"inlineData":"bad"}]}]}"#));
+    let valid = request_body("hello", PRIMARY_MAX_OUTPUT_TOKENS).unwrap();
+    assert!(validate_request(&valid));
+    let mut invalid: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    for (path, value) in [
+        ("/contents/0/role", serde_json::json!("model")),
+        ("/contents/0/parts/0/text", serde_json::json!("  ")),
+        ("/generationConfig/maxOutputTokens", serde_json::json!(0)),
+    ] {
+        let mut request = serde_json::from_slice::<serde_json::Value>(&valid).unwrap();
+        *request.pointer_mut(path).unwrap() = value;
+        assert!(!validate_request(&serde_json::to_vec(&request).unwrap()), "{path}");
+    }
+    invalid["contents"].as_array_mut().unwrap().push(serde_json::json!({
+        "role": "user",
+        "parts": [{"text": "again"}]
+    }));
+    assert!(!validate_request(&serde_json::to_vec(&invalid).unwrap()));
+    invalid = serde_json::from_slice(&valid).unwrap();
+    invalid["extra"] = serde_json::json!(true);
+    assert!(!validate_request(&serde_json::to_vec(&invalid).unwrap()));
 }

@@ -1,5 +1,6 @@
 use buffa::{EnumValue, MessageField};
 use nkeys::{KeyPair, XKey};
+use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
     ManagedOAuth2Authentication, ProviderAuthenticationSpecification, ProviderFederationConfiguration,
     provider_authentication_specification::Method as AuthenticationMethod,
@@ -36,6 +37,9 @@ fn derives_the_exact_native_endpoint_from_active_model_configuration() {
                     ..Default::default()
                 }),
                 configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                    provider: MessageField::some(v1alpha1::ProviderId {
+                        value: "openai".to_owned(),
+                    }),
                     access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
                     endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
                         endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
@@ -221,11 +225,8 @@ fn derives_the_exact_google_gemini_stream_endpoint_and_protocol_headers() {
             .parse::<Uri>()
             .unwrap()
     );
-    let request = serde_json::json!({
-        "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
-        "generationConfig": {"maxOutputTokens": 256}
-    });
-    let (uri, headers) = request_endpoint(&state, model, &serde_json::to_vec(&request).unwrap()).unwrap();
+    let request = google::request_body("hello", PRIMARY_MAX_OUTPUT_TOKENS).unwrap();
+    let (uri, headers) = request_endpoint(&state, model, &request).unwrap();
     assert_eq!(uri, configured_google_uri(&state, model).unwrap());
     assert_eq!(headers[ACCEPT], "text/event-stream");
     assert_eq!(headers[CONTENT_TYPE], "application/json");

@@ -116,6 +116,9 @@ pub fn validate_request(bytes: &[u8], model: &str, output_limit: OutputLimitFiel
         OutputLimitField::MaxTokens => request.max_completion_tokens.is_none(),
         OutputLimitField::MaxCompletionTokens => request.max_tokens.is_none(),
     };
+    let [message] = request.messages.as_slice() else {
+        return false;
+    };
     request.model == model
         && request.stream
         // The stream validator accepts a single choice.
@@ -126,13 +129,8 @@ pub fn validate_request(bytes: &[u8], model: &str, output_limit: OutputLimitFiel
             .is_some_and(|options| options.include_usage)
         && limit.is_some_and(|value| value > 0)
         && other_limit_is_absent
-        && !request.messages.is_empty()
-        && request.messages.iter().all(|message| {
-            matches!(
-                message.role.as_str(),
-                "developer" | "system" | "user" | "assistant" | "tool" | "function"
-            ) && message.content.as_str().is_some_and(|text| !text.is_empty())
-        })
+        && message.role == "user"
+        && message.content.as_str().is_some_and(|text| !text.is_empty())
 }
 
 #[derive(Deserialize)]

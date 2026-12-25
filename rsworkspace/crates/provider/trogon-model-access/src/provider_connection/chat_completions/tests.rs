@@ -63,6 +63,8 @@ fn validates_the_selected_output_limit_and_rejects_ambiguous_requests() {
         serde_json::json!({"model":MODEL,"messages":[],"stream":true,"max_completion_tokens":4096}),
         serde_json::json!({"model":MODEL,"messages":[{"role":"user","content":"hello"}],"stream":true,"max_tokens":4096}),
         serde_json::json!({"model":MODEL,"messages":[{"role":"other","content":"hello"}],"stream":true,"max_completion_tokens":4096}),
+        serde_json::json!({"model":MODEL,"messages":[{"role":"assistant","content":"hello"}],"stream":true,"max_completion_tokens":4096}),
+        serde_json::json!({"model":MODEL,"messages":[{"role":"user","content":"hello"},{"role":"user","content":"again"}],"stream":true,"max_completion_tokens":4096}),
         serde_json::json!({"model":MODEL,"messages":[{"role":"user"}],"stream":true,"max_completion_tokens":4096}),
     ] {
         assert!(!validate_request(
