@@ -1149,9 +1149,28 @@ pub async fn restore<IO: BlobKv + Sync>(
     state: &mut OriginState,
     id: &str,
 ) -> Result<(), RestoreError> {
+    restore_matching(io, state, id, false).await
+}
+
+/// Restores a record by scanning archived runs when its owning root is unknown.
+/// Capture uses this for external wait targets that can belong to another run.
+pub async fn restore_any<IO: BlobKv + Sync>(
+    io: &IO,
+    state: &mut OriginState,
+    id: &str,
+) -> Result<(), RestoreError> {
+    restore_matching(io, state, id, true).await
+}
+
+async fn restore_matching<IO: BlobKv + Sync>(
+    io: &IO,
+    state: &mut OriginState,
+    id: &str,
+    search_all: bool,
+) -> Result<(), RestoreError> {
     let live = state.promises.contains_key(id);
     let candidates: Vec<(String, ArchiveRef)> = archived_roots(state)
-        .filter(|root| root.id == id || (!live && is_under(&root.id, id)))
+        .filter(|root| root.id == id || (!live && (search_all || is_under(&root.id, id))))
         .map(|root| {
             let reference = reference(root).expect("archived roots carry a reference");
             Ok((root.id.clone(), reference?))
