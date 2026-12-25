@@ -485,6 +485,10 @@ async fn jetstream_store_uses_protected_history_and_recovers_commands() {
         &parent(),
     )
     .expect("protected store");
+    assert_eq!(
+        store.event_subject_filter(),
+        "connections.authorization_attempts.events.v1alpha1.70726f6a656374.*"
+    );
     let command_id = CommandId::from_str("00000000-0000-4000-8000-000000000001").expect("command id");
     let begin = BeginAuthorization(begin_command());
     let foreign_parent = types::ProjectResourceParent {
