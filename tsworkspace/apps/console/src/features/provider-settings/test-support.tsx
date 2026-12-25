@@ -62,6 +62,7 @@ export function proxyIdentity() {
     external: true,
     issuer,
     subject: 'viewer',
+    principal: 'viewer',
     displayName: 'Console Viewer',
     sessionTag: 'opaque-tag',
     expiresAtMs: Date.now() + 60_000,
