@@ -23,12 +23,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use async_trait::async_trait;
 use trogon_sandbox_contract::EgressViolationReason;
 use trogon_sandbox_contract::Host;
+use trogon_sandbox_contract::InjectHosts;
 use trogon_sandbox_contract::ResponseHeaderStrip;
 use trogon_sandbox_contract::SecretName;
 use trogon_sandbox_protocol::{RealValue, RequestSite, Sentinel, SentinelRegistry};
@@ -78,7 +79,7 @@ pub enum CompressedResponsePolicy {
 
 #[derive(Clone)]
 pub struct SecretSubstitution {
-    registry: Arc<SentinelRegistry>,
+    registry: Arc<RwLock<Arc<SentinelRegistry>>>,
     observer: Option<Arc<dyn SentinelMisdirectionObserver>>,
     compressed_response: CompressedResponsePolicy,
     sigv4: Sigv4Policies,
@@ -87,7 +88,7 @@ pub struct SecretSubstitution {
 impl SecretSubstitution {
     pub fn new(registry: Arc<SentinelRegistry>) -> Self {
         Self {
-            registry,
+            registry: Arc::new(RwLock::new(registry)),
             observer: None,
             compressed_response: CompressedResponsePolicy::default(),
             sigv4: Sigv4Policies::default(),
@@ -109,11 +110,33 @@ impl SecretSubstitution {
         self
     }
 
+    /// The registry as it is now. A request keeps the snapshot it started
+    /// with, so a binding added at runtime applies from the next connection or
+    /// request on and never half-applies to one in flight.
+    fn current(&self) -> Arc<SentinelRegistry> {
+        Arc::clone(&self.registry.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The sentinel registered under `name`, if any.
+    pub fn sentinel_for(&self, name: &SecretName) -> Option<Sentinel> {
+        self.current().sentinel_for(name).cloned()
+    }
+
+    /// Registers a `Mask` binding while the lease runs and returns the
+    /// sentinel the sandbox sees. A name already registered keeps its sentinel
+    /// and takes the new value and hosts, as [`SentinelRegistry::register`]
+    /// does. The proxy substitutes it from the next connection or request on.
+    pub fn register_binding(&self, name: SecretName, real: RealValue, inject_hosts: InjectHosts) -> Sentinel {
+        let mut guard = self.registry.write().unwrap_or_else(PoisonError::into_inner);
+        Arc::make_mut(&mut guard).register(name, real, inject_hosts)
+    }
+
     /// True when some binding injects at `host:port`, so the connection has
     /// to be TLS-terminated for substitution to happen at all.
     pub fn covers(&self, host: &str, port: u16) -> bool {
+        let registry = self.current();
         Host::new(host)
-            .map(|host| !self.registry.names_injectable_at(&host, port).is_empty())
+            .map(|host| !registry.names_injectable_at(&host, port).is_empty())
             .unwrap_or(false)
     }
 
@@ -128,8 +151,9 @@ impl SecretSubstitution {
     fn scope_with(&self, target: &TlsTarget, request: Option<(&str, &str)>) -> Option<SubstitutionScope> {
         let host = Host::new(target.host()).ok()?;
         let site = request.map(|(method, path)| RequestSite { method, path });
+        let registry = self.current();
         let mut forward = Vec::new();
-        for (name, sentinel, real) in self.registry.bindings_for_request(&host, target.port(), site) {
+        for (name, sentinel, real) in registry.bindings_for_request(&host, target.port(), site) {
             forward.push((
                 sentinel.as_str().as_bytes(),
                 Action::Replace {
@@ -138,18 +162,16 @@ impl SecretSubstitution {
                 },
             ));
         }
-        for (name, sentinel) in self.registry.pairs_off_request(&host, target.port(), site) {
+        for (name, sentinel) in registry.pairs_off_request(&host, target.port(), site) {
             forward.push((sentinel.as_str().as_bytes(), Action::Flag(name.clone())));
         }
         let request = Rules::build(forward)?;
-        let reverse = self
-            .registry
+        let reverse = registry
             .pairs()
             .filter(|(_, real)| real.expose().len() >= MIN_SCRUBBED_VALUE_LEN)
             .map(|(sentinel, real)| (real.expose().as_bytes(), Action::Scrub(sentinel.clone())))
             .collect();
-        let injecting = self
-            .registry
+        let injecting = registry
             .names_injectable_for(&host, target.port(), site)
             .into_iter()
             .cloned()
@@ -157,9 +179,9 @@ impl SecretSubstitution {
         Some(SubstitutionScope {
             request,
             response: Rules::build(reverse),
-            strip: self.registry.strip_for_host(&host, target.port()),
+            strip: registry.strip_for_host(&host, target.port()),
             injecting,
-            aws: AwsPairs::for_target(&self.registry, &host, target.port(), site, self.sigv4),
+            aws: AwsPairs::for_target(&registry, &host, target.port(), site, self.sigv4),
             compressed_response: self.compressed_response,
             target: target.clone(),
             observer: self.observer.clone(),
@@ -171,7 +193,7 @@ impl SecretSubstitution {
 impl fmt::Debug for SecretSubstitution {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SecretSubstitution")
-            .field("bindings", &self.registry.len())
+            .field("bindings", &self.current().len())
             .finish()
     }
 }

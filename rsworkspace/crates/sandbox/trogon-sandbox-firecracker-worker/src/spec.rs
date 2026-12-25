@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
     ArtifactType, CapabilityNeed, CapabilityRequirements, Digest, DomainRuleAction, LeaseRequest, NetworkPolicy,
-    OciArtifactRef, SandboxImage, SecretBinding, SecretMode, SecretTarget, WorkspaceSource,
+    OciArtifactRef, ProviderKind, SandboxImage, SecretBinding, SecretMode, SecretTarget, WorkspaceSource,
 };
 
 use crate::capability_check::PolicyRequirements;
@@ -55,6 +55,11 @@ pub fn accept(config: &FirecrackerConfig, req: &LeaseRequest) -> Result<Accepted
         .map_err(|error| refuse(error.to_string()))?;
     trogon_sandbox_protocol::reject_unsupported_guest(spec, crate::profile::PROFILE.placement.guest)
         .map_err(|error| refuse(error.to_string()))?;
+    trogon_sandbox_protocol::refuse_vault_binding(
+        ProviderKind::Firecracker,
+        spec.vault_binding(),
+        "the guest proxy is in-process and answers no runtime environment, so no sentinel can be injected into guest commands",
+    )?;
     if !crate::profile::PROFILE.satisfies(&secret_binding_requirements(spec.secret_bindings().bindings())) {
         return Err(refuse(
             "secret_bindings require features unavailable on the Firecracker worker",

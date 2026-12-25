@@ -2,6 +2,7 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SourceKind {
+    AgentVault,
     Datadog,
     Discord,
     GitHub,
@@ -22,7 +23,8 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
+        Self::AgentVault,
         Self::Datadog,
         Self::Discord,
         Self::GitHub,
@@ -48,6 +50,7 @@ impl SourceKind {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::AgentVault => "agent_vault",
             Self::Datadog => "datadog",
             Self::Discord => "discord",
             Self::GitHub => "github",

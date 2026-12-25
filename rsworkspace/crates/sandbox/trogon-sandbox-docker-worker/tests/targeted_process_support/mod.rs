@@ -113,6 +113,7 @@ pub fn lease_request(
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

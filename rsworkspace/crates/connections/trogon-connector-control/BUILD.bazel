@@ -18,6 +18,7 @@ workspace_crate(
         "consent_custody": {"tags": ["requires-network"]},
         "consent_custody_composition": {"tags": ["requires-network"]},
         "consent_runtime": {"tags": ["requires-network"]},
+        "project_roles_nats": {"tags": ["requires-network"]},
         "provider_account_claims": {"tags": ["requires-network"]},
         "runtime_jetstream": {"tags": ["requires-network"]},
     },

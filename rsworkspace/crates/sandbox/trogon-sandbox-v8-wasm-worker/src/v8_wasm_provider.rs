@@ -87,6 +87,7 @@ impl Provider for V8WasmProvider {
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
         reject_unsupported_guest(&req.spec, PROFILE.placement.guest)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&req.spec, &PROFILE)?;
         self.state.allocate(req, lease_id).await.map_err(ProviderError::backend)
     }
 

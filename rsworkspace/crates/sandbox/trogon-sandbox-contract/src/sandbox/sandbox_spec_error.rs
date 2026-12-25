@@ -7,6 +7,12 @@ use crate::{DeniedDomain, DomainPattern, DriveError, EnvVarName, MountPath, Port
 pub enum SandboxSpecError {
     #[error("image must not be empty")]
     EmptyImage,
+    #[error("use spec.vault_binding instead of the legacy vault environment keys")]
+    LegacyVaultKey,
+    #[error("vault_binding requires a user_defined network policy")]
+    VaultNeedsPolicy,
+    #[error("vault_binding.inject_hosts must be covered by the network policy and not fully denied")]
+    VaultDestinationNotAllowed,
     #[error("env supports at most {max} entries, got {got}")]
     TooManyEnvEntries { max: usize, got: usize },
     #[error("env key {key:?} must be non-empty and contain no '=' or NUL")]

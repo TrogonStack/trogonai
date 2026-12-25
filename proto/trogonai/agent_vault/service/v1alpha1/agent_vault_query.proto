@@ -1,0 +1,212 @@
+edition = "2024";
+
+package trogonai.agent_vault.service.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/agent_vault/types/v1alpha1/contact_address.proto";
+
+message GetVaultSummaryRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Lists the vault's items. An empty kind lists every kind; a kind is one of
+// login, payment_card, contact, environment_secret.
+message ListItemsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2;
+  string search = 3;
+}
+
+message GetItemRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ListGrantsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2;
+}
+
+message GetAttemptRequest {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Resolves the caller's own vault in a project, so a client never derives the
+// vault id itself. The reply is a VaultSummaryView, or not-found when the
+// caller has not opened a vault in the project.
+message GetMyVaultRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Lists the attempts to use the vault's items, oldest first. The owner, a
+// project administrator or the service sees every attempt on the vault's items;
+// an agent sees only its own. An empty item_id lists every item; an empty
+// status lists every status, otherwise pending, succeeded or failed.
+message ListAttemptsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2;
+  string status = 3;
+}
+
+// Lists the vault's facts across its vault, item, grant and attempt streams,
+// newest first. page_size 0 means the default of 50 and is capped at 200.
+// page_token is the next_page_token of the previous page; empty starts at the
+// newest fact. Readable by the owner, a project administrator or the service.
+message ListVaultHistoryRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
+message AgentVaultQuery {
+  oneof query {
+    GetVaultSummaryRequest vault_summary = 1;
+    ListItemsRequest list_items = 2;
+    GetItemRequest get_item = 3;
+    ListGrantsRequest list_grants = 4;
+    GetAttemptRequest get_attempt = 5;
+    GetMyVaultRequest my_vault = 6;
+    ListAttemptsRequest list_attempts = 7;
+    ListVaultHistoryRequest list_vault_history = 8;
+  }
+}
+
+message ItemCountsView {
+  uint32 all = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 logins = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 payment_cards = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 contacts = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint32 environment_secrets = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message VaultSummaryView {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool open = 2 [features.field_presence = LEGACY_REQUIRED];
+  ItemCountsView counts = 3;
+  // When the vault was opened and when its last fact was recorded.
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+// One item as a screen shows it. It never holds a secret value, a secret
+// reference, a processor token, a card number or a CVV.
+message ItemView {
+  string item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string lifecycle = 3 [features.field_presence = LEGACY_REQUIRED];
+  string display_label = 4;
+  string usage_hint = 5;
+  repeated string websites = 6;
+  string username = 7;
+  string variable_name = 8;
+  string last_four = 9;
+  uint32 expiry_month = 10;
+  uint32 expiry_year = 11;
+  string card_nickname = 12;
+  string cardholder_name = 13;
+  string billing_address = 14;
+  string contact_full_name = 15;
+  string contact_email = 16;
+  string contact_phone = 17;
+  reserved 18;
+  reserved contact_address;
+  uint32 secret_version = 19;
+  // When the item was reserved and when its last fact was recorded.
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+  trogonai.agent_vault.types.v1alpha1.ContactAddress contact_postal_address = 22;
+  // The state of a payment card's latest replacement: `in_progress`, `failed`
+  // or empty when none is pending or the last one succeeded. When failed,
+  // replacement_failure names the reason, such as `card_declined`; the card in
+  // use is unchanged.
+  string replacement_status = 23;
+  string replacement_failure = 24;
+}
+
+message ItemListView {
+  ItemCountsView counts = 1;
+  repeated ItemView items = 2;
+}
+
+message GrantView {
+  string grant_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string agent_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  string use_kind = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool live = 5 [features.field_presence = LEGACY_REQUIRED];
+  // When the grant was last granted, and when it was revoked (absent while live).
+  google.protobuf.Timestamp granted_at = 6;
+  google.protobuf.Timestamp revoked_at = 7;
+}
+
+message GrantListView {
+  repeated GrantView grants = 1;
+}
+
+// The outcome of one use. status is pending, succeeded or failed; the detail
+// fields are non-secret facts of a success, failure_reason names a failure.
+message AttemptView {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string use_kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string status = 3 [features.field_presence = LEGACY_REQUIRED];
+  string failure_reason = 4;
+  string website = 5;
+  string variable_name = 6;
+  string lease_id = 7;
+  string charge_ref = 8;
+  uint64 amount_minor = 9;
+  string currency = 10;
+  string item_id = 11;
+  string agent_id = 12;
+  // When the attempt started and when its last fact was recorded; finished_at
+  // is absent while the attempt is pending.
+  google.protobuf.Timestamp started_at = 13;
+  google.protobuf.Timestamp finished_at = 14;
+  // The origin the use request named, when it named one.
+  string origin = 15;
+  // Whether the use request asked the worker to submit the form; absent on
+  // attempts started before the field existed.
+  bool submit = 16;
+}
+
+message AttemptListView {
+  repeated AttemptView attempts = 1;
+}
+
+// One fact of a vault. kind is the event name, for example LoginReserved or
+// VaultUseGranted. It names ids and enums only, never a label, a secret, a
+// token or a card number. stream is vault, item, grant or attempt.
+message VaultHistoryEntry {
+  uint64 position = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string stream = 3 [features.field_presence = LEGACY_REQUIRED];
+  google.protobuf.Timestamp occurred_at = 4;
+  string item_id = 5;
+  string grant_id = 6;
+  string attempt_id = 7;
+  string agent_id = 8;
+  string use_kind = 9;
+  string reason = 10;
+  // The origin an attempt's start named; set only on that fact.
+  string origin = 11;
+  // Whether an attempt's start asked for the form to be submitted; set only on that fact.
+  bool submit = 12;
+}
+
+message VaultHistoryView {
+  repeated VaultHistoryEntry entries = 1;
+  // Empty when there is no older fact.
+  string next_page_token = 2;
+}
+
+message AgentVaultQueryReply {
+  oneof reply {
+    VaultSummaryView vault_summary = 1;
+    ItemListView item_list = 2;
+    ItemView item = 3;
+    GrantListView grant_list = 4;
+    AttemptView attempt = 5;
+    AttemptListView attempt_list = 6;
+    VaultHistoryView vault_history = 7;
+  }
+}

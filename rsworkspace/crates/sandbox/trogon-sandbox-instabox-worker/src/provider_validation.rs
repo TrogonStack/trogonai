@@ -12,6 +12,10 @@ impl InstaboxProvider {
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<(), InstaboxProviderError> {
         let spec = &request.spec;
         self.check_image(spec.image())?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(
+            spec,
+            &crate::profile::capability_profile(&self.config),
+        )?;
         ensure(
             !request
                 .required_capabilities

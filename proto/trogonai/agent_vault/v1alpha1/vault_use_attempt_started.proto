@@ -1,0 +1,44 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/money.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/session_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto";
+
+// An agent session asked to use an item under a live grant. A trusted processor
+// performs the use; the agent receives only the outcome.
+message VaultUseAttemptStarted {
+  trogonai.agent_vault.types.v1alpha1.AttemptId attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.GrantId grant_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.AgentId agent_id = 5 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.SessionId session_id = 6 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.VaultUseKind use_kind = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // The amount to charge. Required when use_kind is card_charge and absent for
+  // every other use.
+  trogonai.agent_vault.types.v1alpha1.Money charge = 8;
+  // The origin the agent named for the use, as a bare `scheme://host[:port]`.
+  // Required when use_kind is contact_fill, because a contact item names no
+  // website; the trusted-fill worker types only on a page at this origin. For a
+  // login it may repeat the login's own origin and never differ from it. Absent
+  // for every other use. Absent on attempts started before the field existed.
+  string origin = 9 [(buf.validate.field).string = {max_len: 2048}];
+  // Whether the agent asked the trusted-fill worker to submit the form after
+  // filling it. Applies only to contact_fill; absent or false leaves the form
+  // unsubmitted, as on attempts started before the field existed.
+  bool submit = 10;
+}

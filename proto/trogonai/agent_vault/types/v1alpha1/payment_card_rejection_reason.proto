@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// Why the Payment Processor rejected a card at verification.
+enum PaymentCardRejectionReason {
+  PAYMENT_CARD_REJECTION_REASON_UNSPECIFIED = 0;
+  // The processor declined the card.
+  PAYMENT_CARD_REJECTION_REASON_DECLINED = 1;
+  // The processor reports the card inactive.
+  PAYMENT_CARD_REJECTION_REASON_INACTIVE = 2;
+  // The card is expired.
+  PAYMENT_CARD_REJECTION_REASON_EXPIRED = 3;
+  // The processor does not support this card.
+  PAYMENT_CARD_REJECTION_REASON_UNSUPPORTED_CARD = 4;
+}

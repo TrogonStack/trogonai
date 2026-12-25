@@ -219,3 +219,41 @@ fn the_sandbox_id_names_the_actor_within_its_atespace() -> TestResult {
 fn an_actor_without_status_is_unspecified() {
     assert_eq!(actor_state(&proto::Actor::default()), proto::ActorState::Unspecified);
 }
+
+fn vault_spec() -> Result<SandboxSpec, Box<dyn Error>> {
+    let mut parts = spec_parts()?;
+    parts.vault_binding = Some(serde_json::from_value(
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]}),
+    )?);
+    parts.network_policy = Some(serde_json::from_value(
+        serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}}),
+    )?);
+    Ok(SandboxSpec::new(parts)?)
+}
+
+#[test]
+fn a_vault_binding_is_refused_as_such() -> TestResult {
+    match validate_spec(&vault_spec()?) {
+        Err(SubstrateError::VaultBindingUnsupported(refused)) => {
+            assert_eq!(refused.provider(), ProviderKind::Substrate);
+            Ok(())
+        }
+        other => Err(format!("expected a vault binding refusal, got {other:?}").into()),
+    }
+}
+
+#[tokio::test]
+async fn a_vault_binding_lease_is_refused_before_any_backend_call() -> TestResult {
+    let control = Arc::new(super::super::tests_support::FakeControl::running());
+    let provider = provider(control.clone())?;
+    let mut request = lease_request(None, false)?;
+    request.spec = vault_spec()?;
+    let result = provider.lease(&request, &LeaseId::new("01J9")).await;
+    assert!(matches!(result, Err(ProviderError::VaultBindingUnsupported(_))));
+    assert_eq!(control.get_count(), 0);
+    assert_eq!(control.delete_count(), 0);
+    assert_eq!(control.suspend_count(), 0);
+    assert_eq!(control.resume_count(), 0);
+    assert_eq!(provider.current_lease_count().await, 0);
+    Ok(())
+}

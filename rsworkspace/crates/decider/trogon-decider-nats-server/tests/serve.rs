@@ -528,12 +528,27 @@ async fn a_principal_the_authorizer_denies_is_refused_whatever_its_headers_claim
     );
     assert_eq!(error_code(&denied), Some((Code::PERMISSION_DENIED as i32).to_string()));
 
-    let admitted = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    let mut forged = protobuf_headers();
+    forged.insert("Trogon-Header-command-actor", "person.mallory");
+    let admitted = host.request(create_schedule(SCHEDULE_ID).encode_to_vec(), forged).await;
     assert_eq!(
         response(&admitted).stream_position,
         1,
         "a denied command appends nothing, so the admitted one is the stream's first write"
     );
+    let raw = jetstream::new(host.client.clone())
+        .get_stream(EVENTS_STREAM)
+        .await
+        .unwrap()
+        .get_raw_message(1)
+        .await
+        .unwrap();
+    let record = trogon_decider_nats::record_stream_message(raw, SCHEDULE_ID).unwrap();
+    let actor = trogon_decider_nats_server::event_actor::recorded_actor(&record)
+        .unwrap()
+        .unwrap();
+    assert_eq!(actor.kind(), PrincipalKind::Agent);
+    assert_eq!(actor.id().as_str(), ALICE);
 
     host.stop().await;
 }

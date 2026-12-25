@@ -23,6 +23,7 @@ pub mod authorizer;
 pub mod config;
 pub mod constants;
 pub mod endpoint;
+pub mod event_actor;
 pub mod event_subject;
 pub mod module_reference;
 pub mod module_source;

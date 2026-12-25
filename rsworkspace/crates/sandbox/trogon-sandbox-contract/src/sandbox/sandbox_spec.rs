@@ -8,7 +8,7 @@ use crate::sandbox::sandbox_spec_wire::SandboxSpecWire;
 use crate::{
     BootMode, DriveError, DriveMount, FsPolicy, IdleAction, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port,
     PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SandboxSpecError, SandboxSpecParts, SecretBindings,
-    SecretTarget, SnapshotCaptureAccess, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    SecretTarget, SnapshotCaptureAccess, SnapshotPolicy, VaultBinding, WasmCapabilityGrant, WorkspaceSource,
 };
 
 /// Everything a lease asks of its sandbox: image, workspace, environment, resources, network, filesystem, secret
@@ -52,6 +52,7 @@ pub struct SandboxSpec {
     wasi_capabilities: Option<WasmCapabilityGrant>,
     fs_policy: Option<FsPolicy>,
     secret_bindings: SecretBindings,
+    vault_binding: Option<VaultBinding>,
     platform: PlatformOptions,
     idle_timeout_seconds: Option<NonZeroU32>,
     no_ttl: LeaseTtl,
@@ -82,6 +83,9 @@ impl SandboxSpec {
             return Err(SandboxSpecError::EmptyImage);
         }
         check_env(&parts.env)?;
+        if let Some(binding) = &parts.vault_binding {
+            binding.check_policy(parts.network_policy.as_ref())?;
+        }
         check_idle(&parts)?;
         if parts.retention.snapshots == SnapshotCaptureAccess::Refused && parts.snapshot_out.is_some() {
             return Err(SandboxSpecError::SnapshotOutWithoutSnapshots);
@@ -113,6 +117,7 @@ impl SandboxSpec {
             wasi_capabilities: parts.wasi_capabilities,
             fs_policy: parts.fs_policy,
             secret_bindings: parts.secret_bindings,
+            vault_binding: parts.vault_binding,
             platform: parts.platform,
             idle_timeout_seconds: parts.idle_timeout_seconds,
             no_ttl: parts.no_ttl,
@@ -143,6 +148,7 @@ impl SandboxSpec {
             wasi_capabilities: self.wasi_capabilities,
             fs_policy: self.fs_policy,
             secret_bindings: self.secret_bindings,
+            vault_binding: self.vault_binding,
             platform: self.platform,
             idle_timeout_seconds: self.idle_timeout_seconds,
             no_ttl: self.no_ttl,
@@ -227,6 +233,10 @@ impl SandboxSpec {
         &self.secret_bindings
     }
 
+    pub fn vault_binding(&self) -> Option<&VaultBinding> {
+        self.vault_binding.as_ref()
+    }
+
     pub fn platform(&self) -> &PlatformOptions {
         &self.platform
     }
@@ -267,6 +277,9 @@ fn check_env(env: &BTreeMap<String, String>) -> Result<(), SandboxSpecError> {
     }
     let mut total = 0usize;
     for (key, value) in env {
+        if crate::is_vault_binding_key(key) {
+            return Err(SandboxSpecError::LegacyVaultKey);
+        }
         if key.is_empty() || key.contains('=') || key.contains('\0') {
             return Err(SandboxSpecError::InvalidEnvKey { key: key.clone() });
         }
@@ -418,6 +431,7 @@ impl fmt::Debug for SandboxSpec {
             .field("wasi_capabilities", &self.wasi_capabilities)
             .field("fs_policy", &self.fs_policy)
             .field("secret_bindings", &self.secret_bindings)
+            .field("vault_binding", &self.vault_binding)
             .field("platform", &self.platform)
             .field("idle_timeout_seconds", &self.idle_timeout_seconds)
             .field("no_ttl", &self.no_ttl)
@@ -451,6 +465,7 @@ impl TryFrom<SandboxSpecWire> for SandboxSpec {
             wasi_capabilities: wire.wasi_capabilities,
             fs_policy: wire.fs_policy,
             secret_bindings: wire.secret_bindings,
+            vault_binding: wire.vault_binding,
             platform: wire.platform,
             idle_timeout_seconds: wire.idle_timeout_seconds,
             no_ttl: wire.no_ttl,
@@ -482,6 +497,7 @@ impl From<SandboxSpec> for SandboxSpecWire {
             wasi_capabilities: spec.wasi_capabilities,
             fs_policy: spec.fs_policy,
             secret_bindings: spec.secret_bindings,
+            vault_binding: spec.vault_binding,
             platform: spec.platform,
             idle_timeout_seconds: spec.idle_timeout_seconds,
             no_ttl: spec.no_ttl,

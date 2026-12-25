@@ -23,6 +23,8 @@ pub struct DockerWorkerProvider {
     /// What this worker advertises, with the machine sizes it found at startup. A lease is refused against it.
     pub(super) profile: trogon_sandbox_contract::ProviderCapabilityProfile,
     pub js: jetstream::Context,
+    /// Where a command started in a lease gets the runtime binding sentinels the lease's egress proxy serves.
+    pub(crate) runtime_environment: Arc<dyn trogon_sandbox_protocol::RuntimeEnvironmentSource>,
     pub nats_url: String,
     /// Credentials file the lease-time registry login authenticates to NATS with, if any.
     pub nats_creds_file: Option<std::path::PathBuf>,
@@ -126,6 +128,7 @@ impl DockerWorkerProvider {
             live_checkpoint: tokio::sync::watch::Sender::new(false),
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
+            runtime_environment: Arc::new(trogon_sandbox_protocol::NatsRuntimeEnvironment::new(js.client())),
             js,
             nats_url,
             nats_creds_file: None,
@@ -161,6 +164,15 @@ impl DockerWorkerProvider {
     #[cfg(unix)]
     pub fn with_nats_creds_file(mut self, nats_creds_file: Option<std::path::PathBuf>) -> Self {
         self.nats_creds_file = nats_creds_file;
+        self
+    }
+
+    /// Replaces where commands get runtime binding sentinels from, for a test that cannot run a proxy.
+    pub fn with_runtime_environment(
+        mut self,
+        source: Arc<dyn trogon_sandbox_protocol::RuntimeEnvironmentSource>,
+    ) -> Self {
+        self.runtime_environment = source;
         self
     }
 
