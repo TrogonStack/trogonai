@@ -82,7 +82,7 @@ def test_adapter_distinguishes_provider_failure_from_budget_stop(
         model_name="scripted-model",
         capture_base_url="http://127.0.0.1:8000",
         binary_path=str(binary),
-        version="0.0.1",
+        version="0.1.0",
     )
     context = AgentContext()
 
@@ -131,7 +131,7 @@ def test_native_cli_round_trip_through_the_adapter(tmp_path) -> None:
             max_agent_steps=4,
             max_duration_seconds=60,
             binary_path=binary,
-            version="0.0.1",
+            version="0.1.0",
         )
 
         async def run() -> None:
@@ -224,7 +224,7 @@ def _session_agent(tmp_path: Path, binary: Path, **overrides) -> TrogonAIAgent:
         },
         capture_base_url="http://127.0.0.1:8000",
         binary_path=str(binary),
-        version="0.0.1",
+        version="0.1.0",
         **overrides,
     )
 

@@ -104,6 +104,35 @@ Before any automated harness-tuning loop, a candidate must also pass the
 reshuffled-task check and be measured on tasks drawn from several sources;
 see the [harness tuning loop design](../../../docs/architecture/harness/tuning-loop.md).
 
+### Scripts against direct calls
+
+[ADR#0121](../../../docs/adr/0121-scripts-call-file-and-shell-tools.md) leaves
+two questions to a measurement: whether `run_script` is offered by default, and
+whether a script may make more than 20 calls. Both arms run the same archive in
+one run, so they share the model server and the clock, and differ in one option:
+
+```sh
+python realrepo/bench.py --harness trogonai-agent trogonai-agent-scripts \
+  --keep-sessions --attempts 3 ... --out runs/<name>
+python realrepo/summarize.py runs/<name>/results.jsonl
+python realrepo/script_use.py runs/<name>
+```
+
+The rule was written before the first run:
+
+- **Offer scripts by default** when, on at least two models, the scripts arm's
+  pass rate has no clear loss (its paired interval reaches zero or above), it
+  lists no more regressions than gains, and it uses fewer input tokens on the
+  same trials (median ratio at most 0.90, sign test under 0.05). One model that
+  meets this is a reason to turn it on in that model's profile
+  ([ADR#0103](../../../docs/adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)),
+  not for everyone.
+- **Raise the call limit** when more than 5% of scripts are stopped by it.
+- Anything else leaves both as they are. A run that is too small to tell counts
+  as no evidence, not as a tie.
+
+The token comparison needs the exported rows; see [Results](#results).
+
 When comparing agents, one attempt per task cannot separate gaps of two
 tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
 time for the same agent. Token use between identical runs varied by up to

@@ -33,7 +33,7 @@ from .seam import (
     SEAM_NAME,
 )
 
-DEFAULT_RELEASE_VERSION = "0.0.1"
+DEFAULT_RELEASE_VERSION = "0.1.0"
 DEFAULT_RELEASE_REPOSITORY = "TrogonStack/trogonai"
 DEFAULT_BINARY_PATH = PurePosixPath("/tmp/trogonai-agent-install/trogonai")
 DEFAULT_ARTIFACT_PATH = PurePosixPath("/tmp/trogonai-agent-release.tar.gz")
