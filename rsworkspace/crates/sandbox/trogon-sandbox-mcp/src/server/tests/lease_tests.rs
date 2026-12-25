@@ -63,6 +63,7 @@ fn live_workers(providers: &[&str]) -> Value {
             "supports_fuse_mounts": false,
             "supports_port_preview": false,
             "supports_browser": false,
+            "supports_device": false,
             "supported_volume_modes": [],
             "supports_warm_pool": false,
             "supports_named_tags": false,

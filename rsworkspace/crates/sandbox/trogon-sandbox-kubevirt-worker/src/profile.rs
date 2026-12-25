@@ -99,5 +99,6 @@ pub fn profile() -> ProviderCapabilityProfile {
         },
         placement: PlacementCapability::container_only(),
         ingress: IngressCapability::default(),
+        device: Default::default(),
     }
 }

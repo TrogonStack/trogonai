@@ -940,6 +940,7 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
         resources: Default::default(),
         placement: Default::default(),
         ingress: Default::default(),
+        device: Default::default(),
     }
 }
 

@@ -1,0 +1,106 @@
+{
+  "with_device": {
+    "provider": "mock",
+    "snapshot": {
+      "can_snapshot": false,
+      "can_checkpoint": false,
+      "can_reset": false,
+      "can_checkpoint_running": false,
+      "can_restore": false,
+      "supported_artifact_types": [],
+      "layered_deltas": false,
+      "supports_native_snapshots": false,
+      "supports_in_place_rollback": false
+    },
+    "volume": {
+      "supported_modes": [],
+      "supports_s3_backend": false,
+      "supports_fuse_mounts": false
+    },
+    "isolation": {
+      "default_tier": "container",
+      "supported_tiers": [
+        "container"
+      ],
+      "egress_enforcement": "mandatory",
+      "supports_privileged": false,
+      "supports_sandbox_users": false,
+      "supports_interactive_stdin": false,
+      "supports_named_processes": false,
+      "supports_process_readiness": false,
+      "supports_graceful_stop": false,
+      "supports_command_restart": false,
+      "supports_command_cancellation": false,
+      "supports_command_launch_cancellation": false,
+      "supports_port_preview": false,
+      "supports_expose_after_create": false,
+      "supports_evidence_streaming": false,
+      "supports_output_streaming": false,
+      "supports_domain_allowlist": false,
+      "supports_tls_intercept": false,
+      "supports_secret_substitution": false,
+      "supports_secret_bindings": false,
+      "supports_masked_files": false,
+      "supports_fs_policy": false,
+      "supports_file_ops": false,
+      "supports_file_search": false,
+      "supports_file_archive": false,
+      "supports_output_redaction": false,
+      "supports_terminal": false,
+      "resource_limits": "none",
+      "egress": {
+        "deny_all": false,
+        "host_allowlist": false,
+        "cidr_allowlist": false,
+        "proxy_mediated": false
+      },
+      "supports_hardening_overrides": false,
+      "supports_change_tracking": false,
+      "supports_file_watch": false,
+      "supports_persistent_runtime": false,
+      "supports_dir_transfer": false,
+      "supports_browser": false,
+      "supports_network_policy_update": false,
+      "supports_sandbox_groups": false
+    },
+    "lifecycle": {
+      "supports_warm_pool": false,
+      "supports_named_tags": false,
+      "supports_prewarm_per_tenant": false,
+      "supports_pause_resume": false,
+      "supports_native_auto_stop": false,
+      "dormancy": {
+        "freeze": false,
+        "suspend": null
+      }
+    },
+    "performance": {
+      "cold_start_p50_ms": 1,
+      "cold_restore_p50_ms": 1
+    },
+    "resources": {
+      "reports_usage_gauges": false
+    },
+    "placement": {
+      "supports_native_passthrough": false
+    },
+    "ingress": {},
+    "device": {
+      "platforms": [
+        {
+          "platform": "ios",
+          "runtimes": [
+            "18.0"
+          ],
+          "models": [
+            "iPhone"
+          ]
+        }
+      ],
+      "supports_screen_stream": true,
+      "supports_recording": false,
+      "supports_vendor_viewer": false,
+      "max_concurrent_devices": 2
+    }
+  }
+}

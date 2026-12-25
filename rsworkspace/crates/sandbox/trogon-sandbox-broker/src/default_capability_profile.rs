@@ -102,5 +102,6 @@ pub fn default_capability_profile() -> ProviderCapabilityProfile {
         },
         placement: Default::default(),
         ingress: Default::default(),
+        device: Default::default(),
     }
 }

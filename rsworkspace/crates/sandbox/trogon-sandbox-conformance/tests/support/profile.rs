@@ -89,6 +89,7 @@ fn profile(provider: ProviderKind) -> ProviderCapabilityProfile {
         resources: ResourceCapability::default(),
         placement: PlacementCapability::default(),
         ingress: IngressCapability::default(),
+        device: Default::default(),
     }
 }
 

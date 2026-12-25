@@ -146,6 +146,7 @@ fn profile(
                 0
             }),
         },
+        device: Default::default(),
         resources: trogon_sandbox_contract::ResourceCapability {
             vcpu_millis: trogon_sandbox_contract::ResourceRange::new(1000, max_millis).ok(),
             disk_mib,

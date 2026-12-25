@@ -97,6 +97,7 @@ pub fn capability_profile(size: CelestoSize, template: &str, max_leases: u32) ->
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+        device: Default::default(),
     }
 }
 

@@ -119,6 +119,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         ingress: IngressCapability {
             max_exposed_ports: Some(4),
         },
+        device: Default::default(),
     })
 }
 

@@ -107,5 +107,6 @@ pub fn capability_profile(config: &FlyConfig) -> ProviderCapabilityProfile {
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),
         },
+        device: Default::default(),
     }
 }

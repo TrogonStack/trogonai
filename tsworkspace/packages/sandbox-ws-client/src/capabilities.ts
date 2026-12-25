@@ -35,6 +35,7 @@ export const SANDBOX_FEATURES = [
   'command_launch_cancellation',
   'persistent_runtime',
   'browser',
+  'device',
   'output_streaming',
   'usage_gauges',
   'cpu_time_limit',

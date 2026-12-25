@@ -1,0 +1,24 @@
+{
+  "with_device": {
+    "image": {
+      "kind": "registry",
+      "reference": {
+        "registry": "ghcr.io",
+        "repository": "acme/app"
+      }
+    },
+    "workspace": {
+      "empty": {}
+    },
+    "env": {},
+    "cpu_seconds": 10,
+    "memory_mib": 512,
+    "boot_mode": "entrypoint_default",
+    "privileged": false,
+    "device": {
+      "platform": "ios",
+      "model": "iPhone",
+      "runtime": "18.0"
+    }
+  }
+}

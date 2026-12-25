@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    IngressCapability, IsolationCapability, LifecycleCapability, PerformanceProfile, PlacementCapability, ProviderKind,
-    ResourceCapability, SdkFeature, SnapshotCapability, VolumeCapability,
+    DeviceCapability, IngressCapability, IsolationCapability, LifecycleCapability, PerformanceProfile,
+    PlacementCapability, ProviderKind, ResourceCapability, SdkFeature, SnapshotCapability, VolumeCapability,
 };
 
 /// Everything one provider's worker declares it can do.
@@ -22,6 +22,9 @@ pub struct ProviderCapabilityProfile {
     /// Absent in older profiles, which means unlimited.
     #[serde(default)]
     pub ingress: IngressCapability,
+    /// Absent in older profiles, which means no device support.
+    #[serde(default)]
+    pub device: DeviceCapability,
 }
 
 impl ProviderCapabilityProfile {
@@ -67,6 +70,7 @@ impl ProviderCapabilityProfile {
                 SdkFeature::GracefulStop => isolation.supports_graceful_stop.is_supported(),
                 SdkFeature::PersistentRuntime => isolation.supports_persistent_runtime.is_supported(),
                 SdkFeature::Browser => isolation.supports_browser.is_supported(),
+                SdkFeature::Device => self.device.is_supported(),
                 SdkFeature::OutputStreaming => isolation.supports_output_streaming.is_supported(),
                 SdkFeature::CpuTimeLimit => self.resources.enforces_cpu_time_limit.is_supported(),
                 SdkFeature::UsageGauges => self.resources.reports_usage_gauges.is_supported(),

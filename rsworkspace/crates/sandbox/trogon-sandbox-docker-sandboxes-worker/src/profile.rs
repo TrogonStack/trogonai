@@ -92,5 +92,6 @@ pub fn capability_profile(max_leases: u32) -> ProviderCapabilityProfile {
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+        device: Default::default(),
     }
 }

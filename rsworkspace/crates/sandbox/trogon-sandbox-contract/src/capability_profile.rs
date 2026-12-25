@@ -78,6 +78,8 @@ pub struct CapabilityProfile {
     #[serde(default)]
     pub supports_dir_transfer: CapabilitySupport,
     pub supports_browser: CapabilitySupport,
+    #[serde(default)]
+    pub supports_device: CapabilitySupport,
     pub supported_volume_modes: Vec<VolumeMode>,
     pub supports_warm_pool: CapabilitySupport,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +172,7 @@ impl From<&ProviderCapabilityProfile> for CapabilityProfile {
             supports_file_watch: isolation.supports_file_watch,
             supports_dir_transfer: isolation.supports_dir_transfer,
             supports_browser: isolation.supports_browser,
+            supports_device: CapabilitySupport::from(profile.device.is_supported()),
             supported_volume_modes: volume.supported_modes.clone(),
             supports_warm_pool: lifecycle.supports_warm_pool,
             max_warm_pool_size: lifecycle.max_warm_pool_size,
