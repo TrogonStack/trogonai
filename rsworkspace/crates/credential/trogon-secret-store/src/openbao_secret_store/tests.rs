@@ -856,6 +856,44 @@ async fn static_create_in_openbao_allows_one_writer_and_preserves_its_material()
 }
 
 #[tokio::test]
+async fn a_deleted_or_destroyed_static_version_is_retired_and_never_read() {
+    let key = discord_bot_token(CredentialVersion::initial()).key();
+    let audit = AuditCorrelationId::new("fixture-retired").unwrap();
+    for version in [
+        json!({ "deletion_time": "2020-01-01T00:00:00Z", "destroyed": false }),
+        json!({ "deletion_time": "", "destroyed": true }),
+    ] {
+        let openbao = FakeOpenBao::start(Some(json!({ "current_version": 1, "versions": { "1": version } }))).await;
+        let store = openbao.store();
+
+        assert_eq!(
+            store.static_version(&key).await,
+            Err(SecretStoreError::StaticVersionRetired)
+        );
+        assert!(matches!(
+            store.get_static(&key, CredentialVersion::initial(), &audit).await,
+            Err(SecretStoreError::StaticVersionRetired)
+        ));
+        assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_static_version_openbao_cannot_describe_stays_unavailable() {
+    let key = discord_bot_token(CredentialVersion::initial()).key();
+    for openbao in [
+        FakeOpenBao::start(None).await,
+        FakeOpenBao::start(Some(json!({ "current_version": 1, "versions": {} }))).await,
+        FakeOpenBao::start_failing_metadata(StatusCode::SERVICE_UNAVAILABLE, "sealed").await,
+    ] {
+        assert!(matches!(
+            openbao.store().static_version(&key).await,
+            Err(SecretStoreError::BackendUnavailable { .. })
+        ));
+    }
+}
+
+#[tokio::test]
 async fn openbao_version_compare_and_set_allows_only_one_writer() {
     let server = OpenBaoServer::start().await;
     let store = server.store();

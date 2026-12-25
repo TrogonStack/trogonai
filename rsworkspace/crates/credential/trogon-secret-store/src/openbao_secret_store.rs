@@ -336,10 +336,13 @@ impl OpenBaoSecretStore {
             .ok_or_else(SecretStoreError::static_unavailable)?;
         let version = CredentialVersion::new(metadata.data.current_version)
             .map_err(|_| SecretStoreError::static_unavailable())?;
-        if metadata.data.status(version, Utc::now()) != Some(CredentialStatus::Active) {
-            return Err(SecretStoreError::static_unavailable());
+        match metadata.data.status(version, Utc::now()) {
+            Some(CredentialStatus::Active) => Ok(version),
+            Some(CredentialStatus::Revoked | CredentialStatus::Destroyed) => {
+                Err(SecretStoreError::StaticVersionRetired)
+            }
+            _ => Err(SecretStoreError::static_unavailable()),
         }
-        Ok(version)
     }
 }
 
@@ -368,7 +371,7 @@ impl StaticSecretRead for OpenBaoSecretStore {
             return Err(SecretStoreError::StaticVersionMismatch);
         }
         if metadata.destroyed || metadata.deletion_time.is_some_and(|time| time <= Utc::now()) {
-            return Err(SecretStoreError::static_unavailable());
+            return Err(SecretStoreError::StaticVersionRetired);
         }
         SecretString::new(response.data.data.value).map_err(|_| SecretStoreError::static_unavailable())
     }

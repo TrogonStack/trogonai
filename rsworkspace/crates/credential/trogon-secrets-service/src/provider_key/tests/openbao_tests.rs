@@ -321,7 +321,12 @@ async fn a_retired_provider_key_is_never_released_and_its_policy_admits_only_the
 
         assert!(custody.retire(&key).await.is_success());
         assert!(
-            matches!(key.release_current().await, Err(CredentialReleaseError::Unavailable)),
+            matches!(key.release_current().await, Err(CredentialReleaseError::Denied)),
+            "{endpoint:?}"
+        );
+        assert_eq!(
+            key.denials().last(),
+            Some(&DenialReason::VersionUnreadable.code()),
             "{endpoint:?}"
         );
         assert_eq!(key.audit.releases().len(), 1, "{endpoint:?}");

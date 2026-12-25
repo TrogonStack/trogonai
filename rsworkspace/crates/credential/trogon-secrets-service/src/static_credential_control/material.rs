@@ -195,9 +195,9 @@ where
 fn map_store_error(error: SecretStoreError) -> StaticCandidateMaterialError {
     match error {
         SecretStoreError::Missing { .. } => StaticCandidateMaterialError::Conflict,
-        SecretStoreError::Unreadable { .. } | SecretStoreError::StaticVersionMismatch => {
-            StaticCandidateMaterialError::Integrity
-        }
+        SecretStoreError::Unreadable { .. }
+        | SecretStoreError::StaticVersionMismatch
+        | SecretStoreError::StaticVersionRetired => StaticCandidateMaterialError::Integrity,
         SecretStoreError::BackendUnavailable { .. } => StaticCandidateMaterialError::Unavailable,
         SecretStoreError::Unwritable { .. } | SecretStoreError::InvalidGenerated { .. } => {
             StaticCandidateMaterialError::Integrity

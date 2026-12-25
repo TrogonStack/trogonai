@@ -86,9 +86,9 @@ route admission.
 A second test enrolls a key for each reviewed endpoint in a real OpenBao
 container under the reviewed writer and reader policies. The writer cannot
 replace a key. After an operator replaces the key, the release core denies every
-version, and after an operator deletes it, the release core is unavailable for
-that key. This test calls the release core directly, without NATS transport, a
-Session or a provider.
+version, and after an operator deletes it, the release core records a
+version-unreadable denial for that key. This test calls the release core
+directly, without NATS transport, a Session or a provider.
 
 Rotation is fenced, not supported. The enrollment history records only the
 first version of a key, so a replacement is never released. To recover, an
@@ -284,6 +284,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
 - [x] Add release tests with a fake secrets service for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked bindings under those three schemes.
 - [x] Prove that custody refuses a rotated key for bearer, `x-api-key` and `x-goog-api-key`, through the managed Session and against OpenBao.
+- [x] Map deleted or destroyed OpenBao static versions to an explicit version-unreadable denial across release, refresh and candidate-material paths.
 - [ ] Implement validated rotation behind one secret reference. Enrollment records only the first version of a key, so a replaced key is refused and never becomes releasable.
 - [ ] Enforce provider and protocol compatibility for HEC and Cloudflare AI Gateway once either has a reviewed route. Custody inventory and route admission refuse both until then.
 
@@ -318,7 +319,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Cover both separate Google protocol rows against passthrough, subscription, no-authentication, federation and managed OAuth 2.0 authoring modes. They refuse without synthesizing a platform key.
 - [ ] Run process acceptance with real JetStream, independent restore fencing, OpenBao KV and Transit and a deterministic OAuth provider fixture.
 - [ ] Run hosted acceptance for each supported provider and protocol, including finite responses, streaming, counts, tools, rotation, expiry, refresh, replay, lost-response recovery, disconnect and unauthorized denial.
-- [x] Run `mise run check:provider-management`; the current schema, Protovalidate and provider-management combination suites pass. This check does not replace managed-route or hosted-provider qualification.
+- [ ] Run `mise run check:provider-management`; the latest local run is red on the pre-existing formatting check for `proto/trogonai/agent_vault/types/v1alpha1/contact_address.proto`. This check does not replace managed-route or hosted-provider qualification.
 - [ ] Update the schema comments and reader documentation whenever a row changes status.
 
 ## Completion rule
