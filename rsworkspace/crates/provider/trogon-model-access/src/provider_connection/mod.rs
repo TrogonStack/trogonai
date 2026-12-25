@@ -14,6 +14,7 @@ pub mod credential_release;
 pub mod custody_inventory;
 pub mod google;
 pub mod history;
+mod managed_route;
 pub mod management;
 mod messages;
 mod model_date;

@@ -19,7 +19,9 @@ use trogon_secrets_service::{
 use trogon_std::SecretString;
 use trogon_std::time::SystemClock;
 use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::model_access::provider_connections::v1alpha1;
+use trogonai_proto::model_access::provider_connections::v1alpha1::{
+    self, AuthorizationScheme as Scheme, ProviderProtocol as Protocol,
+};
 
 use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
@@ -31,10 +33,10 @@ use crate::provider_connection::constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS};
 use crate::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMappings, ModelCredentialRelease, ModelCredentialValidation,
 };
-use crate::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
+use crate::provider_connection::custody_inventory::{CustodyEntry, CustodyInventoryError, ProviderCustodyInventory};
 use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::management::ProviderConnectionManagement;
-use crate::provider_connection::tests::{registered_event, registration};
+use crate::provider_connection::tests::{registered_event, registration, revoked_event};
 use crate::provider_connection::validation::{ProviderValidationReceipts, tests::publish_fixture_with_pin};
 
 const STREAM: &str = "PROVIDER_CUSTODY_REQUEST_TEST";
@@ -46,11 +48,9 @@ const BODY: &[u8] = br#"{"model":"gpt-4.1","input":"fixture","stream":true}"#;
 const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n";
 
 #[tokio::test]
-async fn custody_inventory_accepts_reviewed_static_key_schemes_only() {
-    let approved_uri = "https://api.openai.com/v1/responses".parse::<Uri>().unwrap();
+async fn custody_inventory_resolves_only_a_reviewed_live_route_with_provisioned_material() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
-    let client = server.client().await;
-    let js = jetstream::new(client);
+    let js = jetstream::new(server.client().await);
     js.create_stream(jetstream::stream::Config {
         name: CUSTODY_STREAM.to_owned(),
         subjects: vec![CUSTODY_SUBJECTS.to_owned()],
@@ -62,61 +62,148 @@ async fn custody_inventory_accepts_reviewed_static_key_schemes_only() {
     .await
     .unwrap();
     let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
-    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
-    let registration = stored_registration(&approved_uri);
-    let configuration = registration.configuration.as_option().unwrap();
-    inventory
-        .publish(
-            serde_json::from_value(serde_json::json!({
-                "tenant": tenant.as_str(),
-                "secret_ref": REFERENCE,
-                "parent_node_id": configuration.parent.as_option().unwrap().value,
-                "provider_id": configuration.provider.as_option().unwrap().value,
-                "base_url": "https://api.openai.com/v1",
-                "credential_owner": "model-provider-test",
-                "credential_id": uuid::Uuid::new_v4().to_string()
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    for scheme in [
-        v1alpha1::AuthorizationScheme::BearerToken,
-        v1alpha1::AuthorizationScheme::XApiKey,
-        v1alpha1::AuthorizationScheme::XGoogApiKey,
-        v1alpha1::AuthorizationScheme::HecToken,
-        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
-    ] {
-        let registration = stored_registration_with_scheme(&approved_uri, scheme);
-        let state = ProviderConnectionState::default()
-            .evolve(&registered_event(&registration))
-            .unwrap();
+    let resolve = async |tenant: &TenantAccount, registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = pending_state(registration);
         validate_state(state.as_ref()).unwrap();
-        let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
-        let binding = registration.initial_binding.as_option().unwrap();
-        let pinned = ModelCredentialBinding::new(
-            tenant.clone(),
-            connection,
-            CredentialBindingId::try_from(binding.id.as_option().unwrap()).unwrap(),
+        inventory.resolve(&pinned_to(tenant, registration), &state).await
+    };
+
+    for (provider, protocol, scheme, base_url) in [
+        (
+            "openai",
+            Protocol::OpenaiResponses,
+            Scheme::BearerToken,
+            "https://api.openai.com/v1",
+        ),
+        (
+            "openai",
+            Protocol::OpenaiChatCompletions,
+            Scheme::BearerToken,
+            "https://api.openai.com/v1",
+        ),
+        (
+            "anthropic",
+            Protocol::AnthropicMessages,
+            Scheme::XApiKey,
+            "https://api.anthropic.com",
+        ),
+        (
+            "google-gemini",
+            Protocol::GeminiGenerateContent,
+            Scheme::XGoogApiKey,
+            "https://generativelanguage.googleapis.com/v1beta",
+        ),
+        (
+            "bedrock",
+            Protocol::BedrockConverse,
+            Scheme::BearerToken,
+            "https://bedrock-runtime.us-east-1.amazonaws.com",
+        ),
+        (
+            "bedrock",
+            Protocol::BedrockModelInvoke,
+            Scheme::BearerToken,
+            "https://bedrock-runtime.us-east-1.amazonaws.com",
+        ),
+    ] {
+        let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+        let reviewed = routed_registration(provider, protocol, scheme, base_url);
+        assert!(
+            matches!(resolve(&tenant, &reviewed).await, Err(CustodyInventoryError::Denied)),
+            "{provider} {protocol:?} without provisioned material"
         );
-        let mappings = inventory.resolve(&pinned, &state).await;
-        if matches!(
-            scheme,
-            v1alpha1::AuthorizationScheme::BearerToken
-                | v1alpha1::AuthorizationScheme::XApiKey
-                | v1alpha1::AuthorizationScheme::XGoogApiKey
-        ) {
-            mappings
-                .unwrap()
-                .verify_pending_binding(&pinned, &state, &approved_uri)
-                .unwrap();
-        } else {
-            assert!(mappings.is_err());
+        inventory
+            .publish(
+                serde_json::from_value(serde_json::json!({
+                    "tenant": tenant.as_str(),
+                    "secret_ref": REFERENCE,
+                    "parent_node_id": reviewed.configuration.as_option().unwrap().parent.as_option().unwrap().value,
+                    "provider_id": provider,
+                    "base_url": base_url,
+                    "credential_owner": "model-provider-test",
+                    "credential_id": uuid::Uuid::new_v4().to_string()
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        resolve(&tenant, &reviewed)
+            .await
+            .unwrap()
+            .verify_pending_binding(
+                &pinned_to(&tenant, &reviewed),
+                &pending_state(&reviewed),
+                &network_uri(&reviewed),
+            )
+            .unwrap();
+
+        for other in [
+            Scheme::BearerToken,
+            Scheme::XApiKey,
+            Scheme::XGoogApiKey,
+            Scheme::HecToken,
+            Scheme::CloudflareAiGateway,
+        ]
+        .into_iter()
+        .filter(|other| *other != scheme)
+        {
+            assert!(
+                matches!(
+                    resolve(&tenant, &routed_registration(provider, protocol, other, base_url)).await,
+                    Err(CustodyInventoryError::Denied)
+                ),
+                "{provider} {protocol:?} {other:?}"
+            );
         }
+        for changed in [
+            routed_registration(provider, Protocol::GoogleRawPredict, scheme, base_url),
+            routed_registration(provider, protocol, scheme, "https://other-provider.example/v1"),
+        ] {
+            assert!(
+                matches!(resolve(&tenant, &changed).await, Err(CustodyInventoryError::Denied)),
+                "{provider} {protocol:?} with another protocol or host"
+            );
+        }
+
+        let revoked = pending_state(&reviewed).evolve(&revoked_event(&reviewed)).unwrap();
+        assert!(
+            matches!(
+                inventory.resolve(&pinned_to(&tenant, &reviewed), &revoked).await,
+                Err(CustodyInventoryError::Denied)
+            ),
+            "{provider} {protocol:?} after revocation"
+        );
     }
 
     drop(server);
+}
+
+fn pending_state(registration: &v1alpha1::ProviderConnectionRegistration) -> ProviderConnectionState {
+    ProviderConnectionState::default()
+        .evolve(&registered_event(registration))
+        .unwrap()
+}
+
+fn pinned_to(
+    tenant: &TenantAccount,
+    registration: &v1alpha1::ProviderConnectionRegistration,
+) -> ModelCredentialBinding {
+    let binding = registration.initial_binding.as_option().unwrap();
+    ModelCredentialBinding::new(
+        tenant.clone(),
+        ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap(),
+        CredentialBindingId::try_from(binding.id.as_option().unwrap()).unwrap(),
+    )
+}
+
+fn network_uri(registration: &v1alpha1::ProviderConnectionRegistration) -> Uri {
+    let endpoint = registration.configuration.as_option().unwrap().endpoint.as_option();
+    let Some(v1alpha1::provider_endpoint::Endpoint::Network(endpoint)) =
+        endpoint.and_then(|endpoint| endpoint.endpoint.as_ref())
+    else {
+        panic!("fixture must use a network endpoint");
+    };
+    endpoint.base_url.parse().unwrap()
 }
 
 /// The validator receipt, upstream listener and in-memory key backend are
@@ -539,20 +626,30 @@ async fn wait_for_release_server(client: &async_nats::Client, tenant: &TenantAcc
 }
 
 fn stored_registration(uri: &Uri) -> v1alpha1::ProviderConnectionRegistration {
-    stored_registration_with_scheme(uri, v1alpha1::AuthorizationScheme::BearerToken)
+    routed_registration(
+        "openai",
+        v1alpha1::ProviderProtocol::OpenaiResponses,
+        v1alpha1::AuthorizationScheme::BearerToken,
+        &format!("https://{}/v1", uri.authority().unwrap()),
+    )
 }
 
-fn stored_registration_with_scheme(
-    uri: &Uri,
+fn routed_registration(
+    provider: &str,
+    protocol: v1alpha1::ProviderProtocol,
     scheme: v1alpha1::AuthorizationScheme,
+    base_url: &str,
 ) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut config = registration.configuration.take().unwrap();
-    config.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
+    config.provider = MessageField::some(v1alpha1::ProviderId {
+        value: provider.to_owned(),
+    });
+    config.supported_protocols = vec![protocol.into()];
     config.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
         endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
             v1alpha1::NetworkEndpoint {
-                base_url: format!("https://{}/v1", uri.authority().unwrap()),
+                base_url: base_url.to_owned(),
             },
         ))),
     });

@@ -99,8 +99,8 @@ and Bedrock `InvokeModel`, `x-api-key` for the reviewed Anthropic Messages route
 beyond those rows, process acceptance and hosted provider evidence remain open.
 The bearer path
 requires managed access scope and injects an `Authorization: Bearer` header
-through the custody release path in
-`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs:558-580`.
+through `stored_api_key`, `CredentialPresentation` and `authorize_for` in
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs`.
 Managed route dispatch currently accepts OpenAI Responses, OpenAI Chat
 Completions, Bedrock Converse, Bedrock `InvokeModel`, the reviewed Anthropic
 Messages route and the reviewed Gemini `generateContent` route in
@@ -148,6 +148,13 @@ presence in this table does not admit a provider route.
 | `x-goog-api-key` | `x-goog-api-key: <value>` |
 | HEC token | `Authorization: Splunk <value>` |
 | Cloudflare AI Gateway | `cf-aig-authorization: Bearer <value>` |
+
+Custody inventory resolves a stored key only when the connection names one
+reviewed provider and protocol that accept its scheme. Credential release
+repeats that check for bearer, `x-api-key` and `x-goog-api-key` before it
+contacts custody. For every scheme, release then refuses material that is not
+printable ASCII without spaces, the same rule enrollment applies. These refusals
+are covered locally and are not hosted provider evidence.
 
 ### HEC and Cloudflare disposition
 
@@ -225,8 +232,10 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [ ] Approve one Cloudflare AI Gateway mode and admit it through compatible custody inventory, endpoint policy and a provider or gateway driver.
 - [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
-- [ ] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, rotation, revocation and version pins for every scheme.
-- [ ] Add negative tests for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked material.
+- [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
+- [x] Add release tests with a fake secrets service for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked bindings under those three schemes.
+- [ ] Prove rotation through real custody for `x-api-key` and `x-goog-api-key`. The local custody test rotates only a bearer key.
+- [ ] Enforce provider and protocol compatibility for HEC and Cloudflare AI Gateway once either has a reviewed route. Custody inventory and route admission refuse both until then.
 
 ### Authentication modes
 

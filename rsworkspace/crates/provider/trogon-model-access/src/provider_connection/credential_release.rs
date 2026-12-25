@@ -19,6 +19,7 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use super::commands::{ProviderConnectionState, ProviderConnectionValidationError, validate_state};
+use super::managed_route::configuration_supports_scheme;
 
 /// Tenant and exact Provider Connection binding selected by trusted route admission.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -212,7 +213,7 @@ pub enum ModelCredentialReleaseError {
     InvalidState(#[from] ProviderConnectionValidationError),
     #[error("provider connection or credential binding is not eligible for this request")]
     IneligibleBinding,
-    #[error("provider binding does not use a supported stored API key scheme")]
+    #[error("provider binding does not use a stored API key scheme supported for its provider and protocol")]
     UnsupportedAuthentication,
     #[error("approved destination differs from the provider connection endpoint")]
     DestinationMismatch,
@@ -579,17 +580,26 @@ impl CredentialPresentation {
     }
 
     fn header_value(self, value: &str) -> Result<HeaderValue, ModelCredentialReleaseError> {
+        // Enrollment accepts only these bytes. `HeaderValue` alone would also pass blank
+        // or padded material, which reaches the provider as a missing or altered key.
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(self.invalid_header());
+        }
         match self {
-            Self::Bearer => HeaderValue::try_from(format!("Bearer {value}"))
-                .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader),
-            Self::XApiKey => HeaderValue::try_from(value).map_err(|_| ModelCredentialReleaseError::InvalidApiKeyHeader),
-            Self::XGoogApiKey => {
-                HeaderValue::try_from(value).map_err(|_| ModelCredentialReleaseError::InvalidGoogleApiKeyHeader)
-            }
-            Self::HecToken => HeaderValue::try_from(format!("Splunk {value}"))
-                .map_err(|_| ModelCredentialReleaseError::InvalidHecHeader),
-            Self::CloudflareAiGateway => HeaderValue::try_from(format!("Bearer {value}"))
-                .map_err(|_| ModelCredentialReleaseError::InvalidCloudflareHeader),
+            Self::Bearer | Self::CloudflareAiGateway => HeaderValue::try_from(format!("Bearer {value}")),
+            Self::XApiKey | Self::XGoogApiKey => HeaderValue::try_from(value),
+            Self::HecToken => HeaderValue::try_from(format!("Splunk {value}")),
+        }
+        .map_err(|_| self.invalid_header())
+    }
+
+    fn invalid_header(self) -> ModelCredentialReleaseError {
+        match self {
+            Self::Bearer => ModelCredentialReleaseError::InvalidBearerHeader,
+            Self::XApiKey => ModelCredentialReleaseError::InvalidApiKeyHeader,
+            Self::XGoogApiKey => ModelCredentialReleaseError::InvalidGoogleApiKeyHeader,
+            Self::HecToken => ModelCredentialReleaseError::InvalidHecHeader,
+            Self::CloudflareAiGateway => ModelCredentialReleaseError::InvalidCloudflareHeader,
         }
     }
 }
@@ -608,7 +618,8 @@ fn stored_api_key<'a>(
     else {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     };
-    let presentation = match authentication.authorization.as_known() {
+    let scheme = authentication.authorization.as_known();
+    let presentation = match scheme {
         Some(v1alpha1::AuthorizationScheme::BearerToken) => CredentialPresentation::Bearer,
         Some(v1alpha1::AuthorizationScheme::XApiKey) => CredentialPresentation::XApiKey,
         Some(v1alpha1::AuthorizationScheme::XGoogApiKey) => CredentialPresentation::XGoogApiKey,
@@ -616,6 +627,15 @@ fn stored_api_key<'a>(
         Some(v1alpha1::AuthorizationScheme::CloudflareAiGateway) => CredentialPresentation::CloudflareAiGateway,
         _ => return Err(ModelCredentialReleaseError::UnsupportedAuthentication),
     };
+    // HEC and Cloudflare AI Gateway have no reviewed route to match. Custody inventory
+    // and route admission refuse both.
+    let has_reviewed_routes = matches!(
+        presentation,
+        CredentialPresentation::Bearer | CredentialPresentation::XApiKey | CredentialPresentation::XGoogApiKey
+    );
+    if has_reviewed_routes && !configuration_supports_scheme(configuration, scheme) {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    }
     let secret_ref = authentication
         .secret_ref
         .as_option()

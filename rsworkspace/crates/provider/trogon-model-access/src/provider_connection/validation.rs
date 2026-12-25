@@ -29,6 +29,7 @@ use super::commands::{
         Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
     },
 };
+use super::managed_route::managed_route_supports_scheme;
 use super::{anthropic, chat_completions, google};
 
 mod constants;
@@ -604,36 +605,6 @@ fn responses_route(
         provider_subject,
         output_limit_field,
     })
-}
-
-fn managed_route_supports_scheme(
-    provider: &str,
-    protocol: v1alpha1::ProviderProtocol,
-    authorization: Option<v1alpha1::AuthorizationScheme>,
-) -> bool {
-    match (provider, protocol, authorization) {
-        ("openai", v1alpha1::ProviderProtocol::OpenaiResponses, Some(v1alpha1::AuthorizationScheme::BearerToken))
-        | (
-            "openai",
-            v1alpha1::ProviderProtocol::OpenaiChatCompletions,
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        )
-        | ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse, Some(v1alpha1::AuthorizationScheme::BearerToken))
-        | (
-            "bedrock",
-            v1alpha1::ProviderProtocol::BedrockModelInvoke,
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        )
-        | ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages, Some(v1alpha1::AuthorizationScheme::XApiKey))
-        | (
-            "google-gemini",
-            v1alpha1::ProviderProtocol::GeminiGenerateContent,
-            Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
-        ) => true,
-        // The separate Google protocol enum values remain refused until an
-        // endpoint, model, request/response and credential contract exists.
-        _ => false,
-    }
 }
 
 #[cfg(test)]

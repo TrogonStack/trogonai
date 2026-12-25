@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
 use axum::http::header::{AUTHORIZATION, HOST as HOST_HEADER};
-use axum::http::{Request, StatusCode, Uri};
+use axum::http::{HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::{Router, routing::post};
 use nkeys::KeyPair;
 use tower::ServiceExt;
@@ -19,11 +19,12 @@ use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
 use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
+use v1alpha1::ProviderProtocol as Protocol;
 
 use super::*;
 use crate::provider_connection::credential_release::{
-    ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappingError, ModelCredentialMappings,
-    ModelCredentialRelease, ModelCredentialReleaseError, ModelCredentialValidation,
+    AuthorizedModelRequest, ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappingError,
+    ModelCredentialMappings, ModelCredentialRelease, ModelCredentialReleaseError, ModelCredentialValidation,
 };
 use crate::test_registration::{binding, binding_configuration};
 
@@ -60,7 +61,35 @@ fn stored_registration(
     reference: &str,
     scheme: v1alpha1::AuthorizationScheme,
 ) -> v1alpha1::ProviderConnectionRegistration {
-    let mut registration = registration_with_network_url(endpoint);
+    let (provider, protocol) = reviewed_route(scheme);
+    routed_registration(endpoint, reference, scheme, provider, &[protocol])
+}
+
+/// The provider and protocol a scheme is reviewed for. Schemes without a reviewed
+/// route keep the OpenAI fixture, so only their wire presentation is exercised.
+fn reviewed_route(scheme: v1alpha1::AuthorizationScheme) -> (&'static str, v1alpha1::ProviderProtocol) {
+    match scheme {
+        v1alpha1::AuthorizationScheme::XApiKey => ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
+        v1alpha1::AuthorizationScheme::XGoogApiKey => {
+            ("google-gemini", v1alpha1::ProviderProtocol::GeminiGenerateContent)
+        }
+        _ => ("openai", v1alpha1::ProviderProtocol::OpenaiChatCompletions),
+    }
+}
+
+fn routed_registration(
+    endpoint: &str,
+    reference: &str,
+    scheme: v1alpha1::AuthorizationScheme,
+    provider: &str,
+    protocols: &[v1alpha1::ProviderProtocol],
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut configuration = registration_with_network_url(endpoint).configuration.take().unwrap();
+    configuration.provider = MessageField::some(v1alpha1::ProviderId {
+        value: provider.to_owned(),
+    });
+    configuration.supported_protocols = protocols.iter().copied().map(EnumValue::from).collect();
+    let mut registration = registration_with_configuration(configuration);
     let mut binding = binding();
     let mut configuration = binding_configuration();
     configuration.authentication = Some(
@@ -408,32 +437,34 @@ async fn rejects_invalid_bytes_for_provider_specific_authorization_headers() {
                 .unwrap();
         let fake = FakeSecretsService::new();
         let service = release_service(&fake, mappings);
-        let fixture = SecretString::new("invalid\ncredential").unwrap();
-        fake.script(FakeOutcome::release(
-            fixture,
-            UNIX_EPOCH + Duration::from_secs(NOW + 30),
-            0,
-        ));
-        let approved = "https://model-provider.example:8443/v1/responses"
-            .parse::<Uri>()
-            .unwrap();
-        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
-        let result = service
-            .authorize_request(&pinned, &state, &approved, correlation_id(), request)
-            .await;
-        let expected = match scheme {
-            v1alpha1::AuthorizationScheme::XGoogApiKey => {
-                matches!(result, Err(ModelCredentialReleaseError::InvalidGoogleApiKeyHeader))
-            }
-            v1alpha1::AuthorizationScheme::HecToken => {
-                matches!(result, Err(ModelCredentialReleaseError::InvalidHecHeader))
-            }
-            v1alpha1::AuthorizationScheme::CloudflareAiGateway => {
-                matches!(result, Err(ModelCredentialReleaseError::InvalidCloudflareHeader))
-            }
-            _ => false,
-        };
-        assert!(expected, "{scheme:?}");
+        for material in ["invalid\ncredential", " ", "padded ", "two words", "k\u{e9}y"] {
+            let fixture = SecretString::new(material).unwrap();
+            fake.script(FakeOutcome::release(
+                fixture,
+                UNIX_EPOCH + Duration::from_secs(NOW + 30),
+                0,
+            ));
+            let approved = "https://model-provider.example:8443/v1/responses"
+                .parse::<Uri>()
+                .unwrap();
+            let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+            let result = service
+                .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+                .await;
+            let expected = match scheme {
+                v1alpha1::AuthorizationScheme::XGoogApiKey => {
+                    matches!(result, Err(ModelCredentialReleaseError::InvalidGoogleApiKeyHeader))
+                }
+                v1alpha1::AuthorizationScheme::HecToken => {
+                    matches!(result, Err(ModelCredentialReleaseError::InvalidHecHeader))
+                }
+                v1alpha1::AuthorizationScheme::CloudflareAiGateway => {
+                    matches!(result, Err(ModelCredentialReleaseError::InvalidCloudflareHeader))
+                }
+                _ => false,
+            };
+            assert!(expected, "{scheme:?} {material:?}");
+        }
     }
 }
 
@@ -533,48 +564,43 @@ async fn a_pinned_credential_is_fenced_by_version_digest_expiry_and_revocation()
 
 #[tokio::test]
 async fn a_pinned_credential_is_refused_when_custody_withholds_the_validated_version() {
-    let pinned = pinned_binding(tenant(), "binding-1");
-    let registration = bearer_registration();
-    let state = active(&registration);
-    let mappings =
-        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
-    let digest = mappings.credential_digest(&pinned).unwrap();
-    let fake = FakeSecretsService::new();
-    let service = release_service(&fake, mappings);
-    let approved = "https://model-provider.example:8443/v1/responses"
-        .parse::<Uri>()
-        .unwrap();
     let version = CredentialVersion::new(3).unwrap();
     let value = || SecretString::new("provider-key").unwrap();
     let live = UNIX_EPOCH + Duration::from_secs(NOW + 30);
     let expired = UNIX_EPOCH + Duration::from_secs(NOW);
-
-    for (exchange, outcome) in [
-        (
-            "expired",
-            FakeOutcome::release_static_version(value(), expired, version),
-        ),
-        ("revoked", FakeOutcome::denied()),
-        ("unversioned", FakeOutcome::release(value(), live, 0)),
-    ] {
-        fake.script(outcome);
-        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
-        let result = service
-            .authorize_pinned_request(
-                &pinned,
-                &state,
-                &approved,
-                correlation_id(),
-                request,
-                (version, &digest),
-            )
-            .await;
-        assert!(
-            matches!(result, Err(ModelCredentialReleaseError::Custody(_))),
-            "{exchange}"
-        );
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        let digest = fixture.mappings().credential_digest(&fixture.pinned).unwrap();
+        for (exchange, outcome) in [
+            (
+                "expired",
+                FakeOutcome::release_static_version(value(), expired, version),
+            ),
+            ("revoked", FakeOutcome::denied()),
+            ("unversioned", FakeOutcome::release(value(), live, 0)),
+            ("unavailable", FakeOutcome::unavailable()),
+            ("unreachable", FakeOutcome::unreachable()),
+        ] {
+            fixture.fake.script(outcome);
+            let result = fixture
+                .service
+                .authorize_pinned_request(
+                    &fixture.pinned,
+                    &active(&fixture.registration),
+                    &approved_uri(),
+                    correlation_id(),
+                    post_to(&approved_uri()),
+                    (version, &digest),
+                )
+                .await;
+            assert!(
+                matches!(result, Err(ModelCredentialReleaseError::Custody(_))),
+                "{scheme:?} {exchange}"
+            );
+        }
+        // An unreachable service never receives the last request.
+        assert_eq!(fixture.fake.received().len(), 4, "{scheme:?}");
     }
-    assert_eq!(fake.received().len(), 3);
 }
 
 #[tokio::test]
@@ -976,4 +1002,344 @@ async fn validation_uses_a_separate_runtime_and_only_the_pending_binding() {
         command.location.as_option().unwrap().value,
         Some(Value::Header("authorization".to_owned()))
     );
+}
+
+const MANAGED_SCHEMES: [v1alpha1::AuthorizationScheme; 3] = [
+    v1alpha1::AuthorizationScheme::BearerToken,
+    v1alpha1::AuthorizationScheme::XApiKey,
+    v1alpha1::AuthorizationScheme::XGoogApiKey,
+];
+
+fn approved_uri() -> Uri {
+    "https://model-provider.example:8443/v1/responses".parse().unwrap()
+}
+
+fn post_to(uri: &Uri) -> Request<Body> {
+    Request::post(uri.clone()).body(Body::empty()).unwrap()
+}
+
+/// One registration whose custody mapping matches it exactly, so a refusal can only
+/// come from the condition a test changes.
+struct ManagedRelease {
+    pinned: ModelCredentialBinding,
+    registration: v1alpha1::ProviderConnectionRegistration,
+    fake: FakeSecretsService,
+    service: ModelCredentialRelease<FakeSecretsService, FixedEpochClock>,
+}
+
+impl ManagedRelease {
+    fn new(scheme: v1alpha1::AuthorizationScheme) -> Self {
+        Self::for_registration(stored_registration(
+            "https://model-provider.example:8443/v1",
+            CUSTODY_REF,
+            scheme,
+        ))
+    }
+
+    fn for_registration(registration: v1alpha1::ProviderConnectionRegistration) -> Self {
+        let pinned = pinned_binding(tenant(), "binding-1");
+        let fake = FakeSecretsService::new();
+        let mappings =
+            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
+                .unwrap();
+        Self {
+            service: release_service(&fake, mappings),
+            pinned,
+            registration,
+            fake,
+        }
+    }
+
+    fn mappings(&self) -> ModelCredentialMappings {
+        ModelCredentialMappings::new([mapping(
+            self.pinned.clone(),
+            &self.registration,
+            credential("custody.owner"),
+        )])
+        .unwrap()
+    }
+
+    async fn authorize(
+        &self,
+        state: &ProviderConnectionState,
+        uri: &Uri,
+        request: Request<Body>,
+    ) -> Result<AuthorizedModelRequest<Body>, ModelCredentialReleaseError> {
+        self.service
+            .authorize_request(&self.pinned, state, uri, correlation_id(), request)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_scheme_outside_its_reviewed_provider_and_protocol_never_reaches_custody() {
+    for scheme in MANAGED_SCHEMES {
+        let (provider, protocol) = reviewed_route(scheme);
+        let mut refused = vec![
+            ("unreviewed-provider", vec![protocol]),
+            (provider, vec![Protocol::GoogleGenerateContent]),
+            (provider, vec![protocol, Protocol::OpenaiResponses]),
+        ];
+        for other in MANAGED_SCHEMES.into_iter().filter(|other| *other != scheme) {
+            let (other_provider, other_protocol) = reviewed_route(other);
+            refused.push((other_provider, vec![other_protocol]));
+            refused.push((provider, vec![other_protocol]));
+        }
+        for (provider, protocols) in refused {
+            let fixture = ManagedRelease::for_registration(routed_registration(
+                "https://model-provider.example:8443/v1",
+                CUSTODY_REF,
+                scheme,
+                provider,
+                &protocols,
+            ));
+            let result = fixture
+                .authorize(
+                    &active(&fixture.registration),
+                    &approved_uri(),
+                    post_to(&approved_uri()),
+                )
+                .await;
+            assert!(
+                matches!(result, Err(ModelCredentialReleaseError::UnsupportedAuthentication)),
+                "{scheme:?} {provider} {protocols:?}"
+            );
+            assert!(
+                matches!(
+                    fixture.mappings().verify_pending_binding(
+                        &fixture.pinned,
+                        &pending(&fixture.registration),
+                        &approved_uri(),
+                    ),
+                    Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+                ),
+                "{scheme:?} {provider} {protocols:?}"
+            );
+            assert!(
+                fixture.fake.received().is_empty(),
+                "{scheme:?} {provider} {protocols:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_managed_scheme_refuses_another_origin_before_custody_release() {
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        let state = active(&fixture.registration);
+        for wrong in [
+            "http://model-provider.example:8443/v1/responses",
+            "https://other-provider.example:8443/v1/responses",
+            "https://model-provider.example.other.example:8443/v1/responses",
+            "https://model-provider.example/v1/responses",
+            "https://caller@model-provider.example:8443/v1/responses",
+            "/v1/responses",
+        ] {
+            let wrong = wrong.parse::<Uri>().unwrap();
+            assert!(
+                matches!(
+                    fixture.authorize(&state, &wrong, post_to(&wrong)).await,
+                    Err(ModelCredentialReleaseError::DestinationMismatch)
+                ),
+                "{scheme:?} {wrong}"
+            );
+            assert!(
+                matches!(
+                    fixture.authorize(&state, &approved_uri(), post_to(&wrong)).await,
+                    Err(ModelCredentialReleaseError::DestinationMismatch)
+                ),
+                "{scheme:?} {wrong}"
+            );
+        }
+        assert!(fixture.fake.received().is_empty(), "{scheme:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_managed_scheme_refuses_caller_credentials_before_custody_release() {
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        let state = active(&fixture.registration);
+        for name in [
+            "authorization",
+            "Proxy-Authorization",
+            "X-Api-Key",
+            "X-Goog-Api-Key",
+            "cf-aig-authorization",
+            "host",
+            "anthropic-version",
+        ] {
+            for value in ["caller-supplied", ""] {
+                let mut request = post_to(&approved_uri());
+                request
+                    .headers_mut()
+                    .insert(name.parse::<HeaderName>().unwrap(), HeaderValue::from_static(value));
+                assert!(
+                    matches!(
+                        fixture.authorize(&state, &approved_uri(), request).await,
+                        Err(ModelCredentialReleaseError::ConflictingRequestHeader)
+                    ),
+                    "{scheme:?} {name} {value:?}"
+                );
+            }
+        }
+        assert!(fixture.fake.received().is_empty(), "{scheme:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_managed_scheme_refuses_missing_or_unusable_material() {
+    let valid_until = UNIX_EPOCH + Duration::from_secs(NOW + 30);
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        let state = active(&fixture.registration);
+
+        let unmapped = release_service(&fixture.fake, ModelCredentialMappings::new([]).unwrap());
+        assert!(
+            matches!(
+                unmapped
+                    .authorize_request(
+                        &fixture.pinned,
+                        &state,
+                        &approved_uri(),
+                        correlation_id(),
+                        post_to(&approved_uri()),
+                    )
+                    .await,
+                Err(ModelCredentialReleaseError::MissingMapping)
+            ),
+            "{scheme:?}"
+        );
+        assert!(fixture.fake.received().is_empty(), "{scheme:?}");
+
+        fixture.fake.script(FakeOutcome::denied());
+        assert!(
+            matches!(
+                fixture
+                    .authorize(&state, &approved_uri(), post_to(&approved_uri()))
+                    .await,
+                Err(ModelCredentialReleaseError::Custody(ReleaseError::Denied))
+            ),
+            "{scheme:?}"
+        );
+
+        for material in [
+            " ",
+            "\t",
+            " canary-key",
+            "canary-key ",
+            "canary key",
+            "canary\tkey",
+            "canary\nkey",
+            "canary-k\u{e9}y",
+        ] {
+            fixture.fake.script(FakeOutcome::release(
+                SecretString::new(material).unwrap(),
+                valid_until,
+                0,
+            ));
+            let error = fixture
+                .authorize(&state, &approved_uri(), post_to(&approved_uri()))
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{scheme:?} {material:?} must be refused"));
+            assert!(
+                match scheme {
+                    v1alpha1::AuthorizationScheme::BearerToken => {
+                        matches!(error, ModelCredentialReleaseError::InvalidBearerHeader)
+                    }
+                    v1alpha1::AuthorizationScheme::XApiKey => {
+                        matches!(error, ModelCredentialReleaseError::InvalidApiKeyHeader)
+                    }
+                    _ => matches!(error, ModelCredentialReleaseError::InvalidGoogleApiKeyHeader),
+                },
+                "{scheme:?} {material:?} {error:?}"
+            );
+            assert!(!format!("{error:?} {error}").contains("canary"), "{scheme:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_managed_scheme_refuses_an_expired_or_revoked_binding() {
+    let valid_until = UNIX_EPOCH + Duration::from_secs(NOW + 30);
+    let release = |valid_until| FakeOutcome::release(SecretString::new("provider-key").unwrap(), valid_until, 0);
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        let live = active(&fixture.registration);
+        let revoked: ProviderConnectionState = evolve(live.clone().into(), &revoked_event(&fixture.registration))
+            .unwrap()
+            .into();
+        for state in [
+            revoked,
+            pending(&fixture.registration),
+            ProviderConnectionState::default(),
+        ] {
+            assert!(
+                matches!(
+                    fixture
+                        .authorize(&state, &approved_uri(), post_to(&approved_uri()))
+                        .await,
+                    Err(ModelCredentialReleaseError::IneligibleBinding)
+                ),
+                "{scheme:?}"
+            );
+        }
+        assert!(fixture.fake.received().is_empty(), "{scheme:?}");
+
+        fixture.fake.script(release(UNIX_EPOCH + Duration::from_secs(NOW)));
+        assert!(
+            matches!(
+                fixture
+                    .authorize(&live, &approved_uri(), post_to(&approved_uri()))
+                    .await,
+                Err(ModelCredentialReleaseError::Custody(ReleaseError::Expired))
+            ),
+            "{scheme:?}"
+        );
+
+        fixture.fake.script(release(valid_until));
+        let authorized = fixture
+            .authorize(&live, &approved_uri(), post_to(&approved_uri()))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                authorized.into_request_at(valid_until),
+                Err(ModelCredentialReleaseError::RequestExpired)
+            ),
+            "{scheme:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_managed_scheme_injects_one_redacted_header() {
+    for scheme in MANAGED_SCHEMES {
+        let fixture = ManagedRelease::new(scheme);
+        fixture.fake.script(FakeOutcome::release(
+            SecretString::new("canary-key").unwrap(),
+            UNIX_EPOCH + Duration::from_secs(NOW + 30),
+            0,
+        ));
+        let request = fixture
+            .authorize(
+                &active(&fixture.registration),
+                &approved_uri(),
+                post_to(&approved_uri()),
+            )
+            .await
+            .unwrap()
+            .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
+            .unwrap();
+        let (header, value) = match scheme {
+            v1alpha1::AuthorizationScheme::BearerToken => ("authorization", "Bearer canary-key"),
+            v1alpha1::AuthorizationScheme::XApiKey => ("x-api-key", "canary-key"),
+            _ => ("x-goog-api-key", "canary-key"),
+        };
+        assert_eq!(request.headers().len(), 1, "{scheme:?}");
+        assert_eq!(request.headers()[header], value, "{scheme:?}");
+        assert!(!format!("{request:?}").contains("canary"), "{scheme:?}");
+    }
 }
