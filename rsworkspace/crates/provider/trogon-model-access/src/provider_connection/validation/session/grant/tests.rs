@@ -140,6 +140,42 @@ fn managed_messages_admission_requires_the_canonical_streaming_request() {
 }
 
 #[test]
+fn managed_google_grant_admission_is_only_the_reviewed_public_gemini_contract() {
+    let valid = crate::provider_connection::google::request_body("hello", PRIMARY_MAX_OUTPUT_TOKENS).unwrap();
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::from_u128(1),
+            body,
+        }
+        .check_google()
+    };
+    assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+
+    let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    for (path, value) in [
+        ("/contents/0/role", serde_json::json!("model")),
+        ("/contents/0/parts/0/text", serde_json::json!("")),
+        (
+            "/generationConfig/maxOutputTokens",
+            serde_json::json!(PRIMARY_MAX_OUTPUT_TOKENS + 1),
+        ),
+    ] {
+        let mut request = original.clone();
+        *request.pointer_mut(path).unwrap() = value;
+        assert!(matches!(
+            check(&serde_json::to_vec(&request).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
+    let mut extra = original;
+    extra["project"] = serde_json::json!("vertex-project");
+    assert!(matches!(
+        check(&serde_json::to_vec(&extra).unwrap()),
+        Err(GrantError::Request)
+    ));
+}
+
+#[test]
 fn oauth_admission_requires_a_non_stored_text_request_in_the_bound_mode() {
     let model = "gpt-4.1-2025-04-14";
     let check = |stream, store, input: &str, streaming| {

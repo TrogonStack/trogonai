@@ -2,7 +2,11 @@
 //!
 //! The driver is intentionally limited to Google's public Generative Language
 //! endpoint. Vertex `rawPredict`, alternate hosts and query-key authentication
-//! remain outside this route until they receive their own reviewed rows.
+//! remain outside this route until they receive their own reviewed rows. The
+//! separate `GoogleGenerateContent` and `GoogleRawPredict` protocol enums do
+//! not currently carry an approved Vertex project, location, model catalog,
+//! request/response or credential contract, so they must not reuse this wire
+//! boundary.
 
 use axum::http::Uri;
 use serde::{Deserialize, Serialize};

@@ -17,6 +17,9 @@ pub enum ProviderEndpoint {
     #[value(name = "anthropic-messages")]
     AnthropicMessages,
     /// Gemini generateContent over the reviewed public Generative Language endpoint.
+    /// Vertex `GoogleGenerateContent` and `GoogleRawPredict` are intentionally
+    /// absent until their project, location, model and credential contracts are
+    /// approved.
     #[serde(rename = "google-gemini")]
     #[value(name = "google-gemini")]
     GoogleGemini,

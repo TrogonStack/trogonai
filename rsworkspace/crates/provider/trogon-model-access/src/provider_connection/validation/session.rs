@@ -505,6 +505,12 @@ fn match_route(
                 ApprovedModel::bedrock_invoke_model("us-east-1", model, catalog_id, version, definition),
             )
         }
+        // The protobuf vocabulary names Vertex protocols, but this crate has
+        // no reviewed endpoint, model catalog or credential contract for
+        // them. Do not let them fall through to another provider driver.
+        Some(ProviderProtocol::GoogleGenerateContent | ProviderProtocol::GoogleRawPredict) => {
+            return Err(SessionRouteError::Route);
+        }
         _ => return Err(SessionRouteError::Route),
     };
     let approved = approved.map_err(|_| SessionRouteError::Route)?;

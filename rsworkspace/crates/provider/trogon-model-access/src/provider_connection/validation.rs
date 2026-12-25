@@ -568,6 +568,11 @@ fn responses_route(
             ("google-gemini", v1alpha1::ProviderProtocol::GeminiGenerateContent) => {
                 google::generate_content_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
             }
+            // These protocol enum values have no approved Google endpoint or
+            // credential contract. Keep them out of validation admission even
+            // when a caller supplies a plausible-looking URL and model.
+            ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent)
+            | ("google", v1alpha1::ProviderProtocol::GoogleRawPredict) => false,
             _ => false,
         }
         || !managed_route_supports_scheme(provider, protocol, authentication.authorization.as_known())
@@ -606,34 +611,21 @@ fn managed_route_supports_scheme(
     protocol: v1alpha1::ProviderProtocol,
     authorization: Option<v1alpha1::AuthorizationScheme>,
 ) -> bool {
-    matches!(
-        (provider, protocol, authorization),
-        (
-            "openai",
-            v1alpha1::ProviderProtocol::OpenaiResponses,
-            Some(v1alpha1::AuthorizationScheme::BearerToken)
-        ) | (
-            "openai",
-            v1alpha1::ProviderProtocol::OpenaiChatCompletions,
-            Some(v1alpha1::AuthorizationScheme::BearerToken)
-        ) | (
-            "bedrock",
-            v1alpha1::ProviderProtocol::BedrockConverse,
-            Some(v1alpha1::AuthorizationScheme::BearerToken)
-        ) | (
-            "bedrock",
-            v1alpha1::ProviderProtocol::BedrockModelInvoke,
-            Some(v1alpha1::AuthorizationScheme::BearerToken)
-        ) | (
-            "anthropic",
-            v1alpha1::ProviderProtocol::AnthropicMessages,
-            Some(v1alpha1::AuthorizationScheme::XApiKey)
-        ) | (
+    match (provider, protocol, authorization) {
+        ("openai", v1alpha1::ProviderProtocol::OpenaiResponses, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | ("openai", v1alpha1::ProviderProtocol::OpenaiChatCompletions, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages, Some(v1alpha1::AuthorizationScheme::XApiKey))
+        | (
             "google-gemini",
             v1alpha1::ProviderProtocol::GeminiGenerateContent,
-            Some(v1alpha1::AuthorizationScheme::XGoogApiKey)
-        )
-    )
+            Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+        ) => true,
+        // The separate Google protocol enum values remain refused until an
+        // endpoint, model, request/response and credential contract exists.
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -550,14 +550,18 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
     {
         return chat_completions::chat_completions_uri(&endpoint.base_url).ok_or(ModelRequestError::RouteDenied);
     }
-    if !configuration
-        .supported_protocols
-        .iter()
-        .any(|protocol| protocol.as_known() == Some(v1alpha1::ProviderProtocol::OpenaiResponses))
+    // The generic path is the reviewed OpenAI Responses driver. Keep the
+    // provider and protocol pair exact so an unreviewed provider cannot fall
+    // through to a synthesized `/responses` URL.
+    if configuration.provider.value != "openai" {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if configuration.supported_protocols.len() != 1
+        || configuration.supported_protocols[0].as_known() != Some(v1alpha1::ProviderProtocol::OpenaiResponses)
     {
         return Err(ModelRequestError::RouteDenied);
     }
-    if configuration.provider.value == "openai" && endpoint.base_url != Endpoint::OpenAi.base_url() {
+    if endpoint.base_url != Endpoint::OpenAi.base_url() {
         return Err(ModelRequestError::RouteDenied);
     }
     let mut url = url::Url::parse(&endpoint.base_url).map_err(|_| ModelRequestError::RouteDenied)?;

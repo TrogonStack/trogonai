@@ -6,8 +6,10 @@ mod plan;
 use std::sync::Arc;
 
 use async_nats::jetstream::stream::Config;
+use buffa::{EnumValue, Message, MessageField};
 use nkeys::KeyPair;
 use sha2::{Digest as _, Sha256};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_harness_types::ContentHash;
@@ -28,7 +30,7 @@ use crate::provider_connection::{
     constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS},
     credential_release::{ModelCredentialMapping, credential_digest},
     management::ProviderConnectionManagement,
-    tests::register_command,
+    tests::{activated_event, register_command},
     transport::tests::custody_tests::SessionCustody,
 };
 
@@ -56,6 +58,90 @@ async fn managed_session_bedrock_invoke_model_uses_validated_custody_and_records
 #[tokio::test]
 async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody() {
     managed_session(None, "claude-sonnet-4-5-20250929").await;
+}
+
+#[test]
+fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
+    for (protocol, protocol_name) in [
+        (
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
+        ),
+        (
+            v1alpha1::ProviderProtocol::GoogleRawPredict,
+            "PROVIDER_PROTOCOL_GOOGLE_RAW_PREDICT",
+        ),
+    ] {
+        let mut registration = crate::test_registration::registration();
+        let mut configuration = registration.configuration.take().unwrap();
+        configuration.provider = MessageField::some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::ProviderId {
+                value: "google".to_owned(),
+            },
+        );
+        configuration.endpoint = MessageField::some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::ProviderEndpoint {
+                endpoint: Some(
+                    trogonai_proto::model_access::provider_connections::v1alpha1::provider_endpoint::Endpoint::Network(
+                        Box::new(
+                            trogonai_proto::model_access::provider_connections::v1alpha1::NetworkEndpoint {
+                                base_url: "https://generativelanguage.googleapis.com/v1beta".to_owned(),
+                            },
+                        ),
+                    ),
+                ),
+            },
+        );
+        configuration.allowed_models[0].identifier.get_or_insert_default().value = "gemini-2.5-flash".to_owned();
+        configuration.supported_protocols = vec![EnumValue::from(protocol)];
+        configuration.provider_subject = MessageField::none();
+        registration.configuration_bytes = configuration.encode_to_vec();
+        registration.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+        });
+        registration.configuration = MessageField::some(configuration);
+
+        let mut binding = registration.initial_binding.take().unwrap();
+        let mut binding_configuration = binding.configuration.take().unwrap();
+        let Some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(
+                authentication,
+            ),
+        ) = binding_configuration.authentication.as_mut()
+        else {
+            panic!("fixture must use a stored API key");
+        };
+        authentication.authorization = EnumValue::from(
+            trogonai_proto::model_access::provider_connections::v1alpha1::AuthorizationScheme::XGoogApiKey,
+        );
+        binding.configuration_bytes = binding_configuration.encode_to_vec();
+        binding.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+        });
+        binding.configuration = MessageField::some(binding_configuration);
+        registration.initial_binding = MessageField::some(binding);
+
+        let pending = ProviderConnectionState::default()
+            .evolve(&crate::provider_connection::tests::registered_event(&registration))
+            .unwrap();
+        let state = pending.evolve(&activated_event(&registration)).unwrap();
+        let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
+            "providerModel":{"value":"gemini-2.5-flash"},
+            "protocol":protocol_name,
+            "catalogPin":registration.configuration.allowed_models[0].catalog_pin.as_option().unwrap(),
+            "connectionId":registration.id.as_option().unwrap(),
+            "connectionConfigurationDigest":registration.configuration_digest.as_option().unwrap(),
+            "credentialBindingId":registration.initial_binding.as_option().unwrap().id.as_option().unwrap(),
+            "credentialConfigurationDigest":registration.initial_binding.as_option().unwrap().configuration_digest.as_option().unwrap()
+        }))
+        .unwrap();
+        assert!(matches!(
+            match_route("node_1", &route, &state),
+            Err(SessionRouteError::Route)
+        ));
+    }
 }
 
 #[tokio::test]

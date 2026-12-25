@@ -81,6 +81,63 @@ fn anthropic_registration(
     registration
 }
 
+fn google_registration(
+    authorization: v1alpha1::AuthorizationScheme,
+    base_url: &str,
+    protocol: v1alpha1::ProviderProtocol,
+    model: &str,
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.provider = MessageField::some(v1alpha1::ProviderId {
+        value: if protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent {
+            "google-gemini"
+        } else {
+            "google"
+        }
+        .to_owned(),
+    });
+    configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+            v1alpha1::NetworkEndpoint {
+                base_url: base_url.to_owned(),
+            },
+        ))),
+    });
+    configuration.allowed_models[0].identifier.get_or_insert_default().value = model.to_owned();
+    configuration.allowed_models[0]
+        .catalog_pin
+        .get_or_insert_default()
+        .version_ref
+        .get_or_insert_default()
+        .model_id = model.to_owned();
+    configuration.supported_protocols = vec![EnumValue::from(protocol)];
+    configuration.provider_subject = MessageField::none();
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+
+    let mut binding = registration.initial_binding.take().unwrap();
+    let mut binding_configuration = binding.configuration.take().unwrap();
+    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) =
+        binding_configuration.authentication.as_mut().unwrap()
+    else {
+        panic!("fixture must use a stored API key");
+    };
+    authentication.authorization = EnumValue::from(authorization);
+    binding.configuration_bytes = binding_configuration.encode_to_vec();
+    binding.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+    });
+    binding.configuration = MessageField::some(binding_configuration);
+    registration.initial_binding = MessageField::some(binding);
+    registration
+}
+
 fn anthropic_record_for(
     tenant: &TenantAccount,
     registration: &v1alpha1::ProviderConnectionRegistration,
@@ -229,7 +286,8 @@ fn managed_route_supports_only_declared_driver_pairs() {
     for (provider, protocol) in [
         ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
         ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent),
-        ("anthropic", v1alpha1::ProviderProtocol::BedrockModelInvoke),
+        ("google", v1alpha1::ProviderProtocol::GoogleRawPredict),
+        ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke),
         ("unknown", v1alpha1::ProviderProtocol::OpenaiResponses),
     ] {
         assert!(!managed_route_supports_scheme(
@@ -237,6 +295,90 @@ fn managed_route_supports_only_declared_driver_pairs() {
             protocol,
             Some(v1alpha1::AuthorizationScheme::BearerToken),
         ));
+    }
+}
+
+#[test]
+fn unreviewed_google_protocols_have_no_validation_route() {
+    let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(registration))
+            .unwrap();
+        responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).is_some()
+    };
+
+    for protocol in [
+        v1alpha1::ProviderProtocol::GoogleGenerateContent,
+        v1alpha1::ProviderProtocol::GoogleRawPredict,
+    ] {
+        for base_url in [
+            crate::provider_connection::google::BASE_URL,
+            "https://generativelanguage.googleapis.com/v1",
+        ] {
+            for authorization in [
+                v1alpha1::AuthorizationScheme::BearerToken,
+                v1alpha1::AuthorizationScheme::XApiKey,
+                v1alpha1::AuthorizationScheme::XGoogApiKey,
+            ] {
+                assert!(
+                    !routed(&google_registration(
+                        authorization,
+                        base_url,
+                        protocol,
+                        "gemini-2.5-flash",
+                    )),
+                    "{protocol:?} {base_url} {authorization:?}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reviewed_gemini_route_requires_exact_public_endpoint_model_protocol_and_auth() {
+    let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(registration))
+            .unwrap();
+        responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).is_some()
+    };
+
+    assert!(routed(&google_registration(
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+        crate::provider_connection::google::BASE_URL,
+        v1alpha1::ProviderProtocol::GeminiGenerateContent,
+        "gemini-2.5-flash",
+    )));
+    for (authorization, base_url, protocol, model) in [
+        (
+            v1alpha1::AuthorizationScheme::BearerToken,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            "https://generativelanguage.googleapis.com/v1",
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "not-gemini",
+        ),
+    ] {
+        assert!(
+            !routed(&google_registration(authorization, base_url, protocol, model)),
+            "{protocol:?} {base_url} {model} {authorization:?}",
+        );
     }
 }
 

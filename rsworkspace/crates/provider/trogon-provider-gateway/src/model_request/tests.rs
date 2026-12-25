@@ -1,5 +1,10 @@
 use buffa::{EnumValue, MessageField};
 use nkeys::{KeyPair, XKey};
+use trogonai_proto::model_access::provider_management::v1alpha1::{
+    ManagedOAuth2Authentication, ProviderAuthenticationSpecification, ProviderFederationConfiguration,
+    provider_authentication_specification::Method as AuthenticationMethod,
+    provider_federation_configuration::Target as FederationTarget,
+};
 
 use super::*;
 
@@ -423,6 +428,74 @@ fn the_operator_stream_command_refuses_both_bedrock_apis() {
 }
 
 #[test]
+fn google_protocols_cannot_fall_through_to_a_reviewed_gateway_driver() {
+    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| {
+        ProviderConnectionState::from(state_v1::State {
+            state: Some(state_v1::state::State::Present(Box::new(
+                state_v1::ProviderConnection {
+                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                        ..Default::default()
+                    }),
+                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                        provider: MessageField::some(v1alpha1::ProviderId {
+                            value: provider.to_owned(),
+                        }),
+                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                                v1alpha1::NetworkEndpoint {
+                                    base_url: base_url.to_owned(),
+                                },
+                            ))),
+                        }),
+                        allowed_models: vec![v1alpha1::ProviderModelOffering {
+                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                                value: model.to_owned(),
+                            }),
+                            ..Default::default()
+                        }],
+                        supported_protocols: vec![EnumValue::from(protocol)],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ))),
+        })
+    };
+
+    for protocol in [
+        v1alpha1::ProviderProtocol::GoogleGenerateContent,
+        v1alpha1::ProviderProtocol::GoogleRawPredict,
+    ] {
+        let state = state(
+            "google",
+            protocol,
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-2.5-flash",
+        );
+        assert!(matches!(
+            configured_uri(&state, "gemini-2.5-flash", false),
+            Err(ModelRequestError::RouteDenied)
+        ));
+    }
+
+    // A future Google protocol also cannot borrow the generic OpenAI
+    // `/responses` path merely by naming that protocol alongside the endpoint.
+    let state = state(
+        "google",
+        v1alpha1::ProviderProtocol::OpenaiResponses,
+        "https://generativelanguage.googleapis.com/v1beta",
+        "gemini-2.5-flash",
+    );
+    assert!(matches!(
+        configured_uri(&state, "gemini-2.5-flash", false),
+        Err(ModelRequestError::RouteDenied)
+    ));
+}
+
+#[test]
 fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
     use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
 
@@ -479,6 +552,155 @@ fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
         .filter(|scheme| *scheme != reviewed)
         {
             assert!(!supports(provider, protocol, scheme), "{provider} {scheme:?}");
+        }
+    }
+}
+
+#[test]
+fn google_protocols_have_no_configured_driver_or_auth_compatibility() {
+    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
+
+    let supports = |provider: &str, protocol: Protocol, scheme: Scheme| {
+        let authentication = v1alpha1::StoredApiKeyAuthentication {
+            authorization: EnumValue::from(scheme),
+            ..Default::default()
+        };
+        let configuration = v1alpha1::ProviderConnectionConfiguration {
+            provider: MessageField::some(v1alpha1::ProviderId {
+                value: provider.to_owned(),
+            }),
+            supported_protocols: vec![EnumValue::from(protocol)],
+            ..Default::default()
+        };
+        let connection = state_v1::ProviderConnection {
+            lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+            bindings: vec![state_v1::BindingState {
+                lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                binding: MessageField::some(v1alpha1::CredentialBinding {
+                    configuration: MessageField::some(v1alpha1::CredentialBindingConfiguration {
+                        authentication: Some(
+                            v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                                authentication,
+                            )),
+                        ),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        };
+        configured_driver_supports_binding(&connection, &configuration)
+    };
+
+    for protocol in [Protocol::GoogleGenerateContent, Protocol::GoogleRawPredict] {
+        for scheme in [Scheme::BearerToken, Scheme::XApiKey, Scheme::XGoogApiKey] {
+            assert!(!supports("google", protocol, scheme), "{protocol:?} {scheme:?}");
+        }
+    }
+}
+
+#[test]
+fn google_protocols_refuse_authoring_auth_modes_without_platform_key_fallback() {
+    use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
+
+    let authoring_modes = [
+        (
+            "passthrough",
+            AuthenticationMethod::Passthrough(Box::default()),
+            Some(v1alpha1::credential_binding_configuration::Authentication::Gateway(
+                Box::new(v1alpha1::GatewayAuthentication {
+                    authorization: Some(EnumValue::from(Scheme::XGoogApiKey)),
+                    mode: Some(v1alpha1::gateway_authentication::Mode::Passthrough(Box::default())),
+                }),
+            )),
+        ),
+        ("subscription", AuthenticationMethod::Subscription(Box::default()), None),
+        (
+            "no-authentication",
+            AuthenticationMethod::NoAuthentication(Box::default()),
+            Some(v1alpha1::credential_binding_configuration::Authentication::Gateway(
+                Box::new(v1alpha1::GatewayAuthentication {
+                    authorization: Some(EnumValue::from(Scheme::XGoogApiKey)),
+                    mode: Some(v1alpha1::gateway_authentication::Mode::NoAuthentication(Box::default())),
+                }),
+            )),
+        ),
+        (
+            "federation",
+            AuthenticationMethod::Federation(Box::new(ProviderFederationConfiguration {
+                target: Some(FederationTarget::Google(Box::default())),
+                ..Default::default()
+            })),
+            None,
+        ),
+        (
+            "managed-oauth2",
+            AuthenticationMethod::ManagedOauth2(Box::new(ManagedOAuth2Authentication::default())),
+            None,
+        ),
+    ];
+
+    for protocol in [Protocol::GoogleGenerateContent, Protocol::GoogleRawPredict] {
+        for (name, method, binding_authentication) in authoring_modes.clone() {
+            // Provider-management authentication is an authoring vocabulary.
+            // Only a stored API-key CredentialBinding can reach a managed
+            // driver today. The other methods have no binding representation,
+            // so an absent binding must refuse instead of synthesizing a
+            // platform key.
+            let _specification = ProviderAuthenticationSpecification { method: Some(method) };
+            let configuration = v1alpha1::ProviderConnectionConfiguration {
+                provider: MessageField::some(v1alpha1::ProviderId {
+                    value: "google".to_owned(),
+                }),
+                access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                    endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                        v1alpha1::NetworkEndpoint {
+                            base_url: "https://generativelanguage.googleapis.com/v1beta".to_owned(),
+                        },
+                    ))),
+                }),
+                allowed_models: vec![v1alpha1::ProviderModelOffering {
+                    identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                        value: "gemini-2.5-flash".to_owned(),
+                    }),
+                    ..Default::default()
+                }],
+                supported_protocols: vec![EnumValue::from(protocol)],
+                ..Default::default()
+            };
+            let binding = binding_authentication.map(|authentication| state_v1::BindingState {
+                lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                binding: MessageField::some(v1alpha1::CredentialBinding {
+                    configuration: MessageField::some(v1alpha1::CredentialBindingConfiguration {
+                        authentication: Some(authentication),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            });
+            let state = ProviderConnectionState::from(state_v1::State {
+                state: Some(state_v1::state::State::Present(Box::new(
+                    state_v1::ProviderConnection {
+                        lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                        configuration: MessageField::some(configuration.clone()),
+                        bindings: binding.into_iter().collect(),
+                        ..Default::default()
+                    },
+                ))),
+            });
+            assert!(matches!(
+                configured_uri(&state, "gemini-2.5-flash", true),
+                Err(ModelRequestError::RouteDenied)
+            ));
+            let state_v1::state::State::Present(connection) = state.state.as_ref().unwrap() else {
+                unreachable!();
+            };
+            assert!(
+                !configured_driver_supports_binding(connection, &configuration),
+                "Google protocol {protocol:?} unexpectedly admitted {name}"
+            );
         }
     }
 }
