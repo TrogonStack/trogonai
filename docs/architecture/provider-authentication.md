@@ -17,9 +17,10 @@ authorized custody path described here.
 The executable managed provider rows are tracked in the
 [provider gateway capability matrix](../reference/provider-gateway-capability-matrix.md).
 The current local route slice covers stored credentials for OpenAI Responses,
-Anthropic Messages, Gemini `generateContent` and Bedrock Converse. Subscription,
-passthrough, no-authentication, federation and managed OAuth remain authoring
-choices until their typed runtime and acceptance evidence are added.
+OpenAI Chat Completions, Anthropic Messages, Gemini `generateContent`, Bedrock
+Converse and Bedrock `InvokeModel`. Subscription, passthrough,
+no-authentication, federation and managed OAuth remain authoring choices until
+their typed runtime and acceptance evidence are added.
 
 This explanation builds on [provider credential custody](provider-credential-custody.md)
 and the draft designs in [model access](../adr/0032-model-route-and-credential-binding.md),
