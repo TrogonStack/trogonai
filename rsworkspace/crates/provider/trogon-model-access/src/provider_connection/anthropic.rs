@@ -196,9 +196,14 @@ impl StreamValidator {
         let text = std::str::from_utf8(&raw).map_err(|_| StreamError::Framing)?;
         let mut event_name = None;
         let mut data = String::new();
+        let mut comment = false;
         for line in text.lines() {
             let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.is_empty() || line.starts_with(':') {
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with(':') {
+                comment = true;
                 continue;
             }
             if let Some(value) = line.strip_prefix("event:") {
@@ -214,6 +219,9 @@ impl StreamValidator {
             } else {
                 return Err(StreamError::Framing);
             }
+        }
+        if comment && data.is_empty() && event_name.is_none() {
+            return Ok(());
         }
         let value: serde_json::Value = serde_json::from_str(&data).map_err(|_| StreamError::Event)?;
         let kind = value["type"].as_str().ok_or(StreamError::Event)?;

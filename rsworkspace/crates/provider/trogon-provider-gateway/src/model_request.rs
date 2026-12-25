@@ -188,6 +188,7 @@ struct ModelResponse {
     response: ProviderResponse,
     chat_validator: Option<chat_completions::StreamValidator>,
     anthropic_validator: Option<anthropic::StreamValidator>,
+    google_validator: Option<google::StreamValidator>,
 }
 
 impl ModelResponse {
@@ -211,6 +212,13 @@ impl ModelResponse {
                 .push(chunk)
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
         }
+        if let Some(chunk) = &chunk
+            && let Some(validator) = &mut self.google_validator
+        {
+            validator
+                .push(chunk)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
         Ok(chunk)
     }
 
@@ -221,6 +229,11 @@ impl ModelResponse {
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
         }
         if let Some(validator) = &self.anthropic_validator {
+            validator
+                .finish()
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        if let Some(validator) = &self.google_validator {
             validator
                 .finish()
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
@@ -631,6 +644,8 @@ fn validate_response(
             .then(|| chat_completions::StreamValidator::new(model)),
         anthropic_validator: (protocol == v1alpha1::ProviderProtocol::AnthropicMessages)
             .then(|| anthropic::StreamValidator::new(model)),
+        google_validator: (protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent)
+            .then(google::StreamValidator::new),
     })
 }
 

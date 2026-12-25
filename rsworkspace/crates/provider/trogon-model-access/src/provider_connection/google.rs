@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 
 pub use constants::BASE_URL;
+use constants::MAX_RAW_EVENT_BYTES;
 
 pub(crate) fn valid_model(model: &str) -> bool {
     model.starts_with("gemini-")
@@ -184,6 +185,145 @@ pub fn validate_request(bytes: &[u8]) -> bool {
     !text.trim().is_empty()
         && text.len() <= crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES
         && request_body(text, PRIMARY_MAX_OUTPUT_TOKENS).is_ok_and(|canonical| canonical == bytes)
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum StreamError {
+    #[error("the Gemini stream has invalid SSE framing")]
+    Framing,
+    #[error("the Gemini stream has invalid event data")]
+    Event,
+    #[error("the Gemini stream ended before a successful candidate completed")]
+    Incomplete,
+}
+
+/// Validate the bounded SSE envelope returned by Gemini's streaming endpoint.
+/// Text is relayed unchanged, so this validator only retains framing and
+/// completion state while rejecting malformed or unsuccessful candidates.
+pub struct StreamValidator {
+    pending: Vec<u8>,
+    started: bool,
+    text_seen: bool,
+    terminal: bool,
+}
+
+impl StreamValidator {
+    pub fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            started: false,
+            text_seen: false,
+            terminal: false,
+        }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), StreamError> {
+        let mut bytes = bytes;
+        loop {
+            while let Some((end, delimiter_len)) = event_end(&self.pending) {
+                let event_len = end + delimiter_len;
+                if event_len > MAX_RAW_EVENT_BYTES {
+                    return Err(StreamError::Framing);
+                }
+                let raw = self.pending.drain(..event_len).collect::<Vec<_>>();
+                self.parse_event(raw)?;
+            }
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            let remaining = MAX_RAW_EVENT_BYTES.saturating_sub(self.pending.len());
+            if remaining == 0 {
+                return Err(StreamError::Framing);
+            }
+            let take = bytes.len().min(remaining);
+            self.pending.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+        }
+    }
+
+    pub fn finish(&self) -> Result<(), StreamError> {
+        if !self.pending.is_empty() || !self.started || !self.text_seen || !self.terminal {
+            return Err(StreamError::Incomplete);
+        }
+        Ok(())
+    }
+
+    fn parse_event(&mut self, raw: Vec<u8>) -> Result<(), StreamError> {
+        if self.terminal {
+            return Err(StreamError::Event);
+        }
+        let text = std::str::from_utf8(&raw).map_err(|_| StreamError::Framing)?;
+        let mut data = None;
+        let mut comment = false;
+        for line in text.lines() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with(':') {
+                comment = true;
+                continue;
+            }
+            let Some(value) = line.strip_prefix("data:") else {
+                return Err(StreamError::Framing);
+            };
+            if data.is_some() {
+                return Err(StreamError::Framing);
+            }
+            data = Some(value.strip_prefix(' ').unwrap_or(value));
+        }
+        let Some(data) = data else {
+            return comment.then_some(()).ok_or(StreamError::Framing);
+        };
+        let value: serde_json::Value = serde_json::from_str(data).map_err(|_| StreamError::Event)?;
+        if !value["error"].is_null() {
+            return Err(StreamError::Event);
+        }
+        let candidates = value["candidates"].as_array().ok_or(StreamError::Event)?;
+        let [candidate] = candidates.as_slice() else {
+            return Err(StreamError::Event);
+        };
+        if let Some(content) = candidate.get("content") {
+            if content["role"] != "model" {
+                return Err(StreamError::Event);
+            }
+            let parts = content["parts"].as_array().ok_or(StreamError::Event)?;
+            for part in parts {
+                let Some(text) = part["text"].as_str() else {
+                    return Err(StreamError::Event);
+                };
+                self.text_seen |= !text.is_empty();
+            }
+        }
+        self.started = true;
+        if let Some(reason) = candidate.get("finishReason").filter(|reason| !reason.is_null()) {
+            let Some(reason) = reason.as_str() else {
+                return Err(StreamError::Event);
+            };
+            if reason != "STOP" {
+                return Err(StreamError::Event);
+            }
+            self.terminal = true;
+        }
+        Ok(())
+    }
+}
+
+impl Default for StreamValidator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn event_end(bytes: &[u8]) -> Option<(usize, usize)> {
+    let lf = bytes.windows(2).position(|window| window == b"\n\n");
+    let crlf = bytes.windows(4).position(|window| window == b"\r\n\r\n");
+    match (lf, crlf) {
+        (Some(lf), Some(crlf)) if crlf <= lf => Some((crlf, 4)),
+        (Some(lf), _) => Some((lf, 2)),
+        (None, Some(crlf)) => Some((crlf, 4)),
+        (None, None) => None,
+    }
 }
 
 #[cfg(test)]

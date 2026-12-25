@@ -99,6 +99,7 @@ fn bounds_the_validation_probe_and_requires_a_complete_message() {
 #[test]
 fn validates_message_stream_completion_and_rejects_incomplete_or_error_events() {
     let start = concat!(
+        ": keepalive\n\n",
         "event: message_start\n",
         r#"data: {"type":"message_start","message":{"type":"message","role":"assistant","model":"claude-sonnet-4-5-20250929"}}"#,
         "\n\n"

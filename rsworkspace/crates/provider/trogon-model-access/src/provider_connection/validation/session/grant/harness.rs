@@ -5,12 +5,13 @@ mod completion;
 use super::super::oauth::OAuthReply;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
+use std::time::Duration;
 use trogon_decider_runtime::StreamAppend;
 use trogon_session_store::AssistantOutcomeAuthority;
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream};
-use tokio::time::timeout_at;
+use tokio::time::{timeout, timeout_at};
 use tokio_util::task::AbortOnDropHandle;
 use trogon_secrets_client::ReleaseClient;
 use trogon_session_plan::wire::plan::ModelDriverRef;
@@ -550,6 +551,13 @@ where
                                 // which rechecks access before the Session can accept it.
                                 Ok(Ok(Ok(Err(error)))) if recoverable && error.is_outage() => {
                                     let _ = timeout_at(deadline, lifetime.while_live(completion.retain(&done))).await;
+                                    return Some((Err(uncertain()), None));
+                                }
+                                Err(_) if recoverable => {
+                                    // The request deadline no longer bounds journal custody. Keep a
+                                    // static reply whose authority verdict timed out so recovery can
+                                    // recheck the live binding before confirming it.
+                                    let _ = timeout(Duration::from_secs(5), completion.retain(&done)).await;
                                     return Some((Err(uncertain()), None));
                                 }
                                 _ => return Some((Err(uncertain()), None)),

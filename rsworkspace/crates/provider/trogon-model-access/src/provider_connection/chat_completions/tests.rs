@@ -98,6 +98,7 @@ fn verifies_a_finite_completion_with_exact_usage() {
 #[test]
 fn validates_split_stream_events_and_requires_terminal_done() {
     let body = concat!(
+        ": keepalive\n\n",
         "data: {\"id\":\"chatcmpl_fixture\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4.1-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"h\"},\"finish_reason\":null}]}\n\n",
         "data: {\"id\":\"chatcmpl_fixture\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4.1-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"i\"},\"finish_reason\":\"stop\"}]}\n\n",
         "data: {\"id\":\"chatcmpl_fixture\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4.1-2025-04-14\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1,\"total_tokens\":5}}\n\n",
@@ -130,6 +131,18 @@ fn rejects_wrong_model_duplicate_done_and_incomplete_streams() {
         .push(b"data: {\"id\":\"chatcmpl_fixture\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4.1-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n")
         .unwrap();
     assert_eq!(incomplete.finish(), Err(StreamError::Incomplete));
+}
+
+#[test]
+fn rejects_probe_usage_overflow_without_panicking() {
+    let response = serde_json::json!({
+        "id":"chatcmpl_fixture",
+        "object":"chat.completion",
+        "model":MODEL,
+        "choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":u64::MAX,"completion_tokens":1,"total_tokens":0}
+    });
+    assert!(!verify_probe(&serde_json::to_vec(&response).unwrap(), MODEL, 16));
 }
 
 #[test]

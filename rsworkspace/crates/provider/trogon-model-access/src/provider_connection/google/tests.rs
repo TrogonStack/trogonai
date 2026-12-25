@@ -82,3 +82,36 @@ fn admits_only_content_parts_with_text() {
     invalid["extra"] = serde_json::json!(true);
     assert!(!validate_request(&serde_json::to_vec(&invalid).unwrap()));
 }
+
+#[test]
+fn validates_a_split_stream_and_requires_a_successful_terminal_candidate() {
+    let body = concat!(
+        ": keepalive\n\n",
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]}}]}\n\n",
+        "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n"
+    );
+    let mut validator = StreamValidator::new();
+    for chunk in body.as_bytes().chunks(13) {
+        validator.push(chunk).unwrap();
+    }
+    validator.finish().unwrap();
+
+    let mut incomplete = StreamValidator::new();
+    incomplete
+        .push(b"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]}}]}\n\n")
+        .unwrap();
+    assert_eq!(incomplete.finish(), Err(StreamError::Incomplete));
+
+    let mut failed = StreamValidator::new();
+    assert_eq!(
+        failed.push(b"data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n"),
+        Err(StreamError::Event)
+    );
+}
+
+#[test]
+fn bounds_unterminated_stream_events() {
+    let mut validator = StreamValidator::new();
+    let oversized = vec![b'x'; MAX_RAW_EVENT_BYTES + 1];
+    assert_eq!(validator.push(&oversized), Err(StreamError::Framing));
+}

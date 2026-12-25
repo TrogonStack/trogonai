@@ -181,7 +181,11 @@ pub fn verify_probe(bytes: &[u8], expected_model: &str, max_output_tokens: u8) -
         && response.usage.prompt_tokens > 0
         && response.usage.completion_tokens > 0
         && response.usage.completion_tokens <= u64::from(max_output_tokens)
-        && response.usage.prompt_tokens + response.usage.completion_tokens == response.usage.total_tokens
+        && response
+            .usage
+            .prompt_tokens
+            .checked_add(response.usage.completion_tokens)
+            == Some(response.usage.total_tokens)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +241,9 @@ impl StreamValidator {
         loop {
             while let Some((end, delimiter_len)) = event_end(&self.pending) {
                 let raw = self.pending.drain(..end + delimiter_len).collect::<Vec<_>>();
-                events.push(self.parse_event(raw)?);
+                if let Some(event) = self.parse_event(raw)? {
+                    events.push(event);
+                }
             }
             if bytes.is_empty() {
                 return Ok(events);
@@ -259,15 +265,20 @@ impl StreamValidator {
         Ok(())
     }
 
-    fn parse_event(&mut self, raw: Vec<u8>) -> Result<StreamChunk, StreamError> {
+    fn parse_event(&mut self, raw: Vec<u8>) -> Result<Option<StreamChunk>, StreamError> {
         if self.done {
             return Err(StreamError::Event);
         }
         let text = std::str::from_utf8(&raw).map_err(|_| StreamError::Framing)?;
         let mut data = None;
+        let mut comment = false;
         for line in text.lines() {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if line.is_empty() {
+                continue;
+            }
+            if line.starts_with(':') {
+                comment = true;
                 continue;
             }
             let Some(value) = line.strip_prefix("data:") else {
@@ -278,19 +289,21 @@ impl StreamValidator {
             }
             data = Some(value.strip_prefix(' ').unwrap_or(value));
         }
-        let data = data.ok_or(StreamError::Framing)?;
+        let Some(data) = data else {
+            return if comment { Ok(None) } else { Err(StreamError::Framing) };
+        };
         if data == "[DONE]" {
             if !self.terminal {
                 return Err(StreamError::Incomplete);
             }
             self.done = true;
-            return Ok(StreamChunk {
+            return Ok(Some(StreamChunk {
                 raw,
                 content: None,
                 finish_reason: None,
                 usage: None,
                 done: true,
-            });
+            }));
         }
         let event: WireChunk = serde_json::from_str(data).map_err(|_| StreamError::Event)?;
         if event.object != "chat.completion.chunk"
@@ -331,13 +344,13 @@ impl StreamValidator {
             if usage.is_none() || !self.terminal {
                 return Err(StreamError::Event);
             }
-            return Ok(StreamChunk {
+            return Ok(Some(StreamChunk {
                 raw,
                 content: None,
                 finish_reason: None,
                 usage,
                 done: false,
-            });
+            }));
         };
         if self.terminal {
             return Err(StreamError::Event);
@@ -360,13 +373,13 @@ impl StreamValidator {
             }
             self.terminal = true;
         }
-        Ok(StreamChunk {
+        Ok(Some(StreamChunk {
             raw,
             content,
             finish_reason: choice.finish_reason.clone(),
             usage,
             done: false,
-        })
+        }))
     }
 }
 
