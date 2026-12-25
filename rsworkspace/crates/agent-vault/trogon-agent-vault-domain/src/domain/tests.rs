@@ -38,7 +38,7 @@ fn the_vault_id_of_an_owner_is_pinned() {
     let owner = PrincipalId::parse("alice").unwrap();
     assert_eq!(
         VaultId::for_owner(&project, &owner).as_str(),
-        "811204f1-c169-5a92-9c7b-e6706fb4d644"
+        "vlt_811204f1-c169-5a92-9c7b-e6706fb4d644"
     );
 }
 
@@ -52,18 +52,39 @@ fn uuid_ids_check_their_version() {
         vault,
         VaultId::for_owner(&project, &PrincipalId::parse("person_2").unwrap())
     );
-    assert_eq!(VaultId::parse(vault.as_str()).unwrap(), vault);
+    assert_eq!(VaultId::parse(&vault.to_string()).unwrap(), vault);
     assert!(matches!(VaultId::parse("not-a-uuid"), Err(UuidIdError::NotUuid { .. })));
     // A v4 UUID is neither a derived nor a minted id.
     let v4 = "550e8400-e29b-41d4-a716-446655440000";
-    assert!(matches!(VaultId::parse(v4), Err(UuidIdError::WrongVersion { .. })));
-    assert!(matches!(ItemId::parse(v4), Err(UuidIdError::WrongVersion { .. })));
+    assert!(matches!(
+        VaultId::parse(&format!("vlt_{v4}")),
+        Err(UuidIdError::WrongVersion { .. })
+    ));
+    assert!(matches!(
+        ItemId::parse(&format!("itm_{v4}")),
+        Err(UuidIdError::WrongVersion { .. })
+    ));
     // A v5 id is not a minted v7 id.
     assert!(matches!(
-        ItemId::parse(vault.as_str()),
+        ItemId::parse(&format!("itm_{}", vault.as_uuid())),
         Err(UuidIdError::WrongVersion { .. })
     ));
     assert!(VaultId::try_from(&vault.to_proto()).is_ok());
+}
+
+#[test]
+fn uuid_ids_use_typed_object_ids_at_wire_boundaries() {
+    let item = ItemId::parse("itm_018f0000-0000-7000-8000-000000000001").unwrap();
+    let object_id = "itm_018f0000-0000-7000-8000-000000000001";
+
+    assert_eq!(item.to_string(), object_id);
+    assert_eq!(item.as_str(), object_id);
+    assert_eq!(item.object_id(), object_id);
+    assert_eq!(ItemId::parse(object_id).unwrap(), item);
+    assert_eq!(object_id.parse::<ItemId>().unwrap(), item);
+    assert_eq!(item.to_proto().value, object_id);
+    assert!(item.matches(&item.to_proto()));
+    assert!(ItemId::parse("018f0000-0000-7000-8000-000000000001").is_err());
 }
 
 #[test]

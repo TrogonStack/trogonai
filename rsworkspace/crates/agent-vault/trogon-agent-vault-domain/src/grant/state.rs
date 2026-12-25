@@ -113,7 +113,14 @@ pub fn evolve(
                 .grant_id
                 .as_option()
                 .ok_or(EvolveError::MissingField("grant_id"))?;
-            if state.grant_id.is_set() && state.grant_id.as_option() != Some(grant_id) {
+            if state.grant_id.is_set()
+                && !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
+                    state
+                        .grant_id
+                        .as_option()
+                        .is_some_and(|stored| grant_id.matches(stored))
+                })
+            {
                 return Err(EvolveError::ForeignGrant);
             }
             state.grant_id = MessageField::some(grant_id.clone());
@@ -129,7 +136,12 @@ pub fn evolve(
                 .grant_id
                 .as_option()
                 .ok_or(EvolveError::MissingField("grant_id"))?;
-            if state.grant_id.as_option() != Some(grant_id) {
+            if !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
+                state
+                    .grant_id
+                    .as_option()
+                    .is_some_and(|stored| grant_id.matches(stored))
+            }) {
                 return Err(EvolveError::ForeignGrant);
             }
             if !state.live.unwrap_or(false) {

@@ -22,7 +22,7 @@ use trogonai_proto::agent_vault::{VaultUseAttemptEventCase, VaultUseGrantEventCa
 
 use crate::constants::{ATTEMPT_SUBJECT_PREFIX, GRANT_SUBJECT_PREFIX, ITEM_SUBJECT_PREFIX, VAULT_SUBJECT_PREFIX};
 use crate::error::ServiceError;
-use crate::projection::Projection;
+use crate::projection::{Projection, raw_item_id, raw_vault_id};
 use crate::snapshot::SnapshotStore;
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -199,7 +199,8 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
             if let Some(VaultUseGrantEventCase::VaultUseGranted(granted)) = decoded.event.as_ref()
                 && let Some(vault) = granted.vault_id.as_option()
             {
-                projection.remember_grant(grant_id, &vault.value);
+                let vault_id = raw_vault_id(&vault.value).map_err(|e| fold(&e))?;
+                projection.remember_grant(grant_id, &vault_id);
             }
             if let Some(vault_id) = projection.grant_vault(grant_id).map(str::to_owned) {
                 projection
@@ -214,9 +215,11 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
     {
         if let Some(VaultUseAttemptEventCase::VaultUseAttemptStarted(started)) = decoded.event.as_ref()
             && let (Some(item), Some(agent)) = (started.item_id.as_option(), started.agent_id.as_option())
-            && let Some(vault) = projection.item_vault(&item.value).cloned()
         {
-            projection.remember_attempt(attempt_id, &vault, &agent.value);
+            let item_id = raw_item_id(&item.value).map_err(|e| fold(&e))?;
+            if let Some(vault) = projection.item_vault(&item_id).cloned() {
+                projection.remember_attempt(attempt_id, &vault, &agent.value);
+            }
         }
         if let Some((vault, agent)) = projection.attempt_owner(attempt_id) {
             projection

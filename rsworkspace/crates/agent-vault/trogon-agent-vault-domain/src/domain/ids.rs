@@ -103,7 +103,7 @@ text_id!(
 );
 
 macro_rules! uuid_id {
-    ($(#[$meta:meta])* $name:ident, $proto:ident, $field:literal, $version:expr) => {
+    ($(#[$meta:meta])* $name:ident, $proto:ident, $field:literal, $prefix:literal, $version:expr) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name {
@@ -114,7 +114,13 @@ macro_rules! uuid_id {
         impl $name {
             /// Parses an id carried by a command or an event.
             pub fn parse(raw: &str) -> Result<Self, UuidIdError> {
-                let uuid = Uuid::parse_str(raw).map_err(|_| UuidIdError::NotUuid {
+                let uuid_raw = raw
+                    .strip_prefix(concat!($prefix, "_"))
+                    .ok_or_else(|| UuidIdError::NotUuid {
+                        field: $field,
+                        raw: raw.to_string(),
+                    })?;
+                let uuid = Uuid::parse_str(uuid_raw).map_err(|_| UuidIdError::NotUuid {
                     field: $field,
                     raw: raw.to_string(),
                 })?;
@@ -127,7 +133,7 @@ macro_rules! uuid_id {
                     return Err(UuidIdError::WrongVersion {
                         field: $field,
                         expected: $version,
-                        raw: uuid.hyphenated().to_string(),
+                        raw: format!(concat!($prefix, "_{}"), uuid.hyphenated()),
                     });
                 }
                 Ok(Self::unchecked(uuid))
@@ -136,7 +142,7 @@ macro_rules! uuid_id {
             fn unchecked(uuid: Uuid) -> Self {
                 Self {
                     uuid,
-                    text: uuid.hyphenated().to_string(),
+                    text: format!(concat!($prefix, "_{}"), uuid.hyphenated()),
                 }
             }
 
@@ -148,13 +154,18 @@ macro_rules! uuid_id {
                 &self.text
             }
 
+            /// Returns the typed object id.
+            pub fn object_id(&self) -> String {
+                self.text.clone()
+            }
+
             pub fn to_proto(&self) -> types::$proto {
                 types::$proto { value: self.text.clone() }
             }
 
             /// Whether `proto` names this same id.
             pub fn matches(&self, proto: &types::$proto) -> bool {
-                Uuid::parse_str(&proto.value).is_ok_and(|uuid| uuid == self.uuid)
+                Self::parse(&proto.value).is_ok_and(|id| id == *self)
             }
         }
 
@@ -163,6 +174,22 @@ macro_rules! uuid_id {
 
             fn try_from(value: &types::$proto) -> Result<Self, Self::Error> {
                 Self::parse(&value.value)
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = UuidIdError;
+
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                Self::parse(value)
+            }
+        }
+
+        impl TryFrom<&str> for $name {
+            type Error = UuidIdError;
+
+            fn try_from(value: &str) -> Result<Self, Self::Error> {
+                Self::parse(value)
             }
         }
 
@@ -186,6 +213,7 @@ uuid_id!(
     VaultId,
     VaultId,
     "vault_id",
+    "vlt",
     UUID_V5
 );
 uuid_id!(
@@ -194,6 +222,7 @@ uuid_id!(
     ItemId,
     ItemId,
     "item_id",
+    "itm",
     UUID_V7
 );
 uuid_id!(
@@ -202,6 +231,7 @@ uuid_id!(
     GrantId,
     GrantId,
     "grant_id",
+    "grt",
     UUID_V5
 );
 uuid_id!(
@@ -209,6 +239,7 @@ uuid_id!(
     AttemptId,
     AttemptId,
     "attempt_id",
+    "att",
     UUID_V7
 );
 

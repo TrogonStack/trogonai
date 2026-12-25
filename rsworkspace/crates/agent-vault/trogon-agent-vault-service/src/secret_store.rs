@@ -159,7 +159,7 @@ mod tests {
     use super::*;
 
     fn item() -> ItemId {
-        ItemId::parse("0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e").unwrap()
+        ItemId::parse("itm_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e").unwrap()
     }
 
     #[tokio::test]

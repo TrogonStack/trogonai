@@ -33,4 +33,6 @@ pub enum ReadModelError {
     Attempt(#[from] crate::attempt::EvolveError),
     #[error("attempt outcome carries an unknown value")]
     UnknownValue,
+    #[error("event carries an invalid object id: {0}")]
+    InvalidId(#[from] crate::domain::UuidIdError),
 }

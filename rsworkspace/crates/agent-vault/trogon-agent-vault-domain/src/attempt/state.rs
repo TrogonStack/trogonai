@@ -227,7 +227,12 @@ pub fn evolve(
                 Some(AttemptStatus::Started) => {}
                 Some(_) => return Err(EvolveError::AlreadyCompleted),
             }
-            if state.attempt_id.as_option() != Some(attempt_id) {
+            if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
+                state
+                    .attempt_id
+                    .as_option()
+                    .is_some_and(|stored| attempt_id.matches(stored))
+            }) {
                 return Err(EvolveError::ForeignAttempt);
             }
             if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
@@ -259,7 +264,12 @@ pub fn evolve(
         Some(_) => return Err(EvolveError::AlreadyCompleted),
     }
     let attempt_id = attempt_id.as_option().ok_or(EvolveError::MissingField("attempt_id"))?;
-    if state.attempt_id.as_option() != Some(attempt_id) {
+    if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
+        state
+            .attempt_id
+            .as_option()
+            .is_some_and(|stored| attempt_id.matches(stored))
+    }) {
         return Err(EvolveError::ForeignAttempt);
     }
     if current.use_kind() != Some(kind) {

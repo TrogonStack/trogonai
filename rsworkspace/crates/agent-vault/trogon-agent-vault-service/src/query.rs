@@ -47,6 +47,18 @@ fn counts_view(counts: ItemCounts) -> wire::ItemCountsView {
     }
 }
 
+fn object_item_id(raw: &str) -> String {
+    raw.to_owned()
+}
+
+fn object_grant_id(raw: &str) -> String {
+    raw.to_owned()
+}
+
+fn object_attempt_id(raw: &str) -> String {
+    raw.to_owned()
+}
+
 fn kind_filter(raw: &str) -> Result<Option<ItemKind>, ServiceError> {
     Ok(match raw.trim() {
         "" => None,
@@ -60,7 +72,7 @@ fn kind_filter(raw: &str) -> Result<Option<ItemKind>, ServiceError> {
 
 fn item_view(row: &ItemRow, profile: Option<Profile>) -> wire::ItemView {
     let mut view = wire::ItemView {
-        item_id: row.item_id.clone(),
+        item_id: object_item_id(&row.item_id),
         kind: row.kind.as_str().to_owned(),
         lifecycle: row.lifecycle.as_str().to_owned(),
         display_label: row.label.clone(),
@@ -141,8 +153,8 @@ fn searchable(view: &wire::ItemView) -> String {
 
 fn grant_view(row: GrantRow, stamps: Option<GrantStamp>) -> wire::GrantView {
     wire::GrantView {
-        grant_id: row.grant_id,
-        item_id: row.item_id,
+        grant_id: object_grant_id(&row.grant_id),
+        item_id: object_item_id(&row.item_id),
         agent_id: row.agent_id,
         use_kind: row.use_kind.as_str().to_owned(),
         live: row.live,
@@ -153,7 +165,7 @@ fn grant_view(row: GrantRow, stamps: Option<GrantStamp>) -> wire::GrantView {
 
 fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
     let mut view = wire::AttemptView {
-        attempt_id: attempt_id.to_owned(),
+        attempt_id: object_attempt_id(attempt_id),
         use_kind: entry
             .view
             .use_kind()
@@ -161,7 +173,7 @@ fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
             .unwrap_or_default()
             .to_owned(),
         status: "started".to_owned(),
-        item_id: entry.view.item_id(),
+        item_id: entry.view.item_id().as_deref().map(object_item_id),
         origin: entry.view.origin(),
         submit: entry.view.submit().then_some(true),
         agent_id: Some(entry.agent_id.clone()),
@@ -206,13 +218,13 @@ fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
 impl<S: VaultStore> AgentVaultService<S> {
     /// A person reads their own vault, or one they administer; the service
     /// reads any. An agent reads no vault.
-    async fn authorize_read(&self, caller: &CommandPrincipal, vault_id: &str) -> Result<(), ServiceError> {
+    async fn authorize_read(&self, caller: &CommandPrincipal, vault_id: &VaultId) -> Result<(), ServiceError> {
         self.refresh().await?;
         match caller.kind() {
             PrincipalKind::Service => Ok(()),
             PrincipalKind::Person => {
                 let who: PrincipalId = domain_principal(caller)?;
-                let vault = self.vault_state(&parse_vault(vault_id)?).await?;
+                let vault = self.vault_state(vault_id).await?;
                 if !vault.exists() {
                     return Err(ServiceError::NotFound("vault".into()));
                 }
@@ -242,14 +254,23 @@ impl<S: VaultStore> AgentVaultService<S> {
         caller: &CommandPrincipal,
         vault_id: &str,
     ) -> Result<wire::VaultSummaryView, ServiceError> {
-        self.authorize_read(caller, vault_id).await?;
+        let vault_id = parse_vault(vault_id)?;
+        self.vault_summary_for_id(caller, vault_id).await
+    }
+
+    async fn vault_summary_for_id(
+        &self,
+        caller: &CommandPrincipal,
+        vault_id: VaultId,
+    ) -> Result<wire::VaultSummaryView, ServiceError> {
+        self.authorize_read(caller, &vault_id).await?;
         let projection = self.projection();
         let views = projection
-            .vault(vault_id)
+            .vault(vault_id.as_str())
             .ok_or_else(|| ServiceError::NotFound("vault".into()))?;
-        let stamps = projection.vault_stamp(vault_id);
+        let stamps = projection.vault_stamp(vault_id.as_str());
         Ok(wire::VaultSummaryView {
-            vault_id: vault_id.to_owned(),
+            vault_id: vault_id.to_string(),
             open: views.summary.is_open(),
             counts: counts_view(views.summary.counts()).into(),
             created_at: stamps.map_or_else(MessageField::none, |s| stamp(s.created_at)),
@@ -264,12 +285,13 @@ impl<S: VaultStore> AgentVaultService<S> {
         kind: &str,
         search: &str,
     ) -> Result<wire::ItemListView, ServiceError> {
-        self.authorize_read(caller, vault_id).await?;
+        let vault_id = parse_vault(vault_id)?;
+        self.authorize_read(caller, &vault_id).await?;
         let kind = kind_filter(kind)?;
         let (rows, counts) = {
             let projection = self.projection();
             let views = projection
-                .vault(vault_id)
+                .vault(vault_id.as_str())
                 .ok_or_else(|| ServiceError::NotFound("vault".into()))?;
             (views.items.rows(), views.items.counts())
         };
@@ -306,11 +328,14 @@ impl<S: VaultStore> AgentVaultService<S> {
         vault_id: &str,
         item_id: &str,
     ) -> Result<wire::ItemView, ServiceError> {
-        self.authorize_read(caller, vault_id).await?;
+        let vault_id = parse_vault(vault_id)?;
+        self.authorize_read(caller, &vault_id).await?;
         let item_id = parse_item(item_id)?;
         let row = {
             let projection = self.projection();
-            let in_vault = projection.item_vault(item_id.as_str()).is_some_and(|v| v == vault_id);
+            let in_vault = projection
+                .item_vault(item_id.as_str())
+                .is_some_and(|v| v == vault_id.as_str());
             in_vault.then(|| projection.item_row(item_id.as_str())).flatten()
         };
         let row = row.ok_or_else(|| ServiceError::NotFound("item".into()))?;
@@ -323,15 +348,16 @@ impl<S: VaultStore> AgentVaultService<S> {
         vault_id: &str,
         item_id: &str,
     ) -> Result<wire::GrantListView, ServiceError> {
-        self.authorize_read(caller, vault_id).await?;
+        let vault_id = parse_vault(vault_id)?;
+        self.authorize_read(caller, &vault_id).await?;
         let projection = self.projection();
         let views = projection
-            .vault(vault_id)
+            .vault(vault_id.as_str())
             .ok_or_else(|| ServiceError::NotFound("vault".into()))?;
         let rows = if item_id.trim().is_empty() {
             views.grants.rows()
         } else {
-            views.grants.for_item(item_id)
+            views.grants.for_item(parse_item(item_id)?.as_str())
         };
         Ok(wire::GrantListView {
             grants: rows
@@ -362,7 +388,10 @@ impl<S: VaultStore> AgentVaultService<S> {
         match caller.kind() {
             PrincipalKind::Agent if caller.id().as_str() == agent_id => {}
             PrincipalKind::Agent => return Err(ServiceError::Denied("the attempt belongs to another agent".into())),
-            _ => self.authorize_read(caller, &vault_id).await?,
+            _ => {
+                let vault_id = VaultId::parse(&vault_id).map_err(invalid)?;
+                self.authorize_read(caller, &vault_id).await?;
+            }
         }
         let projection = self.projection();
         let entry = projection
@@ -383,7 +412,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         }
         let project = ProjectId::parse(project_id).map_err(invalid)?;
         let vault_id = VaultId::for_owner(&project, &domain_principal(caller)?);
-        self.vault_summary(caller, vault_id.as_str()).await
+        self.vault_summary_for_id(caller, vault_id).await
     }
 
     /// Attempts on the vault's items, oldest first. The owner, an
@@ -395,6 +424,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         item_id: &str,
         status: &str,
     ) -> Result<wire::AttemptListView, ServiceError> {
+        let vault_id = parse_vault(vault_id)?;
         let status = match status.trim() {
             "" => None,
             "pending" | "started" => Some("started"),
@@ -408,16 +438,25 @@ impl<S: VaultStore> AgentVaultService<S> {
                 Some(caller.id().as_str().to_owned())
             }
             _ => {
-                self.authorize_read(caller, vault_id).await?;
+                self.authorize_read(caller, &vault_id).await?;
                 None
             }
         };
         let item_id = item_id.trim();
+        let item_id = if item_id.is_empty() {
+            None
+        } else {
+            Some(parse_item(item_id)?.as_str().to_owned())
+        };
         let projection = self.projection();
         let attempts = projection
-            .attempts_of(vault_id)
+            .attempts_of(vault_id.as_str())
             .filter(|(_, entry)| own_agent.as_deref().is_none_or(|agent| entry.agent_id == agent))
-            .filter(|(_, entry)| item_id.is_empty() || entry.view.item_id().as_deref() == Some(item_id))
+            .filter(|(_, entry)| {
+                item_id
+                    .as_deref()
+                    .is_none_or(|item_id| entry.view.item_id().as_deref() == Some(item_id))
+            })
             .map(|(id, entry)| attempt_view(id, entry))
             .filter(|view| status.is_none_or(|status| view.status == status))
             .collect();
@@ -432,7 +471,8 @@ impl<S: VaultStore> AgentVaultService<S> {
         page_size: u32,
         page_token: &str,
     ) -> Result<wire::VaultHistoryView, ServiceError> {
-        self.authorize_read(caller, vault_id).await?;
+        let vault_id = parse_vault(vault_id)?;
+        self.authorize_read(caller, &vault_id).await?;
         let size = match usize::try_from(page_size).unwrap_or(usize::MAX) {
             0 => DEFAULT_HISTORY_PAGE,
             size => size.min(MAX_HISTORY_PAGE),
@@ -446,7 +486,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             ),
         };
         let projection = self.projection();
-        let (page, next) = projection.history_page(vault_id, size, before);
+        let (page, next) = projection.history_page(vault_id.as_str(), size, before);
         Ok(wire::VaultHistoryView {
             entries: page
                 .into_iter()
@@ -455,9 +495,9 @@ impl<S: VaultStore> AgentVaultService<S> {
                     kind: record.kind.clone(),
                     stream: record.stream.clone(),
                     occurred_at: stamp(record.at),
-                    item_id: record.item_id.clone(),
-                    grant_id: record.grant_id.clone(),
-                    attempt_id: record.attempt_id.clone(),
+                    item_id: record.item_id.as_deref().map(object_item_id),
+                    grant_id: record.grant_id.as_deref().map(object_grant_id),
+                    attempt_id: record.attempt_id.as_deref().map(object_attempt_id),
                     agent_id: record.agent_id.clone(),
                     use_kind: record.use_kind.clone(),
                     reason: record.reason.clone(),

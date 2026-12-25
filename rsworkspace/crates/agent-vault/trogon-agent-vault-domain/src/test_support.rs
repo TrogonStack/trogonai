@@ -41,11 +41,11 @@ pub fn vault() -> VaultId {
 }
 
 pub fn item(n: u8) -> ItemId {
-    ItemId::parse(&format!("018f0000-0000-7000-8000-0000000000{n:02}")).unwrap()
+    ItemId::parse(&format!("itm_018f0000-0000-7000-8000-0000000000{n:02}")).unwrap()
 }
 
 pub fn attempt(n: u8) -> AttemptId {
-    AttemptId::parse(&format!("018f0000-0000-7000-8000-1000000000{n:02}")).unwrap()
+    AttemptId::parse(&format!("att_018f0000-0000-7000-8000-1000000000{n:02}")).unwrap()
 }
 
 pub fn grant(item_id: &ItemId, kind: UseKind) -> GrantId {

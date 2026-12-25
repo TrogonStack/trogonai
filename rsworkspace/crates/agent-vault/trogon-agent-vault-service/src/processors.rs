@@ -12,7 +12,7 @@ use trogon_agent_vault_domain::attempt::{
 };
 use trogon_agent_vault_domain::domain::{
     AttemptId, CardEffect, CardRejectionReason, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId,
-    SecretRef, SecretVersion, SecretWriteFailure, UseFailureReason, UseKind, VariableName, Website,
+    SecretRef, SecretVersion, SecretWriteFailure, UseFailureReason, UseKind, VariableName, VaultId, Website,
 };
 use trogon_agent_vault_domain::item::{
     CardVerification, CompleteCardReplacement, DestroyVaultItem, ItemState, RecordPaymentCardVerification,
@@ -574,7 +574,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         let mut swept = 0;
         let stale = self.projection().stale_admissions(ADMISSION_GRACE);
         for (vault, item) in stale {
-            let (Ok(vault_id), Ok(item_id)) = (VaultIdParse::parse(&vault), ItemId::parse(&item)) else {
+            let (Ok(vault_id), Ok(item_id)) = (VaultId::parse(&vault), ItemId::parse(&item)) else {
                 continue;
             };
             if Self::log("release_admission", &item, self.release(&vault_id, &item_id).await) {
@@ -633,8 +633,6 @@ fn attempt_id_of(attempt: &trogon_agent_vault_domain::attempt::AttemptState) -> 
         .attempt_id()
         .ok_or_else(|| PortError::Rejected("attempt has no id".into()))
 }
-
-type VaultIdParse = trogon_agent_vault_domain::domain::VaultId;
 
 enum Outcome {
     LoginSignedIn(Website),

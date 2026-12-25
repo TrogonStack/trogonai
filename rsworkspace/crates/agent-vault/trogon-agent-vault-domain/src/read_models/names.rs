@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use trogonai_proto::agent_vault::{AgentVaultEventCase, v1alpha1};
 
 use super::ReadModelError;
+use crate::domain::ItemId;
 
 /// The variable names environment secrets hold right now: admitted and not
 /// released. This is the uniqueness set the vault stream also enforces.
@@ -17,12 +18,14 @@ impl LiveEnvironmentSecretNames {
             AgentVaultEventCase::VaultItemAdmitted(admitted) => {
                 let item_id = admitted.item_id.as_option().ok_or(ReadModelError::MissingId)?;
                 if let Some(name) = &admitted.variable_name {
-                    self.by_item.insert(item_id.value.clone(), name.clone());
+                    let item_id = ItemId::parse(&item_id.value).map_err(ReadModelError::InvalidId)?;
+                    self.by_item.insert(item_id.as_str().to_owned(), name.clone());
                 }
             }
             AgentVaultEventCase::VaultItemReleased(released) => {
                 let item_id = released.item_id.as_option().ok_or(ReadModelError::MissingId)?;
-                self.by_item.remove(&item_id.value);
+                let item_id = ItemId::parse(&item_id.value).map_err(ReadModelError::InvalidId)?;
+                self.by_item.remove(item_id.as_str());
             }
             AgentVaultEventCase::AgentVaultOpened(_) | AgentVaultEventCase::AgentVaultClosed(_) => {}
         }

@@ -446,7 +446,9 @@ pub fn evolve(
         | Case::ContactReserved(_)
         | Case::EnvironmentSecretReserved(_) => return Err(EvolveError::AlreadyReserved),
     };
-    if req!(named, "item_id") != req!(state.item_id, "item_id") {
+    let named = req!(named, "item_id");
+    let stored = req!(state.item_id, "item_id");
+    if !ItemId::try_from(named).is_ok_and(|item_id| item_id.matches(stored)) {
         return Err(EvolveError::ForeignItem);
     }
     let wrong_lifecycle = || EvolveError::WrongLifecycle {

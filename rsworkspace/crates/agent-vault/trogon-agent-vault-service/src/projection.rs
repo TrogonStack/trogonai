@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-use trogon_agent_vault_domain::domain::UseKind;
+use trogon_agent_vault_domain::domain::{AttemptId, GrantId, ItemId, UseKind, VaultId};
 use trogon_agent_vault_domain::read_models::{
     AgentVaultSummary, AttemptOutcome, ItemRow, ReadModelError, VaultItemDetail, VaultItemList, VaultUseAttemptView,
     VaultUseGrantList, VaultUseTodo,
@@ -100,6 +100,22 @@ pub(crate) struct Projection {
     item_stamps: BTreeMap<String, Stamp>,
     grant_stamps: BTreeMap<String, GrantStamp>,
     history: BTreeMap<String, Vec<HistoryRecord>>,
+}
+
+pub(crate) fn raw_item_id(raw: &str) -> Result<String, ReadModelError> {
+    Ok(ItemId::parse(raw)?.as_str().to_owned())
+}
+
+pub(crate) fn raw_vault_id(raw: &str) -> Result<String, ReadModelError> {
+    Ok(VaultId::parse(raw)?.as_str().to_owned())
+}
+
+pub(crate) fn raw_grant_id(raw: &str) -> Result<String, ReadModelError> {
+    Ok(GrantId::parse(raw)?.as_str().to_owned())
+}
+
+pub(crate) fn raw_attempt_id(raw: &str) -> Result<String, ReadModelError> {
+    Ok(AttemptId::parse(raw)?.as_str().to_owned())
 }
 
 /// The persisted form of a projection, borrowed for writing. Instants cannot
@@ -283,15 +299,17 @@ impl Projection {
             match event.event.as_ref() {
                 Some(AgentVaultEventCase::VaultItemAdmitted(admitted)) => {
                     if let Some(item) = admitted.item_id.as_option() {
-                        record.item_id = Some(item.value.clone());
+                        let item_id = raw_item_id(&item.value)?;
+                        record.item_id = Some(item_id.clone());
                         self.pending_admissions
-                            .insert(item.value.clone(), (vault_id.to_owned(), Instant::now()));
+                            .insert(item_id, (vault_id.to_owned(), Instant::now()));
                     }
                 }
                 Some(AgentVaultEventCase::VaultItemReleased(released)) => {
                     if let Some(item) = released.item_id.as_option() {
-                        record.item_id = Some(item.value.clone());
-                        self.pending_admissions.remove(&item.value);
+                        let item_id = raw_item_id(&item.value)?;
+                        record.item_id = Some(item_id.clone());
+                        self.pending_admissions.remove(&item_id);
                     }
                 }
                 _ => {}
@@ -303,11 +321,12 @@ impl Projection {
 
     pub fn apply_items(&mut self, events: &[v1alpha1::VaultItemEvent], at: i64) -> Result<(), ReadModelError> {
         for event in events {
-            let item_id = trogon_agent_vault_domain::item::event_item_id(event)
-                .ok_or(ReadModelError::MissingId)?
-                .value
-                .clone();
-            if let Some(vault_id) = reserved_vault(event) {
+            let item_id = raw_item_id(
+                &trogon_agent_vault_domain::item::event_item_id(event)
+                    .ok_or(ReadModelError::MissingId)?
+                    .value,
+            )?;
+            if let Some(vault_id) = reserved_vault(event)? {
                 self.item_vault.insert(item_id.clone(), vault_id);
             }
             self.pending_admissions.remove(&item_id);
@@ -344,15 +363,20 @@ impl Projection {
                 .or_default()
                 .grants
                 .apply(event)?;
-            let grant_id = trogon_agent_vault_domain::grant::event_grant_id(event)
-                .ok_or(ReadModelError::MissingId)?
-                .value
-                .clone();
+            let grant_id = raw_grant_id(
+                &trogon_agent_vault_domain::grant::event_grant_id(event)
+                    .ok_or(ReadModelError::MissingId)?
+                    .value,
+            )?;
             let mut record = history_record(at, "grant", event.event_type());
             record.grant_id = Some(grant_id.clone());
             match event.event.as_ref() {
                 Some(VaultUseGrantEventCase::VaultUseGranted(granted)) => {
-                    record.item_id = granted.item_id.as_option().map(|id| id.value.clone());
+                    record.item_id = granted
+                        .item_id
+                        .as_option()
+                        .map(|id| raw_item_id(&id.value))
+                        .transpose()?;
                     record.agent_id = granted.agent_id.as_option().map(|id| id.value.clone());
                     record.use_kind = UseKind::try_from(&granted.use_kind)
                         .ok()
@@ -385,10 +409,11 @@ impl Projection {
         at: i64,
     ) -> Result<(), ReadModelError> {
         for event in events {
-            let attempt_id = trogon_agent_vault_domain::attempt::event_attempt_id(event)
-                .ok_or(ReadModelError::MissingId)?
-                .value
-                .clone();
+            let attempt_id = raw_attempt_id(
+                &trogon_agent_vault_domain::attempt::event_attempt_id(event)
+                    .ok_or(ReadModelError::MissingId)?
+                    .value,
+            )?;
             self.todo.apply_attempt(event)?;
             let entry = self.attempts.entry(attempt_id.clone()).or_insert_with(|| AttemptEntry {
                 vault_id: vault_id.to_owned(),
@@ -463,13 +488,19 @@ fn history_record<E>(at: i64, stream: &str, event_type: Result<&'static str, E>)
     }
 }
 
-fn reserved_vault(event: &v1alpha1::VaultItemEvent) -> Option<String> {
-    let vault = match event.event.as_ref()? {
+fn reserved_vault(event: &v1alpha1::VaultItemEvent) -> Result<Option<String>, ReadModelError> {
+    let Some(case) = event.event.as_ref() else {
+        return Ok(None);
+    };
+    let vault = match case {
         VaultItemEventCase::LoginReserved(e) => e.vault_id.as_option(),
         VaultItemEventCase::PaymentCardReserved(e) => e.vault_id.as_option(),
         VaultItemEventCase::ContactReserved(e) => e.vault_id.as_option(),
         VaultItemEventCase::EnvironmentSecretReserved(e) => e.vault_id.as_option(),
         _ => None,
-    }?;
-    Some(vault.value.clone())
+    };
+    let Some(vault) = vault else {
+        return Ok(None);
+    };
+    raw_vault_id(&vault.value).map(Some)
 }

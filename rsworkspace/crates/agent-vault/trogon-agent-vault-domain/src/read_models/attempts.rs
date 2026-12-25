@@ -2,7 +2,7 @@ use trogonai_proto::agent_vault::{VaultUseAttemptEventCase as Case, v1alpha1};
 
 use super::ReadModelError;
 use crate::attempt::{AttemptState, AttemptStatus, evolve as evolve_attempt};
-use crate::domain::{UseFailureReason, UseKind};
+use crate::domain::{AttemptId, UseFailureReason, UseKind};
 
 /// The non-secret detail of a successful use.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -78,7 +78,10 @@ impl VaultUseAttemptView {
     }
 
     pub fn attempt_id(&self) -> Option<String> {
-        self.state.attempt_id.as_option().map(|id| id.value.clone())
+        self.state
+            .attempt_id
+            .as_option()
+            .and_then(|id| AttemptId::parse(&id.value).ok().map(|id| id.as_str().to_owned()))
     }
 
     pub fn use_kind(&self) -> Option<UseKind> {

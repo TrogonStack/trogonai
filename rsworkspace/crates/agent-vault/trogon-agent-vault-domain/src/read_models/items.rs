@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::ReadModelError;
-use crate::domain::{ItemKind, ReplacementFailureReason};
+use crate::domain::{ItemId, ItemKind, ReplacementFailureReason, VaultId};
 use crate::item::{CardStage, ItemLifecycle, ItemState, event_item_id, evolve as evolve_item};
 use crate::vault::{VaultState, evolve as evolve_vault};
 
@@ -16,7 +16,11 @@ pub struct ItemTable {
 
 impl ItemTable {
     pub fn apply(&mut self, event: &v1alpha1::VaultItemEvent) -> Result<(), ReadModelError> {
-        let id = event_item_id(event).ok_or(ReadModelError::MissingId)?.value.clone();
+        let raw_id = event_item_id(event).ok_or(ReadModelError::MissingId)?.value.as_str();
+        let id = ItemId::parse(raw_id)
+            .map_err(ReadModelError::InvalidId)?
+            .as_str()
+            .to_owned();
         let current = self.states.remove(&id);
         if current.is_none() {
             self.order.push(id.clone());
@@ -84,7 +88,10 @@ impl ItemRow {
     fn from_state(item_id: &str, state: &ItemState) -> Option<Self> {
         Some(Self {
             item_id: item_id.to_string(),
-            vault_id: state.vault_id.as_option().map(|id| id.value.clone()),
+            vault_id: state
+                .vault_id
+                .as_option()
+                .and_then(|id| VaultId::parse(&id.value).ok().map(|id| id.as_str().to_owned())),
             kind: state.kind()?,
             lifecycle: state.lifecycle()?,
             profile_id: state.profile_id.as_option().map(|id| id.value.clone()),

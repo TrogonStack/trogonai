@@ -163,7 +163,12 @@ pub fn evolve(
         if state.vault_id.is_set()
             && (state.project_id.as_option() != Some(project_id)
                 || state.owner_principal_id.as_option() != Some(owner)
-                || state.vault_id.as_option() != Some(vault_id))
+                || !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                    state
+                        .vault_id
+                        .as_option()
+                        .is_some_and(|stored| vault_id.matches(stored))
+                }))
         {
             return Err(EvolveError::ReopenedUnderAnotherIdentity);
         }
@@ -182,7 +187,13 @@ pub fn evolve(
     match case {
         AgentVaultEventCase::AgentVaultOpened(_) => return Err(EvolveError::AlreadyOpen),
         AgentVaultEventCase::AgentVaultClosed(closed) => {
-            if closed.vault_id.as_option() != state.vault_id.as_option() {
+            let vault_id = req!(closed.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
                 return Err(EvolveError::ForeignVault);
             }
             if !state.items.is_empty() {
@@ -191,11 +202,20 @@ pub fn evolve(
             state.open = Some(false);
         }
         AgentVaultEventCase::VaultItemAdmitted(admitted) => {
-            if admitted.vault_id.as_option() != state.vault_id.as_option() {
+            let vault_id = req!(admitted.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
                 return Err(EvolveError::ForeignVault);
             }
             let item_id = req!(admitted.item_id, "item_id");
-            if state.items.iter().any(|item| item.item_id.as_option() == Some(item_id)) {
+            if state.items.iter().any(|item| {
+                ItemId::try_from(item_id)
+                    .is_ok_and(|item_id| item.item_id.as_option().is_some_and(|stored| item_id.matches(stored)))
+            }) {
                 return Err(EvolveError::DuplicateItem);
             }
             state.items.push(state::AdmittedItem {
@@ -205,12 +225,21 @@ pub fn evolve(
             });
         }
         AgentVaultEventCase::VaultItemReleased(released) => {
-            if released.vault_id.as_option() != state.vault_id.as_option() {
+            let vault_id = req!(released.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
                 return Err(EvolveError::ForeignVault);
             }
             let item_id = req!(released.item_id, "item_id");
             let before = state.items.len();
-            state.items.retain(|item| item.item_id.as_option() != Some(item_id));
+            state.items.retain(|item| {
+                !ItemId::try_from(item_id)
+                    .is_ok_and(|item_id| item.item_id.as_option().is_some_and(|stored| item_id.matches(stored)))
+            });
             if state.items.len() == before {
                 return Err(EvolveError::UnknownItem);
             }

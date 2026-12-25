@@ -202,14 +202,14 @@ fn the_todo_lists_the_next_step_of_each_item_and_open_attempts() {
         todo.apply_item(&event).unwrap();
     }
     let work: std::collections::BTreeMap<_, _> = todo.item_work().into_iter().collect();
-    assert_eq!(work[item(1).as_str()], ItemWork::StoreSecret);
-    assert_eq!(work[item(2).as_str()], ItemWork::Activate);
-    assert_eq!(work[item(3).as_str()], ItemWork::Tokenize);
+    assert_eq!(work[item(1).to_string().as_str()], ItemWork::StoreSecret);
+    assert_eq!(work[item(2).to_string().as_str()], ItemWork::Activate);
+    assert_eq!(work[item(3).to_string().as_str()], ItemWork::Tokenize);
     todo.apply_item(&tokenized(&item(3))).unwrap();
     assert_eq!(
         todo.item_work()
             .into_iter()
-            .find(|(id, _)| id == item(3).as_str())
+            .find(|(id, _)| id == &item(3).to_string())
             .unwrap()
             .1,
         ItemWork::VerifyCard
@@ -218,7 +218,7 @@ fn the_todo_lists_the_next_step_of_each_item_and_open_attempts() {
     assert_eq!(
         todo.item_work()
             .into_iter()
-            .find(|(id, _)| id == item(3).as_str())
+            .find(|(id, _)| id == &item(3).to_string())
             .unwrap()
             .1,
         ItemWork::Activate
@@ -226,7 +226,7 @@ fn the_todo_lists_the_next_step_of_each_item_and_open_attempts() {
     for event in active_login(&item(1)).iter().skip(1) {
         todo.apply_item(event).unwrap();
     }
-    assert!(!todo.item_work().iter().any(|(id, _)| id == item(1).as_str()));
+    assert!(!todo.item_work().iter().any(|(id, _)| id == &item(1).to_string()));
 
     todo.apply_item(&disabled(&item(1))).unwrap();
     todo.apply_item(&destruction_scheduled(&item(1))).unwrap();

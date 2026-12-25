@@ -25,7 +25,7 @@ fn login() -> Profile {
 }
 
 fn key() -> IdempotencyKey {
-    IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap())
+    IdempotencyKey::for_attempt(&AttemptId::parse(&format!("att_{}", uuid::Uuid::now_v7())).unwrap())
 }
 
 #[tokio::test]
@@ -260,7 +260,7 @@ async fn the_worker_reads_a_secret_written_the_way_the_vault_writes_it() {
     let backing = InMemorySecretStore::default();
     let (secret_ref, version) = CredentialSecretStore::new(backing.clone())
         .write_new(
-            &ItemId::parse("0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e").unwrap(),
+            &ItemId::parse("itm_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e").unwrap(),
             &Plaintext::new(PASSWORD.to_owned()),
         )
         .await

@@ -9,6 +9,6 @@ import "buf/validate/validate.proto";
 message ItemId {
   string value = 1 [
     features.field_presence = LEGACY_REQUIRED,
-    (buf.validate.field).string.uuid = true
+    (buf.validate.field).string.pattern = "^itm_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
   ];
 }

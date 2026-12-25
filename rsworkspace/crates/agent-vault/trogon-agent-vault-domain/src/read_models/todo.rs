@@ -5,7 +5,7 @@ use trogonai_proto::agent_vault::v1alpha1;
 use super::ReadModelError;
 use super::items::ItemTable;
 use crate::attempt::{AttemptState, AttemptStatus, event_attempt_id, evolve as evolve_attempt};
-use crate::domain::{ItemKind, UseKind};
+use crate::domain::{AttemptId, ItemId, ItemKind, UseKind};
 use crate::item::{CardStage, ItemLifecycle};
 
 /// The next step a processor owes a reserved or scheduled item.
@@ -36,7 +36,11 @@ impl VaultUseTodo {
     }
 
     pub fn apply_attempt(&mut self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<(), ReadModelError> {
-        let id = event_attempt_id(event).ok_or(ReadModelError::MissingId)?.value.clone();
+        let raw_id = event_attempt_id(event).ok_or(ReadModelError::MissingId)?.value.as_str();
+        let id = AttemptId::parse(raw_id)
+            .map_err(ReadModelError::InvalidId)?
+            .as_str()
+            .to_owned();
         let current = self.attempts.remove(&id);
         if current.is_none() {
             self.order.push(id.clone());
@@ -78,6 +82,7 @@ impl VaultUseTodo {
                     }
                     _ => return None,
                 };
+                let id = ItemId::parse(id).ok()?;
                 Some((id.to_string(), work))
             })
             .collect()
@@ -92,7 +97,10 @@ impl VaultUseTodo {
                 if state.status() != Some(AttemptStatus::Started) {
                     return None;
                 }
-                Some((id.clone(), state.item_id.as_option()?.value.clone(), state.use_kind()?))
+                let item_id = state.item_id.as_option()?;
+                let item_id = ItemId::parse(&item_id.value).ok()?;
+                let id = AttemptId::parse(id).ok()?;
+                Some((id.to_string(), item_id.to_string(), state.use_kind()?))
             })
             .collect()
     }

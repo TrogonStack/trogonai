@@ -30,7 +30,7 @@ fn token() -> ProcessorTokenRef {
 }
 
 fn key() -> IdempotencyKey {
-    IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap())
+    IdempotencyKey::for_attempt(&AttemptId::parse(&format!("att_{}", uuid::Uuid::now_v7())).unwrap())
 }
 
 fn amount() -> Money {

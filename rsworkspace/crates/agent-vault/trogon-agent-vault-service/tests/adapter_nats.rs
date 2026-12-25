@@ -65,7 +65,7 @@ fn session() -> SessionId {
 }
 
 fn fill_key() -> IdempotencyKey {
-    IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap())
+    IdempotencyKey::for_attempt(&AttemptId::parse(&format!("att_{}", uuid::Uuid::now_v7())).unwrap())
 }
 
 fn login() -> Profile {
@@ -217,7 +217,7 @@ async fn bind_sends_references_and_returns_the_lease() {
         }))),
     }
     .encode_to_vec();
-    let key = IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap());
+    let key = IdempotencyKey::for_attempt(&AttemptId::parse(&format!("att_{}", uuid::Uuid::now_v7())).unwrap());
     let seen = worker(client.clone(), SANDBOX_BIND_SUBJECT, reply).await;
     let binding = NatsSandboxBinding::new(client).with_timeout(Duration::from_secs(5));
     let lease = binding
@@ -243,7 +243,7 @@ async fn bind_sends_references_and_returns_the_lease() {
 async fn bind_without_a_worker_is_a_lease_failure() {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
-    let key = IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap());
+    let key = IdempotencyKey::for_attempt(&AttemptId::parse(&format!("att_{}", uuid::Uuid::now_v7())).unwrap());
     let binding = NatsSandboxBinding::new(client).with_timeout(Duration::from_millis(500));
     let result = binding
         .bind(
