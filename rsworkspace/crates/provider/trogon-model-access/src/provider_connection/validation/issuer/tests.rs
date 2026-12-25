@@ -25,7 +25,7 @@ use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
 use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
 use crate::provider_connection::tests::{register_command, registration};
-use crate::provider_connection::{anthropic, bedrock};
+use crate::provider_connection::{anthropic, bedrock, chat_completions};
 
 #[test]
 fn anthropic_approval_uses_the_messages_model_validator() {
@@ -108,6 +108,8 @@ fn admits_only_a_dated_model_in_the_independent_catalog() {
     route.provider_revision = Some("different-revision");
     assert!(!approved.permits(&route));
     route.provider_revision = Some(&approved.served_model);
+    assert!(approved.permits(&route));
+    route.output_limit_field = Some(chat_completions::OutputLimitField::MaxTokens);
     assert!(approved.permits(&route));
 
     route.catalog_digest = Sha256Digest::of(b"uncatalogued definition");

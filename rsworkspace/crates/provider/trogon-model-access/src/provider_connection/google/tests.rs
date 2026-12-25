@@ -43,6 +43,20 @@ fn bounds_the_probe_and_rejects_unproven_responses() {
     ] {
         assert!(!verify_probe(&serde_json::to_vec(&invalid).unwrap(), 16));
     }
+
+    let thinking = serde_json::json!({
+        "candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],
+        "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"thoughtsTokenCount":20}
+    });
+    let reply = decode_response(&serde_json::to_vec(&thinking).unwrap(), 21).unwrap();
+    assert_eq!(reply.output_tokens, 21);
+    assert!(!verify_probe(&serde_json::to_vec(&thinking).unwrap(), 20));
+
+    let overflow = serde_json::json!({
+        "candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],
+        "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4294967295u64,"thoughtsTokenCount":1}
+    });
+    assert!(!verify_probe(&serde_json::to_vec(&overflow).unwrap(), u8::MAX));
 }
 
 #[test]

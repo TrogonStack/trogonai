@@ -299,6 +299,38 @@ fn managed_route_supports_only_declared_driver_pairs() {
 }
 
 #[test]
+fn an_output_limit_selection_does_not_change_what_a_responses_connection_is_approved_for() {
+    for field in [
+        v1alpha1::OpenAiOutputLimitField::MaxTokens,
+        v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens,
+    ] {
+        let mut registration = state_with_subject(None).0;
+        let mut configuration = registration.configuration.take().unwrap();
+        configuration.open_ai_output_limit_field = Some(field.into());
+        configuration.allowed_models[0].identifier.get_or_insert_default().value = "gpt-4.1-2025-04-14".to_owned();
+        registration.configuration_bytes = configuration.encode_to_vec();
+        registration.configuration_digest = MessageField::some(Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+        });
+        registration.configuration = MessageField::some(configuration);
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(&registration))
+            .unwrap();
+        let route = responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).unwrap();
+        let approved = issuer::ApprovedModel::new(
+            route.served_model.to_owned(),
+            route.catalog_model_id.to_owned(),
+            route.catalog_version.to_owned(),
+            route.catalog_digest.clone(),
+        )
+        .unwrap();
+
+        assert!(approved.permits(&route), "{field:?}");
+    }
+}
+
+#[test]
 fn unreviewed_google_protocols_have_no_validation_route() {
     let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
         let state = ProviderConnectionState::default()

@@ -518,19 +518,19 @@ fn responses_route(
     };
     let provider = configuration.provider.as_option()?.value.as_str();
     let protocol = protocol.as_known()?;
-    let output_limit_field =
-        configuration
-            .open_ai_output_limit_field
-            .as_ref()
-            .and_then(|field| match field.as_known()? {
-                v1alpha1::OpenAiOutputLimitField::MaxTokens => Some(chat_completions::OutputLimitField::MaxTokens),
-                v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens => {
-                    Some(chat_completions::OutputLimitField::MaxCompletionTokens)
-                }
-                v1alpha1::OpenAiOutputLimitField::InferFromModel | v1alpha1::OpenAiOutputLimitField::Unspecified => {
-                    None
-                }
-            });
+    // Only Chat Completions encodes the field on the wire. Responses connections may carry
+    // a selection too, which must not change what they are approved for.
+    let output_limit_field = configuration
+        .open_ai_output_limit_field
+        .as_ref()
+        .filter(|_| protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions)
+        .and_then(|field| match field.as_known()? {
+            v1alpha1::OpenAiOutputLimitField::MaxTokens => Some(chat_completions::OutputLimitField::MaxTokens),
+            v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens => {
+                Some(chat_completions::OutputLimitField::MaxCompletionTokens)
+            }
+            v1alpha1::OpenAiOutputLimitField::InferFromModel | v1alpha1::OpenAiOutputLimitField::Unspecified => None,
+        });
     let [offering] = configuration.allowed_models.as_slice() else {
         return None;
     };

@@ -38,6 +38,25 @@ fn validates_the_selected_output_limit_and_rejects_ambiguous_requests() {
         MODEL,
         OutputLimitField::MaxCompletionTokens
     ));
+    for (choices, admitted) in [
+        (serde_json::json!(null), true),
+        (serde_json::json!(1), true),
+        (serde_json::json!(0), false),
+        (serde_json::json!(2), false),
+        (serde_json::json!("1"), false),
+    ] {
+        let mut request = valid.clone();
+        request["n"] = choices.clone();
+        assert_eq!(
+            validate_request(
+                &serde_json::to_vec(&request).unwrap(),
+                MODEL,
+                OutputLimitField::MaxCompletionTokens
+            ),
+            admitted,
+            "n={choices}"
+        );
+    }
     for invalid in [
         serde_json::json!({"model":MODEL,"messages":[{"role":"user","content":"hello"}],"stream":false,"max_completion_tokens":4096}),
         serde_json::json!({"model":"other","messages":[{"role":"user","content":"hello"}],"stream":true,"max_completion_tokens":4096}),
@@ -109,4 +128,12 @@ fn rejects_wrong_model_duplicate_done_and_incomplete_streams() {
         .push(b"data: {\"id\":\"chatcmpl_fixture\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4.1-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n")
         .unwrap();
     assert_eq!(incomplete.finish(), Err(StreamError::Incomplete));
+}
+
+#[test]
+fn bounds_unterminated_raw_events() {
+    let mut validator = StreamValidator::new(MODEL);
+    let oversized = vec![b'x'; MAX_RAW_EVENT_BYTES + 1];
+    assert_eq!(validator.push(&oversized), Err(StreamError::Framing));
+    assert_eq!(validator.pending.len(), MAX_RAW_EVENT_BYTES);
 }

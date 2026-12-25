@@ -90,6 +90,7 @@ struct ChatRequest {
     max_tokens: Option<u64>,
     max_completion_tokens: Option<u64>,
     stream_options: Option<ChatStreamOptions>,
+    n: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +118,8 @@ pub fn validate_request(bytes: &[u8], model: &str, output_limit: OutputLimitFiel
     };
     request.model == model
         && request.stream
+        // The stream validator accepts a single choice.
+        && request.n.is_none_or(|choices| choices == 1)
         && request
             .stream_options
             .as_ref()
@@ -217,6 +220,8 @@ pub struct StreamValidator {
     done: bool,
 }
 
+const MAX_RAW_EVENT_BYTES: usize = 512 * 1024;
+
 impl StreamValidator {
     pub fn new(model: &str) -> Self {
         Self {
@@ -230,13 +235,24 @@ impl StreamValidator {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<StreamChunk>, StreamError> {
-        self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some((end, delimiter_len)) = event_end(&self.pending) {
-            let raw = self.pending.drain(..end + delimiter_len).collect::<Vec<_>>();
-            events.push(self.parse_event(raw)?);
+        let mut bytes = bytes;
+        loop {
+            while let Some((end, delimiter_len)) = event_end(&self.pending) {
+                let raw = self.pending.drain(..end + delimiter_len).collect::<Vec<_>>();
+                events.push(self.parse_event(raw)?);
+            }
+            if bytes.is_empty() {
+                return Ok(events);
+            }
+            let remaining = MAX_RAW_EVENT_BYTES.saturating_sub(self.pending.len());
+            if remaining == 0 {
+                return Err(StreamError::Framing);
+            }
+            let take = bytes.len().min(remaining);
+            self.pending.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
         }
-        Ok(events)
     }
 
     pub fn finish(&self) -> Result<(), StreamError> {

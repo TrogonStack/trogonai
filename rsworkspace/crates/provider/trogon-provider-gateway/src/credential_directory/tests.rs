@@ -184,3 +184,23 @@ async fn directory_enforces_live_project_access_over_nats_and_returns_only_refer
     assert_fault(query(scope()).await, Code::UNAVAILABLE);
     service.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn one_openai_reference_may_back_both_managed_protocols() {
+    let tenant = KeyPair::new_account().public_key();
+    let reference = URL_SAFE_NO_PAD.encode([2u8; 32]);
+    let row = |connection: &str, endpoint: &str| {
+        format!(
+            "[[registrations]]\ntenant = '{tenant}'\nperson = 'alice'\nproject = 'project-a'\nconnection_id = '{connection}'\nbinding_id = 'binding-{connection}'\nsecret_ref = '{reference}'\nserved_model = 'gpt-4.1-2025-04-14'\nendpoint = '{endpoint}'\ncatalog_model_id = 'gpt-4.1'\ncatalog_version = 'v1'\ncatalog_definition_sha256 = '{}'\n",
+            hex::encode(digest_for(b"catalog definition").value)
+        )
+    };
+    let access = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        access.path(),
+        row("openai-responses", "openai") + &row("openai-chat", "openai-chat-completions"),
+    )
+    .unwrap();
+
+    assert!(Policy::load(access.path()).await.is_ok());
+}

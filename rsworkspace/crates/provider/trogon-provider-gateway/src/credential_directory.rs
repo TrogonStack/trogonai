@@ -15,7 +15,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     CredentialOption, ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 
-use crate::connection_approval::{Approval, Endpoint};
+use crate::connection_approval::Approval;
 use crate::constants::{CREDENTIAL_METHOD as METHOD, CREDENTIAL_SERVICE as SERVICE};
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
@@ -48,7 +48,7 @@ impl Policy {
         Approval::validate_all(&policy.registrations)?;
         let mut slots = std::collections::HashSet::new();
         for row in &policy.registrations {
-            if row.endpoint != Endpoint::OpenAi
+            if row.endpoint.provider_id() != "openai"
                 && !slots.insert((&row.tenant, &row.person, &row.project, &row.secret_ref))
             {
                 return Err(SettingsError::Policy);

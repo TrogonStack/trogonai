@@ -130,5 +130,128 @@ pub fn validate_request(bytes: &[u8], model: &str) -> bool {
     })
 }
 
+const MAX_RAW_EVENT_BYTES: usize = 512 * 1024;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum StreamError {
+    #[error("the Messages stream has invalid SSE framing")]
+    Framing,
+    #[error("the Messages stream has invalid event data")]
+    Event,
+    #[error("the Messages stream ended before message_stop")]
+    Incomplete,
+}
+
+pub struct StreamValidator {
+    model: String,
+    pending: Vec<u8>,
+    started: bool,
+    terminal: bool,
+}
+
+impl StreamValidator {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_owned(),
+            pending: Vec::new(),
+            started: false,
+            terminal: false,
+        }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), StreamError> {
+        let mut bytes = bytes;
+        loop {
+            while let Some((end, delimiter_len)) = event_end(&self.pending) {
+                let event_len = end + delimiter_len;
+                if event_len > MAX_RAW_EVENT_BYTES {
+                    return Err(StreamError::Framing);
+                }
+                let raw = self.pending.drain(..event_len).collect::<Vec<_>>();
+                self.parse_event(raw)?;
+            }
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            let remaining = MAX_RAW_EVENT_BYTES.saturating_sub(self.pending.len());
+            if remaining == 0 {
+                return Err(StreamError::Framing);
+            }
+            let take = bytes.len().min(remaining);
+            self.pending.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+        }
+    }
+
+    pub fn finish(&self) -> Result<(), StreamError> {
+        if !self.pending.is_empty() || !self.started || !self.terminal {
+            return Err(StreamError::Incomplete);
+        }
+        Ok(())
+    }
+
+    fn parse_event(&mut self, raw: Vec<u8>) -> Result<(), StreamError> {
+        if self.terminal {
+            return Err(StreamError::Event);
+        }
+        let text = std::str::from_utf8(&raw).map_err(|_| StreamError::Framing)?;
+        let mut event_name = None;
+        let mut data = String::new();
+        for line in text.lines() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() || line.starts_with(':') {
+                continue;
+            }
+            if let Some(value) = line.strip_prefix("event:") {
+                if event_name.is_some() {
+                    return Err(StreamError::Framing);
+                }
+                event_name = Some(value.strip_prefix(' ').unwrap_or(value));
+            } else if let Some(value) = line.strip_prefix("data:") {
+                if !data.is_empty() {
+                    data.push('\n');
+                }
+                data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            } else {
+                return Err(StreamError::Framing);
+            }
+        }
+        let value: serde_json::Value = serde_json::from_str(&data).map_err(|_| StreamError::Event)?;
+        let kind = value["type"].as_str().ok_or(StreamError::Event)?;
+        if event_name.is_some_and(|name| name != kind) || !value["error"].is_null() || kind == "error" {
+            return Err(StreamError::Event);
+        }
+        match kind {
+            "ping" => {}
+            "message_start" => {
+                let message = &value["message"];
+                if self.started
+                    || message["type"] != "message"
+                    || message["role"] != "assistant"
+                    || message["model"] != self.model
+                {
+                    return Err(StreamError::Event);
+                }
+                self.started = true;
+            }
+            "message_stop" if self.started => self.terminal = true,
+            _ if self.started => {}
+            _ => return Err(StreamError::Event),
+        }
+        Ok(())
+    }
+}
+
+fn event_end(bytes: &[u8]) -> Option<(usize, usize)> {
+    let lf = bytes.windows(2).position(|window| window == b"\n\n");
+    let crlf = bytes.windows(4).position(|window| window == b"\r\n\r\n");
+    match (lf, crlf) {
+        (Some(lf), Some(crlf)) if crlf <= lf => Some((crlf, 4)),
+        (Some(lf), _) => Some((lf, 2)),
+        (None, Some(crlf)) => Some((crlf, 4)),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;

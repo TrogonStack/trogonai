@@ -235,7 +235,8 @@ impl ApprovedModel {
         route.base_url == self.endpoint.base_url()
             && route.provider == self.endpoint.provider_id()
             && route.protocol == self.endpoint.protocol()
-            && route.output_limit_field == self.output_limit_field
+            && (self.endpoint.protocol() != v1alpha1::ProviderProtocol::OpenaiChatCompletions
+                || route.output_limit_field == self.output_limit_field)
             && route.served_model == self.served_model
             && route
                 .provider_revision
@@ -685,6 +686,15 @@ pub fn is_dated_model(model: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
         && crate::provider_connection::model_date::valid(year, month, day)
+}
+
+/// Return whether a served model has a shape admitted by one of the reviewed
+/// managed provider registrations.
+pub fn is_supported_registration_model(model: &str) -> bool {
+    is_dated_model(model)
+        || model == bedrock::MODEL
+        || crate::provider_connection::messages::valid_model(model)
+        || crate::provider_connection::google::generate_content_uri(google::BASE_URL, model).is_some()
 }
 
 #[cfg(test)]

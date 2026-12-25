@@ -23,7 +23,7 @@ use trogon_model_access::provider_connection::transport::{
 };
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
 use trogon_model_access::provider_connection::validator::Endpoint;
-use trogon_model_access::provider_connection::{anthropic, chat_completions, google};
+use trogon_model_access::provider_connection::{anthropic, bedrock, chat_completions, google};
 use trogon_nats::NatsConfig;
 use trogon_provider_gateway::operator::{OperatorError, connect_operator, validate_nats_security};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
@@ -185,6 +185,7 @@ pub(crate) enum ModelRequestError {
 struct ModelResponse {
     response: ProviderResponse,
     chat_validator: Option<chat_completions::StreamValidator>,
+    anthropic_validator: Option<anthropic::StreamValidator>,
 }
 
 impl ModelResponse {
@@ -201,11 +202,23 @@ impl ModelResponse {
                 .push(chunk)
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
         }
+        if let Some(chunk) = &chunk
+            && let Some(validator) = &mut self.anthropic_validator
+        {
+            validator
+                .push(chunk)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
         Ok(chunk)
     }
 
     fn finish(&self) -> Result<(), ModelRequestError> {
         if let Some(validator) = &self.chat_validator {
+            validator
+                .finish()
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        if let Some(validator) = &self.anthropic_validator {
             validator
                 .finish()
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
@@ -510,7 +523,6 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
     };
     if configuration.provider.value == "bedrock" {
         if management && configuration.supported_protocols.len() == 1 && configuration.allowed_models.len() == 1 {
-            use trogon_model_access::provider_connection::bedrock;
             let uri = match configuration.supported_protocols[0].as_known() {
                 Some(v1alpha1::ProviderProtocol::BedrockConverse) => bedrock::converse_uri(&endpoint.base_url, model),
                 Some(v1alpha1::ProviderProtocol::BedrockModelInvoke) => {
@@ -644,17 +656,7 @@ fn validate_response(
     if !response.status().is_success() {
         return Err(ModelRequestError::ProviderStatus(response.status().as_u16()));
     }
-    let expects_event_stream = matches!(
-        protocol,
-        v1alpha1::ProviderProtocol::OpenaiResponses
-            | v1alpha1::ProviderProtocol::OpenaiChatCompletions
-            | v1alpha1::ProviderProtocol::AnthropicMessages
-    );
-    let expected_content_type = if expects_event_stream {
-        "text/event-stream"
-    } else {
-        "application/json"
-    };
+    let expected_content_type = expected_response_content_type(protocol);
     if !content_type_is(response.headers(), expected_content_type) {
         return Err(ModelRequestError::InvalidProviderResponse);
     }
@@ -662,7 +664,24 @@ fn validate_response(
         response,
         chat_validator: (protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions)
             .then(|| chat_completions::StreamValidator::new(model)),
+        anthropic_validator: (protocol == v1alpha1::ProviderProtocol::AnthropicMessages)
+            .then(|| anthropic::StreamValidator::new(model)),
     })
+}
+
+fn expected_response_content_type(protocol: v1alpha1::ProviderProtocol) -> &'static str {
+    let expects_event_stream = matches!(
+        protocol,
+        v1alpha1::ProviderProtocol::OpenaiResponses
+            | v1alpha1::ProviderProtocol::OpenaiChatCompletions
+            | v1alpha1::ProviderProtocol::AnthropicMessages
+            | v1alpha1::ProviderProtocol::GeminiGenerateContent
+    );
+    if expects_event_stream {
+        "text/event-stream"
+    } else {
+        "application/json"
+    }
 }
 
 fn content_type_is(headers: &HeaderMap, expected: &str) -> bool {

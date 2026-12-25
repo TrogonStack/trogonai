@@ -95,3 +95,27 @@ fn bounds_the_validation_probe_and_requires_a_complete_message() {
         ));
     }
 }
+
+#[test]
+fn validates_message_stream_completion_and_rejects_incomplete_or_error_events() {
+    let start = concat!(
+        "event: message_start\n",
+        r#"data: {"type":"message_start","message":{"type":"message","role":"assistant","model":"claude-sonnet-4-5-20250929"}}"#,
+        "\n\n"
+    );
+    let stop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    let mut validator = StreamValidator::new("claude-sonnet-4-5-20250929");
+    validator.push(format!("{start}{stop}").as_bytes()).unwrap();
+    validator.finish().unwrap();
+
+    let mut incomplete = StreamValidator::new("claude-sonnet-4-5-20250929");
+    incomplete.push(start.as_bytes()).unwrap();
+    assert_eq!(incomplete.finish(), Err(StreamError::Incomplete));
+
+    let mut failed = StreamValidator::new("claude-sonnet-4-5-20250929");
+    failed.push(start.as_bytes()).unwrap();
+    assert_eq!(
+        failed.push(b"event: error\ndata: {\"type\":\"error\",\"error\":{}}\n\n"),
+        Err(StreamError::Event)
+    );
+}

@@ -40,7 +40,7 @@ fn derives_the_exact_native_endpoint_from_active_model_configuration() {
                     endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
                         endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
                             v1alpha1::NetworkEndpoint {
-                                base_url: "https://provider.example/v1".to_owned(),
+                                base_url: "https://api.openai.com/v1".to_owned(),
                             },
                         ))),
                     }),
@@ -59,7 +59,7 @@ fn derives_the_exact_native_endpoint_from_active_model_configuration() {
     });
     assert_eq!(
         responses_uri(&state, "pinned-model").unwrap(),
-        "https://provider.example/v1/responses".parse::<Uri>().unwrap()
+        "https://api.openai.com/v1/responses".parse::<Uri>().unwrap()
     );
     assert!(matches!(
         responses_uri(&state, "other"),
@@ -785,4 +785,12 @@ fn response_media_types_are_protocol_specific_and_parameter_tolerant() {
     );
     assert!(content_type_is(&headers, "application/json"));
     assert!(!content_type_is(&headers, "text/event-stream"));
+}
+
+#[test]
+fn gemini_stream_responses_require_event_stream_content_type() {
+    assert_eq!(
+        expected_response_content_type(v1alpha1::ProviderProtocol::GeminiGenerateContent),
+        "text/event-stream"
+    );
 }

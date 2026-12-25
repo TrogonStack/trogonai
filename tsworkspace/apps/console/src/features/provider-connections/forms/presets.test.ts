@@ -13,3 +13,16 @@ describe('Google provider presets', () => {
     expect(binding?.authorization).toBe(AuthorizationScheme.X_GOOG_API_KEY);
   });
 });
+
+// Custody inventory and the managed route match the reviewed base URL exactly.
+it('points Google AI Studio at the reviewed v1beta endpoint', () => {
+  const preset = presets.find((candidate) => candidate.key === 'gemini');
+
+  expect(preset?.values.baseUrl).toBe('https://generativelanguage.googleapis.com/v1beta');
+});
+
+it('uses the managed Bedrock provider id accepted by the gateway', () => {
+  const preset = presets.find((candidate) => candidate.key === 'bedrock');
+
+  expect(preset?.values.providerId).toBe('bedrock');
+});

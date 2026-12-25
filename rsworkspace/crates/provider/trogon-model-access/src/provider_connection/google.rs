@@ -110,6 +110,8 @@ struct Usage {
     prompt_tokens: u32,
     #[serde(rename = "candidatesTokenCount")]
     candidate_tokens: u32,
+    #[serde(rename = "thoughtsTokenCount")]
+    thoughts_tokens: Option<u32>,
 }
 
 /// Verify the bounded finite response from the exact `generateContent` call.
@@ -136,11 +138,15 @@ pub fn decode_response(bytes: &[u8], max_output_tokens: u64) -> Option<Reply> {
             if candidate.content.role != "model" {
                 return None;
             }
+            let output_tokens = response
+                .usage
+                .candidate_tokens
+                .checked_add(response.usage.thoughts_tokens.unwrap_or(0))?;
             let text = part.text.as_deref()?.trim();
             if candidate.finish_reason != "STOP"
                 || response.usage.prompt_tokens == 0
-                || response.usage.candidate_tokens == 0
-                || u64::from(response.usage.candidate_tokens) > max_output_tokens
+                || output_tokens == 0
+                || u64::from(output_tokens) > max_output_tokens
                 || text.is_empty()
             {
                 return None;
@@ -148,7 +154,7 @@ pub fn decode_response(bytes: &[u8], max_output_tokens: u64) -> Option<Reply> {
             Some(Reply {
                 text: text.to_owned(),
                 input_tokens: response.usage.prompt_tokens,
-                output_tokens: response.usage.candidate_tokens,
+                output_tokens,
             })
         })
 }
