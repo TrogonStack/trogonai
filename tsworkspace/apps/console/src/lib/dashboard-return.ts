@@ -7,7 +7,7 @@ const returnPath = 'trogonai.console.return-path';
 export function rememberDashboardPath(boardOnly = false) {
   const { pathname, search, hash } = window.location;
   const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
-  const path = settings && !boardOnly ? hash.slice(1) : pathname;
+  const path = settings ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
     const rawPath = path.split(/[?#]/, 1)[0] ?? '';
