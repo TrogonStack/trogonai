@@ -1,7 +1,7 @@
 //! Composition of the scoped OAuth callback continuation and protected stores.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
@@ -26,6 +26,8 @@ use super::{
     IdentityProbeWorker, NatsIdentityProbeExchange, NatsIdentityProbeExecutor, ReqwestIdentityTransport,
 };
 
+mod constants;
+
 /// One deployment-selected tenant and custody project.
 pub struct OnboardingProject {
     pub tenant_account: String,
@@ -45,10 +47,6 @@ pub struct NatsOnboardingContinuation {
     pub audit: AttemptIdentityProbeAudit,
     pub provider: ReqwestIdentityTransport,
 }
-
-const ONBOARDING_CONSUMER: &str = "connector-onboarding-continuation";
-const ONBOARDING_ACK_WAIT: Duration = Duration::from_secs(120);
-const ONBOARDING_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum OnboardingWorkerError {
@@ -80,7 +78,7 @@ impl NatsOnboardingContinuationWorker {
             filter_subject: filter_subject.clone(),
             deliver_policy: DeliverPolicy::All,
             ack_policy: AckPolicy::Explicit,
-            ack_wait: ONBOARDING_ACK_WAIT,
+            ack_wait: constants::ACK_WAIT,
             max_deliver: -1,
             ..Default::default()
         };
@@ -119,7 +117,7 @@ impl NatsOnboardingContinuationWorker {
             let ack = match result {
                 Ok(()) => AckKind::Ack,
                 Err(OnboardingWorkerError::InvalidEvent) => return Err(OnboardingWorkerError::InvalidEvent),
-                Err(_) => AckKind::Nak(Some(ONBOARDING_RETRY_DELAY)),
+                Err(_) => AckKind::Nak(Some(constants::RETRY_DELAY)),
             };
             message
                 .ack_with(ack)
@@ -176,7 +174,7 @@ impl NatsOnboardingContinuationWorker {
 
 pub(crate) fn onboarding_consumer_name(project_id: &str) -> String {
     let digest = Sha256::digest(project_id.as_bytes());
-    format!("{ONBOARDING_CONSUMER}-v2-{}", hex::encode(digest))
+    format!("{}-v2-{}", constants::CONSUMER, hex::encode(digest))
 }
 
 impl StagedCallbackContinuation for NatsOnboardingContinuation {
