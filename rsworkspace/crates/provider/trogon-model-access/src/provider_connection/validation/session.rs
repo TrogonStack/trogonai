@@ -45,13 +45,14 @@ use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
     anthropic, bedrock, chat_completions,
     credential_release::{ModelCredentialBinding, ModelCredentialMappings},
-    custody_inventory::ProviderCustodyInventory,
+    custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     google,
     history::ProviderConnectionHistory,
 };
 use super::{
-    CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceipts, Sha256Digest,
-    TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel, responses_route, state_v1, v1alpha1,
+    CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceiptError,
+    ProviderValidationReceipts, Sha256Digest, TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel,
+    responses_route, state_v1, v1alpha1,
 };
 
 pub(crate) struct NativeRequest {
@@ -220,6 +221,13 @@ pub enum GrantError {
     Unavailable,
 }
 
+impl GrantError {
+    /// Authority could not be read, which neither confirms nor withdraws it.
+    fn is_outage(&self) -> bool {
+        matches!(self, Self::Unavailable | Self::Route(SessionRouteError::Unavailable))
+    }
+}
+
 impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     pub fn new(
         tenant: TenantAccount,
@@ -386,7 +394,12 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .receipts
             .active_credential_pin(&self.tenant, &state, &receipt)
             .await
-            .map_err(|_| SessionRouteError::Credential)?
+            .map_err(|error| match error {
+                ProviderValidationReceiptError::Inspect(_) | ProviderValidationReceiptError::Read(_) => {
+                    SessionRouteError::Unavailable
+                }
+                _ => SessionRouteError::Credential,
+            })?
             .ok_or(SessionRouteError::Credential)?;
         let key = ModelCredentialBinding::new(self.tenant.clone(), connection.clone(), binding);
         let mappings = self
@@ -394,7 +407,10 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .inventory
             .resolve(&key, &state)
             .await
-            .map_err(|_| SessionRouteError::Credential)?;
+            .map_err(|error| match error {
+                CustodyInventoryError::Unavailable => SessionRouteError::Unavailable,
+                _ => SessionRouteError::Credential,
+            })?;
         if !mappings.matches_credential(&key, pin.credential_digest()) {
             return Err(SessionRouteError::Credential);
         }

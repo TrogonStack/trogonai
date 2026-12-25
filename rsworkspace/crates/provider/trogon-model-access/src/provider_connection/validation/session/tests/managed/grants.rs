@@ -12,6 +12,24 @@ fn invocation() -> PrimaryInvocation<'static> {
     }
 }
 
+/// Current approval for the session's own reader, driver and plan.
+pub(super) fn approve(session: &ManagedSession, routes: &Routes, model: &str) -> (watch::Sender<bool>, Policy) {
+    let (owner, live) = watch::channel(true);
+    let policy = Policy {
+        tenant: routes.tenant.clone(),
+        key: session.history.key.clone(),
+        attempt: "attempt".into(),
+        driver: session.driver.clone(),
+        plan_digest: session.digest.value.as_slice().try_into().unwrap(),
+        model: model.to_owned(),
+        audience: NatsToken::new("model-access").unwrap(),
+        reader: session.history.caller.clone(),
+        live,
+        deadline: Instant::now() + AUTHORITY_LIFETIME,
+    };
+    (owner, policy)
+}
+
 pub(super) async fn check_grants(
     session: &ManagedSession,
     routes: &Arc<Routes>,
@@ -31,19 +49,8 @@ pub(super) async fn check_grants(
             )
             .await
     };
-    let (model_owner, live) = watch::channel(true);
-    let mut policy = Policy {
-        tenant: routes.tenant.clone(),
-        key: session.history.key.clone(),
-        attempt: "attempt".into(),
-        driver: session.driver.clone(),
-        plan_digest: session.digest.value.as_slice().try_into().unwrap(),
-        model: model.to_owned(),
-        audience: NatsToken::new("model-access").unwrap(),
-        reader: SubjectPrincipal::from_tokens("person", "other").unwrap(),
-        live,
-        deadline: Instant::now() + AUTHORITY_LIFETIME,
-    };
+    let (model_owner, mut policy) = approve(session, routes, model);
+    policy.reader = SubjectPrincipal::from_tokens("person", "other").unwrap();
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
     policy.reader = session.history.caller.clone();
     policy.plan_digest[0] ^= 1;

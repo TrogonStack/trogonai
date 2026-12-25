@@ -71,6 +71,48 @@ async fn managed_session_gemini_uses_validated_x_goog_api_key_custody_and_record
     managed_session(None, Endpoint::GoogleGemini).await;
 }
 
+#[tokio::test]
+async fn a_disconnect_during_a_streaming_reply_keeps_it_out_of_the_session() {
+    for endpoint in [
+        Endpoint::OpenAi,
+        Endpoint::OpenAiChatCompletions,
+        Endpoint::AnthropicMessages,
+    ] {
+        Box::pin(run_managed_session(None, endpoint, Check::DisconnectDuringReply)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_disconnect_during_a_finite_reply_keeps_it_out_of_the_session() {
+    for endpoint in [
+        Endpoint::GoogleGemini,
+        Endpoint::BedrockEast,
+        Endpoint::BedrockEastInvokeModel,
+    ] {
+        Box::pin(run_managed_session(None, endpoint, Check::DisconnectDuringReply)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_disconnect_before_confirmation_stops_the_retained_reply_from_being_replayed() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::DisconnectBeforeConfirmation,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_credential_store_outage_keeps_the_finished_reply_for_recovery() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::OutageBeforeConfirmation,
+    ))
+    .await;
+}
+
 #[test]
 fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
     for (protocol, protocol_name) in [
@@ -167,7 +209,19 @@ async fn managed_session_delivers_through_bound_guest() {
     managed_session(Some(guest), Endpoint::OpenAi).await;
 }
 
+/// What happens in an activated Session before its connection is revoked for good.
+enum Check {
+    Lifecycle,
+    DisconnectDuringReply,
+    DisconnectBeforeConfirmation,
+    OutageBeforeConfirmation,
+}
+
 async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint) {
+    Box::pin(run_managed_session(guest, endpoint, Check::Lifecycle)).await;
+}
+
+async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint, check: Check) {
     let row = provider_wire::ProviderWire(endpoint);
     let (model, host) = (row.model(), row.host());
     let server = JetStreamTestServer::start_with_atomic_batches().await;
@@ -350,19 +404,34 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoin
         }
     }
     session.history.write_turns(&row.model_name()).await;
-    session
-        .check_grants(&routes, &custody, model, async {
-            management
-                .revoke(
-                    &tenant,
-                    CommandId::new(Uuid::new_v4()),
-                    activated,
-                    RevokeProviderConnection::new(connection),
-                )
-                .await
-                .unwrap();
-        })
-        .await;
+    let revoke = async {
+        management
+            .revoke(
+                &tenant,
+                CommandId::new(Uuid::new_v4()),
+                activated,
+                RevokeProviderConnection::new(connection),
+            )
+            .await
+            .unwrap();
+    };
+    match check {
+        Check::Lifecycle => session.check_grants(&routes, &custody, model, revoke).await,
+        Check::DisconnectDuringReply => {
+            session
+                .check_disconnect_during_reply(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::DisconnectBeforeConfirmation => {
+            session
+                .check_disconnect_before_confirmation(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::OutageBeforeConfirmation => {
+            session.check_outage_before_confirmation(&routes, &custody, model).await;
+            revoke.await;
+        }
+    }
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     session.check_changed_evidence(&js, &routes).await;
     custody.shutdown().await;

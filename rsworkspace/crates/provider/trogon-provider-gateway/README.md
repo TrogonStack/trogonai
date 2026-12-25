@@ -2600,10 +2600,14 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    stream cancels local reads. Never retry uncertain delivery automatically.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
-   and output token counts. A failed write yields `OutcomeUnknown`.
+   and output token counts. It first rechecks the Session and the provider
+   connection. A disconnect during the reply yields `OutcomeUnknown` and
+   nothing is sealed. If that check is unavailable, a stored-key reply is
+   sealed for recovery but not sent to the Session. A failed write yields
+   `OutcomeUnknown`.
    Call `reconcile_completion()` on the retained backend to retry
    persistence of its original command. This can also retry an interrupted
-   journal write.
+   journal write. It rechecks access and refuses after a disconnect.
 1. After a restart, check the authenticated Session outcome first. If the
    same generation is still pending, issue a fresh grant for the original
    attempt, reader and audience. Bind the same turn and writer, then call

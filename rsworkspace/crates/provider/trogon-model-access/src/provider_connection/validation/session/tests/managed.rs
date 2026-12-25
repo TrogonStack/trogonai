@@ -227,6 +227,38 @@ impl ManagedSession {
         grants::check_grants(self, routes, custody, model, revoke).await;
     }
 
+    pub(super) async fn check_disconnect_during_reply(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::during_reply(self, routes, &access, custody, revoke).await;
+    }
+
+    pub(super) async fn check_disconnect_before_confirmation(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::before_confirmation(self, routes, &access, custody, revoke).await;
+    }
+
+    pub(super) async fn check_outage_before_confirmation(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::during_outage(self, routes, &access, custody).await;
+    }
+
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {
         let claim = self.supervisor.publish(self.signature).await.unwrap();
         let name = ready_evidence_object_name(

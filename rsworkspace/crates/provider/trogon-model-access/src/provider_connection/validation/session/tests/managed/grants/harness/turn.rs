@@ -7,8 +7,52 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurn
 use super::*;
 use crate::provider_connection::session_rpc::{self, BoundHost, Caller, SessionWorker};
 
-async fn no_dispatch(_: Arc<dyn HostProviderBackend>, _: String) -> Result<(), TurnError> {
+pub(super) async fn no_dispatch(_: Arc<dyn HostProviderBackend>, _: String) -> Result<(), TurnError> {
     panic!("a denied or repeated Session turn reached the host")
+}
+
+pub(super) fn caller(session: &ManagedSession, routes: &Routes) -> Caller {
+    Caller {
+        tenant: routes.tenant.clone(),
+        person: session.history.caller.clone(),
+    }
+}
+
+/// The connection revision a caller would have read before asking for a turn.
+pub(super) async fn revision(routes: &Routes, route: &VerifiedReadyRoute) -> trogon_decider_runtime::StreamPosition {
+    if let Some(revision) = route.oauth_revision {
+        return trogon_decider_runtime::StreamPosition::try_new(revision).unwrap();
+    }
+    let connection = ProviderConnectionId::parse(&route.identity().primary().route.connection_id.value).unwrap();
+    let history = &routes.stores.history;
+    let subject = history.subject(&routes.tenant, &connection).unwrap();
+    history
+        .read_history(&subject, &connection)
+        .await
+        .unwrap()
+        .position()
+        .unwrap()
+}
+
+pub(super) async fn turn_host(
+    session: &ManagedSession,
+    routes: &Routes,
+    access: &Policy,
+    custody: &SessionCustody,
+) -> TurnHost {
+    let authority = Arc::new(sealing_authority(&routes.tenant, PRIMARY_COMPLETIONS_STREAM));
+    TurnHost {
+        outcome_writer: session.history.caller.clone(),
+        installed_driver: access.driver.clone(),
+        audience: NatsToken::new("model-access").unwrap(),
+        supervisor: session.supervisor.clone(),
+        custody: custody.client(),
+        completions: Arc::new(
+            PrimaryCompletionJournal::open(&session.js, routes.tenant.clone(), authority)
+                .await
+                .unwrap(),
+        ),
+    }
 }
 
 pub(in crate::provider_connection::validation::session::tests::managed) async fn check(
@@ -18,45 +62,17 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     custody: &SessionCustody,
 ) {
     let route = session.verify(routes).await.unwrap();
-    let actor = Caller {
-        tenant: routes.tenant.clone(),
-        person: session.history.caller.clone(),
-    };
+    let actor = caller(session, routes);
     let id = &route.identity().primary().route.connection_id.value;
     let personal = routes.oauth.is_some();
-    let revision = if let Some(revision) = route.oauth_revision {
-        trogon_decider_runtime::StreamPosition::try_new(revision).unwrap()
-    } else {
-        let connection = ProviderConnectionId::parse(id).unwrap();
-        let history = &routes.stores.history;
-        let subject = history.subject(&actor.tenant, &connection).unwrap();
-        history
-            .read_history(&subject, &connection)
-            .await
-            .unwrap()
-            .position()
-            .unwrap()
-    };
     let request = TurnRequest {
         project: &route.identity().project_id().value,
         connection: id,
-        revision,
+        revision: revision(routes, &route).await,
         id: Uuid::new_v4(),
         text: "hello",
     };
-    let authority = Arc::new(sealing_authority(&actor.tenant, PRIMARY_COMPLETIONS_STREAM));
-    let host = TurnHost {
-        outcome_writer: session.history.caller.clone(),
-        installed_driver: access.driver.clone(),
-        audience: NatsToken::new("model-access").unwrap(),
-        supervisor: session.supervisor.clone(),
-        custody: custody.client(),
-        completions: Arc::new(
-            PrimaryCompletionJournal::open(&session.js, actor.tenant.clone(), authority)
-                .await
-                .unwrap(),
-        ),
-    };
+    let host = turn_host(session, routes, access, custody).await;
     // Attach with the host's real store profiles instead of borrowing the
     // provisioning client's stream and snapshot handles.
     let storage = session_rpc::SessionStorage {

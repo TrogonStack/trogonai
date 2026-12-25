@@ -59,12 +59,17 @@ provider.
 | Grant renewal | An expired grant stays expired. A new grant continues the recorded invocation, refuses the old proof and cannot dispatch an invocation that was already claimed |
 | Grant withdrawal | Withdrawing the model approval or the launch approval ends the grant, and approving again does not revive it. Revoking one grant leaves another valid grant usable |
 | Disconnect | Revoking the connection refuses issued and new grants before custody is asked for the key and before the invocation is claimed |
+| Disconnect during a reply | A reply still arriving when the connection is revoked is not sealed or recorded in the Session. The caller gets an uncertain outcome, and a retry neither returns the reply nor calls the provider again |
 | Revoked binding | A route whose binding is revoked or draining is refused while its connection is still active |
 
 The connection history has no command that revokes a binding on its own.
 Disconnect revokes the connection and its bindings together. The binding check
-is proven against constructed state, not against a recorded event. A disconnect
-that arrives while a provider reply is already streaming is not covered.
+is proven against constructed state, not against a recorded event.
+
+A disconnect does not close the provider call that is already open. Text deltas
+stay provisional and can still reach the host until the reply ends. Model Access
+then rechecks the connection before it seals the reply. OpenAI Responses has the
+same disconnect evidence as the rows above.
 
 ### Key custody evidence
 

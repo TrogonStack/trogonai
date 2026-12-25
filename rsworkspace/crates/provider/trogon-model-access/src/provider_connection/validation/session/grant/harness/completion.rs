@@ -57,6 +57,15 @@ where
     }
 
     pub(super) async fn persist(&self, done: &ProviderCompletion) -> Result<(), SessionError> {
+        self.write(self.prepare(done)?).await.map(|_| ())
+    }
+
+    /// Seal the command without offering it to the Session.
+    pub(super) async fn retain(&self, done: &ProviderCompletion) -> Result<(), SessionError> {
+        self.journal.stage(&self.scope, &self.prepare(done)?).await
+    }
+
+    fn prepare(&self, done: &ProviderCompletion) -> Result<CommandBytes, SessionError> {
         let text = done
             .content
             .as_deref()
@@ -100,7 +109,7 @@ where
         }
         let bytes = Arc::new(Zeroizing::new(encoded));
         *self.pending.lock().map_err(|_| SessionError::AppendUnknown)? = Some(bytes.clone());
-        self.write(bytes).await.map(|_| ())
+        Ok(bytes)
     }
 
     async fn write(&self, bytes: CommandBytes) -> Result<StreamPosition, SessionError> {
@@ -124,30 +133,6 @@ where
     }
 }
 
-impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>
-where
-    S: StreamRead<SessionKey> + StreamAppend<SessionKey>,
-    A: AssistantOutcomeAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
-    C: SessionFactCodec,
-    P: SessionAdmissionLease,
-{
-    /// Retry only an unconfirmed Session completion on this backend. This
-    /// cannot issue a provider call. None means no retained write to retry.
-    pub async fn reconcile_completion(&self) -> Result<Option<StreamPosition>, SessionError> {
-        let pending = self.pending.lock().map_err(|_| SessionError::AppendUnknown)?.clone();
-        match pending {
-            Some(bytes) => self
-                .grant
-                .lifetime
-                .while_live(Completion::for_backend(self).write(bytes))
-                .await
-                .map_err(|_| SessionError::AuthorityWithdrawn)?
-                .map(Some),
-            None => Ok(None),
-        }
-    }
-}
-
 impl<S, A, C, E, L, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>
 where
     S: StreamRead<SessionKey> + StreamAppend<SessionKey>,
@@ -157,6 +142,34 @@ where
     L: ReadyLaunchAuthority,
     P: SessionAdmissionLease,
 {
+    /// Retry only an unconfirmed Session completion on this backend. This
+    /// cannot issue a provider call. None means no retained write to retry.
+    /// Access is rechecked because it may have ended since the reply arrived.
+    pub async fn reconcile_completion(&self) -> Result<Option<StreamPosition>, SessionError> {
+        let pending = self.pending.lock().map_err(|_| SessionError::AppendUnknown)?.clone();
+        match pending {
+            Some(bytes) => self
+                .grant
+                .lifetime
+                .while_live(async {
+                    // The first append may have settled this turn, so check
+                    // access without requiring the turn to be pending.
+                    self.grant.revalidate().await.map_err(|error| {
+                        if error.is_outage() {
+                            SessionError::AppendUnknown
+                        } else {
+                            SessionError::SourceChanged
+                        }
+                    })?;
+                    Completion::for_backend(self).write(bytes).await
+                })
+                .await
+                .map_err(|_| SessionError::AuthorityWithdrawn)?
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Reconcile a journaled response on a fresh backend for the same pending
     /// generation. Missing evidence never grants permission to resend.
     pub async fn recover_completion(&self) -> Result<Option<StreamPosition>, SessionError> {

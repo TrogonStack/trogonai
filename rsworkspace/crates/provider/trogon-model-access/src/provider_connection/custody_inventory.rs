@@ -11,7 +11,7 @@ use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_EXPECTED_STRE
 use async_nats::jetstream::{
     Context,
     message::StreamMessage,
-    stream::{Config, RawMessageErrorKind, Stream},
+    stream::{Config, LastRawMessageErrorKind, RawMessageErrorKind, Stream},
 };
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
@@ -289,7 +289,10 @@ impl ProviderCustodyInventory {
             .stream
             .get_last_raw_message_by_subject(subject)
             .await
-            .map_err(|_| CustodyInventoryError::Denied)?;
+            .map_err(|error| match error.kind() {
+                LastRawMessageErrorKind::NoMessageFound => CustodyInventoryError::Denied,
+                _ => CustodyInventoryError::Unavailable,
+            })?;
         if message.subject.as_str() != subject {
             return Err(CustodyInventoryError::Denied);
         }

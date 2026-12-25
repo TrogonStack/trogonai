@@ -1,3 +1,4 @@
+pub(in crate::provider_connection::validation::session::tests::managed) mod disconnect;
 mod host;
 pub(in crate::provider_connection::validation::session::tests::managed) mod turn;
 
@@ -29,6 +30,19 @@ impl ProviderAdmission for Admission {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// Fill the Session stream so reads still succeed and the next append is refused.
+async fn set_session_full(session: &ManagedSession, full: bool) {
+    let mut stream = session.js.get_stream(SESSION_STREAM).await.unwrap();
+    let info = stream.info().await.unwrap();
+    let mut config = info.config.clone();
+    config.max_messages = if full {
+        info.state.messages.try_into().unwrap()
+    } else {
+        1024
+    };
+    session.js.update_stream(config).await.unwrap();
 }
 
 struct Refuse;
@@ -319,7 +333,17 @@ pub(super) async fn check_backend(
                 events.next().await,
                 Some(Err(ProviderError::OutcomeUnknown(_)))
             ));
-        } else if matches!(turn, "recover" | "restart") {
+        } else if turn == "recover" {
+            // Access is confirmed and the reply is sealed, but the Session refuses the append.
+            set_session_full(session, true).await;
+            assert!(matches!(
+                events.next().await,
+                Some(Err(ProviderError::OutcomeUnknown(_)))
+            ));
+            set_session_full(session, false).await;
+            assert_eq!(evidence().await.assistant_outcome(&id.to_string()), None);
+        } else if turn == "restart" {
+            // Access cannot be read at all, so the reply is only sealed.
             session.history.set_sealing_admission(TestAdmission::Paused);
             assert!(matches!(
                 events.next().await,

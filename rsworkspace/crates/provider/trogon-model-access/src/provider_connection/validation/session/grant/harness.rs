@@ -518,36 +518,41 @@ where
                 | DispatchError::Response => uncertain(),
                 _ => denied(),
             })?;
-        let stream_grant =
-            matches!(grant.ticket.target, PrimaryTarget::OAuthStream(_)).then(|| (grant.clone(), self.invocation_id));
+        // A finite OAuth reply was rechecked when its relay call returned.
+        let recheck =
+            (!matches!(grant.ticket.target, PrimaryTarget::OAuth(_))).then(|| (grant.clone(), self.invocation_id));
+        let recoverable = matches!(grant.route.credential, RouteCredential::Static(_));
         // The decoder may still hold complete events from an earlier socket read.
         Ok(Box::pin(stream::unfold(
-            Some((
-                events,
-                lifetime,
-                completion::Completion::for_backend(self),
-                stream_grant,
-            )),
+            Some((events, lifetime, completion::Completion::for_backend(self), recheck)),
             move |state| async move {
-                let (mut events, lifetime, completion, stream_grant) = state?;
+                let (mut events, lifetime, completion, recheck) = state?;
                 let result = timeout_at(deadline, lifetime.while_live(events.next())).await;
                 if deadline <= tokio::time::Instant::now() {
                     return Some((Err(uncertain()), None));
                 }
                 match result {
                     Ok(Ok(Some(Ok(event @ StreamEvent::Content(_))))) => {
-                        Some((Ok(event), Some((events, lifetime, completion, stream_grant))))
+                        Some((Ok(event), Some((events, lifetime, completion, recheck))))
                     }
                     Ok(Ok(Some(Ok(StreamEvent::Finished(done))))) => {
-                        if let Some((grant, id)) = stream_grant {
+                        if let Some((grant, id)) = recheck {
                             // Wasmtime polls the guest stream inline on its fiber. Replay
                             // the authoritative Session history on the runtime stack and
                             // cancel the read if the guest drops the stream.
-                            let check = AbortOnDropHandle::new(tokio::spawn(async move {
-                                grant.revalidate_invocation(id).await.is_ok()
-                            }));
-                            if !matches!(timeout_at(deadline, lifetime.while_live(check)).await, Ok(Ok(Ok(true)))) {
-                                return Some((Err(uncertain()), None));
+                            let check =
+                                AbortOnDropHandle::new(tokio::spawn(
+                                    async move { grant.revalidate_invocation(id).await },
+                                ));
+                            match timeout_at(deadline, lifetime.while_live(check)).await {
+                                Ok(Ok(Ok(Ok(())))) => {}
+                                // An outage is not a withdrawal. Seal the paid reply for recovery,
+                                // which rechecks access before the Session can accept it.
+                                Ok(Ok(Ok(Err(error)))) if recoverable && error.is_outage() => {
+                                    let _ = timeout_at(deadline, lifetime.while_live(completion.retain(&done))).await;
+                                    return Some((Err(uncertain()), None));
+                                }
+                                _ => return Some((Err(uncertain()), None)),
                             }
                         }
                         let result = timeout_at(deadline, lifetime.while_live(completion.persist(&done))).await;

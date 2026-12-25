@@ -173,6 +173,19 @@ impl ProviderWire {
         assert_eq!(serde_json::from_slice::<Value>(body).unwrap(), self.expected(text));
     }
 
+    /// Where the first text ends in a reply. A finite row is cut before its text, so the
+    /// head carries no readable answer.
+    pub(super) fn first_text_end(self, reply: &[u8]) -> usize {
+        let find = |from: usize, needle: &[u8]| {
+            from + reply[from..]
+                .windows(needle.len())
+                .position(|window| window == needle)
+                .unwrap()
+        };
+        let text = find(0, b"\"hi");
+        if self.streams() { find(text, b"\n\n") + 2 } else { text }
+    }
+
     /// A complete reply that starts with `hi`, reports 3 input tokens and `tokens` output tokens.
     pub(super) fn reply(self, suffix: &str, tokens: u32) -> Vec<u8> {
         let model = self.model();
