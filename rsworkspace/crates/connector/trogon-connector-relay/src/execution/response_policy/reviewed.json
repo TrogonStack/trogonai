@@ -1,0 +1,10 @@
+[
+  {
+    "required_host": "api.linear.app",
+    "policy_id": "linear-graphql-json-v1",
+    "sha256": "3HjLE/VZR9V0Oue3Dm5U3wqEWK7OTSuMBYb9SaUQ3R0=",
+    "request_path": "/graphql",
+    "response_media_types": ["application/json", "application/graphql-response+json"],
+    "max_json_depth": 32
+  }
+]
