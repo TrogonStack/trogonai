@@ -350,7 +350,7 @@ fn prepare_preserves_percent_encoded_signed_query_data() {
 
     assert_eq!(
         prepared.url().as_str(),
-        "https://api.linear.app/assets/file?sig=abc%2Fdef%3D"
+        "https://api.example.invalid/assets/file?sig=abc%2Fdef%3D"
     );
 }
 
