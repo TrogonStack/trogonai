@@ -1133,7 +1133,7 @@ async fn every_managed_scheme_refuses_another_origin_before_custody_release() {
             "https://other-provider.example:8443/v1/responses",
             "https://model-provider.example.other.example:8443/v1/responses",
             "https://model-provider.example/v1/responses",
-            "https://caller@model-provider.example:8443/v1/responses",
+            "https://caller:token@model-provider:8443/v1/responses",
             "/v1/responses",
         ] {
             let wrong = wrong.parse::<Uri>().unwrap();
