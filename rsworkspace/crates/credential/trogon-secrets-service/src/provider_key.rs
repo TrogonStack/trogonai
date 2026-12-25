@@ -176,6 +176,25 @@ fn read_key(input: impl Read) -> Result<SecretString, Error> {
     SecretString::new(value).map_err(|_| Error::Input)
 }
 
+/// Enroll a plan with the checks `provider-key enroll` runs, for tests whose
+/// NATS and OpenBao the command refuses because they do not serve TLS.
+#[cfg(feature = "test-support")]
+pub async fn enroll_planned(
+    context: &async_nats::jetstream::Context,
+    store: &impl trogon_secret_store::StaticSecretStore,
+    plan: &std::path::Path,
+    owners: &StaticTenantOwners,
+    policies: &StaticReleasePolicies,
+    value: SecretString,
+) -> Result<trogon_credential_domain::CredentialKey, ProviderKeyError> {
+    let authorized = Plan::load(plan)?.authorize(owners, policies)?;
+    History::open(context.clone())
+        .await?
+        .enroll(&authorized, store, value)
+        .await?;
+    Ok(authorized.key)
+}
+
 /// Enroll a fixture through the real writer and return the matching release policy.
 #[cfg(feature = "test-support")]
 #[allow(clippy::expect_used, reason = "Invalid fixture inputs must fail the calling test")]
