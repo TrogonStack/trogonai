@@ -174,22 +174,9 @@ impl NatsOnboardingContinuationWorker {
     }
 }
 
-fn onboarding_consumer_name(project_id: &str) -> String {
+pub(crate) fn onboarding_consumer_name(project_id: &str) -> String {
     let digest = Sha256::digest(project_id.as_bytes());
     format!("{ONBOARDING_CONSUMER}-v2-{}", hex::encode(digest))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::onboarding_consumer_name;
-
-    #[test]
-    fn onboarding_consumer_names_are_project_specific_and_versioned() {
-        let first = onboarding_consumer_name("project-a");
-        let second = onboarding_consumer_name("project-b");
-        assert_ne!(first, second);
-        assert!(first.starts_with("connector-onboarding-continuation-v2-"));
-    }
 }
 
 impl StagedCallbackContinuation for NatsOnboardingContinuation {
