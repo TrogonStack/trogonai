@@ -374,7 +374,7 @@ pub fn stream_event_with_headers(
     let content = event.encode().expect("schedule event encodes");
     let r#type = event.event_type().expect("schedule event has a type").to_string();
     StreamEvent {
-        stream_id: ScheduleId::parse(schedule_id).unwrap().storage_key(),
+        stream_id: ScheduleId::from_recorded(schedule_id).unwrap().storage_key(),
         event: Event {
             id: EventId::new(UuidV7Generator.now_v7()),
             r#type,
@@ -418,7 +418,7 @@ pub fn malformed_stream_event(position: u64) -> StreamEvent {
 }
 
 pub fn schedule_id(raw: &str) -> ScheduleId {
-    ScheduleId::parse(raw).unwrap()
+    ScheduleId::from_recorded(raw).unwrap()
 }
 
 pub fn recorded_at() -> DateTime<Utc> {
@@ -446,7 +446,7 @@ pub struct MemoryEventStore {
 
 impl MemoryEventStore {
     pub fn events(&self, stream_id: &str) -> Vec<StreamEvent> {
-        let stream_id = ScheduleId::parse(stream_id).unwrap();
+        let stream_id = ScheduleId::from_recorded(stream_id).unwrap();
         futures::executor::block_on(self.read_stream(ReadStreamRequest {
             stream_id: &stream_id,
             from: ReadFrom::Beginning,
