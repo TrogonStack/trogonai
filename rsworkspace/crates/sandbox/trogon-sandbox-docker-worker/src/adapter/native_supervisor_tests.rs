@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use anyhow::ensure;
+use trogon_nats::test_support::kill_then_remove;
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExtraCapability, LaunchKey, ProviderDispatchPayload,
     RunCommandRequest, RunCommandResponse,
@@ -345,20 +346,7 @@ impl Fixture {
                             == Some(&self.provider.worker_id),
                     "test teardown refused a changed native owner"
                 );
-                match self
-                    .provider
-                    .docker
-                    .remove_container(
-                        container,
-                        Some(
-                            bollard::query_parameters::RemoveContainerOptionsBuilder::new()
-                                .force(true)
-                                .v(true)
-                                .build(),
-                        ),
-                    )
-                    .await
-                {
+                match kill_then_remove(&self.provider.docker, container).await {
                     Ok(()) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
                     Err(error) => return Err(error.into()),
                 }
