@@ -21,16 +21,6 @@ use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyRef;
 use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 use zeroize::Zeroizing;
 
-/// Returns whether a binding targets a provider that has a reviewed response policy.
-pub(super) fn requires_response_policy(binding: &ProxyBinding) -> bool {
-    binding.upstream.as_option().is_some_and(|upstream| {
-        upstream
-            .host
-            .trim_end_matches('.')
-            .eq_ignore_ascii_case("api.linear.app")
-    })
-}
-
 /// A binding must carry exactly the policy selected by its pinned profile.
 /// A destination with a mandatory policy cannot use the generic HTTP path.
 pub(super) fn validate_binding_policy(
