@@ -137,7 +137,7 @@ fn classify_archive_response(status: i32, body: &str) -> (&'static str, String) 
     }
     // A dry-run refusal carries the blocker list needed by retention-report.
     // Other non-success responses are transport or protocol failures.
-    if !(200..300).contains(&status) {
+    if !(200..300).contains(&status) && status != 409 {
         return (
             "unknown",
             format!("the engine did not plan an archive: status {status}"),
