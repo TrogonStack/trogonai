@@ -53,6 +53,8 @@ pub struct DeleteArchiveArgs {
 #[derive(Deserialize)]
 struct Receipt {
     archive: ArchiveRef,
+    #[serde(default, rename = "alreadyArchived")]
+    already_archived: bool,
 }
 
 pub(super) fn describe(blocker: &Blocker) -> String {
@@ -140,14 +142,18 @@ pub async fn run_archive(a: ArchiveArgs) -> anyhow::Result<()> {
             }),
         )
         .await?;
-    let Receipt { archive } = receipt(ARCHIVE_CREATE_KIND, &a.root_id, &env)?;
+    let Receipt {
+        archive,
+        already_archived,
+    } = receipt(ARCHIVE_CREATE_KIND, &a.root_id, &env)?;
     if a.json {
         return print_json(&env);
     }
-    let outcome = match (archive.state, a.dry_run) {
-        (ArchiveState::Deleted, _) => "journal already deleted",
-        (ArchiveState::Stored, true) => "can be archived",
-        (ArchiveState::Stored, false) => "archived",
+    let outcome = match (archive.state, a.dry_run, already_archived) {
+        (ArchiveState::Deleted, _, _) => "journal already deleted",
+        (ArchiveState::Stored, true, true) => "already archived",
+        (ArchiveState::Stored, true, false) => "can be archived",
+        (ArchiveState::Stored, false, _) => "archived",
     };
     println!(
         "{}\t{outcome}\t{} promises\t{} tasks\t{} bytes",
@@ -165,7 +171,7 @@ pub async fn run_delete_archive(a: DeleteArchiveArgs) -> anyhow::Result<()> {
             &serde_json::json!({ "id": a.root_id, "olderThanMs": older_than_ms }),
         )
         .await?;
-    let Receipt { archive } = receipt(ARCHIVE_DELETE_KIND, &a.root_id, &env)?;
+    let Receipt { archive, .. } = receipt(ARCHIVE_DELETE_KIND, &a.root_id, &env)?;
     if a.json {
         return print_json(&env);
     }

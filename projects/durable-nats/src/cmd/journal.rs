@@ -143,6 +143,18 @@ async fn archive_class(
             &serde_json::json!({ "id": id, "olderThanMs": older_than_ms, "dryRun": true }),
         )
         .await?;
+    if env.head.status == 410 {
+        return Ok(("deleted", "archived journal was deleted".to_owned()));
+    }
+    if !(200..300).contains(&env.head.status) {
+        return Ok((
+            "unknown",
+            format!(
+                "the engine did not plan an archive: status {}",
+                env.head.status
+            ),
+        ));
+    }
     // The promise can settle, change or disappear between the two requests, so
     // an answer that is not a plan is reported instead of assumed.
     let Ok(plan) = serde_json::from_str::<Plan>(env.data.get()) else {

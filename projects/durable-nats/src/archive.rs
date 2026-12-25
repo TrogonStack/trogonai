@@ -27,7 +27,8 @@ use crate::journal::{MARKER_INFLIGHT, TAG_MARKER, TAG_VERSION};
 use crate::protocol::{EffectCertainty, RawRequest, RequestHead};
 use crate::state_blob::BlobKv;
 use crate::store::{
-    CancellationRecord, CompensationRecord, OriginState, StoreError, StoredPromise, StoredTask,
+    CancellationRecord, CompensationRecord, OriginState, PayloadLimit, StoreError, StoredPromise,
+    StoredTask,
 };
 
 pub const ARCHIVE_CREATE_KIND: &str = "archive.create";
@@ -160,11 +161,7 @@ pub fn reference(promise: &StoredPromise) -> Option<Result<ArchiveRef, InvalidAr
 /// inside the normal CAS pipeline, so a live request yields to the same
 /// conflict and retry rules as any other state maintenance. The root's result
 /// remains available for idempotent retries after the marker is removed.
-pub fn expire_deleted_tombstones(
-    state: &mut OriginState,
-    now: i64,
-    retention_ms: i64,
-) -> usize {
+pub fn expire_deleted_tombstones(state: &mut OriginState, now: i64, retention_ms: i64) -> usize {
     if retention_ms < 0 {
         return 0;
     }
@@ -178,7 +175,9 @@ pub fn expire_deleted_tombstones(
             continue;
         };
         if reference.state != ArchiveState::Deleted
-            || reference.deleted_at.is_none_or(|deleted_at| deleted_at > cutoff)
+            || reference
+                .deleted_at
+                .is_none_or(|deleted_at| deleted_at > cutoff)
         {
             continue;
         }
@@ -611,15 +610,19 @@ pub(crate) fn serve(state: &OriginState, req: &RawRequest) -> Option<Served> {
 /// The run whose deleted archive recorded `id`. An unrelated run that reused a
 /// child's ID owns everything under it.
 fn deleted_owner<'a>(state: &'a OriginState, id: &str) -> Option<&'a str> {
-    let root = archived_roots(state).find(|root| {
-        matches!(reference(root), Some(Ok(archive))
-            if archive.state == ArchiveState::Deleted && archive.recorded(&root.id, id))
-    })?;
-    let reused = state
-        .promises
-        .keys()
-        .any(|live| is_under(&root.id, live) && is_under(live, id));
-    (!reused).then_some(root.id.as_str())
+    archived_roots(state).find_map(|root| {
+        let Some(Ok(archive)) = reference(root) else {
+            return None;
+        };
+        if archive.state != ArchiveState::Deleted || !archive.recorded(&root.id, id) {
+            return None;
+        }
+        let reused = state
+            .promises
+            .keys()
+            .any(|live| is_under(&root.id, live) && is_under(live, id));
+        (!reused).then_some(root.id.as_str())
+    })
 }
 
 // ---- Planning ----
@@ -1051,22 +1054,32 @@ pub async fn store_objects<IO: BlobKv + Sync>(
     reference: &ArchiveRef,
     encoded: &[u8],
 ) -> Result<(), StoreError> {
+    store_objects_bounded(io, reference, encoded, PayloadLimit::unbounded()).await
+}
+
+pub async fn store_objects_bounded<IO: BlobKv + Sync>(
+    io: &IO,
+    reference: &ArchiveRef,
+    encoded: &[u8],
+    limit: PayloadLimit,
+) -> Result<(), StoreError> {
     for (key, chunk) in reference
         .object_keys()
         .zip(encoded.chunks(reference.chunk_bytes))
     {
-        store_object(io, &key, chunk).await?;
+        store_object_bounded(io, &key, chunk, limit).await?;
     }
     Ok(())
 }
 
-async fn store_object<IO: BlobKv + Sync>(
+async fn store_object_bounded<IO: BlobKv + Sync>(
     io: &IO,
     key: &str,
     chunk: &[u8],
+    limit: PayloadLimit,
 ) -> Result<(), StoreError> {
     for _ in 0..crate::constants::MAX_CAS_RETRIES {
-        let written = match io.authoritative_entry(key).await? {
+        let written = match io.authoritative_entry_bounded(key, limit).await? {
             Some(entry) if !entry.deleted && entry.value == chunk => return Ok(()),
             Some(entry) => io.update(key, chunk.to_vec(), entry.revision).await,
             None => io.create(key, chunk.to_vec()).await,
@@ -1087,9 +1100,17 @@ pub async fn load_objects<IO: BlobKv + Sync>(
     io: &IO,
     reference: &ArchiveRef,
 ) -> Result<Option<Vec<u8>>, StoreError> {
+    load_objects_bounded(io, reference, PayloadLimit::unbounded()).await
+}
+
+pub async fn load_objects_bounded<IO: BlobKv + Sync>(
+    io: &IO,
+    reference: &ArchiveRef,
+    limit: PayloadLimit,
+) -> Result<Option<Vec<u8>>, StoreError> {
     let mut encoded = Vec::new();
     for key in reference.object_keys() {
-        match io.authoritative_entry(&key).await? {
+        match io.authoritative_entry_bounded(&key, limit).await? {
             Some(entry) if !entry.deleted && entry.value.len() <= reference.chunk_bytes => {
                 encoded.extend(entry.value);
             }
@@ -1105,8 +1126,16 @@ pub async fn delete_objects<IO: BlobKv + Sync>(
     io: &IO,
     reference: &ArchiveRef,
 ) -> Result<(), StoreError> {
+    delete_objects_bounded(io, reference, PayloadLimit::unbounded()).await
+}
+
+pub async fn delete_objects_bounded<IO: BlobKv + Sync>(
+    io: &IO,
+    reference: &ArchiveRef,
+    limit: PayloadLimit,
+) -> Result<(), StoreError> {
     for key in reference.object_keys() {
-        if let Some(entry) = io.authoritative_entry(&key).await? {
+        if let Some(entry) = io.authoritative_entry_bounded(&key, limit).await? {
             io.purge(&key, entry.revision).await?;
         }
     }
@@ -1204,9 +1233,10 @@ mod retention_tests {
     #[test]
     fn expired_deleted_tombstones_drop_only_internal_archive_metadata() {
         let mut state = OriginState::new("origin");
-        state
-            .promises
-            .insert("run".to_owned(), root(Some(archive(ArchiveState::Deleted, Some(10)))));
+        state.promises.insert(
+            "run".to_owned(),
+            root(Some(archive(ArchiveState::Deleted, Some(10)))),
+        );
         assert_eq!(expire_deleted_tombstones(&mut state, 20, 5), 1);
         let promise = state.promises.get("run").unwrap();
         assert!(promise.tags.get(TAG_ARCHIVE).is_none());

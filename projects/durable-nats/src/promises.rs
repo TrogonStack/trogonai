@@ -354,8 +354,8 @@ pub(crate) fn get_with_journal(
 
     // Charge the enclosing field and each separator against the wire budget.
     // An oversized child is read as the first promise of the next request.
-    let available =
-        (JOURNAL_REPLY_BYTES - ordinary.len()).saturating_sub(br#","journalTail":[]"#.len());
+    let available = (JOURNAL_REPLY_BYTES - ordinary.len())
+        .saturating_sub(br#","journalTail":[],"journalComplete":false"#.len());
     let mut scratch = vec![0u8; available];
     let mut remaining = scratch.as_mut_slice();
     let mut tail = Vec::new();

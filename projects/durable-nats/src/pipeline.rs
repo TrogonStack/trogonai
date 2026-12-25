@@ -220,6 +220,10 @@ pub trait PipelineIo {
         None
     }
 
+    fn archive_payload_limit(&self) -> PayloadLimit {
+        PayloadLimit::unbounded()
+    }
+
     fn store_archive(
         &self,
         _reference: &ArchiveRef,
@@ -297,20 +301,40 @@ impl PipelineIo for NatsIo<'_> {
             .filter(|bytes| *bytes > 0)
     }
 
+    fn archive_payload_limit(&self) -> PayloadLimit {
+        PayloadLimit::from_max_payload(self.nc.server_info().max_payload)
+    }
+
     async fn store_archive(
         &self,
         reference: &ArchiveRef,
         encoded: &[u8],
     ) -> Result<(), StoreError> {
-        archive::store_objects(&NatsBlobKv { kv: self.kv }, reference, encoded).await
+        archive::store_objects_bounded(
+            &NatsBlobKv { kv: self.kv },
+            reference,
+            encoded,
+            self.archive_payload_limit(),
+        )
+        .await
     }
 
     async fn load_archive(&self, reference: &ArchiveRef) -> Result<Option<Vec<u8>>, StoreError> {
-        archive::load_objects(&NatsBlobKv { kv: self.kv }, reference).await
+        archive::load_objects_bounded(
+            &NatsBlobKv { kv: self.kv },
+            reference,
+            self.archive_payload_limit(),
+        )
+        .await
     }
 
     async fn delete_archive(&self, reference: &ArchiveRef) -> Result<(), StoreError> {
-        archive::delete_objects(&NatsBlobKv { kv: self.kv }, reference).await
+        archive::delete_objects_bounded(
+            &NatsBlobKv { kv: self.kv },
+            reference,
+            self.archive_payload_limit(),
+        )
+        .await
     }
 
     async fn reconcile_timers(
