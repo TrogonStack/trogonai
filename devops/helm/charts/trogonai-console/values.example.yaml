@@ -25,6 +25,22 @@ relay:
   providerOAuth:
     existingSecret: ""
     key: provider-oauth.toml
+natsAdministration:
+  # Enable the read-only NATS inventory and mount its operator access policy.
+  enabled: false
+  # Use a separate NATS identity with only the inventory and audit permissions.
+  nats:
+    url: tls://nats.example.com:4222
+    credentialsSecret:
+      name: console-nats-administration-credentials
+      key: credentials.creds
+  tls:
+    existingSecret: ""
+    mountPath: /var/run/console/nats-administration-tls
+  accessSecret:
+    name: console-nats-administration
+  # The dashboard TOML must also enable both provider-settings and nats-administration
+  # in consoleFeatures. natsAdministration.enabled only starts the backend container.
 # For a client certificate instead of a credentials file, clear relay.nats.credentialsSecret.name
 # and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
 natsTLS:

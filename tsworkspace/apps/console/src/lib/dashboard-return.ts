@@ -7,11 +7,19 @@ const returnPath = 'trogonai.console.return-path';
 export function rememberDashboardPath(boardOnly = false) {
   const { pathname, search, hash } = window.location;
   const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
-  const path = settings && !boardOnly ? hash.slice(1) : pathname;
+  const path = settings ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
-    if (boardOnly ? isBoardPath(path) : isDashboardPath(path)) {
-      sessionStorage.setItem(returnPath, boardOnly ? pathname + search + hash : path);
+    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+    const valid = isReturnPath(path, boardOnly);
+    if (valid) {
+      const destination =
+        boardOnly && isBoardPath(rawPath)
+          ? pathname + search + hash
+          : !settings && rawPath === '/nats-administration'
+            ? rawPath + search
+            : path;
+      sessionStorage.setItem(returnPath, destination);
     }
   } catch {
     // Without storage, sign-in still returns to Provider Settings.
@@ -24,8 +32,9 @@ export function takeDashboardPath(features: ReadonlySet<DashboardFeature>) {
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
-    if (!path || !isDashboardPath(path)) return;
-    const feature = dashboardFeature(path);
+    if (!path || !isReturnPath(path)) return;
+    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+    const feature = dashboardFeature(rawPath);
     if (feature && features.has(feature)) return path;
   } catch {
     return;
@@ -40,12 +49,25 @@ export function takeDashboardUrl(boardOnly = false) {
     sessionStorage.removeItem(returnPath);
     if (!path) return;
     // Validate the raw route before URL parsing can normalize dot segments.
-    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-    if (boardOnly ? !isBoardPath(rawPath) : !isDashboardPath(path)) return;
+    if (!isReturnPath(path, boardOnly)) return;
     return new URL(window.location.origin + path).href;
   } catch {
     return;
   }
+}
+
+function isReturnPath(path: string, boardOnly = false) {
+  const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+  if (boardOnly) return isBoardPath(rawPath) || isNatsReturnPath(path, rawPath);
+  return isDashboardPath(path) || isNatsReturnPath(path, rawPath);
+}
+
+function isNatsReturnPath(path: string, rawPath: string) {
+  if (rawPath !== '/nats-administration' || path.includes('#')) return false;
+  if (path === rawPath) return true;
+  if (!path.startsWith(`${rawPath}?`)) return false;
+  const params = new URLSearchParams(path.slice(rawPath.length + 1));
+  return params.size === 1 && params.getAll('environmentId').length === 1 && params.get('environmentId') !== '';
 }
 
 // Console sign-in always returns to /provider-settings. Carry only the view across that round trip.

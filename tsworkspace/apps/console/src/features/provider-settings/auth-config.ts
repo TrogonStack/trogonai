@@ -124,6 +124,7 @@ const externalSession = z.strictObject({
   external: z.literal(true),
   issuer: z.string().url(),
   subject: z.string().refine((value) => value.trim().length > 0),
+  principal: z.string().refine((value) => value.trim().length > 0),
   displayName: z.string().nullable(),
   sessionTag: z.string().regex(/^[A-Za-z0-9_-]+$/),
   expiresAtMs: z.number().int().positive(),

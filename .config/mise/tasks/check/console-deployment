@@ -22,7 +22,7 @@ assert_manifest '
   .metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
   .spec.selector.matchLabels["app.kubernetes.io/name"] == "trogonai-console" and
   .spec.template.metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
-  ([.spec.template.spec.containers[].name] | join(",")) == "auth-proxy,console,relay")
+  ([.spec.template.spec.containers[].name] | join(",")) == "auth-proxy,console,relay,nats-administration")
 ' "${work}/default.yaml"
 
 # Every container runs unprivileged on a read-only root, and only the proxy listens on a pod address.
@@ -37,7 +37,7 @@ assert_manifest '
   ([.template.spec.containers[] | select(
     .securityContext.allowPrivilegeEscalation == false and
     .securityContext.readOnlyRootFilesystem == true and
-    (.securityContext.capabilities.drop | join(",")) == "ALL")] | length) == 3 and
+    (.securityContext.capabilities.drop | join(",")) == "ALL")] | length) == 4 and
   ([.template.spec.containers[] | select(has("ports"))] | length) == 1 and
   .template.spec.containers[0].ports[0].containerPort == 4180 and
   .template.spec.containers[0].image ==
@@ -74,6 +74,19 @@ assert_manifest '
 ' "${work}/default.yaml"
 
 assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[3] | (
+  (.command | join(" ")) == "/usr/local/bin/trogon-console-nats-backend" and
+  (.args | join(" ")) == "serve-nats-administration --origin https://console.example.invalid --tenant render-only-tenant --relay-port 8316 --port 8317 --access /var/run/console/nats-administration/access.toml" and
+  (.envFrom[0].configMapRef.name == "ci-trogonai-console") and
+  (.env[] | select(.name == "NATS_URL") | .value == "tls://nats.example.invalid:4222") and
+  (.env[] | select(.name == "NATS_CREDS") | .value == "/var/run/console/nats-administration-credentials/credentials.creds") and
+  (.volumeMounts[] | select(.name == "nats-administration-credentials") |
+    (.mountPath == "/var/run/console/nats-administration-credentials" and .readOnly == true)) and
+  (.volumeMounts[] | select(.name == "nats-administration-access") |
+    (.mountPath == "/var/run/console/nats-administration" and .readOnly == true)))
+' "${work}/default.yaml"
+
+assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   (.volumes[] | select(.name == "console-tls") |
     (.secret.secretName == "existing-console-loopback-tls" and .secret.defaultMode == 288 and
@@ -81,6 +94,12 @@ assert_manifest '
   (.volumes[] | select(.name == "nats-credentials") |
     (.secret.secretName == "existing-console-nats" and .secret.defaultMode == 288 and
     .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
+  (.volumes[] | select(.name == "nats-administration-credentials") |
+    (.secret.secretName == "existing-console-nats-administration-credentials" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
+  (.volumes[] | select(.name == "nats-administration-access") |
+    (.secret.secretName == "existing-console-nats-administration" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "access.toml" and .secret.items[0].path == "access.toml")) and
   ([.volumes[] | select(.name == "nats-tls" or .name == "provider-oauth")] | length) == 0)
 ' "${work}/default.yaml"
 
@@ -89,6 +108,7 @@ assert_manifest '
   .VITE_PROVIDER_CONSOLE_ORIGIN == "https://console.example.invalid" and
   .TROGONAI_CONSOLE_LISTEN_PORT == "8443" and
   .TROGONAI_PROVIDER_RELAY_PORT == "8316" and
+  .TROGONAI_NATS_ADMINISTRATION_PORT == "8317" and
   .TROGONAI_PROVIDER_TLS_CERT_FILE == "/var/run/console/tls/tls.crt" and
   .TROGONAI_PROVIDER_TLS_KEY_FILE == "/var/run/console/tls/tls.key" and
   .TROGONAI_BOARD_UPSTREAM_URL == "http://trogonai-board:8080" and
@@ -102,6 +122,9 @@ helm template ci "${chart}" -f "${values}" \
   --set-string relay.nats.credentialsSecret.name= \
   --set-string natsTLS.existingSecret=existing-console-nats-tls \
   --set-string natsTLS.mountPath=/var/run/console/nats-client \
+  --set-string natsAdministration.nats.credentialsSecret.name= \
+  --set-string natsAdministration.tls.existingSecret=existing-console-nats-administration-tls \
+  --set-string natsAdministration.tls.mountPath=/var/run/console/nats-administration-tls \
   --set-string relay.providerOAuth.existingSecret=existing-console-provider-oauth \
   --set-string console.board.terminalUpstreamUrl=http://trogonai-board-terminal:8081 \
   > "${work}/client-certificate.yaml"
@@ -119,7 +142,11 @@ assert_manifest '
   ([.volumes[] | select(.name == "nats-credentials")] | length) == 0 and
   (.volumes[] | select(.name == "nats-tls") |
     (.secret.secretName == "existing-console-nats-tls" and .secret.defaultMode == 288)) and
+  (.volumes[] | select(.name == "nats-administration-tls") |
+    (.secret.secretName == "existing-console-nats-administration-tls" and .secret.defaultMode == 288)) and
   (.containers[2].volumeMounts[] | select(.name == "nats-tls") | .mountPath == "/var/run/console/nats-client") and
+  ([.containers[3].volumeMounts[] | select(.name == "nats-tls")] | length) == 0 and
+  (.containers[3].volumeMounts[] | select(.name == "nats-administration-tls") | .mountPath == "/var/run/console/nats-administration-tls") and
   (.volumes[] | select(.name == "provider-oauth") |
     (.secret.secretName == "existing-console-provider-oauth" and .secret.defaultMode == 288)) and
   (.containers[2].volumeMounts[] | select(.name == "provider-oauth") |
@@ -172,7 +199,7 @@ if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind ==
   echo "The Console must consume existing credentials, without provisioning cluster access" >&2
   exit 1
 fi
-for container in 1 2; do
+for container in 1 2 3; do
   image="$(yq eval "select(.kind == \"Deployment\") | .spec.template.spec.containers[${container}].image" "${work}/default.yaml")"
   if ! [[ "${image}" =~ ^ghcr\.io/trogonstack/images/trogonai/trogonai-console:[0-9a-f]{40}@sha256:[0-9a-f]{64}$ ]]; then
     echo "Console image must be pinned by full commit and digest" >&2
@@ -225,6 +252,11 @@ reject_values --set-string natsTLS.existingSecret=existing-console-nats-tls
 reject_values --set-string relay.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-console-nats-tls \
   --set-string natsTLS.mountPath=relative/nats-tls
 reject_values --set-string relay.providerOAuth.existingSecret=existing --set-string relay.providerOAuth.mountPath=relative
+reject_values --set natsAdministration.enabled=true --set-string natsAdministration.accessSecret.name=
+reject_values --set natsAdministration.enabled=true --set-string natsAdministration.nats.credentialsSecret.name= --set-string natsAdministration.tls.existingSecret=
+reject_values --set natsAdministration.enabled=true --set-string natsAdministration.nats.credentialsSecret.name=existing --set-string natsAdministration.tls.existingSecret=existing
+reject_values --set natsAdministration.enabled=true --set natsAdministration.port=8316
+reject_values --set natsAdministration.enabled=true --set-string natsAdministration.accessSecret.mountPath=relative
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string 'extraEnv[0].value=oidc'
 reject_values --set-string console.clientSecret=inline-value
 reject_values --set replicaCount=2

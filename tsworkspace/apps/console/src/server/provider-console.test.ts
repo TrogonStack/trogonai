@@ -24,6 +24,7 @@ beforeEach(() => {
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-console-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'nats-administration-test.js'), 'export {}');
   mkdirSync(join(dist, '.vite'));
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
@@ -31,6 +32,7 @@ beforeEach(() => {
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
       'src/board-console.tsx': { file: 'assets/board-console-test.js' },
+      'src/routes/nats-administration.index.tsx': { file: 'assets/nats-administration-test.js' },
     }),
   );
 });
@@ -188,6 +190,84 @@ it('requires a live relay session for settings code, forwarding only the Console
   expect(await call('GET', script, { cookie })).toMatchObject({ status: 401, text: '' });
   expect(seen).toHaveBeenCalledTimes(3);
   for (const args of seen.mock.calls) expect(args).toEqual(['POST', '/auth/session', origin, session]);
+});
+
+it('sends only the NATS Administration RPC to the Console-owned backend', async () => {
+  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('provider relay'));
+  const nats = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('console nats backend'));
+  const relayPort = await listen(relay);
+  const natsAdministrationPort = await listen(nats);
+  const consolePort = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+      natsAdministrationPort,
+    }),
+  );
+  const call = client(consolePort, origin);
+  const natsPath =
+    '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
+  const providerPath =
+    '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
+  expect((await call('POST', natsPath, { origin }, 'request')).text).toBe('console nats backend');
+  expect((await call('POST', providerPath, { origin }, 'request')).text).toBe('provider relay');
+  expect(nats).toHaveBeenCalledOnce();
+  expect(nats.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: natsPath });
+  expect(relay).toHaveBeenCalledOnce();
+  expect(relay.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: providerPath });
+});
+
+it('serves NATS Administration only when the relay feature is configured', async () => {
+  const relay = vi.fn<RequestListener>((req, res) =>
+    req.url === '/auth/session' ? res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end() : res.writeHead(500).end(),
+  );
+  const nats = vi.fn<RequestListener>((_, res) => res.writeHead(503).end());
+  const relayPort = await listen(relay);
+  const natsAdministrationPort = await listen(nats);
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const enabled = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration']),
+      dist,
+      origin,
+      relayPort,
+      natsAdministrationPort,
+    }),
+  );
+  const enabledCall = client(enabled, origin);
+  expect((await enabledCall('GET', '/nats-administration?environmentId=production', { origin, cookie })).status).toBe(
+    200,
+  );
+  expect((await enabledCall('GET', '/api/capabilities', { origin, cookie })).text).toContain('nats-administration');
+
+  const disabled = await listen(providerConsole({ features, dist, origin, relayPort, natsAdministrationPort }));
+  const disabledCall = client(disabled, origin);
+  expect((await disabledCall('GET', '/nats-administration?environmentId=production', { origin, cookie })).status).toBe(
+    404,
+  );
+  expect((await disabledCall('GET', '/api/capabilities', { origin, cookie })).text).not.toContain(
+    'nats-administration',
+  );
+});
+
+it('preserves the selected NATS environment through the hosted sign-in redirect', async () => {
+  const relayPort = await listen((_, res) => res.writeHead(500).end());
+  const consolePort = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+    }),
+  );
+  const reply = await client(consolePort, origin)('GET', '/nats-administration?environmentId=staging', { origin });
+  expect(reply).toMatchObject({
+    status: 303,
+    headers: { location: '/provider-settings?view=personal#/nats-administration?environmentId=staging' },
+    text: '',
+  });
 });
 
 it('binds direct sign-out to the session the page names, without exposing the cookie', async () => {
@@ -798,7 +878,13 @@ it.each(['oidc', 'trusted-proxy'] as const)(
     ]) {
       expect((await call('GET', path, { authorization })).status).toBe(404);
     }
-    for (const path of ['/auth/login', '/auth/provider/connect', '/auth/provider/disconnect', rpc]) {
+    for (const path of [
+      '/auth/login',
+      '/auth/provider/connect',
+      '/auth/provider/disconnect',
+      rpc,
+      '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
+    ]) {
       expect((await call('POST', path, { origin, authorization })).status).toBe(404);
     }
     expect(relay).not.toHaveBeenCalled();

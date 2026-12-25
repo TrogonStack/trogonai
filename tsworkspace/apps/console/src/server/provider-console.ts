@@ -66,7 +66,10 @@ const posts = new Set([
     'ProviderRevocationService/RevokeConnection',
     'ProviderSessionService/RunSessionTurn',
   ].map((method) => '/trogonai.model_access.provider_management.v1alpha1.' + method),
+  '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
 ]);
+const natsAdministrationPath =
+  '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
 
 const assetTypes = new Map([
   ['.css', 'text/css'],
@@ -99,6 +102,7 @@ const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
     'src/features/provider-settings/event-ledger.tsx',
     'src/features/provider-settings/request-traces.tsx',
   ],
+  'nats-administration': ['src/routes/nats-administration.index.tsx'],
   'sample-dashboard': ['src/demo.tsx'],
 };
 
@@ -187,6 +191,13 @@ function proxyAuthorization(req: ConsoleRequest) {
   if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
     return values[0];
   }
+}
+
+function dashboardSignInDestination(target: string, path: string, feature: DashboardFeature | undefined) {
+  if (feature !== 'nats-administration') return path;
+  const params = new URLSearchParams(target.slice(path.length));
+  const environmentId = params.size === 1 ? params.get('environmentId') : undefined;
+  return environmentId ? `${path}?environmentId=${encodeURIComponent(environmentId)}` : path;
 }
 
 // Private chunks need the same verified session as the page, even on a direct asset request.
@@ -304,6 +315,7 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
 type Backend =
   | {
       relayPort: number;
+      natsAdministrationPort?: number;
       authMode?: ConsoleAuthMode;
       boardUpstream?: URL;
       boardTerminalUpstream?: URL;
@@ -460,7 +472,8 @@ export function providerConsole(
       const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
-        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
+        const destination = dashboardSignInDestination(target, path, feature);
+        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + destination }).end();
       }
       if (status !== 204) return res.writeHead(status).end();
       if (capabilitiesRequest) {
@@ -481,7 +494,7 @@ export function providerConsole(
       return res.writeHead(404).end();
     }
     const admitted =
-      posts.has(target) ||
+      (posts.has(target) && (target !== natsAdministrationPath || features.has('nats-administration'))) ||
       (local && localPosts.has(target)) ||
       (features.has('request-history') && historyPosts.has(target)) ||
       (features.has('worker-access') && workerPosts.has(target)) ||
@@ -516,6 +529,10 @@ export function providerConsole(
         }
       }
       return reportSession(req, res, await session(req));
+    }
+    if (req.method === 'POST' && target === natsAdministrationPath) {
+      if (options.natsAdministrationPort === undefined) return res.writeHead(503).end();
+      return forward(req, res, options.natsAdministrationPort, proxy ? 'trusted-proxy' : 'oidc');
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };

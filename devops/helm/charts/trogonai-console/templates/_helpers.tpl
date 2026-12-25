@@ -75,8 +75,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $console := int .Values.console.listenPort -}}
 {{- $relay := int .Values.relay.port -}}
 {{- $proxy := int .Values.authProxy.containerPort -}}
+{{- $nats := int .Values.natsAdministration.port -}}
 {{- if or (eq $console $relay) (eq $console $proxy) (eq $relay $proxy) -}}
 {{- fail "console.listenPort, relay.port and authProxy.containerPort must differ" -}}
+{{- end -}}
+{{- if .Values.natsAdministration.enabled -}}
+{{- if or (eq $nats $console) (eq $nats $relay) (eq $nats $proxy) -}}
+{{- fail "natsAdministration.port must differ from console.listenPort, relay.port and authProxy.containerPort" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -94,5 +100,22 @@ credentials
 client-certificate
 {{- else -}}
 {{- fail "set exactly one NATS identity: relay.nats.credentialsSecret.name or natsTLS.existingSecret" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "trogonai-console.natsAdministrationIdentity" -}}
+{{- $credentials := .Values.natsAdministration.nats.credentialsSecret.name -}}
+{{- $tls := .Values.natsAdministration.tls.existingSecret -}}
+{{- if and $credentials $tls -}}
+{{- fail "set exactly one NATS Administration identity: natsAdministration.nats.credentialsSecret.name or natsAdministration.tls.existingSecret, not both" -}}
+{{- else if $credentials -}}
+credentials
+{{- else if $tls -}}
+{{- if not (regexMatch "^/" (required "natsAdministration.tls.mountPath is required with natsAdministration.tls.existingSecret" .Values.natsAdministration.tls.mountPath)) -}}
+{{- fail "natsAdministration.tls.mountPath must be an absolute path" -}}
+{{- end -}}
+tls
+{{- else -}}
+{{- fail "set a dedicated NATS Administration identity: natsAdministration.nats.credentialsSecret.name or natsAdministration.tls.existingSecret" -}}
 {{- end -}}
 {{- end -}}

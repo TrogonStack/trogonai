@@ -13,6 +13,7 @@ import {
   NetworkIcon,
   PanelLeftIcon,
   PlugZapIcon,
+  RadioIcon,
   SunIcon,
   UsersRoundIcon,
   WebhookIcon,
@@ -112,6 +113,7 @@ function NavCount({ collapsed, count }: { collapsed: boolean; count: number | un
 }
 
 function Sidebar({ collapsed }: { collapsed: boolean }) {
+  const features = useDashboardCapabilities();
   const projects = useProjectsQuery();
   const hierarchy = useHierarchyView();
   const connections = useConnectionsQuery();
@@ -266,6 +268,25 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
             />
           </Link>
         </div>
+        {features.has('nats-administration') ? (
+          <div className="flex flex-col gap-1">
+            <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Infrastructure</p>
+            <Link
+              to="/nats-administration"
+              search={{ environmentId: 'production' }}
+              title="NATS Administration"
+              aria-label="NATS Administration"
+              className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+            >
+              <span
+                aria-hidden="true"
+                className="bg-primary absolute top-1.5 bottom-1.5 -left-2 w-[3px] rounded-r-full opacity-0 shadow-[0_0_10px_1px_var(--primary)] transition-opacity group-data-[status=active]/nav:opacity-100"
+              />
+              <RadioIcon className="size-4 shrink-0" aria-hidden="true" />
+              <span className={label}>NATS Administration</span>
+            </Link>
+          </div>
+        ) : null}
         <div className="flex flex-col gap-1">
           <p className={cn('micro flex items-center gap-2 px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>
             <span aria-hidden="true" className="bg-muted-foreground/50 h-px w-2" />
@@ -562,6 +583,7 @@ function RouteBreadcrumbs() {
     }
     return <ScopedCrumbs crumbs={[{ label: 'Agent Vault' }]} />;
   }
+  if (segments[0] === 'nats-administration') return <Breadcrumbs crumbs={[{ label: 'NATS Administration' }]} />;
   if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {
     return (

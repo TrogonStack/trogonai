@@ -3,11 +3,13 @@ import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { capabilities } from '@/test/dashboard-capabilities';
+import { populateNatsAdministrationInventory } from '@/features/nats-administration/fake';
 
-const { loadBackend, createFakeBackend, loadOptional } = vi.hoisted(() => ({
+const { loadBackend, createFakeBackend, loadOptional, natsClient } = vi.hoisted(() => ({
   loadBackend: vi.fn(),
   loadOptional: vi.fn(),
   createFakeBackend: vi.fn(),
+  natsClient: { loadInventory: vi.fn() },
 }));
 vi.mock(import('./fake-backend'), async (importOriginal) => {
   loadBackend();
@@ -27,6 +29,10 @@ vi.mock(import('./features/provider-settings/worker-access'), async (importOrigi
   loadOptional('workers');
   return importOriginal();
 });
+
+vi.mock(import('./features/nats-administration/client'), () => ({
+  createNatsAdministrationClient: () => natsClient,
+}));
 
 const local = ['trogonai-local-oauth', 'openrouter'];
 const signIn = ['trogonai-console-sign-in', 'required'];
@@ -402,6 +408,54 @@ it('hides setup and sample links when only the gateway and settings are enabled'
   await openConsole('/gateway', async () => {
     expect(await screen.findByText('Listener reachable')).toBeVisible();
     expect(screen.queryByRole('link', { name: /sample data|setup/i })).toBeNull();
+  });
+});
+
+it('mounts the production NATS Administration client after hosted Console sign-in', async () => {
+  configure(relay, signIn);
+  natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
+  const request = vi.fn(async (path: RequestInfo | URL) =>
+    String(path) === '/auth/session'
+      ? signedIn()
+      : String(path) === '/api/capabilities'
+        ? capabilities('nats-administration')
+        : new Response(null, { status: 404 }),
+  );
+  vi.stubGlobal('fetch', request);
+
+  await openConsole('/nats-administration?environmentId=production', async () => {
+    expect(await screen.findByRole('heading', { name: 'NATS Administration' })).toBeVisible();
+    expect(await screen.findByText('production')).toBeVisible();
+    expect(natsClient.loadInventory).toHaveBeenCalledWith('production', expect.anything());
+    expect(createFakeBackend).not.toHaveBeenCalled();
+  });
+});
+
+it('provides capabilities for NATS Administration in trusted proxy mode', async () => {
+  configure(relay, proxy);
+  natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
+  const request = vi.fn(async (path: RequestInfo | URL) =>
+    String(path) === '/api/capabilities' ? capabilities('nats-administration') : new Response(null, { status: 404 }),
+  );
+  vi.stubGlobal('fetch', request);
+
+  await openConsole('/nats-administration?environmentId=production', async () => {
+    expect(await screen.findByRole('heading', { name: 'NATS Administration' })).toBeVisible();
+    expect(natsClient.loadInventory).toHaveBeenCalledWith('production', expect.anything());
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/capabilities']);
+  });
+});
+
+it('mounts the production NATS Administration client in the local Console branch', async () => {
+  natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
+  compose()
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(capabilities('nats-administration'));
+
+  await openConsole('/nats-administration?environmentId=production', async () => {
+    expect(await screen.findByRole('heading', { name: 'NATS Administration' })).toBeVisible();
+    expect(natsClient.loadInventory).toHaveBeenCalledWith('production', expect.anything());
+    expect(createFakeBackend).not.toHaveBeenCalled();
   });
 });
 

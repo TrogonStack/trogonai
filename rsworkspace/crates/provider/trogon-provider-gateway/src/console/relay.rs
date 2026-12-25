@@ -143,9 +143,10 @@ impl Relay {
 }
 
 impl BrowserRelay {
-    async fn request<R: Message + DeserializeOwned>(
+    async fn namespaced_request<R: Message + DeserializeOwned>(
         &self,
         ctx: RequestContext,
+        namespace: &'static str,
         method: &'static str,
         body: Vec<u8>,
         timeout: Duration,
@@ -175,7 +176,7 @@ impl BrowserRelay {
             if !session.is_live() {
                 return Err(unauthenticated());
             }
-            let subject = format!("{tenant}.model_access.v1.{person}.{method}");
+            let subject = format!("{tenant}.{namespace}.v1.{person}.{method}");
             let request = async_nats::Request::new().payload(body.into()).timeout(Some(timeout));
             let reply = client.send_request(subject, request).await.map_err(|_| unavailable())?;
             if method == SESSION_SUBJECT && reply.payload.len() > MAX_SESSION_REPLY_BYTES {
@@ -188,6 +189,17 @@ impl BrowserRelay {
             return Err(unauthenticated());
         }
         result.map_err(|_| unavailable())?
+    }
+
+    async fn request<R: Message + DeserializeOwned>(
+        &self,
+        ctx: RequestContext,
+        method: &'static str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<R, ConnectError> {
+        self.namespaced_request(ctx, "model_access", method, body, timeout)
+            .await
     }
 
     async fn run_turn(

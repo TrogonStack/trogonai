@@ -22,7 +22,15 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
       'TROGONAI_CONSOLE_LISTEN_PORT requires trusted-proxy mode and a valid port separate from the relay.',
     );
   }
-  return { authMode, relayPort: relay, port: Number(listen ?? (new URL(origin).port || 443)) } as const;
+  const port = Number(listen ?? (new URL(origin).port || 443));
+  const natsPort = env.TROGONAI_NATS_ADMINISTRATION_PORT;
+  const natsAdministration = natsPort === undefined || natsPort === '' ? undefined : natsAdministrationPort(natsPort, port, relay);
+  return {
+    authMode,
+    relayPort: relay,
+    ...(natsAdministration === undefined ? {} : { natsAdministrationPort: natsAdministration }),
+    port,
+  } as const;
 }
 
 export function relayPort(value: string | undefined, origin: string) {
@@ -30,6 +38,16 @@ export function relayPort(value: string | undefined, origin: string) {
   if (!value || !/^[1-9]\d{0,4}$/.test(value) || port > 65535 || port === Number(new URL(origin).port || 443)) {
     throw new RelayStartupError(
       'Set TROGONAI_PROVIDER_RELAY_PORT to the loopback port used by serve-provider-console, separate from the Console HTTPS port.',
+    );
+  }
+  return port;
+}
+
+export function natsAdministrationPort(value: string | undefined, listener: number, relay: number) {
+  const port = Number(value);
+  if (!value || !/^[1-9]\d{0,4}$/.test(value) || port > 65535 || port === listener || port === relay) {
+    throw new RelayStartupError(
+      'Set TROGONAI_NATS_ADMINISTRATION_PORT to the Console-owned NATS Administration port, separate from the Console and provider relay ports.',
     );
   }
   return port;

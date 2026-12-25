@@ -47,6 +47,19 @@ fn rejects_unknown_arguments() {
 }
 
 #[test]
+fn rejects_the_console_owned_nats_administration_command() {
+    assert!(
+        Cli::try_parse_from([
+            "trogon-provider-gateway",
+            "serve-nats-administration",
+            "--access",
+            "nats.toml"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn model_request_requires_its_own_operator_settings() {
     assert!(Cli::try_parse_from(["trogon-provider-gateway", "model-request"]).is_err());
     let cli = Cli::try_parse_from(["trogon-provider-gateway", "model-request", "--settings", "route.toml"]).unwrap();

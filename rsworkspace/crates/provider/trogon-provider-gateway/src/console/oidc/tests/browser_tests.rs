@@ -374,6 +374,9 @@ async fn board_credential_is_the_signed_in_persons_own_token_until_logout() {
     let reply = send(&app, post("/internal/board-credential", &active), StatusCode::OK).await;
     let body = to_bytes(reply.into_body(), 64 * 1024).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
+    let principal = body["principal"].as_str().unwrap();
+    assert_eq!(principal.len(), 32);
+    assert_ne!(principal, "person.example");
     let token = body["token"].as_str().unwrap();
     let payload = token.split('.').nth(1).unwrap();
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();

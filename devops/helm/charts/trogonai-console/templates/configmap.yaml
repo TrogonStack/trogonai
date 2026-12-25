@@ -9,6 +9,9 @@ data:
   VITE_PROVIDER_CONSOLE_ORIGIN: {{ include "trogonai-console.publicUrl" . | quote }}
   TROGONAI_CONSOLE_LISTEN_PORT: {{ .Values.console.listenPort | quote }}
   TROGONAI_PROVIDER_RELAY_PORT: {{ .Values.relay.port | quote }}
+  {{- if .Values.natsAdministration.enabled }}
+  TROGONAI_NATS_ADMINISTRATION_PORT: {{ .Values.natsAdministration.port | quote }}
+  {{- end }}
   TROGONAI_PROVIDER_TLS_CERT_FILE: /var/run/console/tls/tls.crt
   TROGONAI_PROVIDER_TLS_KEY_FILE: /var/run/console/tls/tls.key
   {{- with .Values.console.board.upstreamUrl }}
