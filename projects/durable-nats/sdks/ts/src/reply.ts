@@ -137,7 +137,7 @@ function isObjectResponse(kind: string, data: Record<string, unknown>): boolean 
   return receipt === undefined || receipt.version === version;
 }
 
-function isPromiseRecord(value: unknown): boolean {
+export function isPromiseRecord(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if (typeof value["id"] !== "string" || typeof value["state"] !== "string") return false;
   if (value["param"] !== undefined && value["param"] !== null && !isRecord(value["param"])) {

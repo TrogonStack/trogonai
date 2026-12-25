@@ -954,6 +954,9 @@ async fn timed_wait_for(
     id: &PromiseId,
     deadline: i64,
 ) -> Result<std::result::Result<String, String>> {
+    if !state.marked && state.playback.is_none() {
+        flush_before_wait(state).await?;
+    }
     match state
         .ctx
         .timed_wait_until(id.as_str(), EpochMillis::new(deadline))

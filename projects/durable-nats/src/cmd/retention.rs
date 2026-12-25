@@ -22,8 +22,8 @@ pub struct ArchiveArgs {
     #[arg(long, default_value = "30d")]
     pub older_than: String,
 
-    /// Explain what would be archived or what blocks it, without changing
-    /// anything.
+    /// Explain what would be archived or what blocks it, without archiving or
+    /// deleting records. Normal engine processing may still settle overdue work.
     #[arg(long)]
     pub dry_run: bool,
 

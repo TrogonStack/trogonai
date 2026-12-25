@@ -11,15 +11,16 @@ single-process, single-broker configuration only.
 
 ## What a finished run retains
 
-Operators can report which runs are ready to archive without mutating state:
+Operators can report which runs are ready to archive without archiving or deleting records:
 
 ```sh
 durable-nats promises retention-report --older-than 30d --json
 ```
 
-The engine plans each settled root, so the report names what still needs a
-run. A child is decided with its root and is listed as unknown. To free the
-space, [archive the run](run-retention.md).
+The engine still processes the search through its normal request path, so an
+overdue pending promise may be settled while the report runs. The report names
+what still needs a run. A child is decided with its root and is listed as
+unknown. To free the space, [archive the run](run-retention.md).
 
 ### Logical origin state
 

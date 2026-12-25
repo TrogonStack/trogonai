@@ -122,6 +122,7 @@ import {
 } from "./compensation.js";
 import { validateWorkflowInput } from "./definition.js";
 import type { ReplayCall, ReplayCallKind, StoredOutcome } from "./replay.js";
+import { isPromiseRecord } from "./reply.js";
 
 // ---------------------------------------------------------------------------
 // Effect discriminated union: what the Context methods yield.
@@ -491,6 +492,9 @@ export async function loadJournal(
               id,
               new Error(`journal tail id ${child.id} does not match position ${expected}`),
             );
+          }
+          if (!isPromiseRecord(child)) {
+            throw new JournalLoadError(id, new Error(`invalid journal tail promise ${child.id}`));
           }
           cache.set(child.id, child);
           ids.add(child.id);

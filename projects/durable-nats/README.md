@@ -430,9 +430,12 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 
 Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
 
-Finished runs stay in their origin until you
-[archive and delete them](docs/run-retention.md).
-`promises retention-report` lists which ones are ready and changes nothing.
+Finished runs stay in their origin until you [archive the journal](docs/run-retention.md).
+Archiving moves child history out of the origin. A later delete-archive command
+irreversibly removes that archive while the settled root remains as a retry
+tombstone. `promises retention-report` lists which runs are ready without
+archiving or deleting records, although normal engine processing may settle
+overdue work while the search runs.
 
 ## License
 

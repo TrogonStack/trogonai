@@ -187,6 +187,17 @@ async def test_local_backend_bounds_the_page_by_count_gap_and_bytes() -> None:
     assert len(await load_journal(network, "big")) == 3
 
 
+async def test_local_backend_keeps_ordinary_reads_safe_for_long_ids() -> None:
+    network = LocalNetwork()
+    promise_id = "root/" + "1" * 4_301
+    await _create(network, promise_id)
+
+    response = await network.send(_make_envelope("promise.get", {"id": promise_id}))
+
+    assert response.data["promise"]["id"] == promise_id
+    assert "journalTail" not in response.data
+
+
 @pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)
 @pytest.mark.parametrize("transport", ["nats", "http"])
 async def test_engine_pages_the_journal(live_engine: Any, transport: str) -> None:

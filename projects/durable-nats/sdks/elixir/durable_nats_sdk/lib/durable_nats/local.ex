@@ -1566,8 +1566,9 @@ defmodule DurableNats.Local do
          true <- limit > 1 do
       start = String.to_integer(suffix)
 
+      wrapper_bytes = byte_size(Jason.encode!(%{journal_tail: []})) + 1
       (start + 1)..(start + limit - 1)
-      |> Enum.reduce_while({[], byte_size(Jason.encode!(reply))}, fn seq, {tail, size} ->
+      |> Enum.reduce_while({[], byte_size(Jason.encode!(reply)) + wrapper_bytes}, fn seq, {tail, size} ->
         with {:ok, child} <- Map.fetch(state.promises, "#{parent}/#{seq}"),
              size = size + byte_size(Jason.encode!(child)) + 1,
              true <- size <= @journal_reply_bytes do

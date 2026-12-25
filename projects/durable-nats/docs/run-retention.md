@@ -22,8 +22,9 @@ Upgrade every engine that can write the origin before you archive anything. See
 
 ## Archive a run
 
-See which runs are ready. The report asks the engine about each settled root
-and changes nothing.
+See which runs are ready. The report asks the engine about each settled root.
+It does not archive or delete records, but normal engine processing can still
+settle overdue work while the search runs.
 
 ```sh
 durable-nats promises retention-report --older-than 30d --origin default

@@ -1392,12 +1392,22 @@ class LocalNetwork(Network):
     def _journal_tail(
         self, promise_id: str, limit: int, body: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        if limit <= 1:
+            return []
         parent, _, suffix = promise_id.rpartition("/")
         if not parent or re.fullmatch(r"0|[1-9][0-9]*", suffix) is None:
             return []
-        size = len(json.dumps(body, separators=(",", ":")))
+        try:
+            start = int(suffix)
+        except ValueError:
+            return []
+        size = (
+            len(json.dumps(body, separators=(",", ":")))
+            + len(json.dumps({"journalTail": []}, separators=(",", ":")))
+            + 1
+        )
         tail: list[dict[str, Any]] = []
-        for seq in range(int(suffix) + 1, int(suffix) + limit):
+        for seq in range(start + 1, start + limit):
             child = self._promise_raw(f"{parent}/{seq}")
             if child is None:
                 break
