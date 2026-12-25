@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::write_stdin_request_wire::WriteStdinRequestWire;
+use crate::stdin::write_stdin_request_wire::WriteStdinRequestWire;
 use crate::{ExecutionId, LeaseId, StdinChunk, StdinEof, StdinSeq, WriteStdinRequestError};
 
 /// A client request to write bytes to, and optionally close, the stdin of a detached command.
