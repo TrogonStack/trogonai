@@ -267,7 +267,7 @@ async fn ordered_hierarchy_dependency_and_duplicate_views_respect_visibility_aft
     assert_eq!(feed.len(), 3);
     for record in feed {
         let payload = serde_json::to_value(&record.event).unwrap();
-        assert!(payload.pointer("/event/change/ChildPlaced").is_some());
+        assert!(payload.pointer("/event/change/childPlaced/parentIssueId").is_some());
         let FeedPayload::IssueRelationship { change, .. } = record.event else {
             panic!("expected relationship event")
         };
