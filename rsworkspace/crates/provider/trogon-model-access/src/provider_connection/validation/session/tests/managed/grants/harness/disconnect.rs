@@ -151,7 +151,15 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     custody: &SessionCustody,
     disconnect: impl Future<Output = ()>,
 ) {
-    unconfirmed_reply(session, routes, access, custody, Some(disconnect)).await;
+    unconfirmed_reply(
+        session,
+        routes,
+        access,
+        custody,
+        Some(disconnect),
+        None::<std::future::Ready<()>>,
+    )
+    .await;
 }
 
 /// The stores that prove the credential go down as the reply ends. That is not a disconnect,
@@ -162,16 +170,49 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     access: &Policy,
     custody: &SessionCustody,
 ) {
-    unconfirmed_reply(session, routes, access, custody, None::<std::future::Ready<()>>).await;
+    unconfirmed_reply(
+        session,
+        routes,
+        access,
+        custody,
+        None::<std::future::Ready<()>>,
+        None::<std::future::Ready<()>>,
+    )
+    .await;
 }
 
-async fn unconfirmed_reply(
+/// A provider connection revoked while Session authority is unavailable must
+/// invalidate the retained reply after authority recovers.
+pub(in crate::provider_connection::validation::session::tests::managed) async fn during_outage_with_revocation(
     session: &ManagedSession,
     routes: &Arc<Routes>,
     access: &Policy,
     custody: &SessionCustody,
-    disconnect: Option<impl Future<Output = ()>>,
+    revoke: impl Future<Output = ()>,
 ) {
+    unconfirmed_reply(
+        session,
+        routes,
+        access,
+        custody,
+        None::<std::future::Ready<()>>,
+        Some(revoke),
+    )
+    .await;
+}
+
+async fn unconfirmed_reply<D, R>(
+    session: &ManagedSession,
+    routes: &Arc<Routes>,
+    access: &Policy,
+    custody: &SessionCustody,
+    disconnect: Option<D>,
+    revoke: Option<R>,
+) where
+    D: Future<Output = ()>,
+    R: Future<Output = ()>,
+{
+    let mut revoke = revoke;
     let row = ProviderWire::for_driver(&access.driver);
     let host = turn::turn_host(session, routes, access, custody).await;
     let issue = async || {
@@ -205,7 +246,7 @@ async fn unconfirmed_reply(
         )
         .unwrap()
     };
-    let (retained, replacement) = (bind(&grant), bind(&fresh));
+    let (mut retained, replacement) = (bind(&grant), bind(&fresh));
     let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
     *grant.transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
         row.uri(),
@@ -237,7 +278,8 @@ async fn unconfirmed_reply(
     .unwrap();
     let mut events = events.unwrap();
     assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == "hi"));
-    if disconnect.is_some() {
+    let revoked_during_outage = revoke.is_some();
+    if disconnect.is_some() || revoked_during_outage {
         session.history.set_sealing_admission(TestAdmission::Paused);
     } else {
         session.js.delete_stream(CUSTODY_STREAM).await.unwrap();
@@ -251,6 +293,30 @@ async fn unconfirmed_reply(
     // The paid reply is kept for recovery, which only live authority may use.
     assert_eq!(count(PRIMARY_COMPLETIONS_STREAM).await, sealed + 1);
     assert_eq!(count(SESSION_STREAM).await, facts);
+
+    if revoked_during_outage {
+        let gate = Arc::new(crate::provider_connection::validation::session::CompletionGate::new());
+        retained.set_completion_gate(gate.clone());
+        let reconcile = retained.reconcile_completion();
+        let revoke = revoke.take().expect("revocation future");
+        let (reconciled, ()) = tokio::join!(reconcile, async {
+            gate.staged.notified().await;
+            revoke.await;
+            gate.continue_after_stage.notify_one();
+        });
+        assert_eq!(count(SESSION_STREAM).await, facts);
+        assert!(matches!(
+            reconciled,
+            Err(SessionError::SourceChanged | SessionError::AuthorityWithdrawn)
+        ));
+        let recovered = replacement.recover_completion().await;
+        assert!(matches!(
+            recovered,
+            Err(SessionError::SourceChanged | SessionError::AuthorityWithdrawn)
+        ));
+        assert_eq!(count(SESSION_STREAM).await, facts);
+        return;
+    }
 
     let Some(disconnect) = disconnect else {
         for store in [None, Some(PROVIDER_VALIDATION_STREAM)] {

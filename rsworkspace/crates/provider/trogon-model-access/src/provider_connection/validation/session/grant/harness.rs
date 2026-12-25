@@ -2,6 +2,9 @@
 
 mod completion;
 
+#[cfg(test)]
+pub(crate) use completion::CompletionGate;
+
 use super::super::oauth::OAuthReply;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
@@ -54,6 +57,8 @@ pub struct PrimaryBackend<G> {
     prompt_digest: [u8; 32],
     submitted: OnceLock<()>,
     pending: completion::Pending,
+    #[cfg(test)]
+    completion_gate: Option<Arc<completion::CompletionGate>>,
 }
 
 impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
@@ -88,11 +93,21 @@ where
             prompt_digest,
             submitted: OnceLock::new(),
             pending: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            completion_gate: None,
         })
     }
 }
 
 impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>> {
+    #[cfg(test)]
+    pub(in crate::provider_connection::validation::session) fn set_completion_gate(
+        &mut self,
+        gate: Arc<completion::CompletionGate>,
+    ) {
+        self.completion_gate = Some(gate);
+    }
+
     fn operation_digest(&self, domain: &[u8]) -> [u8; 32] {
         self.grant.operation_digest(
             domain,

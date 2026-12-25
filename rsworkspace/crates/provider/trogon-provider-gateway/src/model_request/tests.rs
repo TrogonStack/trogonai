@@ -790,3 +790,17 @@ fn gemini_stream_responses_require_event_stream_content_type() {
         "text/event-stream"
     );
 }
+
+#[test]
+fn accepts_a_valid_gemini_stream_through_gateway_response_validators() {
+    let body = concat!(
+        ": keepalive\n\n",
+        "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]}}]}\n\n",
+        "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n"
+    );
+    let mut validators = ResponseValidators::new(v1alpha1::ProviderProtocol::GeminiGenerateContent, "gemini-2.5-flash");
+    for chunk in body.as_bytes().chunks(11) {
+        validators.push(chunk).unwrap();
+    }
+    validators.finish().unwrap();
+}

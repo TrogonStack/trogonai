@@ -113,6 +113,16 @@ async fn a_credential_store_outage_keeps_the_finished_reply_for_recovery() {
     .await;
 }
 
+#[tokio::test]
+async fn a_connection_revoked_during_authority_outage_keeps_the_reply_out_of_the_session() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::RevocationDuringOutage,
+    ))
+    .await;
+}
+
 #[test]
 fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
     for (protocol, protocol_name) in [
@@ -215,6 +225,7 @@ enum Check {
     DisconnectDuringReply,
     DisconnectBeforeConfirmation,
     OutageBeforeConfirmation,
+    RevocationDuringOutage,
 }
 
 async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint) {
@@ -404,7 +415,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         }
     }
     session.history.write_turns(&row.model_name()).await;
-    let revoke = async {
+    let revoke = Box::pin(async {
         management
             .revoke(
                 &tenant,
@@ -414,7 +425,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             )
             .await
             .unwrap();
-    };
+    });
     match check {
         Check::Lifecycle => session.check_grants(&routes, &custody, model, revoke).await,
         Check::DisconnectDuringReply => {
@@ -430,6 +441,11 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         Check::OutageBeforeConfirmation => {
             session.check_outage_before_confirmation(&routes, &custody, model).await;
             revoke.await;
+        }
+        Check::RevocationDuringOutage => {
+            session
+                .check_revocation_during_outage(&routes, &custody, model, revoke)
+                .await;
         }
     }
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));

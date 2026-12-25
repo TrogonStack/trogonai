@@ -152,3 +152,13 @@ fn bounds_unterminated_raw_events() {
     assert_eq!(validator.push(&oversized), Err(StreamError::Framing));
     assert_eq!(validator.pending.len(), MAX_RAW_EVENT_BYTES);
 }
+
+#[test]
+fn bounds_terminated_raw_events() {
+    let mut pending = vec![b'x'; MAX_RAW_EVENT_BYTES + 1];
+    assert_eq!(
+        take_event(&mut pending, MAX_RAW_EVENT_BYTES - 1, 2),
+        Err(StreamError::Framing)
+    );
+    assert_eq!(pending.len(), MAX_RAW_EVENT_BYTES + 1);
+}

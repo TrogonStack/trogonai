@@ -186,9 +186,7 @@ pub(crate) enum ModelRequestError {
 
 struct ModelResponse {
     response: ProviderResponse,
-    chat_validator: Option<chat_completions::StreamValidator>,
-    anthropic_validator: Option<anthropic::StreamValidator>,
-    google_validator: Option<google::StreamValidator>,
+    validators: ResponseValidators,
 }
 
 impl ModelResponse {
@@ -198,42 +196,65 @@ impl ModelResponse {
             .chunk()
             .await
             .map_err(|_| ModelRequestError::ProviderStream)?;
-        if let Some(chunk) = &chunk
-            && let Some(validator) = &mut self.chat_validator
-        {
-            validator
-                .push(chunk)
-                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
-        }
-        if let Some(chunk) = &chunk
-            && let Some(validator) = &mut self.anthropic_validator
-        {
-            validator
-                .push(chunk)
-                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
-        }
-        if let Some(chunk) = &chunk
-            && let Some(validator) = &mut self.google_validator
-        {
-            validator
-                .push(chunk)
-                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        if let Some(chunk) = &chunk {
+            self.validators.push(chunk)?;
         }
         Ok(chunk)
     }
 
     fn finish(&self) -> Result<(), ModelRequestError> {
-        if let Some(validator) = &self.chat_validator {
+        self.validators.finish()
+    }
+}
+
+struct ResponseValidators {
+    chat: Option<chat_completions::StreamValidator>,
+    anthropic: Option<anthropic::StreamValidator>,
+    google: Option<google::StreamValidator>,
+}
+
+impl ResponseValidators {
+    fn new(protocol: v1alpha1::ProviderProtocol, model: &str) -> Self {
+        Self {
+            chat: (protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions)
+                .then(|| chat_completions::StreamValidator::new(model)),
+            anthropic: (protocol == v1alpha1::ProviderProtocol::AnthropicMessages)
+                .then(|| anthropic::StreamValidator::new(model)),
+            google: (protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent).then(google::StreamValidator::new),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<(), ModelRequestError> {
+        if let Some(validator) = &mut self.chat {
+            validator
+                .push(bytes)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        if let Some(validator) = &mut self.anthropic {
+            validator
+                .push(bytes)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        if let Some(validator) = &mut self.google {
+            validator
+                .push(bytes)
+                .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), ModelRequestError> {
+        if let Some(validator) = &self.chat {
             validator
                 .finish()
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
         }
-        if let Some(validator) = &self.anthropic_validator {
+        if let Some(validator) = &self.anthropic {
             validator
                 .finish()
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
         }
-        if let Some(validator) = &self.google_validator {
+        if let Some(validator) = &self.google {
             validator
                 .finish()
                 .map_err(|_| ModelRequestError::InvalidProviderResponse)?;
@@ -640,12 +661,7 @@ fn validate_response(
     }
     Ok(ModelResponse {
         response,
-        chat_validator: (protocol == v1alpha1::ProviderProtocol::OpenaiChatCompletions)
-            .then(|| chat_completions::StreamValidator::new(model)),
-        anthropic_validator: (protocol == v1alpha1::ProviderProtocol::AnthropicMessages)
-            .then(|| anthropic::StreamValidator::new(model)),
-        google_validator: (protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent)
-            .then(google::StreamValidator::new),
+        validators: ResponseValidators::new(protocol, model),
     })
 }
 

@@ -7,6 +7,8 @@ mod proof;
 mod supervisor;
 
 pub use dispatch::{DispatchError, PrimaryStream};
+#[cfg(test)]
+pub(crate) use harness::CompletionGate;
 pub use harness::{PrimaryBackend, PrimaryHostOperation};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 

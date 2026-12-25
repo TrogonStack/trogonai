@@ -21,6 +21,8 @@ pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaun
 pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
+#[cfg(test)]
+pub(crate) use grant::CompletionGate;
 pub use grant::{
     AttemptConfirmationKey, DispatchError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
     PrimaryHostOperation, PrimaryProof, PrimaryStream, SupervisorReady,

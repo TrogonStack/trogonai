@@ -240,7 +240,7 @@ impl StreamValidator {
         let mut bytes = bytes;
         loop {
             while let Some((end, delimiter_len)) = event_end(&self.pending) {
-                let raw = self.pending.drain(..end + delimiter_len).collect::<Vec<_>>();
+                let raw = take_event(&mut self.pending, end, delimiter_len)?;
                 if let Some(event) = self.parse_event(raw)? {
                     events.push(event);
                 }
@@ -392,6 +392,14 @@ fn event_end(bytes: &[u8]) -> Option<(usize, usize)> {
         (None, Some(crlf)) => Some((crlf, 4)),
         (None, None) => None,
     }
+}
+
+fn take_event(pending: &mut Vec<u8>, end: usize, delimiter_len: usize) -> Result<Vec<u8>, StreamError> {
+    let event_len = end + delimiter_len;
+    if event_len > MAX_RAW_EVENT_BYTES {
+        return Err(StreamError::Framing);
+    }
+    Ok(pending.drain(..event_len).collect())
 }
 
 #[derive(Deserialize)]
