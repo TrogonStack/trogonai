@@ -3,11 +3,11 @@
   "status": "complete, one attempt per task",
   "started_at": "2026-12-25T00:54:23Z",
   "finished_at": "2026-12-25T03:59:46Z",
-  "commit": "04cc6718f4c0eea5091aeefe9ce4d44c0e7b0b98",
+  "commit": "614285a68f94351ceacb1feb21b4542395f1fe20",
   "suite": "twelve of the fifty-six real-repo tasks, drawn with a fixed seed in proportion to each project before the run",
   "model": "DeepSeek-V4.1-Flash-1214, self-hosted on a local GPU host behind OpenEnv's capture proxy",
   "harnesses": {
-    "trogonai-agent": "0.1.0, a linux-aarch64 release build of the commit above",
+    "trogonai-agent": "0.1.0, a linux-aarch64 release build of the commit above plus the pull requests that added scripts, which had not merged yet",
     "trogonai-agent-scripts": "the same archive with the djs script engine selected, which is the only difference"
   },
   "harbor": "0.25.0",
