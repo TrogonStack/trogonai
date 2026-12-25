@@ -368,6 +368,24 @@ def write_settings(path: Path, saved: dict[str, Any]) -> None:
     path.write_text(json.dumps(saved, indent=2) + "\n")
 
 
+def schedule(
+    tasks: list[Path], harnesses: list[str], attempts: int
+) -> list[tuple[str, Path, int]]:
+    """Every trial, in the order they start.
+
+    The arms of one task run next to each other, and the arm that goes first
+    changes from task to task and from attempt to attempt. Otherwise one arm
+    would always meet the model server as the other left it.
+    """
+    jobs = []
+    for attempt in range(1, attempts + 1):
+        for index, task in enumerate(tasks):
+            first = (index + attempt - 1) % len(harnesses)
+            order = harnesses[first:] + harnesses[:first]
+            jobs += [(harness, task, attempt) for harness in order]
+    return jobs
+
+
 async def main(args: argparse.Namespace) -> None:
     suite = suites.resolve(args.suite)
     names = suites.select(suite, args.only, args.limit)
@@ -394,11 +412,9 @@ async def main(args: argparse.Namespace) -> None:
     lines = results.read_text().splitlines() if results.exists() else []
     done = {(r["harness"], r["task"], r["attempt"]) for r in map(json.loads, lines)}
     jobs = [
-        (harness, task, attempt)
-        for attempt in range(1, args.attempts + 1)
-        for task in tasks
-        for harness in args.harness
-        if (harness, task.name, attempt) not in done
+        job
+        for job in schedule(tasks, args.harness, args.attempts)
+        if (job[0], job[1].name, job[2]) not in done
     ]
     gate = asyncio.Semaphore(args.concurrency)
     capture = None

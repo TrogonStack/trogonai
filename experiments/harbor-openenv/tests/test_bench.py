@@ -78,6 +78,21 @@ def test_the_native_agent_can_opt_into_keeping_sessions() -> None:
         seams.SEAMS.update(previous)
 
 
+def test_the_arms_of_a_task_take_turns_going_first() -> None:
+    tasks = [Path("t1"), Path("t2")]
+    jobs = bench.schedule(tasks, ["a", "b"], attempts=2)
+    assert [(harness, task.name, attempt) for harness, task, attempt in jobs] == [
+        ("a", "t1", 1),
+        ("b", "t1", 1),
+        ("b", "t2", 1),
+        ("a", "t2", 1),
+        ("b", "t1", 2),
+        ("a", "t1", 2),
+        ("a", "t2", 2),
+        ("b", "t2", 2),
+    ]
+
+
 def test_only_the_scripts_arm_offers_scripts() -> None:
     previous = dict(seams.SEAMS)
     try:
