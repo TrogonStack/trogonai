@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
+import { fixture } from '@/server/testing/local-backend';
 import { capabilities } from '@/test/dashboard-capabilities';
 
 import ProviderSettings from './provider-settings';
@@ -414,6 +415,38 @@ it('preserves the selected environment in the hosted NATS Administration destina
   openHosted(auth(), capabilities('nats-administration'));
   await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it('restores a NATS destination from the real hosted redirect through sign-in', async () => {
+  const consoleOrigin = 'https://localhost:8444';
+  const server = await fixture(
+    (_, res) => res.writeHead(500).end(),
+    consoleOrigin,
+    undefined,
+    undefined,
+    ['provider-settings', 'nats-administration'],
+    'relay',
+  );
+  const redirect = await server.send('/nats-administration?environmentId=staging', { method: 'GET' });
+  expect(redirect).toMatchObject({
+    status: 303,
+    headers: { location: '/provider-settings?view=personal#/nats-administration?environmentId=staging' },
+  });
+  expect((await server.send('/provider-settings?view=personal', { method: 'GET' })).status).toBe(200);
+
+  window.history.replaceState(null, '', redirect.headers.location!);
+  openHosted(expired(), capabilities('nats-administration'));
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe('/nats-administration?environmentId=staging');
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth(), capabilities('nats-administration'));
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/nats-administration?environmentId=staging'),
+  );
 });
 
 it.each([
