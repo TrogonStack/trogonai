@@ -66,6 +66,15 @@ natsAdministration:
   # Optional Console-owned read-only NATS inventory backend.
   enabled: false
   port: 8317
+  # The inventory worker always uses a dedicated NATS identity. Do not reuse relay.nats.
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  tls:
+    existingSecret: ""
+    mountPath: /var/run/console/nats-administration-tls
   accessSecret:
     name: ""
     key: access.toml

@@ -28,6 +28,15 @@ relay:
 natsAdministration:
   # Enable the read-only NATS inventory and mount its operator access policy.
   enabled: false
+  # Use a separate NATS identity with only the inventory and audit permissions.
+  nats:
+    url: tls://nats.example.com:4222
+    credentialsSecret:
+      name: console-nats-administration-credentials
+      key: credentials.creds
+  tls:
+    existingSecret: ""
+    mountPath: /var/run/console/nats-administration-tls
   accessSecret:
     name: console-nats-administration
   # The dashboard TOML must also enable both provider-settings and nats-administration

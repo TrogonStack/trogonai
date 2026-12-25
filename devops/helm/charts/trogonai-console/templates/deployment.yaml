@@ -222,14 +222,29 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "trogonai-console.fullname" . }}
+          env:
+            - name: NATS_URL
+              value: {{ required "natsAdministration.nats.url is required when natsAdministration.enabled is true" .Values.natsAdministration.nats.url | quote }}
+            {{- if eq (include "trogonai-console.natsAdministrationIdentity" .) "credentials" }}
+            - name: NATS_CREDS
+              value: /var/run/console/nats-administration/credentials.creds
+            {{- else }}
+            {{- $tls := trimSuffix "/" .Values.natsAdministration.tls.mountPath }}
+            - name: NATS_CERT
+              value: {{ printf "%s/tls.crt" $tls | quote }}
+            - name: NATS_KEY
+              value: {{ printf "%s/tls.key" $tls | quote }}
+            - name: NATS_CA
+              value: {{ printf "%s/ca.crt" $tls | quote }}
+            {{- end }}
           volumeMounts:
-            {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
-            - name: nats-credentials
-              mountPath: /var/run/console/nats
+            {{- if eq (include "trogonai-console.natsAdministrationIdentity" .) "credentials" }}
+            - name: nats-administration-credentials
+              mountPath: /var/run/console/nats-administration
               readOnly: true
             {{- else }}
-            - name: nats-tls
-              mountPath: {{ .Values.natsTLS.mountPath | quote }}
+            - name: nats-administration-tls
+              mountPath: {{ .Values.natsAdministration.tls.mountPath | quote }}
               readOnly: true
             {{- end }}
             - name: nats-administration-access
@@ -282,6 +297,22 @@ spec:
             items:
               - key: {{ required "natsAdministration.accessSecret.key is required" .Values.natsAdministration.accessSecret.key | quote }}
                 path: access.toml
+        {{- end }}
+        {{- if .Values.natsAdministration.enabled }}
+        {{- if eq (include "trogonai-console.natsAdministrationIdentity" .) "credentials" }}
+        - name: nats-administration-credentials
+          secret:
+            secretName: {{ .Values.natsAdministration.nats.credentialsSecret.name | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ required "natsAdministration.nats.credentialsSecret.key is required" .Values.natsAdministration.nats.credentialsSecret.key | quote }}
+                path: credentials.creds
+        {{- else }}
+        - name: nats-administration-tls
+          secret:
+            secretName: {{ .Values.natsAdministration.tls.existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
         {{- end }}
         - name: temporary
           emptyDir:

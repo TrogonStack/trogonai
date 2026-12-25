@@ -19,6 +19,14 @@ relay:
       key: service.creds
 natsAdministration:
   enabled: true
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: existing-console-nats-administration-credentials
+      key: service.creds
+  tls:
+    existingSecret: ""
+    mountPath: /var/run/console/nats-administration-tls
   accessSecret:
     name: existing-console-nats-administration
 authProxy:
