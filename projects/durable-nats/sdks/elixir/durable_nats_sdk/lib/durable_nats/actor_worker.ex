@@ -107,8 +107,7 @@ defmodule DurableNats.ActorWorker do
     :ok =
       GenServer.call(
         pid,
-        {:checkpoint, Wire.encode(state), Wire.encode(progress),
-         encode_messages(opts[:messages])},
+        {:checkpoint, state, progress, opts[:messages]},
         :infinity
       )
   end
@@ -122,7 +121,7 @@ defmodule DurableNats.ActorWorker do
   @doc "Persist an in-turn steering instruction."
   @spec steer(context(), term()) :: :ok | {:error, term()}
   def steer(%{coordinator: pid}, instruction) do
-    GenServer.call(pid, {:steer, Wire.encode(instruction)}, :infinity)
+    GenServer.call(pid, {:steer, instruction}, :infinity)
   end
 
   @doc "Persist an outgoing actor message intent with the current turn."
@@ -131,7 +130,7 @@ defmodule DurableNats.ActorWorker do
   def send_intent(%{coordinator: pid}, message_id, target_name, target_key, payload) do
     GenServer.call(
       pid,
-      {:send, message_id, target_name, target_key, Wire.encode(payload)},
+      {:send, message_id, target_name, target_key, payload},
       :infinity
     )
   end
@@ -196,6 +195,8 @@ defmodule DurableNats.ActorWorker do
   end
 
   def handle_call({:steer, instruction}, {pid, _}, %{active: %{task: %{pid: pid}}} = state) do
+    instruction = encode_value(state, instruction)
+
     case mutate(state, %{"action" => "steer", "instruction" => instruction}) do
       {:ok, _record} -> {:reply, :ok, state}
       error -> {:reply, error, state}
@@ -212,7 +213,7 @@ defmodule DurableNats.ActorWorker do
       "messageId" => message_id,
       "targetName" => target_name,
       "targetKey" => target_key,
-      "payload" => payload
+      "payload" => encode_value(state, payload)
     }
 
     case mutate(state, fields) do
@@ -231,9 +232,9 @@ defmodule DurableNats.ActorWorker do
     fields = %{
       "action" => "checkpoint",
       "checkpointIndex" => active.index,
-      "state" => value,
-      "progress" => progress,
-      "messages" => messages
+      "state" => encode_state(state, value),
+      "progress" => encode_value(state, progress),
+      "messages" => encode_messages(state, messages)
     }
 
     fields = if messages == [], do: Map.delete(fields, "messages"), else: fields
@@ -362,10 +363,10 @@ defmodule DurableNats.ActorWorker do
         {:suspend, wait_id}
 
       {state, result, messages} when is_list(messages) ->
-        {:complete, Wire.encode(state), Wire.encode(result), encode_messages(messages)}
+        {:complete, state, result, messages}
 
       {state, result} ->
-        {:complete, Wire.encode(state), Wire.encode(result)}
+        {:complete, state, result}
 
       _ ->
         :retry
@@ -382,8 +383,8 @@ defmodule DurableNats.ActorWorker do
     fields = %{
       "action" => "complete",
       "checkpointIndex" => state.active.index,
-      "state" => value,
-      "result" => result
+      "state" => encode_state(state, value),
+      "result" => encode_value(state, result)
     }
 
     finish(state, mutate(state, fields))
@@ -393,9 +394,9 @@ defmodule DurableNats.ActorWorker do
     fields = %{
       "action" => "complete",
       "checkpointIndex" => state.active.index,
-      "state" => value,
-      "result" => result,
-      "messages" => messages
+      "state" => encode_state(state, value),
+      "result" => encode_value(state, result),
+      "messages" => encode_messages(state, messages)
     }
 
     finish(state, mutate(state, fields))
@@ -468,7 +469,7 @@ defmodule DurableNats.ActorWorker do
     end
   end
 
-  defp encode_messages(messages) when is_list(messages) do
+  defp encode_messages(state, messages) when is_list(messages) do
     Enum.map(messages, fn message ->
       id = Map.get(message, :message_id, Map.get(message, "messageId"))
       name = Map.get(message, :target_name, Map.get(message, "targetName"))
@@ -482,10 +483,21 @@ defmodule DurableNats.ActorWorker do
         "messageId" => id,
         "targetName" => name,
         "targetKey" => key,
-        "payload" => Wire.encode(payload)
+        "payload" => encode_value(state, payload)
       }
     end)
   end
 
-  defp encode_messages(_), do: raise(ArgumentError, "actor messages must be a list")
+  defp encode_messages(_state, _), do: raise(ArgumentError, "actor messages must be a list")
+
+  defp encode_value(state, value) do
+    id = state.active.owner["invocationId"]
+    ActorClient.encode_for(state.worker.client, value, id)
+  end
+
+  defp encode_state(state, value) do
+    name = state.active.owner["name"]
+    key = state.active.owner["key"]
+    ActorClient.encode_for(state.worker.client, value, "actor/#{name}/#{key}")
+  end
 end

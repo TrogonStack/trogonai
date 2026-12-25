@@ -76,6 +76,13 @@ For a protected origin, the SDK must:
 - apply the same rules to client, worker, replay, local backend, and schedule
   entry points.
 
+Actor invocations follow the same envelope rules. Inputs use the invocation ID
+as the `param` binding. Progress, steering, resume values, outgoing messages,
+and results use the invocation ID as the `value` binding. Actor state uses a
+stable actor-key binding so a replacement worker can read a checkpoint from a
+prior invocation after the current key alias rotates. A read-only prior alias
+must remain in the keyring until all retained actor values using it expire.
+
 An empty Value with no application headers is allowed only where the protocol
 uses it to mean no value, such as a pending marker, a timer or sleep outcome,
 or an engine-written `rejected_timedout` or `rejected_canceled` settlement. A

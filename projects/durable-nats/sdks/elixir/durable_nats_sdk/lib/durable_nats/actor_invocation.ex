@@ -6,7 +6,7 @@ defmodule DurableNats.ActorInvocation do
   writes and distinguishes a JSON null checkpoint from no checkpoint.
   """
 
-  alias DurableNats.Object.Wire
+  alias DurableNats.{Codec, Object.Wire}
 
   @enforce_keys [
     :name,
@@ -63,7 +63,7 @@ defmodule DurableNats.ActorInvocation do
   def decode(%{"status" => "idle"} = data, %{"action" => "claim"}) when map_size(data) == 1,
     do: {:ok, :idle}
 
-  def decode(data, request) do
+  def decode(data, request, codec_opts \\ []) do
     status = @statuses[data["status"]]
     index = data["checkpointIndex"]
 
@@ -73,10 +73,11 @@ defmodule DurableNats.ActorInvocation do
          true <- index in 0..@max_u32 and Map.has_key?(data, "progress") == (index != 0),
          true <- index == 0 or data["attempt"] > 0,
          true <- Map.has_key?(data, "result") == (status == :succeeded),
-         {:ok, input} <- Wire.decode(data["input"]),
-         {:ok, progress} <- optional(data, "progress"),
-         {:ok, result} <- optional(data, "result"),
-         {:ok, resume_value} <- optional(data, "resumeValue") do
+         {:ok, input} <- optional(data, "input", data["invocationId"], :param, codec_opts),
+         {:ok, progress} <- optional(data, "progress", data["invocationId"], :value, codec_opts),
+         {:ok, result} <- optional(data, "result", data["invocationId"], :value, codec_opts),
+         {:ok, resume_value} <-
+           optional(data, "resumeValue", data["invocationId"], :value, codec_opts) do
       {:ok,
        %__MODULE__{
          name: data["name"],
@@ -92,9 +93,9 @@ defmodule DurableNats.ActorInvocation do
          progress: progress,
          result: result,
          wait_id: data["waitId"],
-         steering: decode_list(data, "steering"),
+         steering: decode_list(data, "steering", data["invocationId"], codec_opts),
          resume_value: resume_value,
-         outbox: decode_list(data, "outbox")
+         outbox: decode_list(data, "outbox", data["invocationId"], codec_opts)
        }}
     else
       _ -> {:error, :invalid_object_reply}
@@ -174,18 +175,18 @@ defmodule DurableNats.ActorInvocation do
 
   defp same_value?(_, _), do: false
 
-  defp decode_list(data, field) do
+  defp decode_list(data, field, id, opts) do
     case Map.get(data, field, []) do
       values when is_list(values) ->
         Enum.flat_map(values, fn value ->
-          case decode_item(field, value) do
+          case decode_item(field, value, id, opts) do
             {:ok, decoded} -> [decoded]
             _ -> []
           end
         end)
 
       value when is_map(value) ->
-        case decode_item(field, value) do
+        case decode_item(field, value, id, opts) do
           {:ok, decoded} -> [decoded]
           _ -> []
         end
@@ -195,9 +196,9 @@ defmodule DurableNats.ActorInvocation do
     end
   end
 
-  defp decode_item("outbox", value) do
+  defp decode_item("outbox", value, id, opts) do
     with {:ok, %{"payload" => payload} = intent} <- Wire.decode(value),
-         {:ok, decoded_payload} <- Wire.decode(payload) do
+         {:ok, decoded_payload} <- decode_value(payload, id, :value, opts) do
       {:ok, Map.put(intent, "payload", decoded_payload)}
     else
       {:ok, decoded} -> {:ok, decoded}
@@ -205,12 +206,21 @@ defmodule DurableNats.ActorInvocation do
     end
   end
 
-  defp decode_item(_field, value), do: Wire.decode(value)
+  defp decode_item(_field, value, id, opts), do: decode_value(value, id, :value, opts)
 
-  defp optional(data, field) do
+  defp optional(data, field, id, value_field, opts) do
     case Map.fetch(data, field) do
       :error -> {:ok, nil}
-      {:ok, value} -> Wire.decode(value)
+      {:ok, value} -> decode_value(value, id, value_field, opts)
+    end
+  end
+
+  defp decode_value(value, id, field, opts) do
+    try do
+      {:ok, Codec.decode(value, Keyword.merge(opts, promise_id: id, field: field))}
+    rescue
+      _ in [ArgumentError, Jason.DecodeError, DurableNats.UnsupportedEnvelope] ->
+        {:error, :invalid_object_reply}
     end
   end
 end

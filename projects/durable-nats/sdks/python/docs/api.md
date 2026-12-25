@@ -161,7 +161,9 @@ for lease limits and cancellation behavior.
 [Durable actor invocations](../README.md#submit-a-durable-actor-invocation)
 require `object.invoke.v1`. For a native NATS network use
 `ActorClient(network, name)` and `ActorWorker(network, name, initial_state)`.
-Protected payloads are unsupported.
+Protected payloads use the configured origin keyring for actor inputs, state,
+checkpoints, messages and results. Retained actor values remain readable after
+key rotation when the prior key is kept read-only.
 
 | Operation | Behavior |
 | --- | --- |

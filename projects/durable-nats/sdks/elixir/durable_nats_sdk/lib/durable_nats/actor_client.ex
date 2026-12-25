@@ -6,7 +6,7 @@ defmodule DurableNats.ActorClient do
   `DurableNats.ActorWorker` and may start after this client disconnects.
   """
 
-  alias DurableNats.{ActorInvocation, Client}
+  alias DurableNats.{ActorInvocation, Client, Codec}
   alias DurableNats.Object.{Transport, Wire}
 
   @enforce_keys [:client, :name, :key, :transport]
@@ -29,11 +29,8 @@ defmodule DurableNats.ActorClient do
   end
 
   @doc false
-  def check_client!(%Client{} = client, name, transport) do
+  def check_client!(%Client{}, name, transport) do
     identifier!(name, :name)
-
-    if client.payload_protection != nil,
-      do: raise(ArgumentError, "actors do not support payload protection")
 
     if transport not in [:connect, :nats],
       do: raise(ArgumentError, "actor transport must be :connect or :nats")
@@ -52,7 +49,7 @@ defmodule DurableNats.ActorClient do
       do: raise(ArgumentError, "max_attempts must be an integer between 1 and 100")
 
     Wire.validate_json!(input)
-    encoded = input |> sorted() |> Jason.encode!() |> Base.url_encode64(padding: false)
+    encoded = encode_value(actor, input, opts[:invocation_id], :param)
 
     invoke(actor, "submit", opts[:invocation_id], %{
       "method" => method,
@@ -85,7 +82,10 @@ defmodule DurableNats.ActorClient do
   @doc "Resume the named wait with a value. Requires :wait_id."
   @spec resume(t(), String.t(), term(), keyword()) :: reply()
   def resume(%__MODULE__{} = actor, id, value, opts) do
-    invoke(actor, "resume", id, %{"waitId" => wait_id!(opts), "value" => Wire.encode(value)})
+    invoke(actor, "resume", id, %{
+      "waitId" => wait_id!(opts),
+      "value" => encode_value(actor, value, id)
+    })
   end
 
   defp wait_id!(opts) do
@@ -98,7 +98,7 @@ defmodule DurableNats.ActorClient do
   @doc "Persist a steering instruction for the invocation's next checkpoint or attempt."
   @spec steer(t(), String.t(), term()) :: reply()
   def steer(%__MODULE__{} = actor, id, instruction) do
-    invoke(actor, "steer", id, %{"instruction" => Wire.encode(instruction)})
+    invoke(actor, "steer", id, %{"instruction" => encode_value(actor, instruction, id)})
   end
 
   @doc "Persist an outgoing actor message intent."
@@ -118,7 +118,7 @@ defmodule DurableNats.ActorClient do
       "messageId" => message_id,
       "targetName" => target_name,
       "targetKey" => target_key,
-      "payload" => Wire.encode(payload)
+      "payload" => encode_value(actor, payload, id)
     }
 
     invoke(actor, "send", id, fields)
@@ -194,12 +194,28 @@ defmodule DurableNats.ActorClient do
   @doc false
   def request(endpoint, data) do
     with {:ok, body} <- Transport.request(endpoint, "object.invoke", data),
-         {:ok, record} <- ActorInvocation.decode(body, data) do
+         {:ok, record} <- ActorInvocation.decode(body, data, Codec.context_opts(endpoint.client)) do
       if data["action"] == "claim" and record != :idle do
         initial = endpoint.definition.initial_state
 
         state =
-          if Map.has_key?(body, "state"), do: Wire.decode(body["state"]), else: {:ok, initial}
+          if Map.has_key?(body, "state") do
+            try do
+              {:ok,
+               Codec.decode(
+                 body["state"],
+                 Keyword.merge(Codec.context_opts(endpoint.client),
+                   promise_id: "actor/#{record.name}/#{record.key}",
+                   field: :value
+                 )
+               )}
+            rescue
+              _ in [ArgumentError, Jason.DecodeError, DurableNats.UnsupportedEnvelope] ->
+                {:error, :invalid_object_reply}
+            end
+          else
+            {:ok, initial}
+          end
 
         with {:ok, value} <- state, do: {:ok, {record, body["turnToken"], value}}
       else
@@ -210,6 +226,14 @@ defmodule DurableNats.ActorClient do
       error -> error
     end
   end
+
+  @doc false
+  def encode_value(%__MODULE__{} = actor, value, id, field \\ :value),
+    do: encode_for(actor.client, value, id, field)
+
+  @doc false
+  def encode_for(%Client{} = client, value, id, field \\ :value),
+    do: Codec.encode(value, Codec.context_opts(client, promise_id: id, field: field))
 
   defp identifier!(value, field) do
     unless Wire.identifier?(value),
