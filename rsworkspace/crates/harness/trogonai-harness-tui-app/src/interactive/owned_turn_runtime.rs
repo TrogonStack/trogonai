@@ -242,7 +242,11 @@ impl NativeTurnRuntime {
             store: self.session_store.clone(),
             writable: Arc::clone(&self.writable),
             session: Arc::clone(&self.session),
-            change_tracker: Arc::clone(&self.change_tracker),
+            change_tracker: trogonai_harness_cli::ask::run::TurnChangeTracker::new(
+                Arc::clone(&self.change_tracker),
+                Arc::clone(&self.publication_generation),
+                generation,
+            ),
             mcp: Arc::clone(&self.mcp),
             mcp_leases: Arc::clone(&self.mcp_leases),
             mcp_availability: Arc::clone(&self.mcp_availability),

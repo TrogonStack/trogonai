@@ -14860,3 +14860,82 @@ fn native_undo_leaves_a_later_user_edit_alone_and_gets_past_the_blocked_change()
         );
     });
 }
+
+#[test]
+fn native_undo_of_a_change_never_captured_keeps_the_older_change_undoable() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(runtime.files.create_dir_all(Path::new("/workspace"))).expect("workspace directory");
+        block_on(runtime.files.write(Path::new("/workspace/older.txt"), b"older agent\n")).expect("older agent edit");
+        block_on(async {
+            let mut tracker = runtime.change_tracker.lock().await;
+            tracker
+                .record_observed(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    FileChange::Edited {
+                        path: PathBuf::from("/workspace/older.txt"),
+                        previous: trogonai_harness_workspace::Preimage::Contents(b"older original\n".to_vec()),
+                    },
+                    runtime.files.as_ref(),
+                )
+                .await;
+            tracker.record(
+                std::time::SystemTime::UNIX_EPOCH,
+                FileChange::Deleted {
+                    path: PathBuf::from("/workspace/unread.txt"),
+                    previous: trogonai_harness_workspace::Preimage::Uncaptured,
+                },
+            );
+        });
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        let body = last_notice(runtime);
+        assert!(
+            body.contains("unread.txt") && body.contains("never captured"),
+            "the notice names the change that cannot be undone: {body}"
+        );
+        assert_eq!(
+            block_on(runtime.change_tracker.lock()).len(),
+            1,
+            "only the change that could not be undone is dropped"
+        );
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/older.txt"))).expect("the restored older file"),
+            b"older original\n"
+        );
+    });
+}
+
+#[test]
+fn a_failed_fork_keeps_the_sessions_undo_history() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(async {
+            runtime.change_tracker.lock().await.record(
+                std::time::SystemTime::UNIX_EPOCH,
+                FileChange::Written {
+                    path: PathBuf::from("/workspace/note.txt"),
+                    previous: trogonai_harness_workspace::Preimage::Absent,
+                },
+            );
+        });
+        let source = runtime.live_session_id().expect("a live session");
+
+        let forked = block_on(runtime.fork_live_session(
+            &source,
+            trogonai_harness_session::fork::ForkTurn::new(99).expect("a prompt position"),
+        ));
+
+        assert!(forked.is_err(), "a session with no 99th prompt cannot be forked there");
+        assert_eq!(
+            runtime.live_session_id(),
+            Some(source),
+            "the current session stays active"
+        );
+        assert_eq!(
+            block_on(runtime.change_tracker.lock()).len(),
+            1,
+            "a failed fork leaves the current session's undo history alone"
+        );
+    });
+}

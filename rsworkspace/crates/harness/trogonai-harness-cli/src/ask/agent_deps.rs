@@ -157,7 +157,12 @@ impl<'ctx, T: HttpTransport + Clone + 'static> CommittedFilePublisher for AskCon
                 tracker: SecondarySinkOutcome::Skipped,
             };
         };
-        let mut guard = tracker.lock().await;
+        let Some(mut guard) = tracker.lock_current().await else {
+            return SecondaryPublicationReport {
+                diff: SecondarySinkOutcome::Skipped,
+                tracker: SecondarySinkOutcome::Skipped,
+            };
+        };
         handoff.tracker.record_change(&mut guard, self.files.as_ref()).await;
         drop(guard);
         SecondaryPublicationReport {
@@ -1079,7 +1084,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> SurfaceContext for AskContext<'ct
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take_stale_shell_warning();
         let tracker_guard = match &self.tracker {
-            Some(tracker) => Some(tracker.lock().await),
+            Some(tracker) => tracker.lock_current().await,
             None => None,
         };
         let input = TransientContextInput {
@@ -2000,8 +2005,8 @@ impl<'ctx, T: HttpTransport + Clone + 'static> ToolExecutor for AskContext<'ctx,
             Ok(mut result) => {
                 if result.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success
                     && let (Some(tracker), Some(change)) = (self.tracker.as_ref(), tracked_change)
+                    && let Some(mut guard) = tracker.lock_current().await
                 {
-                    let mut guard = tracker.lock().await;
                     tracked_mutations::record(&mut guard, self.clock.now(), change, context.host.files()).await;
                 }
                 trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(

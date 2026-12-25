@@ -2685,17 +2685,15 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
             Ok(Undone::Nothing) => {
                 SemanticNotice::new("undo", trogonai_harness_types::NoticeTone::Neutral, "Nothing to undo.")
             }
-            Err(UndoError::NotCaptured(path)) => {
-                tracker.discard_last();
-                SemanticNotice::new(
-                    "undo",
-                    trogonai_harness_types::NoticeTone::Warning,
-                    format!(
-                        "Cannot undo {}: its previous contents were never captured.",
-                        display(&path)
-                    ),
-                )
-            }
+            // `undo_last` already dropped this record, so the next /undo reaches the older one.
+            Err(UndoError::NotCaptured(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Warning,
+                format!(
+                    "Cannot undo {}: its previous contents were never captured.",
+                    display(&path)
+                ),
+            ),
             Err(UndoError::ChangedSince(path)) | Err(UndoError::Replaced(path)) => {
                 tracker.discard_last();
                 SemanticNotice::new(
@@ -2703,6 +2701,17 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
                     trogonai_harness_types::NoticeTone::Warning,
                     format!(
                         "Cannot undo {}: it changed since the change was made. Skipped it; run /undo again for the previous change.",
+                        display(&path)
+                    ),
+                )
+            }
+            Err(UndoError::Unverified(path)) => {
+                tracker.discard_last();
+                SemanticNotice::new(
+                    "undo",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    format!(
+                        "Cannot undo {}: what the change left there could not be checked, so a later edit cannot be ruled out. Skipped it; run /undo again for the previous change.",
                         display(&path)
                     ),
                 )
@@ -7897,7 +7906,6 @@ impl NativeAppRuntimeComposition<'_> {
         source: &SessionId,
         turn: trogonai_harness_session::fork::ForkTurn,
     ) -> Result<trogonai_harness_session::fork::SessionFork, String> {
-        self.change_tracker.lock().await.clear();
         let host = self.session_host();
         let snapshots = EntryRecoveredSnapshots {
             repair: &self.image_repair,
@@ -7912,6 +7920,8 @@ impl NativeAppRuntimeComposition<'_> {
             .await
             .map_err(|error| error.to_string())?;
         self.prepare_live_session_transition();
+        // Only once the fork exists, so a failed fork leaves the current session's history.
+        self.change_tracker.lock().await.clear();
         drop(
             self.writable
                 .lock()

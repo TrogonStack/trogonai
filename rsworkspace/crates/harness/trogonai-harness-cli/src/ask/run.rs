@@ -961,6 +961,52 @@ pub(crate) fn live_scope(
     }
 }
 
+/// The session change tracker a turn records into, bound to the publication it started in.
+///
+/// A turn can outlive the session it started in: a fresh session waits only so long for it
+/// before replacing the old one. Its changes belong to the old session's history, so once the
+/// publication generation has moved on the turn no longer reaches the tracker.
+#[derive(Clone)]
+pub struct TurnChangeTracker {
+    tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
+    publication: Arc<std::sync::atomic::AtomicU64>,
+    generation: u64,
+}
+
+impl TurnChangeTracker {
+    /// The tracker, for a turn that started while `publication` was at `generation`.
+    #[must_use]
+    pub const fn new(
+        tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
+        publication: Arc<std::sync::atomic::AtomicU64>,
+        generation: u64,
+    ) -> Self {
+        Self {
+            tracker,
+            publication,
+            generation,
+        }
+    }
+
+    /// The tracker, for a turn that is never replaced by another session.
+    #[must_use]
+    pub fn unbound(tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>) -> Self {
+        Self::new(tracker, Arc::default(), 0)
+    }
+
+    /// Locks the tracker, or `None` once the turn's session has been replaced.
+    ///
+    /// The generation is read under the lock, so a session transition that moves it before it
+    /// clears the tracker either sees this turn's record cleared or never sees it made.
+    pub async fn lock_current(&self) -> Option<futures_util::lock::MutexGuard<'_, ChangeTracker>> {
+        let guard = self.tracker.lock().await;
+        if self.publication.load(std::sync::atomic::Ordering::SeqCst) != self.generation {
+            return None;
+        }
+        Some(guard)
+    }
+}
+
 /// `signals` and `cancel` are the interactive worker's interrupt handles: the
 /// UI thread owns the other end and Ctrl-C must reach this turn, not a fresh
 /// [`WorkerRuntime`] / [`CancelToken`] created only for the ask composer.
@@ -979,7 +1025,7 @@ pub struct LiveTurnState {
     /// The interactive session's runtime state.
     pub session: Arc<Mutex<SessionRuntime>>,
     /// The file changes this session can take back, shared across its turns.
-    pub change_tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
+    pub change_tracker: TurnChangeTracker,
     /// The interactive session's MCP runtime cell.
     pub mcp: Arc<Mutex<Option<McpRuntime>>>,
     /// Leases on that MCP runtime, shared across turns.
@@ -1186,7 +1232,7 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     /// `Arc<Mutex<..>>` for the same reason [`Self::writable`] is.
     pub(crate) session: Arc<Mutex<SessionRuntime>>,
     /// The file changes this session can take back, when it keeps a change tracker.
-    pub(crate) tracker: Option<Arc<futures_util::lock::Mutex<ChangeTracker>>>,
+    pub(crate) tracker: Option<TurnChangeTracker>,
     pub(crate) skills_dir: PathBuf,
     /// The catalog retained at startup for skill-call preparation.
     pub(crate) retained_startup_skills: Option<RetainedStartupSkills>,

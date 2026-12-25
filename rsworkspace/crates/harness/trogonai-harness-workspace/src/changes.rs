@@ -158,16 +158,47 @@ enum EntryState {
     Absent,
     /// A regular file held these bytes.
     Contents(ContentHash),
+    /// Something that is not a readable file was there, such as a link that names nothing.
+    Occupied,
     /// The entry could not be read, so its later contents cannot be checked.
     Unobserved,
 }
 
 impl EntryState {
     async fn observe(files: &dyn FileSystem, path: &Path) -> Self {
-        match Preimage::capture(files, path).await {
+        let state = match Preimage::capture(files, path).await {
             Preimage::Absent => Self::Absent,
             Preimage::Contents(bytes) => Self::Contents(ContentHash::of(&bytes)),
             Preimage::Uncaptured => Self::Unobserved,
+        };
+        if state == Self::Absent {
+            return Self::unless_linked(files, path).await;
+        }
+        state
+    }
+
+    /// Nothing, unless a link is there.
+    ///
+    /// Reading follows links, so a link that names nothing reads as nothing at all, yet it is an
+    /// entry that an undo would write through or move over.
+    async fn unless_linked(files: &dyn FileSystem, path: &Path) -> Self {
+        match files.read_link(path).await {
+            Ok(None) => Self::Absent,
+            Ok(Some(_)) => Self::Occupied,
+            Err(_) => Self::Unobserved,
+        }
+    }
+
+    /// Whether `path` still holds this state, or why that cannot be said.
+    async fn check(&self, files: &dyn FileSystem, path: &Path) -> Result<(), UndoError> {
+        // Nothing recorded to compare with, so a later change cannot be ruled out.
+        if matches!(self, Self::Occupied | Self::Unobserved) {
+            return Err(UndoError::Unverified(path.to_path_buf()));
+        }
+        if Self::observe(files, path).await == *self {
+            Ok(())
+        } else {
+            Err(UndoError::ChangedSince(path.to_path_buf()))
         }
     }
 }
@@ -181,25 +212,13 @@ struct ObservedAfter {
 }
 
 impl ObservedAfter {
-    async fn is_current(&self, files: &dyn FileSystem) -> bool {
-        let current = match self.state {
-            EntryState::Unobserved => true,
-            EntryState::Absent => matches!(EntryState::observe(files, &self.path).await, EntryState::Absent),
-            EntryState::Contents(expected) => {
-                matches!(EntryState::observe(files, &self.path).await, EntryState::Contents(actual) if actual == expected)
-            }
-        };
-        current
-            && match &self.extra {
-                None => true,
-                Some((_path, EntryState::Unobserved)) => true,
-                Some((path, EntryState::Absent)) => {
-                    matches!(EntryState::observe(files, path).await, EntryState::Absent)
-                }
-                Some((path, EntryState::Contents(expected))) => {
-                    matches!(EntryState::observe(files, path).await, EntryState::Contents(actual) if actual == *expected)
-                }
-            }
+    /// Whether every path still holds what the change left there, or why it cannot be undone.
+    async fn check(&self, files: &dyn FileSystem) -> Result<(), UndoError> {
+        self.state.check(files, &self.path).await?;
+        match &self.extra {
+            Some((path, state)) => state.check(files, path).await,
+            None => Ok(()),
+        }
     }
 }
 
@@ -258,6 +277,10 @@ pub enum UndoError {
     /// The file changed again after the change was recorded, and it was left alone.
     #[error("{0} changed since the change was recorded, so it was left alone")]
     ChangedSince(PathBuf),
+    /// What the change left at this path was never read, so a later change cannot be ruled out
+    /// and it was left alone.
+    #[error("{0} could not be checked against what the change left there, so it was left alone")]
+    Unverified(PathBuf),
     /// The host refused.
     #[error(transparent)]
     Host(#[from] FsError),
@@ -352,16 +375,15 @@ impl ChangeTracker {
     ///
     /// [`UndoError::NotCaptured`] when the file's previous contents were never read,
     /// [`UndoError::Replaced`] when a moved entry is no longer what its new name holds,
-    /// [`UndoError::ChangedSince`] when the path changed again after the record was made, and
+    /// [`UndoError::ChangedSince`] when the path changed again after the record was made,
+    /// [`UndoError::Unverified`] when what the change left there was never read, and
     /// [`UndoError::Host`] when the host refuses.
     pub async fn undo_last(&mut self, files: &dyn FileSystem) -> Result<Undone, UndoError> {
         let Some(recorded) = self.stack.last_mut() else {
             return Ok(Undone::Nothing);
         };
-        if let Some(after) = &recorded.after
-            && !after.is_current(files).await
-        {
-            return Err(UndoError::ChangedSince(after.path.clone()));
+        if let Some(after) = &recorded.after {
+            after.check(files).await?;
         }
         let undone = take_back(files, &mut recorded.change, &mut recorded.after).await;
         if matches!(undone, Ok(_) | Err(UndoError::NotCaptured(_))) {

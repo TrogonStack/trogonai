@@ -569,3 +569,41 @@ fn a_tool_s_own_model_spend_counts_toward_the_turn() {
         assert_eq!((usage.input_tokens, usage.output_tokens), (Some(50), Some(37)));
     });
 }
+
+fn a_tracked_session_tracker() -> (
+    std::sync::Arc<futures_util::lock::Mutex<trogonai_harness_workspace::ChangeTracker>>,
+    std::sync::Arc<std::sync::atomic::AtomicU64>,
+) {
+    (
+        std::sync::Arc::new(futures_util::lock::Mutex::new(
+            trogonai_harness_workspace::ChangeTracker::new(),
+        )),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(3)),
+    )
+}
+
+#[test]
+fn a_turn_whose_session_was_replaced_records_nothing_on_the_next_sessions_tracker() {
+    with_ask_context(|ctx| {
+        let (tracker, publication) = a_tracked_session_tracker();
+        ctx.tracker = Some(crate::ask::run::TurnChangeTracker::new(
+            std::sync::Arc::clone(&tracker),
+            std::sync::Arc::clone(&publication),
+            3,
+        ));
+        let report = block_on(CommittedFilePublisher::publish(&*ctx, &a_committed_write()));
+        assert_eq!(report.tracker, SecondarySinkOutcome::Published);
+        assert_eq!(block_on(tracker.lock()).len(), 1, "the turn's own session records it");
+
+        // A fresh session replaced the one this turn started in, and cleared its history.
+        publication.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        block_on(tracker.lock()).clear();
+
+        let report = block_on(CommittedFilePublisher::publish(&*ctx, &a_committed_write()));
+        assert_eq!(report.tracker, SecondarySinkOutcome::Skipped);
+        assert!(
+            block_on(tracker.lock()).is_empty(),
+            "an old turn's change is not undoable from the new session"
+        );
+    });
+}

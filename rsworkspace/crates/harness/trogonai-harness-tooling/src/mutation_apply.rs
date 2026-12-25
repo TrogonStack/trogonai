@@ -4,7 +4,6 @@
 //! `mutation_commit`.
 
 use trogonai_harness_contracts::mutation::MutationOperation;
-use trogonai_harness_host::FileSystem;
 use trogonai_harness_text::FileChangePreview;
 use trogonai_harness_types::{FileIdentity, ToolLifecycleId, UnixMillis};
 use trogonai_harness_workspace::{ChangeTracker, FileChange, Preimage};
@@ -129,7 +128,7 @@ pub struct ChangeTrackerHandoff {
 
 impl ChangeTrackerHandoff {
     /// Records this committed change, with what it left behind, on `tracker`.
-    pub async fn record_change(&self, tracker: &mut ChangeTracker, files: &dyn FileSystem) {
+    pub async fn record_change(&self, tracker: &mut ChangeTracker, files: &dyn trogonai_harness_host::FileSystem) {
         let path = std::path::PathBuf::from(&self.raw_path);
         let previous = match &self.previous_content {
             Some(content) => Preimage::Contents(content.as_bytes().to_vec()),
