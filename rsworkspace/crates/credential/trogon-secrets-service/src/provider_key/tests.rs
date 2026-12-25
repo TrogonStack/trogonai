@@ -1,3 +1,5 @@
+mod openbao_tests;
+
 use std::num::NonZeroU16;
 
 use async_nats::jetstream;
