@@ -122,6 +122,48 @@ fn retention_class(promise: &Promise, now: i64, age_ms: i64) -> (&'static str, S
     (class, reason.to_owned())
 }
 
+#[derive(Deserialize)]
+struct ArchivePlan {
+    archive: Option<ArchiveRef>,
+    #[serde(default, rename = "alreadyArchived")]
+    already_archived: bool,
+    #[serde(default)]
+    blockers: Vec<Blocker>,
+}
+
+fn classify_archive_response(status: i32, body: &str) -> (&'static str, String) {
+    if status == 410 {
+        return ("deleted", "archived journal was deleted".to_owned());
+    }
+    // A dry-run refusal carries the blocker list needed by retention-report.
+    // Other non-success responses are transport or protocol failures.
+    if !(200..300).contains(&status) {
+        return (
+            "unknown",
+            format!("the engine did not plan an archive: status {status}"),
+        );
+    }
+    let Ok(plan) = serde_json::from_str::<ArchivePlan>(body) else {
+        return (
+            "unknown",
+            format!("the engine did not plan an archive: status {status}"),
+        );
+    };
+    if let Some(archive) = plan.archive.filter(|_| plan.already_archived) {
+        return match archive.state {
+            ArchiveState::Stored => ("archived", "journal is archived".to_owned()),
+            ArchiveState::Deleted => ("deleted", "archived journal was deleted".to_owned()),
+        };
+    }
+    match plan.blockers.first() {
+        None => (
+            "eligible",
+            "settled journal can be archived with promises archive".to_owned(),
+        ),
+        Some(blocker) => ("retain", super::retention::describe(blocker)),
+    }
+}
+
 /// Asks the engine whether a settled root's journal can be archived. Only the
 /// engine sees the references and child records that decide it.
 async fn archive_class(
@@ -129,56 +171,13 @@ async fn archive_class(
     id: &str,
     older_than_ms: i64,
 ) -> anyhow::Result<(&'static str, String)> {
-    #[derive(Deserialize)]
-    struct Plan {
-        archive: Option<ArchiveRef>,
-        #[serde(default, rename = "alreadyArchived")]
-        already_archived: bool,
-        #[serde(default)]
-        blockers: Vec<Blocker>,
-    }
     let env = source
         .request(
             ARCHIVE_CREATE_KIND,
             &serde_json::json!({ "id": id, "olderThanMs": older_than_ms, "dryRun": true }),
         )
         .await?;
-    if env.head.status == 410 {
-        return Ok(("deleted", "archived journal was deleted".to_owned()));
-    }
-    if !(200..300).contains(&env.head.status) {
-        return Ok((
-            "unknown",
-            format!(
-                "the engine did not plan an archive: status {}",
-                env.head.status
-            ),
-        ));
-    }
-    // The promise can settle, change or disappear between the two requests, so
-    // an answer that is not a plan is reported instead of assumed.
-    let Ok(plan) = serde_json::from_str::<Plan>(env.data.get()) else {
-        return Ok((
-            "unknown",
-            format!(
-                "the engine did not plan an archive: status {}",
-                env.head.status
-            ),
-        ));
-    };
-    if let Some(archive) = plan.archive.filter(|_| plan.already_archived) {
-        return Ok(match archive.state {
-            ArchiveState::Stored => ("archived", "journal is archived".to_owned()),
-            ArchiveState::Deleted => ("deleted", "archived journal was deleted".to_owned()),
-        });
-    }
-    Ok(match plan.blockers.first() {
-        None => (
-            "eligible",
-            "settled journal can be archived with promises archive".to_owned(),
-        ),
-        Some(blocker) => ("retain", super::retention::describe(blocker)),
-    })
+    Ok(classify_archive_response(env.head.status, env.data.get()))
 }
 
 pub(super) struct NatsSource {
@@ -417,7 +416,7 @@ pub async fn run_retention_report(a: RetentionReportArgs) -> anyhow::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use super::retention_class;
+    use super::{classify_archive_response, retention_class};
     use durable_nats::protocol::Promise;
     use std::collections::HashMap;
 
@@ -473,6 +472,33 @@ mod tests {
                 "eligible",
                 "settled root is older than the requested window",
             ),
+        );
+    }
+
+    #[test]
+    fn retention_report_preserves_archive_blockers_from_dry_run_refusal() {
+        let body = serde_json::json!({
+            "code": "run_not_archivable",
+            "message": "the run still has records that must be retained",
+            "blockers": [{
+                "reason": "live_reference",
+                "id": "child/0",
+                "by": "waiting-parent"
+            }],
+            "blockerCount": 1
+        });
+
+        assert_class(
+            classify_archive_response(409, &body.to_string()),
+            ("retain", "waiting-parent still refers to child/0"),
+        );
+    }
+
+    #[test]
+    fn retention_report_classifies_other_archive_errors_as_unknown() {
+        assert_class(
+            classify_archive_response(500, "server error"),
+            ("unknown", "the engine did not plan an archive: status 500"),
         );
     }
 }
