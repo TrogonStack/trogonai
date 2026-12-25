@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -530,8 +532,6 @@ async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_t
 
 #[cfg(unix)]
 fn script(dir: &std::path::Path, name: &str, body: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = dir.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
