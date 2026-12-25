@@ -164,7 +164,7 @@ impl ExecutionRuntime {
             () = async {
                 while let Some(report) = reports.recv().await {
                     match report.result {
-                        Err(_) => tracing::warn!(position = %report.stream_position, "scheduler event processing or settlement failed"),
+                        Err(error) => tracing::warn!(position = %report.stream_position, %error, "scheduler event processing or settlement failed"),
                         Ok(ProcessedOutcome::DurableFailure) => tracing::error!(position = %report.stream_position, "scheduler event recorded a durable failure"),
                         Ok(_) => {}
                     }

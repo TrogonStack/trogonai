@@ -18,6 +18,7 @@ pub mod not_found;
 pub mod object_store;
 pub mod processor;
 pub mod publish;
+pub mod read_consumer;
 pub mod stream_max_age;
 pub mod stream_sequence;
 pub mod strict_kv;
@@ -51,6 +52,7 @@ pub use object_store::NatsObjectStore;
 pub use object_store::{ClaimBucketBinding, ObjectStoreGet, ObjectStorePut};
 pub use processor::{HandlerVerdict, MessageHandler, PoisonReason, Processor, ProcessorError, RedeliveryPolicy};
 pub use publish::{PublishOutcome, publish_event};
+pub use read_consumer::ReadConsumer;
 pub use stream_max_age::StreamMaxAge;
 pub use stream_sequence::{consumer_sequence, delivery_count, stream_sequence};
 pub use strict_kv::{

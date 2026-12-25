@@ -59,3 +59,13 @@ pub(crate) const WAKE_MAX_ACK_PENDING: i64 = 256;
 /// How many stream events one trigger or wake pass processes before it leaves
 /// the rest to the next pass.
 pub(crate) const EVENT_BATCH: usize = 64;
+/// How long a pass waits for stream events when none are ready.
+pub(crate) const EVENT_POLL: Duration = Duration::from_millis(250);
+/// How long a running manager waits for stream events before it asks again.
+pub(crate) const EVENT_WAIT: Duration = Duration::from_secs(30);
+/// How long a running manager pauses between two waits.
+pub(crate) const EVENT_PAUSE: Duration = Duration::from_secs(1);
+
+/// How often the index is walked. Stream events settle an import as they arrive; the walk picks up
+/// an entry whose event was lost or whose step crashed.
+pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(30);

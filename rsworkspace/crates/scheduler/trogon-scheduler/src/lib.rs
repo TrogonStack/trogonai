@@ -19,6 +19,7 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod kv;
+pub mod leadership;
 pub mod nats;
 pub mod processor;
 mod projections;

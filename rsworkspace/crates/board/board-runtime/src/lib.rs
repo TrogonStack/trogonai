@@ -14,6 +14,8 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
+mod durable;
+mod event_reader;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;

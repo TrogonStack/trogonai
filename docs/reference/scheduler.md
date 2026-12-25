@@ -2,6 +2,9 @@
 
 The Rust library separates command handling, timer processing and queries.
 An embedding process runs one active execution processor and a wakeup recorder.
+Run them through `leadership::run_as_leader`, which holds a NATS lease so that
+only one process owns a scheduler store at a time. Every host of one account
+has to use the same lease.
 [Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) for a standalone
 host with the prefix `t3code.scheduler.v1` and the JetStream KV read model.
 

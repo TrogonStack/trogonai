@@ -22,7 +22,6 @@ trogon-nats = { workspace = true }
 trogon-scheduler = { workspace = true, features = ["command-host"] }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
-uuid = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
