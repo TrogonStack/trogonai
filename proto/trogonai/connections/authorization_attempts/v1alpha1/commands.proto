@@ -106,6 +106,17 @@ message RecordExchangeUnknown {
   trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
+// Exchanging or OutcomeUnknown, after the broker has durably staged the
+// credential. The staged material remains in secrets-service. This fact is a
+// durable handoff for the identity-probe worker and does not activate the
+// connection.
+message RecordAuthorizationCredentialStaged {
+  trogonai.connections.types.v1alpha1.AuthorizationAttemptId attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.secrets.v1alpha1.SecretVersionRef staged_bundle_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.PrincipalId initiating_principal = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
 // Exchanging or OutcomeUnknown, at most once, after the broker staged the bundle
 // and the trusted executor's identity probe observed the account through an
 // attempt-scoped staged resolve (ADR#0094 Decision 5). The phase does not

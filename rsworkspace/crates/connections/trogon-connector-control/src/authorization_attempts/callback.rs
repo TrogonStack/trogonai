@@ -568,6 +568,7 @@ where
                 self.settle_exchange(
                     &verified.attempt_id,
                     &connection_id,
+                    &request.session.principal_id,
                     response,
                     started_revision,
                     &request.delivery_id,
@@ -815,6 +816,7 @@ where
         &self,
         attempt_id: &types::AuthorizationAttemptId,
         connection_id: &types::ConnectionId,
+        initiating_principal: &str,
         response: exchange_v1::ExchangeAuthorizationCodeResponse,
         started_revision: u64,
         delivery_id: &str,
@@ -831,10 +833,40 @@ where
                     (Some(staged_secret_ref), Some(staged_bundle_ref))
                         if staged_bundle_ref.secret.as_option() == Some(&staged_secret_ref) =>
                     {
+                        let staged = attempts_v1::RecordAuthorizationCredentialStaged {
+                            attempt_id: attempt_id.clone().into(),
+                            staged_bundle_ref: staged_bundle_ref.clone().into(),
+                            initiating_principal: types::PrincipalId {
+                                value: initiating_principal.to_owned(),
+                            }
+                            .into(),
+                            resource_parent: self.parent.clone().into(),
+                        };
+                        let command_id = self.command_id("credential-staged", &attempt_id.value, delivery_id)?;
+                        let stream_revision = match self
+                            .store
+                            .transition_attempt(
+                                command_id,
+                                AttemptTransition::RecordCredentialStaged(staged),
+                                started_revision,
+                            )
+                            .await
+                        {
+                            Ok(revision) => revision,
+                            Err(error) => match self
+                                .store
+                                .recover_attempt_command(&self.parent, &attempt_id.value, command_id)
+                                .await
+                            {
+                                Ok(Some(revision)) => revision,
+                                Ok(None) => return Err(CallbackError::Unavailable(error.to_string())),
+                                Err(_) => return Err(CallbackError::Unavailable(error.to_string())),
+                            },
+                        };
                         Ok(CallbackReply::Claimed(ClaimedCallback {
                             attempt_id: attempt_id.clone(),
                             connection_id: connection_id.clone(),
-                            stream_revision: started_revision,
+                            stream_revision,
                             outcome: CallbackOutcome::ExchangeStaged { staged_bundle_ref },
                         }))
                     }

@@ -55,6 +55,7 @@ pub mod __buffa {
         reg.register_json_any(super::__CLAIM_O_AUTH_CALLBACK_JSON_ANY);
         reg.register_json_any(super::__START_CODE_EXCHANGE_JSON_ANY);
         reg.register_json_any(super::__RECORD_EXCHANGE_UNKNOWN_JSON_ANY);
+        reg.register_json_any(super::__RECORD_AUTHORIZATION_CREDENTIAL_STAGED_JSON_ANY);
         reg.register_json_any(super::__CAPTURE_GRANTED_AUTHORITY_JSON_ANY);
         reg.register_json_any(super::__COMPLETE_AUTHORIZATION_JSON_ANY);
         reg.register_json_any(super::__FAIL_AUTHORIZATION_JSON_ANY);
@@ -68,6 +69,7 @@ pub mod __buffa {
         reg.register_json_any(super::__CALLBACK_EXCHANGE_STAGED_JSON_ANY);
         reg.register_json_any(super::__CALLBACK_FAILED_JSON_ANY);
         reg.register_json_any(super::__AUTHORIZATION_ATTEMPT_EVENT_JSON_ANY);
+        reg.register_json_any(super::__AUTHORIZATION_CREDENTIAL_STAGED_JSON_ANY);
         reg.register_json_any(super::__AUTHORIZATION_BEGUN_JSON_ANY);
         reg.register_json_any(super::__O_AUTH_CALLBACK_CLAIMED_JSON_ANY);
         reg.register_json_any(super::__CODE_EXCHANGE_STARTED_JSON_ANY);
