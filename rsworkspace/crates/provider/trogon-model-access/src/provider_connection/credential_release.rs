@@ -17,6 +17,7 @@ use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
+use super::authentication::{RefusedAuthenticationError, executable_authentication};
 use super::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use super::commands::{ProviderConnectionState, ProviderConnectionValidationError, validate_state};
 use super::managed_route::configuration_supports_scheme;
@@ -215,6 +216,8 @@ pub enum ModelCredentialReleaseError {
     IneligibleBinding,
     #[error("provider binding does not use a stored API key scheme supported for its provider and protocol")]
     UnsupportedAuthentication,
+    #[error(transparent)]
+    RefusedAuthentication(#[from] RefusedAuthenticationError),
     #[error("approved destination differs from the provider connection endpoint")]
     DestinationMismatch,
     #[error("outbound request already supplies a credential or host header")]
@@ -225,8 +228,6 @@ pub enum ModelCredentialReleaseError {
     InvalidApiKeyHeader,
     #[error("released credential cannot be used in an x-goog-api-key header")]
     InvalidGoogleApiKeyHeader,
-    #[error("released credential cannot be used in a Splunk HEC authorization header")]
-    InvalidHecHeader,
     #[error("released credential expired before provider request send")]
     RequestExpired,
     #[error("no credential mapping matches the admitted provider connection and binding")]
@@ -558,7 +559,6 @@ enum CredentialPresentation {
     Bearer,
     XApiKey,
     XGoogApiKey,
-    HecToken,
 }
 
 impl CredentialPresentation {
@@ -571,7 +571,6 @@ impl CredentialPresentation {
             Self::Bearer => "authorization",
             Self::XApiKey => "x-api-key",
             Self::XGoogApiKey => "x-goog-api-key",
-            Self::HecToken => "authorization",
         })
     }
 
@@ -584,7 +583,6 @@ impl CredentialPresentation {
         match self {
             Self::Bearer => HeaderValue::try_from(format!("Bearer {value}")),
             Self::XApiKey | Self::XGoogApiKey => HeaderValue::try_from(value),
-            Self::HecToken => HeaderValue::try_from(format!("Splunk {value}")),
         }
         .map_err(|_| self.invalid_header())
     }
@@ -594,7 +592,6 @@ impl CredentialPresentation {
             Self::Bearer => ModelCredentialReleaseError::InvalidBearerHeader,
             Self::XApiKey => ModelCredentialReleaseError::InvalidApiKeyHeader,
             Self::XGoogApiKey => ModelCredentialReleaseError::InvalidGoogleApiKeyHeader,
-            Self::HecToken => ModelCredentialReleaseError::InvalidHecHeader,
         }
     }
 }
@@ -603,32 +600,20 @@ fn stored_api_key<'a>(
     configuration: &v1alpha1::ProviderConnectionConfiguration,
     binding: &'a v1alpha1::CredentialBinding,
 ) -> Result<(&'a v1alpha1::SecretRef, CredentialPresentation), ModelCredentialReleaseError> {
+    let authentication = executable_authentication(binding.configuration.as_option())?;
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
-    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication)) = binding
-        .configuration
-        .as_option()
-        .and_then(|configuration| configuration.authentication.as_ref())
-    else {
-        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
-    };
     let scheme = authentication.authorization.as_known();
     let presentation = match scheme {
         Some(v1alpha1::AuthorizationScheme::BearerToken) => CredentialPresentation::Bearer,
         Some(v1alpha1::AuthorizationScheme::XApiKey) => CredentialPresentation::XApiKey,
         Some(v1alpha1::AuthorizationScheme::XGoogApiKey) => CredentialPresentation::XGoogApiKey,
-        Some(v1alpha1::AuthorizationScheme::HecToken) => CredentialPresentation::HecToken,
-        // Cloudflare AI Gateway lands here: one secret cannot name both the gateway token
-        // and the provider key, so it has no presentation.
+        // HEC has no model protocol. Cloudflare AI Gateway needs a gateway token and a
+        // provider key, and one secret cannot name both.
         _ => return Err(ModelCredentialReleaseError::UnsupportedAuthentication),
     };
-    // HEC has no reviewed route to match. Custody inventory and route admission refuse it.
-    let has_reviewed_routes = matches!(
-        presentation,
-        CredentialPresentation::Bearer | CredentialPresentation::XApiKey | CredentialPresentation::XGoogApiKey
-    );
-    if has_reviewed_routes && !configuration_supports_scheme(configuration, scheme) {
+    if !configuration_supports_scheme(configuration, scheme) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
     if names_vertex_protocol(configuration) {

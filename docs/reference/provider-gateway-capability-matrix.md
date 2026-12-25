@@ -160,9 +160,9 @@ Messages route and the reviewed Gemini `generateContent` route in
 | Authentication method | Current status | Current runtime scope | Work required |
 | --- | --- | --- | --- |
 | Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel`, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
-| Subscription | `Authoring only` | Provider-management authoring preserves a client-owned subscription choice | Define client-owned subscription forwarding and provider-specific lifecycle without platform-token fallback |
-| Passthrough | `Authoring only` | Provider-management authoring preserves caller credential forwarding | Authenticate the caller, forward only the permitted credential and prove omission, mismatch and revocation behavior |
-| No authentication | `Authoring only` | Binding validation permits no credential only for a deployment-local endpoint shape | Define the approved no-auth endpoint policy or narrow the advertised capability, then prove egress and no-injection behavior |
+| Subscription | `Authoring only` | Provider-management authoring preserves a client-owned subscription choice. No credential binding can express it | Add a binding contract and an ingress for the client credential, then define provider-specific subscription identity and refresh ownership without platform-token fallback |
+| Passthrough | `Authoring only` | A gateway-only binding can record it. Managed execution [refuses it by name](#refused-binding-authentication) | Add an ingress that authenticates the caller and accepts its provider credential, forward only the permitted credential and prove omission, mismatch and revocation behavior |
+| No authentication | `Authoring only` | A binding can record it for a deployment-local endpoint or a gateway-only connection. Managed execution [refuses both by name](#refused-binding-authentication) | Resolve `endpoint_id` through deployment authority, review a provider and protocol for that endpoint, add a validation probe and receipt, then prove egress and no-injection behavior |
 | Federation | `Authoring only` | Federation configuration can be authored, including provider-specific setup data | Select supported federation profiles, implement token exchange or signing and prove audience, region, rotation and custody rules |
 | Managed OAuth 2.0 | `Authoring only` | Connection references and presentations are represented for authoring | Implement typed delegated binding, live authorization-generation checks, consent, token-set custody, refresh, disconnect and model-route activation |
 
@@ -172,6 +172,20 @@ or model-route activation.
 Personal OpenAI Responses and Anthropic Messages OAuth flows remain separate
 runtime paths and do not change the managed status above.
 
+### Refused binding authentication
+
+A managed driver executes one credential binding authentication, a stored API
+key. Every other binding the contract can record is refused with its own
+`RefusedAuthenticationError` reason: deployment-local no-credential, and gateway
+configured key, override key, passthrough and no-authentication. Operator
+registration refuses these before reading a custody record, and credential
+release refuses them before asking for a key, so none of them can be served with
+a platform-held key. The signed-in registration RPC builds only stored-key
+bindings.
+
+The rule is in
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/authentication.rs`.
+
 ## Authorization schemes
 
 | Authorization scheme | Current status | Current managed use | Work required |
@@ -179,7 +193,7 @@ runtime paths and do not change the managed status above.
 | Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel` | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
 | `x-api-key` | `MVP runtime` | Anthropic Messages uses a sensitive `x-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to other compatible providers |
 | `x-goog-api-key` | `MVP runtime` | Gemini `generateContent` uses a sensitive `x-goog-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence. Google `generateContent` and `rawPredict` remain refused until their provider compatibility is approved |
-| HEC token | `Not applicable` | Typed release can present `Authorization: Splunk <value>`, but HEC ingests event envelopes or raw telemetry and has no model protocol, model catalog or Session response contract. Managed model admission remains refused | Keep HEC in a separate event-ingestion integration. Do not add it to the managed model matrix without a distinct product contract |
+| HEC token | `Not applicable`, refused | None. HEC ingests event envelopes or raw telemetry and has no model protocol, model catalog or Session response contract. Credential release and managed model admission refuse it | Keep HEC in a separate event-ingestion integration. Do not add it to the managed model matrix without a distinct product contract |
 | Cloudflare AI Gateway | `Not implemented`, refused | None. Credential release, validation, Session admission and the gateway operator command refuse it | Add a binding that names both secrets, then endpoint policy, custody, driver and evidence as listed under [Cloudflare AI Gateway boundary](#cloudflare-ai-gateway-boundary) |
 
 The authorization enum in
@@ -195,13 +209,11 @@ presence in this table does not admit a provider route.
 | Bearer token | `Authorization: Bearer <value>` |
 | `x-api-key` | `x-api-key: <value>` |
 | `x-goog-api-key` | `x-goog-api-key: <value>` |
-| HEC token | `Authorization: Splunk <value>` |
 
 Custody inventory resolves a stored key only when the connection names one
 reviewed provider and protocol that accept its scheme. Credential release
-repeats that check for bearer, `x-api-key`, `x-goog-api-key` and Cloudflare AI
-Gateway before it contacts custody, so a Cloudflare gateway token is never
-requested. For every scheme it presents, release then refuses material that is not
+repeats that check before it contacts custody, so neither an HEC token nor a
+Cloudflare gateway token is ever requested. For every scheme it presents, release then refuses material that is not
 printable ASCII without spaces, the same rule enrollment applies. These refusals
 are covered locally and are not hosted provider evidence.
 
@@ -211,9 +223,8 @@ Splunk HEC is an event-ingestion API, not a model-provider protocol. Its
 `Authorization: Splunk <token>` header is useful for a separate telemetry
 integration, but its event and raw-body endpoints, acknowledgement polling and
 metadata rules do not define a model request or response. The managed model
-gateway therefore refuses HEC routes even though the typed release layer keeps
-the wire presentation available for a future event integration. HEC remains a
-separate integration decision.
+gateway therefore refuses HEC routes, and credential release has no HEC
+presentation. HEC remains a separate integration decision.
 
 ### Cloudflare AI Gateway boundary
 
@@ -338,11 +349,11 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 
 - [x] Replace bearer-only extraction with a typed credential presentation and release plan for bearer and `x-api-key`.
 - [x] Wire `x-api-key` through the typed release layer and local custody inventory tests.
-- [x] Define and test exact injection behavior for `x-goog-api-key` and HEC.
+- [x] Define and test exact injection behavior for `x-goog-api-key`.
 - [x] Refuse Cloudflare AI Gateway at credential release before custody is contacted.
 - [x] Add the reviewed Anthropic Messages static enrollment policy for `x-api-key`.
 - [x] Admit `x-api-key` and `x-goog-api-key` through compatible custody inventory, enrollment and provider drivers.
-- [x] Keep HEC outside managed model-route admission. Its typed release presentation remains available only for a future event-ingestion integration.
+- [x] Keep HEC outside managed model-route admission and refuse it at credential release before custody is contacted.
 - [ ] Decide whether to build the two-key Cloudflare AI Gateway mode described under [Cloudflare AI Gateway boundary](#cloudflare-ai-gateway-boundary).
 - [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
@@ -351,7 +362,6 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Prove that custody refuses a rotated key for bearer, `x-api-key` and `x-goog-api-key`, through the managed Session and against OpenBao.
 - [x] Map deleted or destroyed OpenBao static versions to fail-closed outcomes across release (explicit `VersionUnreadable` denial), refresh (`Denied`), and candidate-material reconciliation (`Integrity` while recording `Unavailable`).
 - [ ] Implement validated rotation behind one secret reference. Enrollment records only the first version of a key, so a replaced key is refused and never becomes releasable.
-- [ ] Enforce provider and protocol compatibility at release for HEC once it has a reviewed route. Custody inventory and route admission refuse it until then.
 
 ### Authentication modes
 

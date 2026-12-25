@@ -1,4 +1,4 @@
-use buffa::{EnumValue, MessageField};
+use buffa::{EnumValue, Message, MessageField};
 use nkeys::{KeyPair, XKey};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -8,6 +8,8 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use super::*;
+use v1alpha1::credential_binding_configuration::Authentication;
+use v1alpha1::gateway_authentication::Mode;
 use v1alpha1::{AuthorizationScheme as Scheme, ProviderProtocol as Protocol};
 
 #[test]
@@ -918,4 +920,78 @@ fn accepts_a_valid_gemini_stream_through_gateway_response_validators() {
         validators.push(chunk).unwrap();
     }
     validators.finish().unwrap();
+}
+
+#[test]
+fn registration_preview_names_the_refused_authentication_before_any_custody_read() {
+    let gateway = |mode| {
+        Authentication::Gateway(Box::new(v1alpha1::GatewayAuthentication {
+            authorization: None,
+            mode: Some(mode),
+        }))
+    };
+    let cases = [
+        (
+            RefusedAuthenticationError::DeploymentNoCredential,
+            v1alpha1::ProviderAccessScope::Managed,
+            Authentication::DeploymentNoCredential(Box::default()),
+        ),
+        (
+            RefusedAuthenticationError::GatewayPassthrough,
+            v1alpha1::ProviderAccessScope::GatewayOnly,
+            gateway(Mode::Passthrough(Box::default())),
+        ),
+        (
+            RefusedAuthenticationError::GatewayNoAuthentication,
+            v1alpha1::ProviderAccessScope::GatewayOnly,
+            gateway(Mode::NoAuthentication(Box::default())),
+        ),
+    ];
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let connection_id = ProviderConnectionId::parse("connection-1").unwrap();
+    let route = Route {
+        tenant: tenant.clone(),
+        binding: ModelCredentialBinding::new(
+            tenant,
+            connection_id.clone(),
+            CredentialBindingId::parse("binding-1").unwrap(),
+        ),
+        connection_id,
+        model: "gpt-4.1".into(),
+    };
+
+    for (refusal, scope, authentication) in cases {
+        let mut configuration = crate::test_registration::configuration();
+        configuration.access_scope = EnumValue::from(scope);
+        if refusal == RefusedAuthenticationError::DeploymentNoCredential {
+            configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+                endpoint: Some(v1alpha1::provider_endpoint::Endpoint::DeploymentLocal(Box::new(
+                    v1alpha1::DeploymentLocalEndpoint {
+                        endpoint_id: "local-model".to_owned(),
+                    },
+                ))),
+            });
+        }
+        let mut registration = crate::test_registration::registration_with_configuration(configuration);
+        let mut binding = crate::test_registration::binding();
+        let mut binding_configuration = crate::test_registration::binding_configuration();
+        binding_configuration.authentication = Some(authentication);
+        binding.configuration_bytes = binding_configuration.encode_to_vec();
+        binding.configuration_digest =
+            MessageField::some(crate::test_registration::digest_for(&binding.configuration_bytes));
+        binding.configuration = MessageField::some(binding_configuration);
+        registration.initial_binding = MessageField::some(binding);
+        let command = RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
+            registration: registration.into(),
+        })
+        .unwrap();
+
+        assert!(
+            matches!(
+                route.preview_registration(&command),
+                Err(PendingRouteError::RefusedAuthentication(actual)) if actual == refusal
+            ),
+            "{refusal:?}"
+        );
+    }
 }

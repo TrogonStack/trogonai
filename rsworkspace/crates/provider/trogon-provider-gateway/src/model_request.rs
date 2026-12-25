@@ -24,7 +24,8 @@ use trogon_model_access::provider_connection::transport::{
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
 use trogon_model_access::provider_connection::validator::Endpoint;
 use trogon_model_access::provider_connection::{
-    anthropic, bedrock, chat_completions, configuration_supports_scheme, google,
+    RefusedAuthenticationError, anthropic, bedrock, chat_completions, configuration_supports_scheme,
+    executable_authentication, google,
 };
 use trogon_nats::NatsConfig;
 use trogon_provider_gateway::operator::{OperatorError, connect_operator, validate_nats_security};
@@ -70,6 +71,8 @@ pub(crate) enum PendingRouteError {
     InvalidRegistration,
     #[error(transparent)]
     Settings(#[from] ModelRequestError),
+    #[error(transparent)]
+    RefusedAuthentication(#[from] RefusedAuthenticationError),
     #[error("the registration does not match the approved custody mapping")]
     CredentialMappingDenied,
 }
@@ -84,6 +87,8 @@ impl Route {
         }
         let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
             .map_err(|_| PendingRouteError::InvalidRegistration)?;
+        // Refused here so no custody record is read for a binding that cannot be served.
+        check_pending_authentication(&pending)?;
         Ok(pending)
     }
 
@@ -92,6 +97,7 @@ impl Route {
         pending: &ProviderConnectionState,
         mappings: &ModelCredentialMappings,
     ) -> Result<(), PendingRouteError> {
+        check_pending_authentication(pending)?;
         let uri = configured_uri(pending, &self.model, true)?;
         let Some(state_v1::state::State::Present(connection)) = pending.state.as_ref() else {
             return Err(PendingRouteError::Settings(ModelRequestError::RouteDenied));
@@ -106,6 +112,22 @@ impl Route {
             .verify_pending_binding(&self.binding, pending, &uri)
             .map_err(|_| PendingRouteError::CredentialMappingDenied)
     }
+}
+
+fn check_pending_authentication(pending: &ProviderConnectionState) -> Result<(), RefusedAuthenticationError> {
+    let Some(state_v1::state::State::Present(connection)) = pending.state.as_ref() else {
+        return Ok(());
+    };
+    let pending_bindings = connection
+        .bindings
+        .iter()
+        .filter(|binding| binding.lifecycle.as_known() == Some(v1alpha1::CredentialBindingLifecycle::Pending));
+    for binding in pending_bindings {
+        if let Some(binding) = binding.binding.as_option() {
+            executable_authentication(binding.configuration.as_option())?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) enum CredentialSource {
@@ -637,11 +659,7 @@ fn configured_driver_supports_binding(
     else {
         return false;
     };
-    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication)) = binding
-        .configuration
-        .as_option()
-        .and_then(|configuration| configuration.authentication.as_ref())
-    else {
+    let Ok(authentication) = executable_authentication(binding.configuration.as_option()) else {
         return false;
     };
     configuration_supports_scheme(configuration, authentication.authorization.as_known())

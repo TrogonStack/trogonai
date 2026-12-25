@@ -21,6 +21,7 @@ use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as stat
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use self::constants::MAX_TENANT_ENTRIES;
+use super::authentication::executable_authentication;
 use super::commands::domain::Sha256Digest;
 use super::commands::{ProviderConnectionState, validate_state};
 use super::constants::{CUSTODY_PREFIX, CUSTODY_STREAM, CUSTODY_SUBJECTS, MAX_CUSTODY_RECORD_BYTES};
@@ -191,13 +192,8 @@ impl ProviderCustodyInventory {
                     .is_some_and(|id| id.value == binding.binding_id().as_str())
             })
             .ok_or(CustodyInventoryError::Denied)?;
-        let auth = candidate
-            .configuration
-            .as_option()
-            .and_then(|config| config.authentication.as_ref());
-        let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(key)) = auth else {
-            return Err(denied);
-        };
+        let key = executable_authentication(candidate.configuration.as_option())
+            .map_err(|_| CustodyInventoryError::Denied)?;
         if !configuration_supports_scheme(config, key.authorization.as_known()) {
             return Err(denied);
         }

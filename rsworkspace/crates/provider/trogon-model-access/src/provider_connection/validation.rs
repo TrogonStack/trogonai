@@ -22,6 +22,7 @@ use trogonai_proto::{
     model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1},
 };
 
+use super::authentication::executable_authentication;
 use super::commands::{
     ActivateProviderConnection, ProviderConnectionState,
     domain::{
@@ -546,11 +547,7 @@ fn responses_route(
         .find(|state| state.lifecycle.as_known() == Some(binding_lifecycle))?
         .binding
         .as_option()?;
-    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) =
-        binding.configuration.as_option()?.authentication.as_ref()?
-    else {
-        return None;
-    };
+    let authentication = executable_authentication(binding.configuration.as_option()).ok()?;
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
         || !match (provider, protocol) {
             ("openai", v1alpha1::ProviderProtocol::OpenaiResponses) => true,

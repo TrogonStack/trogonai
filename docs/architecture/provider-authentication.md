@@ -20,7 +20,10 @@ The current local route slice covers stored credentials for OpenAI Responses,
 OpenAI Chat Completions, Anthropic Messages, Gemini `generateContent`, Bedrock
 Converse and Bedrock `InvokeModel`. Subscription, passthrough,
 no-authentication, federation and managed OAuth remain authoring choices until
-their typed runtime and acceptance evidence are added.
+their typed runtime and acceptance evidence are added. A credential binding can
+already record no-credential and gateway authentication, and the runtime
+[refuses each one by name](../reference/provider-gateway-capability-matrix.md#refused-binding-authentication)
+instead of substituting a stored key.
 
 This explanation builds on [provider credential custody](provider-credential-custody.md)
 and the draft designs in [model access](../adr/0032-model-route-and-credential-binding.md),

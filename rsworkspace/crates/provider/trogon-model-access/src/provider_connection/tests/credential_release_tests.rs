@@ -20,8 +20,11 @@ use trogon_std::time::FixedEpochClock;
 use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 use v1alpha1::ProviderProtocol as Protocol;
+use v1alpha1::credential_binding_configuration::Authentication;
+use v1alpha1::gateway_authentication::Mode;
 
 use super::*;
+use crate::provider_connection::RefusedAuthenticationError;
 use crate::provider_connection::credential_release::{
     AuthorizedModelRequest, ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappingError,
     ModelCredentialMappings, ModelCredentialRelease, ModelCredentialReleaseError, ModelCredentialValidation,
@@ -66,7 +69,7 @@ fn stored_registration(
 }
 
 /// The provider and protocol a scheme is reviewed for. Schemes without a reviewed
-/// route keep the OpenAI fixture, so only their wire presentation is exercised.
+/// route keep the OpenAI fixture, which release must refuse.
 fn reviewed_route(scheme: v1alpha1::AuthorizationScheme) -> (&'static str, v1alpha1::ProviderProtocol) {
     match scheme {
         v1alpha1::AuthorizationScheme::XApiKey => ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
@@ -320,59 +323,46 @@ async fn applies_an_x_api_key_only_to_the_approved_provider_request() {
 }
 
 #[tokio::test]
-async fn applies_provider_specific_authorization_headers_without_fallback() {
-    for (scheme, header, expected) in [
-        (
-            v1alpha1::AuthorizationScheme::XGoogApiKey,
-            "x-goog-api-key",
-            "provider-key",
-        ),
-        (
-            v1alpha1::AuthorizationScheme::HecToken,
-            "authorization",
-            "Splunk provider-key",
-        ),
-    ] {
-        let pinned = pinned_binding(tenant(), "binding-1");
-        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
-        let state = active(&registration);
-        let mappings =
-            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
-                .unwrap();
-        let fake = FakeSecretsService::new();
-        let service = release_service(&fake, mappings);
-        let fixture = SecretString::new("provider-key").unwrap();
-        fake.script(FakeOutcome::release(
-            fixture,
-            UNIX_EPOCH + Duration::from_secs(NOW + 30),
-            0,
-        ));
-        let approved = "https://model-provider.example:8443/v1/responses"
-            .parse::<Uri>()
-            .unwrap();
-        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
-        let request = service
-            .authorize_request(&pinned, &state, &approved, correlation_id(), request)
-            .await
-            .unwrap()
-            .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
-            .unwrap();
+async fn applies_an_x_goog_api_key_without_a_bearer_fallback() {
+    const PROVIDER_KEY: &str = "provider-key";
+    let scheme = v1alpha1::AuthorizationScheme::XGoogApiKey;
+    let header = "x-goog-api-key";
+    let expected = PROVIDER_KEY;
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
+    let state = active(&registration);
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, mappings);
+    let fixture = SecretString::new(PROVIDER_KEY).unwrap();
+    fake.script(FakeOutcome::release(
+        fixture,
+        UNIX_EPOCH + Duration::from_secs(NOW + 30),
+        0,
+    ));
+    let approved = "https://model-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+    let request = service
+        .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+        .await
+        .unwrap()
+        .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
+        .unwrap();
 
-        let value = request.headers().get(header).unwrap();
-        assert!(value.is_sensitive(), "{scheme:?}");
-        assert_eq!(value.to_str().unwrap(), expected, "{scheme:?}");
-        assert!(request.headers().get(HOST_HEADER).is_none(), "{scheme:?}");
-        if header != "authorization" {
-            assert!(request.headers().get(AUTHORIZATION).is_none(), "{scheme:?}");
-        }
-        let observed = fake.received();
-        assert_eq!(observed.len(), 1, "{scheme:?}");
-        assert_eq!(
-            observed[0].request().location.as_option().unwrap().value,
-            Some(Value::Header(header.to_owned())),
-            "{scheme:?}"
-        );
-    }
+    let value = request.headers().get(header).unwrap();
+    assert!(value.is_sensitive());
+    assert_eq!(value.to_str().unwrap(), expected);
+    assert!(request.headers().get(HOST_HEADER).is_none());
+    assert!(request.headers().get(AUTHORIZATION).is_none());
+    let observed = fake.received();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(
+        observed[0].request().location.as_option().unwrap().value,
+        Some(Value::Header(header.to_owned()))
+    );
 }
 
 #[tokio::test]
@@ -418,44 +408,79 @@ async fn hec_and_cloudflare_reject_caller_credentials_before_custody_release() {
 }
 
 #[tokio::test]
-async fn rejects_invalid_bytes_for_provider_specific_authorization_headers() {
-    for scheme in [
+async fn rejects_invalid_bytes_for_an_x_goog_api_key_header() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = stored_registration(
+        "https://model-provider.example:8443/v1",
+        CUSTODY_REF,
         v1alpha1::AuthorizationScheme::XGoogApiKey,
-        v1alpha1::AuthorizationScheme::HecToken,
+    );
+    let state = active(&registration);
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, mappings);
+    for material in ["invalid\ncredential", " ", "padded ", "two words", "k\u{e9}y"] {
+        let fixture = SecretString::new(material).unwrap();
+        fake.script(FakeOutcome::release(
+            fixture,
+            UNIX_EPOCH + Duration::from_secs(NOW + 30),
+            0,
+        ));
+        let approved = "https://model-provider.example:8443/v1/responses"
+            .parse::<Uri>()
+            .unwrap();
+        let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
+        let result = service
+            .authorize_request(&pinned, &state, &approved, correlation_id(), request)
+            .await;
+        assert!(
+            matches!(result, Err(ModelCredentialReleaseError::InvalidGoogleApiKeyHeader)),
+            "{material:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_hec_token_is_never_requested_from_custody() {
+    for (provider, protocol) in [
+        ("openai", Protocol::OpenaiChatCompletions),
+        ("openai", Protocol::OpenaiResponses),
+        ("anthropic", Protocol::AnthropicMessages),
+        ("google-gemini", Protocol::GeminiGenerateContent),
+        ("bedrock", Protocol::BedrockConverse),
+        ("unreviewed", Protocol::OpenaiResponses),
     ] {
-        let pinned = pinned_binding(tenant(), "binding-1");
-        let registration = stored_registration("https://model-provider.example:8443/v1", CUSTODY_REF, scheme);
-        let state = active(&registration);
-        let mappings =
-            ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))])
-                .unwrap();
-        let fake = FakeSecretsService::new();
-        let service = release_service(&fake, mappings);
-        for material in ["invalid\ncredential", " ", "padded ", "two words", "k\u{e9}y"] {
-            let fixture = SecretString::new(material).unwrap();
-            fake.script(FakeOutcome::release(
-                fixture,
-                UNIX_EPOCH + Duration::from_secs(NOW + 30),
-                0,
-            ));
-            let approved = "https://model-provider.example:8443/v1/responses"
-                .parse::<Uri>()
-                .unwrap();
-            let request = Request::post(approved.clone()).body(Body::empty()).unwrap();
-            let result = service
-                .authorize_request(&pinned, &state, &approved, correlation_id(), request)
-                .await;
-            let expected = match scheme {
-                v1alpha1::AuthorizationScheme::XGoogApiKey => {
-                    matches!(result, Err(ModelCredentialReleaseError::InvalidGoogleApiKeyHeader))
-                }
-                v1alpha1::AuthorizationScheme::HecToken => {
-                    matches!(result, Err(ModelCredentialReleaseError::InvalidHecHeader))
-                }
-                _ => false,
-            };
-            assert!(expected, "{scheme:?} {material:?}");
-        }
+        let fixture = ManagedRelease::for_registration(routed_registration(
+            "https://model-provider.example:8443/v1",
+            CUSTODY_REF,
+            v1alpha1::AuthorizationScheme::HecToken,
+            provider,
+            &[protocol],
+        ));
+        let result = fixture
+            .authorize(
+                &active(&fixture.registration),
+                &approved_uri(),
+                post_to(&approved_uri()),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ModelCredentialReleaseError::UnsupportedAuthentication)),
+            "{provider} {protocol:?}"
+        );
+        assert!(
+            matches!(
+                fixture.mappings().verify_pending_binding(
+                    &fixture.pinned,
+                    &pending(&fixture.registration),
+                    &approved_uri(),
+                ),
+                Err(ModelCredentialReleaseError::UnsupportedAuthentication)
+            ),
+            "{provider} {protocol:?}"
+        );
+        assert!(fixture.fake.received().is_empty(), "{provider} {protocol:?}");
     }
 }
 
@@ -1442,5 +1467,121 @@ async fn no_scheme_releases_a_key_for_a_vertex_protocol() {
             );
             assert!(fixture.fake.received().is_empty(), "{scheme:?} {protocol:?}");
         }
+    }
+}
+
+/// Every binding the contract can record without a stored key, in the scope and
+/// endpoint shape the contract requires for it.
+fn unexecutable_registrations() -> Vec<(RefusedAuthenticationError, v1alpha1::ProviderConnectionRegistration)> {
+    let secret_ref = || {
+        MessageField::some(v1alpha1::SecretRef {
+            value: CUSTODY_REF.to_owned(),
+        })
+    };
+    let gateway = |mode, authorization: Option<v1alpha1::AuthorizationScheme>| {
+        Authentication::Gateway(Box::new(v1alpha1::GatewayAuthentication {
+            authorization: authorization.map(EnumValue::from),
+            mode: Some(mode),
+        }))
+    };
+    let bearer = Some(v1alpha1::AuthorizationScheme::BearerToken);
+    [
+        (
+            RefusedAuthenticationError::DeploymentNoCredential,
+            Authentication::DeploymentNoCredential(Box::default()),
+        ),
+        (
+            RefusedAuthenticationError::GatewayConfiguredKey,
+            gateway(
+                Mode::ConfiguredKey(Box::new(v1alpha1::GatewayConfiguredKey {
+                    secret_ref: secret_ref(),
+                })),
+                bearer,
+            ),
+        ),
+        (
+            RefusedAuthenticationError::GatewayOverrideKey,
+            gateway(
+                Mode::OverrideKey(Box::new(v1alpha1::GatewayOverrideKey {
+                    secret_ref: secret_ref(),
+                })),
+                bearer,
+            ),
+        ),
+        (
+            RefusedAuthenticationError::GatewayPassthrough,
+            gateway(Mode::Passthrough(Box::default()), None),
+        ),
+        (
+            RefusedAuthenticationError::GatewayNoAuthentication,
+            gateway(Mode::NoAuthentication(Box::default()), None),
+        ),
+    ]
+    .into_iter()
+    .map(|(refusal, authentication)| {
+        let mut registration = bearer_registration();
+        let mut configuration = registration.configuration.take().unwrap();
+        if refusal == RefusedAuthenticationError::DeploymentNoCredential {
+            configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+                endpoint: Some(v1alpha1::provider_endpoint::Endpoint::DeploymentLocal(Box::new(
+                    v1alpha1::DeploymentLocalEndpoint {
+                        endpoint_id: "local-model".to_owned(),
+                    },
+                ))),
+            });
+        } else {
+            configuration.access_scope = EnumValue::from(v1alpha1::ProviderAccessScope::GatewayOnly);
+        }
+        let mut binding = registration.initial_binding.take().unwrap();
+        let mut binding_configuration = binding.configuration.take().unwrap();
+        binding_configuration.authentication = Some(authentication);
+        binding.configuration_bytes = binding_configuration.encode_to_vec();
+        binding.configuration_digest = MessageField::some(digest_for(&binding.configuration_bytes));
+        binding.configuration = MessageField::some(binding_configuration);
+        let mut changed = registration_with_configuration(configuration);
+        changed.initial_binding = MessageField::some(binding);
+        (refusal, changed)
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn authentication_without_a_driver_is_refused_by_name_before_custody_release() {
+    for (refusal, registration) in unexecutable_registrations() {
+        let fixture = ManagedRelease::for_registration(registration);
+        let result = fixture
+            .authorize(
+                &active(&fixture.registration),
+                &approved_uri(),
+                post_to(&approved_uri()),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ModelCredentialReleaseError::RefusedAuthentication(actual)) if actual == refusal),
+            "{refusal:?}"
+        );
+        let pending_result = fixture.mappings().verify_pending_binding(
+            &fixture.pinned,
+            &pending(&fixture.registration),
+            &approved_uri(),
+        );
+        assert!(
+            matches!(
+                pending_result,
+                Err(ModelCredentialReleaseError::RefusedAuthentication(actual)) if actual == refusal
+            ),
+            "{refusal:?}"
+        );
+        assert!(fixture.fake.received().is_empty(), "{refusal:?}");
+    }
+}
+
+#[test]
+fn activation_refuses_authentication_without_a_driver_despite_matching_evidence() {
+    for (refusal, registration) in unexecutable_registrations() {
+        TestCase::<ActivateProviderConnection>::new()
+            .given([registered_event(&registration)])
+            .when(activation_for(&registration))
+            .then_error(ActivateProviderConnectionError::RefusedAuthentication(refusal));
     }
 }
