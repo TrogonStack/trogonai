@@ -81,6 +81,19 @@ impl AuthorizationAttemptState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthorizationAttemptEvent(pub v1::AuthorizationAttemptEvent);
 
+/// Decodes the durable staging fact without replaying the whole attempt.
+/// Unknown event types are ignored by the continuation worker so the worker
+/// can share the protected attempt stream with future lifecycle events.
+pub fn decode_credential_staged_event(
+    event_type: &str,
+    payload: &[u8],
+) -> Result<Option<v1::AuthorizationCredentialStaged>, buffa::DecodeError> {
+    if event_type != v1::AuthorizationCredentialStaged::FULL_NAME {
+        return Ok(None);
+    }
+    Ok(Some(v1::AuthorizationCredentialStaged::decode_from_slice(payload)?))
+}
+
 macro_rules! event_conversion {
     ($type:ty, $variant:ident) => {
         impl From<$type> for AuthorizationAttemptEvent {
@@ -97,6 +110,7 @@ event_conversion!(v1::AuthorizationBegun, Begun);
 event_conversion!(v1::OAuthCallbackClaimed, CallbackClaimed);
 event_conversion!(v1::CodeExchangeStarted, ExchangeStarted);
 event_conversion!(v1::ExchangeUnknownRecorded, ExchangeUnknownRecorded);
+event_conversion!(v1::AuthorizationCredentialStaged, CredentialStaged);
 event_conversion!(v1::GrantedAuthorityCaptured, GrantedAuthorityCaptured);
 event_conversion!(v1::AuthorizationCompleted, Completed);
 event_conversion!(v1::AuthorizationFailed, Failed);
@@ -113,6 +127,9 @@ impl EventType for AuthorizationAttemptEvent {
             Some(v1::authorization_attempt_event::Event::ExchangeStarted(_)) => Ok(v1::CodeExchangeStarted::FULL_NAME),
             Some(v1::authorization_attempt_event::Event::ExchangeUnknownRecorded(_)) => {
                 Ok(v1::ExchangeUnknownRecorded::FULL_NAME)
+            }
+            Some(v1::authorization_attempt_event::Event::CredentialStaged(_)) => {
+                Ok(v1::AuthorizationCredentialStaged::FULL_NAME)
             }
             Some(v1::authorization_attempt_event::Event::GrantedAuthorityCaptured(_)) => {
                 Ok(v1::GrantedAuthorityCaptured::FULL_NAME)
@@ -135,6 +152,7 @@ impl EventEncode for AuthorizationAttemptEvent {
             Some(v1::authorization_attempt_event::Event::CallbackClaimed(event)) => Ok(event.encode_to_vec()),
             Some(v1::authorization_attempt_event::Event::ExchangeStarted(event)) => Ok(event.encode_to_vec()),
             Some(v1::authorization_attempt_event::Event::ExchangeUnknownRecorded(event)) => Ok(event.encode_to_vec()),
+            Some(v1::authorization_attempt_event::Event::CredentialStaged(event)) => Ok(event.encode_to_vec()),
             Some(v1::authorization_attempt_event::Event::GrantedAuthorityCaptured(event)) => Ok(event.encode_to_vec()),
             Some(v1::authorization_attempt_event::Event::Completed(event)) => Ok(event.encode_to_vec()),
             Some(v1::authorization_attempt_event::Event::Failed(event)) => Ok(event.encode_to_vec()),
@@ -157,6 +175,9 @@ impl EventDecode for AuthorizationAttemptEvent {
             v1::CodeExchangeStarted::decode_from_slice(event.payload).map(v1::authorization_attempt_event::Event::from)
         } else if event.event_type == v1::ExchangeUnknownRecorded::FULL_NAME {
             v1::ExchangeUnknownRecorded::decode_from_slice(event.payload)
+                .map(v1::authorization_attempt_event::Event::from)
+        } else if event.event_type == v1::AuthorizationCredentialStaged::FULL_NAME {
+            v1::AuthorizationCredentialStaged::decode_from_slice(event.payload)
                 .map(v1::authorization_attempt_event::Event::from)
         } else if event.event_type == v1::GrantedAuthorityCaptured::FULL_NAME {
             v1::GrantedAuthorityCaptured::decode_from_slice(event.payload)
@@ -710,6 +731,45 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                 attempt.phase = v1::AuthorizationAttemptPhase::OutcomeUnknown.into();
                 Ok(Self::into_present(attempt))
             }
+            v1::authorization_attempt_event::Event::CredentialStaged(staged) => {
+                let attempt = self
+                    .present()
+                    .cloned()
+                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                ensure_identity(
+                    &attempt,
+                    staged
+                        .attempt_id
+                        .as_option()
+                        .ok_or_else(|| invalid("attempt id is required"))?,
+                    staged
+                        .resource_parent
+                        .as_option()
+                        .ok_or_else(|| invalid("event parent is required"))?,
+                )?;
+                require_phase(
+                    &attempt,
+                    &[
+                        v1::AuthorizationAttemptPhase::Exchanging,
+                        v1::AuthorizationAttemptPhase::OutcomeUnknown,
+                    ],
+                )?;
+                let bundle = staged
+                    .staged_bundle_ref
+                    .as_option()
+                    .ok_or_else(|| invalid("staged bundle is required"))?;
+                if bundle.secret.as_option().is_none_or(|secret| secret.id.is_empty()) || bundle.version == 0 {
+                    return Err(invalid("staged bundle is invalid"));
+                }
+                let principal = staged
+                    .initiating_principal
+                    .as_option()
+                    .ok_or_else(|| invalid("initiating principal is required"))?;
+                if principal.value.is_empty() {
+                    return Err(invalid("initiating principal is invalid"));
+                }
+                Ok(Self::into_present(attempt))
+            }
             v1::authorization_attempt_event::Event::GrantedAuthorityCaptured(captured) => {
                 let mut attempt = self
                     .present()
@@ -1015,6 +1075,7 @@ pub enum AttemptTransition {
     ClaimCallback(v1::ClaimOAuthCallback),
     StartExchange(v1::StartCodeExchange),
     RecordExchangeUnknown(v1::RecordExchangeUnknown),
+    RecordCredentialStaged(v1::RecordAuthorizationCredentialStaged),
     CaptureAuthority(v1::CaptureGrantedAuthority),
     Complete(v1::CompleteAuthorization),
     Fail(v1::FailAuthorization),
@@ -1028,6 +1089,7 @@ impl AttemptTransition {
             Self::ClaimCallback(command) => &command.attempt_id,
             Self::StartExchange(command) => &command.attempt_id,
             Self::RecordExchangeUnknown(command) => &command.attempt_id,
+            Self::RecordCredentialStaged(command) => &command.attempt_id,
             Self::CaptureAuthority(command) => &command.attempt_id,
             Self::Complete(command) => &command.attempt_id,
             Self::Fail(command) => &command.attempt_id,
@@ -1042,6 +1104,7 @@ impl AttemptTransition {
             Self::ClaimCallback(command) => command.resource_parent.as_option(),
             Self::StartExchange(command) => command.resource_parent.as_option(),
             Self::RecordExchangeUnknown(command) => command.resource_parent.as_option(),
+            Self::RecordCredentialStaged(command) => command.resource_parent.as_option(),
             Self::CaptureAuthority(command) => command.resource_parent.as_option(),
             Self::Complete(command) => command.resource_parent.as_option(),
             Self::Fail(command) => command.resource_parent.as_option(),
@@ -1069,6 +1132,7 @@ impl Decider for AttemptTransition {
             Self::ClaimCallback(command) => command.attempt_id.as_option(),
             Self::StartExchange(command) => command.attempt_id.as_option(),
             Self::RecordExchangeUnknown(command) => command.attempt_id.as_option(),
+            Self::RecordCredentialStaged(command) => command.attempt_id.as_option(),
             Self::CaptureAuthority(command) => command.attempt_id.as_option(),
             Self::Complete(command) => command.attempt_id.as_option(),
             Self::Fail(command) => command.attempt_id.as_option(),
@@ -1088,6 +1152,7 @@ impl Decider for AttemptTransition {
             Self::ClaimCallback(claim) => decide_claim(attempt, phase, claim),
             Self::StartExchange(start) => decide_start_exchange(attempt, phase, start),
             Self::RecordExchangeUnknown(record) => decide_exchange_unknown(phase, record),
+            Self::RecordCredentialStaged(staged) => decide_credential_staged(phase, staged),
             Self::CaptureAuthority(capture) => decide_capture(attempt, phase, capture),
             Self::Complete(complete) => decide_complete(attempt, phase, complete),
             Self::Fail(fail) => decide_fail(attempt, phase, fail),
@@ -1169,6 +1234,38 @@ fn decide_exchange_unknown(
     Ok(Decision::event(v1::ExchangeUnknownRecorded {
         attempt_id: command.attempt_id.clone(),
         resource_parent: command.resource_parent.clone(),
+    }))
+}
+
+fn decide_credential_staged(
+    phase: v1::AuthorizationAttemptPhase,
+    staged: &v1::RecordAuthorizationCredentialStaged,
+) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
+    if !matches!(
+        phase,
+        v1::AuthorizationAttemptPhase::Exchanging | v1::AuthorizationAttemptPhase::OutcomeUnknown
+    ) {
+        return Err(AuthorizationAttemptCommandError::LifecycleConflict);
+    }
+    let bundle = staged
+        .staged_bundle_ref
+        .as_option()
+        .ok_or_else(|| command_invalid("staged bundle is required"))?;
+    if bundle.secret.as_option().is_none_or(|secret| secret.id.is_empty()) || bundle.version == 0 {
+        return Err(command_invalid("staged bundle is invalid"));
+    }
+    let principal = staged
+        .initiating_principal
+        .as_option()
+        .ok_or_else(|| command_invalid("initiating principal is required"))?;
+    if principal.value.is_empty() {
+        return Err(command_invalid("initiating principal is invalid"));
+    }
+    Ok(Decision::event(v1::AuthorizationCredentialStaged {
+        attempt_id: staged.attempt_id.clone(),
+        staged_bundle_ref: staged.staged_bundle_ref.clone(),
+        initiating_principal: staged.initiating_principal.clone(),
+        resource_parent: staged.resource_parent.clone(),
     }))
 }
 
