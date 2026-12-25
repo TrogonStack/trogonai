@@ -235,6 +235,7 @@ impl History {
             "wrong-media",
             "interrupted",
             "revoked",
+            "unauthorized",
             "rotated",
             "connection-revocation",
             "no-input",

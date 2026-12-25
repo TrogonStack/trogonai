@@ -1,4 +1,4 @@
-//! One grant lifecycle for every reviewed row: admission, renewal, withdrawal and disconnect.
+//! One grant lifecycle for every reviewed row: admission, renewal, withdrawal, key custody and disconnect.
 
 use trogon_session_plan::ManagedPlanAdmission;
 
@@ -44,6 +44,7 @@ pub(super) async fn check(
     // Nothing so far may have asked custody for the key.
     custody.assert_only_validation();
     harness::check_backend(session, routes, policy, custody).await;
+    key_custody::check(session, routes, policy, custody).await;
     scenario.check_disconnect(policy, disconnect).await;
 }
 

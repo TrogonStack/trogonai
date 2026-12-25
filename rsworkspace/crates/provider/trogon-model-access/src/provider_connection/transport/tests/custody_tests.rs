@@ -17,7 +17,7 @@ use trogon_secrets_service::{
     StaticTenantOwners, TenantAccount as ServiceTenantAccount, XkeySealer,
 };
 use trogon_std::SecretString;
-use trogon_std::time::SystemClock;
+use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::model_access::provider_connections::v1alpha1::{
     self, AuthorizationScheme as Scheme, ProviderProtocol as Protocol,
@@ -41,8 +41,8 @@ use crate::provider_connection::validation::{ProviderValidationReceipts, tests::
 
 const STREAM: &str = "PROVIDER_CUSTODY_REQUEST_TEST";
 const PREFIX: &str = "model-access.events.provider-connections";
-const RUNTIME: &str = "model-access";
-const VALIDATOR: &str = "model-validator";
+pub(in crate::provider_connection) const RUNTIME: &str = "model-access";
+pub(in crate::provider_connection) const VALIDATOR: &str = "model-validator";
 const REFERENCE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const BODY: &[u8] = br#"{"model":"gpt-4.1","input":"fixture","stream":true}"#;
 const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n";
@@ -555,17 +555,21 @@ impl SessionCustody {
         }
     }
 
-    fn release_client(&self, service: &str) -> ReleaseClient<async_nats::Client, SystemClock> {
+    pub(in crate::provider_connection) fn release_client<C: EpochClock>(
+        &self,
+        service: &str,
+        clock: C,
+    ) -> ReleaseClient<async_nats::Client, C> {
         let runtime = RuntimeService::new(&RuntimeServiceId::new(service).unwrap()).unwrap();
         ReleaseClient::new(
             self.nats.clone(),
-            SystemClock,
+            clock,
             ReleaseClientConfig::new(runtime, self.service_xkey.clone()),
         )
     }
 
     pub(in crate::provider_connection) fn client(&self) -> ReleaseClient<async_nats::Client, SystemClock> {
-        self.release_client(RUNTIME)
+        self.release_client(RUNTIME, SystemClock)
     }
 
     pub(in crate::provider_connection) fn validator(
@@ -574,7 +578,7 @@ impl SessionCustody {
     ) -> ModelCredentialValidation<async_nats::Client, SystemClock> {
         ModelCredentialValidation::new(
             mappings,
-            self.release_client(VALIDATOR),
+            self.release_client(VALIDATOR, SystemClock),
             self.client().config().runtime_service(),
         )
         .unwrap()

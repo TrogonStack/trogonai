@@ -1,5 +1,6 @@
 mod dispatch;
 pub(super) mod harness;
+mod key_custody;
 mod rows;
 
 use super::{ApprovedPrimaryAccess as Policy, provider_wire::ProviderWire, *};
@@ -244,6 +245,7 @@ pub(super) async fn check_grants(
     custody.assert_only_validation();
     harness::check_backend(session, routes, &policy, custody).await;
     dispatch::check_dispatch(session, routes, &policy, &model_owner, custody).await;
+    key_custody::check(session, routes, &policy, custody).await;
     // The dispatch scenarios withdrew the previous policy lease. Issue a
     // fresh grant so this assertion isolates revocation of the connection.
     let grant = issue(&policy).await.unwrap();
