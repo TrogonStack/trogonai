@@ -22,6 +22,9 @@ import sys
 
 WORKFLOW = '.github/workflows/ci-bazel.yml'
 CHECK_NAME = 'Bazel result'
+MAIN_BRANCH = 'main'
+MAIN_REF = 'refs/heads/main'
+STALE_PREFIX = 'bazel-result-stale-'
 FAST_TITLE = 'Bazel PR validation'
 FULL_TITLE = 'Full Bazel verification'
 # The title the workflow sets on a no-op event: a labeled event for a label it
@@ -144,6 +147,42 @@ class GitHub:
                 require(len(rows) == total)
                 return rows
         raise ValueError('Incomplete GitHub pagination')
+
+    def list_pages(self, endpoint):
+        rows = []
+        for page in range(1, 12):
+            separator = '&' if '?' in endpoint else '?'
+            response = self.request(f'{endpoint}{separator}per_page=100&page={page}')
+            require(isinstance(response, list) and len(response) <= 100)
+            rows.extend(response)
+            require(len(rows) <= 1000)
+            if len(response) < 100:
+                return rows
+        raise ValueError('Incomplete GitHub pagination')
+
+
+def main_sha(github):
+    ref = github.request('/git/ref/heads/main')
+    require(isinstance(ref, dict) and ref.get('ref') == MAIN_REF)
+    target = ref.get('object')
+    require(isinstance(target, dict) and target.get('type') == 'commit')
+    return sha(target.get('sha'))
+
+
+def pull_request_base(run):
+    """The pull request and base branch a pull_request run was created for."""
+    prs = run.get('pull_requests')
+    require(isinstance(prs, list))
+    if not prs:
+        return None
+    require(len(prs) == 1)
+    pr = prs[0]
+    require(isinstance(pr, dict))
+    base = pr.get('base')
+    require(isinstance(base, dict))
+    ref = base.get('ref')
+    require(isinstance(ref, str) and 0 < len(ref) <= 255)
+    return {'number': integer(pr['number']), 'base_ref': ref, 'base_sha': sha(base.get('sha'))}
 
 
 def needed(event, fast, fork):
@@ -337,7 +376,7 @@ def load(github, binding, run_id, attempt, run_number):
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
     return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_number': run_number,
             'title': title, 'fast': title == FAST_TITLE, 'conclusion': run['conclusion'],
-            'jobs': jobs_of(github, run_id, attempt)}
+            'base': pull_request_base(run), 'jobs': jobs_of(github, run_id, attempt)}
 
 
 def newest_run(github, binding):
@@ -420,6 +459,19 @@ def target_state(github, binding, found):
                                              1 if item['status'] == 'completed' else 0))
 
 
+def stale_base(github, loaded):
+    """Whether a successful pull request run verified a base main has moved past."""
+    if loaded['event'] != 'pull_request' or loaded.get('base') is None:
+        return None
+    base = loaded['base']
+    if base['base_ref'] != MAIN_BRANCH:
+        return None
+    current = main_sha(github)
+    if base['base_sha'] == current:
+        return None
+    return f'Stale base: run verified {base["base_sha"]}, current main is {current};'
+
+
 def post(github, binding, target, *, passed=None, summary=None):
     url = f'https://github.com/{github.repo}/actions/runs/{target["run_id"]}/attempts/{target["attempt"]}'
     body = {
@@ -467,6 +519,11 @@ def step(github, binding):
     if completed:
         loaded = load(github, binding, target['run_id'], target['attempt'], target['run_number'])
         passed, summary = evaluate(loaded, loaded['jobs'], tolerated_failures(Path(os.environ['MISE_PROJECT_ROOT'])))
+        if passed:
+            stale = stale_base(github, loaded)
+            if stale is not None:
+                passed = False
+                summary = f'{stale} {summary}'
         post(github, binding, target, passed=passed, summary=summary)
     else:
         post(github, binding, target)
@@ -477,6 +534,95 @@ def step(github, binding):
     latest = max(found, key=lambda report: report['id'], default=None)
     completed = target['status'] == 'completed'
     return latest is not None and matches(latest, target) and (latest['status'] == 'completed') == completed
+
+
+def check_run_rows(github, head_sha):
+    rows = github.pages(f'/commits/{head_sha}/check-runs?check_name=Bazel%20result&filter=all', 'check_runs')
+    normalized = []
+    for row in rows:
+        require(isinstance(row, dict) and row.get('name') == CHECK_NAME)
+        require(isinstance(row.get('status'), str))
+        conclusion = row.get('conclusion')
+        require(conclusion is None or conclusion in CONCLUSIONS)
+        external_id = row.get('external_id')
+        require(external_id is None or isinstance(external_id, str))
+        normalized.append({'id': integer(row['id']), 'status': row['status'],
+                           'conclusion': conclusion, 'external_id': external_id})
+    return normalized
+
+
+def post_stale(github, head_sha, run_id, attempt, run_number, base_sha, current_main):
+    url = f'https://github.com/{github.repo}/actions/runs/{run_id}/attempts/{attempt}'
+    external_id = f'{STALE_PREFIX}{run_id}-{attempt}-{run_number}'
+    body = {
+        'name': CHECK_NAME,
+        'head_sha': head_sha,
+        'external_id': external_id,
+        'details_url': url,
+        'status': 'completed',
+        'conclusion': 'failure',
+        'output': {
+            'title': 'Bazel result: failure',
+            'summary': f'Stale base: run verified {base_sha}, current main is {current_main}; '
+                       'update the branch and rerun CI Bazel.',
+        },
+    }
+    require(len(json.dumps(body).encode()) <= 64000)
+    created = github.request('/check-runs', method='POST', body=body)
+    require(created['name'] == CHECK_NAME and created['head_sha'] == head_sha
+            and created['status'] == 'completed' and created['conclusion'] == 'failure'
+            and created['external_id'] == external_id)
+    integer(created['id'])
+
+
+def invalidate(github):
+    """Fail open pull requests whose latest green Bazel result predates main."""
+    current_main = main_sha(github)
+    workflow = github.request('/actions/workflows/ci-bazel.yml')
+    require(workflow['path'] == WORKFLOW and workflow['name'] == 'CI Bazel')
+    workflow_id = integer(workflow['id'])
+    pulls = github.list_pages('/pulls?state=open')
+    seen_heads = set()
+    invalidated = 0
+    for pull in pulls:
+        require(isinstance(pull, dict))
+        integer(pull['number'])
+        require(pull.get('state') == 'open')
+        head = pull.get('head')
+        require(isinstance(head, dict))
+        head_sha = sha(head.get('sha'))
+        if head_sha == current_main or head_sha in seen_heads:
+            continue
+        seen_heads.add(head_sha)
+        rows = check_run_rows(github, head_sha)
+        if not rows:
+            continue
+        latest = max(rows, key=lambda row: row['id'])
+        if latest['status'] != 'completed' or latest['conclusion'] != 'success':
+            continue
+        parsed = parse_report_id(latest['external_id'])
+        if parsed is None:
+            continue
+        run_number, attempt, run_id = parsed
+        try:
+            run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
+        except ApiError as error:
+            if re.search(r'HTTP 404|Not Found', error.detail):
+                continue
+            raise
+        require(integer(run['id']) == run_id and integer(run['run_attempt']) == attempt
+                and integer(run['run_number']) == run_number and integer(run['workflow_id']) == workflow_id)
+        require(run['path'] == WORKFLOW and run['event'] == 'pull_request')
+        require(repository(run['repository']) == (github.repo_id, github.repo))
+        require(sha(run['head_sha']) == head_sha)
+        require(run.get('display_title') in TITLES)
+        base = pull_request_base(run)
+        if base is None or base['base_ref'] != MAIN_BRANCH or base['base_sha'] == current_main:
+            continue
+        post_stale(github, head_sha, run_id, attempt, run_number, base['base_sha'], current_main)
+        invalidated += 1
+    print(f'Invalidated {invalidated} stale Bazel result check(s).')
+    return 0
 
 
 def report(github):
@@ -493,7 +639,7 @@ def report(github):
 
 def main(command):
     try:
-        return {'report': report}[command](GitHub())
+        return {'report': report, 'invalidate': invalidate}[command](GitHub())
     except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, UnicodeError, subprocess.SubprocessError, RuntimeError):
         print('Bazel result refused malformed, unavailable, or stale input.', file=sys.stderr)
         return 1

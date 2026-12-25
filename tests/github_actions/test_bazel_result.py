@@ -10,9 +10,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK = ROOT / '.config/mise/tasks/github/workflows/ci-bazel-result/report'
+INVALIDATE_TASK = ROOT / '.config/mise/tasks/github/workflows/ci-bazel-result/invalidate'
 WORKFLOW = '.github/workflows/ci-bazel.yml'
 PREFIX = 'repos/example/project'
 HEAD = 'a' * 40
+MAIN = 'b' * 40
+NEW_MAIN = 'c' * 40
 REPO = {'id': 1, 'full_name': 'example/project'}
 FORK = {'id': 2, 'full_name': 'contributor/project'}
 CHECK_RUNS = f'/commits/{HEAD}/check-runs?check_name=Bazel%20result&filter=all'
@@ -122,13 +125,19 @@ sys.stdout.write(json.dumps(route))
 
     def add_run(self, run_id=100, attempt=1, *, event='pull_request', title='Bazel PR validation',
                 conclusion='success', jobs=None, head_repository=None, head_branch='change',
-                run_number=10, latest_attempt=None, status='completed', row_status=None, row_conclusion=None):
+                run_number=10, latest_attempt=None, status='completed', row_status=None, row_conclusion=None,
+                base_sha=MAIN, base_ref='main', pull_requests=None):
         head_repository = head_repository or REPO
+        if pull_requests is None:
+            pull_requests = [] if event != 'pull_request' else [{
+                'number': 7, 'head': {'ref': head_branch, 'sha': HEAD, 'repo': head_repository},
+                'base': {'ref': base_ref, 'sha': base_sha, 'repo': REPO},
+            }]
         run = {'id': run_id, 'run_attempt': attempt, 'run_number': run_number, 'workflow_id': 3,
                'path': WORKFLOW, 'name': 'CI Bazel', 'event': event, 'status': status,
                'conclusion': conclusion, 'head_sha': HEAD, 'head_branch': head_branch,
                'display_title': title, 'repository': REPO, 'head_repository': head_repository,
-               'pull_requests': []}
+               'pull_requests': pull_requests}
         latest = {**run, 'run_attempt': latest_attempt if latest_attempt is not None else attempt,
                   'status': row_status or status, 'conclusion': row_conclusion if row_conclusion is not None else conclusion}
         self.routes[PREFIX + f'/actions/runs/{run_id}/attempts/{attempt}'] = run
@@ -140,22 +149,28 @@ sys.stdout.write(json.dumps(route))
 
     def add_attempt(self, run_id, attempt, run_number, *, event='pull_request',
                     title='Bazel PR validation', conclusion='success',
-                    head_branch='change', head_repository=None):
+                    head_branch='change', head_repository=None, base_sha=MAIN, base_ref='main'):
         head_repository = head_repository or REPO
+        pull_requests = [] if event != 'pull_request' else [{
+            'number': 7, 'head': {'ref': head_branch, 'sha': HEAD, 'repo': head_repository},
+            'base': {'ref': base_ref, 'sha': base_sha, 'repo': REPO},
+        }]
         run = {'id': run_id, 'run_attempt': attempt, 'run_number': run_number, 'workflow_id': 3,
                'path': WORKFLOW, 'name': 'CI Bazel', 'event': event, 'status': 'completed',
                'conclusion': conclusion, 'head_sha': HEAD, 'head_branch': head_branch,
                'display_title': title, 'repository': REPO, 'head_repository': head_repository,
-               'pull_requests': []}
+               'pull_requests': pull_requests}
         self.routes[PREFIX + f'/actions/runs/{run_id}/attempts/{attempt}'] = run
         return run
 
     def scenario(self, *, action='completed', event='pull_request', title='Bazel PR validation',
                  conclusion='success', jobs=None, head_repository=None, head_branch='change',
                  run_number=10, attempt=1, latest_attempt=None, status='completed',
-                 row_status=None, row_conclusion=None, run_id=100, event_status=None, event_conclusion=None):
+                 row_status=None, row_conclusion=None, run_id=100, event_status=None, event_conclusion=None,
+                 base_sha=MAIN, base_ref='main', main_sha=MAIN):
         self.routes = {
             PREFIX + '/actions/workflows/ci-bazel.yml': {'id': 3, 'path': WORKFLOW, 'name': 'CI Bazel'},
+            PREFIX + '/git/ref/heads/main': {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': main_sha}},
             PREFIX + CHECK_RUNS + '&per_page=100&page=1': {'total_count': 0, 'check_runs': []},
             PREFIX + '/check-runs': {'$created': True},
         }
@@ -163,7 +178,7 @@ sys.stdout.write(json.dumps(route))
         run = self.add_run(run_id, attempt, event=event, title=title, conclusion=conclusion, jobs=jobs,
                            head_repository=head_repository, head_branch=head_branch, run_number=run_number,
                            latest_attempt=latest_attempt, status=status, row_status=row_status,
-                           row_conclusion=row_conclusion)
+                           row_conclusion=row_conclusion, base_sha=base_sha, base_ref=base_ref)
         event_run = {key: run[key] for key in ('id', 'run_attempt', 'run_number', 'workflow_id', 'path',
                                                'event', 'status', 'conclusion', 'head_sha', 'head_branch',
                                                'repository', 'head_repository', 'pull_requests')}
@@ -189,9 +204,14 @@ sys.stdout.write(json.dumps(route))
         return {'id': check_id, 'name': 'Bazel result', 'status': status, 'conclusion': conclusion,
                 'head_sha': HEAD, 'external_id': f'bazel-result-{run_id}-{attempt}-{run_number}'}
 
-    def run_task(self):
+    def run_task(self, task=TASK):
         self.write('routes.json', self.routes)
-        return subprocess.run([str(TASK)], env=self.env, capture_output=True, text=True)
+        return subprocess.run([str(task)], env=self.env, capture_output=True, text=True)
+
+    def run_invalidate(self):
+        env = {**self.env, 'GITHUB_EVENT_NAME': 'push'}
+        self.write('routes.json', self.routes)
+        return subprocess.run([str(INVALIDATE_TASK)], env=env, capture_output=True, text=True)
 
     def requests(self):
         path = self.root / 'requests.jsonl'
@@ -602,6 +622,99 @@ sys.stdout.write(json.dumps(route))
         result = self.run_task()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.requests(), [])
+
+    def test_successful_pull_request_run_on_an_outdated_base_fails(self):
+        self.scenario(jobs=fast_jobs(), base_sha=MAIN, main_sha=NEW_MAIN)
+        self.assert_check('failure', f'Stale base: run verified {MAIN}, current main is {NEW_MAIN}')
+
+    def test_pull_request_run_targeting_another_base_branch_is_not_gated(self):
+        self.scenario(jobs=fast_jobs(), base_ref='release', base_sha=MAIN, main_sha=NEW_MAIN)
+        self.assert_check('success', 'validate=success')
+
+    def test_merge_queue_entry_is_not_gated_by_main(self):
+        jobs = full_jobs(event='merge_group')
+        self.scenario(event='merge_group', title='Full Bazel verification', main_sha=NEW_MAIN,
+                      head_branch='gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef01234567', jobs=jobs)
+        self.assert_check('success', 'verify=success')
+
+    def invalidate_routes(self, pulls, main_sha=NEW_MAIN):
+        self.routes = {
+            PREFIX + '/git/ref/heads/main': {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': main_sha}},
+            PREFIX + '/actions/workflows/ci-bazel.yml': {'id': 3, 'path': WORKFLOW, 'name': 'CI Bazel'},
+            PREFIX + '/pulls?state=open&per_page=100&page=1': pulls,
+            PREFIX + '/check-runs': {'$created': True},
+        }
+        self.rows = []
+
+    def add_check_runs(self, head, rows):
+        endpoint = f'/commits/{head}/check-runs?check_name=Bazel%20result&filter=all&per_page=100&page=1'
+        self.routes[PREFIX + endpoint] = {'total_count': len(rows), 'check_runs': rows}
+
+    def open_pull(self, number=7, head=HEAD, state='open'):
+        return {'number': number, 'state': state, 'head': {'sha': head, 'repo': REPO},
+                'base': {'ref': 'main', 'sha': NEW_MAIN, 'repo': REPO}}
+
+    def test_push_to_main_invalidates_a_stale_green_pull_request_check(self):
+        self.invalidate_routes([self.open_pull()])
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+        self.add_check_runs(HEAD, [self.report_row(100, 1, 10)])
+        result = self.run_invalidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        body = self.requests()[-1]
+        self.assertEqual(body['name'], 'Bazel result')
+        self.assertEqual(body['head_sha'], HEAD)
+        self.assertEqual(body['status'], 'completed')
+        self.assertEqual(body['conclusion'], 'failure')
+        self.assertEqual(body['external_id'], 'bazel-result-stale-100-1-10')
+        self.assertIn(f'Stale base: run verified {MAIN}, current main is {NEW_MAIN}', body['output']['summary'])
+        self.assertIn('Invalidated 1 stale', result.stdout)
+
+    def test_push_to_main_leaves_a_fresh_green_pull_request_check_alone(self):
+        self.invalidate_routes([self.open_pull()], main_sha=MAIN)
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+        self.add_check_runs(HEAD, [self.report_row(100, 1, 10)])
+        result = self.run_invalidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.posts(), [])
+        self.assertIn('Invalidated 0 stale', result.stdout)
+
+    def test_push_to_main_skips_pending_or_failed_pull_request_checks(self):
+        for status, conclusion in [('in_progress', None), ('completed', 'failure'), ('completed', 'cancelled')]:
+            self.setUp()
+            self.invalidate_routes([self.open_pull()])
+            self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+            self.add_check_runs(HEAD, [self.report_row(100, 1, 10, status=status, conclusion=conclusion)])
+            result = self.run_invalidate()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.posts(), [], status)
+
+    def test_push_to_main_invalidates_only_stale_green_pull_requests(self):
+        stale_head = 'd' * 40
+        fresh_head = 'e' * 40
+        self.invalidate_routes([self.open_pull(7, stale_head), self.open_pull(8, fresh_head)])
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+        self.add_run(101, 1, event='pull_request', base_sha=NEW_MAIN, jobs=fast_jobs(), run_number=11)
+        self.routes[PREFIX + '/actions/runs/100/attempts/1']['head_sha'] = stale_head
+        self.routes[PREFIX + '/actions/runs/101/attempts/1']['head_sha'] = fresh_head
+        self.add_check_runs(stale_head, [self.report_row(100, 1, 10)])
+        self.add_check_runs(fresh_head, [self.report_row(101, 1, 11)])
+        result = self.run_invalidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.requests()[-1]['head_sha'], stale_head)
+
+    def test_push_to_main_ignores_pull_requests_without_a_reportable_success(self):
+        self.invalidate_routes([self.open_pull()])
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+        for rows in ([], [self.report_row(100, 1, 10, conclusion='success') | {'external_id': 'manual'}]):
+            self.setUp()
+            self.invalidate_routes([self.open_pull()])
+            self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+            self.add_check_runs(HEAD, rows)
+            result = self.run_invalidate()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.posts(), [])
 
     def test_malformed_inputs_refuse_without_reporting(self):
         for change in ('action', 'repository', 'workflow', 'head'):
