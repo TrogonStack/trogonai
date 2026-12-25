@@ -6,6 +6,19 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 use super::*;
 
 fn primary() -> plan::ResolvedModel {
+    primary_for(ProviderProtocol::OpenaiResponses)
+}
+
+fn primary_for(protocol: ProviderProtocol) -> plan::ResolvedModel {
+    let protocol_name = match protocol {
+        ProviderProtocol::OpenaiResponses => "PROVIDER_PROTOCOL_OPENAI_RESPONSES",
+        ProviderProtocol::OpenaiChatCompletions => "PROVIDER_PROTOCOL_OPENAI_CHAT_COMPLETIONS",
+        ProviderProtocol::AnthropicMessages => "PROVIDER_PROTOCOL_ANTHROPIC_MESSAGES",
+        ProviderProtocol::GeminiGenerateContent => "PROVIDER_PROTOCOL_GEMINI_GENERATE_CONTENT",
+        ProviderProtocol::BedrockConverse => "PROVIDER_PROTOCOL_BEDROCK_CONVERSE",
+        ProviderProtocol::BedrockModelInvoke => "PROVIDER_PROTOCOL_BEDROCK_MODEL_INVOKE",
+        _ => panic!("unsupported fixture protocol"),
+    };
     let pin = json!({
         "versionRef":{"modelId":"catalog-model", "version":"1"},
         "definitionDigest":support::digest(b"model")
@@ -23,7 +36,7 @@ fn primary() -> plan::ResolvedModel {
             "contract":{"messageType":plan::ResolvedModelRoute::FULL_NAME, "version":"1", "definitionDigest":support::digest(b"route")},
             "modelSelectionDigest":support::digest(&selection.encode_to_vec()),
             "providerModel":{"value":"gpt-4.1-2025-04-14"},
-            "protocol":"PROVIDER_PROTOCOL_OPENAI_RESPONSES",
+            "protocol": protocol_name,
             "driver":{
                 "driverId":"responses", "version":"1", "definitionDigest":support::digest(b"driver"),
                 "translationContract":{"messageType":"example.Translation", "version":"1", "definitionDigest":support::digest(b"translation")}
@@ -43,7 +56,7 @@ impl ManagedPlanSourceLease for FixtureLease {
         if original.description != "fixture configuration" {
             return Err(PlanError::SourceUnavailable);
         }
-        Ok(primary())
+        Ok(primary_for(self.primary_protocol))
     }
 }
 
@@ -128,6 +141,25 @@ async fn managed_ready_rechecks_independent_primary_and_retains_authority() {
         ready(&admission, &command).await.err(),
         Some(PlanError::AuthorityWithdrawn)
     );
+}
+
+#[tokio::test]
+async fn managed_ready_accepts_each_reviewed_provider_protocol() {
+    for (protocol, provider) in [
+        (ProviderProtocol::OpenaiResponses, "openai"),
+        (ProviderProtocol::OpenaiChatCompletions, "openai"),
+        (ProviderProtocol::AnthropicMessages, "anthropic"),
+        (ProviderProtocol::GeminiGenerateContent, "google-gemini"),
+        (ProviderProtocol::BedrockConverse, "bedrock"),
+        (ProviderProtocol::BedrockModelInvoke, "bedrock"),
+    ] {
+        let (mut source, original, _live) = fixture_material();
+        source.primary_protocol = protocol;
+        let command = managed_command(&original, primary_for(protocol));
+        let admission = managed(source);
+        let (identity, _) = ready(&admission, &command).await.unwrap();
+        assert_eq!(identity.primary_model_name(), format!("{provider}/gpt-4.1-2025-04-14"));
+    }
 }
 
 #[tokio::test]
