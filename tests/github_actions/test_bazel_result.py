@@ -167,7 +167,7 @@ sys.stdout.write(json.dumps(route))
                  conclusion='success', jobs=None, head_repository=None, head_branch='change',
                  run_number=10, attempt=1, latest_attempt=None, status='completed',
                  row_status=None, row_conclusion=None, run_id=100, event_status=None, event_conclusion=None,
-                 base_sha=MAIN, base_ref='main', main_sha=MAIN):
+                 base_sha=MAIN, base_ref='main', main_sha=MAIN, pull_requests=None):
         self.routes = {
             PREFIX + '/actions/workflows/ci-bazel.yml': {'id': 3, 'path': WORKFLOW, 'name': 'CI Bazel'},
             PREFIX + '/git/ref/heads/main': {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': main_sha}},
@@ -178,7 +178,8 @@ sys.stdout.write(json.dumps(route))
         run = self.add_run(run_id, attempt, event=event, title=title, conclusion=conclusion, jobs=jobs,
                            head_repository=head_repository, head_branch=head_branch, run_number=run_number,
                            latest_attempt=latest_attempt, status=status, row_status=row_status,
-                           row_conclusion=row_conclusion, base_sha=base_sha, base_ref=base_ref)
+                           row_conclusion=row_conclusion, base_sha=base_sha, base_ref=base_ref,
+                           pull_requests=pull_requests)
         event_run = {key: run[key] for key in ('id', 'run_attempt', 'run_number', 'workflow_id', 'path',
                                                'event', 'status', 'conclusion', 'head_sha', 'head_branch',
                                                'repository', 'head_repository', 'pull_requests')}
@@ -627,6 +628,18 @@ sys.stdout.write(json.dumps(route))
         self.scenario(jobs=fast_jobs(), base_sha=MAIN, main_sha=NEW_MAIN)
         self.assert_check('failure', f'Stale base: run verified {MAIN}, current main is {NEW_MAIN}')
 
+    def test_fork_pull_request_with_empty_run_pull_requests_fails_on_outdated_base(self):
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, base_sha=MAIN, main_sha=NEW_MAIN,
+                      pull_requests=[])
+        self.add_associated_pulls([self.associated_pull(head_repo=FORK)])
+        self.assert_check('failure', f'Stale base: run verified {MAIN}, current main is {NEW_MAIN}')
+
+    def test_fork_pull_request_with_empty_run_pull_requests_passes_on_current_base(self):
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, base_sha=MAIN, main_sha=MAIN,
+                      pull_requests=[])
+        self.add_associated_pulls([self.associated_pull(head_repo=FORK)])
+        self.assert_check('success', 'validate=success')
+
     def test_pull_request_run_targeting_another_base_branch_is_not_gated(self):
         self.scenario(jobs=fast_jobs(), base_ref='release', base_sha=MAIN, main_sha=NEW_MAIN)
         self.assert_check('success', 'validate=success')
@@ -650,9 +663,18 @@ sys.stdout.write(json.dumps(route))
         endpoint = f'/commits/{head}/check-runs?check_name=Bazel%20result&filter=all&per_page=100&page=1'
         self.routes[PREFIX + endpoint] = {'total_count': len(rows), 'check_runs': rows}
 
-    def open_pull(self, number=7, head=HEAD, state='open'):
-        return {'number': number, 'state': state, 'head': {'sha': head, 'repo': REPO},
-                'base': {'ref': 'main', 'sha': NEW_MAIN, 'repo': REPO}}
+    def open_pull(self, number=7, head=HEAD, state='open', head_repo=REPO, base_sha=NEW_MAIN):
+        return {'number': number, 'state': state, 'head': {'sha': head, 'repo': head_repo},
+                'base': {'ref': 'main', 'sha': base_sha, 'repo': REPO}}
+
+    def associated_pull(self, number=7, head=HEAD, head_repo=REPO, base_sha=MAIN, state='open'):
+        return {'id': 700, 'number': number, 'state': state,
+                'head': {'ref': 'change', 'sha': head, 'repo': head_repo},
+                'base': {'ref': 'main', 'sha': base_sha, 'repo': REPO}}
+
+    def add_associated_pulls(self, rows, head=HEAD):
+        endpoint = PREFIX + f'/commits/{head}/pulls?per_page=100&page=1'
+        self.routes[endpoint] = rows
 
     def test_push_to_main_invalidates_a_stale_green_pull_request_check(self):
         self.invalidate_routes([self.open_pull()])
@@ -669,6 +691,34 @@ sys.stdout.write(json.dumps(route))
         self.assertEqual(body['external_id'], 'bazel-result-stale-100-1-10')
         self.assertIn(f'Stale base: run verified {MAIN}, current main is {NEW_MAIN}', body['output']['summary'])
         self.assertIn('Invalidated 1 stale', result.stdout)
+
+    def test_push_to_main_invalidates_a_fork_pull_request_with_empty_run_pull_requests(self):
+        self.invalidate_routes([self.open_pull(head_repo=FORK, base_sha=MAIN)])
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs(),
+                     head_repository=FORK, pull_requests=[])
+        self.add_check_runs(HEAD, [self.report_row(100, 1, 10)])
+        result = self.run_invalidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.requests()[-1]['conclusion'], 'failure')
+        self.assertEqual(self.requests()[-1]['external_id'], 'bazel-result-stale-100-1-10')
+
+    def test_push_to_main_reposts_stale_when_a_green_report_lands_after_the_post(self):
+        self.invalidate_routes([self.open_pull()])
+        self.add_run(100, 1, event='pull_request', base_sha=MAIN, jobs=fast_jobs())
+        endpoint = PREFIX + f'/commits/{HEAD}/check-runs?check_name=Bazel%20result&filter=all&per_page=100&page=1'
+        green = self.report_row(100, 1, 10, check_id=800)
+        concurrent_green = self.report_row(100, 1, 10, check_id=2000)
+        self.routes[endpoint] = {'$sequence': [
+            {'total_count': 1, 'check_runs': [green]},
+            {'total_count': 2, 'check_runs': [green, concurrent_green]},
+            {'total_count': 1, 'check_runs': [green]},
+        ]}
+        result = self.run_invalidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual([body['conclusion'] for body in self.requests()], ['failure', 'failure'])
+        self.assertIn('Invalidated 2 stale', result.stdout)
 
     def test_push_to_main_leaves_a_fresh_green_pull_request_check_alone(self):
         self.invalidate_routes([self.open_pull()], main_sha=MAIN)

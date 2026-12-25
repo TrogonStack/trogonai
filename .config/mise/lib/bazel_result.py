@@ -169,20 +169,51 @@ def main_sha(github):
     return sha(target.get('sha'))
 
 
-def pull_request_base(run):
+def pull_request_base(github, run, associated=None):
     """The pull request and base branch a pull_request run was created for."""
+    head_sha = sha(run['head_sha'])
+    head_repository = repository(run['head_repository'])
     prs = run.get('pull_requests')
+    if prs is None:
+        prs = []
     require(isinstance(prs, list))
-    if not prs:
+    if prs:
+        require(len(prs) == 1)
+        pr = prs[0]
+        require(isinstance(pr, dict))
+        base = pr.get('base')
+        require(isinstance(base, dict))
+        ref = base.get('ref')
+        require(isinstance(ref, str) and 0 < len(ref) <= 255)
+        return {'number': integer(pr['number']), 'base_ref': ref, 'base_sha': sha(base.get('sha'))}
+    # workflow_run.pull_requests is empty for forks. Resolve the pull request
+    # from the commit association instead of treating the run as fresh.
+    if associated is None:
+        associated = github.list_pages(f'/commits/{head_sha}/pulls')
+    matching = []
+    for pr in associated:
+        require(isinstance(pr, dict))
+        head, base = pr.get('head'), pr.get('base')
+        if not isinstance(head, dict) or not isinstance(base, dict):
+            continue
+        if head.get('sha') != head_sha:
+            continue
+        if repository(head['repo']) != head_repository:
+            continue
+        if repository(base['repo']) != (github.repo_id, github.repo):
+            continue
+        matching.append(pr)
+    open_pulls = [pr for pr in matching if pr.get('state') == 'open']
+    if not open_pulls:
+        # A closed or merged pull request no longer gates a merge. A missing
+        # association for a pull_request run is malformed and fails closed.
+        require(bool(matching))
         return None
-    require(len(prs) == 1)
-    pr = prs[0]
-    require(isinstance(pr, dict))
-    base = pr.get('base')
-    require(isinstance(base, dict))
-    ref = base.get('ref')
+    require(len(open_pulls) == 1)
+    pr = open_pulls[0]
+    ref = pr['base'].get('ref')
     require(isinstance(ref, str) and 0 < len(ref) <= 255)
-    return {'number': integer(pr['number']), 'base_ref': ref, 'base_sha': sha(base.get('sha'))}
+    return {'number': integer(pr['number']), 'base_ref': ref, 'base_sha': sha(pr['base'].get('sha'))}
 
 
 def needed(event, fast, fork):
@@ -376,7 +407,8 @@ def load(github, binding, run_id, attempt, run_number):
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
     return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_number': run_number,
             'title': title, 'fast': title == FAST_TITLE, 'conclusion': run['conclusion'],
-            'base': pull_request_base(run), 'jobs': jobs_of(github, run_id, attempt)}
+            'base': pull_request_base(github, run) if run['event'] == 'pull_request' else None,
+            'jobs': jobs_of(github, run_id, attempt)}
 
 
 def newest_run(github, binding):
@@ -575,6 +607,32 @@ def post_stale(github, head_sha, run_id, attempt, run_number, base_sha, current_
     integer(created['id'])
 
 
+def stale_green_report(github, workflow_id, head_sha, row, current_main, associated=None):
+    """Return the run behind a green check row when its verified base is stale."""
+    if row['status'] != 'completed' or row['conclusion'] != 'success':
+        return None
+    parsed = parse_report_id(row['external_id'])
+    if parsed is None:
+        return None
+    run_number, attempt, run_id = parsed
+    try:
+        run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
+    except ApiError as error:
+        if re.search(r'HTTP 404|Not Found', error.detail):
+            return None
+        raise
+    require(integer(run['id']) == run_id and integer(run['run_attempt']) == attempt
+            and integer(run['run_number']) == run_number and integer(run['workflow_id']) == workflow_id)
+    require(run['path'] == WORKFLOW and run['event'] == 'pull_request')
+    require(repository(run['repository']) == (github.repo_id, github.repo))
+    require(sha(run['head_sha']) == head_sha)
+    require(run.get('display_title') in TITLES)
+    base = pull_request_base(github, run, associated)
+    if base is None or base['base_ref'] != MAIN_BRANCH or base['base_sha'] == current_main:
+        return None
+    return {'run_id': run_id, 'attempt': attempt, 'run_number': run_number, 'base_sha': base['base_sha']}
+
+
 def invalidate(github):
     """Fail open pull requests whose latest green Bazel result predates main."""
     current_main = main_sha(github)
@@ -594,33 +652,20 @@ def invalidate(github):
         if head_sha == current_main or head_sha in seen_heads:
             continue
         seen_heads.add(head_sha)
-        rows = check_run_rows(github, head_sha)
-        if not rows:
-            continue
-        latest = max(rows, key=lambda row: row['id'])
-        if latest['status'] != 'completed' or latest['conclusion'] != 'success':
-            continue
-        parsed = parse_report_id(latest['external_id'])
-        if parsed is None:
-            continue
-        run_number, attempt, run_id = parsed
-        try:
-            run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
-        except ApiError as error:
-            if re.search(r'HTTP 404|Not Found', error.detail):
-                continue
-            raise
-        require(integer(run['id']) == run_id and integer(run['run_attempt']) == attempt
-                and integer(run['run_number']) == run_number and integer(run['workflow_id']) == workflow_id)
-        require(run['path'] == WORKFLOW and run['event'] == 'pull_request')
-        require(repository(run['repository']) == (github.repo_id, github.repo))
-        require(sha(run['head_sha']) == head_sha)
-        require(run.get('display_title') in TITLES)
-        base = pull_request_base(run)
-        if base is None or base['base_ref'] != MAIN_BRANCH or base['base_sha'] == current_main:
-            continue
-        post_stale(github, head_sha, run_id, attempt, run_number, base['base_sha'], current_main)
-        invalidated += 1
+        # A concurrent report can post a newer green check between our read and
+        # our stale failure. Re-read after each post and post again until the
+        # newest row is no longer a stale green result.
+        for attempt in range(ATTEMPTS + 1):
+            rows = check_run_rows(github, head_sha)
+            latest = max(rows, key=lambda row: row['id'], default=None)
+            stale = stale_green_report(github, workflow_id, head_sha, latest, current_main, [pull]) if latest else None
+            if stale is None:
+                break
+            if attempt == ATTEMPTS:
+                raise ValueError('newer green Bazel reports kept appearing')
+            post_stale(github, head_sha, stale['run_id'], stale['attempt'], stale['run_number'],
+                       stale['base_sha'], current_main)
+            invalidated += 1
     print(f'Invalidated {invalidated} stale Bazel result check(s).')
     return 0
 
