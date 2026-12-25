@@ -24,7 +24,7 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
   }
   const port = Number(listen ?? (new URL(origin).port || 443));
   const natsPort = env.TROGONAI_NATS_ADMINISTRATION_PORT;
-  const natsAdministration = natsPort === undefined ? undefined : natsAdministrationPort(natsPort, port, relay);
+  const natsAdministration = natsPort === undefined || natsPort === '' ? undefined : natsAdministrationPort(natsPort, port, relay);
   return {
     authMode,
     relayPort: relay,

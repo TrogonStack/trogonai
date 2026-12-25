@@ -210,7 +210,7 @@ function resourceState(section: natsAdministration.InventorySection | undefined)
 
 function unavailableReason(reason: string): NatsAdministrationUnavailableReason {
   if (/authorization|denied/i.test(reason)) return 'authorization';
-  if (/timeout|timed out/i.test(reason)) return 'timeout';
+  if (/deadline|timeout|timed out/i.test(reason)) return 'timeout';
   if (/connection|unavailable/i.test(reason)) return 'connection';
   return 'invalid_response';
 }

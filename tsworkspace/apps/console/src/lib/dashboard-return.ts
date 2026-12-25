@@ -10,9 +10,18 @@ export function rememberDashboardPath(boardOnly = false) {
   const path = settings && !boardOnly ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
-    const valid = boardOnly ? isBoardPath(path) || path === '/nats-administration' : isDashboardPath(path);
+    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+    const valid = boardOnly
+      ? isBoardPath(rawPath) || rawPath === '/nats-administration'
+      : isDashboardPath(path) || (rawPath === '/nats-administration' && isDashboardPath(rawPath));
     if (valid) {
-      sessionStorage.setItem(returnPath, boardOnly && isBoardPath(path) ? pathname + search + hash : path);
+      const destination =
+        boardOnly && isBoardPath(rawPath)
+          ? pathname + search + hash
+          : !settings && rawPath === '/nats-administration'
+            ? rawPath + search
+            : path;
+      sessionStorage.setItem(returnPath, destination);
     }
   } catch {
     // Without storage, sign-in still returns to Provider Settings.

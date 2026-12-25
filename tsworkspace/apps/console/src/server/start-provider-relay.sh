@@ -14,11 +14,33 @@ esac
 : "${TENANT_ACCOUNT:?Set TENANT_ACCOUNT for the relay workload}"
 : "${PROVIDER_OAUTH_POLICY:?Set PROVIDER_OAUTH_POLICY to the absolute provider policy path}"
 : "${TROGONAI_PROVIDER_RELAY_PORT:?Set TROGONAI_PROVIDER_RELAY_PORT to the relay loopback port}"
+console_origin=${VITE_PROVIDER_CONSOLE_ORIGIN:-https://localhost:8443}
+console_listener_port=${TROGONAI_CONSOLE_LISTEN_PORT:-}
+if [ -z "$console_listener_port" ]; then
+  case "$console_origin" in
+    *://*:[0-9]*/*|*://*:[0-9]*)
+      console_listener_port=${console_origin##*:}
+      console_listener_port=${console_listener_port%%/*}
+      ;;
+    *) console_listener_port=443 ;;
+  esac
+fi
+case "$console_listener_port" in
+  0*|*[!0-9]*|??????*) echo 'Use a valid Console listener port from 1 to 65535.' >&2; exit 1 ;;
+esac
+if [ "$console_listener_port" -gt 65535 ]; then
+  echo 'Use a valid Console listener port from 1 to 65535.' >&2
+  exit 1
+fi
 case "$TROGONAI_PROVIDER_RELAY_PORT" in
-  0*|*[!0-9]*|??????*|8443) echo 'Use a separate relay port from 1 to 65535.' >&2; exit 1 ;;
+  0*|*[!0-9]*|??????*) echo 'Use a separate relay port from 1 to 65535.' >&2; exit 1 ;;
 esac
 if [ "$TROGONAI_PROVIDER_RELAY_PORT" -gt 65535 ]; then
   echo 'Use a separate relay port from 1 to 65535.' >&2
+  exit 1
+fi
+if [ "$TROGONAI_PROVIDER_RELAY_PORT" -eq "$console_listener_port" ]; then
+  echo 'TROGONAI_PROVIDER_RELAY_PORT must differ from the Console listener port.' >&2
   exit 1
 fi
 case "$PROVIDER_OAUTH_POLICY" in
@@ -35,7 +57,7 @@ if [ -n "${NATS_ADMINISTRATION_ACCESS:-}" ] || [ -n "${TROGONAI_NATS_ADMINISTRAT
   : "${NATS_ADMINISTRATION_ACCESS:?Set NATS_ADMINISTRATION_ACCESS to the absolute NATS Administration access path}"
   : "${TROGONAI_NATS_ADMINISTRATION_PORT:?Set TROGONAI_NATS_ADMINISTRATION_PORT to the Console-owned backend port}"
   case "$TROGONAI_NATS_ADMINISTRATION_PORT" in
-    0*|*[!0-9]*|??????*|8443) echo 'Use a separate NATS Administration port from 1 to 65535.' >&2; exit 1 ;;
+    0*|*[!0-9]*|??????*) echo 'Use a separate NATS Administration port from 1 to 65535.' >&2; exit 1 ;;
   esac
   if [ "$TROGONAI_NATS_ADMINISTRATION_PORT" -gt 65535 ]; then
     echo 'Use a separate NATS Administration port from 1 to 65535.' >&2
@@ -43,6 +65,10 @@ if [ -n "${NATS_ADMINISTRATION_ACCESS:-}" ] || [ -n "${TROGONAI_NATS_ADMINISTRAT
   fi
   if [ "$TROGONAI_NATS_ADMINISTRATION_PORT" -eq "$TROGONAI_PROVIDER_RELAY_PORT" ]; then
     echo 'TROGONAI_NATS_ADMINISTRATION_PORT must differ from TROGONAI_PROVIDER_RELAY_PORT.' >&2
+    exit 1
+  fi
+  if [ "$TROGONAI_NATS_ADMINISTRATION_PORT" -eq "$console_listener_port" ]; then
+    echo 'TROGONAI_NATS_ADMINISTRATION_PORT must differ from the Console listener port.' >&2
     exit 1
   fi
   case "$NATS_ADMINISTRATION_ACCESS" in
@@ -72,20 +98,25 @@ cleanup() {
   kill "$provider_pid" ${nats_pid:+"$nats_pid"} 2>/dev/null || true
   wait "$provider_pid" ${nats_pid:+"$nats_pid"} 2>/dev/null || true
 }
-trap cleanup EXIT TERM INT
+trap cleanup EXIT
+trap 'cleanup; exit 143' TERM INT
 if [ "$nats_administration" -eq 0 ]; then
   wait "$provider_pid"
   exit $?
 fi
 
-while kill -0 "$provider_pid" 2>/dev/null && kill -0 "$nats_pid" 2>/dev/null; do
+while kill -0 "$provider_pid" 2>/dev/null; do
+  if ! kill -0 "$nats_pid" 2>/dev/null; then
+    wait "$nats_pid" 2>/dev/null || true
+    nats_pid=
+    break
+  fi
   sleep 0.05
 done
 
 if kill -0 "$provider_pid" 2>/dev/null; then
   status=0
-  wait "$nats_pid" || status=$?
-  kill "$nats_pid" 2>/dev/null || true
+  wait "$provider_pid" || status=$?
 else
   status=0
   wait "$provider_pid" || status=$?

@@ -400,6 +400,14 @@ it.each([
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
+it('preserves the selected environment in the hosted NATS Administration destination', async () => {
+  const path = '/nats-administration?environmentId=staging';
+  window.history.replaceState(null, '', path);
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
+});
+
 it.each([
   '/keys/backends/new',
   '//other.test/boards?view=tasks',

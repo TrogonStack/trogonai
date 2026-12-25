@@ -103,6 +103,13 @@ it('keeps the NATS Administration port optional until it is configured', () => {
   }
   expect(natsAdministrationPort('8444', 8443, relay)).toBe(8444);
   expect(() => natsAdministrationPort('8444', 8444, relay)).toThrow('TROGONAI_NATS_ADMINISTRATION_PORT');
+  expect(
+    consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316', TROGONAI_NATS_ADMINISTRATION_PORT: '' }),
+  ).toEqual({
+    authMode: 'oidc',
+    relayPort: 8316,
+    port: 8443,
+  });
   expect(consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316' })).toEqual({
     authMode: 'oidc',
     relayPort: 8316,
@@ -173,29 +180,35 @@ it('launches the Console-owned NATS Administration backend when its port and acc
         OIDC_CLIENT_ID: 'console',
         TENANT_ACCOUNT: 'project',
         PROVIDER_OAUTH_POLICY: '/provider-policy',
+        VITE_PROVIDER_CONSOLE_ORIGIN: 'https://localhost:9443',
         NATS_ADMINISTRATION_ACCESS: '/nats-administration.toml',
         TROGONAI_PROVIDER_RELAY_PORT: '8316',
-        TROGONAI_NATS_ADMINISTRATION_PORT: '8317',
+        TROGONAI_NATS_ADMINISTRATION_PORT: '8443',
         PROVIDER_ARGS: providerArgs,
         NATS_ARGS: natsArgs,
       },
     });
     expect(result.status).toBe(0);
     expect(readFileSync(providerArgs, 'utf8')).toBe(
-      'serve-provider-console --origin https://localhost:8443 --issuer https://identity.example --client-id console --tenant project --provider-oauth /provider-policy --port 8316',
+      'serve-provider-console --origin https://localhost:9443 --issuer https://identity.example --client-id console --tenant project --provider-oauth /provider-policy --port 8316',
     );
     expect(readFileSync(natsArgs, 'utf8')).toBe(
-      'serve-nats-administration --origin https://localhost:8443 --tenant project --relay-port 8316 --port 8317 --access /nats-administration.toml',
+      'serve-nats-administration --origin https://localhost:9443 --tenant project --relay-port 8316 --port 8443 --access /nats-administration.toml',
     );
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
 });
 
-it('returns a failing NATS backend status and stops the provider', () => {
+it('keeps the provider relay running when the optional NATS backend exits', () => {
   const bin = mkdtempSync(join(tmpdir(), 'console-nats-relay-failure-'));
+  const providerKilled = join(bin, 'provider-killed');
   try {
-    writeFileSync(join(bin, 'trogon-provider-gateway'), '#!/bin/sh\nsleep 5\n', { mode: 0o700 });
+    writeFileSync(
+      join(bin, 'trogon-provider-gateway'),
+      `#!/bin/sh\ntrap 'touch "${providerKilled}"; exit 99' TERM\nsleep 0.2\n`,
+      { mode: 0o700 },
+    );
     writeFileSync(join(bin, 'trogon-console-nats-backend'), '#!/bin/sh\nexit 17\n', { mode: 0o700 });
     const result = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
       env: {
@@ -209,7 +222,8 @@ it('returns a failing NATS backend status and stops the provider', () => {
         TROGONAI_NATS_ADMINISTRATION_PORT: '8317',
       },
     });
-    expect(result.status).toBe(17);
+    expect(result.status).toBe(0);
+    expect(() => readFileSync(providerKilled)).toThrow();
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }

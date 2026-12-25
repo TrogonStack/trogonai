@@ -210,6 +210,26 @@ describe('NATS Administration protobuf conversion', () => {
     expect(inventory.resources).toHaveLength(0);
   });
 
+  it('maps backend deadline exhaustion to an unavailable timeout', () => {
+    const inventory = natsAdministrationInventoryFromProtobuf(
+      response({
+        accounts: {
+          section: create(natsAdministration.InventorySectionSchema, {
+            state: natsAdministration.InventorySectionState.UNAVAILABLE,
+            reason: 'account detail collection exceeded its deadline',
+          }),
+          accounts: [],
+        },
+      }),
+    );
+
+    expect(inventory.sections.find((section) => section.kind === 'accounts')).toEqual({
+      kind: 'accounts',
+      state: 'unavailable',
+      reason: 'timeout',
+    });
+  });
+
   it('does not invent observation evidence or redacted fields', () => {
     const inventory = natsAdministrationInventoryFromProtobuf(
       response({
