@@ -44,8 +44,9 @@ impl ProjectId {
     }
 }
 
-/// The global location or one region. The `us` and `eu` multi-regions use
-/// another host shape and are refused.
+/// The global location or a name shaped like a region. Whether the region exists
+/// is not checked. The `us` and `eu` multi-regions use another host shape and are
+/// refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location(String);
 
@@ -79,13 +80,13 @@ impl Location {
     }
 }
 
-/// A model of the `google` publisher. Partner publishers and moving aliases are
-/// refused.
+/// A name shaped like a Gemini model of the `google` publisher. Whether the model
+/// exists is not checked, and only the `-latest` alias form is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelId(String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a Vertex AI model for generateContent is a Google publisher Gemini model that is not a moving alias")]
+#[error("a Vertex AI model for generateContent is a gemini- model name that does not end in -latest")]
 pub struct ModelIdError;
 
 impl ModelId {

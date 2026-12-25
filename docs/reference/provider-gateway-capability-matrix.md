@@ -287,9 +287,15 @@ https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{lo
 https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/google
 ```
 
-The project is a project ID, the location is `global` or one region and the host
-must serve the location in the path. The `us` and `eu` multi-regions are refused.
-The model is a Google-publisher Gemini model that is not a moving alias. The
+These checks are syntactic. The project must have the form of a project ID, the
+location must be `global` or have the form of one region and the host must serve
+the location in the path. The `us` and `eu` multi-regions are refused. The model
+must have the form of a Gemini model name that does not end in `-latest`.
+
+Nothing proves that the project, location or model exists, so a well-formed
+invented value passes. Only the `-latest` suffix is refused. Other names that
+Google can repoint, such as a versionless auto-updated alias, pass too. A route
+needs exact reviewed values and stays refused until it has them. The
 contract is endpoint validation only. It does not add a protobuf field, admit a
 route, release a credential or reuse the public Gemini request and response
 driver.
