@@ -85,7 +85,7 @@ impl NatsOnboardingContinuationWorker {
             ..Default::default()
         };
         let consumer = stream
-            .get_or_create_consumer(durable_name, config)
+            .get_or_create_consumer(&durable_name, config)
             .await
             .map_err(|_| OnboardingWorkerError::Consumer)?;
         let current = &consumer.cached_info().config;
@@ -176,7 +176,20 @@ impl NatsOnboardingContinuationWorker {
 
 fn onboarding_consumer_name(project_id: &str) -> String {
     let digest = Sha256::digest(project_id.as_bytes());
-    format!("{ONBOARDING_CONSUMER}-{}", hex::encode(digest))
+    format!("{ONBOARDING_CONSUMER}-v2-{}", hex::encode(digest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::onboarding_consumer_name;
+
+    #[test]
+    fn onboarding_consumer_names_are_project_specific_and_versioned() {
+        let first = onboarding_consumer_name("project-a");
+        let second = onboarding_consumer_name("project-b");
+        assert_ne!(first, second);
+        assert!(first.starts_with("connector-onboarding-continuation-v2-"));
+    }
 }
 
 impl StagedCallbackContinuation for NatsOnboardingContinuation {
