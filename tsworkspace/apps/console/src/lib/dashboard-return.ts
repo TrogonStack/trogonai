@@ -34,8 +34,9 @@ export function takeDashboardPath(features: ReadonlySet<DashboardFeature>) {
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
-    if (!path || !isDashboardPath(path)) return;
-    const feature = dashboardFeature(path);
+    if (!path || !isReturnPath(path)) return;
+    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+    const feature = dashboardFeature(rawPath);
     if (feature && features.has(feature)) return path;
   } catch {
     return;
@@ -50,12 +51,17 @@ export function takeDashboardUrl(boardOnly = false) {
     sessionStorage.removeItem(returnPath);
     if (!path) return;
     // Validate the raw route before URL parsing can normalize dot segments.
-    const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-    if (boardOnly ? !isBoardPath(rawPath) && rawPath !== '/nats-administration' : !isDashboardPath(path)) return;
+    if (!isReturnPath(path, boardOnly)) return;
     return new URL(window.location.origin + path).href;
   } catch {
     return;
   }
+}
+
+function isReturnPath(path: string, boardOnly = false) {
+  const rawPath = path.split(/[?#]/, 1)[0] ?? '';
+  if (boardOnly) return isBoardPath(rawPath) || rawPath === '/nats-administration';
+  return isDashboardPath(path) || rawPath === '/nats-administration';
 }
 
 // Console sign-in always returns to /provider-settings. Carry only the view across that round trip.
