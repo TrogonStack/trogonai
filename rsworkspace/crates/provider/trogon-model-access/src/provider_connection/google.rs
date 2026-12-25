@@ -16,7 +16,7 @@ use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 
 pub use constants::BASE_URL;
 
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     model.starts_with("gemini-")
         && model.len() > "gemini-".len()
         && model

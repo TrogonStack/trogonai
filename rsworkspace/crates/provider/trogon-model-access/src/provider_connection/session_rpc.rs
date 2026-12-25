@@ -105,6 +105,7 @@ pub fn matches(request: &Request, response: &Response) -> bool {
             "bedrock" => model == super::bedrock::MODEL,
             "anthropic" => super::messages::valid_model(model),
             "openai" => super::validator::is_dated_model(model),
+            "google-gemini" => super::google::valid_model(model),
             _ => false,
         });
     supported

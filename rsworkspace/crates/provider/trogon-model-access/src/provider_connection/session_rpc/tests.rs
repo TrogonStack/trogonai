@@ -60,6 +60,8 @@ fn reply_matches_only_the_submitted_scope_and_supported_models() {
     assert!(matches(&turn, &answer));
     answer.model = "openai/gpt-4.1-2025-04-14".into();
     assert!(matches(&turn, &answer));
+    answer.model = "google-gemini/gemini-2.5-flash".into();
+    assert!(matches(&turn, &answer));
     for name in ["claude-sonnet-4-5-20250929", "claude-sonnet-4-6"] {
         answer.model = format!("anthropic/{name}");
         assert!(matches(&turn, &answer));
@@ -95,6 +97,10 @@ fn reply_matches_only_the_submitted_scope_and_supported_models() {
         },
         Response {
             model: "openai/undated".into(),
+            ..answer.clone()
+        },
+        Response {
+            model: "google-gemini/invalid".into(),
             ..answer.clone()
         },
         Response {
