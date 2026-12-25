@@ -3445,7 +3445,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.check_cancellation()
             .map_err(|error| io::Error::other(error.to_string()))?;
         ctx.prune_mcp_tools_without_servers(skills_section.omitted_count > 0);
+        ctx.offer_script_tool();
         let offered = options.offered_tools.apply(&mut ctx.deps.tool_registry);
+        ctx.redescribe_script_tool();
         for name in &offered.unknown {
             ctx.write_stderr(&format!(
                 "trogonai-agent ask: --tools names `{}`, which this run has no tool for\n",

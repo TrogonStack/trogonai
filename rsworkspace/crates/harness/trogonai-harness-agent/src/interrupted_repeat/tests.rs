@@ -181,3 +181,18 @@ fn a_repeat_matches_the_first_calls_operation_when_the_stored_id_was_rewritten()
     ];
     assert_eq!(operation_of(&turn, &call("b")).call, sent.call);
 }
+
+#[test]
+fn a_script_interrupted_under_its_retired_name_is_repeated_under_the_new_one() {
+    let named = |id: &str, name: &'static str| {
+        let mut call = call_with(id, r#"{"code":"return 1"}"#);
+        call.name = ToolName::from_static(name);
+        call
+    };
+    let (old, again) = (named("a", "mcp_run_script"), named("b", "run_script"));
+    let turn = [asked(&[old]), interrupted("a"), asked(std::slice::from_ref(&again))];
+    assert_eq!(operation_of(&turn, &again), repeat_of("a"));
+
+    let another = named("b", "mcp_docs_write");
+    assert_eq!(operation_of(&turn, &another), own("b"), "only scripts share two names");
+}

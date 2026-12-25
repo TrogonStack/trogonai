@@ -161,14 +161,28 @@ world
 program runs in. The host runs the program; the guest answers every request it
 pauses on under the turn's own permission policy, so the host never calls a tool
 for it. A host without a sandbox still links the interface and answers
-`available()` with `false`. The guest offers `mcp_run_script` only when the host
-also brokers MCP or runs language servers.
+`available()` with `false`. The guest offers `run_script` only when a program has
+something to call: the host brokers MCP or runs language servers, or a tool
+allows it.
+
+A tool allows it by answering `true` from `Tool::script_callable`, and a program
+then calls it as `tools.<name>(arguments)`. A tool an embedder describes to the
+agent, in a host-tool manifest or through `list-tools`, never does: such a tool
+always needs approval, and registering one does not hand it to programs. The
+application that composes a native agent opts a tool in, either in its own `Tool`
+or by admitting a read-only component or host tool to run unattended
+(`HostToolRuntime::from_admitted_definitions`). Only read-only tools are
+callable, whatever a tool answers.
+
+`tools.<name>` crosses `script-runs` and `trogonstack:trogonai-script` as an
+ordinary tool call whose name starts with `tools.`, so neither interface changed
+for it. A host that answers a component's calls itself must accept that prefix.
 
 The Wasmtime host installs a sandbox with `HostState::with_script_sandbox`,
 lowering every limit a guest asks for to the cap it is given. The runner loads
 one with `--script-sandbox <component>` in `--native` mode, for the `core` and
-`terminal` worlds alike. The terminal offers `mcp_run_script` only beside a
-broker, since it runs no language servers.
+`terminal` worlds alike. The terminal offers `run_script` only beside a broker,
+since it runs no language servers and none of its tools allows it.
 
 `script-runs` hands the guest one request at a time, so a program's calls run
 one after another through it. A native agent drives the sandbox component
@@ -186,10 +200,12 @@ of its work. On that path a program
 also reads fixed inputs: its clocks stand still at the time the call started,
 and `Math.random` is seeded from the call's id. When the session keeps a
 portable journal, the start time and every answer the program is given are
-recorded with the call, so a rerun of an interrupted `mcp_run_script` call reads
+recorded with the call, so a rerun of an interrupted `run_script` call reads
 the same time and is answered from the record, in the order the first run was
-answered, without calling the tools again. The first request that differs from
-the record, and every request past it, runs live. `script-runs` carries no
+answered, without calling the tools again. A read (`tools.<name>` or `lsp`) is
+the exception: a file may have changed since, so it is made again, and the
+record goes on answering only while the read still answers the same. The first
+request that differs from the record, and every request past it, runs live. `script-runs` carries no
 such inputs, so a WebAssembly host chooses them itself.
 
 A model resumed after the process died reruns the script as a new call. If the

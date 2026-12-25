@@ -104,7 +104,7 @@ fn answer(call: &str, ordinal: u32, answer: RecordedAnswer) -> ScriptAnswer {
 #[test]
 fn a_resumed_session_names_each_finished_call_and_the_one_still_running() {
     let store = Kept::default();
-    before_calls_run(&store, &[("script", "mcp_run_script")]);
+    before_calls_run(&store, &[("script", "run_script")]);
     let progress = ScriptProgress::new(&store);
     block_on(async {
         progress
@@ -147,7 +147,7 @@ fn a_resumed_session_names_each_finished_call_and_the_one_still_running() {
 #[test]
 fn a_script_whose_calls_all_finished_says_nothing_was_running() {
     let store = Kept::default();
-    before_calls_run(&store, &[("script", "mcp_run_script")]);
+    before_calls_run(&store, &[("script", "run_script")]);
     let progress = ScriptProgress::new(&store);
     block_on(async {
         progress.call_starting(&id("script"), 0, "mcp__t__one").await;
@@ -166,7 +166,7 @@ fn a_script_whose_calls_all_finished_says_nothing_was_running() {
 #[test]
 fn other_calls_in_the_same_round_keep_their_interrupted_answer() {
     let store = Kept::default();
-    before_calls_run(&store, &[("script", "mcp_run_script"), ("edit", "edit_file")]);
+    before_calls_run(&store, &[("script", "run_script"), ("edit", "edit_file")]);
     let progress = ScriptProgress::new(&store);
     block_on(progress.call_starting(&id("script"), 0, "mcp__t__one"));
     assert!(store.answer("script").starts_with(HEAD));
@@ -176,7 +176,7 @@ fn other_calls_in_the_same_round_keep_their_interrupted_answer() {
 #[test]
 fn a_call_already_written_down_with_its_result_is_not_overwritten() {
     let store = Kept::default();
-    before_calls_run(&store, &[("script", "mcp_run_script")]);
+    before_calls_run(&store, &[("script", "run_script")]);
     // The program finished and the next checkpoint kept its real result.
     {
         let mut kept = store.checkpoint.borrow_mut();
@@ -201,7 +201,7 @@ fn a_call_already_written_down_with_its_result_is_not_overwritten() {
 #[test]
 fn a_lookup_alone_is_counted_without_a_write() {
     let store = Kept::default();
-    before_calls_run(&store, &[("script", "mcp_run_script")]);
+    before_calls_run(&store, &[("script", "run_script")]);
     let writes = *store.writes.borrow();
     let progress = ScriptProgress::new(&store);
     block_on(progress.answered(answer("script", 0, RecordedAnswer::Value("{}".into()))));
@@ -220,4 +220,22 @@ fn a_store_that_cannot_read_its_checkpoint_back_is_left_alone() {
     }
     let progress = ScriptProgress::new(&WriteOnly);
     block_on(progress.call_starting(&id("script"), 0, "mcp__t__one"));
+}
+
+#[test]
+fn a_checkpoint_that_holds_the_retired_name_is_kept_exact_too() {
+    let store = Kept::default();
+    before_calls_run(&store, &[("script", "mcp_run_script")]);
+    let progress = ScriptProgress::new(&store);
+    block_on(async {
+        progress
+            .started(ScriptStart {
+                call: id("script"),
+                started_at_ms: 0,
+            })
+            .await;
+        progress.call_starting(&id("script"), 0, "mcp_docs_write").await;
+    });
+    let told = store.answer("script");
+    assert!(told.contains("- mcp_docs_write: still running"), "{told}");
 }

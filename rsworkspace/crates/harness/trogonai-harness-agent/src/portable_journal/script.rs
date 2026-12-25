@@ -16,7 +16,7 @@ pub use crate::portable_journal::constants::MAX_SCRIPT_ANSWERS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptStart {
-    /// The `mcp_run_script` call the program runs as.
+    /// The `run_script` call the program runs as.
     #[serde(rename = "id")]
     pub call: ToolCallId,
     /// The time the program reads, in milliseconds since the Unix epoch.
@@ -28,7 +28,7 @@ pub struct ScriptStart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptAnswer {
-    /// The `mcp_run_script` call the program runs as.
+    /// The `run_script` call the program runs as.
     #[serde(rename = "id")]
     pub call: ToolCallId,
     /// The request's place in the order the program asked, from zero.

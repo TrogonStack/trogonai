@@ -148,6 +148,10 @@ impl Tool for ReadTool {
         decode(arguments).is_ok()
     }
 
+    fn script_callable(&self) -> bool {
+        true
+    }
+
     fn presentation(&self) -> CallPresentation {
         CallPresentation::new(ToolActivityKind::Read).labelled("Reading", "Read")
     }

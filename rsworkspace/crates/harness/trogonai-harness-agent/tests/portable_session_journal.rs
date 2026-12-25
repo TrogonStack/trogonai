@@ -2446,9 +2446,13 @@ fn hydration_preserves_complete_rich_result_metadata_through_progress_commit_and
 }
 
 fn script_call() -> trogonai_harness_types::ToolCall {
+    script_call_named("run_script")
+}
+
+fn script_call_named(name: &str) -> trogonai_harness_types::ToolCall {
     trogonai_harness_types::ToolCall::local(
         trogonai_harness_types::ToolCallId::new("script").unwrap(),
-        trogonai_harness_types::ToolName::new("mcp_run_script").unwrap(),
+        trogonai_harness_types::ToolName::new(name).unwrap(),
         r#"{"code":"return 1"}"#.to_owned(),
     )
 }
@@ -2471,8 +2475,17 @@ fn script_answered(call: &trogonai_harness_types::ToolCall, ordinal: u32) -> Jou
 
 #[test]
 fn a_script_run_keeps_its_start_and_answers_until_its_call_has_a_result() {
+    keeps_its_start_and_answers_until_its_call_has_a_result(script_call());
+}
+
+/// A journal written before the tool was renamed names its call `mcp_run_script`.
+#[test]
+fn a_script_journaled_under_the_retired_name_still_loads_and_replays() {
+    keeps_its_start_and_answers_until_its_call_has_a_result(script_call_named("mcp_run_script"));
+}
+
+fn keeps_its_start_and_answers_until_its_call_has_a_result(call: trogonai_harness_types::ToolCall) {
     block_on(async {
-        let call = script_call();
         let (store, mut journal) = open_with_intent(&call).await;
         journal.append(script_started(&call)).await.unwrap();
         journal.append(script_answered(&call, 1)).await.unwrap();

@@ -119,7 +119,7 @@ fn every_buildable_tool() -> Vec<Arc<dyn Tool>> {
         Arc::new(crate::subagent::SubagentTool::new()),
         Arc::new(crate::web_search::WebSearchTool::new()),
         Arc::new(crate::web_fetch::WebFetchTool::new()),
-        Arc::new(crate::mcp_run_script::McpRunScriptTool::new()),
+        Arc::new(crate::run_script::RunScriptTool::for_mcp()),
         Arc::new(crate::mcp_meta::McpSearchToolsTool::new()),
         Arc::new(crate::mcp_meta::McpSelectToolTool::new()),
         Arc::new(crate::mcp_meta::McpFeaturesTool::new()),

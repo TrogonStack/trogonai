@@ -44,7 +44,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 enum Scenario {
     Stream,
     Tool,
-    /// `mcp_run_script`, killed while its second call runs.
+    /// `run_script`, killed while its second call runs.
     Script,
 }
 
@@ -168,7 +168,7 @@ fn serve(stream: TcpStream, scenario: Scenario, dir: PathBuf, requests: Arc<Mute
             let _ = stream.write_all(
                 chunk(
                     json!({"role":"assistant","tool_calls":[{"index":0,"id":"call_script","type":"function",
-                "function":{"name":"mcp_run_script","arguments":arguments}}]}),
+                "function":{"name":"run_script","arguments":arguments}}]}),
                     None,
                 )
                 .as_bytes(),

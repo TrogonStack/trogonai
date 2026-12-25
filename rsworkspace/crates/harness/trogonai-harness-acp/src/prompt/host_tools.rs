@@ -107,22 +107,6 @@ impl ActiveToolSet {
                     .register(Arc::new(trogonai_harness_tools::SessionHistoryTool::new(earlier)))
                     .map_err(|_| ParseError::InvalidHostTool)?;
             }
-            // Code mode reaches MCP through the session's own runtime or its
-            // broker alike, and the session's language servers through `lsp`.
-            // Advertised only when the host has a script sandbox, because the
-            // tool is unavailable without one.
-            let has_language = handles.session.language.is_some();
-            if handles.cfg.allow_native_tools && (native_mcp.is_some() || handles.mcp_broker.is_some() || has_language)
-            {
-                let script = if has_language {
-                    trogonai_harness_tools::mcp_run_script::McpRunScriptTool::with_language_services()
-                } else {
-                    trogonai_harness_tools::mcp_run_script::McpRunScriptTool::new()
-                };
-                registry
-                    .register(Arc::new(script))
-                    .map_err(|_| ParseError::InvalidHostTool)?;
-            }
             let subagents_available = match &connection.subagent_backend_factory {
                 Some(factory) => factory.issue(&handles.session.session_id).is_some(),
                 None => connection.subagent_store.is_some(),
@@ -151,6 +135,13 @@ impl ActiveToolSet {
                     )))
                     .map_err(|_| ParseError::InvalidHostTool)?;
             }
+            if handles.cfg.allow_native_tools
+                && let Some(script) = script_tool(&registry, handles)
+            {
+                registry
+                    .register(Arc::new(script))
+                    .map_err(|_| ParseError::InvalidHostTool)?;
+            }
             return Ok(Self { registry, native_mcp });
         };
         let executor = Arc::new(OutboundHostToolExecutor::for_handles(handles));
@@ -164,6 +155,38 @@ impl ActiveToolSet {
             native_mcp: None,
         })
     }
+}
+
+/// Code mode over what this turn registered: the built-ins a program may call,
+/// and MCP through the session's own runtime or its broker alike. `None` when
+/// a program would have nothing to call.
+///
+/// Built once every other tool is registered, because its description names
+/// them. Advertised only when the host has a script sandbox, because the tool
+/// is unavailable without one.
+fn script_tool<Transport>(
+    registry: &Registry,
+    handles: &PromptHandles<Transport>,
+) -> Option<trogonai_harness_tools::run_script::RunScriptTool>
+where
+    Transport: trogonai_harness_host::http::HttpTransport + Clone + 'static,
+{
+    let mcp = handles.mcp_broker.is_some()
+        || handles
+            .session
+            .mcp
+            .facts()
+            .catalog
+            .as_ref()
+            .is_some_and(|catalog| !catalog.servers().is_empty());
+    let settings = handles.session.settings();
+    let rules = trogonai_harness_permissions::RuleProjection::new(settings.permission_rules.clone());
+    let reach = trogonai_harness_tools::run_script::ScriptReach::of(
+        registry,
+        |spec| trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, settings.permission_mode),
+        mcp,
+    );
+    trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach)
 }
 
 /// A registration or terminal-wiring failure only logs; it never stops the

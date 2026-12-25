@@ -748,7 +748,7 @@ impl trogonai_harness_contracts::provider::StreamProvider for RerunProvider {
 }
 
 /// A code-mode program's run is kept in the session's portable journal, so a
-/// rerun of an interrupted `mcp_run_script` call replays what it was given.
+/// rerun of an interrupted `run_script` call replays what it was given.
 #[async_trait::async_trait(?Send)]
 impl trogonai_harness_agent::script_run::ScriptReplayJournal for SessionJournal {
     async fn recorded(&self, call: &ToolCallId) -> Option<trogonai_harness_agent::portable_journal::ScriptRecord> {

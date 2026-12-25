@@ -583,12 +583,17 @@ pub trait Tool {
         }
     }
 
-    /// Whether a code-mode program may call this tool.
+    /// Whether a code-mode program may call this tool, as `tools.<name>(arguments)`.
     ///
-    /// Only a [`ToolRisk::ReadOnly`] tool may say yes: a program's calls are
-    /// admitted like the model's own, but the model never sees them happen, so
-    /// nothing that changes anything belongs there. The runtime checks the risk
-    /// as well, so a tool that says yes without being read-only is still refused.
+    /// A program's call is judged as the model's own would be, runs through the
+    /// same execution path under the authority its approval produced, and is
+    /// named under the program's result. A tool that says yes must be one whose
+    /// effects that report can state, because the model never sees the call
+    /// itself. Nobody is opted in by default: the tool, or the application that
+    /// admitted it, says so.
+    ///
+    /// The runtime reports nothing a call changed yet, so it still refuses any
+    /// tool that is not [`ToolRisk::ReadOnly`], whatever the tool says here.
     fn script_callable(&self) -> bool {
         false
     }

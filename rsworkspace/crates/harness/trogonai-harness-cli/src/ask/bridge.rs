@@ -1087,17 +1087,40 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 ));
             }
         }
-        // Code mode. Advertised only when the host has a script sandbox,
-        // because the tool is unavailable without one.
-        let script_tool = Arc::new(if self.language.is_some() {
-            trogonai_harness_tools::mcp_run_script::McpRunScriptTool::with_language_services()
-        } else {
-            trogonai_harness_tools::mcp_run_script::McpRunScriptTool::new()
-        });
-        if let Err(error) = self.deps.tool_registry.register(script_tool) {
+    }
+
+    /// Offers code mode when this run's programs have something to call.
+    ///
+    /// The tool's description names what that is, so this runs once every
+    /// other tool is registered and the MCP runtime is loaded. It is advertised
+    /// only when the host has a script sandbox, because the tool is unavailable
+    /// without one.
+    pub(crate) fn offer_script_tool(&mut self) {
+        if crate::execution_backend::is_docker(self.environment.as_ref()) {
+            return;
+        }
+        let rules = trogonai_harness_permissions::RuleProjection::new(self.permission_rules.clone());
+        let reach = trogonai_harness_tools::run_script::ScriptReach::of(
+            &self.deps.tool_registry,
+            |spec| trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, self.permission_mode),
+            self.mcp_servers_configured(),
+        );
+        let Some(script_tool) = trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach) else {
+            return;
+        };
+        if let Err(error) = self.deps.tool_registry.register(Arc::new(script_tool)) {
             let _ = (self.deps.write_stderr)(&format!(
-                "trogonai-agent ask: warning: mcp_run_script tool registration failed; error={error}\n"
+                "trogonai-agent ask: warning: run_script tool registration failed; error={error}\n"
             ));
+        }
+    }
+
+    /// Offers code mode again over the tools `--tools` left, unless it took
+    /// code mode away too: a description must not name a tool the run dropped.
+    pub(crate) fn redescribe_script_tool(&mut self) {
+        const NAME: ToolName = ToolName::from_static(trogonai_harness_tools::run_script::SCRIPT_TOOL_NAME);
+        if self.deps.tool_registry.remove(&NAME).is_some() {
+            self.offer_script_tool();
         }
     }
 
@@ -1108,21 +1131,19 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     /// no server stops paying for their schemas on every request.
     /// `capability_search` also searches installed skills, so it stays when the
     /// skills section left some out for size: then it is the only way to find
-    /// them. `mcp_run_script` stays while language services can drive it.
+    /// them. [`Self::offer_script_tool`] settles `run_script`, whose programs
+    /// may have built-ins to call without any server.
     pub(crate) fn prune_mcp_tools_without_servers(&mut self, skills_omitted: bool) {
         if self.mcp_servers_configured() {
             return;
         }
-        let mut unused: Vec<&str> = [
+        let unused: Vec<&str> = [
             trogonai_harness_tooling::MCP_SELECT_TOOL,
             trogonai_harness_tooling::CAPABILITY_SEARCH,
         ]
         .into_iter()
         .filter(|name| trogonai_harness_tooling::is_idle_search_tool(name, skills_omitted))
         .collect();
-        if self.language.is_none() {
-            unused.push("mcp_run_script");
-        }
         for name in unused {
             if let Ok(name) = ToolName::new(name) {
                 self.deps.tool_registry.remove(&name);

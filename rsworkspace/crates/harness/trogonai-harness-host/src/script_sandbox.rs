@@ -22,6 +22,9 @@ use trogonai_harness_text::HeadTailBuffer;
 
 use crate::cancel::CancelToken;
 
+mod constants;
+pub use constants::BUILTIN_TOOL_PREFIX;
+
 /// The bounds one program runs under.
 ///
 /// Each one stops a different failure: fuel a tight loop, memory an
@@ -180,6 +183,34 @@ impl ToolRequest {
     #[must_use]
     pub fn arguments_json(&self) -> &str {
         &self.arguments_json
+    }
+
+    /// Which of the program's objects the call was made through.
+    #[must_use]
+    pub fn target(&self) -> RequestedTool<'_> {
+        match self.name.strip_prefix(BUILTIN_TOOL_PREFIX) {
+            Some(name) => RequestedTool::Builtin(name),
+            None => RequestedTool::Named(&self.name),
+        }
+    }
+}
+
+/// A tool as a program named it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestedTool<'a> {
+    /// `tools.<name>(arguments)`: one of the turn's built-in tools.
+    Builtin(&'a str),
+    /// A name of its own, as `mcp.call` and `lsp` send it.
+    Named(&'a str),
+}
+
+impl<'a> RequestedTool<'a> {
+    /// The tool's own name, without the object it was called through.
+    #[must_use]
+    pub const fn name(self) -> &'a str {
+        match self {
+            Self::Builtin(name) | Self::Named(name) => name,
+        }
     }
 }
 

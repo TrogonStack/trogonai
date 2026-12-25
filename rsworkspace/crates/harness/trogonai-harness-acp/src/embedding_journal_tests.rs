@@ -164,6 +164,9 @@ struct IntentStore {
     fail_intent: std::sync::atomic::AtomicBool,
     hold_append: std::sync::atomic::AtomicBool,
     hold_type: Mutex<Option<&'static str>>,
+    /// Writes a script's call under the name its tool had before it was renamed, as a journal
+    /// from then holds it.
+    retired_script_name: std::sync::atomic::AtomicBool,
 }
 
 impl IntentStore {
@@ -173,6 +176,7 @@ impl IntentStore {
             fail_intent: std::sync::atomic::AtomicBool::new(fail_intent),
             hold_append: std::sync::atomic::AtomicBool::new(false),
             hold_type: Mutex::default(),
+            retired_script_name: std::sync::atomic::AtomicBool::new(false),
         })
     }
 }
@@ -201,6 +205,12 @@ impl JournalStore for IntentStore {
             && self.fail_intent.swap(false, Ordering::SeqCst)
         {
             return Err(JournalStoreError::Unavailable);
+        }
+        if self.retired_script_name.load(Ordering::SeqCst) {
+            let event = std::str::from_utf8(event)
+                .unwrap()
+                .replace(r#""run_script""#, r#""mcp_run_script""#);
+            return self.memory.append(id, cursor, event.as_bytes()).await;
         }
         self.memory.append(id, cursor, event).await
     }
@@ -1862,8 +1872,11 @@ fn scripted_runtime(
 /// The keys the server sees when the process dies while a script's second call, `b` after `a`,
 /// runs, and the resumed model runs the script again as each of `reruns`, now making `calls`.
 fn keys_of_a_script_rerun_after_a_restart(reruns: &[&str], calls: &[&str]) -> Vec<String> {
-    let script = |id: &str| mcp_call(id, "mcp_run_script", r#"{"code":"return await work()"}"#);
-    let store = IntentStore::new(false);
+    keys_of_a_script_rerun_over(&IntentStore::new(false), reruns, calls)
+}
+
+fn keys_of_a_script_rerun_over(store: &Arc<IntentStore>, reruns: &[&str], calls: &[&str]) -> Vec<String> {
+    let script = |id: &str| mcp_call(id, "run_script", r#"{"code":"return await work()"}"#);
     let broker = Arc::new(BrokeredEcho::default());
     *broker.never_answers_for.lock().unwrap() = Some(SCRIPT_B);
     let first = Model::new([Some(vec![script("script-1")])]);
@@ -1877,9 +1890,10 @@ fn keys_of_a_script_rerun_after_a_restart(reruns: &[&str], calls: &[&str]) -> Ve
     drop(runtime);
 
     *broker.never_answers_for.lock().unwrap() = None;
+    store.retired_script_name.store(false, Ordering::SeqCst);
     let answers = reruns.iter().map(|id| Some(vec![script(id)])).chain([Some(Vec::new())]);
     let restored = scripted_runtime(Model::new(answers), &broker, calls);
-    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    block_on(restored.attach_journal(store.clone(), journal_id())).unwrap();
     let (_, task) = block_on(restored.resume("resume"));
     block_on(task.unwrap());
     let result = restored.result("resume");
@@ -1909,6 +1923,20 @@ fn a_script_rerun_under_a_new_id_after_a_restart_keeps_the_interrupted_scripts_k
         ![a, b].contains(&again_a) && ![a, b].contains(&again_b),
         "a script run after the rerun is another action: {keys:?}"
     );
+}
+
+/// The journal of a session interrupted before the tool was renamed names the script
+/// `mcp_run_script`. It still loads, and the rerun, which can only call `run_script`, is still
+/// the interrupted script's.
+#[test]
+fn a_script_interrupted_under_the_retired_name_is_rerun_under_the_new_one_with_its_keys() {
+    let store = IntentStore::new(false);
+    store.retired_script_name.store(true, Ordering::SeqCst);
+    let keys = keys_of_a_script_rerun_over(&store, &["script-2"], &[SCRIPT_A, SCRIPT_B]);
+    let [a, b, rerun_a, rerun_b] = keys.as_slice() else {
+        panic!("two runs of two calls reach the server: {keys:?}");
+    };
+    assert_eq!([rerun_a, rerun_b], [a, b]);
 }
 
 /// A rerun that takes another branch must not send a key the server saw for another action.
@@ -1977,13 +2005,7 @@ fn timed_runtime(
 /// action. A script run once the rerun is answered reads the new time.
 #[test]
 fn a_script_rerun_under_a_new_id_reads_the_interrupted_scripts_start_time_once() {
-    let script = |id: &str| {
-        Some(vec![mcp_call(
-            id,
-            "mcp_run_script",
-            r#"{"code":"return await work()"}"#,
-        )])
-    };
+    let script = |id: &str| Some(vec![mcp_call(id, "run_script", r#"{"code":"return await work()"}"#)]);
     let minutes = |count: u64| std::time::Duration::from_secs(60 * count);
     let store = IntentStore::new(false);
     let broker = Arc::new(BrokeredEcho::default());

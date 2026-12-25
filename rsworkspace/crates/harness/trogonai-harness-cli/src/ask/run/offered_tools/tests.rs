@@ -23,6 +23,17 @@ fn adjustments_add_and_remove_by_name() {
 }
 
 #[test]
+fn the_script_tools_retired_name_adjusts_the_tool_it_became() {
+    assert_eq!(
+        OfferedTools::parse("-mcp_run_script"),
+        Ok(OfferedTools::Unattended {
+            add: Vec::new(),
+            remove: names(&["run_script"]),
+        })
+    );
+}
+
+#[test]
 fn a_bare_name_is_refused_rather_than_read_as_an_exact_list() {
     assert_eq!(
         OfferedTools::parse("read_file"),
