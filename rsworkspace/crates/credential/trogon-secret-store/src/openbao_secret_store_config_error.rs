@@ -1,9 +1,8 @@
 use std::io;
 use std::path::PathBuf;
 
+use crate::constants::MAX_OPENBAO_CA_BUNDLE_BYTES;
 use trogon_std::EmptySecretError;
-
-pub const MAX_OPENBAO_CA_BUNDLE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenBaoSecretStoreConfigError {

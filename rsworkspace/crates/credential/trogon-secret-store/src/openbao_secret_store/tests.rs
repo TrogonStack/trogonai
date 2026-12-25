@@ -18,8 +18,8 @@ use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
+use crate::constants::MAX_OPENBAO_CA_BUNDLE_BYTES;
 use crate::openbao_harness::ScriptedOpenBao;
-use crate::openbao_secret_store_config_error::MAX_OPENBAO_CA_BUNDLE_BYTES;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
 const OPENBAO_IMAGE_TAG: &str = "2.5.5";

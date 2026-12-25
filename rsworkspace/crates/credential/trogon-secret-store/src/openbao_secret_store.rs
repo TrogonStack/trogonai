@@ -14,7 +14,9 @@ use trogon_credential_domain::{
 use trogon_std::{SecretString, SystemClock};
 use url::Url;
 
-use super::constants::{CAS_MISMATCH, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT, TOKEN_CREATE_PATH};
+use super::constants::{
+    CAS_MISMATCH, MAX_OPENBAO_CA_BUNDLE_BYTES, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT, TOKEN_CREATE_PATH,
+};
 use super::openbao_app_role_session::OpenBaoClock;
 use super::openbao_child_tokens::OpenBaoChildTokenRequest;
 use super::openbao_http::{api_url, send_empty, send_json};
@@ -252,8 +254,6 @@ fn http_client(timeout: Duration, ca_pem: Option<&[u8]>) -> Result<reqwest::Clie
 }
 
 fn ca_certificates(pem: &[u8]) -> Result<Vec<reqwest::Certificate>, OpenBaoSecretStoreConfigError> {
-    use super::openbao_secret_store_config_error::MAX_OPENBAO_CA_BUNDLE_BYTES;
-
     if pem.len() > MAX_OPENBAO_CA_BUNDLE_BYTES {
         return Err(OpenBaoSecretStoreConfigError::CaBundleTooLarge);
     }

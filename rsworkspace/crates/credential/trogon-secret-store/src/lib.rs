@@ -68,6 +68,7 @@ mod secret_verifier;
 mod token_set;
 mod traits;
 
+pub use constants::MAX_OPENBAO_CA_BUNDLE_BYTES;
 pub use generated_value_error::GeneratedValueError;
 #[cfg(any(test, feature = "test-support"))]
 pub use in_memory_secret_store::InMemorySecretStore;
@@ -82,7 +83,7 @@ pub use openbao_name_error::OpenBaoNameError;
 pub use openbao_policy_name::OpenBaoPolicyName;
 pub use openbao_release_reader::OpenBaoReleaseReader;
 pub use openbao_secret_store::{OpenBaoMount, OpenBaoMountError, OpenBaoSecretStore, OpenBaoTransport};
-pub use openbao_secret_store_config_error::{MAX_OPENBAO_CA_BUNDLE_BYTES, OpenBaoSecretStoreConfigError};
+pub use openbao_secret_store_config_error::OpenBaoSecretStoreConfigError;
 pub use openbao_token_role::OpenBaoTokenRole;
 pub use openbao_token_set_material::{OpenBaoStageDestroyer, OpenBaoTokenSetCreator, OpenBaoTokenSetMaterial};
 pub use secret_destroy_reason::{SecretDestroyReason, SecretDestroyReasonError};
