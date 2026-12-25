@@ -97,7 +97,7 @@ fn receipt() -> v1::Receipt {
 fn applied() -> v1::Applied {
     v1::Applied {
         fingerprint: vec![9; 32],
-        id: "iss_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+        issue_id: "iss_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
         revision: 3,
     }
 }
@@ -142,8 +142,8 @@ fn mutation() -> v1::IssueMutation {
         }
         .into(),
         duplicate_change: v1::DuplicateChange {
-            previous: Some("old".to_owned()),
-            current: Some("new".to_owned()),
+            previous_issue_id: Some("old".to_owned()),
+            current_issue_id: Some("new".to_owned()),
         }
         .into(),
         uploads: vec![v1::Upload {
@@ -341,15 +341,15 @@ fn full_state() -> state_v1::IssueBookState {
     state_v1::IssueBookState {
         root_attempts: Vec::new(),
         issues: vec![state_v1::IssueEntry {
-            id: issue().id.clone(),
+            issue_id: issue().id.clone(),
             issue: issue().into(),
         }],
         numbers: vec![state_v1::NumberEntry {
             number: 7,
-            id: issue().id.clone(),
+            issue_id: issue().id.clone(),
         }],
         deleted: vec![state_v1::DeletedIssueEntry {
-            id: deleted_issue().id.clone(),
+            issue_id: deleted_issue().id.clone(),
             deleted: deleted_issue().into(),
         }],
         work: vec![state_v1::WorkEntry {
@@ -362,10 +362,10 @@ fn full_state() -> state_v1::IssueBookState {
         transfers: state_v1::TransferState {
             aliases: vec![state_v1::AliasEntry {
                 number: 7,
-                id: issue().id.clone(),
+                issue_id: issue().id.clone(),
             }],
             moved: vec![state_v1::TransferEntry {
-                id: issue().id.clone(),
+                issue_id: issue().id.clone(),
                 transfer: transfer().into(),
             }],
             receipts: vec![state_v1::ActorTransfersEntry {

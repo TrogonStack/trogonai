@@ -9,9 +9,9 @@ fn relationship(event: RelationshipEventCase) -> RelationshipEvent {
 
 fn child_placed() -> RelationshipEvent {
     relationship(RelationshipEventCase::ChildPlaced(Box::new(v1::ChildPlaced {
-        child: "iss_child".into(),
+        child_issue_id: "iss_child".into(),
         parent_issue_id: "iss_parent".into(),
-        before: Some("iss_sibling".into()),
+        before_issue_id: Some("iss_sibling".into()),
         previous_parent_issue_id: Some("iss_previous".into()),
     })))
 }
@@ -38,9 +38,9 @@ fn relationship_events_are_protobuf_json() {
     assert_eq!(
         encoded_change(child_placed()),
         json!({"childPlaced": {
-            "child": "iss_child",
+            "childIssueId": "iss_child",
             "parentIssueId": "iss_parent",
-            "before": "iss_sibling",
+            "beforeIssueId": "iss_sibling",
             "previousParentIssueId": "iss_previous",
         }})
     );
@@ -64,11 +64,42 @@ fn relationships_nested_in_a_transfer_decision_are_protobuf_json() {
             "step": "copy",
             "inputDigest": "ZGlnZXN0",
             "applied": [{"childPlaced": {
-                "child": "iss_child",
+                "childIssueId": "iss_child",
                 "parentIssueId": "iss_parent",
-                "before": "iss_sibling",
+                "beforeIssueId": "iss_sibling",
                 "previousParentIssueId": "iss_previous",
             }}],
+        }})
+    );
+}
+
+#[test]
+fn issue_references_in_feed_payloads_are_named_after_issues() {
+    let artifact = FeedPayload::Artifact {
+        issue_id: "iss_1".into(),
+        channel: "dev".parse().unwrap(),
+        number: 4,
+        revision: 1,
+        kind: "artifact.created".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(artifact).unwrap(),
+        json!({"aggregate": "artifact", "event": {
+            "issue_id": "iss_1", "channel": "dev", "number": 4, "revision": 1, "kind": "artifact.created",
+        }})
+    );
+    let duplicate = FeedPayload::DuplicateRelationship {
+        thread: "thr_1".into(),
+        channel: "dev".parse().unwrap(),
+        source_issue_id: "iss_2".into(),
+        canonical_issue_id: "iss_1".into(),
+        kind: "issue.duplicate_marked".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(duplicate).unwrap(),
+        json!({"aggregate": "duplicate_relationship", "event": {
+            "thread": "thr_1", "channel": "dev", "source_issue_id": "iss_2", "canonical_issue_id": "iss_1",
+            "kind": "issue.duplicate_marked",
         }})
     );
 }

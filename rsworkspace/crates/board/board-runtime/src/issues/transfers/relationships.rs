@@ -82,8 +82,8 @@ fn relationship_event(case: RelationshipEventCase) -> RelationshipEvent {
 
 fn relocated(previous: &str, current: &str) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::Relocated(Box::new(relationship_v1::Relocated {
-        previous: previous.to_owned(),
-        current: current.to_owned(),
+        previous_issue_id: previous.to_owned(),
+        current_issue_id: current.to_owned(),
     })))
 }
 
@@ -95,9 +95,9 @@ fn child_placed(
 ) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::ChildPlaced(Box::new(
         relationship_v1::ChildPlaced {
-            child,
+            child_issue_id: child,
             parent_issue_id: parent,
-            before,
+            before_issue_id: before,
             previous_parent_issue_id: previous_parent,
         },
     )))
@@ -106,7 +106,7 @@ fn child_placed(
 fn child_removed(child: String, parent: String) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::ChildRemoved(Box::new(
         relationship_v1::ChildRemoved {
-            child,
+            child_issue_id: child,
             parent_issue_id: parent,
         },
     )))
@@ -114,13 +114,19 @@ fn child_removed(child: String, parent: String) -> RelationshipEvent {
 
 fn dependency_removed(blocked: String, blocker: String) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::DependencyRemoved(Box::new(
-        relationship_v1::DependencyRemoved { blocked, blocker },
+        relationship_v1::DependencyRemoved {
+            blocked_issue_id: blocked,
+            blocker_issue_id: blocker,
+        },
     )))
 }
 
 fn related_removed(issue: String, other: String) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::RelatedRemoved(Box::new(
-        relationship_v1::RelatedRemoved { issue, other },
+        relationship_v1::RelatedRemoved {
+            issue_id: issue,
+            other_issue_id: other,
+        },
     )))
 }
 
@@ -172,8 +178,8 @@ fn next_reconcile_edge(
         if !baseline.blocked_by.contains(blocker) && !current.blocked_by.contains(blocker) {
             let event = relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
                 relationship_v1::DependencyAdded {
-                    blocked: issue.to_owned(),
-                    blocker: blocker.clone(),
+                    blocked_issue_id: issue.to_owned(),
+                    blocker_issue_id: blocker.clone(),
                 },
             )));
             graph.clone().evolve(&event)?;
@@ -191,8 +197,8 @@ fn next_reconcile_edge(
         if !baseline.blocks.contains(blocked) && !current.blocks.contains(blocked) {
             let event = relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
                 relationship_v1::DependencyAdded {
-                    blocked: blocked.clone(),
-                    blocker: issue.to_owned(),
+                    blocked_issue_id: blocked.clone(),
+                    blocker_issue_id: issue.to_owned(),
                 },
             )));
             graph.clone().evolve(&event)?;
@@ -210,8 +216,8 @@ fn next_reconcile_edge(
         if !baseline.related.contains(other) && !current.related.contains(other) {
             let event = relationship_event(RelationshipEventCase::RelatedAdded(Box::new(
                 relationship_v1::RelatedAdded {
-                    issue: issue.to_owned(),
-                    other: other.clone(),
+                    issue_id: issue.to_owned(),
+                    other_issue_id: other.clone(),
                 },
             )));
             graph.clone().evolve(&event)?;
@@ -351,8 +357,8 @@ async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Opt
             _ => continue,
         };
         for relocated in moves {
-            let previous = IssueRef::parse(board, &relocated.previous)?;
-            let current = IssueRef::parse(board, &relocated.current)?;
+            let previous = IssueRef::parse(board, &relocated.previous_issue_id)?;
+            let current = IssueRef::parse(board, &relocated.current_issue_id)?;
             if previous.board == board && current.board != board && previous.id == id && current.id == id {
                 departure = Some((message.sequence, current.qualified()));
             }
@@ -438,8 +444,8 @@ fn copy_candidates(
             };
             events.push(relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
                 relationship_v1::DependencyAdded {
-                    blocked: blocked.into(),
-                    blocker: blocker.into(),
+                    blocked_issue_id: blocked.into(),
+                    blocker_issue_id: blocker.into(),
                 },
             ))));
         }
@@ -458,8 +464,8 @@ fn copy_candidates(
     {
         events.push(relationship_event(RelationshipEventCase::RelatedAdded(Box::new(
             relationship_v1::RelatedAdded {
-                issue: issue.into(),
-                other: other.clone(),
+                issue_id: issue.into(),
+                other_issue_id: other.clone(),
             },
         ))));
     }
@@ -493,21 +499,21 @@ impl TransferEdges {
     fn to_proto(&self) -> intent::Edges {
         intent::Edges {
             parent_issue_id: self.parent.clone(),
-            parent_after: self.parent_after.clone(),
-            children: self.children.clone(),
-            blocked_by: self.blocked_by.iter().cloned().collect(),
-            blocks: self.blocks.iter().cloned().collect(),
-            related: self.related.iter().cloned().collect(),
+            parent_after_issue_ids: self.parent_after.clone(),
+            child_issue_ids: self.children.clone(),
+            blocked_by_issue_ids: self.blocked_by.iter().cloned().collect(),
+            blocks_issue_ids: self.blocks.iter().cloned().collect(),
+            related_issue_ids: self.related.iter().cloned().collect(),
         }
     }
     fn from_proto(value: &intent::Edges) -> Self {
         Self {
             parent: value.parent_issue_id.clone(),
-            parent_after: value.parent_after.clone(),
-            children: value.children.clone(),
-            blocked_by: value.blocked_by.iter().cloned().collect(),
-            blocks: value.blocks.iter().cloned().collect(),
-            related: value.related.iter().cloned().collect(),
+            parent_after: value.parent_after_issue_ids.clone(),
+            children: value.child_issue_ids.clone(),
+            blocked_by: value.blocked_by_issue_ids.iter().cloned().collect(),
+            blocks: value.blocks_issue_ids.iter().cloned().collect(),
+            related: value.related_issue_ids.iter().cloned().collect(),
         }
     }
 }
@@ -613,7 +619,7 @@ pub(super) async fn capture(source: &Store, target: &Store, transfer: &Transfer)
     let mut input = TransferRelationshipIntent {
         source: edges.to_proto().into(),
         baseline: baseline.as_ref().map(|(_, edges)| edges.to_proto()).into(),
-        previous_coordinate: baseline.map(|(id, _)| id),
+        previous_issue_id: baseline.map(|(id, _)| id),
         input_digest: Vec::new(),
     };
     input.input_digest = Sha256::digest(input.encode_to_vec()).to_vec();
@@ -645,7 +651,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
         changes,
     };
     let mut relocations = vec![relocated(&prior, &current)];
-    if let Some(earlier) = intent.previous_coordinate.as_deref()
+    if let Some(earlier) = intent.previous_issue_id.as_deref()
         && earlier != prior
         && earlier != current
     {
@@ -772,7 +778,10 @@ impl Store {
         let mut visible = Vec::new();
         for edge in state.quarantined_edges() {
             let mut readable = true;
-            for coordinate in [&edge.from_id, &edge.to_id].into_iter().chain(&edge.conflicting_path) {
+            for coordinate in [&edge.from_issue_id, &edge.to_issue_id]
+                .into_iter()
+                .chain(&edge.conflicting_path_issue_ids)
+            {
                 let reference = IssueRef::parse(&receipt.destination.board, coordinate)?;
                 let Some(caller) = callers.caller(reference.board).await? else {
                     readable = false;

@@ -284,7 +284,7 @@ describe('IssueDetail', () => {
   it('walks the hierarchy: hides closed children and lazily expands one', async () => {
     const root = create(board.IssueRelationshipsSchema, {
       parentIssueId: 'p',
-      children: ['c1', 'c2'],
+      childIssueIds: ['c1', 'c2'],
       progress: { total: 2, completed: 1 },
       hierarchyIssues: {
         p: hier('brd', 'p', 1n, 'Epic'),
@@ -293,7 +293,7 @@ describe('IssueDetail', () => {
       },
     });
     const nested = create(board.IssueRelationshipsSchema, {
-      children: ['g'],
+      childIssueIds: ['g'],
       hierarchyIssues: { g: hier('other', 'g', 10n, 'Grandchild') },
     });
     const getIssueRelationships = vi.fn(async (request: { issueId: string }) =>
@@ -316,7 +316,7 @@ describe('IssueDetail', () => {
   it('exposes parent and child permalinks and leaves modified clicks to the browser', async () => {
     const relationships = create(board.IssueRelationshipsSchema, {
       parentIssueId: 'p',
-      children: ['c1'],
+      childIssueIds: ['c1'],
       hierarchyIssues: { p: hier('brd', 'p', 1n, 'Release train'), c1: hier('other board', 'c1', 8n, 'Check route') },
     });
     const onOpenIssue = vi.fn();
@@ -771,14 +771,14 @@ it.each(['Approve', 'Dismiss'])('proposes a label with rationale and refreshes a
 it.each([
   ['setType', 'Defect'],
   ['addAssignee', 'ada'],
-  ['closeAsDuplicate', '42'],
+  ['closeAsDuplicateOfIssueId', '42'],
   ['closeIssue', 'not_planned'],
   ['addField', 'high'],
 ] as const)('proposes %s with the selected value', async (kind, value) => {
   const valueLabel = {
     setType: 'Issue type',
     addAssignee: 'Principal ID',
-    closeAsDuplicate: 'Canonical issue',
+    closeAsDuplicateOfIssueId: 'Canonical issue',
     addField: 'Field value',
   } as const;
   const proposeIssueSuggestion = vi.fn();
@@ -870,7 +870,7 @@ it('moves between custom steps of the same status and closes as a duplicate at t
   await userEvent.click(screen.getByRole('button', { name: 'Mark as duplicate' }));
   await waitFor(() =>
     expect(closeIssue).toHaveBeenCalledWith(
-      expect.objectContaining({ duplicateOf: '42', ifRevision: 4n, workflowStepId: 's-dup' }),
+      expect.objectContaining({ duplicateOfIssueId: '42', ifRevision: 4n, workflowStepId: 's-dup' }),
     ),
   );
 });

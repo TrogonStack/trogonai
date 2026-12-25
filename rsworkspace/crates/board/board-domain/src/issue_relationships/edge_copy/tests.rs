@@ -5,8 +5,8 @@ fn depends(from: &str, to: &str) -> RelationshipEvent {
     RelationshipEvent {
         event: Some(
             v1::DependencyAdded {
-                blocked: from.into(),
-                blocker: to.into(),
+                blocked_issue_id: from.into(),
+                blocker_issue_id: to.into(),
             }
             .into(),
         ),

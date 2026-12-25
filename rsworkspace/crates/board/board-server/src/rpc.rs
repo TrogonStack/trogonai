@@ -925,14 +925,14 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
     };
     match input.event {
         FeedPayload::Artifact {
-            issue,
+            issue_id,
             channel,
             number,
             revision,
             kind,
         } => {
-            out.thread_id = b::issue_thread_id(&issue);
-            out.issue_id = Some(issue);
+            out.thread_id = b::issue_thread_id(&issue_id);
+            out.issue_id = Some(issue_id);
             out.channel = Some(channel.into());
             out.artifact_number = Some(number);
             out.artifact_revision = Some(revision);
@@ -941,8 +941,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
         FeedPayload::DuplicateRelationship {
             thread,
             channel,
-            source,
-            canonical,
+            source_issue_id,
+            canonical_issue_id,
             kind,
         } => {
             out.kind = kind;
@@ -950,8 +950,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.thread_id = Some(thread);
             out.channel = Some(channel.into());
             out.relationship = Some(api::IssueRelationshipEvent {
-                issue_id: source,
-                related_issue_id: canonical,
+                issue_id: source_issue_id,
+                related_issue_id: canonical_issue_id,
                 ..Default::default()
             })
             .into();
@@ -969,7 +969,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             };
             out.kind = change.kind().into();
             if let Some(board_domain::issue_relationships::RelationshipEventCase::ChildPlaced(event)) = change.event {
-                detail.before = event.before;
+                detail.before_issue_id = event.before_issue_id;
                 detail.previous_parent_issue_id = event.previous_parent_issue_id;
             }
             out.relationship = Some(detail).into();

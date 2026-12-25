@@ -7,9 +7,9 @@ use super::*;
 
 fn placed(child: &str, parent: &str) -> RelationshipEvent {
     relationship_event(Case::ChildPlaced(Box::new(v1::ChildPlaced {
-        child: child.into(),
+        child_issue_id: child.into(),
         parent_issue_id: parent.into(),
-        before: None,
+        before_issue_id: None,
         previous_parent_issue_id: None,
     })))
 }
@@ -31,19 +31,19 @@ fn transfer_edges_keep_the_source_child_order() -> Result<()> {
         .evolve(&placed("child-a", "parent"))?
         .evolve(&relationship_event(Case::DependencyAdded(Box::new(
             v1::DependencyAdded {
-                blocked: "parent".into(),
-                blocker: "blocker".into(),
+                blocked_issue_id: "parent".into(),
+                blocker_issue_id: "blocker".into(),
             },
         ))))?
         .evolve(&relationship_event(Case::DependencyAdded(Box::new(
             v1::DependencyAdded {
-                blocked: "blocked".into(),
-                blocker: "parent".into(),
+                blocked_issue_id: "blocked".into(),
+                blocker_issue_id: "parent".into(),
             },
         ))))?
         .evolve(&relationship_event(Case::RelatedAdded(Box::new(v1::RelatedAdded {
-            issue: "parent".into(),
-            other: "peer".into(),
+            issue_id: "parent".into(),
+            other_issue_id: "peer".into(),
         }))))?;
 
     let edges = TransferEdges::from_graph(&graph, "parent", "elsewhere/parent");
@@ -131,8 +131,8 @@ async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() ->
     let depends = |from: &str, to: &str| {
         relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
             relationship_v1::DependencyAdded {
-                blocked: format!("{board}/{from}"),
-                blocker: format!("{board}/{to}"),
+                blocked_issue_id: format!("{board}/{from}"),
+                blocker_issue_id: format!("{board}/{to}"),
             },
         )))
     };
@@ -158,10 +158,10 @@ async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() ->
     assert_eq!(result.applied, [depends("B", "X")]);
     assert_eq!(result.quarantined.len(), 1);
     let skipped = &result.quarantined[0];
-    assert_eq!(skipped.from_id, format!("{board}/X"));
-    assert_eq!(skipped.to_id, format!("{board}/A"));
+    assert_eq!(skipped.from_issue_id, format!("{board}/X"));
+    assert_eq!(skipped.to_issue_id, format!("{board}/A"));
     assert_eq!(
-        skipped.conflicting_path,
+        skipped.conflicting_path_issue_ids,
         ["A", "B", "X"].map(|id| format!("{board}/{id}"))
     );
     let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");

@@ -90,7 +90,7 @@ impl Operation {
                 issue,
                 Action::SetParent(Box::new(api::SetParent {
                     parent_issue_id: parent,
-                    before,
+                    before_issue_id: before,
                     ..Default::default()
                 })),
             ),
@@ -98,43 +98,43 @@ impl Operation {
             Self::ReorderChild { issue, child, before } => (
                 issue,
                 Action::ReorderChild(Box::new(api::ReorderChild {
-                    child,
-                    before,
+                    child_issue_id: child,
+                    before_issue_id: before,
                     ..Default::default()
                 })),
             ),
             Self::AddBlockedBy { issue, blocker } => (
                 issue,
                 Action::AddBlockedBy(Box::new(api::BlockedBy {
-                    blocker,
+                    blocker_issue_id: blocker,
                     ..Default::default()
                 })),
             ),
             Self::RemoveBlockedBy { issue, blocker } => (
                 issue,
                 Action::RemoveBlockedBy(Box::new(api::BlockedBy {
-                    blocker,
+                    blocker_issue_id: blocker,
                     ..Default::default()
                 })),
             ),
             Self::AddBlocks { issue, blocked } => (
                 issue,
                 Action::AddBlocks(Box::new(api::BlocksIssue {
-                    blocked,
+                    blocked_issue_id: blocked,
                     ..Default::default()
                 })),
             ),
             Self::RemoveBlocks { issue, blocked } => (
                 issue,
                 Action::RemoveBlocks(Box::new(api::BlocksIssue {
-                    blocked,
+                    blocked_issue_id: blocked,
                     ..Default::default()
                 })),
             ),
             Self::MarkDuplicate { issue, canonical } => (
                 issue,
                 Action::MarkDuplicate(Box::new(api::MarkDuplicate {
-                    canonical,
+                    canonical_issue_id: canonical,
                     ..Default::default()
                 })),
             ),
