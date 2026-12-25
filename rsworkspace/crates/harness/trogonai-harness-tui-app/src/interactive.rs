@@ -9428,20 +9428,16 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         }
         mark("join_pending_credential");
         self.worker_shutdown.store(true, Ordering::SeqCst);
+        // A direct command the worker already took off the queue is no longer
+        // in `queued_prompt_drafts`, and the worker may stop before it takes
+        // the registration. Clear every accepted registration here instead of
+        // matching only prompts still queued.
+        self.direct_commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         {
             let mut worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let queued: Vec<_> = worker
-                .queued_prompt_drafts()
-                .into_iter()
-                .map(|prompt| prompt.turn_id)
-                .collect();
-            let mut direct = self
-                .direct_commands
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for turn_id in queued {
-                direct.remove(&turn_id);
-            }
             worker.request_shutdown();
         }
         mark("request_worker_shutdown");
