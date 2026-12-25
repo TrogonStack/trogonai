@@ -42,7 +42,16 @@ impl OpenBaoSecretStore {
         token: impl AsRef<str>,
         transport: OpenBaoTransport,
     ) -> Result<Self, OpenBaoSecretStoreConfigError> {
-        Self::with_mount(address, token, transport, OpenBaoMount::default())
+        Self::new_with_ca(address, token, transport, None)
+    }
+
+    pub fn new_with_ca(
+        address: impl AsRef<str>,
+        token: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OpenBaoSecretStoreConfigError> {
+        Self::with_mount_and_ca(address, token, transport, OpenBaoMount::default(), ca_pem)
     }
 
     pub fn with_mount(
@@ -51,13 +60,23 @@ impl OpenBaoSecretStore {
         transport: OpenBaoTransport,
         mount: OpenBaoMount,
     ) -> Result<Self, OpenBaoSecretStoreConfigError> {
+        Self::with_mount_and_ca(address, token, transport, mount, None)
+    }
+
+    pub fn with_mount_and_ca(
+        address: impl AsRef<str>,
+        token: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OpenBaoSecretStoreConfigError> {
         let address = parse_address(address, transport)?;
         let token = SecretString::new(token).map_err(OpenBaoSecretStoreConfigError::EmptyToken)?;
         Ok(Self {
             address,
             tokens: OpenBaoTokenSource::Static(token),
             mount,
-            http: http_client(STATIC_TOKEN_REQUEST_TIMEOUT)?,
+            http: http_client(STATIC_TOKEN_REQUEST_TIMEOUT, ca_pem)?,
         })
     }
 
@@ -72,18 +91,29 @@ impl OpenBaoSecretStore {
         mount: OpenBaoMount,
         approle: OpenBaoAppRole,
     ) -> Result<Self, OpenBaoLoginError> {
-        Self::login_with_clock(address, transport, mount, approle, Arc::new(SystemClock)).await
+        Self::login_with_ca(address, transport, mount, approle, None).await
     }
 
-    pub(crate) async fn login_with_clock(
+    pub async fn login_with_ca(
         address: impl AsRef<str>,
         transport: OpenBaoTransport,
         mount: OpenBaoMount,
         approle: OpenBaoAppRole,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OpenBaoLoginError> {
+        Self::login_with_clock_and_ca(address, transport, mount, approle, ca_pem, Arc::new(SystemClock)).await
+    }
+
+    pub(crate) async fn login_with_clock_and_ca(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+        ca_pem: Option<&[u8]>,
         clock: OpenBaoClock,
     ) -> Result<Self, OpenBaoLoginError> {
         let address = parse_address(address, transport)?;
-        let http = http_client(RELEASE_REQUEST_TIMEOUT)?;
+        let http = http_client(RELEASE_REQUEST_TIMEOUT, ca_pem)?;
         let session = OpenBaoAppRoleSession::start(approle, clock, &http, &address)
             .await
             .map_err(OpenBaoLoginError::failed)?;
@@ -208,12 +238,31 @@ fn parse_address(address: impl AsRef<str>, transport: OpenBaoTransport) -> Resul
     Ok(address)
 }
 
-fn http_client(timeout: Duration) -> Result<reqwest::Client, OpenBaoSecretStoreConfigError> {
-    reqwest::Client::builder()
+fn http_client(timeout: Duration, ca_pem: Option<&[u8]>) -> Result<reqwest::Client, OpenBaoSecretStoreConfigError> {
+    let mut builder = reqwest::Client::builder()
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(OpenBaoSecretStoreConfigError::HttpClient)
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(ca_pem) = ca_pem {
+        let certificates = ca_certificates(ca_pem)?;
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder.build().map_err(OpenBaoSecretStoreConfigError::HttpClient)
+}
+
+fn ca_certificates(pem: &[u8]) -> Result<Vec<reqwest::Certificate>, OpenBaoSecretStoreConfigError> {
+    use super::openbao_secret_store_config_error::MAX_OPENBAO_CA_BUNDLE_BYTES;
+
+    if pem.len() > MAX_OPENBAO_CA_BUNDLE_BYTES {
+        return Err(OpenBaoSecretStoreConfigError::CaBundleTooLarge);
+    }
+    let certificates =
+        reqwest::Certificate::from_pem_bundle(pem).map_err(OpenBaoSecretStoreConfigError::InvalidCaBundle)?;
+    if certificates.is_empty() {
+        return Err(OpenBaoSecretStoreConfigError::EmptyCaBundle);
+    }
+    Ok(certificates)
 }
 
 impl fmt::Debug for OpenBaoSecretStore {

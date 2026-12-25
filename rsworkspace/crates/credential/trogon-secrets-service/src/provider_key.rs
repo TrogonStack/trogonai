@@ -136,11 +136,13 @@ async fn login_writer(config: &ServiceConfig) -> Result<OpenBaoSecretStore, Erro
         Arc::new(SystemFs),
     )
     .map_err(|_| Error::Writer)?;
-    OpenBaoSecretStore::login(
+    let ca_pem = config.openbao_ca_pem(&SystemFs).map_err(|_| Error::Writer)?;
+    OpenBaoSecretStore::login_with_ca(
         config.openbao_address.as_str(),
         OpenBaoTransport::TlsRequired,
         config.openbao_mount.clone(),
         role,
+        ca_pem.as_deref(),
     )
     .await
     .map_err(|_| Error::Writer)

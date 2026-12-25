@@ -197,6 +197,7 @@ broker.custody_stream (TROGON_SECRETS_BROKER_CUSTODY_STREAM) = SECRETS_BROKER_CU
 broker.restore_nats_url (TROGON_SECRETS_BROKER_RESTORE_NATS_URL) = <unset> (from default)
 broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS) = <unset> (from default)
 openbao.address (OPENBAO_ADDR) = http://127.0.0.1:{openbao_port} (from environment)
+openbao.ca (OPENBAO_CA) = <unset> (from default)
 OPENBAO_TLS_DISABLED = true (from environment)
 openbao.mount (OPENBAO_MOUNT) = secret (from environment)
 openbao.role_id (OPENBAO_ROLE_ID) = fake-role-id (from environment)

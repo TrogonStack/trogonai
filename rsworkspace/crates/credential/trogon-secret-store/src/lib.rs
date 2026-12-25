@@ -82,7 +82,7 @@ pub use openbao_name_error::OpenBaoNameError;
 pub use openbao_policy_name::OpenBaoPolicyName;
 pub use openbao_release_reader::OpenBaoReleaseReader;
 pub use openbao_secret_store::{OpenBaoMount, OpenBaoMountError, OpenBaoSecretStore, OpenBaoTransport};
-pub use openbao_secret_store_config_error::OpenBaoSecretStoreConfigError;
+pub use openbao_secret_store_config_error::{MAX_OPENBAO_CA_BUNDLE_BYTES, OpenBaoSecretStoreConfigError};
 pub use openbao_token_role::OpenBaoTokenRole;
 pub use openbao_token_set_material::{OpenBaoStageDestroyer, OpenBaoTokenSetCreator, OpenBaoTokenSetMaterial};
 pub use secret_destroy_reason::{SecretDestroyReason, SecretDestroyReasonError};

@@ -687,6 +687,65 @@ fn the_environment_overrides_the_file_and_a_flag_overrides_the_environment() {
 }
 
 #[test]
+fn the_openbao_ca_path_is_layered_and_read_without_exposing_pem_contents() {
+    let contents = COMPLETE_FILE.replace(
+        "address = \"https://openbao.internal:8200\"",
+        "address = \"https://openbao.internal:8200\"\nca = \"/etc/trogon/openbao-file-ca.pem\"",
+    );
+    let env = InMemoryEnv::new();
+    let from_file = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_file.openbao_ca_file,
+        Some(Path::new("/etc/trogon/openbao-file-ca.pem").into())
+    );
+
+    env.set(ConfigSetting::OpenBaoCa.env(), "/etc/trogon/openbao-env-ca.pem");
+    let from_env = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_env.openbao_ca_file,
+        Some(Path::new("/etc/trogon/openbao-env-ca.pem").into())
+    );
+
+    let fs = MemFs::new();
+    fs.insert(
+        "/etc/trogon/openbao-env-ca.pem",
+        "-----BEGIN CERTIFICATE-----\nprivate-ca\n-----END CERTIFICATE-----\n",
+    );
+    assert_eq!(
+        from_env.openbao_ca_pem(&fs).unwrap(),
+        Some(b"-----BEGIN CERTIFICATE-----\nprivate-ca\n-----END CERTIFICATE-----\n".to_vec())
+    );
+    fs.remove(Path::new("/etc/trogon/openbao-env-ca.pem"));
+    let refused = from_env.openbao_ca_pem(&fs).unwrap_err();
+    assert!(matches!(
+        refused,
+        trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleUnreadable { ref path, .. }
+            if path == Path::new("/etc/trogon/openbao-env-ca.pem")
+    ));
+    assert!(!refused.to_string().contains("private-ca"));
+}
+
+#[test]
+fn an_openbao_ca_bundle_over_the_limit_is_refused_before_it_is_retained() {
+    let env = InMemoryEnv::new();
+    let config = ServiceConfig::resolve(&with_config_file(), &env, &file(COMPLETE_FILE)).unwrap();
+    let fs = MemFs::new();
+    fs.insert(
+        "/etc/trogon/openbao-ca.pem",
+        "x".repeat(trogon_secret_store::MAX_OPENBAO_CA_BUNDLE_BYTES + 1),
+    );
+
+    let config = ServiceConfig {
+        openbao_ca_file: Some(Path::new("/etc/trogon/openbao-ca.pem").into()),
+        ..config
+    };
+    assert!(matches!(
+        config.openbao_ca_pem(&fs),
+        Err(trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleTooLarge)
+    ));
+}
+
+#[test]
 fn the_invalidation_stream_replica_count_is_read_from_the_file_then_the_environment_then_its_flag() {
     let contents = COMPLETE_FILE.replace("[release]\n", "[release]\ninvalidation_stream_replicas = 5\n");
     let env = InMemoryEnv::new();

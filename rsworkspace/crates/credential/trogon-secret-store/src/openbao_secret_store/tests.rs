@@ -19,12 +19,51 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
 use crate::openbao_harness::ScriptedOpenBao;
+use crate::openbao_secret_store_config_error::MAX_OPENBAO_CA_BUNDLE_BYTES;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
 const OPENBAO_IMAGE_TAG: &str = "2.5.5";
 const OPENBAO_DEV_ROOT_TOKEN: &str = "dev-only-token";
 const OPENBAO_PORT: u16 = 8200;
 const TEST_INPUT: &str = "copy-this-value-in-and-out";
+
+#[test]
+fn the_default_openbao_client_keeps_public_webpki_roots() {
+    assert!(http_client(Duration::from_secs(1), None).is_ok());
+}
+
+#[test]
+fn a_private_ca_bundle_extends_the_openbao_client_roots() {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["openbao.internal".into()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+
+    assert!(http_client(Duration::from_secs(1), Some(certificate.pem().as_bytes())).is_ok());
+}
+
+#[test]
+fn an_empty_invalid_or_oversized_openbao_ca_bundle_is_refused() {
+    assert!(matches!(
+        http_client(Duration::from_secs(1), Some(b"")),
+        Err(OpenBaoSecretStoreConfigError::EmptyCaBundle)
+    ));
+    assert!(matches!(
+        http_client(
+            Duration::from_secs(1),
+            Some(b"-----BEGIN CERTIFICATE-----\nnot-a-certificate\n-----END CERTIFICATE-----")
+        ),
+        Err(OpenBaoSecretStoreConfigError::InvalidCaBundle(_))
+    ));
+    assert!(matches!(
+        http_client(
+            Duration::from_secs(1),
+            Some(&vec![b'x'; MAX_OPENBAO_CA_BUNDLE_BYTES + 1])
+        ),
+        Err(OpenBaoSecretStoreConfigError::CaBundleTooLarge)
+    ));
+}
 
 #[test]
 fn encodes_openbao_path_segments() {
