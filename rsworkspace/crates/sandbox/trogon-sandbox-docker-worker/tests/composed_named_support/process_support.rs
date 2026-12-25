@@ -1,6 +1,6 @@
 use super::*;
 
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::{JetStreamTestServer, kill_then_remove};
 use trogon_std::ContainerFixtureError;
 
 pub(super) fn process_script() -> anyhow::Result<String> {
@@ -279,10 +279,9 @@ pub(super) fn inherit_runtime(command: &mut Command) {
 }
 
 pub(super) async fn remove_container(docker: &Docker, id: &str) {
-    let _ = docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await;
+    let _ = kill_then_remove(docker, id).await;
 }
+
+#[cfg(test)]
+#[path = "process_support_tests.rs"]
+mod tests;

@@ -10,3 +10,6 @@ pub async fn kill_then_remove(docker: &Docker, id: &str) -> Result<(), DockerErr
     let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
     docker.remove_container(id, Some(options)).await
 }
+
+#[cfg(test)]
+mod tests;

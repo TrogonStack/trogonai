@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use bollard::query_parameters::RemoveContainerOptionsBuilder;
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::{JetStreamTestServer, kill_then_remove};
 use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime, ProviderKind, WorkerHeartbeat, WorkerId};
 use trogon_sandbox_protocol::subjects::worker_heartbeat;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER};
@@ -74,12 +73,7 @@ async fn clean_owned(
             inspected.id.as_deref() == Some(id.as_str()) && owned_by(&inspected, owner, lease_id),
             "identity fixture reconciliation refused a changed owner"
         );
-        native
-            .remove_container(
-                &id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
+        kill_then_remove(native, &id).await?;
         owned.push(id);
     }
     owned.sort();

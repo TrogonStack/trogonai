@@ -12,13 +12,14 @@ use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::CreateContainerOptionsBuilder;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+use trogon_nats::test_support::kill_then_remove;
 use trogon_sandbox_providers::{is_missing_container, is_removal_in_progress};
 
 mod capabilities;
@@ -745,14 +746,7 @@ impl Observer {
                             && labels.get("sandbox.test.observer/lease") == Some(&self.binding.lease)),
                 "observer teardown ownership changed"
             );
-            match self
-                .docker
-                .remove_container(
-                    container,
-                    Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                )
-                .await
-            {
+            match kill_then_remove(&self.docker, container).await {
                 Ok(()) => {}
                 Err(error) if is_missing_container(&error, container) || is_removal_in_progress(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -951,3 +945,6 @@ impl Drop for Rpc {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
