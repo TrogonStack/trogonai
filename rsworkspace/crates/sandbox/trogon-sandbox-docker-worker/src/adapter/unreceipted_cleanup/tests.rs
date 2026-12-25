@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_nats::jetstream;
 use bollard::Docker;
@@ -15,7 +16,7 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, WORKER_CLEANUP_REPLY_TIMEOUT};
 use trogon_sandbox_providers::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DOCKER_LABEL_ATTEMPT_ID,
     DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DockerEngine, DockerError, InspectStatus, LocalDockerProvider,
@@ -66,6 +67,7 @@ struct Containers {
     killed: Mutex<Vec<String>>,
     removed: Mutex<Vec<String>>,
     sticky: bool,
+    list_delay: Option<Duration>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,6 +108,9 @@ impl DockerEngine for Containers {
         Err(refused("create"))
     }
     async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        if let Some(delay) = self.list_delay {
+            tokio::time::sleep(delay).await;
+        }
         Ok(locked(&self.listed)
             .iter()
             .filter(|container| labels.iter().all(|(key, value)| container.label(key) == Some(*value)))
@@ -414,6 +419,32 @@ async fn an_unreceipted_cleanup_is_refused_while_a_labelled_container_remains() 
         "{response:?}"
     );
     assert_eq!(rig.removed(), vec!["stuck".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout() -> TestResult {
+    let rig = Rig::start(Containers {
+        list_delay: Some(WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(10)),
+        ..Containers::default()
+    })
+    .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = rig.cleanup(&identity).await?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
     Ok(())
 }
 

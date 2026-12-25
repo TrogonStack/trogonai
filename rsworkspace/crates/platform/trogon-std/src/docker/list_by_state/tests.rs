@@ -247,6 +247,22 @@ async fn a_slow_listing_is_not_cut_off_by_the_settle_limit() {
     assert_eq!(ids, ["alive"]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_listing_deadline_bounds_all_state_requests_together() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let error = list_by_state_until(deadline, &HashMap::new(), |_options| async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Ok(vec![summary("alive")])
+    })
+    .await
+    .expect_err("the listing deadline should stop the third state request");
+    assert!(
+        matches!(&error, Error::IOError { err } if err.kind() == std::io::ErrorKind::TimedOut),
+        "{error:?}"
+    );
+    assert_eq!(tokio::time::Instant::now(), deadline);
+}
+
 #[test]
 fn the_listed_states_leave_out_removing_and_restarting() {
     for state in LISTED_STATES {

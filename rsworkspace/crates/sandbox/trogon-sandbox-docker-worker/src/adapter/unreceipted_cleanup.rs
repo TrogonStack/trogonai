@@ -17,6 +17,7 @@ impl DockerWorkerProvider {
         tenant: &TenantId,
     ) -> anyhow::Result<()> {
         let lease = &identity.lease_id;
+        let deadline = super::disposal_deadline::cleanup_deadline();
         // The listing below must find the containers gone, so removal is waited for.
         self.teardown_held_locked(lease, super::deferred_removal::Removal::Confirm, |held| {
             if held.dispatch_target.as_ref() != Some(&identity.target) {
@@ -39,10 +40,14 @@ impl DockerWorkerProvider {
             (DOCKER_LABEL_ATTEMPT_ID, identity.target.attempt_id.as_str()),
         ];
         let engine = self.inner.engine();
-        for container in engine.list_by_labels(&labels).await? {
-            engine.remove(&container).await?;
+        for container in engine.list_by_labels_until(&labels, deadline).await? {
+            tokio::time::timeout_at(deadline, engine.remove(&container))
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("removing unreceipted container {container} exceeded the cleanup budget")
+                })??;
         }
-        let left = engine.list_by_labels(&labels).await?;
+        let left = engine.list_by_labels_until(&labels, deadline).await?;
         ensure!(
             left.is_empty(),
             "{} Docker containers of an unreceipted attempt remain",
