@@ -3,7 +3,7 @@
 use trogonai_proto::model_access::provider_connections::v1alpha1;
 
 /// Whether the configuration names one reviewed provider and protocol that accept the scheme.
-pub(super) fn configuration_supports_scheme(
+pub fn configuration_supports_scheme(
     configuration: &v1alpha1::ProviderConnectionConfiguration,
     authorization: Option<v1alpha1::AuthorizationScheme>,
 ) -> bool {

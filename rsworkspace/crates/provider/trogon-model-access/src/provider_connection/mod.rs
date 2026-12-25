@@ -23,6 +23,7 @@ pub mod settings_rpc;
 pub mod transport;
 pub mod validation;
 
+pub use managed_route::configuration_supports_scheme;
 pub use validation::issuer as validator;
 
 #[cfg(test)]

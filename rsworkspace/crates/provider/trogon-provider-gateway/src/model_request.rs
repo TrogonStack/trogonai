@@ -23,7 +23,9 @@ use trogon_model_access::provider_connection::transport::{
 };
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
 use trogon_model_access::provider_connection::validator::Endpoint;
-use trogon_model_access::provider_connection::{anthropic, bedrock, chat_completions, google};
+use trogon_model_access::provider_connection::{
+    anthropic, bedrock, chat_completions, configuration_supports_scheme, google,
+};
 use trogon_nats::NatsConfig;
 use trogon_provider_gateway::operator::{OperatorError, connect_operator, validate_nats_security};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
@@ -608,44 +610,7 @@ fn configured_driver_supports_binding(
     else {
         return false;
     };
-    let protocol = (configuration.supported_protocols.len() == 1)
-        .then(|| configuration.supported_protocols[0].as_known())
-        .flatten();
-    matches!(
-        (
-            configuration
-                .provider
-                .as_option()
-                .map(|provider| provider.value.as_str()),
-            protocol,
-            authentication.authorization.as_known(),
-        ),
-        (
-            Some("openai"),
-            Some(v1alpha1::ProviderProtocol::OpenaiResponses),
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        ) | (
-            Some("openai"),
-            Some(v1alpha1::ProviderProtocol::OpenaiChatCompletions),
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        ) | (
-            Some("bedrock"),
-            Some(v1alpha1::ProviderProtocol::BedrockConverse),
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        ) | (
-            Some("bedrock"),
-            Some(v1alpha1::ProviderProtocol::BedrockModelInvoke),
-            Some(v1alpha1::AuthorizationScheme::BearerToken),
-        ) | (
-            Some("anthropic"),
-            Some(v1alpha1::ProviderProtocol::AnthropicMessages),
-            Some(v1alpha1::AuthorizationScheme::XApiKey),
-        ) | (
-            Some("google-gemini"),
-            Some(v1alpha1::ProviderProtocol::GeminiGenerateContent),
-            Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
-        )
-    )
+    configuration_supports_scheme(configuration, authentication.authorization.as_known())
 }
 
 fn validate_response(
