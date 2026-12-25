@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use trogonai_harness_tooling::command_contract::{CommandResult, CommandStatus};
+use trogonai_harness_tooling::command_contract::{CommandResult, CommandStatus, StatusProjection};
 use trogonai_harness_tooling::managed_execution::{PreparedSnapshot, Runtime, Snapshot, SnapshotState};
 use trogonai_harness_tooling::{CommitError, ResultCommitToken};
 use trogonai_harness_types::{
@@ -11,6 +11,9 @@ use trogonai_harness_types::{
 
 use super::errors::runtime_failure;
 use super::snapshot::{SnapshotFormatError, format_snapshot_with_limit, snapshot_failed, stop_result_failed};
+
+mod constants;
+pub(super) use constants::TIMED_OUT;
 
 /// What a finished shell call produced besides the model-facing body.
 #[derive(Debug, Default)]
@@ -119,6 +122,37 @@ pub fn finish_prepared_with_accepted(
     Ok((body, metadata))
 }
 
+/// The record of a run `snapshot` saw the end of, or nothing while it still runs.
+pub(super) fn command_result(snapshot: &Snapshot) -> Option<CommandResult> {
+    let status: Option<CommandStatus> = match snapshot.state {
+        SnapshotState::Completed(status) => Some(status),
+        SnapshotState::Stopped(status) => status,
+        SnapshotState::Lost => Some(CommandStatus::Indeterminate),
+        SnapshotState::Running => return None,
+    };
+    let projection = status.map(CommandStatus::project).unwrap_or(StatusProjection {
+        exit_code: None,
+        signal: None,
+        termination_indeterminate: false,
+    });
+    Some(CommandResult {
+        command: snapshot.command.clone(),
+        cwd: snapshot.cwd.clone(),
+        exit_code: projection.exit_code,
+        signal: projection.signal,
+        timed_out: snapshot.error_name.as_deref() == Some(TIMED_OUT),
+        termination_indeterminate: projection.termination_indeterminate,
+        output_incomplete: snapshot.output_incomplete,
+        duration_ms: snapshot.duration_ms,
+        stdout_bytes: snapshot.stdout_bytes,
+        stderr_bytes: snapshot.stderr_bytes,
+        truncated: snapshot.output_truncated,
+        output_file: snapshot.output_file.clone(),
+        stdout_file: None,
+        stderr_file: None,
+    })
+}
+
 /// Writes command metadata for a terminal observation.
 ///
 /// # Errors
@@ -133,24 +167,9 @@ pub fn publish_snapshot_metadata(
     if !publish_memory && !publish_command_result {
         return;
     }
-    let status: Option<CommandStatus> = match snapshot.state {
-        SnapshotState::Completed(status) => Some(status),
-        SnapshotState::Stopped(status) => status,
-        SnapshotState::Lost => Some(CommandStatus::Indeterminate),
-        SnapshotState::Running => return,
+    let Some(command_result) = command_result(snapshot) else {
+        return;
     };
-    let projection =
-        status
-            .map(CommandStatus::project)
-            .unwrap_or(trogonai_harness_tooling::command_contract::StatusProjection {
-                exit_code: None,
-                signal: None,
-                termination_indeterminate: false,
-            });
-    let timed_out = snapshot
-        .error_name
-        .as_deref()
-        .is_some_and(|name| name == "TimeoutExpired");
     let mut memory = ToolResultMemory::inline(
         snapshot.stdout_bytes + snapshot.stderr_bytes,
         snapshot.stdout_bytes + snapshot.stderr_bytes,
@@ -163,34 +182,18 @@ pub fn publish_snapshot_metadata(
         }));
     }
     let completed = matches!(snapshot.state, SnapshotState::Completed(_));
-    if timed_out {
+    if command_result.timed_out {
         memory = memory.ending(CommandProcessOutcome::TimedOut);
     } else if completed {
-        if let Some(signal) = projection.signal {
+        if let Some(signal) = command_result.signal {
             memory = memory.ending(CommandProcessOutcome::Signaled { signal });
-        } else if let Some(exit_code) = projection.exit_code
+        } else if let Some(exit_code) = command_result.exit_code
             && exit_code != 0
         {
             memory = memory.ending(CommandProcessOutcome::Exited { code: exit_code });
         }
     }
     if publish_command_result {
-        let command_result = CommandResult {
-            command: snapshot.command.clone(),
-            cwd: snapshot.cwd.clone(),
-            exit_code: projection.exit_code,
-            signal: projection.signal,
-            timed_out,
-            termination_indeterminate: projection.termination_indeterminate,
-            output_incomplete: snapshot.output_incomplete,
-            duration_ms: snapshot.duration_ms,
-            stdout_bytes: snapshot.stdout_bytes,
-            stderr_bytes: snapshot.stderr_bytes,
-            truncated: snapshot.output_truncated,
-            output_file: snapshot.output_file.clone(),
-            stdout_file: None,
-            stderr_file: None,
-        };
         out.command_result_json = Some(command_result.to_json());
     }
     if publish_memory {

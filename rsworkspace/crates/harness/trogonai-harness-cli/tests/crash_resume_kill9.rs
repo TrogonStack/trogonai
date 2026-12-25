@@ -46,6 +46,8 @@ enum Scenario {
     Tool,
     /// `run_script`, killed while its second call runs.
     Script,
+    /// `run_script`, killed while its second command runs.
+    ScriptCommand,
 }
 
 /// The program the model runs in [`Scenario::Script`]: one call that
@@ -53,6 +55,14 @@ enum Scenario {
 const SCRIPT: &str = r#"
 const first = await mcp.call("mcp_steps_quick", {});
 await mcp.call("mcp_steps_slow", {});
+return first;
+"#;
+
+/// The program the model runs in [`Scenario::ScriptCommand`]: a command that
+/// finishes with a status, then one that is still running when the agent dies.
+const COMMAND_SCRIPT: &str = r#"
+const first = await tools.shell({ command: "echo first >> ../calls.log; exit 3" });
+await tools.shell({ command: "echo slow >> ../calls.log; sleep 4; echo survived >> ../calls.log" });
 return first;
 "#;
 
@@ -163,8 +173,13 @@ fn serve(stream: TcpStream, scenario: Scenario, dir: PathBuf, requests: Arc<Mute
             let _ = stream.write_all(chunk(json!({}), Some("tool_calls")).as_bytes());
             let _ = stream.write_all(b"data: [DONE]\n\n");
         }
-        Scenario::Script => {
-            let arguments = json!({ "code": SCRIPT }).to_string();
+        Scenario::Script | Scenario::ScriptCommand => {
+            let code = if scenario == Scenario::Script {
+                SCRIPT
+            } else {
+                COMMAND_SCRIPT
+            };
+            let arguments = json!({ "code": code }).to_string();
             let _ = stream.write_all(
                 chunk(
                     json!({"role":"assistant","tool_calls":[{"index":0,"id":"call_script","type":"function",
@@ -270,7 +285,7 @@ fn crash(fixture: &Fixture, scenario: Scenario) -> String {
     match scenario {
         Scenario::Stream => wait_for(&fixture.dir.join("streamed"), "the stream to start"),
         Scenario::Tool => wait_for(&fixture.dir.join("effects.log"), "the tool effect"),
-        Scenario::Script => wait_for_line(&fixture.dir.join("calls.log"), "slow"),
+        Scenario::Script | Scenario::ScriptCommand => wait_for_line(&fixture.dir.join("calls.log"), "slow"),
     }
     std::thread::sleep(Duration::from_millis(500));
     child.kill().unwrap(); // SIGKILL on unix
@@ -524,5 +539,33 @@ fn continue_recovery_after_a_kill_during_a_script_names_the_call_that_was_runnin
     );
     // Nothing ran again: each tool was asked for once, before the kill.
     assert_eq!(calls_to(&fixture, "quick"), 1);
+    assert_eq!(calls_to(&fixture, "slow"), 1);
+}
+
+#[test]
+fn continue_recovery_after_a_kill_during_a_scripts_command_names_it_and_runs_nothing_again() {
+    let fixture = fixture(Scenario::ScriptCommand);
+    let session = crash(&fixture, Scenario::ScriptCommand);
+    let resumed = resume(&fixture, &session, &["--continue-recovery"]);
+    eprintln!("resumed: {resumed}");
+
+    assert_eq!(resumed["recovery"]["state"], "recovered");
+    let conversation = last_conversation(&fixture);
+    let result = conversation
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == "call_script")
+        .unwrap_or_else(|| panic!("the script's call is not answered: {conversation:#?}"));
+    let told = result["content"].as_str().unwrap_or_default();
+    assert!(told.contains("The script had made 2 tool calls"), "{told}");
+    assert!(told.contains("Commands it ran or may have run:"), "{told}");
+    assert!(
+        told.contains("- `echo first >> ../calls.log; exit 3`: exit code 3"),
+        "{told}"
+    );
+    assert!(
+        told.contains("echo survived >> ../calls.log` was stopped partway: it may have taken effect"),
+        "{told}"
+    );
+    assert_eq!(calls_to(&fixture, "first"), 1);
     assert_eq!(calls_to(&fixture, "slow"), 1);
 }

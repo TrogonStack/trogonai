@@ -16,7 +16,9 @@ use trogonai_harness_tooling::mcp_registry::{CallOperation, unsupported_tool_mes
 use trogonai_harness_types::script_tool::is_script_tool;
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolStatus};
 
-use crate::constants::{CHANGED_BEFORE_INTERRUPTION, HEAD};
+use crate::constants::{
+    CHANGED_AND_RAN_BEFORE_INTERRUPTION, CHANGED_BEFORE_INTERRUPTION, HEAD, RAN_BEFORE_INTERRUPTION,
+};
 use crate::execution_memory::durable_call_id;
 
 /// A matching call whose answer has not been reached yet.
@@ -53,7 +55,7 @@ pub(crate) fn interrupted_runs_of(current_turn_messages: &[Message], call: &Tool
 }
 
 /// What the turn was told of the interrupted script `call` repeats, when that says the script
-/// may have changed files.
+/// may have changed files or run commands.
 ///
 /// A host with no journal keeps this account in place of the interrupted answer, so it is all
 /// there is to know the script by. Like [`operation_of`], it answers for the first repeat only:
@@ -61,7 +63,13 @@ pub(crate) fn interrupted_runs_of(current_turn_messages: &[Message], call: &Tool
 #[must_use]
 pub(crate) fn changes_account_of(current_turn_messages: &[Message], call: &ToolCall) -> Option<String> {
     left_unrepeated(current_turn_messages, call, |_, content| {
-        (content.starts_with(HEAD) && content.contains(CHANGED_BEFORE_INTERRUPTION)).then(|| content.to_owned())
+        let did_something = [
+            CHANGED_BEFORE_INTERRUPTION,
+            RAN_BEFORE_INTERRUPTION,
+            CHANGED_AND_RAN_BEFORE_INTERRUPTION,
+        ];
+        (content.starts_with(HEAD) && did_something.iter().any(|opening| content.contains(opening)))
+            .then(|| content.to_owned())
     })
     .pop()
 }

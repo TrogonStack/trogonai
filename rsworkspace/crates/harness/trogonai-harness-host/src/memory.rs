@@ -35,7 +35,7 @@ use crate::terminal_session::{
     TerminalSignal, TerminalSize,
 };
 use crate::{
-    Attached, AttachedProcess, CancelToken, Capabilities, Child, ChildEntry, Command, Directory, DirectoryBatch,
+    Attached, AttachedProcess, CancelToken, Capabilities, Child, ChildEntry, Clock, Command, Directory, DirectoryBatch,
     DirectoryCoverage, DirectoryEntryLimit, DirectoryTree, Entropy, EntryState, ExecutablePathError, ExitStatus,
     FilePermissions, FileSystem, FinalSymlinkPolicy, FsError, HandlePathUnavailableError, Host, HostBuilder, HttpError,
     HttpRequest, HttpResponse, HttpTransport, LaunchOutcome, Loopback, LoopbackError, LoopbackOpener, Metadata,
@@ -2334,10 +2334,16 @@ pub fn memory_host(files: MemoryFileSystem) -> Host {
 /// are exactly the fields a built host will no longer accept.
 #[must_use]
 pub fn memory_host_builder(files: MemoryFileSystem) -> HostBuilder {
+    memory_host_on(Arc::new(FixedClock::new()), files)
+}
+
+/// The same host, reading the time from a clock the test keeps.
+#[must_use]
+pub fn memory_host_on(clock: Arc<dyn Clock>, files: MemoryFileSystem) -> HostBuilder {
     let files = Arc::new(files);
     Host::builder(
         Capabilities::SANDBOXED,
-        Arc::new(FixedClock::new()),
+        clock,
         Arc::clone(&files) as Arc<dyn FileSystem>,
         Arc::new(OfflineTransport),
         Arc::new(NoSecretStore),

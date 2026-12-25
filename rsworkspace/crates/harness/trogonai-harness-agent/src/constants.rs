@@ -747,10 +747,20 @@ It was not automatically replayed, and none of its calls were run again.";
 /// How much of a path a report of changes shows before it cuts it.
 pub(crate) const MAX_REPORTED_PATH_BYTES: usize = 512;
 
+/// How much of a command a report or a record of it keeps.
+pub(crate) const MAX_REPORTED_COMMAND_BYTES: usize = 256;
+
+/// How much of what a command printed before it timed out its error quotes.
+pub(crate) const TIMED_OUT_OUTPUT_BYTES: usize = 2 * 1024;
+
 /// Most tool calls one program may make before it is stopped.
 ///
 /// Enough to page through a few results or fan out over a short list; a
 /// program that needs more is usually looping on something it should filter.
+/// With the longest a command may run
+/// ([`trogonai_harness_contracts::MAX_SCRIPT_COMMAND_TIMEOUT`]) it is also what
+/// bounds a program's time, since waiting on a command does not count against
+/// its deadline.
 pub const DEFAULT_CALL_BUDGET: usize = 20;
 
 /// How many times a call with arguments of one shape may fail before the next one like it is
@@ -792,6 +802,12 @@ pub(crate) const CALLS_ALREADY_RAN: &str =
 /// Opens the account of what a program changed, under its result.
 pub(crate) const CHANGES_HEADER: &str = "\n\n[files this script changed]";
 
+/// Opens the account of a program that only ran commands.
+pub(crate) const COMMANDS_HEADER: &str = "\n\n[commands this script ran]";
+
+/// Opens the account of a program that did both.
+pub(crate) const CHANGES_AND_COMMANDS_HEADER: &str = "\n\n[files this script changed and commands it ran, in order]";
+
 /// How much of a tool's or a person's own words one line of that account keeps.
 pub(crate) const MAX_REPORTED_REASON_BYTES: usize = 512;
 
@@ -799,28 +815,36 @@ pub(crate) const MAX_REPORTED_REASON_BYTES: usize = 512;
 /// that repeats the program is recognised as one that changed something by it.
 pub(crate) const CHANGED_BEFORE_INTERRUPTION: &str = "\nFiles it changed or may have changed:";
 
+/// The same, for a program that ran commands and changed no file.
+pub(crate) const RAN_BEFORE_INTERRUPTION: &str = "\nCommands it ran or may have run:";
+
+/// The same, for a program that did both.
+pub(crate) const CHANGED_AND_RAN_BEFORE_INTERRUPTION: &str =
+    "\nFiles it changed and commands it ran, or may have, in order:";
+
 /// Why a rerun stops at a request the interrupted run never made.
 pub(crate) const RERUN_LEFT_THE_RECORD: &str = "The script was stopped. It was running again after an interruption, \
-and it asked for something other than what the interrupted run had asked for, which had already changed files. \
-Nothing was changed again. Check the files below, then write a new script for what is left.";
+and it asked for something other than what the interrupted run had asked for, which had already changed something. \
+Nothing was changed or run again. Check what is listed below, then write a new script for what is left.";
 
 /// Why a rerun stops at a read that answers differently now.
 pub(crate) const RERUN_READ_WENT_STALE: &str = "The script was stopped. It was running again after an interruption, \
 and something it had read is different now, which can be because of its own changes. \
-Nothing was changed again. Check the files below, then write a new script for what is left.";
+Nothing was changed or run again. Check what is listed below, then write a new script for what is left.";
 
 /// Why a rerun stops at a change with no recorded ending.
 pub(crate) const RERUN_CHANGE_UNRESOLVED: &str = "The script was stopped. It was running again after an interruption, \
-and it reached a change that had started and may or may not have been made. It was not made again. \
-Check the files below, then write a new script for what is left.";
+and it reached a change, or a command, that had started and may or may not have been made. It was not repeated. \
+Check what is listed below, then write a new script for what is left.";
 
 /// Why a new call that repeats an interrupted program does not run it.
 pub(crate) const REPEATS_CHANGES: &str = "This script was not run. The same script was interrupted after it had \
-started changing files, and running it again would change them again. \
-Check the files below, then write a new script for what is left.";
+started changing files or running commands, and running it again would do that again. \
+Check what is listed below, then write a new script for what is left.";
 
 /// What a stopped turn keeps of a program that had already changed something.
-pub(crate) const CANCELLED_AFTER_CHANGES: &str = "The script was cancelled after it had started changing files.";
+pub(crate) const CANCELLED_AFTER_CHANGES: &str =
+    "The script was cancelled after it had started changing files or running commands.";
 
 /// Why a run ends whose program waits on a call nobody has.
 pub(crate) const LOST_CALL: &str = "the script waited on a call this turn never started";
@@ -828,6 +852,13 @@ pub(crate) const LOST_CALL: &str = "the script waited on a call this turn never 
 /// Why a program's edit cannot run in a turn with nobody to put it to.
 pub(crate) const NO_CHANGE_APPROVER: &str =
     "this turn has nobody to approve a file change, so a script cannot make one.";
+
+/// Why a program's command cannot run in a turn with nobody to put it to.
+pub(crate) const NO_COMMAND_APPROVER: &str = "this turn has nobody to approve a command, so a script cannot run one.";
+
+/// What a program's command is told when it was stopped while it ran.
+pub(crate) const STOPPED_WHILE_RUNNING: &str = "the command was cancelled while it ran: it was stopped partway, with everything it had started, and may have \
+     taken effect.";
 
 /// What a program's call is told when the turn was stopped before it ran.
 pub(crate) const STOPPED_BEFORE_RUNNING: &str = "the turn was stopped before this call ran.";

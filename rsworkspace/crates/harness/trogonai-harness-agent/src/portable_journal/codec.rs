@@ -19,7 +19,8 @@ use crate::external_work::ExternalOperation;
 
 use crate::portable_journal::constants::{
     EXTERNAL_VERSION, FORMS, LEGACY_WRITER_EPOCH_OFFSET, PLAIN_VERSION, PROJECTION_COMBINED_VERSION, RESULT_VERSION,
-    SCRIPT_CHANGE_OFFSET, SCRIPT_VERSION, SUBSCRIPTION_VERSION, USAGE_VERSION, WRITER_EPOCH_OFFSET,
+    SCRIPT_CHANGE_OFFSET, SCRIPT_COMMAND_OFFSET, SCRIPT_VERSION, SUBSCRIPTION_VERSION, USAGE_VERSION,
+    WRITER_EPOCH_OFFSET,
 };
 
 const fn writer_version(version: u64) -> u64 {
@@ -52,10 +53,45 @@ fn to_reference(version: u64) -> Result<u64, JournalError> {
         .ok_or(JournalError::Invalid)
 }
 
-/// The semantic version of a record about a code-mode program's changes, or
-/// `None` for any other record.
-fn script_change_semantic(version: u64) -> Option<u64> {
-    in_band(version, SCRIPT_CHANGE_OFFSET, PROJECTION_COMBINED_VERSION)
+/// Which changes of a code-mode program a record is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScriptChangeForm {
+    /// Changes to files alone.
+    Files,
+    /// Commands, and maybe files too.
+    Commands,
+}
+
+impl ScriptChangeForm {
+    const fn offset(self) -> u64 {
+        match self {
+            Self::Files => SCRIPT_CHANGE_OFFSET,
+            Self::Commands => SCRIPT_COMMAND_OFFSET,
+        }
+    }
+
+    /// The form `event` is written in, or `None` for one about no change.
+    ///
+    /// The ending of a command that never ran looks like a file change's. Its
+    /// start came first and was written as a command's, so a reader that does
+    /// not know commands has already stopped there.
+    fn of(event: &JournalEvent) -> Option<Self> {
+        let commands = match event {
+            JournalEvent::ScriptChangeStarted(start) => start.change.is_command(),
+            JournalEvent::ScriptChangeEnded(end) => end.ending.is_a_commands(),
+            JournalEvent::ScriptDiverged(_) => false,
+            _ => return None,
+        };
+        Some(if commands { Self::Commands } else { Self::Files })
+    }
+}
+
+/// The form and semantic version of a record about a code-mode program's
+/// changes, or `None` for any other record.
+fn script_change_semantic(version: u64) -> Option<(ScriptChangeForm, u64)> {
+    [ScriptChangeForm::Files, ScriptChangeForm::Commands]
+        .into_iter()
+        .find_map(|form| in_band(version, form.offset(), PROJECTION_COMBINED_VERSION).map(|semantic| (form, semantic)))
 }
 
 fn semantic_version(version: u64, maximum: u64) -> Result<u64, JournalError> {
@@ -241,12 +277,8 @@ fn event_wire(
         _ if images.is_empty() => data,
         _ => return Err(JournalError::Invalid),
     };
-    let about_script_changes = matches!(
-        event,
-        JournalEvent::ScriptChangeStarted(_) | JournalEvent::ScriptChangeEnded(_) | JournalEvent::ScriptDiverged(_)
-    );
-    let version = if about_script_changes {
-        SCRIPT_CHANGE_OFFSET + SCRIPT_VERSION
+    let version = if let Some(form) = ScriptChangeForm::of(event) {
+        form.offset() + SCRIPT_VERSION
     } else {
         writer_version(if requires_subscription_version(event) {
             SUBSCRIPTION_VERSION
@@ -382,9 +414,10 @@ impl ParsedEvent {
 
 fn decode_event_wire(mut wire: EventWire) -> Result<DecodedEvent, JournalError> {
     let has_image_values = wire.v > WRITER_EPOCH_OFFSET;
-    let about_script_changes = script_change_semantic(wire.v).is_some();
+    let form = script_change_semantic(wire.v).map(|(form, _)| form);
+    let about_script_changes = form.is_some();
     wire.v = match script_change_semantic(wire.v) {
-        Some(SCRIPT_VERSION) => SCRIPT_VERSION,
+        Some((_, SCRIPT_VERSION)) => SCRIPT_VERSION,
         Some(_) => return Err(JournalError::UnsupportedVersion),
         None => semantic_version(wire.v, SCRIPT_VERSION)?,
     };
@@ -521,6 +554,9 @@ fn decode_event_wire(mut wire: EventWire) -> Result<DecodedEvent, JournalError> 
         }
         _ => return Err(JournalError::Invalid),
     };
+    if form != ScriptChangeForm::of(&event) {
+        return Err(JournalError::Invalid);
+    }
     if (wire.v == SUBSCRIPTION_VERSION) != requires_subscription_version(&event) {
         return Err(JournalError::Invalid);
     }
@@ -621,11 +657,11 @@ fn snapshot_wire_from(state: &JournalState, from: usize) -> Result<SnapshotWire,
             })
         })
         .transpose()?;
-    let form = if state.open.as_ref().is_some_and(OpenTurn::records_script_changes) {
-        SCRIPT_CHANGE_OFFSET
-    } else {
-        WRITER_EPOCH_OFFSET
-    };
+    let form = state
+        .open
+        .as_ref()
+        .and_then(OpenTurn::script_changes)
+        .map_or(WRITER_EPOCH_OFFSET, ScriptChangeForm::offset);
     let wire = SnapshotWire {
         format: "trogonai-session-journal".to_owned(),
         v: form
@@ -686,7 +722,7 @@ fn decode_wire(mut wire: SnapshotWire) -> Result<JournalState, JournalError> {
     let has_image_values = wire.v > WRITER_EPOCH_OFFSET;
     let records_script_changes = script_change_semantic(wire.v);
     wire.v = match records_script_changes {
-        Some(semantic) => semantic,
+        Some((_, semantic)) => semantic,
         None => semantic_version(wire.v, PROJECTION_COMBINED_VERSION)?,
     };
     if wire.format != "trogonai-session-journal" {
@@ -767,7 +803,7 @@ fn decode_wire(mut wire: SnapshotWire) -> Result<JournalState, JournalError> {
         subscriptions: wire.subscriptions,
         history_rewrites: Default::default(),
     };
-    if records_script_changes.is_some() != state.open.as_ref().is_some_and(OpenTurn::records_script_changes) {
+    if records_script_changes.map(|(form, _)| form) != state.open.as_ref().and_then(OpenTurn::script_changes) {
         return Err(JournalError::Invalid);
     }
     let subscription = requires_subscription_snapshot(&state);

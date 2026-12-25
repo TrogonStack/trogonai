@@ -1328,6 +1328,7 @@ fn a_lease_without_its_contents_is_reported_in_the_hosts_words() {
 /// test states exactly which calls the program makes.
 mod script_builtin_tests;
 mod script_change_tests;
+mod script_command_tests;
 mod script_run_tests;
 
 /// An MCP runtime that keeps the idempotency key each call arrived with.

@@ -336,11 +336,13 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
             context_notices,
             turn_ending,
             command_result_json,
+            command_run,
             network_calls,
             model_content_kind,
             skill,
         } = *observations;
         result.command_result_json = command_result_json;
+        result.command_run = command_run;
         result.inner_usage = usage;
         result.web_search_completion = web_search;
         result.web_fetch_completion = web_fetch;

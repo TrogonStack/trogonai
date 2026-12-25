@@ -6,10 +6,13 @@
 //! makes and sees exactly which answers came back.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 
 use crate::cancel::CancelToken;
+use crate::clock::Clock;
 use crate::script_sandbox::{
     DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
     ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, ToolAnswer, ToolRequest, WaitingOn, WaitingRun,
@@ -27,6 +30,9 @@ pub enum ScriptedAction {
     /// `Promise.all` over tool calls does. Each pause may be deferred; the
     /// answers are kept in the order the calls were asked.
     Concurrently(Vec<ToolRequest>),
+    /// Asks for every one of these calls and goes on with the first answer, as
+    /// `Promise.race` over tool calls does, never reading the others.
+    Race(Vec<ToolRequest>),
     /// Returns every answer it received, as a JSON array of
     /// `{"value": ...}` and `{"refused": "..."}` objects.
     ReturnAnswers,
@@ -44,16 +50,34 @@ pub enum ScriptedAction {
 }
 
 /// A sandbox whose programs follow a fixed list of actions.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ScriptedSandbox {
     actions: Vec<ScriptedAction>,
+    clock: Option<Arc<dyn Clock>>,
+}
+
+impl std::fmt::Debug for ScriptedSandbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptedSandbox")
+            .field("actions", &self.actions)
+            .field("timed", &self.clock.is_some())
+            .finish()
+    }
 }
 
 impl ScriptedSandbox {
     /// A sandbox whose every run performs `actions` in order.
     #[must_use]
     pub fn new(actions: Vec<ScriptedAction>) -> Self {
-        Self { actions }
+        Self { actions, clock: None }
+    }
+
+    /// The same sandbox, holding each run to its deadline by `clock`. Without
+    /// one a run has all the time there is.
+    #[must_use]
+    pub fn timed_by(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
     }
 }
 
@@ -62,7 +86,7 @@ impl ScriptSandbox for ScriptedSandbox {
     async fn start(
         &self,
         _program: &str,
-        _limits: ScriptLimits,
+        limits: ScriptLimits,
         inputs: ScriptInputs,
         cancel: CancelToken,
     ) -> Result<ScriptStep, ScriptStartError> {
@@ -73,6 +97,10 @@ impl ScriptSandbox for ScriptedSandbox {
             cancel,
             group: None,
             console: String::new(),
+            deadline: self
+                .clock
+                .as_ref()
+                .map(|clock| (Arc::clone(clock), clock.elapsed() + limits.deadline())),
         };
         Ok(run.advance())
     }
@@ -86,6 +114,8 @@ struct ScriptedRun {
     group: Option<Group>,
     /// What [`ScriptedAction::Print`] wrote so far.
     console: String,
+    /// When the run's time is up, on the clock that says so.
+    deadline: Option<(Arc<dyn Clock>, Duration)>,
 }
 
 /// The calls of one [`ScriptedAction::Concurrently`] while they are open.
@@ -98,12 +128,17 @@ struct Group {
     asking: Option<usize>,
     /// Which slot each deferred request fills.
     deferred: HashMap<u64, usize>,
+    /// Whether one answer is enough to go on.
+    first_wins: bool,
 }
 
 impl ScriptedRun {
     fn advance(mut self) -> ScriptStep {
         if self.cancel.is_cancelled() {
             return ScriptStep::stopped(ScriptStopError::Cancelled);
+        }
+        if self.deadline.as_ref().is_some_and(|(clock, at)| clock.elapsed() >= *at) {
+            return ScriptStep::stopped(ScriptStopError::DeadlineExceeded);
         }
         if let Some(group) = self.group.as_mut() {
             if let Some(request) = group.unasked.pop_front() {
@@ -114,7 +149,8 @@ impl ScriptedRun {
                     Box::new(self),
                 ));
             }
-            if !group.deferred.is_empty() {
+            let won = group.first_wins && group.slots.iter().any(Option::is_some);
+            if !won && !group.deferred.is_empty() {
                 return ScriptStep::Waiting(WaitingRun::new(Box::new(self)));
             }
             let finished = self.group.take().map(|group| group.slots).unwrap_or_default();
@@ -123,15 +159,8 @@ impl ScriptedRun {
         match self.actions.pop_front() {
             Some(ScriptedAction::Call(request)) => self.pause(ScriptRequest::CallTool(request)),
             Some(ScriptedAction::Ask(request)) => self.pause(request),
-            Some(ScriptedAction::Concurrently(requests)) => {
-                self.group = Some(Group {
-                    unasked: requests.into(),
-                    slots: Vec::new(),
-                    asking: None,
-                    deferred: HashMap::new(),
-                });
-                self.advance()
-            }
+            Some(ScriptedAction::Concurrently(requests)) => self.open(requests, false),
+            Some(ScriptedAction::Race(requests)) => self.open(requests, true),
             Some(ScriptedAction::Print(text)) => {
                 self.console.push_str(&text);
                 self.console.push('\n');
@@ -156,6 +185,17 @@ impl ScriptedRun {
         }
     }
 
+    fn open(mut self, requests: Vec<ToolRequest>, first_wins: bool) -> ScriptStep {
+        self.group = Some(Group {
+            unasked: requests.into(),
+            slots: Vec::new(),
+            asking: None,
+            deferred: HashMap::new(),
+            first_wins,
+        });
+        self.advance()
+    }
+
     fn finish(self, result: String) -> ScriptStep {
         ScriptStep::Finished {
             result,
@@ -165,6 +205,12 @@ impl ScriptedRun {
 }
 
 impl ScriptedRun {
+    fn extend(&mut self, by: Duration) {
+        if let Some((_, at)) = &mut self.deadline {
+            *at += by;
+        }
+    }
+
     fn pause(self, request: ScriptRequest) -> ScriptStep {
         ScriptStep::Paused(PendingRequest::new(request, Box::new(self)))
     }
@@ -172,6 +218,10 @@ impl ScriptedRun {
 
 #[async_trait]
 impl PausedRun for ScriptedRun {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.extend(by);
+    }
+
     async fn resume(mut self: Box<Self>, answer: ToolAnswer) -> ScriptStep {
         match self
             .group
@@ -204,6 +254,10 @@ impl DeferrableRun for ScriptedRun {
 
 #[async_trait]
 impl WaitingOn for ScriptedRun {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.extend(by);
+    }
+
     async fn answer(mut self: Box<Self>, deferred: Deferred, answer: ToolAnswer) -> ScriptStep {
         let slot = self
             .group

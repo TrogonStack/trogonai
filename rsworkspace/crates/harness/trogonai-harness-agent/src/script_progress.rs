@@ -11,9 +11,10 @@
 //! written into it as it starts and again as it finishes, so a session resumed
 //! after a crash tells the model which calls finished and how, which one was
 //! still running and may have executed, and that the program went no further.
-//! It names the files the program's changes touched, and the one a change was
-//! being made to: a model that runs the same script again is stopped by that
-//! list instead of making those changes twice.
+//! It names the files the program's changes touched, the commands it ran with
+//! their exit codes, and the change or command that was still going: a model
+//! that runs the same script again is stopped by that list instead of doing
+//! those things twice.
 //! Nothing is run again: this only changes what the model is told, and the
 //! checkpoint written after the program ends replaces it as before.
 //!
@@ -30,14 +31,16 @@ use trogonai_harness_session::{INTERRUPTED_TOOL_OUTPUT, RecoveryCheckpointDispos
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
 use trogonai_harness_types::{ToolCallId, ToolName};
 
-use crate::file_change::FileChange;
 use crate::portable_journal::{
     ChangeEnding, RecordedAnswer, ScriptAnswer, ScriptChangeEnd, ScriptChangeStart, ScriptRecord, ScriptStart,
 };
 use crate::runtime_deps::{CheckpointNotKeptError, RecoveryCheckpointStore};
+use crate::script_change::ScriptChange;
 use crate::script_run::{ChangeNotRecordedError, ScriptReplayJournal, change_line};
 
-use crate::constants::{CHANGED_BEFORE_INTERRUPTION, HEAD};
+use crate::constants::{
+    CHANGED_AND_RAN_BEFORE_INTERRUPTION, CHANGED_BEFORE_INTERRUPTION, HEAD, RAN_BEFORE_INTERRUPTION,
+};
 
 /// Keeps the recovery checkpoint's answer for each running program exact.
 ///
@@ -64,10 +67,10 @@ struct Call {
     change: Option<Change>,
 }
 
-/// The change to a file a call started making.
+/// The change a call started making, or the command it started.
 struct Change {
     tool: ToolName,
-    change: FileChange,
+    change: ScriptChange,
     ending: Option<ChangeEnding>,
 }
 
@@ -282,7 +285,17 @@ fn account(run: &Run) -> String {
         .filter_map(|made| change_line(&made.tool, &made.change, made.ending, None))
         .collect();
     if !changes.is_empty() {
-        text.push_str(CHANGED_BEFORE_INTERRUPTION);
+        let did = |command: bool| {
+            run.calls
+                .iter()
+                .filter_map(|call| call.change.as_ref())
+                .any(|made| made.change.is_command() == command)
+        };
+        text.push_str(match (did(false), did(true)) {
+            (_, false) => CHANGED_BEFORE_INTERRUPTION,
+            (false, true) => RAN_BEFORE_INTERRUPTION,
+            (true, true) => CHANGED_AND_RAN_BEFORE_INTERRUPTION,
+        });
         text.push_str(&changes);
     }
     text.push('\n');

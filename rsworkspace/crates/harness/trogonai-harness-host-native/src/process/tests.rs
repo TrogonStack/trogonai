@@ -752,6 +752,74 @@ fn natural_completion_delivers_all_leftover_output_to_a_slow_consumer() {
     );
 }
 
+/// Every way a run that takes everything with it can end, each leaving a
+/// daemon in a session of its own behind if nothing looked for it.
+#[test]
+fn a_run_that_ends_detached_processes_leaves_none_however_it_ended() {
+    let spawner = NativeProcessSpawn::new();
+    for mode in ["holds", "double", "quiet"] {
+        let tree = TempTree::new("ends-detached");
+        let daemon = Daemon::in_tree(&tree, mode);
+        let output = block_on(spawner.run(daemon.started_by("printf done").timeout(TEN_SECONDS).ending_detached()))
+            .expect("the command ran");
+        assert_eq!(text(&output.stdout), "done", "{mode}");
+        assert!(
+            daemon.pids().iter().all(|pid| gone(*pid)),
+            "{mode} outlived the command"
+        );
+
+        let tree = TempTree::new("ends-detached-late");
+        let daemon = Daemon::in_tree(&tree, mode);
+        let late = daemon
+            .started_by("exec sleep 30")
+            .timeout(Duration::from_secs(2))
+            .ending_detached();
+        assert!(matches!(block_on(spawner.run(late)), Err(ProcessError::Timeout(_))));
+        assert!(
+            daemon.pids().iter().all(|pid| gone(*pid)),
+            "{mode} outlived the deadline"
+        );
+
+        let tree = TempTree::new("ends-detached-pipeline");
+        let daemon = Daemon::in_tree(&tree, mode);
+        let pipeline = Pipeline::of(vec![daemon.started_by("printf done; exit 4")])
+            .within(TEN_SECONDS)
+            .ending_detached();
+        let (out, _, status) = drained(block_on(spawner.start(pipeline)).expect("the stage started"));
+        assert_eq!((out.as_str(), status), ("done", Some(ExitStatus::Code(4))), "{mode}");
+        assert!(
+            daemon.pids().iter().all(|pid| gone(*pid)),
+            "{mode} outlived the pipeline"
+        );
+
+        let tree = TempTree::new("ends-detached-dropped");
+        let daemon = Daemon::in_tree(&tree, mode);
+        let pipeline = Pipeline::of(vec![daemon.started_by("printf up; exec sleep 30")]).ending_detached();
+        block_on(async {
+            let mut events = spawner.start(pipeline).await.expect("the stage started");
+            let _ = events.next().await;
+        });
+        assert!(
+            daemon.pids().iter().all(|pid| gone(*pid)),
+            "{mode} outlived the dropped run"
+        );
+    }
+}
+
+/// Its pipes are closed while it runs on, so only its own exit or a deadline
+/// says when it is over.
+#[test]
+fn a_run_that_ends_detached_processes_holds_a_silent_command_to_its_deadline() {
+    let started = std::time::Instant::now();
+    let pipeline = Pipeline::of(vec![shell("exec >&- 2>&-; exec sleep 30")])
+        .within(Duration::from_millis(300))
+        .ending_detached();
+    let events = block_on(NativeProcessSpawn::new().start(pipeline)).expect("the stage started");
+    let last = block_on(events.collect::<Vec<_>>()).pop();
+    assert!(matches!(last, Some(Err(ProcessError::Timeout(_)))), "{last:?}");
+    assert!(started.elapsed() < TEN_SECONDS, "{:?}", started.elapsed());
+}
+
 /// A door a reader waits at until a test opens it.
 #[derive(Default)]
 struct Gate {
@@ -810,7 +878,7 @@ fn natural_completion_counts_only_what_is_left_in_the_pipes_against_the_drain_bu
         "head -c {written} /dev/zero; printf 'err\\n' >&2"
     ))]);
     let mut child = spawn
-        .stage(&pipeline.stages[0], None, None, false)
+        .stage(&pipeline.stages[0], None, None, false, None)
         .expect("the stage started");
     let leader = Some(child.id());
     let stdout = child.stdout.take().expect("standard output is piped");
@@ -844,7 +912,7 @@ fn natural_completion_counts_only_what_is_left_in_the_pipes_against_the_drain_bu
         ),
     ];
     let dropped = Arc::new(AtomicBool::new(false));
-    let supervisor = spawn.supervise(pipeline, vec![child], leader, readers, outlet, &dropped);
+    let supervisor = spawn.supervise(pipeline, vec![child], leader, readers, outlet, &dropped, None);
     let events: PipelineEvents = Box::pin(RunningPipeline {
         events: receiver,
         dropped,

@@ -8,7 +8,8 @@ use trogonai_harness_types::{ContentHash, HistoryTurn, ToolCall, UserTurn};
 
 use super::*;
 use crate::external_work::{DispatchState, ExternalOperation, ExternalOperationId, ProducerId, RegisteredOperation};
-use crate::portable_journal::constants::SCRIPT_CHANGE_REFERENCE_OFFSET;
+use crate::portable_journal::constants::{SCRIPT_CHANGE_REFERENCE_OFFSET, SCRIPT_COMMAND_REFERENCE_OFFSET};
+use crate::portable_journal::{ChangeEnding, RecordedAnswer, ScriptChangeEnd, ScriptChangeStart};
 
 fn closed_external() -> ExternalOperation {
     ExternalOperation {
@@ -340,7 +341,8 @@ fn a_scripts_changes_and_the_band_they_are_written_in_belong_together() {
         tool: ToolName::new("edit_file").expect("tool"),
         change: crate::file_change::FileChange::Edited {
             path: crate::file_change::ChangedPath::new("a.txt"),
-        },
+        }
+        .into(),
     };
     let event = JournalEvent::ScriptChangeStarted(change);
     state.apply(&event).expect("a change");
@@ -384,6 +386,79 @@ fn a_scripts_changes_and_the_band_they_are_written_in_belong_together() {
             decode_event(&rewrite(&event, |value| value["v"] = version.into())),
             Err(refused),
             "{version}"
+        );
+    }
+}
+
+/// Written by the last writer that knew file changes and no commands.
+#[test]
+fn a_record_of_file_changes_from_before_commands_still_decodes_and_encodes_the_same() {
+    let bytes: &[u8] = include_bytes!("../../tests/fixtures/portable_journal/scripts/changed-v25.json");
+    let state = decode_snapshot(bytes).expect("a snapshot from before commands");
+    let again: Value = serde_json::from_slice(&encode_snapshot(&state).expect("encoded")).expect("json");
+    assert_eq!(again, serde_json::from_slice::<Value>(bytes).expect("json"));
+    let call = ToolCallId::new("script").expect("call");
+    let record = state.open_turn().and_then(|open| open.script(&call)).expect("a record");
+    assert_eq!((record.answers.len(), record.changes.len()), (3, 3));
+}
+
+#[test]
+fn a_scripts_commands_and_the_band_they_are_written_in_belong_together() {
+    let bytes: &[u8] = include_bytes!("../../tests/fixtures/portable_journal/scripts/running-v13.json");
+    let mut state = decode_snapshot(bytes).expect("running");
+    let call = ToolCallId::new("script").expect("call");
+    let started = JournalEvent::ScriptChangeStarted(ScriptChangeStart {
+        call: call.clone(),
+        ordinal: 2,
+        request: ContentHash::of(b"request"),
+        tool: ToolName::new("shell").expect("tool"),
+        change: crate::script_change::ScriptChange::ran(crate::script_change::CommandLine::of("make")),
+    });
+    state.apply(&started).expect("a command");
+    state.sequence = state.sequence.successor().expect("successor");
+
+    let version = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).expect("json")["v"].as_u64();
+    let inline = encode_snapshot(&state).expect("inline");
+    assert_eq!(version(&inline), Some(SCRIPT_COMMAND_OFFSET + PLAIN_VERSION));
+    assert_eq!(decode_snapshot(&inline).expect("decoded"), state);
+    let reference = encode_snapshot_by_reference(&state, &[]).expect("by reference");
+    assert_eq!(
+        version(&reference.bytes),
+        Some(SCRIPT_COMMAND_REFERENCE_OFFSET + PLAIN_VERSION)
+    );
+    let ParsedSnapshot::Reference(manifest) = parse_snapshot(&reference.bytes).expect("parsed") else {
+        panic!("a snapshot in the reference band is by reference");
+    };
+    assert_eq!(manifest.decode(|_| None).expect("decoded"), state);
+    // A reader of file changes alone would find a command where a file belongs.
+    assert_eq!(
+        decode_snapshot(&rewrite(&inline, |value| value["v"] =
+            (SCRIPT_CHANGE_OFFSET + PLAIN_VERSION).into())),
+        Err(JournalError::Invalid)
+    );
+
+    let end = |ending| {
+        JournalEvent::ScriptChangeEnded(ScriptChangeEnd {
+            call: call.clone(),
+            ordinal: 2,
+            ending,
+            answer: RecordedAnswer::Value("{}".to_owned()),
+        })
+    };
+    let encoded = |event: &JournalEvent| encode_event(state.sequence, NonZeroU64::MIN, event).expect("event");
+    for (event, offset) in [
+        (started, SCRIPT_COMMAND_OFFSET),
+        (end(ChangeEnding::Exited(1)), SCRIPT_COMMAND_OFFSET),
+        (end(ChangeEnding::TimedOut), SCRIPT_COMMAND_OFFSET),
+        (end(ChangeEnding::Failed), SCRIPT_CHANGE_OFFSET),
+    ] {
+        let bytes = encoded(&event);
+        assert_eq!(version(&bytes), Some(offset + SCRIPT_VERSION), "{event:?}");
+        let other = SCRIPT_COMMAND_OFFSET + SCRIPT_CHANGE_OFFSET - offset;
+        assert_eq!(
+            decode_event(&rewrite(&bytes, |value| value["v"] = (other + SCRIPT_VERSION).into())),
+            Err(JournalError::Invalid),
+            "{event:?}"
         );
     }
 }

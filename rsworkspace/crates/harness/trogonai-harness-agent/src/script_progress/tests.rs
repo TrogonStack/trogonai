@@ -12,6 +12,7 @@ use super::*;
 use crate::checkpoint::{
     InterruptedTurn, RecoveryAttempts, RecoveryDecision, RecoveryRoute, persist_recovery_checkpoint,
 };
+use crate::file_change::FileChange;
 use crate::recovery::{FailureCause, Strategy, ToolEvidence};
 use crate::runtime_deps::CheckpointNotKeptError;
 
@@ -248,7 +249,16 @@ fn change_start(ordinal: u32, path: &str) -> ScriptChangeStart {
         tool: ToolName::new("edit_file").expect("a tool name"),
         change: FileChange::Edited {
             path: crate::file_change::ChangedPath::new(path),
-        },
+        }
+        .into(),
+    }
+}
+
+fn command_start(ordinal: u32, command: &str) -> ScriptChangeStart {
+    ScriptChangeStart {
+        tool: ToolName::new("shell").expect("a tool name"),
+        change: ScriptChange::ran(crate::script_change::CommandLine::of(command)),
+        ..change_start(ordinal, "")
     }
 }
 
@@ -313,6 +323,77 @@ fn a_resumed_session_names_the_files_changed_and_the_change_that_was_running() {
                  Calls the script would have made after these never started."
         )
     );
+}
+
+#[test]
+fn a_resumed_session_names_the_commands_with_their_exit_codes_and_the_one_that_was_running() {
+    for (edits, header) in [
+        (false, "Commands it ran or may have run:"),
+        (true, "Files it changed and commands it ran, or may have, in order:"),
+    ] {
+        let store = Kept::default();
+        before_calls_run(&store, &[("script", "run_script")]);
+        let progress = ScriptProgress::new(&store);
+        block_on(async {
+            if edits {
+                let made = RecordedAnswer::Value("\"ok\"".into());
+                progress.change_starting(change_start(0, "a.txt")).await.expect("kept");
+                progress.change_ended(change_end(0, ChangeEnding::Made, made)).await;
+            }
+            let answer = RecordedAnswer::Value(r#"{"exitCode":3}"#.into());
+            progress
+                .change_starting(command_start(1, "make test"))
+                .await
+                .expect("kept");
+            progress
+                .change_ended(change_end(1, ChangeEnding::Exited(3), answer))
+                .await;
+            progress
+                .change_starting(command_start(2, "make deploy"))
+                .await
+                .expect("kept");
+        });
+        let told = store.answer("script");
+        assert!(
+            told.contains(&format!(
+                "- shell: finished\n- shell: still running when the session stopped; it may have executed\n{header}\n"
+            )),
+            "{told}"
+        );
+        assert!(told.contains("\n- `make test`: exit code 3\n"), "{told}");
+        assert!(
+            told.contains("\n- `make deploy` was stopped partway: it may have taken effect"),
+            "{told}"
+        );
+        assert_eq!(told.contains("- edited a.txt"), edits, "{told}");
+
+        // The account is what keeps a new call from doing it all again.
+        let mut call = script_call("again");
+        let interrupted = script_call("script");
+        let turn = [
+            Message::assistant(None, vec![interrupted.clone()]),
+            Message::ToolResult {
+                tool_call_id: interrupted.id,
+                tool_name: interrupted.name,
+                content: told.clone(),
+                status: trogonai_harness_types::ToolStatus::Error,
+                memory: None,
+                created_at: None,
+            },
+            Message::assistant(None, vec![call.clone()]),
+        ];
+        assert_eq!(crate::interrupted_repeat::changes_account_of(&turn, &call), Some(told));
+        call.arguments_json = r#"{"code":"return 2"}"#.to_owned();
+        assert_eq!(crate::interrupted_repeat::changes_account_of(&turn, &call), None);
+    }
+}
+
+fn script_call(call: &str) -> ToolCall {
+    ToolCall::local(
+        id(call),
+        ToolName::new("run_script").expect("a tool name"),
+        r#"{"code":"return 1"}"#.to_owned(),
+    )
 }
 
 /// A store that reads its checkpoint back and can keep no other.

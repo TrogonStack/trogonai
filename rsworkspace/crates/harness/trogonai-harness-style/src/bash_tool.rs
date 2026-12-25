@@ -13,12 +13,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 use trogonai_harness_contracts::{
-    CallPresentation, CapturedCommandHost, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
-    ToolSpec,
+    CallPresentation, CapturedCommandHost, PermissionTarget, ScriptCommand, ScriptCommands, Tool, ToolContext,
+    ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::private_state::LeafName;
-use trogonai_harness_host::{Command, Host, ProcessError, ProcessOutput, RetainedProcess};
+use trogonai_harness_host::{Command, ExitStatus, Host, ProcessError, ProcessOutput, ProcessSpawn, RetainedProcess};
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
+use trogonai_harness_tooling::command_contract::CommandResult;
+use trogonai_harness_tooling::script_command::{command_not_started, command_run};
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
 use crate::output_shape::OutputShape;
@@ -61,6 +63,8 @@ pub struct BashTool {
     timer: Option<StartTimer>,
     preferred_leaf: Option<LeafName>,
     authority: Option<CommandExecutionAuthority>,
+    /// Whether each command is run for a code-mode program.
+    to_the_end: bool,
 }
 
 impl BashTool {
@@ -92,6 +96,7 @@ impl BashTool {
             timer: None,
             preferred_leaf: None,
             authority: None,
+            to_the_end: false,
         }
     }
 
@@ -218,6 +223,14 @@ impl Tool for BashTool {
         CallPresentation::new(ToolActivityKind::Command).labelled("Running", "Ran")
     }
 
+    fn script_callable(&self) -> bool {
+        true
+    }
+
+    fn script_commands(&self) -> Option<&dyn ScriptCommands> {
+        Some(self)
+    }
+
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let input = decode(self.presentation, &arguments).map_err(ToolError::InvalidArguments)?;
         self.admit(&input.command)?;
@@ -238,6 +251,9 @@ impl Tool for BashTool {
         if let Some(timeout) = input.timeout {
             command = command.timeout(timeout);
         }
+        if self.to_the_end {
+            return self.run_to_the_end(&input, command, process, root, context).await;
+        }
         let started = context.host.clock().elapsed();
         match self.presentation {
             BashPresentation::Shared => {
@@ -256,7 +272,67 @@ impl Tool for BashTool {
     }
 }
 
+impl ScriptCommands for BashTool {
+    fn script_command(&self, arguments: &Value) -> Result<ScriptCommand, String> {
+        let input = decode(self.presentation, arguments)?;
+        ScriptCommand::new(input.command, input.timeout)
+    }
+
+    fn running_to_the_end(&self) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            to_the_end: true,
+            ..self.clone()
+        })
+    }
+}
+
 impl BashTool {
+    /// Runs `command` for a code-mode program: nothing it started outlives it,
+    /// and its output goes to the program instead of into a file.
+    async fn run_to_the_end(
+        &self,
+        input: &input::BashInput,
+        command: Command,
+        process: &dyn ProcessSpawn,
+        root: &Path,
+        context: &ToolContext,
+    ) -> Result<ToolOutcome, ToolError> {
+        let limits = ScriptCommand::new(input.command.as_str(), input.timeout).map_err(ToolError::InvalidArguments)?;
+        let command = command.timeout(limits.timeout()).ending_detached();
+        let mut result = CommandResult::new(input.command.as_str(), root.display().to_string());
+        let run = match process.run_cancellable_retaining(command, &context.cancel).await {
+            Ok(RetainedProcess::Finished(output)) => {
+                match output.status {
+                    ExitStatus::Code(code) => result.exit_code = Some(i64::from(code)),
+                    ExitStatus::Signal(signal) => result.signal = u32::try_from(signal).ok(),
+                }
+                result.output_incomplete = output.completeness.is_incomplete();
+                command_run(&result, presentation::combined(&output).as_bytes(), None)
+            }
+            Ok(RetainedProcess::TimedOut { output, .. }) => {
+                result.timed_out = true;
+                command_run(&result, presentation::combined(&output).as_bytes(), None)
+            }
+            Err(ProcessError::Timeout(_)) => {
+                result.timed_out = true;
+                result.output_incomplete = true;
+                command_run(&result, &[], None)
+            }
+            Err(ProcessError::Cancelled) => return Err(ToolError::Cancelled),
+            Err(error @ ProcessError::NotFound(_)) => command_not_started(&error.to_string()),
+            // The host says this both of a command it could not start and of
+            // one it lost, and only the first did nothing.
+            Err(error @ ProcessError::SpawnFailed(_)) => {
+                result.termination_indeterminate = true;
+                result.output_incomplete = true;
+                command_run(&result, &[], Some(error.to_string()))
+            }
+        };
+        let mut outcome = ToolOutcome::text(run.output.clone());
+        outcome.observations.get_or_insert_with(Box::default).command_run = Some(run);
+        Ok(outcome)
+    }
+
     fn bind_session(&self, command: &mut Command, context: &ToolContext) -> String {
         let script = self.presentation.output_script();
         if !self.session_output {

@@ -23,6 +23,19 @@ pub(super) const REACHES_TOOLS: &str =
 /// only fail.
 pub(super) const REACHES_CHANGES: &str = " Built-ins are called with `await tools.<name>({ ...arguments })`. Some change files; each change is approved as a direct one is.";
 
+/// What a session is told of its built-ins when one of them runs commands. The
+/// forms that say so are shorter ones: with every object a session can have,
+/// the longer ones already fill what a provider is sent.
+pub(super) const REACHES_BUILT_INS: &str = " Built-ins are called with `await tools.<name>({ ...arguments })`.";
+
+/// Followed when some of those also change files.
+pub(super) const REACHES_CHANGES_TOO: &str = " Some change files; each change is approved as a direct one is.";
+
+pub(super) const REACHES_COMMANDS: &str = " One runs shell commands, each approved as a direct one is.";
+
+pub(super) const REACHES_MCP_SHORT: &str =
+    " MCP tools are called with `await mcp.call(\"mcp_server_tool\", { ...arguments })`; find them inside the program.";
+
 pub(super) const REACHES_LSP: &str = " Language servers answer `await lsp.references(...)` and the other lsp calls.";
 
 /// What a session with nothing but MCP is told, so its programs do not try the
@@ -45,6 +58,15 @@ pub(super) const CODE_TOOLS: &str = " Call a built-in tool as `const text = awai
 pub(super) const CODE_TOOLS_UNNAMED: &str = "; a wrong name throws with the ones there are.";
 
 pub(super) const CODE_LSP: &str = " The lsp calls: `await lsp.references(path, line, symbol, { occurrence })`, `lsp.definition(...)` and `lsp.hover(...)`, `lsp.diagnostics(path)`, `lsp.documentSymbols(path)` and `lsp.workspaceSymbols(query)`; each returns JSON (locations with path, line, column and text; symbols with name, kind and place).";
+
+/// The same calls, for a session that is also told how to run a command.
+pub(super) const CODE_MCP_SHORT: &str = " Call MCP tools with `await mcp.call(name, args)`; bad arguments throw with the tool's schema. Find them with `await mcp.servers()`, `await mcp.search(\"words\", { server, limit, detail })` (detail is \"name\", \"description\" or \"schema\") and `await mcp.describe(name)`. Where those throw, capability_search finds tools instead.";
+
+pub(super) const CODE_LSP_SHORT: &str = " `await lsp.references(path, line, symbol, { occurrence })`, `lsp.definition(...)`, `lsp.hover(...)`, `lsp.diagnostics(path)`, `lsp.documentSymbols(path)` and `lsp.workspaceSymbols(query)` return JSON.";
+
+/// What a command answers, after `tools.<name>({ command })`. It says the order
+/// too: a model that starts commands together expects them to overlap.
+pub(super) const CODE_COMMANDS: &str = " waits for the command to end and returns { exitCode, output, truncated }: a non-zero exit does not throw, a refusal or a timeout does. Commands and file changes run one at a time, in the order asked.";
 
 pub(super) const CODE_TAIL: &str = " `console.log` lines are shown after the result.";
 

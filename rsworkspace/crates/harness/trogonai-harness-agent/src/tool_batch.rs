@@ -542,7 +542,7 @@ impl<'clock> TurnSuffix<'clock> {
                 counts_as_error: !succeeded || is_failure(model_output),
                 records_completion: true,
                 marks_write: matches!(activity, ToolActivityKind::Write | ToolActivityKind::Edit)
-                    || !execution.script_changes.is_empty(),
+                    || execution.script_changes.wrote_files(),
                 status: Some(execution_status(execution, model_output)),
                 ..ToolResultAccounting::default()
             },

@@ -874,8 +874,7 @@ async fn dispatch_one_call(
     };
     if execution.cancelled || cancel.is_cancelled() {
         // The call was dispatched, so it may already have taken effect. A script
-        // that changed something answers with what it did, so nothing about
-        // whether it ran is left to guess.
+        // that changed something or ran a command answers for itself below.
         let label = if execution.script_changes.is_empty() {
             DeniedStatusLabel::Unknown
         } else {
