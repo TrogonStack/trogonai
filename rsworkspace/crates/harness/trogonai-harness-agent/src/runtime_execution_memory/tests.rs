@@ -731,6 +731,7 @@ fn handoff() -> CommittedFileHandoff {
             operation: MutationOperation::Edit,
             raw_path: "/w/src/main.rs".to_owned(),
             previous_content: Some("fn main() {\n}\n".to_owned()),
+            committed_content: trogonai_harness_types::ContentHash::of(b"fn main() {}\n"),
             committed_at: UnixMillis::new(1_700_000_000_000),
         },
     )

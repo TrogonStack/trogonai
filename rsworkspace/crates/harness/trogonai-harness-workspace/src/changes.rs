@@ -151,18 +151,94 @@ impl FileChange {
     }
 }
 
+/// What a path held after a change was recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EntryState {
+    /// Nothing was there.
+    Absent,
+    /// A regular file held these bytes.
+    Contents(ContentHash),
+    /// Something that is not a readable file was there, such as a link that names nothing.
+    Occupied,
+    /// The entry could not be read, so its later contents cannot be checked.
+    Unobserved,
+}
+
+impl EntryState {
+    async fn observe(files: &dyn FileSystem, path: &Path) -> Self {
+        let state = match Preimage::capture(files, path).await {
+            Preimage::Absent => Self::Absent,
+            Preimage::Contents(bytes) => Self::Contents(ContentHash::of(&bytes)),
+            Preimage::Uncaptured => Self::Unobserved,
+        };
+        if state == Self::Absent {
+            return Self::unless_linked(files, path).await;
+        }
+        state
+    }
+
+    /// Nothing, unless a link is there.
+    ///
+    /// Reading follows links, so a link that names nothing reads as nothing at all, yet it is an
+    /// entry that an undo would write through or move over.
+    async fn unless_linked(files: &dyn FileSystem, path: &Path) -> Self {
+        match files.read_link(path).await {
+            Ok(None) => Self::Absent,
+            Ok(Some(_)) => Self::Occupied,
+            Err(_) => Self::Unobserved,
+        }
+    }
+
+    /// Whether `path` still holds this state, or why that cannot be said.
+    async fn check(&self, files: &dyn FileSystem, path: &Path) -> Result<(), UndoError> {
+        // Nothing recorded to compare with, so a later change cannot be ruled out.
+        if matches!(self, Self::Occupied | Self::Unobserved) {
+            return Err(UndoError::Unverified(path.to_path_buf()));
+        }
+        if Self::observe(files, path).await == *self {
+            Ok(())
+        } else {
+            Err(UndoError::ChangedSince(path.to_path_buf()))
+        }
+    }
+}
+
+/// The path and state a change should have left behind before it can be undone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ObservedAfter {
+    path: PathBuf,
+    state: EntryState,
+    extra: Option<(PathBuf, EntryState)>,
+}
+
+impl ObservedAfter {
+    /// Whether every path still holds what the change left there, or why it cannot be undone.
+    async fn check(&self, files: &dyn FileSystem) -> Result<(), UndoError> {
+        self.state.check(files, &self.path).await?;
+        match &self.extra {
+            Some((path, state)) => state.check(files, path).await,
+            None => Ok(()),
+        }
+    }
+}
+
 /// A change, and when it was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedChange {
     at: SystemTime,
     change: FileChange,
+    after: Option<ObservedAfter>,
 }
 
 impl RecordedChange {
     /// Pairs a change with the moment it happened.
     #[must_use]
     pub const fn new(at: SystemTime, change: FileChange) -> Self {
-        Self { at, change }
+        Self {
+            at,
+            change,
+            after: None,
+        }
     }
 
     /// When it happened.
@@ -198,6 +274,13 @@ pub enum UndoError {
     /// Something else is where the moved entry was, and it was left alone.
     #[error("{0} no longer holds the entry that was moved there, so it was not moved back")]
     Replaced(PathBuf),
+    /// The file changed again after the change was recorded, and it was left alone.
+    #[error("{0} changed since the change was recorded, so it was left alone")]
+    ChangedSince(PathBuf),
+    /// What the change left at this path was never read, so a later change cannot be ruled out
+    /// and it was left alone.
+    #[error("{0} could not be checked against what the change left there, so it was left alone")]
+    Unverified(PathBuf),
     /// The host refused.
     #[error(transparent)]
     Host(#[from] FsError),
@@ -218,15 +301,67 @@ impl ChangeTracker {
 
     /// Records a change, forgetting the oldest once the stack is full.
     pub fn record(&mut self, at: SystemTime, change: FileChange) {
+        self.push(RecordedChange::new(at, change));
+    }
+
+    /// Records a change and what it left behind, so a later edit is never overwritten.
+    ///
+    /// For a rename the observed path is the old name, which the move leaves empty.
+    pub async fn record_observed(&mut self, at: SystemTime, change: FileChange, files: &dyn FileSystem) {
+        let path = match &change {
+            FileChange::Renamed { from, .. } => from.clone(),
+            _ => change.path().to_path_buf(),
+        };
+        let state = EntryState::observe(files, &path).await;
+        // A rename's destination is validated by `MovedEntry::is_at` in
+        // `take_back`.  Observing its bytes here would compare the post-move
+        // entry with a content snapshot that can differ for hosts which
+        // preserve identity across the move, and would reject every unchanged
+        // rename before that identity check runs.
+        let extra = None;
+        self.push(RecordedChange {
+            at,
+            change,
+            after: Some(ObservedAfter { path, state, extra }),
+        });
+    }
+
+    /// Records a write or edit whose committed bytes are known.
+    ///
+    /// The digest is what the change itself wrote, not what the path holds by the time it is
+    /// recorded, so a later write to the same path, or a save in between, is never taken as
+    /// what this change left behind.
+    pub fn record_committed(&mut self, at: SystemTime, change: FileChange, committed: ContentHash) {
+        let path = change.path().to_path_buf();
+        self.push(RecordedChange {
+            at,
+            change,
+            after: Some(ObservedAfter {
+                path,
+                state: EntryState::Contents(committed),
+                extra: None,
+            }),
+        });
+    }
+
+    fn push(&mut self, recorded: RecordedChange) {
         if self.stack.len() >= MAX_TRACKED_CHANGES {
             self.stack.remove(0);
         }
-        self.stack.push(RecordedChange::new(at, change));
+        self.stack.push(recorded);
     }
 
     /// Forgets every change without undoing any of them.
     pub fn clear(&mut self) {
         self.stack.clear();
+    }
+
+    /// Forgets the most recent change without taking it back.
+    ///
+    /// A caller that found the change can never be undone safely uses this to
+    /// get past it instead of letting it block every older change.
+    pub fn discard_last(&mut self) -> Option<RecordedChange> {
+        self.stack.pop()
     }
 
     /// The changes still on the stack, oldest first.
@@ -257,13 +392,18 @@ impl ChangeTracker {
     /// # Errors
     ///
     /// [`UndoError::NotCaptured`] when the file's previous contents were never read,
-    /// [`UndoError::Replaced`] when a moved entry is no longer what its new name holds, and
+    /// [`UndoError::Replaced`] when a moved entry is no longer what its new name holds,
+    /// [`UndoError::ChangedSince`] when the path changed again after the record was made,
+    /// [`UndoError::Unverified`] when what the change left there was never read, and
     /// [`UndoError::Host`] when the host refuses.
     pub async fn undo_last(&mut self, files: &dyn FileSystem) -> Result<Undone, UndoError> {
         let Some(recorded) = self.stack.last_mut() else {
             return Ok(Undone::Nothing);
         };
-        let undone = take_back(files, &mut recorded.change).await;
+        if let Some(after) = &recorded.after {
+            after.check(files).await?;
+        }
+        let undone = take_back(files, &mut recorded.change, &mut recorded.after).await;
         if matches!(undone, Ok(_) | Err(UndoError::NotCaptured(_))) {
             self.stack.pop();
         }
@@ -272,7 +412,11 @@ impl ChangeTracker {
 }
 
 /// Takes one change back, leaving `change` describing whatever could not be.
-async fn take_back(files: &dyn FileSystem, change: &mut FileChange) -> Result<Undone, UndoError> {
+async fn take_back(
+    files: &dyn FileSystem,
+    change: &mut FileChange,
+    after: &mut Option<ObservedAfter>,
+) -> Result<Undone, UndoError> {
     match change {
         FileChange::Written { path, previous } | FileChange::Edited { path, previous } => {
             put_back(files, path, previous).await
@@ -304,6 +448,11 @@ async fn take_back(files: &dyn FileSystem, change: &mut FileChange) -> Result<Un
             // The move is back, so only the file it landed on is left to restore.
             let path = std::mem::take(to);
             let previous = std::mem::replace(overwritten, Preimage::Absent);
+            *after = Some(ObservedAfter {
+                path: path.clone(),
+                state: EntryState::Absent,
+                extra: None,
+            });
             *change = FileChange::Written { path, previous };
             if let FileChange::Written { path, previous } = change {
                 put_back(files, path, previous).await?;
