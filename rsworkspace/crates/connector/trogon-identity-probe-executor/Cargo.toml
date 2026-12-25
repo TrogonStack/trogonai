@@ -16,6 +16,7 @@ buffa = { workspace = true }
 buffa-types = { workspace = true }
 grpc-nats-micro = { workspace = true }
 futures = { workspace = true }
+hex = { workspace = true }
 nkeys = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
@@ -23,8 +24,10 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tokio-util = { workspace = true, features = ["rt"] }
 trogon-connection-audit = { workspace = true }
 trogon-connector-control = { workspace = true }
+trogon-decider-nats = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-std = { workspace = true, features = ["tls"] }
 trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
