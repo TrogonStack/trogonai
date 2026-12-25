@@ -836,7 +836,7 @@ async fn requalification_retains_owner_and_advances_generation() {
 }
 
 #[tokio::test]
-async fn person_owner_must_be_the_authenticated_principal() {
+async fn a_member_cannot_provision_another_members_personal_connection() {
     let release = release();
     let store = FakeStore::default();
     store
@@ -848,7 +848,16 @@ async fn person_owner_must_be_the_authenticated_principal() {
         (format!("{:?}", app_parent("project")), "app".to_owned()),
         (app("project", "app"), 1),
     );
-    let provisioning = provisioning(store, FakeQualification);
+    let (_server, admission) = crate::operator_admission::project_members(&["alice", "bob"]).await;
+    admission
+        .authorize(
+            &context("bob"),
+            AdminAction::ProvisionGrant,
+            &AdminParent::App(app_parent("project")),
+        )
+        .expect("the member has project access");
+    let provisioning = GrantProvisioning::new(store, FakeQualification, InMemoryAdminRequests::new(), admission)
+        .with_clock(FixedClock);
     let mut request = create_request("00000000-0000-4000-8000-000000000004");
     let Some(control_v1::provision_grant_connection_request::Target::Create(create)) = request.target.as_mut() else {
         panic!("create target");
@@ -870,4 +879,6 @@ async fn person_owner_must_be_the_authenticated_principal() {
         .await
         .expect_err("person mismatch");
     assert_eq!(error, AdminError::PermissionDenied);
+    assert!(provisioning.store.connections.lock().unwrap().is_empty());
+    assert!(provisioning.store.provisioning.lock().unwrap().is_empty());
 }

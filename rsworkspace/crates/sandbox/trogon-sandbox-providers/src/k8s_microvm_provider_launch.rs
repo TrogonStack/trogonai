@@ -68,6 +68,9 @@ impl K8sMicroVmProvider {
         opts: K8sLaunchOptions,
         workspace_secrets: Option<Vec<Secret>>,
     ) -> Result<Box<dyn SandboxHandle>, K8sProviderError> {
+        if spec.vault_binding.is_some() {
+            return Err(K8sProviderError::VaultBindingUnsupported);
+        }
         if spec.host_mount.is_some() {
             return Err(K8sProviderError::HostMountUnsupported);
         }

@@ -50,6 +50,7 @@ js_run_binary(
         "//rsworkspace/crates/provider/trogon-model-access:readme",
         "//rsworkspace/crates/provider/trogon-provider-gateway:readme",
         "//.github:release_please_config",
+        "//:linked_skills",
     ],
     args = ["build"],
     chdir = package_name(),

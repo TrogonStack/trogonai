@@ -30,8 +30,7 @@ use bollard::query_parameters::{
     RemoveVolumeOptionsBuilder,
 };
 use bytes::Bytes;
-use futures::stream::BoxStream;
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, stream::BoxStream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -152,6 +151,7 @@ fn lease_request(tenant: &TenantId, image: &str) -> anyhow::Result<LeaseRequest>
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

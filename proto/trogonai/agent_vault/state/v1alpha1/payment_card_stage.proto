@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+// How far a payment card got through tokenization and verification. UNSPECIFIED
+// means no card step happened, or the item is not a card.
+enum PaymentCardStage {
+  PAYMENT_CARD_STAGE_UNSPECIFIED = 0;
+  // The processor returned a token.
+  PAYMENT_CARD_STAGE_TOKENIZED = 1;
+  // The processor verified the token.
+  PAYMENT_CARD_STAGE_VERIFIED = 2;
+  // The processor rejected the card.
+  PAYMENT_CARD_STAGE_REJECTED = 3;
+}

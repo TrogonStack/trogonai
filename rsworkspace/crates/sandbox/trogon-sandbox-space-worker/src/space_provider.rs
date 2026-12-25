@@ -94,6 +94,10 @@ impl SpaceProvider {
         if spec.privileged().is_granted() {
             return Err(LeaseViolationError::Privileged);
         }
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(
+            spec,
+            &capability_profile(&self.config.template, self.config.max_leases),
+        )?;
         if !(matches!(spec.workspace(), WorkspaceSource::Empty(_))
             && spec.mounts().is_empty()
             && spec.drives().is_empty())

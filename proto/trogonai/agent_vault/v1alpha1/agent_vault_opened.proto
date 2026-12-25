@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/principal_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+
+// The owner opened a vault in a custody project. A closed vault can be opened again
+// on the same stream.
+message AgentVaultOpened {
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The custody project (ADR#0046). Genesis events carry it so a consumer of one
+  // stream does not join another.
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.PrincipalId owner_principal_id = 3 [features.field_presence = LEGACY_REQUIRED];
+}

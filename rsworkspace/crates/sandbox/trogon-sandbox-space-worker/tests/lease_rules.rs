@@ -5,6 +5,7 @@ use support::{Rig, TestResult, dispatch_json};
 use trogon_sandbox_contract::{
     ProviderDispatchPayload, RunCommandRequest, RunCommandResponse, SandboxFileWrite, WriteFilesRequest,
 };
+use trogon_sandbox_protocol::{Provider, ProviderError};
 use trogon_sandbox_space_worker::{LeaseViolationError, SpaceProviderError};
 
 fn with(change: impl FnOnce(&mut Value)) -> Result<ProviderDispatchPayload, Box<dyn std::error::Error>> {
@@ -128,5 +129,42 @@ async fn refuses_native_volumes() -> TestResult {
         }]);
     })?;
     assert!(matches!(refused(payload).await?, LeaseViolationError::Volumes));
+    Ok(())
+}
+
+fn with_vault_binding(body: &mut Value) {
+    body["request"]["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    body["request"]["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
+}
+
+#[tokio::test]
+async fn refuses_a_vault_binding_lease_before_calling_space() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = with(with_vault_binding)?;
+    match rig.provider.lease_dispatch(&payload).await {
+        Err(SpaceProviderError::Violation(LeaseViolationError::VaultBinding(_))) => {}
+        other => return Err(format!("expected a vault binding refusal, got {other:?}").into()),
+    }
+    assert!(rig.space.state().log.is_empty());
+    assert!(rig.space.state().sandboxes.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_vault_binding_lease_through_the_provider_trait() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = with(with_vault_binding)?;
+    let result = rig.provider.lease(&payload.request, &payload.lease_id).await;
+    assert!(matches!(result, Err(ProviderError::VaultBindingUnsupported(_))));
+    assert!(rig.space.state().log.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_without_a_vault_binding_is_not_refused_by_the_guard() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = with(|body| body["request"]["spec"]["env"] = json!({"PLAIN": "value"}))?;
+    rig.provider.lease_dispatch(&payload).await?;
     Ok(())
 }

@@ -20,6 +20,10 @@ path = "src/bin/trogon-sandbox-egress-proxyd/main.rs"
 [features]
 # Exposes `fuzz_support` for the cargo-fuzz targets in fuzz/. Not for production.
 fuzzing = []
+# Answers the Agent Vault's sandbox bind request (`agent_vault.processor.sandbox_binding.Bind`) from inside the
+# proxy: it reads the secret through a `SecretValueSource` and adds a masked binding to the running lease. Off by
+# default because it links the Agent Vault contract and the secret store ports.
+vault-binding = ["dep:buffa", "dep:bytes", "dep:trogon-credential-domain", "dep:trogon-secret-store", "dep:trogonai-proto"]
 
 [dependencies]
 aho-corasick = { workspace = true }
@@ -27,6 +31,8 @@ anyhow = { workspace = true }
 async-nats = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
+buffa = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 ipnet = { workspace = true }
@@ -48,10 +54,13 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 tokio-rustls = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+trogon-credential-domain = { workspace = true, optional = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-credential-client = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
+trogon-secret-store = { workspace = true, optional = true }
 trogon-std = { workspace = true, features = ["tls"] }
+trogonai-proto = { workspace = true, features = ["agent-vault"], optional = true }
 url = { workspace = true }
 x509-parser = { workspace = true }
 
@@ -74,6 +83,13 @@ futures = { workspace = true }
 rustls-pemfile = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }
+trogon-agent-vault-domain = { workspace = true }
+trogon-agent-vault-service = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["tls-test-support"] }
 x509-parser = { workspace = true, features = ["verify"] }
+
+[[test]]
+name = "vault_binding_nats"
+required-features = ["vault-binding"]

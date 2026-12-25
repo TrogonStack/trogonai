@@ -59,6 +59,13 @@ pub(crate) fn bind_receipt(
 }
 
 pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
+    if let Some(name) = request.requested_vault_binding_key() {
+        let reason = format!(
+            "the lease environment sets {name}, which asks for an Agent Vault runtime binding; the in-guest agent has \
+             no egress proxy to substitute the sentinel, so the lease is refused instead of running without it"
+        );
+        return (StatusCode::UNPROCESSABLE_ENTITY, reason).into_response();
+    }
     #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     let Some(_startup) = state.binding.allow_binding(&request.lease_id).await else {
         return StatusCode::CONFLICT.into_response();

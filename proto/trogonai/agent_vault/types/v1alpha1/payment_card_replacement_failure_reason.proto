@@ -1,0 +1,18 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// Why a card replacement ended without switching the card in use.
+enum PaymentCardReplacementFailureReason {
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_UNSPECIFIED = 0;
+  // The processor refused the new capture, so it was never tokenized.
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CAPTURE_REFUSED = 1;
+  // The processor declined the new card at verification.
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_DECLINED = 2;
+  // The processor reports the new card inactive.
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_INACTIVE = 3;
+  // The new card is expired.
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_EXPIRED = 4;
+  // The processor does not support the new card.
+  PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_UNSUPPORTED = 5;
+}

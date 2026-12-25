@@ -21,6 +21,7 @@ workspace_crate(
         "user_defined_egress": _EGRESS_PROXY,
         # These start a NATS server in a container through Docker.
         "live_user_rpc": {"tags": ["requires-network"]},
+        "runtime_environment": {"tags": ["requires-network"]},
         "ssh_stream": {"tags": ["requires-network"]},
         "worker_identity": {"tags": ["requires-network"]},
     },

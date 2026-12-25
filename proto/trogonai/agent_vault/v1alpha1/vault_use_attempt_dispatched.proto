@@ -1,0 +1,28 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// A processor instance claimed the attempt and is the only one that may call the
+// processor for it. A claim that never reaches an outcome can be taken over by
+// the next claim number; every claim of one attempt uses the same idempotency key.
+message VaultUseAttemptDispatched {
+  trogonai.agent_vault.types.v1alpha1.AttemptId attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The processor instance that holds the claim.
+  string dispatch_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // 1 for the first claim, then one more for each takeover.
+  uint32 claim_number = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gte = 1
+  ];
+}

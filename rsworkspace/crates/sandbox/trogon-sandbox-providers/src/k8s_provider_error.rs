@@ -10,6 +10,8 @@ pub enum K8sProviderError {
     RecordReceipt(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("host_mount workspaces are not supported on the k8s_microvm provider")]
     HostMountUnsupported,
+    #[error("the k8s_microvm provider cannot serve Agent Vault bindings")]
+    VaultBindingUnsupported,
     #[error(transparent)]
     RunAsUser(#[from] RunAsUserError),
     #[error(

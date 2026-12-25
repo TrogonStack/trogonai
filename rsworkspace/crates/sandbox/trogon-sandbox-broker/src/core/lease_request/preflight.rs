@@ -22,6 +22,11 @@ impl BrokerCore {
         req: &LeaseRequest,
         record: &LeaseRecord,
     ) -> Result<(), LeaseResponse> {
+        if req.spec.vault_binding() != record.spec.vault_binding() {
+            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "existing lease does not match the requested vault binding".into(),
+            }));
+        }
         let workspace = req.spec.workspace();
         let previous_workspace = record.spec.workspace();
         if (matches!(workspace, WorkspaceSource::HostMount { .. })
@@ -425,6 +430,7 @@ impl BrokerCore {
         match self.idempotency.get(&req.tenant, req.idempotency_key.as_str()).await {
             Ok(Some(cached)) => {
                 if req.spec.platform().guest.is_some()
+                    || req.spec.vault_binding().is_some()
                     || crate::worker_registry::requires_targeted_dispatch(cached.provider)
                 {
                     return Err(LeaseResponse::Denied(LeaseError::Backend {

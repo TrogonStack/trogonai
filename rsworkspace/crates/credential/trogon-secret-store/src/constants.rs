@@ -1,5 +1,14 @@
 use std::time::Duration;
 
+#[cfg(feature = "test-support")]
+pub(super) const LIVE_OPENBAO_IMAGE: &str = "openbao/openbao";
+#[cfg(feature = "test-support")]
+pub(super) const LIVE_OPENBAO_IMAGE_TAG: &str = "2.5.5";
+#[cfg(feature = "test-support")]
+pub(super) const LIVE_OPENBAO_PORT: u16 = 8200;
+#[cfg(feature = "test-support")]
+pub(super) const LIVE_OPENBAO_DEV_ROOT_TOKEN: &str = "dev-only-token";
+
 /// Bound on every OpenBao HTTP call a release read makes, so a stalled backend
 /// fails the release before its caller stops waiting.
 pub(super) const RELEASE_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);

@@ -552,6 +552,27 @@ async fn a_dispatch_is_validated_like_a_direct_lease() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_lease_asking_for_a_vault_binding_is_refused_before_any_backend_call() -> TestResult {
+    let env = Env::start().await?;
+    let mut dispatch = dispatch_payload(&env, "vault", "attempt-vault")?;
+    dispatch.request = request_with(|wire| {
+        wire["spec"]["vault_binding"] =
+            serde_json::json!({"session_id": "session-value-under-test", "inject_hosts": ["api.example.com"]});
+        wire["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
+    })?;
+    let error = env.provider.lease_dispatch(&dispatch).await.err().ok_or("granted")?;
+    match error {
+        ProxmoxProviderError::VaultBindingUnsupported(error) => {
+            assert_eq!(error.provider(), ProviderKind::Proxmox);
+            assert!(error.reason().contains("in-process"));
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    assert!(env.fake.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_cancellation_before_dispatch_fences_all_backend_creation() -> TestResult {
     let env = Env::start().await?;
     let release = cleanup_request(&env, "cancel-first", "attempt-two", "release")?;

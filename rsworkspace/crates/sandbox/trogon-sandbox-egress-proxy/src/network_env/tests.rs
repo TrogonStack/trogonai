@@ -71,7 +71,8 @@ fn malformed_values_name_their_variable() -> Result<(), Box<dyn std::error::Erro
             | NetworkEnvError::NotSeconds { name }
             | NetworkEnvError::NotBoolean { name }
             | NetworkEnvError::InvalidHost { name, .. }
-            | NetworkEnvError::InvalidRange { name, .. } => name,
+            | NetworkEnvError::InvalidRange { name, .. }
+            | NetworkEnvError::UpstreamCaFile { name, .. } => name,
         };
         assert_eq!(reported, name);
     }
@@ -83,4 +84,35 @@ fn only_the_set_variables_are_forwarded() -> Result<(), Box<dyn std::error::Erro
     let pairs = [(BINDING_TTL_SECS, "30"), ("UNRELATED", "x")];
     assert_eq!(forwarded(env(&pairs)), vec![(BINDING_TTL_SECS, "30".to_string())]);
     Ok(())
+}
+
+#[test]
+fn upstream_ca_files_are_read_into_the_options() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("first.pem");
+    let second = dir.path().join("second.pem");
+    std::fs::write(&first, "first bundle")?;
+    std::fs::write(&second, "second bundle")?;
+    let listed = format!("{}, {}", first.display(), second.display());
+    let options = options_from_env(env(&[(UPSTREAM_CA_FILES, &listed)]))?;
+    let bundles: Vec<&String> = options.upstream_ca.iter().collect();
+    assert_eq!(bundles, ["first bundle", "second bundle"]);
+    assert_eq!(
+        options_from_env(env(&[(UPSTREAM_CA_FILES, " , ")]))?.upstream_ca,
+        NetworkOptions::default().upstream_ca,
+        "an empty list trusts nothing extra"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_upstream_ca_file_stops_the_daemon_instead_of_trusting_less() {
+    let result = options_from_env(env(&[(UPSTREAM_CA_FILES, "/nonexistent/upstream-ca.pem")]));
+    assert!(matches!(result, Err(NetworkEnvError::UpstreamCaFile { .. })));
+}
+
+#[test]
+fn the_upstream_ca_variable_is_forwarded_to_a_daemon_started_with_a_cleared_environment() {
+    let forwarded = forwarded(env(&[(UPSTREAM_CA_FILES, "/etc/upstream-ca.pem")]));
+    assert_eq!(forwarded, [(UPSTREAM_CA_FILES, "/etc/upstream-ca.pem".to_string())]);
 }

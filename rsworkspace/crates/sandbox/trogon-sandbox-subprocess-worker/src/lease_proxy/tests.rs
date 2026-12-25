@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use clap::Parser;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt as _;
 #[cfg(unix)]
@@ -10,12 +11,14 @@ use trogon_sandbox_egress_proxy::start_budget::READY_TIMEOUT;
 #[cfg(target_os = "linux")]
 use trogon_sandbox_egress_proxy::start_budget::{CpuUse, READY_CEILING};
 use trogon_sandbox_protocol::RegistryHandoff;
-use trogon_std::env::SystemEnv;
+use trogon_std::env::{InMemoryEnv, SystemEnv};
 
 #[cfg(unix)]
 use super::LeaseProxy;
-use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
-#[cfg(unix)]
+use super::{
+    BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, VaultBindingWorkerConfig, proxy_command,
+};
+#[cfg(target_os = "linux")]
 use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 
 /// A shell writes the script and closes it before returning, so no descriptor of this test is open for writing when a
@@ -50,8 +53,9 @@ fn the_proxy_command_carries_only_a_descriptor_number_for_secrets() -> Result<()
         upstream_ca_bundle: None,
         broker: None,
         ca: None,
+        vault: None,
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, Some(7), &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, Some(7), &SystemEnv)?;
     let std_command = command.as_std();
     let mut seen = format!("{:?}", std_command.get_program());
     for arg in std_command.get_args() {
@@ -76,7 +80,7 @@ fn a_supplied_ca_reaches_the_proxy_as_file_paths() -> Result<(), Box<dyn std::er
         }),
         ..LeaseProxyExtras::default()
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv)?;
     let envs: Vec<_> = command
         .as_std()
         .get_envs()
@@ -99,7 +103,7 @@ fn the_broker_creds_file_reaches_the_proxy_as_a_path() -> Result<(), Box<dyn std
         }),
         ..LeaseProxyExtras::default()
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv)?;
     let envs: Vec<_> = command
         .as_std()
         .get_envs()
@@ -360,5 +364,214 @@ async fn a_descendant_holding_the_secret_pipe_cannot_block_a_failed_start() -> R
     assert_eq!(unsafe { libc::kill(descendant as libc::pid_t, 0) }, 0);
     // SAFETY: the descendant is this test's own leftover; killing it lets the detached writer finish.
     unsafe { libc::kill(descendant as libc::pid_t, libc::SIGKILL) };
+    Ok(())
+}
+fn vault_worker_config() -> VaultBindingWorkerConfig {
+    VaultBindingWorkerConfig {
+        nats_url: "nats://vault:4222".to_string(),
+        nats_creds_file: Some(PathBuf::from("/creds/vault.creds")),
+        openbao_addr: "https://bao:8200".to_string(),
+        openbao_allow_plaintext: false,
+        openbao_token_env: "WORKER_BAO_TOKEN".to_string(),
+    }
+}
+
+fn binding() -> Result<trogon_sandbox_contract::VaultBinding, serde_json::Error> {
+    serde_json::from_value(
+        serde_json::json!({"session_id":"session-1","inject_hosts":["api.example.com","*.example.org"]}),
+    )
+}
+
+fn command_view(command: &tokio::process::Command) -> (String, Vec<String>) {
+    let std_command = command.as_std();
+    let mut args = format!("{:?}", std_command.get_program());
+    for arg in std_command.get_args() {
+        args.push_str(&format!(" {arg:?}"));
+    }
+    let envs = std_command
+        .get_envs()
+        .map(|(key, value)| format!("{key:?}={value:?}"))
+        .collect();
+    (args, envs)
+}
+
+#[test]
+fn the_daemon_gets_the_vault_env_when_the_worker_is_configured() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let env = InMemoryEnv::new();
+    env.set("WORKER_BAO_TOKEN", "bao-token-value");
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
+    let extras = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &env)?;
+    let (args, envs) = command_view(&command);
+    for expected in [
+        "\"EGRESS_PROXY_VAULT_BINDING_NATS_URL\"=Some(\"nats://vault:4222\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE\"=Some(\"/creds/vault.creds\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_SESSION_ID\"=Some(\"session-1\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_LEASE_ID\"=Some(\"lease-9\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS\"=Some(\"api.example.com,*.example.org\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR\"=Some(\"https://bao:8200\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN\"=Some(\"bao-token-value\")",
+    ] {
+        assert!(envs.contains(&expected.to_string()), "{expected} missing from {envs:?}");
+    }
+    assert!(
+        !envs.iter().any(|entry| entry.contains("ALLOW_PLAINTEXT")),
+        "plaintext is off unless configured"
+    );
+    assert!(
+        !args.contains("bao-token-value"),
+        "the token must not be on argv: {args}"
+    );
+    assert!(!format!("{extras:?}").contains("bao-token-value"));
+    Ok(())
+}
+
+#[test]
+fn the_daemon_gets_no_vault_env_when_the_lease_names_no_session() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), None, &lease_id)?;
+    assert!(vault.is_none());
+    let extras = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    let command = proxy_command(
+        Path::new("/bin/proxyd"),
+        &paths(),
+        &token,
+        &extras,
+        None,
+        &InMemoryEnv::new(),
+    )?;
+    let (_, envs) = command_view(&command);
+    assert!(
+        !envs.iter().any(|entry| entry.contains("VAULT_BINDING")),
+        "no vault env expected: {envs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_missing_token_variable_stops_the_proxy_from_starting() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let extras = LeaseProxyExtras {
+        vault: super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?,
+        ..LeaseProxyExtras::default()
+    };
+    let result = proxy_command(
+        Path::new("/bin/proxyd"),
+        &paths(),
+        &token,
+        &extras,
+        None,
+        &InMemoryEnv::new(),
+    );
+    let error = result.err().ok_or("expected an error")?.to_string();
+    assert!(error.contains("WORKER_BAO_TOKEN"), "{error}");
+    assert!(vault_worker_config().ensure_token_is_set(&InMemoryEnv::new()).is_err());
+    Ok(())
+}
+
+#[test]
+fn resolve_for_lease_refuses_an_unconfigured_worker_and_builds_the_endpoint_for_a_configured_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-10");
+    assert!(super::resolve_for_lease(None, None, &lease_id)?.is_none());
+    assert!(super::resolve_for_lease(None, Some(&binding()?), &lease_id).is_err());
+    let config = vault_worker_config();
+    assert!(super::resolve_for_lease(Some(&config), None, &lease_id)?.is_none());
+    assert!(
+        super::resolve_for_lease(Some(&config), Some(&binding()?), &lease_id)?.is_some(),
+        "a configured worker serves a lease naming a session"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_vault_lease_is_refused_where_no_lease_proxy_runs() -> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-11");
+    let endpoint = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
+    let error = super::require_lease_proxy(endpoint.as_ref(), false, "this fence")
+        .err()
+        .ok_or("expected a refusal")?
+        .to_string();
+    assert!(error.contains("this fence"), "{error}");
+    assert!(super::require_lease_proxy(endpoint.as_ref(), true, "this fence").is_ok());
+    assert!(super::require_lease_proxy(None, false, "this fence").is_ok());
+    Ok(())
+}
+
+#[test]
+fn the_worker_flags_build_the_config_and_check_the_token_variable() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        vault: super::VaultBindingArgs,
+    }
+
+    let off = Cli::try_parse_from(["worker"])?;
+    assert!(off.vault.into_config(&InMemoryEnv::new())?.is_none());
+
+    let flags = [
+        "worker",
+        "--vault-binding-nats-url=nats://vault:4222",
+        "--vault-binding-openbao-addr=https://bao:8200",
+        "--vault-binding-openbao-token-env=WORKER_BAO_TOKEN",
+    ];
+    let on = Cli::try_parse_from(flags)?;
+    assert!(
+        on.vault.into_config(&InMemoryEnv::new()).is_err(),
+        "the token variable is unset"
+    );
+    let env = InMemoryEnv::new();
+    env.set("WORKER_BAO_TOKEN", "token-under-test");
+    let config = Cli::try_parse_from(flags)?
+        .vault
+        .into_config(&env)?
+        .ok_or("expected a config")?;
+    assert_eq!(config.openbao_token_env, "WORKER_BAO_TOKEN");
+
+    let no_addr = Cli::try_parse_from(["worker", "--vault-binding-nats-url=nats://vault:4222"])?;
+    assert!(no_addr.vault.into_config(&env).is_err());
+    assert!(Cli::try_parse_from(["worker", "--vault-binding-openbao-addr=https://bao:8200"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_vault_binding_makes_the_command_trust_the_ca_even_under_a_pass_through_policy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let policy = trogon_sandbox_contract::NetworkPolicy::DenyAll;
+
+    let plain = LeaseProxyExtras::default();
+    assert!(!plain.exposes_ca(&policy), "a plain allowlist lease needs no CA");
+
+    let vault = super::resolve_for_lease(Some(&vault_worker_config()), Some(&binding()?), &lease_id)?;
+    assert!(vault.is_some());
+    let bound = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    assert!(
+        bound.exposes_ca(&policy),
+        "the proxy terminates the inject hosts, so the CA must be trusted"
+    );
+
+    let no_session = super::resolve_for_lease(Some(&vault_worker_config()), None, &lease_id)?;
+    let unbound = LeaseProxyExtras {
+        vault: no_session,
+        ..LeaseProxyExtras::default()
+    };
+    assert!(
+        !unbound.exposes_ca(&policy),
+        "a lease that names no vault session stays without a CA"
+    );
     Ok(())
 }

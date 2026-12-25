@@ -6,13 +6,14 @@ use trogon_sandbox_contract::{DispatchAttemptId, LeaseId, NetworkPolicy, ProxyUi
 
 use crate::docker::constants::{
     DOCKER_HOST_ALIAS, PROXY_BINARY, PROXY_CA_OUT_FILE_ENV, PROXY_LISTEN_ADDR_ENV, PROXY_MUX_LISTEN_ADDR_ENV,
-    PROXY_MUX_TOKEN_ENV, PROXY_POLICY_FILE_ENV, SIDECAR_CA_PATH, SIDECAR_CAPABILITIES, SIDECAR_LISTEN_ADDR,
-    SIDECAR_LISTEN_PORT, SIDECAR_MUX_LISTEN_ADDR, SIDECAR_PIDS_LIMIT, SIDECAR_POLICY_PATH, SIDECAR_READY_PATH,
-    SIDECAR_READY_POLL, SIDECAR_READY_TIMEOUT, SIDECAR_TMPFS_OPTIONS, WORKLOAD_NO_PROXY, WORKLOAD_NO_PROXY_ENV,
-    WORKLOAD_PROXY_ENV, WORKLOAD_PROXY_USER,
+    PROXY_MUX_TOKEN_ENV, PROXY_POLICY_FILE_ENV, PROXY_UPSTREAM_CA_FILES_ENV, SIDECAR_CA_PATH, SIDECAR_CAPABILITIES,
+    SIDECAR_LISTEN_ADDR, SIDECAR_LISTEN_PORT, SIDECAR_MUX_LISTEN_ADDR, SIDECAR_PIDS_LIMIT, SIDECAR_POLICY_PATH,
+    SIDECAR_READY_PATH, SIDECAR_READY_POLL, SIDECAR_READY_TIMEOUT, SIDECAR_TMPFS_OPTIONS, SIDECAR_UPSTREAM_CA_PATH,
+    WORKLOAD_NO_PROXY, WORKLOAD_NO_PROXY_ENV, WORKLOAD_PROXY_ENV, WORKLOAD_PROXY_USER,
 };
 use crate::local_docker_sidecar_launch::{EgressSidecarLaunch, EgressSidecarPlacement};
 use crate::local_docker_sidecar_ready::SidecarReadyMarker;
+use crate::local_docker_vault_binding::VaultBindingEndpoint;
 use crate::{
     ContainerHardening, ContainerRunSpec, DockerError, EgressProxyToken, EgressRulesError, EgressViolationEvents,
     InspectStatus, LocalDockerProvider, egress_lockdown_command, exempt_uid_env_pair, rewrite_loopback_host,
@@ -47,6 +48,15 @@ pub(crate) fn workload_proxy_env(token: &EgressProxyToken) -> Vec<String> {
         .collect()
 }
 
+/// The environment variable and bind mount that give a sidecar the extra upstream trust roots at `path`.
+fn upstream_ca_mount(path: &Path) -> Result<(String, String), DockerError> {
+    let path = utf8_path("upstream ca file", path)?;
+    Ok((
+        format!("{PROXY_UPSTREAM_CA_FILES_ENV}={SIDECAR_UPSTREAM_CA_PATH}"),
+        format!("{path}:{SIDECAR_UPSTREAM_CA_PATH}:ro"),
+    ))
+}
+
 /// Writes the sidecar's initial policy into a fresh file under `dir`.
 async fn write_policy_file(dir: &Path, policy_json: &str) -> Result<PathBuf, DockerError> {
     let path = dir.join(format!("sandbox-egress-policy-{}.json", uuid::Uuid::new_v4()));
@@ -59,15 +69,25 @@ async fn write_policy_file(dir: &Path, policy_json: &str) -> Result<PathBuf, Doc
     Ok(path)
 }
 
+/// What identifies the lease a sidecar serves.
+pub(crate) struct SidecarLease<'a> {
+    pub(crate) lease_id: Option<&'a LeaseId>,
+    pub(crate) vault_binding: Option<&'a VaultBindingEndpoint>,
+}
+
 impl LocalDockerProvider {
     pub(crate) async fn launch_egress_sidecar(
         &self,
         placement: EgressSidecarPlacement<'_>,
         policy: &NetworkPolicy,
         ca_host_path: Option<&Path>,
-        lease_id: Option<&LeaseId>,
+        lease: SidecarLease<'_>,
         proxy_token: &EgressProxyToken,
     ) -> Result<EgressSidecarLaunch, DockerError> {
+        let SidecarLease {
+            lease_id,
+            vault_binding,
+        } = lease;
         let policy_file_path = write_policy_file(&std::env::temp_dir(), &policy_json(policy)?).await?;
 
         let policy_file_str = utf8_path("policy file", &policy_file_path)?;
@@ -90,6 +110,17 @@ impl LocalDockerProvider {
             let ca_host_path_str = utf8_path("ca file", ca_host_path)?;
             env.push(format!("{PROXY_CA_OUT_FILE_ENV}={SIDECAR_CA_PATH}"));
             binds.push(format!("{ca_host_path_str}:{SIDECAR_CA_PATH}"));
+        }
+
+        if let Some(path) = &self.upstream_ca_file {
+            let (variable, bind) = upstream_ca_mount(path)?;
+            env.push(variable);
+            binds.push(bind);
+        }
+
+        if let Some(vault) = vault_binding {
+            env.extend(vault.env().iter().cloned());
+            binds.extend(vault.bind().map(str::to_owned));
         }
 
         let violation_events = match (self.violation_nats_url.as_deref(), lease_id) {

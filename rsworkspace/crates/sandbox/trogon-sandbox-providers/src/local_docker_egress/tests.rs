@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde::Serializer;
 use serde::ser::Error as _;
 
-use super::{policy_json, utf8_path, write_policy_file};
+use super::{policy_json, upstream_ca_mount, utf8_path, write_policy_file};
 use crate::DockerError;
 
 struct Unserializable;
@@ -56,4 +56,31 @@ async fn policy_file_in_a_missing_directory_fails() -> Result<(), Box<dyn Error>
     let result = write_policy_file(&dir.path().join("absent"), "{}").await;
     assert!(matches!(result, Err(DockerError::PolicyWrite { .. })));
     Ok(())
+}
+
+#[test]
+fn the_upstream_ca_file_is_mounted_read_only_and_named_to_the_proxy() -> Result<(), DockerError> {
+    let (variable, bind) = upstream_ca_mount(Path::new("/host/upstream-ca.pem"))?;
+    assert_eq!(
+        variable,
+        "EGRESS_PROXY_UPSTREAM_CA_FILES=/etc/sandbox-egress-proxy-upstream-ca.pem"
+    );
+    assert_eq!(
+        bind,
+        "/host/upstream-ca.pem:/etc/sandbox-egress-proxy-upstream-ca.pem:ro"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_upstream_ca_path_is_rejected() {
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/a/\xff"));
+    assert!(matches!(
+        upstream_ca_mount(path),
+        Err(DockerError::NonUtf8Path {
+            what: "upstream ca file",
+            ..
+        })
+    ));
 }

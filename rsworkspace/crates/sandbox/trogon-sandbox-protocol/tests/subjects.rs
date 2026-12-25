@@ -511,3 +511,11 @@ fn lease_scoped_misc_subjects() {
     assert_eq!(snapshot_result_evidence(&l), "sandbox.evidence.01JTEST.snapshot-result");
     assert!(snapshot_result_evidence_filter().ends_with("snapshot-result"));
 }
+
+#[test]
+fn egress_runtime_environment_embeds_the_lease_id() {
+    assert_eq!(
+        egress_runtime_environment(&lease()),
+        "sandbox.egress.runtime_env.01JTEST"
+    );
+}

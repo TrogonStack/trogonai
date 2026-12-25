@@ -3,6 +3,7 @@ use trogon_sandbox_contract::{Host, InjectHosts, InjectScope, SecretName};
 use crate::{RealValue, RequestSite, Sentinel};
 use crate::{inject_host_matches, inject_scope_admits};
 
+#[derive(Clone)]
 pub(crate) struct RegistryEntry {
     pub(crate) name: SecretName,
     pub(crate) sentinel: Sentinel,

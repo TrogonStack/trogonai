@@ -95,6 +95,16 @@ pub(super) struct Launch {
     pub controller: Controller,
     receiver: mpsc::Receiver<Outgoing>,
     request: RunCommandRequest,
+    /// Runtime binding sentinels the lease's egress proxy serves, layered between the supervisor's environment and the
+    /// command's own.
+    runtime_environment: Vec<(String, String)>,
+}
+
+impl Launch {
+    pub(super) fn with_runtime_environment(mut self, runtime_environment: Vec<(String, String)>) -> Self {
+        self.runtime_environment = runtime_environment;
+        self
+    }
 }
 
 pub(super) fn prepare(
@@ -119,6 +129,7 @@ pub(super) fn prepare(
             controller,
             receiver,
             request,
+            runtime_environment: Vec::new(),
         },
     ))
 }
@@ -423,6 +434,7 @@ async fn collect_owned(
         controller,
         receiver,
         request,
+        runtime_environment,
     } = launch;
     let exec = docker
         .bounded_create_exec(
@@ -528,6 +540,7 @@ async fn collect_owned(
                         "invalid native supervisor greeting"
                     );
                     let mut environment = environment;
+                    environment.extend(runtime_environment.iter().cloned());
                     environment.extend(
                         request
                             .env
