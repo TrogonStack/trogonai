@@ -1,4 +1,4 @@
-#![cfg(feature = "test-support")]
+#![cfg(all(unix, feature = "test-support"))]
 #![allow(
     clippy::expect_used,
     clippy::panic,
