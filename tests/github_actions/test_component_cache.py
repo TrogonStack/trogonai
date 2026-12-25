@@ -128,12 +128,53 @@ class RestoreTest(unittest.TestCase):
         self.assertEqual(self.restore(self.record), 1)
         self.assertEqual(list(self.cache.OUTPUT.iterdir()), [])
 
+    def test_dep_info_ignores_checkout_git_metadata_but_keeps_source_inputs(self):
+        with tempfile.TemporaryDirectory(prefix='dep-info-') as temporary:
+            root = Path(temporary)
+            target = root / 'rsworkspace/target'
+            info = target / 'wasm32-unknown-unknown/release/crate.d'
+            info.parent.mkdir(parents=True)
+            source = root / 'rsworkspace/src/lib.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text('pub fn source() {}\n')
+            head = root / '.git/HEAD'
+            head.parent.mkdir(parents=True)
+            head.write_text('ref: refs/heads/main\n')
+            info.write_text(f'{source}: {source} {head}\n')
+            with mock.patch.object(self.cache, 'REPO', root):
+                self.assertEqual(self.cache.dep_info_paths([target]), {source})
+
     def test_a_record_that_cannot_be_rewritten_is_a_miss(self):
         def fail(*command, **_):
             raise subprocess.CalledProcessError(1, command, stderr='no such guest')
 
         self.assertEqual(self.restore(fail), 1)
         self.assertFalse(self.cache.OUTPUT.exists())
+
+    def test_a_build_that_watched_git_metadata_is_stored(self):
+        with tempfile.TemporaryDirectory(prefix='store-git-') as temporary:
+            root = Path(temporary)
+            target = root / 'rsworkspace/target'
+            info = target / 'wasm32-unknown-unknown/release/crate.d'
+            info.parent.mkdir(parents=True)
+            source = root / 'rsworkspace/src/lib.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text('pub fn source() {}\n')
+            head = root / '.git/HEAD'
+            head.parent.mkdir(parents=True)
+            head.write_text('ref: refs/heads/main\n')
+            info.write_text(f'{source}: {source} {head}\n')
+            built = self.cache.OUTPUT
+            built.mkdir(parents=True)
+            (built / 'tool.wasm').write_bytes(b'rebuilt')
+            (built / 'provenance.json').write_text(json.dumps({
+                'artifacts': {'tool.wasm': self.cache.sha256(b'rebuilt')},
+            }))
+            store = root / 'cache'
+            with mock.patch.object(self.cache, 'REPO', root), \
+                    mock.patch.object(self.cache, 'compute_key', lambda: ('key', [source], [target])):
+                self.assertEqual(self.cache.store(store, 'key'), 0)
+            self.assertTrue(self.cache.intact(store / 'key'))
 
     def test_a_build_replaces_an_entry_whose_download_was_cut_off_but_not_an_intact_one(self):
         built = self.cache.OUTPUT

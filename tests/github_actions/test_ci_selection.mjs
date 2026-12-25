@@ -304,8 +304,10 @@ test('only a main push that found no harness components uploads them, under the 
   assert.ok(find >= 0 && find < download && download < build && build < verify && verify < upload);
   assert.equal(steps[find].id, 'component-cache');
   assert.equal(steps[download].id, 'component-download');
+  assert.equal(steps[download].if, "${{ steps.component-cache.outputs.run-id != '' }}");
   assert.equal(steps[download]['continue-on-error'], true);
   assert.equal(steps[upload]['continue-on-error'], true);
+  assert.equal(steps[build].env.TROGONAI_COMPONENT_CACHE, '${{ runner.temp }}/component-cache');
   for (const field of ['name', 'path']) assert.equal(steps[upload].with[field], steps[download].with[field]);
   assert.equal(steps[upload].with.path, `${steps[build].env.TROGONAI_COMPONENT_CACHE}/\${{ steps.component-cache.outputs.key }}`);
   const found = (key, outcome) => ({ steps: { 'component-cache': { outputs: { key } }, 'component-download': { outcome } } });
