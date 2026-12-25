@@ -98,6 +98,16 @@ of these reactors owns one named durable consumer, so it waits for work instead
 of polling and can be monitored by name. A read that opens a consumer of its own
 deletes it when the read ends.
 
+Each delivery is one JSON object with `watcher_origin`, `actor`, `cursor`, and
+`event`. `event.aggregate` names the event family and `event.event` holds its
+body. The `board` and `thread` bodies are the `BoardEvent` and `ThreadEvent`
+Protobuf messages in their standard JSON mapping: lower camel case names, 64-bit
+integers as strings, and bytes as base64. An `issue_relationship` body carries
+its `RelationshipEvent` message the same way under `change`. The messages are
+defined in `proto/trogonai/board/{board,threads,relationships}/v1/events.proto`.
+Board removes what a receiver must not read, such as claim token hashes and
+attachment storage locations, before it sends the event.
+
 ## Identity and authorization
 
 The gateway verifies credentials from the configured identity provider.
