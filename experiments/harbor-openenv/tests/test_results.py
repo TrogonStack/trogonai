@@ -802,3 +802,10 @@ def test_model_calls_are_compared_on_the_same_trials() -> None:
     assert (result.pairs, result.median_ratio, result.more) == (1, 2.0, 1), (
         "a trial that reported no count pairs with nothing"
     )
+
+
+def test_a_run_term_of_symbols_alone_matches_itself_and_nothing_else() -> None:
+    # A kept session quotes code, so a run's terms can hold bare punctuation.
+    taint = export.Taint(["...", ")%$#!"])
+    assert not taint.found('{"harness": "trogonai-agent", "turns": 98}')
+    assert taint.found("the key is )%$#! here")
