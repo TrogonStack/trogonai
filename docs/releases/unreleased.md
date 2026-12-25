@@ -102,3 +102,10 @@ consumers with random names on the broker while it was idle.
   delivered late, whatever the delay.
 - Watcher deliveries start when an event is stored. A watcher whose owner
   regained access continues within 30 seconds.
+- Reads that open a consumer delete it when they finish. NATS Server 2.15 allows
+  1000 consumers on a stream, and a Board working through a backlog reached that
+  and stopped delivering for a minute.
+- The scheduler no longer retries a schedule that was removed before it processed
+  it. Enough of those kept every later alarm from ringing.
+- After a crash, another Board process takes over within about 35 seconds. An
+  alarm set in the moment of the crash can ring about two minutes late.

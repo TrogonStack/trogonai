@@ -94,8 +94,9 @@ until the occurrence is settled, so an occurrence interrupted by a crash or an
 outage is delivered late, not lost.
 
 Stored events wake the watchers and arm the alarms of changed schedules. Each
-of these reactors owns one named durable consumer, so an idle Board asks
-nothing of the broker and its consumers can be monitored by name.
+of these reactors owns one named durable consumer, so it waits for work instead
+of polling and can be monitored by name. A read that opens a consumer of its own
+deletes it when the read ends.
 
 ## Identity and authorization
 
