@@ -11,9 +11,7 @@ export function rememberDashboardPath(boardOnly = false) {
   try {
     sessionStorage.removeItem(returnPath);
     const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-    const valid = boardOnly
-      ? isBoardPath(rawPath) || rawPath === '/nats-administration'
-      : isDashboardPath(path) || (rawPath === '/nats-administration' && isDashboardPath(rawPath));
+    const valid = isReturnPath(path, boardOnly);
     if (valid) {
       const destination =
         boardOnly && isBoardPath(rawPath)
@@ -60,8 +58,16 @@ export function takeDashboardUrl(boardOnly = false) {
 
 function isReturnPath(path: string, boardOnly = false) {
   const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-  if (boardOnly) return isBoardPath(rawPath) || rawPath === '/nats-administration';
-  return isDashboardPath(path) || rawPath === '/nats-administration';
+  if (boardOnly) return isBoardPath(rawPath) || isNatsReturnPath(path, rawPath);
+  return isDashboardPath(path) || isNatsReturnPath(path, rawPath);
+}
+
+function isNatsReturnPath(path: string, rawPath: string) {
+  if (rawPath !== '/nats-administration' || path.includes('#')) return false;
+  if (path === rawPath) return true;
+  if (!path.startsWith(`${rawPath}?`)) return false;
+  const params = new URLSearchParams(path.slice(rawPath.length + 1));
+  return params.size === 1 && params.getAll('environmentId').length === 1 && params.get('environmentId') !== '';
 }
 
 // Console sign-in always returns to /provider-settings. Carry only the view across that round trip.
