@@ -459,6 +459,8 @@ pub const LEASE_READ_LOGS_FILTER: &str = "sandbox.lease.read_logs.*";
 pub const LEASE_WRITE_STDIN_FILTER: &str = "sandbox.lease.write_stdin.*";
 /// Wildcard subscription for `lease_terminal` requests.
 pub const LEASE_TERMINAL_FILTER: &str = "sandbox.lease.terminal.*";
+/// Wildcard subscription for `lease_device` requests.
+pub const LEASE_DEVICE_FILTER: &str = "sandbox.lease.device.*";
 /// Wildcard subscription for `worker_lease_activity` signals.
 pub const WORKER_LEASE_ACTIVITY_FILTER: &str = "sandbox.worker.activity.*";
 /// Wildcard subscription for `worker_authority_check` requests.
