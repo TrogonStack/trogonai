@@ -31,7 +31,7 @@ table are refused until they receive their own driver and evidence.
 
 | Provider | Protocol | Endpoint, region and model scope | Authentication | Authorization | Status | Evidence boundary |
 | --- | --- | --- | --- | --- | --- | --- |
-| OpenAI | Responses | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming. Rotation or revocation fencing and hosted provider acceptance remain open |
+| OpenAI | Responses | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, local streaming and the [local key custody checks](#key-custody-evidence). Hosted provider acceptance remains open |
 | OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation, and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Chat Completions features remain open |
 | Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Messages features remain open |
 | Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
@@ -66,10 +66,36 @@ Disconnect revokes the connection and its bindings together. The binding check
 is proven against constructed state, not against a recorded event. A disconnect
 that arrives while a provider reply is already streaming is not covered.
 
+### Key custody evidence
+
+The same scenario, including OpenAI Responses, asks the credential release
+service for the pinned key directly. These refusals therefore do not depend on
+route admission.
+
+| Behavior | Proven for every reviewed row |
+| --- | --- |
+| Unauthorized release | Custody denies another tenant, another host, any other scheme's header and a workload without a release policy. A dispatch from that workload never contacts the provider and leaves the invocation spent |
+| Expiry | A released key cannot be sent once its hold ends, and a release that arrives after its limit is refused |
+| Rotation | After the key is replaced, custody denies the validated version, the new version and an unversioned request, for inference and for validation. The dispatch never contacts the provider and leaves the invocation spent |
+
+A second test enrolls a key for each reviewed endpoint in a real OpenBao
+container under the reviewed writer and reader policies. The writer cannot
+replace a key. After an operator replaces the key, the release core denies every
+version, and after an operator deletes it, the release core is unavailable for
+that key. This test calls the release core directly, without NATS transport, a
+Session or a provider.
+
+Rotation is fenced, not supported. The enrollment history records only the
+first version of a key, so a replacement is never released. To recover, an
+operator enrolls a new key under a new reference and activates a new connection.
+[ADR 0032](../adr/0032-model-route-and-credential-binding.md) requires validated
+rotation behind the same reference, and that does not exist yet.
+
 The tests are in
-`rsworkspace/crates/session/trogon-session-plan/tests/support/managed_tests.rs`
+`rsworkspace/crates/session/trogon-session-plan/tests/support/managed_tests.rs`,
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session/tests.rs`
 and
-`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session/tests.rs`.
+`rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/tests/openbao_tests.rs`.
 
 ### Open decision: the next Bedrock model or region
 
@@ -234,7 +260,8 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
 - [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
 - [x] Add release tests with a fake secrets service for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked bindings under those three schemes.
-- [ ] Prove rotation through real custody for `x-api-key` and `x-goog-api-key`. The local custody test rotates only a bearer key.
+- [x] Prove that custody refuses a rotated key for bearer, `x-api-key` and `x-goog-api-key`, through the managed Session and against OpenBao.
+- [ ] Implement validated rotation behind one secret reference. Enrollment records only the first version of a key, so a replaced key is refused and never becomes releasable.
 - [ ] Enforce provider and protocol compatibility for HEC and Cloudflare AI Gateway once either has a reviewed route. Custody inventory and route admission refuse both until then.
 
 ### Authentication modes
