@@ -261,11 +261,17 @@ async fn monitoring_server() -> (String, Arc<Monitoring>, tokio::task::JoinHandl
     monitoring_server_with_counts(1, 1, 1, Duration::ZERO).await
 }
 
-fn write_access(path: &std::path::Path, tenant: &str, environment: &str, monitoring_url: &str) {
+fn write_access(
+    path: &std::path::Path,
+    tenant: &str,
+    environment: &str,
+    monitoring_server_id: &str,
+    monitoring_url: &str,
+) {
     std::fs::write(
         path,
         format!(
-            "environment = {{ environment_id = '{environment}', monitoring_server_id = 'MONITOR1', monitoring_url = '{monitoring_url}' }}\n[[readers]]\ntenant = '{tenant}'\nperson = 'alice'\n"
+            "environment = {{ environment_id = '{environment}', monitoring_server_id = '{monitoring_server_id}', monitoring_url = '{monitoring_url}' }}\n[[readers]]\ntenant = '{tenant}'\nperson = 'alice'\n"
         ),
     )
     .unwrap();
@@ -323,6 +329,7 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
     let tenant = KeyPair::new_account().public_key();
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
+    let broker_server_id = client.server_info().server_id.clone();
     let js = jetstream::new(client.clone());
     js.create_stream(jetstream::stream::Config {
         name: "TEST".to_owned(),
@@ -354,9 +361,16 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
     .unwrap();
 
     let (monitoring_url, monitor, monitoring_task) = monitoring_server().await;
+    *monitor.server_id.write().unwrap() = broker_server_id.clone();
+    *monitor.detail_server_id.write().unwrap() = broker_server_id.clone();
     let access = tempfile::NamedTempFile::new().unwrap();
-    write_access(access.path(), &tenant, "production", &monitoring_url);
+    write_access(access.path(), &tenant, "production", &broker_server_id, &monitoring_url);
     assert!(serve(&client, access.path().to_owned()).await.is_err());
+    let mut weakened = AuditStream::Audit.config(NonZeroUsize::MIN);
+    weakened.deny_delete = false;
+    js.create_stream(weakened).await.unwrap();
+    assert!(serve(&client, access.path().to_owned()).await.is_err());
+    js.delete_stream(AuditStream::Audit.name()).await.unwrap();
     ensure_audit_stream(&js, AuditStream::Audit, NonZeroUsize::MIN)
         .await
         .unwrap();
@@ -494,8 +508,20 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
     ] {
         assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Stale);
     }
-    *monitor.server_id.write().unwrap() = "MONITOR1".to_owned();
-    *monitor.detail_server_id.write().unwrap() = "MONITOR1".to_owned();
+    *monitor.server_id.write().unwrap() = broker_server_id.clone();
+    *monitor.detail_server_id.write().unwrap() = broker_server_id.clone();
+    write_access(access.path(), &tenant, "cross-node", "OTHER-BROKER", &monitoring_url);
+    let cross_node = inventory(&server, &tenant, "alice", request("cross-node"))
+        .await
+        .unwrap();
+    for section in [
+        cross_node.operators.as_option().unwrap().section.as_option().unwrap(),
+        cross_node.accounts.as_option().unwrap().section.as_option().unwrap(),
+        cross_node.leaf_nodes.as_option().unwrap().section.as_option().unwrap(),
+    ] {
+        assert_eq!(section.state.as_known().unwrap(), InventorySectionState::Stale);
+    }
+    write_access(access.path(), &tenant, "production", &broker_server_id, &monitoring_url);
 
     monitor.oversized.store(true, Ordering::SeqCst);
     let oversized = inventory(&server, &tenant, "alice", query.clone()).await.unwrap();
@@ -542,7 +568,7 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
 
     *monitor.account_count.write().unwrap() = MAX_ITEMS;
     *monitor.detail_delay.write().unwrap() = Duration::from_millis(50);
-    write_access(access.path(), &tenant, "bounded", &monitoring_url);
+    write_access(access.path(), &tenant, "bounded", &broker_server_id, &monitoring_url);
     let bounded = tokio::time::timeout(
         Duration::from_secs(3),
         inventory(&server, &tenant, "alice", request("bounded")),
@@ -569,7 +595,7 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
 
     *monitor.operator_count.write().unwrap() = MAX_ITEMS + 1;
     *monitor.leaf_count.write().unwrap() = MAX_ITEMS + 1;
-    write_access(access.path(), &tenant, "overflow", &monitoring_url);
+    write_access(access.path(), &tenant, "overflow", &broker_server_id, &monitoring_url);
     let overflow = inventory(&server, &tenant, "alice", request("overflow")).await.unwrap();
     for section in [
         overflow.operators.as_option().unwrap().section.as_option().unwrap(),
@@ -594,7 +620,7 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
     );
     *monitor.operator_count.write().unwrap() = 1;
     *monitor.leaf_count.write().unwrap() = 1;
-    write_access(access.path(), &tenant, "production", &monitoring_url);
+    write_access(access.path(), &tenant, "production", &broker_server_id, &monitoring_url);
 
     monitor.fail.store(true, Ordering::SeqCst);
     let unavailable = inventory(&server, &tenant, "alice", query).await.unwrap();
@@ -623,7 +649,13 @@ async fn inventory_is_live_redacted_and_bound_to_the_configured_reader() {
         InventorySectionState::Observed
     );
 
-    write_access(access.path(), &tenant, "production%blue", &monitoring_url);
+    write_access(
+        access.path(),
+        &tenant,
+        "production%blue",
+        &broker_server_id,
+        &monitoring_url,
+    );
     let before = js.get_stream("AUDIT").await.unwrap().cached_info().state.messages;
     let invalid_environment = inventory(&server, &tenant, "alice", request("production%blue"))
         .await

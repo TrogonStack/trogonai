@@ -486,7 +486,7 @@ export function providerConsole(
       return res.writeHead(404).end();
     }
     const admitted =
-      posts.has(target) ||
+      (posts.has(target) && (target !== natsAdministrationPath || features.has('nats-administration'))) ||
       (local && localPosts.has(target)) ||
       (features.has('request-history') && historyPosts.has(target)) ||
       (features.has('worker-access') && workerPosts.has(target)) ||

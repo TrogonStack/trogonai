@@ -4,6 +4,7 @@
 //! its configured environment and derives every observation from the live NATS
 //! client or the configured monitoring endpoint. It never accepts server URLs,
 //! credentials, seeds, subjects, or arbitrary protocol operations.
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use buffa::{Inline, MessageField};
@@ -399,6 +400,7 @@ impl InventoryService {
 
         let monitoring = validate_monitoring_url(&policy.environment.monitoring_url).ok_or_else(unavailable)?;
         let monitoring_server_id = policy.environment.monitoring_server_id.as_str();
+        let monitoring_matches_broker = server.server_id == monitoring_server_id;
         let account_deadline = tokio::time::Instant::now() + ACCOUNT_DETAIL_DEADLINE;
         let inventory_deadline = tokio::time::Instant::now() + INVENTORY_DEADLINE;
         let (varz, accountz, leafz) = tokio::join!(
@@ -408,7 +410,7 @@ impl InventoryService {
         );
 
         let operators = match &varz {
-            Ok(value) if value.server_id == monitoring_server_id => {
+            Ok(value) if monitoring_matches_broker && value.server_id == monitoring_server_id => {
                 if value.trusted_operators_claim.len() > MAX_ITEMS {
                     OperatorInventory {
                         section: unavailable_section("operator inventory exceeds the bounded page"),
@@ -444,25 +446,34 @@ impl InventoryService {
             },
         };
 
-        let accounts = match tokio::time::timeout_at(
-            account_deadline,
-            self.account_inventory(&monitoring, &accountz, monitoring_server_id),
-        )
-        .await
-        {
-            Ok(Ok(value)) => value,
-            Ok(Err(_)) => AccountInventory {
-                section: unavailable_section("monitoring endpoint unavailable"),
+        let accounts = if !monitoring_matches_broker {
+            AccountInventory {
+                section: stale_section("monitoring endpoint is not the connected broker environment"),
                 accounts: Vec::new(),
-            },
-            Err(_) => AccountInventory {
-                section: unavailable_section("account detail collection exceeded its deadline"),
-                accounts: Vec::new(),
-            },
+            }
+        } else {
+            match tokio::time::timeout_at(
+                account_deadline,
+                self.account_inventory(&monitoring, &accountz, monitoring_server_id),
+            )
+            .await
+            {
+                Ok(Ok(value)) => value,
+                Ok(Err(_)) => AccountInventory {
+                    section: unavailable_section("monitoring endpoint unavailable"),
+                    accounts: Vec::new(),
+                },
+                Err(_) => AccountInventory {
+                    section: unavailable_section("account detail collection exceeded its deadline"),
+                    accounts: Vec::new(),
+                },
+            }
         };
         let leaf_nodes = match (&leafz, &varz) {
             (Ok(value), Ok(base))
-                if value.server_id == monitoring_server_id && base.server_id == monitoring_server_id =>
+                if monitoring_matches_broker
+                    && value.server_id == monitoring_server_id
+                    && base.server_id == monitoring_server_id =>
             {
                 if value.leafs.len() > MAX_ITEMS {
                     LeafNodeInventory {
@@ -815,9 +826,12 @@ pub(crate) async fn serve(
 ) -> Result<ServedNatsAdministration, SettingsError> {
     Policy::load(&access).await?;
     let jetstream = async_nats::jetstream::new(client.clone());
-    jetstream
+    let audit_stream = jetstream
         .get_stream(AuditStream::Audit.name())
         .await
+        .map_err(|_| SettingsError::Serve)?;
+    AuditStream::Audit
+        .validate(NonZeroUsize::MIN, &audit_stream.cached_info().config)
         .map_err(|_| SettingsError::Serve)?;
     let writer_instance = UuidV7Generator.now_v7().simple().to_string();
     let identity = WriterIdentity::new(

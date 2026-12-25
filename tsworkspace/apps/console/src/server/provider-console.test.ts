@@ -198,7 +198,13 @@ it('sends only the NATS Administration RPC to the Console-owned backend', async 
   const relayPort = await listen(relay);
   const natsAdministrationPort = await listen(nats);
   const consolePort = await listen(
-    providerConsole({ features, dist, origin, relayPort, natsAdministrationPort }),
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+      natsAdministrationPort,
+    }),
   );
   const call = client(consolePort, origin);
   const natsPath =
@@ -854,7 +860,13 @@ it.each(['oidc', 'trusted-proxy'] as const)(
     ]) {
       expect((await call('GET', path, { authorization })).status).toBe(404);
     }
-    for (const path of ['/auth/login', '/auth/provider/connect', '/auth/provider/disconnect', rpc]) {
+    for (const path of [
+      '/auth/login',
+      '/auth/provider/connect',
+      '/auth/provider/disconnect',
+      rpc,
+      '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
+    ]) {
       expect((await call('POST', path, { origin, authorization })).status).toBe(404);
     }
     expect(relay).not.toHaveBeenCalled();
