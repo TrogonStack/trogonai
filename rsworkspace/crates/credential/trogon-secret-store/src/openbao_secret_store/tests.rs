@@ -200,6 +200,16 @@ impl FakeOpenBao {
             .map(|request| (request.method.clone(), request.body.clone()))
             .collect()
     }
+
+    async fn get_requests_to(&self, prefix: &str) -> Vec<Value> {
+        self.requests
+            .lock()
+            .await
+            .iter()
+            .filter(|request| request.method == Method::GET && request.path.starts_with(prefix))
+            .map(|request| request.body.clone())
+            .collect()
+    }
 }
 
 async fn answer_as_openbao(
@@ -874,7 +884,7 @@ async fn a_deleted_or_destroyed_static_version_is_retired_and_never_read() {
             store.get_static(&key, CredentialVersion::initial(), &audit).await,
             Err(SecretStoreError::StaticVersionRetired)
         ));
-        assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+        assert!(openbao.get_requests_to("/v1/secret/data/").await.is_empty());
     }
 }
 

@@ -284,7 +284,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
 - [x] Add release tests with a fake secrets service for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked bindings under those three schemes.
 - [x] Prove that custody refuses a rotated key for bearer, `x-api-key` and `x-goog-api-key`, through the managed Session and against OpenBao.
-- [x] Map deleted or destroyed OpenBao static versions to an explicit version-unreadable denial across release, refresh and candidate-material paths.
+- [x] Map deleted or destroyed OpenBao static versions to fail-closed outcomes across release (explicit `VersionUnreadable` denial), refresh (`Denied`), and candidate-material reconciliation (`Integrity` while recording `Unavailable`).
 - [ ] Implement validated rotation behind one secret reference. Enrollment records only the first version of a key, so a replaced key is refused and never becomes releasable.
 - [ ] Enforce provider and protocol compatibility for HEC and Cloudflare AI Gateway once either has a reviewed route. Custody inventory and route admission refuse both until then.
 
