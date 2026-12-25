@@ -19,17 +19,23 @@ impl DockerWorkerProvider {
         let lease = &identity.lease_id;
         let deadline = super::disposal_deadline::cleanup_deadline();
         // The listing below must find the containers gone, so removal is waited for.
-        self.teardown_held_locked(lease, super::deferred_removal::Removal::Confirm, |held| {
-            if held.dispatch_target.as_ref() != Some(&identity.target) {
-                return Ok(false);
-            }
-            ensure!(
-                held.request.tenant == *tenant,
-                "Docker cleanup differs from its held tenant"
-            );
-            Ok(true)
-        })
-        .await?;
+        tokio::time::timeout_at(
+            deadline,
+            self.teardown_held_locked(lease, super::deferred_removal::Removal::Confirm, |held| {
+                if held.dispatch_target.as_ref() != Some(&identity.target) {
+                    return Ok(false);
+                }
+                ensure!(
+                    held.request.tenant == *tenant,
+                    "Docker cleanup differs from its held tenant"
+                );
+                Ok(true)
+            }),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("tearing down an unreceipted attempt's held registration exceeded the cleanup budget")
+        })??;
         let owner = self
             .inner
             .owner()

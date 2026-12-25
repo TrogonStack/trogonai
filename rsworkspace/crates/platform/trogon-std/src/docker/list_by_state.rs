@@ -106,13 +106,18 @@ where
             };
             match tokio::time::timeout(timeout, list(Some(options.clone()))).await {
                 Err(_) => break Err(listing_timeout(state, timeout)),
-                Ok(reply) => match reply {
-                    Err(error) if in_unknown_state(&error) && Instant::now() < settle_deadline => {
-                        let pause = RETRY_PAUSE.min(settle_deadline.saturating_duration_since(Instant::now()));
-                        tokio::time::sleep(pause).await;
+                Ok(Err(error)) if in_unknown_state(&error) => {
+                    let now = Instant::now();
+                    if now >= settle_deadline {
+                        break Err(error);
                     }
-                    reply => break reply,
-                },
+                    let pause = RETRY_PAUSE.min(settle_deadline.saturating_duration_since(now));
+                    tokio::time::sleep(pause).await;
+                    if Instant::now() >= settle_deadline {
+                        break Err(error);
+                    }
+                }
+                Ok(reply) => break reply,
             }
         };
         let listed = match listed {

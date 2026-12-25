@@ -68,6 +68,7 @@ struct Containers {
     removed: Mutex<Vec<String>>,
     sticky: bool,
     list_delay: Option<Duration>,
+    kill_delay: Option<Duration>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,6 +87,9 @@ impl DockerEngine for Containers {
         Err(refused("inspect"))
     }
     async fn kill(&self, id: &str) -> Result<(), DockerError> {
+        if let Some(delay) = self.kill_delay {
+            tokio::time::sleep(delay).await;
+        }
         locked(&self.killed).push(id.to_owned());
         Ok(())
     }
@@ -429,6 +433,34 @@ async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_t
         ..Containers::default()
     })
     .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = rig.cleanup(&identity).await?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout_when_teardown_stalls()
+-> TestResult {
+    let rig = Rig::start(Containers {
+        kill_delay: Some(WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(10)),
+        ..Containers::default()
+    })
+    .await?;
+    rig.hold("held", "attempt-a", false).await?;
     let identity = rig.fail_before_receipt("attempt-a").await?;
 
     tokio::time::pause();

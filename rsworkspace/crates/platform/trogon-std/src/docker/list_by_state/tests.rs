@@ -263,6 +263,30 @@ async fn a_listing_deadline_bounds_all_state_requests_together() {
     assert_eq!(tokio::time::Instant::now(), deadline);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_retry_is_not_started_after_the_settle_deadline_expires_during_its_pause() {
+    let calls = Mutex::new(0usize);
+    let error = list_by_state(&HashMap::new(), |_options| {
+        let call = {
+            let mut calls = calls.lock().unwrap();
+            *calls += 1;
+            *calls
+        };
+        async move {
+            if call == 1 {
+                tokio::time::sleep(SETTLE_LIMIT - Duration::from_millis(20)).await;
+                Err(unknown_state("stopping"))
+            } else {
+                Ok(vec![summary("alive")])
+            }
+        }
+    })
+    .await
+    .expect_err("the expired settle window must return the decode error instead of retrying");
+    assert!(matches!(&error, Error::JsonDataError { .. }), "{error:?}");
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
 #[test]
 fn the_listed_states_leave_out_removing_and_restarting() {
     for state in LISTED_STATES {
