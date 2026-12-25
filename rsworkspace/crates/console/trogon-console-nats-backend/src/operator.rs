@@ -33,7 +33,7 @@ pub async fn load_policy<T: DeserializeOwned>(path: &Path) -> Result<T, Settings
 
 pub async fn connect_operator(nats: &NatsConfig) -> Result<async_nats::Client, OperatorError> {
     validate_nats_security(nats)?;
-    trogon_nats::connect_once(nats, nats.auth.clone(), NATS_TIMEOUT)
+    trogon_nats::connect_or_fail(nats, NATS_TIMEOUT)
         .await
         .map_err(|_| OperatorError::NatsConnect)
 }

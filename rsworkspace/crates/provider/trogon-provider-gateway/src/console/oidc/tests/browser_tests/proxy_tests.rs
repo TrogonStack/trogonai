@@ -119,10 +119,11 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     assert!(!reply.headers().contains_key(header::AUTHORIZATION));
     let body = to_bytes(reply.into_body(), 4096).await.unwrap();
     let value: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(value.as_object().unwrap().len(), 6);
+    assert_eq!(value.as_object().unwrap().len(), 7);
     assert_eq!(value["external"], true);
     assert_eq!(value["issuer"], issuer.issuer);
     assert_eq!(value["subject"], claims["sub"]);
+    assert_eq!(value["principal"], "alice");
     assert_eq!(value["displayName"], "Reader");
     assert_eq!(value["expiresAtMs"], claims["exp"].as_u64().unwrap() * 1000);
     let tag = value["sessionTag"].as_str().unwrap();

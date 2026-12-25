@@ -95,14 +95,16 @@ describe('NATS Administration', () => {
       ...source,
       resources: [],
       sections: source.sections.map((section) =>
-        section.kind === 'streams' ? { ...section, state: 'unavailable' as const, reason: 'connection' as const } : section,
+        section.kind === 'streams'
+          ? { ...section, state: 'unavailable' as const, reason: 'connection' as const }
+          : section,
       ),
     };
     const backend = createFakeBackend({ natsAdministration: { inventory } });
     renderApp('/nats-administration', backend, ['nats-administration']);
 
     expect(await screen.findByText('No NATS inventory yet')).toBeInTheDocument();
-    expect(screen.getAllByText('Unavailable sections: Streams (connection)').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Sections needing attention:.*Streams.*connection/).length).toBeGreaterThan(0);
     expect(screen.getByText('0 of 0 resources')).toBeInTheDocument();
   });
 

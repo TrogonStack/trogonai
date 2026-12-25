@@ -6,7 +6,6 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use axum::http::{HeaderMap, HeaderValue};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::Message;
 use connectrpc::{ConnectError, ErrorCode, Limits, RequestContext, Response, Router, ServiceResult, handler_fn};
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
@@ -43,12 +42,12 @@ struct BrowserRelay {
 
 #[derive(Deserialize)]
 struct BoardCredential {
-    token: String,
+    principal: String,
 }
 
 #[derive(Deserialize)]
 struct ExternalSession {
-    subject: String,
+    principal: String,
 }
 
 fn unavailable() -> ConnectError {
@@ -73,20 +72,6 @@ fn fault(error: ReplyError) -> ConnectError {
 fn same_origin(headers: &HeaderMap, origin: &HeaderValue) -> bool {
     let mut origins = headers.get_all("origin").iter();
     origins.next() == Some(origin) && origins.next().is_none()
-}
-
-fn person_from_id_token(token: &str) -> Result<SubjectPrincipal, ConnectError> {
-    let payload = token
-        .split('.')
-        .nth(1)
-        .and_then(|encoded| URL_SAFE_NO_PAD.decode(encoded).ok())
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .ok_or_else(unavailable)?;
-    let subject = payload
-        .get("sub")
-        .and_then(|value| value.as_str())
-        .ok_or_else(unavailable)?;
-    SubjectPrincipal::from_tokens("person", subject).map_err(|_| unavailable())
 }
 
 impl BrowserRelay {
@@ -116,7 +101,7 @@ impl BrowserRelay {
             return Err(unavailable());
         }
         let credential: BoardCredential = reply.json().await.map_err(|_| unavailable())?;
-        person_from_id_token(&credential.token)
+        SubjectPrincipal::from_tokens("person", &credential.principal).map_err(|_| unavailable())
     }
 
     async fn external_person(&self, headers: &HeaderMap) -> Result<SubjectPrincipal, ConnectError> {
@@ -145,7 +130,7 @@ impl BrowserRelay {
             return Err(unavailable());
         }
         let session: ExternalSession = reply.json().await.map_err(|_| unavailable())?;
-        SubjectPrincipal::from_tokens("person", &session.subject).map_err(|_| unavailable())
+        SubjectPrincipal::from_tokens("person", &session.principal).map_err(|_| unavailable())
     }
 
     async fn person(&self, headers: &HeaderMap) -> Result<SubjectPrincipal, ConnectError> {

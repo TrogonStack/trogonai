@@ -7,10 +7,12 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::{Inline, MessageField};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use trogon_audit::{
@@ -350,7 +352,7 @@ impl InventoryService {
 
     async fn audit(&self, caller: &Caller, environment_id: &str, permitted: bool) -> Result<(), ()> {
         let actor = Actor::HumanSession {
-            subject: AuditName::new(caller.person.id().as_str()).map_err(|_| ())?,
+            subject: audit_subject(caller.person.id().as_str())?,
             issuer: AuditName::new(AUDIT_COMPONENT).map_err(|_| ())?,
         };
         let mut scope = RecordScope::new(
@@ -781,6 +783,15 @@ impl InventoryService {
         }
         Ok(rows)
     }
+}
+
+fn audit_subject(subject: &str) -> Result<AuditName, ()> {
+    AuditName::new(subject)
+        .or_else(|_| {
+            let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(subject.as_bytes()));
+            AuditName::new(format!("subject-{digest}"))
+        })
+        .map_err(|_| ())
 }
 
 impl settings_rpc::Operation for InventoryService {

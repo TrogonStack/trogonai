@@ -73,4 +73,22 @@ cleanup() {
   wait "$provider_pid" ${nats_pid:+"$nats_pid"} 2>/dev/null || true
 }
 trap cleanup EXIT TERM INT
-wait "$provider_pid"
+if [ "$nats_administration" -eq 0 ]; then
+  wait "$provider_pid"
+  exit $?
+fi
+
+while kill -0 "$provider_pid" 2>/dev/null && kill -0 "$nats_pid" 2>/dev/null; do
+  sleep 0.05
+done
+
+if kill -0 "$provider_pid" 2>/dev/null; then
+  status=0
+  wait "$nats_pid" || status=$?
+  kill "$nats_pid" 2>/dev/null || true
+else
+  status=0
+  wait "$provider_pid" || status=$?
+  kill "$provider_pid" 2>/dev/null || true
+fi
+exit "$status"

@@ -10,8 +10,9 @@ export function rememberDashboardPath(boardOnly = false) {
   const path = settings && !boardOnly ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
-    if (boardOnly ? isBoardPath(path) : isDashboardPath(path)) {
-      sessionStorage.setItem(returnPath, boardOnly ? pathname + search + hash : path);
+    const valid = boardOnly ? isBoardPath(path) || path === '/nats-administration' : isDashboardPath(path);
+    if (valid) {
+      sessionStorage.setItem(returnPath, boardOnly && isBoardPath(path) ? pathname + search + hash : path);
     }
   } catch {
     // Without storage, sign-in still returns to Provider Settings.
@@ -41,7 +42,7 @@ export function takeDashboardUrl(boardOnly = false) {
     if (!path) return;
     // Validate the raw route before URL parsing can normalize dot segments.
     const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-    if (boardOnly ? !isBoardPath(rawPath) : !isDashboardPath(path)) return;
+    if (boardOnly ? !isBoardPath(rawPath) && rawPath !== '/nats-administration' : !isDashboardPath(path)) return;
     return new URL(window.location.origin + path).href;
   } catch {
     return;

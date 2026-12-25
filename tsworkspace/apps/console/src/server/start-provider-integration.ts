@@ -23,7 +23,7 @@ async function start() {
     origin,
     relayPort: upstream,
     natsAdministrationPort: process.env.TROGONAI_NATS_ADMINISTRATION_PORT
-      ? natsAdministrationPort(process.env.TROGONAI_NATS_ADMINISTRATION_PORT, origin, upstream)
+      ? natsAdministrationPort(process.env.TROGONAI_NATS_ADMINISTRATION_PORT, Number(port), upstream)
       : undefined,
   });
   const tls = localhostTLS();

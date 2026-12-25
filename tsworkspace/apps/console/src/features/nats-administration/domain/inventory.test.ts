@@ -34,14 +34,20 @@ describe('NATS Administration inventory contract', () => {
     expect(() => parseNatsAdministrationInventory(accepted)).not.toThrow();
   });
 
+  it('accepts a valid stream with more than one thousand subjects', () => {
+    const accepted = structuredClone(wire) as typeof fixture;
+    const stream = accepted.resources.find((resource) => resource.kind === 'stream');
+    if (!stream || stream.kind !== 'stream') throw new Error('fixture stream missing');
+    stream.subjects = Array.from({ length: 1_001 }, (_, index) => `events.${index}`);
+    expect(() => parseNatsAdministrationInventory(accepted)).not.toThrow();
+  });
+
   it('requires one complete section record for every inventory section', () => {
     const sections = structuredClone(wire) as typeof fixture & {
       sections: { kind: string; state: string; reason?: string }[];
     };
     sections.sections[2] = { kind: 'streams', state: 'unavailable' };
-    expect(() => parseNatsAdministrationInventory(sections)).toThrow(
-      /unavailable inventory sections require a reason/,
-    );
+    expect(() => parseNatsAdministrationInventory(sections)).toThrow(/unavailable inventory sections require a reason/);
 
     sections.sections[2] = { kind: 'streams', state: 'unavailable', reason: 'connection' };
     expect(() => parseNatsAdministrationInventory(sections)).not.toThrow();

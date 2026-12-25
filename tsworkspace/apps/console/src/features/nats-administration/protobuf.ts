@@ -71,7 +71,7 @@ export function natsAdministrationInventoryFromProtobuf(
     ...consumers.consumers.map(
       (consumer): NatsAdministrationResource => ({
         kind: 'consumer',
-        id: `consumer:${consumer.streamName}:${consumer.name}`,
+        id: `consumer:${componentId(consumer.streamName)}:${componentId(consumer.name)}`,
         displayName: consumer.name,
         streamId: `stream:${consumer.streamName}`,
         ackPending: count(consumer.ackPending),
@@ -213,6 +213,10 @@ function unavailableReason(reason: string): NatsAdministrationUnavailableReason 
   if (/timeout|timed out/i.test(reason)) return 'timeout';
   if (/connection|unavailable/i.test(reason)) return 'connection';
   return 'invalid_response';
+}
+
+function componentId(value: string): string {
+  return `${value.length}:${value}`;
 }
 
 function healthState(state: natsAdministration.EnvironmentHealthState): NatsAdministrationEnvironmentHealthState {

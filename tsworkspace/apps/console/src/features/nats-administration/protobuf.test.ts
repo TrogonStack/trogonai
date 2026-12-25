@@ -102,7 +102,7 @@ describe('NATS Administration protobuf conversion', () => {
 
     expect(inventory.resources.map((resource) => [resource.kind, resource.id])).toEqual([
       ['stream', 'stream:settings'],
-      ['consumer', 'consumer:settings:reader'],
+      ['consumer', 'consumer:8:settings:6:reader'],
       ['key_value_bucket', 'kv:settings'],
       ['object_store', 'object-store:settings'],
     ]);
@@ -115,6 +115,51 @@ describe('NATS Administration protobuf conversion', () => {
     expect(inventory.resources.find((resource) => resource.kind === 'object_store')).toMatchObject({
       maxBytes: -1,
     });
+  });
+
+  it('keeps consumer ids unique when stream and consumer names contain colons', () => {
+    const inventory = natsAdministrationInventoryFromProtobuf(
+      response({
+        streams: {
+          section: observed,
+          streams: [
+            { name: 'a:b', subjects: ['a.>'], messages: 0n, bytes: 0n, consumerCount: 1, storage: 'file', replicas: 1 },
+            { name: 'a', subjects: ['a.>'], messages: 0n, bytes: 0n, consumerCount: 1, storage: 'file', replicas: 1 },
+          ],
+        },
+        consumers: {
+          section: observed,
+          consumers: [
+            {
+              streamName: 'a:b',
+              name: 'c',
+              ackPending: 0n,
+              redelivered: 0n,
+              waiting: 0n,
+              pending: 0n,
+              deliveredConsumerSequence: 0n,
+              deliveredStreamSequence: 0n,
+              ackFloorConsumerSequence: 0n,
+              ackFloorStreamSequence: 0n,
+            },
+            {
+              streamName: 'a',
+              name: 'b:c',
+              ackPending: 0n,
+              redelivered: 0n,
+              waiting: 0n,
+              pending: 0n,
+              deliveredConsumerSequence: 0n,
+              deliveredStreamSequence: 0n,
+              ackFloorConsumerSequence: 0n,
+              ackFloorStreamSequence: 0n,
+            },
+          ],
+        },
+      }),
+    );
+    const ids = inventory.resources.filter((resource) => resource.kind === 'consumer').map((resource) => resource.id);
+    expect(new Set(ids).size).toBe(2);
   });
 
   it('keeps accounts when the operator relationship is unavailable', () => {
@@ -172,9 +217,7 @@ describe('NATS Administration protobuf conversion', () => {
           section: create(natsAdministration.InventorySectionSchema, {
             state: natsAdministration.InventorySectionState.OBSERVED_REDACTED,
           }),
-          operators: [
-            { publicKey: 'operator-main', name: 'Main operator', issuer: 'operator-main' },
-          ],
+          operators: [{ publicKey: 'operator-main', name: 'Main operator', issuer: 'operator-main' }],
         },
       }),
     );

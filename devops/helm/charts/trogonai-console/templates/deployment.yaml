@@ -216,7 +216,7 @@ spec:
             - --port
             - {{ .Values.natsAdministration.port | quote }}
             - --access
-            - {{ printf "%s/%s" (trimSuffix "/" .Values.natsAdministration.accessSecret.mountPath) (required "natsAdministration.accessSecret.key is required" .Values.natsAdministration.accessSecret.key) | quote }}
+            - {{ printf "%s/access.toml" (trimSuffix "/" .Values.natsAdministration.accessSecret.mountPath) | quote }}
           securityContext:
             {{- toYaml $securityContext | nindent 12 }}
           envFrom:
