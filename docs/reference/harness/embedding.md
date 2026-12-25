@@ -170,9 +170,21 @@ then calls it as `tools.<name>(arguments)`. A tool an embedder describes to the
 agent, in a host-tool manifest or through `list-tools`, never does: such a tool
 always needs approval, and registering one does not hand it to programs. The
 application that composes a native agent opts a tool in, either in its own `Tool`
-or by admitting a read-only component or host tool to run unattended
-(`HostToolRuntime::from_admitted_definitions`). Only read-only tools are
-callable, whatever a tool answers.
+or by admitting a component or host tool itself
+(`HostToolRuntime::from_admitted_definitions`): one that only reads and runs
+unattended, or one that declares the file change it makes. Whatever a tool
+answers, it is callable only when the account under a script's result can say
+what its calls did: it is `ToolRisk::ReadOnly`, or it returns the one file
+change it makes from `Tool::declared_file_change`.
+
+A program's change is prepared, staged and approved with what the turn uses for
+a direct one, which a host that runs `dispatch_step_calls` gets without doing
+anything. A `CallPermission` that puts file changes to a person must do so in
+`decide_nested` too: `TurnCallPermission::decide_nested_asking` takes the
+prompter. A `ToolExecutor` carries `ToolExecutionRequest::approver` into its
+`ToolMachine`, as it did for MCP calls; without it no staged change can run.
+What a script committed comes back on `ToolExecutionResult::script_changes`,
+and the turn hands each change to the host's `CommittedFilePublisher`.
 
 `tools.<name>` crosses `script-runs` and `trogonstack:trogonai-script` as an
 ordinary tool call whose name starts with `tools.`, so neither interface changed
@@ -205,8 +217,20 @@ the same time and is answered from the record, in the order the first run was
 answered, without calling the tools again. A read (`tools.<name>` or `lsp`) is
 the exception: a file may have changed since, so it is made again, and the
 record goes on answering only while the read still answers the same. The first
-request that differs from the record, and every request past it, runs live. `script-runs` carries no
-such inputs, so a WebAssembly host chooses them itself.
+request that differs from the record, and every request past it, runs live,
+unless the interrupted run had started changing files: then the rerun stops there
+and reports what had been changed. `script-runs` carries no such inputs, so a
+WebAssembly host chooses them itself.
+
+A host that keeps its own `ScriptReplayJournal` records a change twice.
+`change_starting` is called before the change can take effect, and it must return
+an error when it could not record it: the change is then refused. `change_ended`
+says how it ended and carries the program's answer, in place of `answered`. A
+change with no ending is one that may have been made. `interrupted_changes`
+returns what a script had started once its call was answered as interrupted, so
+that a new call with the same script is stopped instead of making those changes
+again. The portable journal writes these records in a version band of their own;
+see [the session host](session-host.md).
 
 A model resumed after the process died reruns the script as a new call. If the
 provider gives that call an id the turn has already used, the harness renames
@@ -221,6 +245,10 @@ server never sees one key for two different actions. Two kinds of retry get new
 keys, and the server may apply them twice: a rerun whose script text changed,
 and a direct call that repeats one the script made.
 
+That rerun happens only when the interrupted script had not started changing
+files. When it had, the first call with the same script does not run: it answers
+with the files the script changed or may have changed.
+
 A program may print with `console.log`, `console.info`, `console.debug`,
 `console.warn` and `console.error`. The sandbox component sends each line to
 its host as it is printed (`write-console` in
@@ -229,10 +257,12 @@ deadline still reports what it printed. `script-runs` returns that text with
 the step that ends a run, in `script-finished` and `script-stopped`. The host
 and the guest each keep at most 4 KiB of it, in whole lines, ending with
 `[console output truncated]` when a program printed more. The model reads it
-under a `[console]` header after the result or the error. When the result,
-the console and the line of calls together exceed the turn's output ceiling,
-the result is cut instead of the other two, with a line saying how many of
-its bytes are shown.
+under a `[console]` header after the result or the error. When the result, the
+console, the list of changed files and the line of calls together exceed the
+turn's output ceiling, the result is cut first, with a line saying how many of
+its bytes are shown, and the console after it. The list of changed files is
+never cut to make room; one too long for the ceiling by itself says how many
+changes it leaves out.
 
 ## Language servers
 

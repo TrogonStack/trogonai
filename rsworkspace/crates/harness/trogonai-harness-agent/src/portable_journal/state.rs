@@ -52,8 +52,9 @@ pub struct OpenTurn {
     /// Code-mode runs under calls that have no result yet.
     pub(super) scripts: Vec<super::ScriptRecord>,
     /// When the code-mode runs started whose calls the checkpoint answers as
-    /// interrupted, for a new call that repeats one of them.
-    pub(super) interrupted_scripts: Vec<super::ScriptStart>,
+    /// interrupted, and what they changed, for a new call that repeats one of
+    /// them.
+    pub(super) interrupted_scripts: Vec<super::ScriptRecord>,
     pub(super) yielded: bool,
 }
 
@@ -69,17 +70,38 @@ impl OpenTurn {
     /// answers the call as interrupted.
     #[must_use]
     pub fn interrupted_script(&self, call: &ToolCallId) -> Option<&super::ScriptStart> {
-        self.interrupted_scripts.iter().find(|start| start.call == *call)
+        self.interrupted(call).map(|record| &record.start)
     }
 
-    /// The starts of every known run whose call `checkpoint` answers as
-    /// interrupted.
-    fn scripts_interrupted_in(&self, checkpoint: &RecoveryCheckpoint) -> Vec<super::ScriptStart> {
+    /// The changes a code-mode program under `call` started, while the
+    /// checkpoint answers the call as interrupted.
+    #[must_use]
+    pub fn interrupted_script_changes(&self, call: &ToolCallId) -> &[super::RecordedChange] {
+        self.interrupted(call).map_or(&[], |record| record.changes.as_slice())
+    }
+
+    fn interrupted(&self, call: &ToolCallId) -> Option<&super::ScriptRecord> {
         self.interrupted_scripts
             .iter()
-            .chain(self.scripts.iter().map(|record| &record.start))
-            .filter(|start| interrupted(checkpoint, &start.call))
-            .cloned()
+            .find(|record| record.start.call == *call)
+    }
+
+    /// Whether anything recorded here is about a change a program started,
+    /// which readers from before such records cannot load.
+    pub(super) fn records_script_changes(&self) -> bool {
+        self.scripts
+            .iter()
+            .chain(&self.interrupted_scripts)
+            .any(|record| !record.changes.is_empty())
+    }
+
+    /// Every known run whose call `checkpoint` answers as interrupted.
+    fn scripts_interrupted_in(&self, checkpoint: &RecoveryCheckpoint) -> Vec<super::ScriptRecord> {
+        self.interrupted_scripts
+            .iter()
+            .chain(&self.scripts)
+            .filter(|record| interrupted(checkpoint, &record.start.call))
+            .map(super::ScriptRecord::interrupted)
             .collect()
     }
 
@@ -564,13 +586,24 @@ impl JournalState {
                 open.scripts.push(super::ScriptRecord::started(start.clone()));
             }
             JournalEvent::ScriptAnswered(answer) => {
-                let open = self.open.as_mut().ok_or(JournalError::Invalid)?;
-                let record = open
-                    .scripts
-                    .iter_mut()
-                    .find(|record| record.start.call == answer.call)
-                    .ok_or(JournalError::Invalid)?;
-                record.answered(answer).map_err(|()| JournalError::Invalid)?;
+                self.script_mut(&answer.call)?
+                    .answered(answer)
+                    .map_err(|()| JournalError::Invalid)?;
+            }
+            JournalEvent::ScriptChangeStarted(start) => {
+                self.script_mut(&start.call)?
+                    .change_started(start)
+                    .map_err(|()| JournalError::Invalid)?;
+            }
+            JournalEvent::ScriptChangeEnded(end) => {
+                self.script_mut(&end.call)?
+                    .change_ended(end)
+                    .map_err(|()| JournalError::Invalid)?;
+            }
+            JournalEvent::ScriptDiverged(divergence) => {
+                self.script_mut(&divergence.call)?
+                    .diverged(divergence)
+                    .map_err(|()| JournalError::Invalid)?;
             }
             JournalEvent::TurnCommitted(turn) => {
                 if self.history.len() >= crate::kernel_checkpoint::MAX_HISTORY_TURNS {
@@ -639,6 +672,14 @@ impl JournalState {
             }
         }
         Ok(replaced)
+    }
+
+    /// The record of the program running under `call`, which has no result yet.
+    fn script_mut(&mut self, call: &ToolCallId) -> Result<&mut super::ScriptRecord, JournalError> {
+        self.open
+            .as_mut()
+            .and_then(|open| open.scripts.iter_mut().find(|record| record.start.call == *call))
+            .ok_or(JournalError::Invalid)
     }
 
     pub(super) fn end_turn(&mut self) -> Result<(), JournalError> {

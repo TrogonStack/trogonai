@@ -22,7 +22,7 @@ use trogonai_harness_types::script_tool::is_script_tool;
 use trogonai_harness_types::{Message, ToolCall, ToolLifecycleId, ToolStatus};
 
 use crate::file_mutation_execution;
-use crate::interrupted_repeat::operation_of;
+use crate::interrupted_repeat::{changes_account_of, interrupted_runs_of, operation_of};
 use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::{ToolCallValidation, ToolInquiryFailedError};
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
@@ -456,16 +456,27 @@ async fn execute_resolved_call(
                 if is_script_tool(call.name.as_str())
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
+                    // A change is not a key a server can recognise, so whether this call repeats
+                    // one matters however the turn is numbered.
                     let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access)
                         .admitted_as(invocation)
-                        .for_operation(operation());
+                        .for_operation(operation())
+                        .repeating(
+                            interrupted_runs_of(current_turn_messages, call),
+                            changes_account_of(current_turn_messages, call),
+                        );
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
                             .dispatch_tool_with_invocation(call, machine.context, &script, invocation)
                             .await,
                     );
-                    result.script_refusals = script.into_refusals();
+                    let aftermath = script.into_aftermath(&result.model_output);
+                    result.script_refusals = aftermath.refusals;
+                    result.script_changes = aftermath.changes;
+                    if let Some(untold) = aftermath.untold {
+                        result.model_output.push_str(&untold);
+                    }
                     return result;
                 }
                 if let Some(tool) = scoped_tool {
@@ -580,6 +591,9 @@ impl trogonai_harness_contracts::Tool for RetainedMutationTool<'_> {
     }
     fn file_mutation(&self) -> Option<&dyn trogonai_harness_contracts::FileMutationTool> {
         self.tool.file_mutation()
+    }
+    fn declared_file_change(&self) -> Option<trogonai_harness_contracts::FileChangeKind> {
+        self.tool.declared_file_change()
     }
     async fn call(
         &self,

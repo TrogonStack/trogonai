@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_executor::block_on;
 use futures_util::FutureExt;
 use serde_json::Value;
-use trogonai_harness_agent::portable_journal::{InputDisposition, Journal, JournalError, JournalEvent};
+use trogonai_harness_agent::portable_journal::{ChangeEnding, InputDisposition, Journal, JournalError, JournalEvent};
 use trogonai_harness_host::journal::{JournalId, JournalStore, LoadBounds};
 use trogonai_harness_host::memory::MemoryJournalStore;
 use trogonai_harness_types::history::{
@@ -2673,6 +2673,272 @@ fn script_events_are_written_at_their_own_version() {
             .collect();
         // Version 6 under the current writer's epoch.
         assert_eq!(scripts, [(18, "script_started"), (18, "script_answered")]);
+    });
+}
+
+fn change_started(call: &trogonai_harness_types::ToolCall, ordinal: u32) -> JournalEvent {
+    JournalEvent::ScriptChangeStarted(trogonai_harness_agent::portable_journal::ScriptChangeStart {
+        call: call.id.clone(),
+        ordinal,
+        request: trogonai_harness_types::hash::ContentHash::of(format!("request {ordinal}").as_bytes()),
+        tool: trogonai_harness_types::ToolName::new("edit_file").unwrap(),
+        change: trogonai_harness_agent::file_change::FileChange::Edited {
+            path: trogonai_harness_agent::file_change::ChangedPath::new(format!("{ordinal}.txt")),
+        },
+    })
+}
+
+fn change_ended(call: &trogonai_harness_types::ToolCall, ordinal: u32, ending: ChangeEnding) -> JournalEvent {
+    JournalEvent::ScriptChangeEnded(trogonai_harness_agent::portable_journal::ScriptChangeEnd {
+        call: call.id.clone(),
+        ordinal,
+        ending,
+        answer: trogonai_harness_agent::portable_journal::RecordedAnswer::Value("\"edited\"".to_owned()),
+    })
+}
+
+fn diverged(call: &trogonai_harness_types::ToolCall, kept: u32) -> JournalEvent {
+    JournalEvent::ScriptDiverged(trogonai_harness_agent::portable_journal::ScriptDivergence {
+        call: call.id.clone(),
+        kept,
+    })
+}
+
+#[test]
+fn a_scripts_changes_survive_a_restart_and_a_snapshot_with_how_each_ended() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        for event in [
+            script_started(&call),
+            script_answered(&call, 0),
+            change_started(&call, 1),
+            change_ended(&call, 1, ChangeEnding::Made),
+            script_answered(&call, 2),
+            change_started(&call, 3),
+        ] {
+            journal.append(event).await.unwrap();
+        }
+        let recorded = journal.state().open_turn().unwrap().script(&call.id).cloned().unwrap();
+        let endings: Vec<_> = recorded
+            .changes
+            .iter()
+            .map(|change| (change.ordinal, change.ending))
+            .collect();
+        assert_eq!(endings, [(1, Some(ChangeEnding::Made)), (3, None)]);
+        let order: Vec<u32> = recorded.answers.iter().map(|step| step.ordinal).collect();
+        assert_eq!(order, [0, 1, 2], "a change's answer keeps its place among the others");
+
+        let restarted = Journal::open(store.clone(), id()).await.unwrap();
+        assert_eq!(restarted.state().open_turn().unwrap().script(&call.id), Some(&recorded));
+        journal.snapshot().await.unwrap();
+        let restarted = Journal::open(store.clone(), id()).await.unwrap();
+        assert_eq!(restarted.state().open_turn().unwrap().script(&call.id), Some(&recorded));
+    });
+}
+
+#[test]
+fn a_script_answered_as_interrupted_keeps_what_it_changed_until_the_turn_ends() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        for event in [
+            script_started(&call),
+            change_started(&call, 0),
+            change_ended(&call, 0, ChangeEnding::Made),
+            change_started(&call, 1),
+        ] {
+            journal.append(event).await.unwrap();
+        }
+        for _ in 0..2 {
+            let next = resumed(&journal);
+            journal
+                .append(JournalEvent::TurnProgress(Box::new(next)))
+                .await
+                .unwrap();
+        }
+        let changed = |journal: &Journal| {
+            let open = journal.state().open_turn().unwrap();
+            assert_eq!(open.script(&call.id), None, "the call has an answer");
+            open.interrupted_script_changes(&call.id)
+                .iter()
+                .map(|change| (change.ordinal, change.ending))
+                .collect::<Vec<_>>()
+        };
+        let expected = [(0, Some(ChangeEnding::Made)), (1, None)];
+        assert_eq!(changed(&journal), expected);
+        journal.snapshot().await.unwrap();
+        let mut journal = Journal::open(store.clone(), id()).await.unwrap();
+        assert_eq!(changed(&journal), expected);
+
+        journal.append(JournalEvent::TurnProgressCleared).await.unwrap();
+        journal
+            .append(JournalEvent::TurnProgress(Box::new(progress())))
+            .await
+            .unwrap();
+        assert!(changed(&journal).is_empty());
+    });
+}
+
+#[test]
+fn a_change_is_refused_out_of_order_and_a_changed_script_never_leaves_its_record() {
+    block_on(async {
+        let call = script_call();
+        let made = |ordinal| change_ended(&call, ordinal, ChangeEnding::Made);
+        let cases: Vec<(&str, Vec<JournalEvent>)> = vec![
+            ("a change before the start", vec![change_started(&call, 0)]),
+            ("an ending without a start", vec![script_started(&call), made(0)]),
+            (
+                "a change started twice",
+                vec![
+                    script_started(&call),
+                    change_started(&call, 0),
+                    change_started(&call, 0),
+                ],
+            ),
+            (
+                "a change that ends twice",
+                vec![script_started(&call), change_started(&call, 0), made(0), made(0)],
+            ),
+            (
+                "a change answered as something else",
+                vec![
+                    script_started(&call),
+                    change_started(&call, 0),
+                    script_answered(&call, 0),
+                ],
+            ),
+            (
+                "a change where an answer is",
+                vec![
+                    script_started(&call),
+                    script_answered(&call, 0),
+                    change_started(&call, 0),
+                ],
+            ),
+            (
+                "leaving a record that holds a change",
+                vec![
+                    script_started(&call),
+                    script_answered(&call, 0),
+                    change_started(&call, 1),
+                    made(1),
+                    diverged(&call, 0),
+                ],
+            ),
+            (
+                "leaving a record with nothing past the point",
+                vec![script_started(&call), script_answered(&call, 0), diverged(&call, 1)],
+            ),
+        ];
+        for (case, events) in cases {
+            let (_store, mut journal) = open_with_intent(&call).await;
+            let (last, earlier) = events.split_last().unwrap();
+            for event in earlier {
+                journal.append(event.clone()).await.unwrap();
+            }
+            assert_eq!(
+                journal.append(last.clone()).await.err(),
+                Some(JournalError::Invalid),
+                "{case}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_rerun_that_left_the_record_can_record_its_own_path() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        for event in [
+            script_started(&call),
+            script_answered(&call, 0),
+            script_answered(&call, 1),
+            script_answered(&call, 2),
+            diverged(&call, 1),
+            // The place the old run's answer had is free for this run's change.
+            change_started(&call, 1),
+            change_ended(&call, 1, ChangeEnding::Made),
+        ] {
+            journal.append(event).await.unwrap();
+        }
+        let restarted = Journal::open(store, id()).await.unwrap();
+        let record = restarted
+            .state()
+            .open_turn()
+            .unwrap()
+            .script(&call.id)
+            .cloned()
+            .unwrap();
+        let order: Vec<u32> = record.answers.iter().map(|step| step.ordinal).collect();
+        assert_eq!(order, [0, 1]);
+        assert!(record.has_changes());
+    });
+}
+
+#[test]
+fn records_of_a_scripts_changes_are_written_where_an_earlier_reader_refuses_them() {
+    block_on(async {
+        let call = script_call();
+        let (store, mut journal) = open_with_intent(&call).await;
+        journal.append(script_started(&call)).await.unwrap();
+        journal.snapshot().await.unwrap();
+        let version = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["v"].as_u64().unwrap();
+        let before = version(&raw(&store).await.snapshot.unwrap());
+        assert!(
+            (13..=18).contains(&before),
+            "a script without a change is written as before"
+        );
+
+        journal.append(change_started(&call, 0)).await.unwrap();
+        journal
+            .append(change_ended(&call, 0, ChangeEnding::Made))
+            .await
+            .unwrap();
+        let events = raw(&store).await.events;
+        assert_eq!(events.iter().map(|event| version(event)).collect::<Vec<_>>(), [30, 30]);
+        journal.snapshot().await.unwrap();
+        // The same shape, one band up from every version an earlier reader knows.
+        assert_eq!(version(&raw(&store).await.snapshot.unwrap()), before + 12);
+    });
+}
+
+/// The events were written by the last writer that recorded no changes.
+#[test]
+fn a_journal_from_before_changes_were_recorded_still_loads_and_goes_on() {
+    let events: Vec<Value> =
+        serde_json::from_slice(include_bytes!("fixtures/portable_journal/scripts/events-v18.json")).unwrap();
+    block_on(async {
+        let call = script_call();
+        let store = Arc::new(MemoryJournalStore::default());
+        let mut cursor = raw(&store).await.cursor;
+        for event in events {
+            let bytes = serde_json::to_vec(&event).unwrap();
+            cursor = store.append(&id(), cursor, &bytes).await.unwrap();
+        }
+        let mut journal = Journal::open(store.clone(), id()).await.unwrap();
+        let record = journal.state().open_turn().unwrap().script(&call.id).cloned().unwrap();
+        let order: Vec<u32> = record.answers.iter().map(|step| step.ordinal).collect();
+        assert_eq!(order, [1, 0]);
+        assert!(record.changes.is_empty());
+
+        // A rerun of it may now make a change, and that is recorded.
+        journal.append(change_started(&call, 2)).await.unwrap();
+        journal
+            .append(change_ended(&call, 2, ChangeEnding::Made))
+            .await
+            .unwrap();
+        let again = Journal::open(store, id()).await.unwrap();
+        assert!(
+            again
+                .state()
+                .open_turn()
+                .unwrap()
+                .script(&call.id)
+                .unwrap()
+                .has_changes()
+        );
     });
 }
 

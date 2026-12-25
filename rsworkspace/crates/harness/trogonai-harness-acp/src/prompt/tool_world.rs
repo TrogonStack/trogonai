@@ -173,9 +173,21 @@ impl<Transport> trogonai_harness_agent::step_run::CallPermission for AcpCallPerm
         trogonai_harness_agent::tool_admission::PermissionRequestFailed,
     > {
         let evaluation = self.prompter.permission_evaluation(call);
-        let settled = self.inner.decide_nested(call, change, existence, authority).await?;
-        let judgement = self.judgement.judging_by(existence);
-        let outcome = self.ask(settled, &judgement, call).await;
+        let outcome = if change.prepared().is_some() {
+            self.inner
+                .decide_nested_asking(
+                    call,
+                    change,
+                    existence,
+                    authority,
+                    Some((&self.prompter, self.next_request_id())),
+                )
+                .await
+        } else {
+            let settled = self.inner.decide_nested(call, change, existence, authority).await?;
+            let judgement = self.judgement.judging_by(existence);
+            self.ask(settled, &judgement, call).await
+        };
         self.prompter.close_nested_question(
             call,
             matches!(

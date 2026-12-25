@@ -592,8 +592,10 @@ pub trait Tool {
     /// itself. Nobody is opted in by default: the tool, or the application that
     /// admitted it, says so.
     ///
-    /// The runtime reports nothing a call changed yet, so it still refuses any
-    /// tool that is not [`ToolRisk::ReadOnly`], whatever the tool says here.
+    /// The report can state two kinds of effect: none, for a tool that is
+    /// [`ToolRisk::ReadOnly`], and the file change a tool declares through
+    /// [`Tool::declared_file_change`]. The runtime refuses any other tool,
+    /// whatever it says here.
     fn script_callable(&self) -> bool {
         false
     }
@@ -642,6 +644,17 @@ pub trait Tool {
     /// before it runs, so the person approving sees the change rather than the
     /// arguments that would produce it.
     fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        None
+    }
+
+    /// The one file change every call to this tool makes, when that is all its
+    /// calls do.
+    ///
+    /// Wider than [`Tool::file_mutation`], which only a change of content that
+    /// is staged and previewed answers: creating a directory, or removing,
+    /// moving or copying an entry, is approved by its path and run directly,
+    /// and is still a change somebody has to be told about.
+    fn declared_file_change(&self) -> Option<crate::FileChangeKind> {
         None
     }
 

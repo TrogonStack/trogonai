@@ -494,7 +494,9 @@ impl SessionJournal {
         let Ok(result) = outcome else {
             return;
         };
-        if result.cancelled {
+        // A cancelled call is answered as possibly executed, except a program
+        // that knows what it changed: its account is the better answer.
+        if result.cancelled && result.script_changes.is_empty() {
             return;
         }
         let mut owner = self.owner.lock().await;
@@ -761,12 +763,49 @@ impl trogonai_harness_agent::script_run::ScriptReplayJournal for SessionJournal 
         owner.as_ref()?.state().open_turn()?.interrupted_script(call).cloned()
     }
 
+    async fn interrupted_changes(
+        &self,
+        call: &ToolCallId,
+    ) -> Vec<trogonai_harness_agent::portable_journal::RecordedChange> {
+        let owner = self.owner.lock().await;
+        owner
+            .as_ref()
+            .and_then(|journal| journal.state().open_turn())
+            .map(|open| open.interrupted_script_changes(call).to_vec())
+            .unwrap_or_default()
+    }
+
     async fn started(&self, start: trogonai_harness_agent::portable_journal::ScriptStart) {
         self.append_best_effort(JournalEvent::ScriptStarted(start)).await;
     }
 
     async fn answered(&self, answer: trogonai_harness_agent::portable_journal::ScriptAnswer) {
         self.append_best_effort(JournalEvent::ScriptAnswered(answer)).await;
+    }
+
+    async fn change_starting(
+        &self,
+        start: trogonai_harness_agent::portable_journal::ScriptChangeStart,
+    ) -> Result<(), trogonai_harness_agent::script_run::ChangeNotRecordedError> {
+        let not_recorded = |error: JournalError| {
+            trogonai_harness_agent::script_run::ChangeNotRecordedError::new(format!("portable journal: {error}"))
+        };
+        let mut owner = self.owner.lock().await;
+        let journal = owner.as_mut().ok_or(JournalError::Invalid).map_err(not_recorded)?;
+        self.append(journal, JournalEvent::ScriptChangeStarted(start))
+            .await
+            .map_err(not_recorded)?;
+        // A worker whose claim moved on while it was writing must not go on to
+        // the change either.
+        self.worker_check().map_err(not_recorded)
+    }
+
+    async fn change_ended(&self, end: trogonai_harness_agent::portable_journal::ScriptChangeEnd) {
+        self.append_best_effort(JournalEvent::ScriptChangeEnded(end)).await;
+    }
+
+    async fn diverged(&self, divergence: trogonai_harness_agent::portable_journal::ScriptDivergence) {
+        self.append_best_effort(JournalEvent::ScriptDiverged(divergence)).await;
     }
 }
 

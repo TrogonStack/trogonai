@@ -9,12 +9,14 @@ use trogonai_harness_contracts::permission::DenialReason;
 use trogonai_harness_contracts::{Scope, VisionMode};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::Tracer;
+use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_text::diff::DiffEntryPayload;
 use trogonai_harness_tooling::HookRuntime;
 use trogonai_harness_tooling::command_admission::{PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_types::lifecycle_id::ToolLifecycleId;
 use trogonai_harness_types::result::ToolOutcomeKind;
 use trogonai_harness_types::{ModelId, ToolCallId, ToolLifecycleEvent, ToolName};
+use trogonai_harness_workspace::WorkspaceRoot;
 
 use super::*;
 use crate::context_contract::{
@@ -23,9 +25,11 @@ use crate::context_contract::{
 use crate::gateway_step::SelectedDynamicTools;
 use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::LiveToolAuthorityDecision;
+use crate::runtime_deps::ResolvedLiveToolAuthority;
 use crate::runtime_deps::TextEmission;
 use crate::tool_admission::PermissionRequestFailedError;
 use crate::tool_batch::tests::{Heard, Publisher, Rows, batch_recording, call, ended, markers, preparation, rows};
+use crate::tool_contracts::LivePermissionRevalidation;
 use crate::tool_contracts::LiveToolAuthority;
 use crate::tool_contracts::{
     SecondaryPublicationReport, SecondarySinkOutcome, SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult,
@@ -539,6 +543,32 @@ fn dispatch_under(
     calls: &[ToolCall],
     advertised: StepAdvertisedDynamic<'_>,
 ) -> Result<(StepDispatch, SelectedDynamicTools), StepDispatchError> {
+    dispatch_publishing(
+        &draws_nothing(),
+        authority,
+        watched,
+        permission,
+        executor,
+        mode,
+        calls,
+        advertised,
+    )
+    .map(|(outcome, selected, _)| (outcome, selected))
+}
+
+/// The same, handing each committed change to `publisher`, and answering also
+/// with what the step left for the model to read.
+#[allow(clippy::too_many_arguments, reason = "a test harness taking each seam it varies")]
+fn dispatch_publishing(
+    publisher: &dyn CommittedFilePublisher,
+    authority: Option<&dyn LiveToolAuthorityProvider>,
+    watched: &Watched<'_>,
+    permission: &dyn CallPermission,
+    executor: &dyn ToolExecutor,
+    mode: PermissionMode,
+    calls: &[ToolCall],
+    advertised: StepAdvertisedDynamic<'_>,
+) -> Result<(StepDispatch, SelectedDynamicTools, Vec<Message>), StepDispatchError> {
     let Watched {
         rows: sink,
         heard,
@@ -574,7 +604,6 @@ fn dispatch_under(
     let mut selected_dynamic_tools = SelectedDynamicTools::new();
     let mut identical_failure_escalation = crate::tool_admission::IdenticalFailureEscalationState::default();
     let granted = SessionGrants::new();
-    let publisher = draws_nothing();
 
     configured(&files, &[], &NoClassification, cancel, |config| {
         let tools = ToolDispatchSeams {
@@ -597,7 +626,7 @@ fn dispatch_under(
                 commands: Some(shown),
                 interactive: None,
                 feedback: shown,
-                committed: &publisher,
+                committed: publisher,
                 deferred: None,
                 language: None,
             },
@@ -645,7 +674,7 @@ fn dispatch_under(
             calls,
         ))
     })
-    .map(|outcome| (outcome, selected_dynamic_tools))
+    .map(|outcome| (outcome, selected_dynamic_tools, suffix.into_messages()))
 }
 
 #[test]
@@ -1449,5 +1478,113 @@ fn a_call_the_host_cannot_be_asked_about_reaches_the_model_and_the_step_goes_on(
                 .any(|(id, kind)| id == refused && *kind == ToolOutcomeKind::Failed),
             "{refused} ends as a failure the model reads: {ended:?}"
         );
+    }
+}
+
+/// Every change it was handed, by path.
+#[derive(Default)]
+struct Published(Mutex<Vec<String>>);
+
+#[async_trait(?Send)]
+impl CommittedFilePublisher for Published {
+    async fn publish(
+        &self,
+        handoff: &trogonai_harness_tooling::mutation_apply::CommittedFileHandoff,
+    ) -> SecondaryPublicationReport {
+        self.0
+            .lock()
+            .expect("no panic held the changes")
+            .push(handoff.tracker.raw_path.clone());
+        SecondaryPublicationReport {
+            diff: SecondarySinkOutcome::Published,
+            tracker: SecondarySinkOutcome::Published,
+        }
+    }
+}
+
+/// A program that changed two files, and is stopped after when told to be.
+struct ChangesTwoFiles<'a> {
+    stop: Option<&'a CancelToken>,
+    /// Whether the change hook of a call it makes in turn has all it needs.
+    may_change_files: Mutex<Option<bool>>,
+}
+
+#[async_trait(?Send)]
+impl ToolExecutor for ChangesTwoFiles<'_> {
+    async fn execute(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
+        *self.may_change_files.lock().expect("no panic held the run") =
+            request.approver.map(|approver| approver.changes.is_some());
+        let mut result = ToolExecutionResult::success("[files this script changed]\n- edited a.rs\n- edited b.rs");
+        result.script_changes = crate::script_run::ScriptChanges {
+            committed: ["/w/a.rs", "/w/b.rs"]
+                .map(crate::tool_batch::tests::committed_at)
+                .into(),
+            may_have_changed: true,
+        };
+        if let Some(stop) = self.stop {
+            stop.cancel();
+            result.status = crate::tool_contracts::ToolExecutionStatus::Failure;
+        }
+        Ok(result)
+    }
+
+    fn format_error(&self, _tool_name: &ToolName, error: &ToolRunError) -> String {
+        error.label().to_owned()
+    }
+}
+
+#[test]
+fn what_a_program_changed_is_published_and_kept_whether_or_not_the_turn_is_stopped() {
+    for stopped in [false, true] {
+        let (sink, heard, shown) = (Rows::default(), Heard::default(), Surfaces::default());
+        let cancel = CancelToken::new();
+        let runner = ChangesTwoFiles {
+            stop: stopped.then_some(&cancel),
+            may_change_files: Mutex::default(),
+        };
+        let published = Published::default();
+        let (dispatched, _, messages) = dispatch_publishing(
+            &published,
+            None,
+            &Watched {
+                rows: &sink,
+                heard: &heard,
+                shown: &shown,
+                cancel: &cancel,
+            },
+            &Allows::default(),
+            &runner,
+            PermissionMode::Ask,
+            &[call("script", "run_script")],
+            StepAdvertisedDynamic::none(),
+        )
+        .expect("a step");
+
+        assert_eq!(
+            *runner.may_change_files.lock().expect("no panic held the run"),
+            Some(true)
+        );
+        assert_eq!(
+            *published.0.lock().expect("no panic held the changes"),
+            ["/w/a.rs", "/w/b.rs"],
+            "stopped: {stopped}"
+        );
+        // A stopped turn has no call left without an answer: this one says what it did.
+        match (stopped, dispatched) {
+            (false, StepDispatch::Ran) | (true, StepDispatch::Stopped(None)) => {}
+            (_, other) => panic!("stopped: {stopped}: {other:?}"),
+        }
+        let kept = messages.iter().any(|message| {
+            matches!(message, Message::ToolResult { tool_call_id, content, .. }
+                if tool_call_id.as_str() == "script" && content.contains("- edited b.rs"))
+        });
+        assert!(kept, "stopped: {stopped}: {messages:?}");
+        // It ran and says what it did, so its row does not say it may have run.
+        let ending = if stopped {
+            ToolOutcomeKind::Failed
+        } else {
+            ToolOutcomeKind::Completed
+        };
+        assert_eq!(ended(&sink), vec![("script".to_owned(), ending)]);
     }
 }

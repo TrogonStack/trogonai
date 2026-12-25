@@ -96,39 +96,88 @@ requested limits are lowered to the host's.
 A program calls a built-in as `tools.<name>(arguments)`, with the name and the
 arguments the turn offers the model, and gets the text a direct call would show.
 The text is never parsed, so a JSON file arrives as text too. A wrong name
-throws, naming the tools there are. Today only tools that read are callable: the
-workspace file tools (`read_file`, `glob_files`, `grep_files`, `list_files`
-and `file_info`, or whatever a presentation names them) and `lsp`, which a
-program reaches through a frozen `lsp` global
-(`lsp.references(path, line, symbol)` and the other operations) that answers
-JSON. A tool must declare itself script-callable and be read-only; every other
-built-in is refused, and a script cannot start another script. These calls count
-against the same 20 and are named in the line under the result.
+throws, naming the tools there are. The workspace file tools are callable: the
+ones that read (`read_file`, `glob_files`, `grep_files`, `list_files` and
+`file_info`) and the ones that change files (`write_file`, `edit_file`,
+`create_folder`, `delete_file`, `rename_file` and `copy_file`), or whatever a
+presentation names them. So is `lsp`, which a program reaches through a frozen
+`lsp` global (`lsp.references(path, line, symbol)` and the other operations)
+that answers JSON. A tool must declare itself script-callable, and either be
+read-only or declare the one file change it makes, because the account under
+the result has to be able to say what a call did. Every other built-in is
+refused, the shell among them, and a script cannot start another script. These
+calls count against the same 20 and are named in the line under the result. The
+tool's description says scripts can change files only in a session that offers
+the model a tool that does.
 
 A built-in call runs through the path a direct call takes, with the authority
 its approval produced, so a read outside the workspace runs once somebody
 approves it. What a program reads, the model has not read: the read is reported
 to the program only, never to the turn as something the model saw.
 
+A change to a file goes through what the model's own edit does, in the same
+order: the `PreToolUse` hooks, staging, the rules and grants, then the person
+with the difference in front of them, and a commit held to exactly what was
+approved. A denied change throws and changes nothing, and a turn with nobody to
+ask refuses whatever a rule does not allow. One difference remains: the
+automatic reviewer is not asked about a program's call, so what it could have
+settled goes to the person. A program changes one thing at a time, in the order
+it asked, even under `Promise.all`: a change waits for every built-in call the
+program asked for before it, and every built-in call asked for after it waits
+for the change. A second edit is therefore approved against the first one's
+result, and no read sees a file from before an edit the program had already
+asked for. Reads still overlap each other, and MCP calls wait for neither.
+
+Under the result, `[files this script changed]` lists every change: created,
+edited, removed, renamed from and to, or copied from and to. It is there when
+the program returns, throws, is cancelled, or runs out of fuel, memory, time or
+calls. A change that failed is listed with the tool's reason. A change the
+program stopped waiting for is seen through when it had already begun, so the
+list says what came of it, and counted as never started when it had not. One
+that was cut short, because the turn was stopped while it was being made, is
+listed as one that may have taken effect. When a turn is stopped, a script that
+had changed something keeps this list as its result, instead of the general
+answer that it may have executed.
+
+A committed change reaches the rest of the turn as a direct one does: the
+language servers are told and asked for diagnostics, and the host's publisher
+gets it for its diff view and change tracker.
+
 A program killed with its process is never run again, like any interrupted
 call. Where the recovery checkpoint is a turn's only record of its calls
 (`ask` and the terminal), each of the program's calls is written into it as it
 starts and finishes, so a resumed session tells the model which calls finished
-or were refused, which one was still running and may have executed, and that
-the program went no further. A session with a journal records the program's
-answers there instead, and an explicit rerun of the call replays them, except
-that a read is made again and compared with its record: when the answers differ,
-the rest of the record is dropped and the program goes on live. There, a
-script the model runs again under a new call id also keeps the interrupted
-run's start time, and its MCP idempotency keys while it makes the same calls
-([embedding](embedding.md)); `ask` and the terminal give it a new time and new
-keys.
+or were refused, which one was still running and may have executed, which files
+its changes touched, and that the program went no further. A session with a
+journal records the program's answers there instead, and an explicit rerun of
+the call replays them, except that a read is made again and compared with its
+record: when the answers differ, the rest of the record is dropped and the
+program goes on live.
+
+No rerun makes a change twice. The start of a change is written down before the
+change can take effect, and a change whose start cannot be written is refused.
+Once the interrupted run had changed something, its rerun follows the record or
+stops. A finished change is answered from the record. A change that had started
+and has no recorded ending stops the script, because it may have taken effect. So
+does a read that answers differently now, and any request the interrupted run did
+not make. The result then lists what had been changed, and the model writes a new
+script for the rest. The same script under a new call id, in a session with a
+journal or without one, is stopped before it runs, with the same list; asked for
+once more after that, it runs, since the model has been told.
+An MCP call does not count as a change here, because its idempotency key covers
+a repeat: a script that only made MCP calls is replayed, or run again, as before.
+
+In a session with a journal, a script the model runs again under a new call id
+also keeps the interrupted run's start time, and its MCP idempotency keys while
+it makes the same calls ([embedding](embedding.md)); `ask` and the terminal give
+it a new time and new keys.
 
 A program may also print with `console`; the lines, at most 4 KiB, follow the
 result or the error under a `[console]` header, including for a program
-stopped for its fuel or its deadline. A result too large to fit with them and
-the line of calls under the turn's output ceiling is cut so that both still
-reach the model. There is no `require`, `fetch`, `process` or timer, and the
+stopped for its fuel or its deadline. A result too large to fit with them, the
+changed files and the line of calls under the turn's output ceiling is cut so
+that the rest still reaches the model. The list of changed files is never cut
+for anything else. There is no `require`, `fetch`, `process` or timer, and the
 tool description says so.
 
 ## Verification

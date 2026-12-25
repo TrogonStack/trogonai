@@ -30,7 +30,9 @@ use crate::runtime_execution_memory::{
 };
 use crate::telemetry::tool_execution_result_kind;
 use crate::tool_admission::{IdenticalFailureEscalationState, append_identical_failure_escalation};
-use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus, TransportPublicationOutcome};
+use crate::tool_contracts::{
+    SecondaryPublicationReport, ToolExecutionResult, ToolExecutionStatus, TransportPublicationOutcome,
+};
 use crate::tool_presentation::{
     AuthoritativeStart, DeniedStatusLabel, ExecutedRow, LifecycleDeliveryFailedError, ProvisionalToolStatuses,
     StatusRowContext, VisibleRow, finish_committed_file_status, finish_executed_tool_status,
@@ -539,7 +541,8 @@ impl<'clock> TurnSuffix<'clock> {
             ToolResultAccounting {
                 counts_as_error: !succeeded || is_failure(model_output),
                 records_completion: true,
-                marks_write: matches!(activity, ToolActivityKind::Write | ToolActivityKind::Edit),
+                marks_write: matches!(activity, ToolActivityKind::Write | ToolActivityKind::Edit)
+                    || !execution.script_changes.is_empty(),
                 status: Some(execution_status(execution, model_output)),
                 ..ToolResultAccounting::default()
             },
@@ -1118,6 +1121,54 @@ pub struct CommittedCall<'commit> {
     pub file_display_path: Option<&'commit str>,
 }
 
+/// Hands one committed change to everything besides the transcript that has to
+/// know the file is different: the language servers, the surface that draws
+/// changes, and the change tracker.
+async fn publish_committed_file(
+    recording: &CommittedFileRecording<'_>,
+    batch: &mut StepBatch,
+    call: &ToolCall,
+    handoff: &CommittedFileHandoff,
+) -> SecondaryPublicationReport {
+    if let Some(language) = recording.language {
+        crate::language_diagnostics::record_committed(language, batch, handoff).await;
+    }
+
+    let publication = recording.publisher.publish(handoff).await;
+    let call_id = call.id.as_str();
+    let name = call.name.as_str();
+    let diff = publication.diff.label();
+    let tracker = publication.tracker.label();
+    trace_event!(
+        recording.tracer,
+        TOOL_TRACE_SCOPE,
+        "committed_secondary_publication",
+        recording.trace_context,
+        "call_id={call_id} name={name} diff={diff} tracker={tracker}"
+    );
+    publication
+}
+
+/// Publishes every change a code-mode program committed, as each would have
+/// been had the model made it directly.
+///
+/// The program's own result is what the transcript holds, so nothing is
+/// appended here.
+pub(crate) async fn publish_script_changes(
+    recording: &CommittedFileRecording<'_>,
+    batch: &mut StepBatch,
+    call: &ToolCall,
+    changes: &crate::script_run::ScriptChanges,
+) {
+    let mut degraded = false;
+    for handoff in &changes.committed {
+        degraded |= publish_committed_file(recording, batch, call, handoff).await.degraded();
+    }
+    if degraded {
+        recording.notices.push_system(DEGRADED_REPORTING_NOTICE).await;
+    }
+}
+
 /// Writes down a call whose file change was committed before it returned.
 ///
 /// Everything past the transcript is best effort, and a person is told once at
@@ -1191,20 +1242,7 @@ pub async fn process_committed_file_result(
         "call_id={call_id} name={name} model_output_bytes={output_bytes}"
     );
 
-    if let Some(language) = recording.language {
-        crate::language_diagnostics::record_committed(language, batch, handoff).await;
-    }
-
-    let publication = recording.publisher.publish(handoff).await;
-    let diff = publication.diff.label();
-    let tracker = publication.tracker.label();
-    trace_event!(
-        recording.tracer,
-        TOOL_TRACE_SCOPE,
-        "committed_secondary_publication",
-        recording.trace_context,
-        "call_id={call_id} name={name} diff={diff} tracker={tracker}"
-    );
+    let publication = publish_committed_file(recording, batch, call, handoff).await;
 
     let mut reporting_degraded = publication.degraded() || degraded_contract;
     if finish_committed_file_status(recording.rows, row_call, row, file_display_path, summary).is_err() {

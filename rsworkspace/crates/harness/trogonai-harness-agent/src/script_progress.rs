@@ -11,6 +11,9 @@
 //! written into it as it starts and again as it finishes, so a session resumed
 //! after a crash tells the model which calls finished and how, which one was
 //! still running and may have executed, and that the program went no further.
+//! It names the files the program's changes touched, and the one a change was
+//! being made to: a model that runs the same script again is stopped by that
+//! list instead of making those changes twice.
 //! Nothing is run again: this only changes what the model is told, and the
 //! checkpoint written after the program ends replaces it as before.
 //!
@@ -24,14 +27,17 @@ use std::fmt::Write as _;
 
 use async_trait::async_trait;
 use trogonai_harness_session::{INTERRUPTED_TOOL_OUTPUT, RecoveryCheckpointDisposition};
-use trogonai_harness_types::ToolCallId;
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
+use trogonai_harness_types::{ToolCallId, ToolName};
 
-use crate::portable_journal::{RecordedAnswer, ScriptAnswer, ScriptRecord, ScriptStart};
-use crate::runtime_deps::RecoveryCheckpointStore;
-use crate::script_run::ScriptReplayJournal;
+use crate::file_change::FileChange;
+use crate::portable_journal::{
+    ChangeEnding, RecordedAnswer, ScriptAnswer, ScriptChangeEnd, ScriptChangeStart, ScriptRecord, ScriptStart,
+};
+use crate::runtime_deps::{CheckpointNotKeptError, RecoveryCheckpointStore};
+use crate::script_run::{ChangeNotRecordedError, ScriptReplayJournal, change_line};
 
-use crate::constants::HEAD;
+use crate::constants::{CHANGED_BEFORE_INTERRUPTION, HEAD};
 
 /// Keeps the recovery checkpoint's answer for each running program exact.
 ///
@@ -55,12 +61,38 @@ struct Call {
     ordinal: u32,
     tool: String,
     outcome: Option<Outcome>,
+    change: Option<Change>,
+}
+
+/// The change to a file a call started making.
+struct Change {
+    tool: ToolName,
+    change: FileChange,
+    ending: Option<ChangeEnding>,
+}
+
+impl Call {
+    /// Whether it was making a change that may have left something behind.
+    fn changed_something(&self) -> bool {
+        self.change
+            .as_ref()
+            .is_some_and(|change| change.ending != Some(ChangeEnding::NothingChanged))
+    }
 }
 
 #[derive(Clone, Copy)]
 enum Outcome {
     Answered,
     Refused,
+}
+
+impl Outcome {
+    const fn of(answer: &RecordedAnswer) -> Self {
+        match answer {
+            RecordedAnswer::Value(_) => Self::Answered,
+            RecordedAnswer::Refused(_) => Self::Refused,
+        }
+    }
 }
 
 impl<'s> ScriptProgress<'s> {
@@ -76,19 +108,24 @@ impl<'s> ScriptProgress<'s> {
     /// Replaces the checkpoint's answer for `call` with what its program has
     /// done so far.
     ///
-    /// Best effort, like the checkpoint it refines: a store that cannot read
-    /// its checkpoint back, or keeps none, or one whose answer for `call` is no
-    /// longer the interrupted one (the call finished and was written down),
-    /// is left as it is.
-    async fn write(&self, call: &ToolCallId) {
+    /// A store that cannot read its checkpoint back, or keeps none, or one whose
+    /// answer for `call` is no longer the interrupted one (the call finished
+    /// and was written down), is left as it is: nothing is resumed from it that
+    /// this could make more exact.
+    ///
+    /// # Errors
+    ///
+    /// [`CheckpointNotKeptError`] when there is such an answer and it could not
+    /// be replaced.
+    async fn write(&self, call: &ToolCallId) -> Result<(), CheckpointNotKeptError> {
         let Some(account) = self.runs.borrow().get(call).map(account) else {
-            return;
+            return Ok(());
         };
         let Some(mut checkpoint) = self.store.current().await else {
-            return;
+            return Ok(());
         };
         if checkpoint.disposition != RecoveryCheckpointDisposition::Continuable {
-            return;
+            return Ok(());
         }
         let Some(result) = checkpoint
             .execution
@@ -98,17 +135,27 @@ impl<'s> ScriptProgress<'s> {
             .flat_map(|step| step.tool_results.iter_mut())
             .find(|result| &result.call == call)
         else {
-            return;
+            return Ok(());
         };
         if result.output != INTERRUPTED_TOOL_OUTPUT && !result.output.starts_with(HEAD) {
-            return;
+            return Ok(());
         }
         if result.output == account {
-            return;
+            return Ok(());
         }
         result.output = account;
         result.status = PersistedToolStatus::Failure;
-        let _ = self.store.set(checkpoint).await;
+        self.store.set(checkpoint).await
+    }
+
+    /// Adds `started` to what the program under `call` asked for.
+    fn add(&self, call: &ToolCallId, started: Call) {
+        self.runs
+            .borrow_mut()
+            .entry(call.clone())
+            .or_default()
+            .calls
+            .push(started);
     }
 }
 
@@ -124,23 +171,57 @@ impl ScriptReplayJournal for ScriptProgress<'_> {
     }
 
     async fn call_starting(&self, call: &ToolCallId, ordinal: u32, tool: &str) {
-        {
-            let mut runs = self.runs.borrow_mut();
-            let run = runs.entry(call.clone()).or_default();
-            run.calls.push(Call {
+        self.add(
+            call,
+            Call {
                 ordinal,
                 tool: tool.to_owned(),
                 outcome: None,
-            });
+                change: None,
+            },
+        );
+        // Best effort, like the checkpoint it refines.
+        let _ = self.write(call).await;
+    }
+
+    async fn change_starting(&self, start: ScriptChangeStart) -> Result<(), ChangeNotRecordedError> {
+        self.add(
+            &start.call,
+            Call {
+                ordinal: start.ordinal,
+                tool: start.tool.as_str().to_owned(),
+                outcome: None,
+                change: Some(Change {
+                    tool: start.tool,
+                    change: start.change,
+                    ending: None,
+                }),
+            },
+        );
+        let written = self.write(&start.call).await;
+        if written.is_err()
+            && let Some(run) = self.runs.borrow_mut().get_mut(&start.call)
+        {
+            // It is not made, so no later account may say it was.
+            run.calls.retain(|call| call.ordinal != start.ordinal);
         }
-        self.write(call).await;
+        written.map_err(|error| ChangeNotRecordedError::new(error.to_string()))
+    }
+
+    async fn change_ended(&self, end: ScriptChangeEnd) {
+        if let Some(run) = self.runs.borrow_mut().get_mut(&end.call)
+            && let Some(call) = run.calls.iter_mut().find(|call| call.ordinal == end.ordinal)
+        {
+            call.outcome = Some(Outcome::of(&end.answer));
+            if let Some(change) = &mut call.change {
+                change.ending = Some(end.ending);
+            }
+        }
+        let _ = self.write(&end.call).await;
     }
 
     async fn answered(&self, answer: ScriptAnswer) {
-        let outcome = match answer.answer {
-            RecordedAnswer::Value(_) => Outcome::Answered,
-            RecordedAnswer::Refused(_) => Outcome::Refused,
-        };
+        let outcome = Outcome::of(&answer.answer);
         let changed = {
             let mut runs = self.runs.borrow_mut();
             let run = runs.entry(answer.call.clone()).or_default();
@@ -158,7 +239,7 @@ impl ScriptReplayJournal for ScriptProgress<'_> {
             }
         };
         if changed {
-            self.write(&answer.call).await;
+            let _ = self.write(&answer.call).await;
         }
     }
 }
@@ -187,11 +268,22 @@ fn account(run: &Run) -> String {
             "\n- {}: {}",
             call.tool,
             match call.outcome {
+                Some(Outcome::Refused) if call.changed_something() => "failed",
                 Some(Outcome::Answered) => "finished",
                 Some(Outcome::Refused) => "refused",
                 None => "still running when the session stopped; it may have executed",
             }
         );
+    }
+    let changes: String = run
+        .calls
+        .iter()
+        .filter_map(|call| call.change.as_ref())
+        .filter_map(|made| change_line(&made.tool, &made.change, made.ending, None))
+        .collect();
+    if !changes.is_empty() {
+        text.push_str(CHANGED_BEFORE_INTERRUPTION);
+        text.push_str(&changes);
     }
     text.push('\n');
     text.push_str(if running == 0 {

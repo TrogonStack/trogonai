@@ -1,34 +1,34 @@
 //! Runs the calls one step asked for.
 
-use async_trait::async_trait;
+use std::cell::RefCell;
+
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_contracts::provider::VisionMode;
 use trogonai_harness_host::trace::{TraceContext, Tracer};
-use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_permissions::grant::SessionGrants;
-use trogonai_harness_tooling::command_admission::ToolExecutionAuthority;
-use trogonai_harness_tooling::mutation_call::PreparedFileMutationCall;
+use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::saved_output_sources::{Exchange, SavedOutputSources};
-use trogonai_harness_tooling::tool_admission::CallPermissionIdentity;
-use trogonai_harness_tooling::{CallTargetError, Registry};
 use trogonai_harness_types::{McpToolBinding, Message, ModelId, StepId, ToolCall, ToolLifecycleId, ToolName, TurnId};
-use trogonai_harness_workspace::WorkspaceRoot;
 
+use crate::change_admission::{
+    CallSubject, Judged, Judging, JudgingFailedError, NestedChanges, ReaskThroughPermission, StagedCall,
+    change_approver, stage_call,
+};
 use crate::context_contract::{ContextScope, DeliveryState, Registry as ContextRegistry};
 use crate::executed_call::{
     ExecutedCall, ExecutedCallFailedError, ExecutedFeedback, ExecutedSettlement, ExecutedStepSeams, ExecutedSurfaces,
-    settle_executed_call,
+    settle_executed_call, settle_stopped_script,
 };
 use crate::gateway_step::SelectedDynamicTools;
 use crate::lifecycle::{LifecycleContext, PreparedToolCall};
-use crate::live_authority::{ActionAuthority, ExactApproval, ExecutionGrants, LiveAuthorityRequest};
+use crate::live_authority::{ActionAuthority, ExecutionGrants};
 use crate::loop_state::SettledAttempt;
 use crate::parallel_execution::{ParallelGroupRunner, StepConditions};
 use crate::provider_calls::provider_executed_result;
 use crate::runtime_deps::{
     AuthorityUnreadableError, CommandOutputSink, CommittedFilePublisher, DeferredCompletionPublisher, DiffBlockSink,
-    InteractiveNoticeSink, LiveToolAuthorityProvider, NoticeSink, PermissionFeedbackPublisher,
-    ResolvedLiveToolAuthority, TextEmitter, ToolAvailability, ToolCallValidator, ToolExecutor,
+    InteractiveNoticeSink, LiveToolAuthorityProvider, NoticeSink, PermissionFeedbackPublisher, TextEmitter,
+    ToolAvailability, ToolCallValidator, ToolExecutor,
 };
 use crate::skill_call_preparation::{SkillPrepareError, prepare_skill_call, skill_preparation_failure};
 use crate::step_gate::{
@@ -36,13 +36,13 @@ use crate::step_gate::{
     parallel_run_length, prepare_step_calls,
 };
 use crate::step_run::{
-    AdmittedGroup, BlockedCallSeams, CallChange, CallFreshness, CallPermission, DeniedCallSeams, GroupAdmissionError,
+    AdmittedGroup, BlockedCallSeams, CallChange, CallPermission, DeniedCallSeams, GroupAdmissionError,
     GroupAdmissionSeams, GroupDispatch, GroupDispatchError, GroupDispatchSeams, GroupRun, GroupRunSeams,
-    LiveAuthorityGate, LiveAuthorityGateFailedError, LiveAuthoritySeams, RejectedCallSeams, Revalidated,
-    RevalidationFailedError, RevalidationRequest, SettledVisionAttempts, StoppedStepSeams, TerminalCallSeams,
-    admit_parallel_group, call_freshness, dispatchable_group, open_row_for_allowed_call, read_live_authority,
-    revalidate_under_live_authority, run_admitted_call, run_admitted_group, settle_blocked_call, settle_denied_call,
-    settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call, settle_undecided_call,
+    LiveAuthorityGate, LiveAuthorityGateFailedError, LiveAuthoritySeams, RejectedCallSeams, RevalidationFailedError,
+    SettledVisionAttempts, StoppedStepSeams, TerminalCallSeams, admit_parallel_group, dispatchable_group,
+    open_row_for_allowed_call, read_live_authority, run_admitted_call, run_admitted_group, settle_blocked_call,
+    settle_denied_call, settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call,
+    settle_undecided_call,
 };
 use crate::tool_admission::{
     PermissionRequestFailedError, PermissionTrace, SequentialRejection, TargetClass, TerminalValidationRetryState,
@@ -53,7 +53,7 @@ use crate::tool_batch::{
     BatchRecording, CommittedFileRecording, OutputPreparation, StepBatch, TurnSuffix, UnexecutedCall,
     append_provider_executed_result, append_unexecuted_result,
 };
-use crate::tool_contracts::{LivePermissionRevalidation, ToolExecutionRequest};
+use crate::tool_contracts::ToolExecutionRequest;
 use crate::tool_preparation::{Preparation, PreparationConfig};
 use crate::tool_presentation::{
     AuthoritativeStart, DeniedStatusLabel, LifecycleDeliveryFailedError, ProvisionalToolStatuses, StatusRowContext,
@@ -526,6 +526,7 @@ pub async fn dispatch_step_calls(
                         SerialCall::Stopped => {
                             return Ok(StepDispatch::Stopped(Some(Box::new(call.clone()))));
                         }
+                        SerialCall::StoppedWithAnswer => return Ok(StepDispatch::Stopped(None)),
                         SerialCall::Finished(told) => return Ok(StepDispatch::Finished(told)),
                     }
                 }
@@ -547,128 +548,26 @@ fn call_arguments(call: &ToolCall) -> serde_json::Value {
     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null)
 }
 
-/// What reading the authority in force for one call is about.
-///
-/// Resolving them once per call and handing out [`LiveAuthorityRequest`]s from them is the same
-/// values with the recomputation removed, and it keeps the second reading in the revalidation
-/// loop asking about exactly what the first one asked about.
-struct CallSubject<'a> {
-    /// Who takes the reading.
-    provider: &'a dyn LiveToolAuthorityProvider,
-    /// Who the rules are asked about, for this call.
-    identity: CallPermissionIdentity,
-    /// What the rules are matched against.
-    target: String,
-    /// The workspace the action is judged inside.
-    workspace_root: &'a WorkspaceRoot,
-}
-
-impl<'a> CallSubject<'a> {
-    /// What one call's readings are about, when anybody is taking one.
-    ///
-    /// Nothing at all for a turn nobody outside is deciding for.
-    ///
-    /// # Errors
-    ///
-    /// Returns the resolution failure when the call has no target that can be
-    /// matched against a rule at all.
-    async fn of(
-        seams: &'a StepDispatchSeams<'_, '_>,
-        call: &ToolCall,
-        arguments: &serde_json::Value,
-        prepared: Option<&PreparedFileMutationCall>,
-    ) -> Result<Option<Self>, PermissionRequestFailedError> {
-        let Some(provider) = seams.tools.authority else {
-            return Ok(None);
-        };
-        let judgement = seams.tools.preparation.judgement;
-        let target = match prepared {
-            Some(prepared) => prepared.target_path().to_owned(),
-            None => match judgement.live_authority_target(&call.name, arguments).await {
-                Ok(target) => target.as_str().to_owned(),
-                Err(CallTargetError::Target(failure)) => {
-                    return Err(PermissionRequestFailedError::Target(failure));
-                }
-                Err(other) => return Err(PermissionRequestFailedError::Unavailable(other.to_string())),
-            },
-        };
-        Ok(Some(Self {
-            provider,
-            identity: CallPermissionIdentity::of(judgement.registry, &call.name, arguments),
-            target,
-            workspace_root: judgement.command.workspace_root,
-        }))
-    }
-
-    /// One reading's worth of what this call is about.
-    const fn request<'call>(&'call self, call: &'call ToolCall) -> LiveAuthorityRequest<'call> {
-        LiveAuthorityRequest {
-            call,
-            identity: &self.identity,
-            workspace_root: self.workspace_root,
-            target: self.target.as_str(),
-        }
-    }
-
-    /// Takes the first reading, and settles the call when it is refused.
-    async fn read(
-        &self,
-        seams: &StepDispatchSeams<'_, '_>,
-        state: &mut StepDispatchState<'_, '_>,
-        call: &ToolCall,
-    ) -> Result<LiveAuthorityGate, StepDispatchError> {
-        read_live_authority(
-            LiveAuthoritySeams {
-                statuses: state.statuses,
-                suffix: state.suffix,
-                batch: state.batch,
-                recording: seams.recording,
-            },
-            self.provider,
-            self.request(call),
-        )
-        .await
-        .map_err(StepDispatchError::from)
-    }
-}
-
-/// Asking the same decider again, under whatever authority is in force now.
-///
-/// This is that, over the seam the first asking used.
-struct ReaskThroughPermission<'a, 'grant> {
-    /// The decider the first asking went through.
-    permission: &'grant dyn CallPermission,
-    /// The call being asked about again.
-    call: &'a ToolCall,
-    /// The change it would make, and the file it is judged against.
-    change: &'grant CallChange,
-    /// The turn a reviewer would be shown it against.
-    review: Option<ReviewTurnContext<'a>>,
-}
-
-#[async_trait(?Send)]
-impl<'grant> RevalidationRequest<'grant> for ReaskThroughPermission<'_, 'grant> {
-    async fn ask(
-        &self,
-        refreshed: &ResolvedLiveToolAuthority,
-        authority: ToolExecutionAuthority<'grant>,
-        approval: ExactApproval,
-    ) -> Result<Option<PermissionOutcome<'grant>>, PermissionRequestFailedError> {
-        let revalidation = LivePermissionRevalidation::Action {
-            authority,
-            human_approval: approval.provenance(),
-        };
-        self.permission
-            .decide(
-                self.call,
-                self.change,
-                Some(refreshed),
-                Some(&revalidation),
-                self.review,
-            )
-            .await
-            .map(Some)
-    }
+/// Takes the first reading of the authority `subject` is about, and settles
+/// the call when it is refused.
+async fn read_subject(
+    subject: &CallSubject<'_>,
+    seams: &StepDispatchSeams<'_, '_>,
+    state: &mut StepDispatchState<'_, '_>,
+    call: &ToolCall,
+) -> Result<LiveAuthorityGate, StepDispatchError> {
+    read_live_authority(
+        LiveAuthoritySeams {
+            statuses: state.statuses,
+            suffix: state.suffix,
+            batch: state.batch,
+            recording: seams.recording,
+        },
+        subject.provider,
+        subject.request(call),
+    )
+    .await
+    .map_err(StepDispatchError::from)
 }
 
 /// What settling one call the step ran on its own came to.
@@ -677,6 +576,9 @@ enum SerialCall {
     Next,
     /// A person stopped the turn during this call.
     Stopped,
+    /// A person stopped the turn during this call, and what it had already done
+    /// is written down as its result, so no call is left without an answer.
+    StoppedWithAnswer,
     /// The call asked for the turn to end here, and this is what the model read.
     Finished(String),
 }
@@ -732,9 +634,17 @@ async fn dispatch_one_call(
         }
     }
 
-    let prepared = match call_freshness(call, preparation, seams.tools.preparation).await {
-        CallFreshness::Fresh(prepared) => prepared,
-        CallFreshness::Stale => {
+    let staged = stage_call(
+        call,
+        preparation,
+        seams.tools.preparation,
+        seams.turn,
+        seams.tools.run.max_tool_result_bytes,
+    )
+    .await;
+    let change = match staged {
+        StagedCall::Ready(prepared) => CallChange::of(prepared),
+        StagedCall::Stale => {
             append_unexecuted_result(
                 state.suffix,
                 state.batch,
@@ -745,74 +655,27 @@ async fn dispatch_one_call(
             )?;
             return Ok(SerialCall::Next);
         }
-        CallFreshness::Refused(failure) => {
+        StagedCall::Refused(reason) => {
             settle_rejected_call(
                 state.rejecting(seams, start),
                 call,
-                &failure.to_string(),
+                &reason,
                 SequentialRejection::PermissionPreflightFailure,
             )
             .await?;
             return Ok(SerialCall::Next);
         }
     };
-
-    let prepared = match prepared {
-        Some(prepared) => {
-            #[expect(
-                clippy::expect_used,
-                reason = "a prepared mutation was read from its JSON arguments, and JSON text is never empty"
-            )]
-            let input_bytes =
-                std::num::NonZeroU64::new(call.arguments_json.len() as u64).expect("valid arguments are nonempty");
-            #[expect(
-                clippy::expect_used,
-                reason = "the result budget is the default or a setting held to at least the configured minimum, never zero"
-            )]
-            let max_result_bytes = std::num::NonZeroU64::new(seams.tools.run.max_tool_result_bytes as u64)
-                .expect("tool result budget is nonzero");
-            let staged = match seams.registry.get(&call.name) {
-                Some(tool) => {
-                    tool.stage_file_mutation(
-                        call,
-                        seams.tools.preparation.judgement.context,
-                        trogonai_harness_contracts::AdmittedToolInvocation {
-                            turn_id: seams.turn,
-                            input_bytes,
-                            max_result_bytes,
-                            deadline: None,
-                        },
-                    )
-                    .await
-                }
-                None => Ok(None),
-            };
-            let prepared = staged.and_then(|retained| match retained {
-                Some(retained) => prepared
-                    .with_retained(retained)
-                    .map(Box::new)
-                    .map_err(|error| trogonai_harness_contracts::ToolError::Denied(error.to_string())),
-                None => Ok(prepared),
-            });
-            match prepared {
-                Ok(prepared) => Some(prepared),
-                Err(error) => {
-                    settle_rejected_call(
-                        state.rejecting(seams, start),
-                        call,
-                        &error.to_string(),
-                        SequentialRejection::PermissionPreflightFailure,
-                    )
-                    .await?;
-                    return Ok(SerialCall::Next);
-                }
-            }
-        }
-        None => None,
-    };
-    let change = CallChange::of(prepared);
     let arguments = call_arguments(call);
-    let subject = match CallSubject::of(seams, call, &arguments, change.prepared()).await {
+    let subject = match CallSubject::of(
+        seams.tools.authority,
+        seams.tools.preparation,
+        call,
+        &arguments,
+        &change,
+    )
+    .await
+    {
         Ok(subject) => subject,
         Err(failure) => {
             // A target the model's own arguments made unreadable is the model's to fix, so it
@@ -844,7 +707,7 @@ async fn dispatch_one_call(
     };
     let mut live = match &subject {
         None => None,
-        Some(subject) => match subject.read(seams, state, call).await? {
+        Some(subject) => match read_subject(subject, seams, state, call).await? {
             LiveAuthorityGate::Allowed(resolved) => Some(resolved),
             LiveAuthorityGate::Refused => return Ok(SerialCall::Next),
         },
@@ -854,10 +717,6 @@ async fn dispatch_one_call(
         start = open_serial_row(seams, state, call)?;
     }
 
-    let identity = change
-        .prepared()
-        .and_then(PreparedFileMutationCall::external_action_identity);
-    let preserved = identity.and_then(|identity| state.denials.preserved_outcome(identity));
     // A reviewer is shown the call against the turn as it stands, which
     // already holds the assistant message that asked for it.
     let review = crate::review_turn::StepReviewTurn {
@@ -866,72 +725,51 @@ async fn dispatch_one_call(
         messages: state.suffix.messages(),
     }
     .for_call(call);
-    let outcome = match preserved {
-        Some(outcome) => outcome,
-        None => {
-            let decided = seams
-                .tools
-                .permission
-                .decide(call, &change, live.as_deref(), None, review)
-                .await;
-            match decided {
-                Ok(outcome) => outcome,
-                Err(failure) if cancel.is_cancelled() => {
-                    drop(failure);
-                    return stopped_serial_call(seams, state, start, call);
-                }
-                Err(failure) => {
-                    settle_undecided_call(seams.rows, state.statuses, start, call)?;
-                    return Err(failure.into());
-                }
-            }
-        }
+    // Shared for as long as this call runs, because the calls it makes in turn
+    // are held to the same refusals and may add their own.
+    let denials = RefCell::new(std::mem::take(state.denials));
+    let reask = ReaskThroughPermission {
+        permission: seams.tools.permission,
+        call,
+        change: &change,
+        review,
     };
-    if cancel.is_cancelled() {
-        return stopped_serial_call(seams, state, start, call);
+    let judged = Judging {
+        call,
+        change: &change,
+        subject: subject.as_ref(),
+        generation: live.as_deref().map_or(0, |resolved| resolved.authority.generation),
+        reask: &reask,
+        denials: &denials,
+        recording: seams.recording,
+        cancel,
     }
-
-    let (outcome, approval) = match &subject {
-        None => {
-            let approval = ExactApproval::of(outcome.human_approval());
-            (outcome, approval)
-        }
-        Some(subject) => {
-            let validated = live.as_deref().map_or(0, |resolved| resolved.authority.generation);
-            let reask = ReaskThroughPermission {
-                permission: seams.tools.permission,
-                call,
-                change: &change,
-                review,
-            };
-            match revalidate_under_live_authority(
-                seams.recording,
-                Some(subject.provider),
-                subject.request(call),
-                &reask,
-                outcome,
-                validated,
-                None,
-            )
-            .await?
-            {
-                Revalidated::Stopped => return stopped_serial_call(seams, state, start, call),
-                Revalidated::Settled(settled) => {
-                    let settled = *settled;
-                    if let Some(refreshed) = settled.authority {
-                        live = Some(refreshed);
-                    }
-                    (settled.outcome, settled.approval)
-                }
+    .settle(
+        seams
+            .tools
+            .permission
+            .decide(call, &change, live.as_deref(), None, review),
+    )
+    .await;
+    *state.denials = denials.take();
+    let (outcome, approval) = match judged {
+        Ok(Judged::Answered {
+            outcome,
+            approval,
+            refreshed,
+        }) => {
+            if let Some(refreshed) = refreshed {
+                live = Some(refreshed);
             }
+            (*outcome, approval)
         }
+        Ok(Judged::Stopped) => return stopped_serial_call(seams, state, start, call),
+        Err(JudgingFailedError::Asking(failure)) => {
+            settle_undecided_call(seams.rows, state.statuses, start, call)?;
+            return Err(failure.into());
+        }
+        Err(JudgingFailedError::Revalidating(failure)) => return Err(failure.into()),
     };
-    if cancel.is_cancelled() {
-        return stopped_serial_call(seams, state, start, call);
-    }
-    if let Some(identity) = identity {
-        state.denials.remember_human_denial(identity, &outcome);
-    }
 
     let (authority, said, mutation_approver) = match outcome {
         PermissionOutcome::Refused {
@@ -975,8 +813,7 @@ async fn dispatch_one_call(
             human_approval,
             auto_review,
         } => {
-            let approver = matches!(authority, ToolExecutionAuthority::FileMutation(_))
-                .then(|| human_approval.mutation_approver(auto_review));
+            let approver = change_approver(&authority, human_approval, auto_review);
             (authority, feedback, approver)
         }
     };
@@ -987,6 +824,16 @@ async fn dispatch_one_call(
     let execution_grants = ExecutionGrants::of(&action, &authority, approval.provenance());
     let messages: Vec<Message> = state.suffix.messages().to_vec();
     let lifecycle_id = ToolLifecycleId::new(seams.turn, call.id.clone());
+    let nested = NestedChanges {
+        preparation: seams.tools.preparation,
+        provider: seams.tools.authority,
+        lifecycle: seams.lifecycle,
+        turn: seams.turn,
+        step: seams.step,
+        denials: &denials,
+        recording: seams.recording,
+    };
+    denials.replace(std::mem::take(state.denials));
     let mut execution = run_admitted_call(
         seams.tools.executor,
         cancel,
@@ -997,6 +844,7 @@ async fn dispatch_one_call(
             approver: Some(crate::tool_contracts::NestedCallApprover {
                 permission: seams.tools.permission,
                 authority: live.as_deref(),
+                changes: Some(nested),
             }),
             live_authority: live.as_ref().map(|resolved| resolved.authority.clone()),
             root_user_intent_context: seams.tools.run.root_user_intent,
@@ -1014,25 +862,7 @@ async fn dispatch_one_call(
         },
     )
     .await;
-    if execution.cancelled || cancel.is_cancelled() {
-        // The call was dispatched, so it may already have taken effect.
-        settle_stopped_call(
-            seams.recording.rows,
-            state.statuses,
-            start,
-            call,
-            &DeniedStatusLabel::Unknown,
-        )?;
-        return Ok(SerialCall::Stopped);
-    }
-    state.selected_dynamic_tools.record(&execution);
-    for refusal in &execution.script_refusals {
-        state.validation_retry.observe_script_refusal(refusal);
-    }
-    if let Some(images) = state.images.as_mut() {
-        append_authorized_vision_attempt_ids(images.settled, call, images.catalog);
-    }
-
+    *state.denials = denials.take();
     let committed = CommittedFileRecording {
         rows: seams.rows,
         notices: seams.notices,
@@ -1042,6 +872,30 @@ async fn dispatch_one_call(
         tracer: seams.tracer,
         trace_context: seams.trace_context,
     };
+    if execution.cancelled || cancel.is_cancelled() {
+        // The call was dispatched, so it may already have taken effect. A script
+        // that changed something answers with what it did, so nothing about
+        // whether it ran is left to guess.
+        let label = if execution.script_changes.is_empty() {
+            DeniedStatusLabel::Unknown
+        } else {
+            DeniedStatusLabel::Failed
+        };
+        settle_stopped_call(seams.recording.rows, state.statuses, start, call, &label)?;
+        if execution.script_changes.is_empty() {
+            return Ok(SerialCall::Stopped);
+        }
+        settle_stopped_script(state.suffix, state.batch, &committed, seams.output, call, &execution).await;
+        return Ok(SerialCall::StoppedWithAnswer);
+    }
+    state.selected_dynamic_tools.record(&execution);
+    for refusal in &execution.script_refusals {
+        state.validation_retry.observe_script_refusal(refusal);
+    }
+    if let Some(images) = state.images.as_mut() {
+        append_authorized_vision_attempt_ids(images.settled, call, images.catalog);
+    }
+
     let settled = settle_executed_call(
         ExecutedStepSeams {
             statuses: state.statuses,

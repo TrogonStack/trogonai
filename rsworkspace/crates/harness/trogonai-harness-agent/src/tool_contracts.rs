@@ -354,6 +354,9 @@ pub struct ToolExecutionResult {
     /// Calls a code-mode program made that were refused for what they asked,
     /// for the turn to hold against a repeat.
     pub script_refusals: Vec<crate::script_refusal::ScriptRefusal>,
+    /// What a code-mode program changed, for the turn to publish and to keep
+    /// when it is stopped.
+    pub script_changes: crate::script_run::ScriptChanges,
 }
 
 pub(crate) use crate::constants::CANCELLED_OUTPUT;
@@ -393,6 +396,7 @@ impl ToolExecutionResult {
             command_replay_capture: None,
             model_content_kind: ModelContentKind::default(),
             script_refusals: Vec::new(),
+            script_changes: crate::script_run::ScriptChanges::default(),
         }
     }
 
@@ -504,12 +508,16 @@ pub struct NestedCallApprover<'a> {
     pub permission: &'a dyn crate::step_run::CallPermission,
     /// The live authority the outer call was admitted under, if any.
     pub authority: Option<&'a crate::runtime_deps::ResolvedLiveToolAuthority>,
+    /// What a call that changes a file is prepared and judged with, so it goes
+    /// through what a direct one does. Without it such a call is refused.
+    pub changes: Option<crate::change_admission::NestedChanges<'a>>,
 }
 
 impl std::fmt::Debug for NestedCallApprover<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NestedCallApprover")
             .field("live_authority", &self.authority.is_some())
+            .field("changes", &self.changes.is_some())
             .finish_non_exhaustive()
     }
 }

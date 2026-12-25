@@ -12,6 +12,13 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_types::{SessionId, ToolActivityKind, ToolCallId, ToolName, TurnId};
 
+/// The builtin file change a host tool declares it performs.
+///
+/// A host tool takes on the builtin mutation contract only by declaring it
+/// here. Its name never does: a host tool called `write_file` that declares
+/// nothing is an ordinary host tool with its own schema and permissions.
+pub use trogonai_harness_contracts::FileChangeKind as HostFileMutation;
+
 mod constants;
 pub use constants::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_RETAINED_HOST_CALLS, MAX_SCHEMA_BYTES};
 
@@ -43,46 +50,6 @@ pub enum ParseError {
     /// The embed host requested behavior this broker cannot enforce safely.
     #[error("unsupported host tool behavior")]
     UnsupportedHostToolBehavior,
-}
-
-/// The builtin file change a host tool declares it performs.
-///
-/// A host tool takes on the builtin mutation contract only by declaring it
-/// here. Its name never does: a host tool called `write_file` that declares
-/// nothing is an ordinary host tool with its own schema and permissions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostFileMutation {
-    /// Replaces a file's content, taking `path` and `content`.
-    Write,
-    /// Replaces text within a file, taking `path`, `old_string` and `new_string`.
-    Edit,
-    /// Brings the directory named by `path` into existence, with its missing
-    /// parents, and changes nothing else.
-    CreateDirectory,
-    /// Removes the one file or empty directory named by `path`, and changes
-    /// nothing else.
-    Remove,
-    /// Moves the entry named by `old_path` to `new_path`, creating the
-    /// destination's missing parents, and changes nothing else.
-    Rename,
-    /// Copies the file named by `source` to `destination`, creating the
-    /// destination's missing parents, and changes nothing else.
-    Copy,
-}
-
-impl HostFileMutation {
-    /// Whether a call is staged as a content change and previewed before it is
-    /// approved.
-    ///
-    /// A new directory has no content to preview, so its call is approved as a
-    /// path and run directly.
-    #[must_use]
-    pub const fn stages_content(self) -> bool {
-        match self {
-            Self::Write | Self::Edit => true,
-            Self::CreateDirectory | Self::Remove | Self::Rename | Self::Copy => false,
-        }
-    }
 }
 
 /// One host-authored descriptor after crossing a typed embedding boundary.
@@ -570,6 +537,7 @@ impl HostToolRuntime {
                 presentation,
                 entries,
                 file_mutation,
+                admitted: approval == Approval::WaivedForAdmittedReads,
                 execution_policy,
                 arguments,
                 replay_ledger: Arc::clone(&replay_ledger),
@@ -662,6 +630,9 @@ struct HostTool {
     presentation: CallPresentation,
     entries: TargetEntries,
     file_mutation: Option<HostFileMutation>,
+    /// Whether the application admitted the tool itself, rather than taking an
+    /// embedder's word for what it does.
+    admitted: bool,
     execution_policy: HostToolExecutionPolicy,
     arguments: ArgumentMapping,
     replay_ledger: ReplayLedger,
@@ -689,12 +660,17 @@ impl Tool for HostTool {
         self.requires_approval
     }
 
-    /// A tool that runs unattended was admitted by the application, which
-    /// checked that it only reads; see [`HostToolRuntime::from_admitted_definitions`].
-    /// An embedder's own tool always needs approval, so it is never opted in
-    /// by being registered.
+    /// The application admitted the tool, and it either reads unattended or
+    /// declares the one file change it makes; see
+    /// [`HostToolRuntime::from_admitted_definitions`]. An embedder's own tool is
+    /// never opted in by being registered, whatever it declares: nobody checked
+    /// that the declaration is all it does.
     fn script_callable(&self) -> bool {
-        !self.requires_approval && self.reads_only()
+        self.admitted && ((!self.requires_approval && self.reads_only()) || self.file_mutation.is_some())
+    }
+
+    fn declared_file_change(&self) -> Option<HostFileMutation> {
+        self.file_mutation
     }
 
     fn runs_in_parallel(&self) -> bool {

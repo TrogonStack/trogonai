@@ -407,6 +407,7 @@ fn run_approved(fixtures: &Fixtures, approver: &ApprovesReads) -> ToolExecutionR
     machine.approver = Some(crate::tool_contracts::NestedCallApprover {
         permission: approver,
         authority: None,
+        changes: None,
     });
     run_admitted(&machine)
 }
@@ -613,6 +614,7 @@ fn a_childs_program_calls_only_the_tools_its_live_authority_names() {
         machine.approver = Some(crate::tool_contracts::NestedCallApprover {
             permission: &approver,
             authority: Some(&live),
+            changes: None,
         });
         answers(&run_admitted(&machine)).remove(0)
     };
