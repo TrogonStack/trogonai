@@ -6,6 +6,7 @@ use axum::http::Uri;
 use serde::{Deserialize, Serialize};
 
 pub use constants::BASE_URL;
+use constants::MAX_RAW_EVENT_BYTES;
 
 /// The output-token field is selected by the admitted connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,8 +218,6 @@ pub struct StreamValidator {
     usage_seen: bool,
     done: bool,
 }
-
-const MAX_RAW_EVENT_BYTES: usize = 512 * 1024;
 
 impl StreamValidator {
     pub fn new(model: &str) -> Self {

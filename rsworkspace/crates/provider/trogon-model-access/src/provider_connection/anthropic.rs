@@ -10,6 +10,7 @@ use axum::http::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
 use axum::http::{HeaderMap, Uri};
 use serde::{Deserialize, Serialize};
 
+use constants::MAX_RAW_EVENT_BYTES;
 pub use constants::{BASE_URL, VERSION};
 
 /// Derive the only reviewed Messages endpoint from the enrolled base URL, for
@@ -129,8 +130,6 @@ pub fn validate_request(bytes: &[u8], model: &str) -> bool {
         request.model == model && request.stream && !request.messages.is_empty() && request.max_tokens > 0
     })
 }
-
-const MAX_RAW_EVENT_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum StreamError {
