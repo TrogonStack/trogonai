@@ -1,0 +1,34 @@
+{
+  "question": "On the same model and tasks, does offering the native agent run_script change what it solves and what it spends?",
+  "status": "complete, one attempt per task",
+  "started_at": "2026-12-25T00:54:23Z",
+  "finished_at": "2026-12-25T03:59:46Z",
+  "commit": "614285a68f94351ceacb1feb21b4542395f1fe20",
+  "suite": "twelve of the fifty-six real-repo tasks, drawn with a fixed seed in proportion to each project before the run",
+  "model": "DeepSeek-V4.1-Flash-1214, self-hosted on a local GPU host behind OpenEnv's capture proxy",
+  "harnesses": {
+    "trogonai-agent": "0.1.0, a linux-aarch64 release build of the commit above plus the pull requests that added scripts, which had not merged yet",
+    "trogonai-agent-scripts": "the same archive with the djs script engine selected, which is the only difference"
+  },
+  "harbor": "0.25.0",
+  "openenv": "0.15.0",
+  "bench": "realrepo/bench.py --attempts 1 --concurrency 1 --keep-sessions, both arms, the arm that goes first alternating by task",
+  "agent_timeout_seconds": 2400,
+  "native_limits": {"context_window": 262144, "max_output_tokens": 65536},
+  "capture_level": "text",
+  "sandbox": "Docker on an arm64 host, 6 GiB per task, CPU limits not enforced",
+  "scripts": {
+    "ran": 143,
+    "failed": 10,
+    "stopped_at_the_call_limit": 0,
+    "median_calls_per_script": 1,
+    "most_calls_in_one_script": 6,
+    "scripts_whose_call_count_is_known": 127
+  },
+  "caveats": [
+    "One attempt on twelve tasks of one model, so only a very large difference could have shown.",
+    "The binary was linked with zig, not with the linker releases use.",
+    "The model server was shared with other users, so wall-clock time is not a comparison.",
+    "The serving options of the model were not recorded."
+  ]
+}

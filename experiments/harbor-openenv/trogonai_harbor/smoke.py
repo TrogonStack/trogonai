@@ -26,9 +26,17 @@ from typing import Any
 
 from .bootstrap import run_rollout
 from .scripted import ScriptedUpstream
-from .seam import SEAM_NAME
+from .seam import SCRIPTS_SEAM_NAME, SEAM_NAME
 
 SMOKE_CONTENT = "harbor-smoke-ok"
+# Writes, runs a command on what it wrote and throws unless both worked, so the
+# smoke covers each kind of built-in a script can call.
+SMOKE_SCRIPT = f"""
+await tools.write_file({{ path: "answer.txt", content: "{SMOKE_CONTENT}" }});
+const ran = await tools.shell({{ command: "cat answer.txt" }});
+if (ran.exitCode !== 0 || ran.output.trim() !== "{SMOKE_CONTENT}") throw new Error(JSON.stringify(ran));
+return ran.exitCode;
+"""
 DEFAULT_TASK = Path(__file__).resolve().parents[1] / "smoke" / "task"
 
 
@@ -184,7 +192,12 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         ca_pem, server_cert, server_key = make_certificates(Path(work))
         upstream = resources.enter_context(
             ScriptedUpstream(
-                tool_arguments={"path": "answer.txt", "content": SMOKE_CONTENT},
+                tool_name="run_script" if args.scripts else "write_file",
+                tool_arguments=(
+                    {"code": SMOKE_SCRIPT}
+                    if args.scripts
+                    else {"path": "answer.txt", "content": SMOKE_CONTENT}
+                ),
                 final_text="Done.",
             )
         )
@@ -207,7 +220,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca_pem)
         result = await run_rollout(
             task_dir=task_dir,
-            harness=SEAM_NAME,
+            harness=SCRIPTS_SEAM_NAME if args.scripts else SEAM_NAME,
             sandbox="docker",
             registry=capture.registry,
             intercept_url=f"https://host.docker.internal:{https_port}",
@@ -282,6 +295,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-dir", default="smoke-output")
     parser.add_argument("--capture-port", type=int, default=18300)
     parser.add_argument("--agent-timeout", type=float, default=240.0)
+    parser.add_argument(
+        "--scripts",
+        action="store_true",
+        help="run the scripts arm: one script writes the file and reads it back",
+    )
     args = parser.parse_args(argv)
     if not args.artifact:
         parser.error("--artifact or TROGONAI_AGENT_ARTIFACT is required")

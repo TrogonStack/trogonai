@@ -18,7 +18,7 @@ training.
 | OpenEnv | `openenv[harbor]==0.15.0` |
 | Harbor | `harbor==0.25.0` |
 | TRL recipe | `examples/async_grpo_harbor` on `main`, read 2026-12-04 |
-| Native agent | this checkout, crate version `0.0.1` |
+| Native agent | this checkout, crate version `0.1.0` |
 
 OpenEnv 0.15.0 is the release named by the TRL recipe. Harbor 0.25.0 is the
 version OpenEnv's validation profile pins. The two are mutually compatible.
@@ -75,12 +75,12 @@ binary. Choose the target for the Docker host:
 ```sh
 # Apple Silicon Docker host
 TARGET=aarch64-unknown-linux-gnu mise run harness:release
-VERSION=0.0.1 TARGET=aarch64-unknown-linux-gnu \
+VERSION=0.1.0 TARGET=aarch64-unknown-linux-gnu \
   mise run github:workflows:release-artifacts:package-agent-archive
 
 # x86_64 Linux Docker host
 TARGET=x86_64-unknown-linux-gnu mise run harness:release
-VERSION=0.0.1 TARGET=x86_64-unknown-linux-gnu \
+VERSION=0.1.0 TARGET=x86_64-unknown-linux-gnu \
   mise run github:workflows:release-artifacts:package-agent-archive
 ```
 

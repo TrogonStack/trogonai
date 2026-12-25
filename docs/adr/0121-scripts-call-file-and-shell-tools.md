@@ -112,6 +112,16 @@ calls on pass rate, billed tokens and steps, as
 [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
 requires for guidance.
 
+The rule that decides both was written before the first run, in the
+[real-repo suite](../../experiments/harbor-openenv/realrepo/README.md#scripts-against-direct-calls).
+
+| Workload | Date | Pairs | Pass rate (direct → scripts) | Input tokens | Scripts at the limit | Meets the rule |
+| --- | --- | ---: | --- | --- | ---: | --- |
+| Real-repo bug fixes, DeepSeek V4.1 Flash | 2026-12-25 | 12 | 75% → 83%, no clear difference | 15% more, no clear difference | 0 of 143 | No |
+
+Scripts stay off by default and the limit stays at 20. The model ran one call in
+most of its scripts, so it combined little that a script could save.
+
 ## Alternatives Rejected
 
 ### One approval for the whole script

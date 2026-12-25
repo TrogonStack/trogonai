@@ -78,7 +78,9 @@ class Leak(ValueError):
 
 # --- check 1: what each field may hold --------------------------------------
 
-HARNESSES = frozenset({"trogonai-agent", "opencode", "pi", "oracle", "nop"})
+HARNESSES = frozenset(
+    {"trogonai-agent", "trogonai-agent-scripts", "opencode", "pi", "oracle", "nop"}
+)
 EXCEPTION = re.compile(
     r"(?:[A-Z][A-Za-z]{0,60})?(?:Error|Exception|Timeout|Cancelled|Interrupt)"
 )
@@ -525,8 +527,12 @@ class Taint:
                 continue
             elif term.isalnum():
                 self.words.add(term)
-            else:
+            elif folded:
                 self.patterns.append(_separated(term))
+            else:
+                # With no letter or digit there are no parts to separate, and
+                # a pattern of none would match every text.
+                self.patterns.append(re.compile(re.escape(term)))
 
     def _always(self, term: str) -> None:
         """Screen ``term`` whatever it is; a term with no letters or digits
