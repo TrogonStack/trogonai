@@ -51,7 +51,7 @@ use std::os::unix::process::CommandExt;
 #[cfg(unix)]
 use std::process::{ChildStdin, Command, Stdio};
 #[cfg(unix)]
-use std::sync::{Mutex, Once};
+use std::sync::{Condvar, Mutex, Once};
 
 use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
@@ -118,6 +118,17 @@ static LIFELINE: OnceCell<Lifeline> = OnceCell::const_new();
 static EXIT_LIFELINE: Mutex<Option<String>> = Mutex::new(None);
 #[cfg(unix)]
 static WATCHDOG_STDIN: Mutex<Option<ChildStdin>> = Mutex::new(None);
+/// Hands the exit cleanup from the `atexit` hook to [`run_exit_cleanup`]'s thread and its outcome back.
+#[cfg(unix)]
+static EXIT_CLEANUP: (Mutex<ExitCleanup>, Condvar) = (Mutex::new(ExitCleanup::Idle), Condvar::new());
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExitCleanup {
+    Idle,
+    Requested,
+    Finished,
+}
 
 /// Runs after the process exits, when it cannot clean up in-process, until it gets `done` from the process. It only
 /// touches resources labelled with the exact lifeline id it was started for.
@@ -293,11 +304,19 @@ fn prepare_exit_cleanup(id: &str) {
     }
     install_watchdog(id);
     static REGISTERED: Once = Once::new();
-    REGISTERED.call_once(|| unsafe {
+    REGISTERED.call_once(|| {
+        // Without the cleanup thread the watcher cleans up on exit.
+        let spawned = std::thread::Builder::new()
+            .name("trogon-nats-exit-cleanup".to_owned())
+            .spawn(run_exit_cleanup);
+        if spawned.is_err() {
+            return;
+        }
         unsafe extern "C" {
             fn atexit(callback: extern "C" fn()) -> i32;
         }
-        let _ = atexit(cleanup_at_exit);
+        // SAFETY: `cleanup_at_exit` is a plain `extern "C"` function that lives for the whole process.
+        let _ = unsafe { atexit(cleanup_at_exit) };
     });
 }
 
@@ -337,16 +356,43 @@ fn start_cleanup_watchdog(id: &str) -> Option<ChildStdin> {
     child.stdin.take()
 }
 
-/// Cleanup on an orderly process exit. The watcher takes over when this fails.
+/// Cleanup on an orderly process exit. The watcher takes over when this fails. By the time `atexit` hooks run, the
+/// exiting thread's thread-local data may already be destroyed (macOS does), and building a Tokio runtime there calls
+/// `std::thread::current()`, which then aborts the process. So this only hands the cleanup to the thread
+/// [`run_exit_cleanup`] runs on, whose thread-local data is intact, and waits for it, with a bound.
 #[cfg(unix)]
 extern "C" fn cleanup_at_exit() {
+    let (state, finished) = &EXIT_CLEANUP;
+    let mut current = state.lock().unwrap_or_else(|error| error.into_inner());
+    if *current == ExitCleanup::Idle {
+        *current = ExitCleanup::Requested;
+        finished.notify_all();
+    }
+    let _ = finished
+        .wait_timeout_while(current, EXIT_CLEANUP_LIMIT + Duration::from_secs(1), |current| {
+            *current != ExitCleanup::Finished
+        })
+        .unwrap_or_else(|error| error.into_inner());
+}
+
+/// Waits for [`cleanup_at_exit`] to ask for the exit cleanup, runs it, and reports it finished.
+#[cfg(unix)]
+fn run_exit_cleanup() {
+    let (state, requested) = &EXIT_CLEANUP;
+    let current = state.lock().unwrap_or_else(|error| error.into_inner());
+    drop(
+        requested
+            .wait_while(current, |current| *current != ExitCleanup::Requested)
+            .unwrap_or_else(|error| error.into_inner()),
+    );
     let id = EXIT_LIFELINE.lock().unwrap_or_else(|error| error.into_inner()).clone();
-    let Some(id) = id else {
-        return;
-    };
-    if cleanup_blocking(&id) {
+    if let Some(id) = id
+        && cleanup_blocking(&id)
+    {
         finish_watchdog();
     }
+    *state.lock().unwrap_or_else(|error| error.into_inner()) = ExitCleanup::Finished;
+    requested.notify_all();
 }
 
 /// Runs the lifeline-scoped cleanup synchronously, with a bound, for an exit or a termination signal.
