@@ -525,6 +525,10 @@ async fn callback_claims_then_writes_exchange_before_sending_once() {
     };
     assert_eq!(claimed.attempt_id.value, ATTEMPT_ID);
     assert_eq!(claimed.connection_id.value, CONNECTION_ID);
+    assert_eq!(
+        claimed.stream_revision, 4,
+        "the staged handoff fact is durable before the reply"
+    );
     let CallbackOutcome::ExchangeStaged { staged_bundle_ref } = claimed.outcome else {
         panic!("expected a staged exchange");
     };
