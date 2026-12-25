@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// Why an item write was aborted. An aborted item can only be destroyed.
+enum ItemWriteAbortReason {
+  ITEM_WRITE_ABORT_REASON_UNSPECIFIED = 0;
+  // The Secret Store could not be reached or timed out.
+  ITEM_WRITE_ABORT_REASON_SECRET_STORE_UNAVAILABLE = 1;
+  // The Secret Store refused the write.
+  ITEM_WRITE_ABORT_REASON_SECRET_STORE_REJECTED = 2;
+  // The Payment Processor rejected the card after tokenization.
+  ITEM_WRITE_ABORT_REASON_CARD_REJECTED = 3;
+  // The card capture or payment processor could not be reached.
+  ITEM_WRITE_ABORT_REASON_CARD_PROCESSOR_UNAVAILABLE = 4;
+}

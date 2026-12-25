@@ -52,6 +52,7 @@ fn wire_field_names() -> Vec<&'static str> {
             wasi_capabilities: _,
             fs_policy: _,
             secret_bindings: _,
+            vault_binding: _,
             platform: _,
             idle_timeout_seconds: _,
             no_ttl: _,
@@ -79,6 +80,7 @@ fn wire_field_names() -> Vec<&'static str> {
         "wasi_capabilities",
         "fs_policy",
         "secret_bindings",
+        "vault_binding",
         "platform",
         "idle_timeout_seconds",
         "no_ttl",
@@ -93,6 +95,11 @@ fn wire_field_names() -> Vec<&'static str> {
 /// and the fields it reads. A worker that calls one reads those fields, though `.field` never appears in its own
 /// source. [`every_shared_check_reads_its_fields`] keeps this table honest.
 const SHARED_CHECKS: &[(&str, &str, &[&str])] = &[
+    (
+        "reject_unsupported_vault_binding",
+        "vault_binding_request.rs",
+        &["vault_binding"],
+    ),
     (
         "reject_unsupported_privileged",
         "reject_unsupported_privileged.rs",

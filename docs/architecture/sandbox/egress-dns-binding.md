@@ -130,6 +130,7 @@ of terminate-all and secret termination and requires no binding.
 | `EGRESS_PROXY_RESWEEP_LIVE_FLOWS` | `true` sweeps open flows on a policy replacement. |
 | `EGRESS_PROXY_REQUIRE_TERMINATION_FOR_NAME_ONLY` | `true` terminates TLS for allows that rest on the name alone. |
 | `EGRESS_PROXY_TLS_EXEMPT_HOSTS` | Comma-separated host patterns relayed without termination. |
+| `EGRESS_PROXY_UPSTREAM_CA_FILES` | Comma-separated PEM files whose CA certificates the proxy also trusts for the upstreams it re-encrypts to. An unreadable file stops the daemon. |
 | `EGRESS_PROXY_TLS_EXEMPT_ADDRESSES` | Comma-separated CIDR ranges relayed without termination. |
 
 A malformed value stops the daemon at startup naming the variable. Set the revalidation interval at or below the binding TTL: a binding that expires between sweeps leaves a flow on a lapsed binding until the next sweep. Each sweep re-resolves every named open flow, so a very short interval costs DNS lookups.

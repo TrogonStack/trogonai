@@ -1353,7 +1353,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.2",
  "shlex 2.0.1",
- "syn 3.0.6",
+ "syn 2.0.118",
 ]
 
 [[package]]
@@ -11566,7 +11566,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -12362,6 +12362,94 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-agent-vault-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
+name = "trogon-agent-vault-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
+ "clap",
+ "flate2",
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-credential-domain",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-project-membership-domain",
+ "trogon-project-membership-service",
+ "trogon-secret-store",
+ "trogon-std",
+ "trogonai-proto",
+ "url",
+ "uuid",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "trogon-agent-vault-trusted-fill-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "bytes",
+ "clap",
+ "futures",
+ "hex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-decider-nats",
+ "trogon-nats",
+ "trogon-secret-store",
+ "trogon-std",
+ "trogonai-proto",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-audit"
 version = "0.1.0"
 dependencies = [
@@ -12494,6 +12582,7 @@ dependencies = [
  "trogon-identity-types",
  "trogon-nats",
  "trogon-policy-eval",
+ "trogon-project-membership-domain",
  "trogon-proto-preflight",
  "trogonai-proto",
  "url",
@@ -13319,6 +13408,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-project-membership-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-project-membership-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "clap",
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-project-membership-domain",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "trogon-proto-preflight"
 version = "0.1.0"
 dependencies = [
@@ -14043,6 +14170,7 @@ dependencies = [
  "hex",
  "hkdf 0.13.0",
  "rand_core 0.6.4",
+ "rcgen",
  "reqwest 0.12.28",
  "sandbox-command-supervisor",
  "serde",
@@ -14055,6 +14183,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
  "trogon-nats",
  "trogon-sandbox-client",
  "trogon-sandbox-conformance",
@@ -14069,6 +14199,7 @@ dependencies = [
  "trogon-sandbox-ssh-gateway",
  "trogon-sandbox-volumes",
  "trogon-sandbox-workspace-slots",
+ "trogon-secret-store",
  "trogon-std",
  "uuid",
  "zeroize",
@@ -14120,6 +14251,8 @@ dependencies = [
  "async-nats",
  "async-trait",
  "base64 0.23.1",
+ "buffa",
+ "bytes",
  "futures",
  "futures-util",
  "hex",
@@ -14146,11 +14279,16 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-credential-domain",
  "trogon-nats",
  "trogon-sandbox-contract",
  "trogon-sandbox-credential-client",
  "trogon-sandbox-protocol",
+ "trogon-secret-store",
  "trogon-std",
+ "trogonai-proto",
  "url",
  "windows 0.101.0",
  "x509-parser",
@@ -15550,6 +15688,7 @@ dependencies = [
  "tracing-subscriber",
  "trogon-semconv",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -17576,7 +17715,17 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "sha1_smol",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]

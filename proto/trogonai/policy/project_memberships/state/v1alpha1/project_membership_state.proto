@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.state.v1alpha1;
+
+import "trogonai/policy/project_memberships/v1alpha1/principal_id.proto";
+import "trogonai/policy/project_memberships/v1alpha1/project_role.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// The folded state of one project's membership stream. An unset project_id
+// means no membership was ever established.
+message ProjectMembershipState {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+  // One entry per principal that currently holds a role, in principal order.
+  repeated ProjectMember members = 2;
+}
+
+message ProjectMember {
+  trogonai.policy.project_memberships.v1alpha1.PrincipalId principal_id = 1;
+  trogonai.policy.project_memberships.v1alpha1.ProjectRole role = 2;
+}

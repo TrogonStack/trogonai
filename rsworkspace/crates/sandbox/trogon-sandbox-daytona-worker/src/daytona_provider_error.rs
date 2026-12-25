@@ -13,6 +13,8 @@ pub enum DaytonaProviderError {
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
     Api(#[from] DaytonaApiError),
@@ -45,6 +47,7 @@ impl From<DaytonaProviderError> for ProviderError {
             DaytonaProviderError::NativeOptions(error) => Self::NativeOptions(error),
             DaytonaProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
             DaytonaProviderError::Guest(error) => Self::GuestUnsupported(error),
+            DaytonaProviderError::VaultBindingUnsupported(error) => Self::VaultBindingUnsupported(error),
             other => Self::backend(other),
         }
     }

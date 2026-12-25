@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 
 import { createFakeBackend, type FakeBackend } from '@/fake-backend';
+import { AgentVaultClientProvider } from '@/features/agent-vault/context';
 import { TenantCustodyClientProvider } from '@/features/custody/context';
 import { EnvironmentsClientProvider } from '@/features/environments/context';
 import { SourcesClientProvider } from '@/features/gateway-sources/context';
@@ -24,13 +25,15 @@ export function renderApp(path: string, backend: FakeBackend = createFakeBackend
           <ProjectsClientProvider client={backend.projects}>
             <EnvironmentsClientProvider clients={backend.environments}>
               <SecretsClientProvider clients={backend.secrets}>
-                <SourcesClientProvider clients={backend.gatewaySources}>
-                  <SchedulesClientProvider clients={backend.schedules}>
-                    <TenantCustodyClientProvider client={backend.keyCustody}>
-                      <RouterProvider router={router} />
-                    </TenantCustodyClientProvider>
-                  </SchedulesClientProvider>
-                </SourcesClientProvider>
+                <AgentVaultClientProvider clients={backend.agentVault}>
+                  <SourcesClientProvider clients={backend.gatewaySources}>
+                    <SchedulesClientProvider clients={backend.schedules}>
+                      <TenantCustodyClientProvider client={backend.keyCustody}>
+                        <RouterProvider router={router} />
+                      </TenantCustodyClientProvider>
+                    </SchedulesClientProvider>
+                  </SourcesClientProvider>
+                </AgentVaultClientProvider>
               </SecretsClientProvider>
             </EnvironmentsClientProvider>
           </ProjectsClientProvider>
@@ -44,6 +47,7 @@ export function renderApp(path: string, backend: FakeBackend = createFakeBackend
     projects: backend.projects,
     hierarchy: backend.hierarchy,
     secrets: backend.secrets,
+    agentVault: backend.agentVault,
     environments: backend.environments,
     sources: backend.gatewaySources,
     custody: backend.keyCustody,

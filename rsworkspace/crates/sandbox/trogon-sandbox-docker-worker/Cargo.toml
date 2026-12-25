@@ -61,6 +61,10 @@ trogon-sandbox-workspace-slots = { path = "../trogon-sandbox-workspace-slots" }
 
 [dev-dependencies]
 criterion = { workspace = true }
+rcgen = { workspace = true }
+trogon-agent-vault-domain = { workspace = true }
+trogon-agent-vault-service = { workspace = true }
+trogon-secret-store = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "sync", "time", "test-util"] }
 trogon-nats = { workspace = true, features = ["test-support"] }

@@ -962,3 +962,5 @@ async fn sniff_client_hello_with_seed(stream: &mut TcpStream, seed: Vec<u8>) -> 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_binding_tests;
