@@ -15551,6 +15551,7 @@ dependencies = [
  "trogon-policy-eval",
  "trogon-proto-preflight",
  "trogon-secret-store",
+ "trogon-secrets-client",
  "trogon-semconv",
  "trogon-service-config",
  "trogon-session-plan",
