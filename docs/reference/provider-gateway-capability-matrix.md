@@ -97,6 +97,24 @@ The tests are in
 and
 `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/tests/openbao_tests.rs`.
 
+### Static release process evidence
+
+A process test runs the `trogon-secrets-service` binary for the stored keys of
+OpenAI, Bedrock `us-east-1`, Anthropic Messages and Gemini. It uses a real
+JetStream server, OpenBao KV under the checked-in custody writer, login and
+release-read policies, and the release policies that `provider-key policy`
+prints.
+
+For each of those keys the service releases to `model-access` and
+`model-validator`, refuses another header, host or runtime service, releases
+again after a restart, and refuses a deleted or replaced KV version. Releases
+are audited and neither the audit records nor the service log carries a key.
+
+Enrollment runs in the test process because `provider-key enroll` requires TLS.
+The test activates no provider connection, runs no gateway, calls no provider
+and uses no Transit, restore fence or OAuth provider. The test is in
+`rsworkspace/crates/credential/trogon-secrets-service/tests/static_release_process.rs`.
+
 ### Open decision: the next Bedrock model or region
 
 `amazon.nova-micro-v1:0` in `us-east-1` is the only reviewed Bedrock model and
