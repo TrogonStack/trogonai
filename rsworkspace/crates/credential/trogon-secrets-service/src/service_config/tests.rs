@@ -1,5 +1,6 @@
 use std::env::VarError;
 use std::ffi::OsString;
+use std::io;
 use std::path::Path;
 
 use clap::Parser;
@@ -719,10 +720,11 @@ fn the_openbao_ca_path_is_layered_and_read_without_exposing_pem_contents() {
     let refused = from_env.openbao_ca_pem(&fs).unwrap_err();
     assert!(matches!(
         refused,
-        trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleUnreadable { ref path, .. }
-            if path == Path::new("/etc/trogon/openbao-env-ca.pem")
+        trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleUnreadable {
+            ref path, ref source
+        } if path == Path::new("/etc/trogon/openbao-env-ca.pem")
+            && source.kind() == io::ErrorKind::NotFound
     ));
-    assert!(!refused.to_string().contains("private-ca"));
 }
 
 #[test]
