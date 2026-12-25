@@ -1490,7 +1490,7 @@ const fn hex_value(byte: Option<u8>) -> Option<u8> {
     }
 }
 
-fn validate_dns_name(host: &str) -> Result<(), TransportError> {
+pub(super) fn validate_dns_name(host: &str) -> Result<(), TransportError> {
     if host.is_empty()
         || host.len() > MAX_DNS_NAME_BYTES
         || !host.is_ascii()
