@@ -7,7 +7,7 @@ use bollard::errors::Error;
 use bollard::models::ContainerSummary;
 use bollard::query_parameters::{ListContainersOptions, ListContainersOptionsBuilder};
 
-use super::constants::{ENGINE_SPECIFIC_STATES, LISTED_STATES, RETRY_PAUSE, SETTLE_LIMIT};
+use super::constants::{ENGINE_SPECIFIC_STATES, LIST_TIMEOUT, LISTED_STATES, RETRY_PAUSE, SETTLE_LIMIT};
 use super::unknown_state::in_unknown_state;
 
 /// Whether an engine response refuses the `state` status filter because the engine has no such state.
@@ -50,19 +50,19 @@ where
             .all(true)
             .filters(&state_filters)
             .build();
-        let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
+        let settle_deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
         let listed = loop {
-            match tokio::time::timeout_at(deadline, list(Some(options.clone()))).await {
+            match tokio::time::timeout(LIST_TIMEOUT, list(Some(options.clone()))).await {
                 Err(_) => {
                     break Err(Error::IOError {
                         err: std::io::Error::new(
                             std::io::ErrorKind::TimedOut,
-                            format!("listing containers in state {state} exceeded {SETTLE_LIMIT:?}"),
+                            format!("listing containers in state {state} exceeded {LIST_TIMEOUT:?}"),
                         ),
                     });
                 }
                 Ok(reply) => match reply {
-                    Err(error) if in_unknown_state(&error) && tokio::time::Instant::now() < deadline => {
+                    Err(error) if in_unknown_state(&error) && tokio::time::Instant::now() < settle_deadline => {
                         tokio::time::sleep(RETRY_PAUSE).await;
                     }
                     reply => break reply,

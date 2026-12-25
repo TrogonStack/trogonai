@@ -233,6 +233,20 @@ async fn a_container_that_moved_between_two_states_is_listed_once() {
     assert_eq!(listed.len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_slow_listing_is_not_cut_off_by_the_settle_limit() {
+    let listed = list_by_state(&HashMap::new(), |options| async move {
+        if requested_statuses(&options).iter().any(|state| state == "running") {
+            tokio::time::sleep(SETTLE_LIMIT + std::time::Duration::from_secs(1)).await;
+        }
+        Ok(vec![summary("alive")])
+    })
+    .await
+    .expect("a loaded engine's listing should finish");
+    let ids: Vec<_> = listed.into_iter().filter_map(|container| container.id).collect();
+    assert_eq!(ids, ["alive"]);
+}
+
 #[test]
 fn the_listed_states_leave_out_removing_and_restarting() {
     for state in LISTED_STATES {
