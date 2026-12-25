@@ -173,7 +173,7 @@ const resource = z.discriminatedUnion('kind', [
     id: resourceId,
     displayName: identifier,
     environmentId: identifier,
-    subjects: z.array(z.string().min(1).max(512)).max(10_000),
+    subjects: z.array(z.string().min(1).max(512)),
     messages: z.number().int().nonnegative(),
     bytes: z.number().int().nonnegative(),
     consumerCount: z.number().int().nonnegative(),

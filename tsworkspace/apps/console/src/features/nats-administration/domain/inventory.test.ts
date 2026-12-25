@@ -34,11 +34,11 @@ describe('NATS Administration inventory contract', () => {
     expect(() => parseNatsAdministrationInventory(accepted)).not.toThrow();
   });
 
-  it('accepts a valid stream with more than one thousand subjects', () => {
+  it('accepts a valid stream with more than ten thousand subjects', () => {
     const accepted = structuredClone(wire) as typeof fixture;
     const stream = accepted.resources.find((resource) => resource.kind === 'stream');
     if (!stream || stream.kind !== 'stream') throw new Error('fixture stream missing');
-    stream.subjects = Array.from({ length: 1_001 }, (_, index) => `events.${index}`);
+    stream.subjects = Array.from({ length: 10_001 }, (_, index) => `events.${index}`);
     expect(() => parseNatsAdministrationInventory(accepted)).not.toThrow();
   });
 
