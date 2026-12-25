@@ -16,10 +16,12 @@ fn converse_request_preserves_the_grant_wire_encoding() {
 #[test]
 fn only_exact_regional_model_paths_are_admitted() {
     let url = BASE_URL;
-    assert_eq!(
-        converse_uri(url, MODEL).unwrap().to_string(),
-        format!("{url}/model/amazon.nova-micro-v1%3A0/converse")
-    );
+    for model in MODELS {
+        assert_eq!(
+            converse_uri(url, model).unwrap().to_string(),
+            format!("{url}/model/{}/converse", model.replace(':', "%3A"))
+        );
+    }
     assert!(base_url("us-west-2").is_none());
     assert!(converse_uri(&format!("{BASE_URL}/"), MODEL).is_none());
     assert!(converse_uri(BASE_URL, "amazon.nova-micro-v1:1").is_none());
@@ -59,11 +61,9 @@ fn neither_api_admits_an_unreviewed_endpoint_or_model() {
         ] {
             assert!(uri(base_url, MODEL).is_none(), "{base_url}");
         }
-        // Being offered by AWS in the reviewed region does not review a model.
+        // A model outside the reviewed Nova catalog is not admitted.
         for model in [
             "amazon.nova-micro-v1:1",
-            "amazon.nova-lite-v1:0",
-            "amazon.nova-pro-v1:0",
             "us.amazon.nova-micro-v1:0",
             "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0",
             "anthropic.claude-sonnet-4-5-20250929-v1:0",

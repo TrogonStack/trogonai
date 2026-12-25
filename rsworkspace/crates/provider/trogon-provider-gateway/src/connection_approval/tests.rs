@@ -205,7 +205,7 @@ fn substitutions_change_the_exact_approval_and_the_corresponding_registration_by
 }
 
 #[test]
-fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
+fn bedrock_requires_the_reviewed_region_protocol_and_model_catalog() {
     let row = policy_row().replace("gpt-4.1-2025-04-14", bedrock::MODEL);
     let parse = |extra: &str| toml::from_str::<Approval>(&format!("{row}{extra}"));
     assert!(parse("").unwrap().validate().is_err());
@@ -235,18 +235,16 @@ fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
         Some(wire::ProviderProtocol::BedrockModelInvoke)
     );
     invoke.served_model = "amazon.nova-lite-v1:0".into();
-    assert!(invoke.command().is_err());
+    assert!(invoke.command().is_ok());
 
     for endpoint in ["bedrock-us-east-1", "bedrock-us-east-1-invoke-model"] {
         let mut approval = parse(&format!("endpoint = '{endpoint}'")).unwrap();
-        for model in [
-            "amazon.nova-lite-v1:0",
-            "amazon.nova-pro-v1:0",
-            "us.amazon.nova-micro-v1:0",
-        ] {
+        for model in ["amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0"] {
             approval.served_model = model.into();
-            assert!(approval.command().is_err(), "{endpoint} {model}");
+            assert!(approval.command().is_ok(), "{endpoint} {model}");
         }
+        approval.served_model = "us.amazon.nova-micro-v1:0".into();
+        assert!(approval.command().is_err(), "{endpoint} partitioned model");
     }
     for endpoint in [
         "bedrock-us-west-2",

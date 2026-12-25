@@ -108,12 +108,18 @@ fn each_reviewed_row_refuses_a_model_outside_its_review_even_when_the_connection
             Endpoint::AnthropicMessages => &["claude-sonnet-4-5", "gpt-4.1-2025-04-14"],
             Endpoint::GoogleGemini => &["gemini-", "claude-sonnet-4-5-20250929"],
             Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => {
-                &["amazon.nova-lite-v1:0", "us.amazon.nova-micro-v1:0"]
+                &["amazon.nova-micro-v1:1", "us.amazon.nova-micro-v1:0"]
             }
         };
         for model in refused {
             let row = Row::with_model(endpoint, model);
             assert!(row.admit(&row.route, &row.active).is_none(), "{endpoint:?} {model}");
+        }
+        if matches!(endpoint, Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel) {
+            for model in ["amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0"] {
+                let row = Row::with_model(endpoint, model);
+                assert!(row.admit(&row.route, &row.active).is_some(), "{endpoint:?} {model}");
+            }
         }
         // A reviewed model still has to be the one this connection allows.
         let row = Row::new(endpoint);
@@ -122,7 +128,7 @@ fn each_reviewed_row_refuses_a_model_outside_its_review_even_when_the_connection
             Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1-2025-04-15",
             Endpoint::AnthropicMessages => "claude-opus-4-20250514",
             Endpoint::GoogleGemini => "gemini-2.5-pro",
-            Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "amazon.nova-pro-v1:0",
+            Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "amazon.nova-lite-v1:0",
         }
         .into();
         assert!(row.admit(&route, &row.active).is_none(), "{endpoint:?}");

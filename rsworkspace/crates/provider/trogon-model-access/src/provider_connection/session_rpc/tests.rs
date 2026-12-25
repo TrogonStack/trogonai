@@ -58,6 +58,10 @@ fn reply_matches_only_the_submitted_scope_and_supported_models() {
         text: "é".repeat(32768),
     };
     assert!(matches(&turn, &answer));
+    for model in super::super::bedrock::MODELS {
+        answer.model = format!("bedrock/{model}");
+        assert!(matches(&turn, &answer), "{model}");
+    }
     answer.model = "openai/gpt-4.1-2025-04-14".into();
     assert!(matches(&turn, &answer));
     answer.model = "google-gemini/gemini-2.5-flash".into();

@@ -1339,10 +1339,12 @@ Settings. Keep the key in custody throughout this workflow.
 
 ### Set up Amazon Bedrock in Provider Settings
 
-The managed Session route accepts one text prompt for Amazon Nova Micro
-(`amazon.nova-micro-v1:0`) through Converse in `us-east-1`. The
-[AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html)
-distinguishes in-region inference from geographic inference. This route
+The managed Session route accepts one text prompt for Amazon Nova Micro, Nova
+Lite or Nova Pro (`amazon.nova-micro-v1:0`, `amazon.nova-lite-v1:0` or
+`amazon.nova-pro-v1:0`) through Converse in `us-east-1`. The [Nova Micro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html),
+[Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html)
+and [Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html)
+model cards distinguish in-region inference from geographic inference. This route
 does not send requests to a cross-region inference profile.
 
 1. If the project already has an enrolled Bedrock key for this endpoint,

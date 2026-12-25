@@ -8,7 +8,7 @@ pub enum ProviderEndpoint {
     #[serde(rename = "openai")]
     #[value(name = "openai")]
     OpenAi,
-    /// The regional Nova Micro model is available directly in Northern Virginia.
+    /// The reviewed regional Nova model catalog is available directly in Northern Virginia.
     #[serde(rename = "bedrock-us-east-1")]
     #[value(name = "bedrock-us-east-1")]
     BedrockUsEast1,

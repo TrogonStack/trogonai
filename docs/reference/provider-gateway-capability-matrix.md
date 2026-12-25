@@ -35,8 +35,8 @@ table are refused until they receive their own driver and evidence.
 | OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation, and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Chat Completions features remain open |
 | Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Messages features remain open |
 | Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
-| Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
-| Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
+| Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, Nova Micro, Nova Lite or Nova Pro (`amazon.nova-{micro,lite,pro}-v1:0`) | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
+| Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, Nova Micro, Nova Lite or Nova Pro (`amazon.nova-{micro,lite,pro}-v1:0`) with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
 
 The two Bedrock rows do not share approvals, validation receipts, drivers or
 grants.
@@ -122,13 +122,12 @@ and uses no Transit, restore fence or OAuth provider. The test is in
 
 ### Open decision: the next Bedrock model or region
 
-`amazon.nova-micro-v1:0` in `us-east-1` is the only reviewed Bedrock model and
-region. AWS offering another one does not review it. Every other value is
-refused until an owner makes the choice below.
+Nova Micro, Nova Lite and Nova Pro in `us-east-1` are the reviewed Bedrock
+models. Every other value is refused until an owner makes the choice below.
 
 | Choice | What the current contracts already cover | What the owner has to decide and what then changes |
 | --- | --- | --- |
-| Another model in `us-east-1`, for example `amazon.nova-lite-v1:0` | Same host, custody endpoint policy and bearer key. Converse request and response shapes are model independent | Which model ID, its catalog pin and its spend. The model ID is a single constant used by URI admission, `ApprovedModel::bedrock`, registration, the credential directory and Session replies. `InvokeModel` also needs a reviewed body schema for that model family |
+| Another model in `us-east-1` | Same host, custody endpoint policy and bearer key. The reviewed Nova model set shares the Converse and `messages-v1` request and response shapes | Which additional model ID, its catalog pin and its spend. `InvokeModel` still needs a separate body schema when a model family does not use Nova `messages-v1` |
 | Another region | Nothing. The custody inventory, validator endpoint and egress policy name `us-east-1` | Which region and data residency rule. Needs a new enrolled endpoint, release policy, validator endpoint and probe evidence. An API key does not carry over between regions for short-term keys |
 
 ### Bedrock combinations that are refused
@@ -276,8 +275,8 @@ and [credential precedence](https://developers.cloudflare.com/ai-gateway/feature
 | OpenAI Responses | `MVP runtime` | Personal OAuth Responses | Managed route is limited to the reviewed OpenAI endpoint. Bearer is the qualified managed scheme. Other authorization schemes still need provider compatibility and hosted acceptance |
 | Anthropic Messages | `MVP runtime` | Personal OAuth Messages | Complete process and hosted acceptance, then add tools, count behavior and additional credential compatibility |
 | Gemini `generateContent` | `MVP runtime` | None recorded | Complete process and hosted acceptance, then add streaming semantics and OAuth compatibility |
-| Bedrock `InvokeModel` | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro, one text turn, a finite response and the bearer release path. Add hosted acceptance, workload identity and further model body schemas |
-| Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro and the qualified bearer release path. Generalize model, region and applicable credential support |
+| Bedrock `InvokeModel` | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, the reviewed Nova Micro/Lite/Pro catalog, one text turn, a finite response and the bearer release path. Add hosted acceptance, workload identity and further model body schemas |
+| Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, the reviewed Nova Micro/Lite/Pro catalog and the qualified bearer release path. Generalize region and applicable credential support |
 | Google `generateContent` | `Not applicable` | None recorded | This is the separate Vertex AI protocol enum. An [endpoint and model contract](#vertex-ai-contract-and-blockers) now defines the URL shape, but no route, enrollment, validation receipt or credential release admits it. The public Gemini row targets the Generative Language API and is not a fallback for this protocol |
 | Google `rawPredict` | `Not applicable` | None recorded | No approved Vertex endpoint shape, project or location binding, model catalog pin, body/response contract or credential compatibility exists. The route is refused rather than inferred from the public Gemini driver |
 
@@ -330,7 +329,7 @@ cannot inherit the `generateContent` endpoint or model rules.
 | OpenAI | `MVP runtime` | `https://api.openai.com/v1` | Add the remaining protocols and credential modes, then qualify the live managed route |
 | Anthropic | `MVP runtime` | `https://api.anthropic.com`, reviewed static `x-api-key` enrollment policy | Add hosted evidence and broader Messages features |
 | Google Gemini | `MVP runtime` | `https://generativelanguage.googleapis.com/v1beta`, reviewed static `x-goog-api-key` enrollment policy | Add hosted evidence. Separate Google protocol rows require an approved endpoint inventory before enrollment can expand |
-| Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro Converse and `InvokeModel` | Add hosted evidence, additional reviewed models or regions and applicable identity paths |
+| Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro/Lite/Pro Converse and `InvokeModel` | Add hosted evidence, additional reviewed models or regions and applicable identity paths |
 | Other declared or future providers | `Not implemented` | No enrolled endpoint in the current provider-key inventory | Add reviewed endpoint inventory, model catalog pins, egress policy and provider-specific drivers |
 
 The current enrollment inventory contains OpenAI, Anthropic Messages, Google Gemini and Bedrock `us-east-1`
@@ -379,7 +378,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Add managed Anthropic Messages.
 - [x] Add Gemini `generateContent`.
 - [x] Add Bedrock `InvokeModel`.
-- [ ] Generalize Bedrock Converse beyond Nova Micro in `us-east-1`.
+- [x] Generalize Bedrock Converse and `InvokeModel` to the reviewed Nova Micro, Nova Lite and Nova Pro catalog in `us-east-1`.
 - [x] Record Google `generateContent` as not applicable pending an approved endpoint, model, request/response and credential contract. Validation, Session and gateway route admission refuse it.
 - [x] Record Google `rawPredict` as not applicable pending an approved endpoint, model, request/response and credential contract. Validation, Session and gateway route admission refuse it.
 - [ ] Extend managed route dispatch and model catalog validation for every supported protocol.

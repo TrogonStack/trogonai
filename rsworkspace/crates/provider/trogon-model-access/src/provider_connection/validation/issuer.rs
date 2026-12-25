@@ -157,7 +157,10 @@ impl ApprovedModel {
         if Endpoint::BedrockEast.region() != Some(region) {
             return Err(ProviderProbeError::InvalidApproval);
         }
-        if served_model != bedrock::MODEL || catalog_model_id.trim().is_empty() || catalog_version.trim().is_empty() {
+        if !bedrock::is_supported_model(&served_model)
+            || catalog_model_id.trim().is_empty()
+            || catalog_version.trim().is_empty()
+        {
             return Err(ProviderProbeError::InvalidApproval);
         }
         Ok(Self {
@@ -688,7 +691,7 @@ pub fn is_dated_model(model: &str) -> bool {
 /// managed provider registrations.
 pub fn is_supported_registration_model(model: &str) -> bool {
     is_dated_model(model)
-        || model == bedrock::MODEL
+        || bedrock::is_supported_model(model)
         || crate::provider_connection::messages::valid_model(model)
         || crate::provider_connection::google::generate_content_uri(google::BASE_URL, model).is_some()
 }

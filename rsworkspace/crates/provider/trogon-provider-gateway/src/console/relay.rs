@@ -69,7 +69,7 @@ fn valid_reference(id: &str) -> bool {
 // An option is eligible only when the queried provider's managed driver admits its model.
 fn eligible_model(provider_id: &str, model: &str) -> bool {
     match provider_id {
-        "bedrock" => model == bedrock::MODEL,
+        "bedrock" => bedrock::is_supported_model(model),
         "anthropic" => anthropic::messages_uri(anthropic::BASE_URL, model).is_some(),
         "google-gemini" => google::generate_content_uri(google::BASE_URL, model).is_some(),
         _ => false,

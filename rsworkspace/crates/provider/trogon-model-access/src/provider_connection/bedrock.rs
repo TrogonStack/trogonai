@@ -9,7 +9,7 @@ mod constants;
 use axum::http::Uri;
 use serde::{Deserialize, Serialize};
 
-pub use super::constants::{BEDROCK_BASE_URL as BASE_URL, BEDROCK_MODEL as MODEL};
+pub use super::constants::{BEDROCK_BASE_URL as BASE_URL, BEDROCK_MODEL as MODEL, BEDROCK_MODELS as MODELS};
 use constants::NOVA_SCHEMA_VERSION;
 
 pub fn base_url(region: &str) -> Option<&'static str> {
@@ -27,8 +27,12 @@ pub fn invoke_model_uri(base_url: &str, model: &str) -> Option<Uri> {
     runtime_uri(base_url, model, "invoke")
 }
 
+pub fn is_supported_model(model: &str) -> bool {
+    MODELS.contains(&model)
+}
+
 fn runtime_uri(base_url: &str, model: &str, operation: &str) -> Option<Uri> {
-    if base_url != BASE_URL || model != MODEL {
+    if base_url != BASE_URL || !is_supported_model(model) {
         return None;
     }
     format!("{base_url}/model/{}/{operation}", model.replace(':', "%3A"))
