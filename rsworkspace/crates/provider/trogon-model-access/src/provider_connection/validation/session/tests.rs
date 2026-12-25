@@ -125,21 +125,51 @@ async fn a_connection_revoked_during_authority_outage_keeps_the_reply_out_of_the
 
 #[test]
 fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
-    for (protocol, protocol_name) in [
+    let public = crate::provider_connection::google::BASE_URL;
+    let vertex =
+        "https://us-central1-aiplatform.googleapis.com/v1/projects/acme-models/locations/us-central1/publishers/google";
+    for (protocol, protocol_name, provider, base_url, admitted) in [
+        (
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "PROVIDER_PROTOCOL_GEMINI_GENERATE_CONTENT",
+            "google-gemini",
+            public,
+            true,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "PROVIDER_PROTOCOL_GEMINI_GENERATE_CONTENT",
+            "google-gemini",
+            vertex,
+            false,
+        ),
         (
             v1alpha1::ProviderProtocol::GoogleGenerateContent,
             "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
+            "google",
+            public,
+            false,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
+            "google",
+            vertex,
+            false,
         ),
         (
             v1alpha1::ProviderProtocol::GoogleRawPredict,
             "PROVIDER_PROTOCOL_GOOGLE_RAW_PREDICT",
+            "google",
+            public,
+            false,
         ),
     ] {
         let mut registration = crate::test_registration::registration();
         let mut configuration = registration.configuration.take().unwrap();
         configuration.provider = MessageField::some(
             trogonai_proto::model_access::provider_connections::v1alpha1::ProviderId {
-                value: "google".to_owned(),
+                value: provider.to_owned(),
             },
         );
         configuration.endpoint = MessageField::some(
@@ -148,7 +178,7 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
                     trogonai_proto::model_access::provider_connections::v1alpha1::provider_endpoint::Endpoint::Network(
                         Box::new(
                             trogonai_proto::model_access::provider_connections::v1alpha1::NetworkEndpoint {
-                                base_url: "https://generativelanguage.googleapis.com/v1beta".to_owned(),
+                                base_url: base_url.to_owned(),
                             },
                         ),
                     ),
@@ -200,10 +230,15 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
             "credentialConfigurationDigest":registration.initial_binding.as_option().unwrap().configuration_digest.as_option().unwrap()
         }))
         .unwrap();
-        assert!(matches!(
-            match_route("node_1", &route, &state),
-            Err(SessionRouteError::Route)
-        ));
+        let matched = match_route("node_1", &route, &state);
+        if admitted {
+            assert!(matched.is_ok(), "{protocol_name} {base_url}");
+        } else {
+            assert!(
+                matches!(matched, Err(SessionRouteError::Route)),
+                "{protocol_name} {base_url}"
+            );
+        }
     }
 }
 

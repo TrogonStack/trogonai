@@ -2,7 +2,7 @@ use buffa::{EnumValue, MessageField};
 use nkeys::{KeyPair, XKey};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
-    ManagedOAuth2Authentication, ProviderAuthenticationSpecification, ProviderFederationConfiguration,
+    ProviderAuthenticationSpecification, ProviderFederationConfiguration,
     provider_authentication_specification::Method as AuthenticationMethod,
     provider_federation_configuration::Target as FederationTarget,
 };
@@ -483,6 +483,18 @@ fn google_protocols_cannot_fall_through_to_a_reviewed_gateway_driver() {
         ));
     }
 
+    // Neither does the reviewed public Gemini route serve a Vertex endpoint.
+    let vertex = state(
+        "google-gemini",
+        v1alpha1::ProviderProtocol::GeminiGenerateContent,
+        "https://us-central1-aiplatform.googleapis.com/v1/projects/acme-models/locations/us-central1/publishers/google",
+        "gemini-2.5-flash",
+    );
+    assert!(matches!(
+        configured_uri(&vertex, "gemini-2.5-flash", false),
+        Err(ModelRequestError::RouteDenied)
+    ));
+
     // A future Google protocol also cannot borrow the generic OpenAI
     // `/responses` path merely by naming that protocol alongside the endpoint.
     let state = state(
@@ -716,7 +728,7 @@ fn google_protocols_refuse_authoring_auth_modes_without_platform_key_fallback() 
         ),
         (
             "managed-oauth2",
-            AuthenticationMethod::ManagedOauth2(Box::new(ManagedOAuth2Authentication::default())),
+            AuthenticationMethod::ManagedOauth2(Box::default()),
             None,
         ),
     ];
@@ -873,6 +885,25 @@ fn gemini_stream_responses_require_event_stream_content_type() {
         expected_response_content_type(v1alpha1::ProviderProtocol::GeminiGenerateContent),
         "text/event-stream"
     );
+}
+
+#[test]
+fn rejects_gemini_stream_parts_that_are_not_plain_reply_text() {
+    for event in [
+        r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"ok","functionCall":{"name":"delete"}}]}}]}"#,
+        r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"ok","thought":true}]}}]}"#,
+        r#"{"promptFeedback":{"blockReason":"SAFETY"},"candidates":[{"finishReason":"STOP"}]}"#,
+    ] {
+        let mut validators =
+            ResponseValidators::new(v1alpha1::ProviderProtocol::GeminiGenerateContent, "gemini-2.5-flash");
+        assert!(
+            matches!(
+                validators.push(format!("data: {event}\n\n").as_bytes()),
+                Err(ModelRequestError::InvalidProviderResponse)
+            ),
+            "{event}"
+        );
+    }
 }
 
 #[test]

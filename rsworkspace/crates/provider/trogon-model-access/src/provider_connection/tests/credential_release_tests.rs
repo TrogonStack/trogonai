@@ -1414,3 +1414,33 @@ async fn every_managed_scheme_injects_one_redacted_header() {
         assert!(!format!("{request:?}").contains("canary"), "{scheme:?}");
     }
 }
+
+#[tokio::test]
+async fn no_scheme_releases_a_key_for_a_vertex_protocol() {
+    for scheme in MANAGED_SCHEMES.into_iter().chain([
+        v1alpha1::AuthorizationScheme::HecToken,
+        v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+    ]) {
+        for protocol in [Protocol::GoogleGenerateContent, Protocol::GoogleRawPredict] {
+            let fixture = ManagedRelease::for_registration(routed_registration(
+                "https://model-provider.example:8443/v1",
+                CUSTODY_REF,
+                scheme,
+                "google",
+                &[protocol],
+            ));
+            let result = fixture
+                .authorize(
+                    &active(&fixture.registration),
+                    &approved_uri(),
+                    post_to(&approved_uri()),
+                )
+                .await;
+            assert!(
+                matches!(result, Err(ModelCredentialReleaseError::UnsupportedAuthentication)),
+                "{scheme:?} {protocol:?}"
+            );
+            assert!(fixture.fake.received().is_empty(), "{scheme:?} {protocol:?}");
+        }
+    }
+}

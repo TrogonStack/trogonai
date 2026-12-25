@@ -115,3 +115,124 @@ fn bounds_unterminated_stream_events() {
     let oversized = vec![b'x'; MAX_RAW_EVENT_BYTES + 1];
     assert_eq!(validator.push(&oversized), Err(StreamError::Framing));
 }
+
+fn reply_body(part: serde_json::Value) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "candidates":[{"content":{"role":"model","parts":[part]},"finishReason":"STOP"}],
+        "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn keeps_the_reply_text_exactly_as_sent() {
+    let reply = decode_response(&reply_body(serde_json::json!({"text":"    return x\n"})), 16).unwrap();
+    assert_eq!(reply.text, "    return x\n");
+    assert!(decode_response(&reply_body(serde_json::json!({"text":" \n"})), 16).is_none());
+}
+
+#[test]
+fn refuses_positional_arrays_in_place_of_response_objects() {
+    let usage = r#"{"promptTokenCount":3,"candidatesTokenCount":1}"#;
+    let candidate = r#"{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}"#;
+    for body in [
+        r#"[[[["model",[["OK"]]],"STOP"]],[3,1,null]]"#.to_owned(),
+        format!(r#"{{"candidates":[[["model",[{{"text":"OK"}}]],"STOP"]],"usageMetadata":{usage}}}"#),
+        format!(
+            r#"{{"candidates":[{{"content":["model",[{{"text":"OK"}}]],"finishReason":"STOP"}}],"usageMetadata":{usage}}}"#
+        ),
+        format!(
+            r#"{{"candidates":[{{"content":{{"role":"model","parts":[["OK"]]}},"finishReason":"STOP"}}],"usageMetadata":{usage}}}"#
+        ),
+        format!(r#"{{"candidates":[{candidate}],"usageMetadata":[3,1,null]}}"#),
+    ] {
+        assert!(!verify_probe(body.as_bytes(), 16), "{body}");
+    }
+}
+
+#[test]
+fn admits_only_plain_text_parts() {
+    let stream = |part: &serde_json::Value| {
+        let event = serde_json::json!({
+            "candidates":[{"content":{"role":"model","parts":[part]},"finishReason":"STOP"}]
+        });
+        let mut validator = StreamValidator::new();
+        validator.push(format!("data: {event}\n\n").as_bytes())?;
+        validator.finish()
+    };
+    for part in [
+        serde_json::json!({"text":"OK"}),
+        serde_json::json!({"text":"OK","thought":false}),
+        serde_json::json!({"text":"OK","thoughtSignature":"c2ln"}),
+    ] {
+        assert!(verify_probe(&reply_body(part.clone()), 16), "{part}");
+        assert_eq!(stream(&part), Ok(()), "{part}");
+    }
+    for part in [
+        serde_json::json!({"text":"OK","thought":true}),
+        serde_json::json!({"text":"OK","functionCall":{"name":"delete","args":{}}}),
+        serde_json::json!({"text":"OK","executableCode":{"code":"1"}}),
+        serde_json::json!({"text":"OK","inlineData":{"mimeType":"text/plain","data":""}}),
+    ] {
+        assert!(!verify_probe(&reply_body(part.clone()), 16), "{part}");
+        assert_eq!(stream(&part), Err(StreamError::Event), "{part}");
+    }
+}
+
+#[test]
+fn refuses_moving_model_aliases() {
+    for model in ["gemini-flash-latest", "gemini-pro-latest"] {
+        assert!(!valid_model(model), "{model}");
+        assert!(generate_content_uri(BASE_URL, model).is_none(), "{model}");
+        assert!(stream_generate_content_uri(BASE_URL, model).is_none(), "{model}");
+    }
+    assert!(valid_model("gemini-2.5-flash"));
+}
+
+#[test]
+fn refuses_a_reply_that_reports_an_error_or_a_blocked_prompt() {
+    for (field, value) in [
+        ("error", serde_json::json!({"code":500,"status":"INTERNAL"})),
+        ("promptFeedback", serde_json::json!({"blockReason":"SAFETY"})),
+    ] {
+        let mut body: serde_json::Value =
+            serde_json::from_slice(&reply_body(serde_json::json!({"text":"OK"}))).unwrap();
+        body[field] = value;
+        assert!(!verify_probe(&serde_json::to_vec(&body).unwrap(), 16), "{field}");
+
+        let mut validator = StreamValidator::new();
+        assert_eq!(
+            validator.push(format!("data: {body}\n\n").as_bytes()),
+            Err(StreamError::Event),
+            "{field}"
+        );
+    }
+    let mut body: serde_json::Value = serde_json::from_slice(&reply_body(serde_json::json!({"text":"OK"}))).unwrap();
+    body["promptFeedback"] = serde_json::json!({"safetyRatings":[]});
+    assert!(verify_probe(&serde_json::to_vec(&body).unwrap(), 16));
+}
+
+#[test]
+fn refuses_a_stream_candidate_that_is_not_an_object() {
+    let mut validator = StreamValidator::new();
+    assert_eq!(
+        validator.push(b"data: {\"candidates\":[[{\"content\":{\"parts\":[{\"functionCall\":{}}]}}]]}\n\n"),
+        Err(StreamError::Event)
+    );
+}
+
+#[test]
+fn refuses_a_stream_line_that_hides_another_behind_a_bare_carriage_return() {
+    let mut validator = StreamValidator::new();
+    assert_eq!(
+        validator.push(
+            b": x\rdata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{}}]}}]}\n\n"
+        ),
+        Err(StreamError::Framing)
+    );
+    let mut validator = StreamValidator::new();
+    validator
+        .push(b"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}]}\r\n\r\n")
+        .unwrap();
+    validator.finish().unwrap();
+}

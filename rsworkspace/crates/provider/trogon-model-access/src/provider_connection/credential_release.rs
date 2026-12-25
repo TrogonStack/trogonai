@@ -631,11 +631,24 @@ fn stored_api_key<'a>(
     if has_reviewed_routes && !configuration_supports_scheme(configuration, scheme) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
+    if names_vertex_protocol(configuration) {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    }
     let secret_ref = authentication
         .secret_ref
         .as_option()
         .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)?;
     Ok((secret_ref, presentation))
+}
+
+/// Vertex has no reviewed route, so no scheme releases a key for it.
+fn names_vertex_protocol(configuration: &v1alpha1::ProviderConnectionConfiguration) -> bool {
+    configuration.supported_protocols.iter().any(|protocol| {
+        matches!(
+            protocol.as_known(),
+            Some(v1alpha1::ProviderProtocol::GoogleGenerateContent | v1alpha1::ProviderProtocol::GoogleRawPredict)
+        )
+    })
 }
 
 fn network_destination(configuration: &v1alpha1::ProviderConnectionConfiguration) -> Option<ReleaseDestination> {

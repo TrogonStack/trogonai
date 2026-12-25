@@ -20,6 +20,7 @@ use constants::MAX_RAW_EVENT_BYTES;
 pub(crate) fn valid_model(model: &str) -> bool {
     model.starts_with("gemini-")
         && model.len() > "gemini-".len()
+        && !model.ends_with("-latest")
         && model
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
@@ -101,9 +102,29 @@ struct CandidateContent {
     parts: Vec<CandidatePart>,
 }
 
+/// One text part. Any other member means the reply carries something this
+/// driver cannot record, such as a function call.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CandidatePart {
-    text: Option<String>,
+    text: String,
+    thought: Option<bool>,
+    #[serde(rename = "thoughtSignature")]
+    _thought_signature: Option<String>,
+}
+
+impl CandidatePart {
+    fn answer(&self) -> Option<&str> {
+        if self.thought == Some(true) {
+            return None;
+        }
+        Some(&self.text)
+    }
+}
+
+/// A reply that carries an error or a prompt block is not a completion.
+fn reports_failure(response: &serde_json::Value) -> bool {
+    !response["error"].is_null() || !response["promptFeedback"]["blockReason"].is_null()
 }
 
 #[derive(Deserialize)]
@@ -128,37 +149,43 @@ pub struct Reply {
 }
 
 pub fn decode_response(bytes: &[u8], max_output_tokens: u64) -> Option<Reply> {
-    serde_json::from_slice::<ProbeResponse>(bytes)
-        .ok()
-        .and_then(|response| {
-            let [candidate] = response.candidates.as_slice() else {
-                return None;
-            };
-            let [part] = candidate.content.parts.as_slice() else {
-                return None;
-            };
-            if candidate.content.role != "model" {
-                return None;
-            }
-            let output_tokens = response
-                .usage
-                .candidate_tokens
-                .checked_add(response.usage.thoughts_tokens.unwrap_or(0))?;
-            let text = part.text.as_deref()?.trim();
-            if candidate.finish_reason != "STOP"
-                || response.usage.prompt_tokens == 0
-                || output_tokens == 0
-                || u64::from(output_tokens) > max_output_tokens
-                || text.is_empty()
-            {
-                return None;
-            }
-            Some(Reply {
-                text: text.to_owned(),
-                input_tokens: response.usage.prompt_tokens,
-                output_tokens,
-            })
-        })
+    // Serde also accepts positional arrays for structs. Require the object
+    // shape as well as the typed decode, which rejects duplicate fields.
+    let document: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if reports_failure(&document) {
+        return None;
+    }
+    if !document["candidates"][0]["content"]["parts"][0].is_object() || !document["usageMetadata"].is_object() {
+        return None;
+    }
+    let response: ProbeResponse = serde_json::from_slice(bytes).ok()?;
+    let [candidate] = response.candidates.as_slice() else {
+        return None;
+    };
+    let [part] = candidate.content.parts.as_slice() else {
+        return None;
+    };
+    if candidate.content.role != "model" {
+        return None;
+    }
+    let output_tokens = response
+        .usage
+        .candidate_tokens
+        .checked_add(response.usage.thoughts_tokens.unwrap_or(0))?;
+    let text = part.answer()?;
+    if candidate.finish_reason != "STOP"
+        || response.usage.prompt_tokens == 0
+        || output_tokens == 0
+        || u64::from(output_tokens) > max_output_tokens
+        || text.trim().is_empty()
+    {
+        return None;
+    }
+    Some(Reply {
+        text: text.to_owned(),
+        input_tokens: response.usage.prompt_tokens,
+        output_tokens,
+    })
 }
 
 /// Require a bounded Gemini request body. The model is carried in the pinned
@@ -257,6 +284,10 @@ impl StreamValidator {
         let mut comment = false;
         for line in text.lines() {
             let line = line.strip_suffix('\r').unwrap_or(line);
+            // SSE also ends a line at a bare CR, so a consumer would read more lines than this.
+            if line.contains('\r') {
+                return Err(StreamError::Framing);
+            }
             if line.is_empty() {
                 continue;
             }
@@ -276,22 +307,27 @@ impl StreamValidator {
             return comment.then_some(()).ok_or(StreamError::Framing);
         };
         let value: serde_json::Value = serde_json::from_str(data).map_err(|_| StreamError::Event)?;
-        if !value["error"].is_null() {
+        if reports_failure(&value) {
             return Err(StreamError::Event);
         }
         let candidates = value["candidates"].as_array().ok_or(StreamError::Event)?;
         let [candidate] = candidates.as_slice() else {
             return Err(StreamError::Event);
         };
+        if !candidate.is_object() {
+            return Err(StreamError::Event);
+        }
         if let Some(content) = candidate.get("content") {
             if content["role"] != "model" {
                 return Err(StreamError::Event);
             }
             let parts = content["parts"].as_array().ok_or(StreamError::Event)?;
             for part in parts {
-                let Some(text) = part["text"].as_str() else {
+                if !part.is_object() {
                     return Err(StreamError::Event);
-                };
+                }
+                let part = CandidatePart::deserialize(part).map_err(|_| StreamError::Event)?;
+                let text = part.answer().ok_or(StreamError::Event)?;
                 self.text_seen |= !text.is_empty();
             }
         }
