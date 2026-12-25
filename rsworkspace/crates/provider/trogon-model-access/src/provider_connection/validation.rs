@@ -613,9 +613,17 @@ fn managed_route_supports_scheme(
 ) -> bool {
     match (provider, protocol, authorization) {
         ("openai", v1alpha1::ProviderProtocol::OpenaiResponses, Some(v1alpha1::AuthorizationScheme::BearerToken))
-        | ("openai", v1alpha1::ProviderProtocol::OpenaiChatCompletions, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | (
+            "openai",
+            v1alpha1::ProviderProtocol::OpenaiChatCompletions,
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        )
         | ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse, Some(v1alpha1::AuthorizationScheme::BearerToken))
-        | ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke, Some(v1alpha1::AuthorizationScheme::BearerToken))
+        | (
+            "bedrock",
+            v1alpha1::ProviderProtocol::BedrockModelInvoke,
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        )
         | ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages, Some(v1alpha1::AuthorizationScheme::XApiKey))
         | (
             "google-gemini",

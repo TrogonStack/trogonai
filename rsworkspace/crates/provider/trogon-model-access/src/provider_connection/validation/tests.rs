@@ -287,7 +287,6 @@ fn managed_route_supports_only_declared_driver_pairs() {
         ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
         ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent),
         ("google", v1alpha1::ProviderProtocol::GoogleRawPredict),
-        ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke),
         ("unknown", v1alpha1::ProviderProtocol::OpenaiResponses),
     ] {
         assert!(!managed_route_supports_scheme(
