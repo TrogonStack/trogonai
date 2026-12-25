@@ -160,6 +160,8 @@ pub trait AccountIdentity {
 /// orchestrator never invents them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StagedBundleFacts {
+    /// Custody's protected write time. Absent when an older server answers.
+    pub recorded_at: Option<std::time::SystemTime>,
     pub staged_bundle_ref: SecretVersionRef,
     pub bundle: credentials_v1::TokenBundle,
     pub live_secret_ref: SecretRef,

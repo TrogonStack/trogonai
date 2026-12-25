@@ -403,7 +403,15 @@ fn validate_staged(
             "staged metadata has an invalid promotion target".to_owned(),
         ));
     }
+    let recorded_at = stage
+        .recorded_at
+        .as_option()
+        .cloned()
+        .map(std::time::SystemTime::try_from)
+        .transpose()
+        .map_err(|_| StageError::Invalid("staged metadata recorded_at is invalid".to_owned()))?;
     Ok(StagedBundleFacts {
+        recorded_at,
         staged_bundle_ref: staged_bundle_ref.clone(),
         bundle,
         live_secret_ref,
