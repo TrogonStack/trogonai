@@ -6,6 +6,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 use super::ProviderValidationReceiptError as Error;
 use super::*;
 use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
+use v1alpha1::ProviderProtocol as Protocol;
 
 fn tenant() -> TenantAccount {
     TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
@@ -383,8 +384,6 @@ fn reviewed_gemini_route_requires_exact_public_endpoint_model_protocol_and_auth(
 
 #[test]
 fn hec_and_cloudflare_schemes_have_no_managed_route_for_any_provider_or_protocol() {
-    use v1alpha1::ProviderProtocol as Protocol;
-
     for provider in [
         "openai",
         "bedrock",

@@ -12,6 +12,8 @@ use trogon_session_plan::{
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
 
+use super::bedrock;
+
 fn digest(bytes: &[u8]) -> agent::Digest {
     agent::Digest {
         algorithm: "sha256".into(),
@@ -68,7 +70,6 @@ pub(super) fn invokes_model(driver: &plan::ModelDriverRef) -> bool {
 
 /// The exact URI and body the selected Bedrock API must put on the wire.
 pub(super) fn bedrock_wire(driver: &plan::ModelDriverRef, text: &str) -> (axum::http::Uri, Vec<u8>) {
-    use super::bedrock;
     if invokes_model(driver) {
         (
             bedrock::invoke_model_uri(bedrock::BASE_URL, bedrock::MODEL).unwrap(),

@@ -4,12 +4,13 @@
 //! `messages-v1` schema is encoded here. Its finite response has the same
 //! message, stop reason and usage members as Converse.
 
+mod constants;
+
 use axum::http::Uri;
 use serde::{Deserialize, Serialize};
 
 pub use super::constants::{BEDROCK_BASE_URL as BASE_URL, BEDROCK_MODEL as MODEL};
-
-const NOVA_SCHEMA_VERSION: &str = "messages-v1";
+use constants::NOVA_SCHEMA_VERSION;
 
 pub fn base_url(region: &str) -> Option<&'static str> {
     match region {
