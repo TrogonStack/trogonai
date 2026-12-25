@@ -56,8 +56,6 @@ use trogonai_harness_wasmtime_host::{SessionBackend, StorageFuture, StoreScope};
 use wasmtime_wasi::WasiCtx;
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 
-const WAIT: Duration = Duration::from_secs(60);
-
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn built_terminal_answers_mcp_from_the_hosts_configured_servers() -> anyhow::Result<()> {
@@ -116,7 +114,7 @@ async fn built_terminal_answers_mcp_from_the_hosts_configured_servers() -> anyho
     };
 
     let Ok((ran, person, (configured, listed))) =
-        tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person, native) }).await
+        tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person, native) }).await
     else {
         anyhow::bail!(
             "the terminal did not come down after Ctrl-D; screen={:?}",
@@ -180,7 +178,7 @@ async fn built_terminal_streams_a_prompt_and_refuses_a_command_it_cannot_run() -
         Ok::<(), anyhow::Error>(())
     };
 
-    let Ok((ran, person)) = tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person) }).await else {
+    let Ok((ran, person)) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person) }).await else {
         anyhow::bail!(
             "the terminal did not come down after Ctrl-D; screen={:?}",
             screen.text()
@@ -245,7 +243,7 @@ async fn mcp_call_journey(approve: bool) -> anyhow::Result<()> {
     let native = answer_docs_search(&mut owner);
 
     let Ok((ran, person, (selects, calls))) =
-        tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person, native) }).await
+        tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person, native) }).await
     else {
         anyhow::bail!(
             "the terminal did not come down after Ctrl-D; screen={:?}",
@@ -416,7 +414,7 @@ async fn code_mode_journey(sandbox: Arc<dyn ScriptSandbox>, approve: bool) -> an
     let native = answer_docs_search(&mut owner);
 
     let Ok((ran, person, (selects, calls))) =
-        tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person, native) }).await
+        tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person, native) }).await
     else {
         anyhow::bail!(
             "the terminal did not come down after Ctrl-D; screen={:?}",
@@ -688,7 +686,7 @@ async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
         );
         std::fs::remove_file(workspace.0.join("picture.png"))?;
         keys.press(b"\r");
-        let deadline = tokio::time::Instant::now() + WAIT;
+        let deadline = tokio::time::Instant::now() + support::HANG_GUARD;
         screen
             .wait_until(deadline, |text| text.contains("image answer 1"))
             .await
@@ -712,7 +710,7 @@ async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("second image attachment: {error}; screen={:?}", screen.text()))?;
         std::fs::remove_file(workspace.0.join("picture.png"))?;
         keys.press(b" describe this\r");
-        let deadline = tokio::time::Instant::now() + WAIT;
+        let deadline = tokio::time::Instant::now() + support::HANG_GUARD;
         screen
             .wait_until(deadline, |text| text.contains("image answer 2"))
             .await
@@ -760,7 +758,7 @@ async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
         }
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT * 2, async { tokio::try_join!(run, person) })
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("image submission did not finish; screen={:?}", screen.text()))?
         .map_err(|error| anyhow::anyhow!("capture guest: {error}; screen={:?}", screen.text()))?;
@@ -866,7 +864,7 @@ async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
     let person = async {
         screen.wait_for(|text| text.contains('┃')).await?;
         keys.press(b"question after reopen\r");
-        let deadline = tokio::time::Instant::now() + WAIT;
+        let deadline = tokio::time::Instant::now() + support::HANG_GUARD;
         screen
             .wait_until(deadline, |text| text.contains("reopened answer 1"))
             .await?;
@@ -884,7 +882,7 @@ async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
         keys.press(&[0x04]);
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT * 2, async { tokio::try_join!(run, person) })
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person) })
         .await?
         .map_err(|error| anyhow::anyhow!("resumed guest: {error}; screen={:?}", screen.text()))?;
     drop(reopened_observed);
@@ -1323,7 +1321,8 @@ impl Screen {
     }
 
     async fn wait_for(&self, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {
-        self.wait_until(tokio::time::Instant::now() + WAIT, ready).await
+        self.wait_until(tokio::time::Instant::now() + support::HANG_GUARD, ready)
+            .await
     }
 
     async fn wait_until(&self, deadline: tokio::time::Instant, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {

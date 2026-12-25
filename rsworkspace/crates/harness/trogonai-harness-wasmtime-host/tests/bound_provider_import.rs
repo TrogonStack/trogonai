@@ -385,7 +385,7 @@ async fn read_bound_reply(fixture: &mut Fixture) -> Vec<Result<wit::StreamEvent,
         )
         .unwrap();
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         fixture.store.run_concurrent(async |_accessor| receive.await.unwrap()),
     )
     .await
@@ -752,7 +752,7 @@ async fn run_bound_prompt(artifact: &Path, delivery: Delivery) -> (Vec<SessionEv
         )
         .unwrap();
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         fixture
             .store
             .run_concurrent(async |_accessor| receive.await.expect("actual guest event consumer must be disposed")),
@@ -771,14 +771,14 @@ async fn run_bound_prompt(artifact: &Path, delivery: Delivery) -> (Vec<SessionEv
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(15), session.resource_drop_async(&mut fixture.store))
+    tokio::time::timeout(support::HANG_GUARD, session.resource_drop_async(&mut fixture.store))
         .await
         .expect("owned guest session must drop within the test watchdog")
         .unwrap();
     if fixture.backend.starts.load(Ordering::SeqCst) != 0 {
         let observations = fixture.backend.observations.clone();
         tokio::time::timeout(
-            Duration::from_secs(15),
+            support::HANG_GUARD,
             fixture.store.run_concurrent(async |_accessor| {
                 while observations.drops.load(Ordering::SeqCst) == 0 {
                     tokio::time::sleep(Duration::from_millis(1)).await;

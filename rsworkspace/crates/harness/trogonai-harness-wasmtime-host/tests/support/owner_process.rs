@@ -14,7 +14,7 @@ use trogonai_harness_wasmtime_host::process_service::{
 use wasmtime::component::{HasSelf, Resource};
 
 type P = HasSelf<ProcessService>;
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = crate::support::HANG_GUARD;
 const FLOOD: &str =
     "dd if=/dev/zero bs=65536 count=4 2>/dev/null; printf ready > ready; while :; do printf 'more-output'; done";
 

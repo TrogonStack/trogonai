@@ -58,7 +58,7 @@ fn full_access(profile: &Profile) {
 /// Hang guard for each terminal of the 18 MiB scenario. Every step waits on
 /// its own signal; rendering and replaying 18 MiB is CPU-bound, so on a
 /// machine running many tests at once it needs a multiple of its idle ~10 s.
-const LARGE_OUTPUT_WATCHDOG: Duration = Duration::from_secs(120);
+const LARGE_OUTPUT_WATCHDOG: Duration = pty_harness::HANG_GUARD;
 
 /// Reads until `needle` appears, scanning only the new bytes each time so a
 /// many-megabyte stream is not rescanned per read. Rendering 18 MiB is
@@ -232,12 +232,13 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
     ]);
     let profile = Profile::new("rejected-input-recovery", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
+    let first =
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     first.submit("Save the conversation before the rejected input.");
     first.until("POISON_SEED");
     committed(&profile, 1, &first);
     first.submit(POISON);
-    pty_harness::read_master_until(&first.master, Duration::from_secs(8), |_| {
+    first.wait_until("the rejected input is queued as interrupted", || {
         queue_if_written(&profile).is_some_and(|queue| {
             queue["records"]
                 .as_array()
@@ -267,7 +268,7 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
             &profile,
             &["resume", "--id", &session],
             &[],
-            Duration::from_secs(30),
+            pty_harness::SCENARIO_WATCHDOG,
         );
         resumed.submit("/queue resume");
         pty_harness::read_master_for(&resumed.master, Duration::from_millis(200));
@@ -286,7 +287,7 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
         );
         if answer == "AFTER_POISON_SECOND" {
             resumed.submit("/queue discard");
-            pty_harness::read_master_until(&resumed.master, Duration::from_secs(5), |_| {
+            resumed.wait_until("the rejected queue record is discarded", || {
                 queue(&profile)["records"].as_array().unwrap().is_empty()
             });
             assert!(queue(&profile)["records"].as_array().unwrap().is_empty());
@@ -387,7 +388,8 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
     ]);
     let profile = Profile::new("large-log-recovery", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(45));
+    let first =
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     first.submit("Seed the real native session before extending its log.");
     first.until("LARGE_REPLAY_SEED");
     committed(&profile, 1, &first);
@@ -399,7 +401,7 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(45),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     assert_eq!(provider.request_count(), 1, "history replay is not a model request");
     let mut terminal_bytes = resumed.startup.clone();
@@ -407,7 +409,7 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
     if !pty_harness::contains(&terminal_bytes, marker) {
         terminal_bytes.extend(pty_harness::read_master_until(
             &resumed.master,
-            Duration::from_secs(20),
+            resumed.remaining(),
             |bytes| pty_harness::contains(bytes, marker),
         ));
     }
@@ -462,7 +464,8 @@ fn a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_th
     let provider = Provider::new(vec![Reply::Text("STALE_RECOVERY_SEED")]);
     let profile = Profile::new("stale-recovery-record", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(45));
+    let first =
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     first.submit("Seed the real native session before replacing its log.");
     first.until("STALE_RECOVERY_SEED");
     committed(&profile, 1, &first);
@@ -479,14 +482,14 @@ fn a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_th
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(45),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     let mut terminal_bytes = resumed.startup.clone();
     let notice = b"Could not resume the session";
     if !pty_harness::contains(&terminal_bytes, notice) {
         terminal_bytes.extend(pty_harness::read_master_until(
             &resumed.master,
-            Duration::from_secs(20),
+            resumed.remaining(),
             |bytes| pty_harness::contains(bytes, notice),
         ));
     }
