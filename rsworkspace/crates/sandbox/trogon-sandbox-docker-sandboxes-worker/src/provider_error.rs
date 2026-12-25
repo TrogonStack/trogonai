@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, GuestUnsupportedError, LedgerFailure, PrivilegedUnsupportedError, ResourceUnsupportedError,
+    AttemptLedgerError, DeviceUnsupportedError, GuestUnsupportedError, LedgerFailure, PrivilegedUnsupportedError,
+    ResourceUnsupportedError,
 };
 
 use crate::api::ApiError;
@@ -25,6 +26,8 @@ pub enum ProviderError {
     Unsupported(&'static str),
     #[error(transparent)]
     PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]

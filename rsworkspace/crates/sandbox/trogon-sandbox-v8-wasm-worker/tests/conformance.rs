@@ -54,6 +54,7 @@ fn guest_spec(guest_dir: &std::path::Path) -> Result<SandboxSpec, Box<dyn std::e
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?)
 }
 

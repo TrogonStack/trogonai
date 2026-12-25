@@ -2,7 +2,9 @@ use trogon_sandbox_contract::{
     BootMode, IsolationTier, LeasePrewarm, NetworkPolicy, PrivilegedAccess, ProviderDispatchPayload, SandboxImage,
     WorkspaceSource,
 };
-use trogon_sandbox_protocol::{options_for, reject_unknown_keys, reject_unsupported_resources};
+use trogon_sandbox_protocol::{
+    options_for, reject_unknown_keys, reject_unsupported_device, reject_unsupported_resources,
+};
 
 use crate::PROVIDER;
 use crate::cwd;
@@ -24,6 +26,7 @@ impl Provider {
             ));
         }
         let profile = capability_profile(self.config.size, &self.config.template, self.config.max_leases);
+        reject_unsupported_device(spec, &profile)?;
         reject_unsupported_resources(spec, &profile)?;
         if !matches!(spec.network_policy(), None | Some(NetworkPolicy::AllowAll)) {
             return Err(ProviderError::Rejected(

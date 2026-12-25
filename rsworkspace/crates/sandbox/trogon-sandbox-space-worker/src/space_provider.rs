@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, LeaseRequest, NetworkPolicy, ProviderCapabilityProfile, ProviderKind,
     WorkspaceSource,
 };
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, reject_unsupported_device};
 
 use crate::profile::capability_profile;
 use crate::{
@@ -88,6 +88,7 @@ impl SpaceProvider {
 
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<(), LeaseViolationError> {
         let spec = &request.spec;
+        reject_unsupported_device(spec, &self.profile())?;
         if !self.config.template.serves(spec.image()) {
             return Err(LeaseViolationError::Template);
         }

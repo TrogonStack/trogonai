@@ -12,7 +12,7 @@ use trogon_sandbox_contract::{
     ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerHeartbeat,
 };
 use trogon_sandbox_darwin_runtime::{DarwinLease, DarwinRuntime, GuestControl};
-use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, VerbScope, subjects};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, VerbScope, reject_unsupported_device, subjects};
 use trogon_sandbox_workspace_slots::SlotMountGuard;
 
 use crate::workspace_slots::WorkspaceSlots;
@@ -133,6 +133,7 @@ impl Assignments {
                 .is_some_and(|target| target.matches(self.runtime.guest())),
             "guest target does not match this worker"
         );
+        reject_unsupported_device(&dispatch.request.spec, &self.heartbeat().profile)?;
         self.ledger
             .dispatch(&identity, &dispatch.request.tenant, || async {
                 if self.signer.is_some() && identity.target.epoch.is_some() {

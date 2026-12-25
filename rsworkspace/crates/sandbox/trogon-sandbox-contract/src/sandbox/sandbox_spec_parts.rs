@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::{
-    BootMode, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port, PrivilegedAccess,
-    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    BootMode, DeviceSpec, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port,
+    PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant,
+    WorkspaceSource,
 };
 
 /// The fields of a [`SandboxSpec`](crate::SandboxSpec) before its rules are checked.
@@ -35,4 +36,5 @@ pub struct SandboxSpecParts {
     pub vcpu_millis: Option<u32>,
     pub disk_mib: Option<u32>,
     pub retention: RetentionToggles,
+    pub device: Option<DeviceSpec>,
 }

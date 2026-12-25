@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{LeaseError, NativeSnapshotIdError, SandboxIdError};
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, GuestUnsupportedError, NativeOptionsError, PrivilegedUnsupportedError, ProviderError,
+    AttemptLedgerError, DeviceUnsupportedError, GuestUnsupportedError, NativeOptionsError, PrivilegedUnsupportedError,
+    ProviderError,
 };
 
 use super::LeaseLifetimeError;
@@ -19,6 +20,8 @@ pub enum E2bProviderError {
     NativeOptions(#[from] NativeOptionsError),
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
@@ -84,6 +87,7 @@ impl From<E2bProviderError> for ProviderError {
         match error {
             E2bProviderError::NativeOptions(error) => Self::NativeOptions(error),
             E2bProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
+            E2bProviderError::DeviceUnsupported(error) => Self::DeviceUnsupported(error),
             E2bProviderError::Guest(error) => Self::GuestUnsupported(error),
             other => Self::backend(other),
         }

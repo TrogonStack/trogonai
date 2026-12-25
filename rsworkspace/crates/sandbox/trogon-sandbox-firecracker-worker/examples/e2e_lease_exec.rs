@@ -83,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     let request = LeaseRequest {
         operation_id: None,

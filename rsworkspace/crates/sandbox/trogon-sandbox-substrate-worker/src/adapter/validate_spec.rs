@@ -9,6 +9,8 @@ use super::SubstrateError;
 /// error. That makes this the wrong place to *report* the problem but the right place to
 /// stop it, because a worker that trusts its input has no defence against a broker bug.
 pub(super) fn validate_spec(spec: &SandboxSpec) -> Result<(), SubstrateError> {
+    trogon_sandbox_protocol::reject_unsupported_device(spec, &crate::profile::PROFILE)
+        .map_err(|error| SubstrateError::InvalidSpec(error.to_string()))?;
     if spec.vcpu_millis().is_some() {
         return Err(SubstrateError::InvalidSpec(
             "vcpu_millis is unsupported by the substrate worker; actor CPU capacity is configured by the operator"

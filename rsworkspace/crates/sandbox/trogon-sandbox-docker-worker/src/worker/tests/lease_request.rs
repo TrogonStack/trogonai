@@ -39,6 +39,7 @@ pub(super) fn sample_lease_request() -> Result<LeaseRequest, Box<dyn Error>> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         tenant: TenantId::new("test-tenant")?,

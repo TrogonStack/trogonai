@@ -120,6 +120,7 @@ pub fn lease_request(
         vcpu_millis,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

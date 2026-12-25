@@ -59,6 +59,7 @@ fn wire_field_names() -> Vec<&'static str> {
             vcpu_millis: _,
             disk_mib: _,
             retention: _,
+            device: _,
         } = parts;
     };
     vec![
@@ -86,6 +87,7 @@ fn wire_field_names() -> Vec<&'static str> {
         "vcpu_millis",
         "disk_mib",
         "retention",
+        "device",
     ]
 }
 
@@ -98,6 +100,7 @@ const SHARED_CHECKS: &[(&str, &str, &[&str])] = &[
         "reject_unsupported_privileged.rs",
         &["privileged"],
     ),
+    ("reject_unsupported_device", "reject_unsupported_device.rs", &["device"]),
     (
         "reject_unsupported_resources",
         "reject_unsupported_resources.rs",

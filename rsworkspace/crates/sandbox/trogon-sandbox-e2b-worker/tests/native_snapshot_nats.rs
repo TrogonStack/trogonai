@@ -403,6 +403,7 @@ fn lease_request_with(tenant: &str, image: SandboxImage) -> TestResult<LeaseRequ
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

@@ -53,6 +53,7 @@ fn guest_spec() -> Result<SandboxSpec, Box<dyn std::error::Error>> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?)
 }
 

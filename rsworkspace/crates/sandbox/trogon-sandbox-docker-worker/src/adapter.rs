@@ -79,7 +79,7 @@ use trogon_sandbox_cosign::{CosignVerifier, verify_if_configured};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_protocol::RedactionSet;
 use trogon_sandbox_protocol::{CappedOutput, FileNotFoundError, ReadFileError};
-use trogon_sandbox_protocol::{Provider, ProviderError, lifecycle_subject};
+use trogon_sandbox_protocol::{Provider, ProviderError, lifecycle_subject, reject_unsupported_device};
 use trogon_sandbox_protocol::{StdinAdmit, StdinSequencer, StdinWrite};
 use trogon_sandbox_protocol::{home_dir_for_user, shared_dir_for_group};
 use trogon_sandbox_volumes::{

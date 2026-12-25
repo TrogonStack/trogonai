@@ -1,3 +1,5 @@
+use trogon_sandbox_protocol::DeviceUnsupportedError;
+
 /// A lease request this worker cannot serve, refused before SPACE is called.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
 pub enum LeaseViolationError {
@@ -7,6 +9,9 @@ pub enum LeaseViolationError {
     /// The spec asks for privileged guest capabilities.
     #[error("privileged guest capabilities are unavailable")]
     Privileged,
+    /// The spec asks for a device session this worker cannot serve.
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     /// The spec imports a workspace or mounts something.
     #[error("workspace imports, mounts and drives are unavailable")]
     Workspace,

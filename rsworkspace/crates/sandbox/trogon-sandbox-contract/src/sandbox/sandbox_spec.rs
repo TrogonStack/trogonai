@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::sandbox::sandbox_spec_wire::SandboxSpecWire;
 use crate::{
-    BootMode, DriveError, DriveMount, FsPolicy, IdleAction, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port,
-    PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SandboxSpecError, SandboxSpecParts, SecretBindings,
-    SecretTarget, SnapshotCaptureAccess, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    BootMode, DeviceSpec, DriveError, DriveMount, FsPolicy, IdleAction, IdlePolicy, LeaseTtl, NetworkPolicy,
+    PlatformOptions, Port, PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SandboxSpecError,
+    SandboxSpecParts, SecretBindings, SecretTarget, SnapshotCaptureAccess, SnapshotPolicy, WasmCapabilityGrant,
+    WorkspaceSource,
 };
 
 /// Everything a lease asks of its sandbox: image, workspace, environment, resources, network, filesystem, secret
@@ -59,6 +60,7 @@ pub struct SandboxSpec {
     vcpu_millis: Option<u32>,
     disk_mib: Option<u32>,
     retention: RetentionToggles,
+    device: Option<DeviceSpec>,
 }
 
 impl SandboxSpec {
@@ -120,6 +122,7 @@ impl SandboxSpec {
             vcpu_millis: parts.vcpu_millis,
             disk_mib: parts.disk_mib,
             retention: parts.retention,
+            device: parts.device,
         })
     }
 
@@ -150,6 +153,7 @@ impl SandboxSpec {
             vcpu_millis: self.vcpu_millis,
             disk_mib: self.disk_mib,
             retention: self.retention,
+            device: self.device,
         }
     }
 
@@ -255,6 +259,10 @@ impl SandboxSpec {
 
     pub fn retention(&self) -> RetentionToggles {
         self.retention
+    }
+
+    pub fn device(&self) -> Option<&DeviceSpec> {
+        self.device.as_ref()
     }
 }
 
@@ -458,6 +466,7 @@ impl TryFrom<SandboxSpecWire> for SandboxSpec {
             vcpu_millis: wire.vcpu_millis,
             disk_mib: wire.disk_mib,
             retention: wire.retention,
+            device: wire.device,
         })
     }
 }
@@ -489,6 +498,7 @@ impl From<SandboxSpec> for SandboxSpecWire {
             vcpu_millis: spec.vcpu_millis,
             disk_mib: spec.disk_mib,
             retention: spec.retention,
+            device: spec.device,
         }
     }
 }

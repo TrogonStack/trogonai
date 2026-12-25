@@ -421,6 +421,7 @@ pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api:
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         tenant: settings.tenant.clone(),

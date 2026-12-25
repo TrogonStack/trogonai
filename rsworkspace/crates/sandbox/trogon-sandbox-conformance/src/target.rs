@@ -436,6 +436,7 @@ impl Target {
                     vcpu_millis: None,
                     disk_mib: None,
                     retention: Default::default(),
+                    device: None,
                 })?)
             },
             Ok,

@@ -45,6 +45,7 @@ pub(crate) fn spec_parts(image: &str, memory_mib: u32, cpu_seconds: u32) -> anyh
         vcpu_millis: None,
         disk_mib: None,
         retention: RetentionToggles::default(),
+        device: None,
     })
 }
 

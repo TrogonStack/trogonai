@@ -138,6 +138,7 @@ fn lease_request_with_rules(stub_ip: &str, rules: Vec<DomainRule>) -> TestResult
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

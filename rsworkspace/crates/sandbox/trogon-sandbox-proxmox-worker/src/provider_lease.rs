@@ -9,6 +9,7 @@ use crate::constants::{DEFAULT_CWD, NO_PROXY, PROXY_ENV_KEYS, VM_NAME_PREFIX};
 use crate::provider_journal::read_journal;
 use crate::provider_template::ensure_clonable;
 use crate::{LeaseProxy, LeaseRecord, ProxmoxProvider, ProxmoxProviderError, VmPhase};
+use trogon_sandbox_protocol::reject_unsupported_device;
 
 fn needs_network(request: &LeaseRequest) -> bool {
     !matches!(request.spec.network_policy(), None | Some(NetworkPolicy::DenyAll))
@@ -20,6 +21,7 @@ impl ProxmoxProvider {
         &self,
         dispatch: &ProviderDispatchPayload,
     ) -> Result<ProviderLease, ProxmoxProviderError> {
+        reject_unsupported_device(&dispatch.request.spec, &self.profile())?;
         self.validate_lease(&dispatch.request)?;
         let Some(target) = dispatch.target.clone() else {
             return self.lease_inner(&dispatch.request, &dispatch.lease_id, None).await;

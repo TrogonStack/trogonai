@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{LeaseError, LeaseId, SandboxIdError};
-use trogon_sandbox_protocol::{AttemptLedgerError, LedgerFailure};
+use trogon_sandbox_protocol::{AttemptLedgerError, DeviceUnsupportedError, LedgerFailure};
 
 use crate::vx::VxError;
 
@@ -9,6 +9,8 @@ pub(crate) enum ProviderError {
     Api(#[from] VxError),
     #[error(transparent)]
     Native(#[from] trogon_sandbox_protocol::NativeOptionsError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Ledger(#[from] AttemptLedgerError),
     #[error("Virtax allocation evidence I/O failed")]

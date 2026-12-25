@@ -7,7 +7,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const ENV_DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-const NEED_KEYS: [&str; 38] = [
+const NEED_KEYS: [&str; 39] = [
     "needs_snapshot",
     "needs_checkpoint_running",
     "needs_restore",
@@ -46,6 +46,7 @@ const NEED_KEYS: [&str; 38] = [
     "needs_persistent_runtime",
     "needs_dir_transfer",
     "needs_browser",
+    "needs_device",
 ];
 
 fn all_needs_false() -> Map<String, Value> {

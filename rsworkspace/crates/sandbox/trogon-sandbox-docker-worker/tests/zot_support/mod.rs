@@ -187,6 +187,7 @@ pub fn snapshot_lease_with_parent(
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

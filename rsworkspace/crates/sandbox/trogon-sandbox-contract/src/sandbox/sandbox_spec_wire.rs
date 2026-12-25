@@ -4,8 +4,9 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BootMode, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port, PrivilegedAccess,
-    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    BootMode, DeviceSpec, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port,
+    PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant,
+    WorkspaceSource,
 };
 
 /// The JSON shape of a [`SandboxSpec`](crate::SandboxSpec) before its rules are checked.
@@ -55,4 +56,6 @@ pub(crate) struct SandboxSpecWire {
     pub(crate) disk_mib: Option<u32>,
     #[serde(default, skip_serializing_if = "RetentionToggles::is_default")]
     pub(crate) retention: RetentionToggles,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) device: Option<DeviceSpec>,
 }

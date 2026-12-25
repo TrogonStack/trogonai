@@ -278,6 +278,7 @@ pub fn parts(image: SandboxImage) -> Boxed<SandboxSpecParts> {
         vcpu_millis: None,
         disk_mib: None,
         retention: RetentionToggles::default(),
+        device: None,
     })
 }
 

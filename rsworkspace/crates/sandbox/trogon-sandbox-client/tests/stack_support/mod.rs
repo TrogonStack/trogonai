@@ -122,6 +122,7 @@ pub fn spec_parts(
         vcpu_millis: None,
         disk_mib: None,
         retention: RetentionToggles::default(),
+        device: None,
     })
 }
 

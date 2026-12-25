@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::{LeaseError, SandboxIdError};
-use trogon_sandbox_protocol::{GuestUnsupportedError, NativeOptionsError, PrivilegedUnsupportedError, ProviderError};
+use trogon_sandbox_protocol::{
+    DeviceUnsupportedError, GuestUnsupportedError, NativeOptionsError, PrivilegedUnsupportedError, ProviderError,
+};
 
 use crate::VercelApiError;
 
@@ -10,6 +12,8 @@ pub enum VercelProviderError {
     NativeOptions(#[from] NativeOptionsError),
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
@@ -33,6 +37,7 @@ impl From<VercelProviderError> for ProviderError {
         match error {
             VercelProviderError::NativeOptions(error) => Self::NativeOptions(error),
             VercelProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
+            VercelProviderError::DeviceUnsupported(error) => Self::DeviceUnsupported(error),
             VercelProviderError::Guest(error) => Self::GuestUnsupported(error),
             other => Self::backend(other),
         }

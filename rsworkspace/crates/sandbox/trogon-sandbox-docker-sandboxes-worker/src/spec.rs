@@ -17,6 +17,7 @@ pub(crate) fn prepare_create(
 ) -> Result<CreateRequest, ProviderError> {
     let spec = &request.spec;
     trogon_sandbox_protocol::reject_unsupported_privileged(spec, profile)?;
+    trogon_sandbox_protocol::reject_unsupported_device(spec, profile)?;
     trogon_sandbox_protocol::reject_unsupported_resources(spec, profile)?;
     trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
     let SandboxImage::Registry {

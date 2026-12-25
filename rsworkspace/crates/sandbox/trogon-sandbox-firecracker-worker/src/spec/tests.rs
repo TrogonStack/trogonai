@@ -62,6 +62,7 @@ fn spec_parts() -> anyhow::Result<SandboxSpecParts> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })
 }
 

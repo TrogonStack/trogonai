@@ -104,6 +104,7 @@ impl Run<'_> {
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         })?;
         Ok(LeaseRequest {
             tenant: TenantId::new(self.store.application.clone())?,

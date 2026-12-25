@@ -51,6 +51,8 @@ fn refuse(message: impl Into<String>) -> ProviderError {
 
 pub fn accept(config: &FirecrackerConfig, req: &LeaseRequest) -> Result<AcceptedSpec, ProviderError> {
     let spec = &req.spec;
+    trogon_sandbox_protocol::reject_unsupported_device(spec, &crate::profile::PROFILE)
+        .map_err(|error| refuse(error.to_string()))?;
     trogon_sandbox_protocol::reject_unsupported_resources(spec, &crate::profile::PROFILE)
         .map_err(|error| refuse(error.to_string()))?;
     trogon_sandbox_protocol::reject_unsupported_guest(spec, crate::profile::PROFILE.placement.guest)
