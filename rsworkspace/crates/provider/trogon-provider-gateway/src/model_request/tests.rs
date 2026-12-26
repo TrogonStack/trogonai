@@ -334,7 +334,7 @@ fn managed_drivers_refuse_unreviewed_destinations_and_models() {
     for denied in [
         bedrock(invoke, east, nova, false),
         bedrock(invoke, "https://bedrock-runtime.us-west-2.amazonaws.com", nova, true),
-        bedrock(invoke, east, "amazon.nova-lite-v1:0", true),
+        bedrock(invoke, east, "amazon.nova-premier-v1:0", true),
         bedrock(v1alpha1::ProviderProtocol::AnthropicMessages, east, nova, true),
     ] {
         assert!(matches!(denied, Err(ModelRequestError::RouteDenied)));
