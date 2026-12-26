@@ -40,6 +40,11 @@ Call `say` from the client and check that the reply repeats the input.
 The `watch` handler yields the input once and then finishes. The responder
 sends the stream completion reply automatically.
 
+To check unary trailers, send an allowed `x-request-id` header and read it
+from `response.trailer` after `await transport.unary(...)`, or use the
+client's `onTrailer` callback. Leave `grpc-status` to the responder. It
+marks [stream completion](../reference/wire.md) only.
+
 Use Connect server `interceptors` for shared logic. Check `context.signal`
 during long-running work. Throw a `ConnectError` for a failure the caller
 should see. Unexpected exceptions return a generic internal error.

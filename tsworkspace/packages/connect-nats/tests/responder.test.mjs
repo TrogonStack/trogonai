@@ -6,10 +6,9 @@ import { ContentType } from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/na
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { StringValueSchema } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
-import { headers, RequestError } from '@nats-io/nats-core';
+import { headers, Match, RequestError } from '@nats-io/nats-core';
+import { createNatsTransport, registerNatsService } from '@trogonstack/connect-nats';
 
-import { registerNatsService } from '../dist/responder.js';
-import { createNatsTransport } from '../dist/transport.js';
 import { echo, fixture } from './fixture.mjs';
 import { startNats } from './server.mjs';
 
@@ -224,4 +223,35 @@ test('only a configured reply namespace can invoke a handler or receive a reply'
   const { value: reply } = await sub[Symbol.asyncIterator]().next();
   assert.equal(fromBinary(StringValueSchema, reply.data).value, 'ok');
   assert.equal(calls, 1);
+});
+
+test('unary trailers survive without letting a handler forge a stream terminator', async (t) => {
+  const connection = await startNats(t);
+  const options = { connection, allowedHeaders: ['x-revision', 'grpc-status'] };
+  const service = await registerNatsService(options, echo, {
+    ...implementation,
+    say(request, context) {
+      context.responseTrailer.set('x-revision', '42');
+      context.responseTrailer.set('grpc-status', '7');
+      return request;
+    },
+  });
+  t.after(() => service.stop());
+
+  const raw = await connection.request('echo.say', message('hello'));
+  assert.equal(raw.headers.get('Trailer-x-revision'), '42');
+  assert.equal(raw.headers.has('grpc-status', Match.IgnoreCase), false);
+  assert.equal(raw.headers.has('Trailer-grpc-status', Match.IgnoreCase), false);
+  const client = createClient(echo, createNatsTransport(options));
+  let trailers;
+  const reply = await client.say(
+    { value: 'hello' },
+    {
+      onTrailer: (value) => {
+        trailers = value;
+      },
+    },
+  );
+  assert.equal(reply.value, 'hello');
+  assert.deepEqual([...trailers], [['x-revision', '42']]);
 });
