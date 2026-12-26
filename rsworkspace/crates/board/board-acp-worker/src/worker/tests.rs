@@ -152,7 +152,6 @@ fn work_size<'a, F: Future + 'a>(
 
 #[test]
 fn worker_futures_stay_small_on_the_stack() {
-    const LIMIT: usize = 4 * 1024;
     let sizes = [
         (
             "run_one",
@@ -170,6 +169,6 @@ fn worker_futures_stay_small_on_the_stack() {
         ),
     ];
     for (name, bytes) in sizes {
-        assert!(bytes < LIMIT, "{name} future is {bytes} bytes");
+        assert!(bytes < ENTRY_FUTURE_LIMIT, "{name} future is {bytes} bytes");
     }
 }

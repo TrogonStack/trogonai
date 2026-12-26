@@ -213,9 +213,21 @@ fn run_one_sandboxed_size<'a, F: Future + 'a>(
 }
 
 #[test]
-fn the_sandboxed_worker_future_stays_small_on_the_stack() {
-    const LIMIT: usize = 4 * 1024;
-    let bytes =
-        run_one_sandboxed_size(|board, runtime, settings, stop| run_one_sandboxed(board, runtime, settings, stop));
-    assert!(bytes < LIMIT, "run_one_sandboxed future is {bytes} bytes");
+fn the_sandboxed_worker_futures_stay_small_on_the_stack() {
+    let sizes = [
+        (
+            "run_one_sandboxed",
+            run_one_sandboxed_size(|board, runtime, settings, stop| run_one_sandboxed(board, runtime, settings, stop)),
+        ),
+        (
+            "run_sandboxed",
+            run_one_sandboxed_size(|board, runtime, settings, stop| run_sandboxed(board, runtime, settings, stop)),
+        ),
+    ];
+    for (name, bytes) in sizes {
+        assert!(
+            bytes < crate::worker::ENTRY_FUTURE_LIMIT,
+            "{name} future is {bytes} bytes"
+        );
+    }
 }
