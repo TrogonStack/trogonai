@@ -15,10 +15,14 @@ pub async fn start_server() -> (ContainerAsync<Postgres>, String) {
     })
     .await
     .expect("start postgres container");
-    let host = container.get_host().await.expect("container host");
-    let port = published_port(&container, 5432).await;
-    let address = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let address = address(&container).await;
     (container, address)
+}
+
+pub async fn address(container: &ContainerAsync<Postgres>) -> String {
+    let host = container.get_host().await.expect("container host");
+    let port = published_port(container, 5432).await;
+    format!("postgres://postgres:postgres@{host}:{port}/postgres")
 }
 
 pub async fn start() -> (ContainerAsync<Postgres>, PostgresSchedulesProjection) {
