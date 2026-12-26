@@ -120,8 +120,15 @@ principal. A delegated handle narrows that access for one board and profile.
 ## Client contracts
 
 The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
-NATS RPC. The CLI and stdio MCP server use the same native API. The browser
-uses authorized resource HTTP calls.
+NATS RPC. The CLI and stdio MCP server use the same native API. The Console
+uses a same-origin ConnectRPC client for Board calls.
+
+Board's NATS subjects combine the protobuf package and RPC name, as in
+`trogonai.board.v1alpha1.GetBoard`. The `Tail` RPC sends events to the
+caller's reply inbox and marks its final reply with `Board-Stream-End: true`.
+Check `Nats-Service-Error-Code` first because a failure can also end the
+stream. The [Console transport proposal](../research/console/board-sdk.md)
+describes how a client could read these conventions from protobuf options.
 
 An optional TypeScript mount adapts the SDK Backend interface to the Rust
 gateway. The host runs connector callbacks and polls native inbox and
