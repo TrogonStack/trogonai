@@ -14,6 +14,7 @@
 //! table, keyed by [`SCHEDULES_CHECKPOINT_ID`].
 
 use std::collections::HashSet;
+use std::time::Duration as StdDuration;
 
 use buffa::{MessageField, ProtoBox};
 use buffa_types::google::protobuf::{Duration, Timestamp};
@@ -21,9 +22,15 @@ use chrono::{DateTime, TimeZone, Utc};
 use sqlx::postgres::{PgPoolOptions, PgRow};
 use sqlx::{PgPool, Row};
 
+use super::event_stream_identity::EventStreamIdentity;
+use super::malformed_projection_error::MalformedProjectionError;
 use super::postgres_tls::PostgresTls;
 use super::postgres_url::PostgresUrl;
-use crate::constants::{SCHEDULES_CHECKPOINT_ID, SELECT_ALL_PROJECTIONS, SELECT_PROJECTION_BY_ID};
+use super::projection_position::ProjectionPosition;
+use crate::constants::{
+    POSTGRES_RECONCILE_TIMEOUT, POSTGRES_STATEMENT_TIMEOUT, SCHEDULES_CHECKPOINT_ID, SELECT_ALL_PROJECTIONS,
+    SELECT_PROJECTION_BY_ID,
+};
 use crate::queries::ScheduleId;
 use crate::{error::SchedulerError, projections_v1};
 
@@ -81,17 +88,46 @@ impl PostgresSchedulesProjection {
 mod tests;
 
 fn malformed(context: &'static str) -> SchedulerError {
-    SchedulerError::kv_source(
-        "stored schedule projection is malformed",
-        std::io::Error::other(context),
-    )
+    malformed_owned(context.to_owned())
 }
 
 fn malformed_owned(context: String) -> SchedulerError {
     SchedulerError::kv_source(
         "stored schedule projection is malformed",
-        std::io::Error::other(context),
+        MalformedProjectionError(context),
     )
+}
+
+/// Whether an upsert failed because of what the event carries, not because of
+/// the database. A command may accept a value Postgres cannot store, such as a
+/// NUL in a content type or a year outside its range, and retrying it would
+/// fail forever.
+pub(super) fn is_unstorable(error: &SchedulerError) -> bool {
+    let SchedulerError::Kv { source, .. } = error else {
+        return false;
+    };
+    if source.is::<MalformedProjectionError>() {
+        return true;
+    }
+    match source.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Encode(_)) => true,
+        // Data exception, integrity constraint violation, program limit exceeded.
+        Some(sqlx::Error::Database(error)) => error
+            .code()
+            .is_some_and(|code| ["22", "23", "54"].iter().any(|class| code.starts_with(class))),
+        _ => false,
+    }
+}
+
+async fn within<T>(
+    limit: StdDuration,
+    context: &'static str,
+    statement: impl Future<Output = Result<T, sqlx::Error>>,
+) -> Result<T, SchedulerError> {
+    tokio::time::timeout(limit, statement)
+        .await
+        .map_err(|source| SchedulerError::kv_source(context, source))?
+        .map_err(|source| SchedulerError::kv_source(context, source))
 }
 
 /// A discriminator-required column must be present: a NULL means the row is
@@ -142,14 +178,10 @@ fn optional_timestamp<P: ProtoBox<Timestamp>>(dt: Option<DateTime<Utc>>) -> Mess
     dt.map_or_else(MessageField::none, |dt| MessageField::some(datetime_to_timestamp(&dt)))
 }
 
-/// Schedule intervals/TTLs are stored as whole seconds (`BIGINT`); sub-second
-/// precision is dropped, which is fine for a second-granularity read model.
-fn optional_duration<P: ProtoBox<Duration>>(seconds: Option<i64>) -> MessageField<Duration, P> {
+/// `nanos` is NULL in rows written before that column existed.
+fn optional_duration<P: ProtoBox<Duration>>(seconds: Option<i64>, nanos: Option<i32>) -> MessageField<Duration, P> {
     seconds.map_or_else(MessageField::none, |seconds| {
-        MessageField::some(Duration {
-            seconds,
-            ..Default::default()
-        })
+        MessageField::some(Duration::from_secs_nanos(seconds, nanos.unwrap_or_default()))
     })
 }
 
@@ -159,13 +191,25 @@ fn timezone_text<P: ProtoBox<trogonai_proto::google::r#type::TimeZone>>(
     tz.as_option().map(|tz| tz.id.clone()).filter(|id| !id.is_empty())
 }
 
+fn timezone_version(schedule: &ScheduleKind) -> Option<String> {
+    let timezone = match schedule {
+        ScheduleKind::Cron(inner) => inner.timezone.as_option(),
+        ScheduleKind::Rrule(inner) => inner.timezone.as_option(),
+        ScheduleKind::At(_) | ScheduleKind::Every(_) => None,
+    };
+    timezone
+        .map(|tz| tz.version.clone())
+        .filter(|version| !version.is_empty())
+}
+
 fn optional_timezone<P: ProtoBox<trogonai_proto::google::r#type::TimeZone>>(
     id: Option<String>,
+    version: Option<String>,
 ) -> MessageField<trogonai_proto::google::r#type::TimeZone, P> {
     match id.filter(|id| !id.is_empty()) {
         Some(id) => MessageField::some(trogonai_proto::google::r#type::TimeZone {
             id,
-            ..Default::default()
+            version: version.unwrap_or_default(),
         }),
         None => MessageField::none(),
     }
@@ -244,6 +288,7 @@ fn headers_from_json(value: &serde_json::Value) -> Result<Vec<projections_v1::He
 
 fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection, SchedulerError> {
     let timezone: Option<String> = col(row, "timezone")?;
+    let timezone_version: Option<String> = col(row, "timezone_version")?;
     let schedule_kind: String = col(row, "schedule_kind")?;
     let schedule: ScheduleKind = match schedule_kind.as_str() {
         "at" => projections_v1::schedule::At {
@@ -251,13 +296,13 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
         }
         .into(),
         "every" => projections_v1::schedule::Every {
-            every: optional_duration(col(row, "every_seconds")?),
+            every: optional_duration(col(row, "every_seconds")?, col(row, "every_nanos")?),
             starts_at: optional_timestamp(col(row, "every_starts_at")?),
         }
         .into(),
         "cron" => projections_v1::schedule::Cron {
             expr: require(col(row, "cron_expr")?, "cron schedule missing cron_expr")?,
-            timezone: optional_timezone(timezone),
+            timezone: optional_timezone(timezone, timezone_version),
         }
         .into(),
         "rrule" => {
@@ -266,7 +311,7 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
             projections_v1::schedule::RRule {
                 dtstart: optional_timestamp(col(row, "rrule_dtstart")?),
                 rrule: require(col(row, "rrule")?, "rrule schedule missing rrule")?,
-                timezone: optional_timezone(timezone),
+                timezone: optional_timezone(timezone, timezone_version),
                 rdate: rdate.iter().map(datetime_to_timestamp).collect(),
                 exdate: exdate.iter().map(datetime_to_timestamp).collect(),
             }
@@ -282,7 +327,7 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
                 col(row, "delivery_subject")?,
                 "nats_message delivery missing delivery_subject",
             )?,
-            ttl: optional_duration(col(row, "delivery_ttl_seconds")?),
+            ttl: optional_duration(col(row, "delivery_ttl_seconds")?, col(row, "delivery_ttl_nanos")?),
             source: col::<Option<String>>(row, "delivery_source_subject")?.map_or_else(MessageField::none, |subject| {
                 MessageField::some(projections_v1::delivery::nats_message::Source {
                     kind: Some(projections_v1::delivery::nats_message::LatestFromSubject { subject }.into()),
@@ -333,11 +378,14 @@ impl PostgresSchedulesProjection {
         &self,
         schedule_id: &ScheduleId,
     ) -> Result<Option<projections_v1::ScheduleProjection>, SchedulerError> {
-        let row = sqlx::query(SELECT_PROJECTION_BY_ID)
-            .bind(schedule_id.storage_key())
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|source| SchedulerError::kv_source("failed to read projected schedule", source))?;
+        let row = within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to read projected schedule",
+            sqlx::query(SELECT_PROJECTION_BY_ID)
+                .bind(schedule_id.storage_key())
+                .fetch_optional(&self.pool),
+        )
+        .await?;
         match row {
             Some(row) => projection_from_row(&row).map(Some),
             None => Ok(None),
@@ -352,11 +400,14 @@ impl PostgresSchedulesProjection {
         &self,
         owner: Option<crate::ScheduleOwner>,
     ) -> Result<Vec<projections_v1::ScheduleProjection>, SchedulerError> {
-        let rows = sqlx::query(SELECT_ALL_PROJECTIONS)
-            .bind(owner.map(crate::ScheduleOwner::key_prefix))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|source| SchedulerError::kv_source("failed to list projected schedules", source))?;
+        let rows = within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to list projected schedules",
+            sqlx::query(SELECT_ALL_PROJECTIONS)
+                .bind(owner.map(crate::ScheduleOwner::key_prefix))
+                .fetch_all(&self.pool),
+        )
+        .await?;
         let mut projections = Vec::with_capacity(rows.len());
         for row in &rows {
             // One corrupt row must not suppress every other schedule in the listing.
@@ -388,6 +439,11 @@ impl PostgresSchedulesProjection {
             ScheduleKind::Every(inner) => optional_datetime(&inner.starts_at)?,
             _ => None,
         };
+        let every_nanos: Option<i32> = match schedule {
+            ScheduleKind::Every(inner) => inner.every.as_option().map(|every| every.nanos),
+            _ => None,
+        };
+        let timezone_version = timezone_version(schedule);
         #[allow(clippy::type_complexity)]
         let (schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate): (
             &str,
@@ -445,6 +501,9 @@ impl PostgresSchedulesProjection {
             ),
         };
 
+        let DeliveryKind::NatsMessage(nats_message) = delivery;
+        let delivery_ttl_nanos = nats_message.ttl.as_option().map(|ttl| ttl.nanos);
+
         // Require message like schedule and delivery: the fold always sets all
         // three, so an absent one is malformed and must not silently round-trip as
         // an empty message (which would diverge from the NATS KV backend).
@@ -460,13 +519,14 @@ impl PostgresSchedulesProjection {
         };
         let message_headers = headers_to_json(message)?;
 
-        sqlx::query(
+        let statement = sqlx::query(
             "INSERT INTO schedules_projection ( \
                  schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
                  schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
                  delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
-                 message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at \
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) \
+                 message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at, \
+                 every_nanos, delivery_ttl_nanos, timezone_version \
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) \
              ON CONFLICT (schedule_id) DO UPDATE SET \
                  status = EXCLUDED.status, \
                  completed = EXCLUDED.completed, \
@@ -491,6 +551,9 @@ impl PostgresSchedulesProjection {
                  catchup_window_seconds = EXCLUDED.catchup_window_seconds, \
                  catchup_window_nanos = EXCLUDED.catchup_window_nanos, \
                  every_starts_at = EXCLUDED.every_starts_at, \
+                 every_nanos = EXCLUDED.every_nanos, \
+                 delivery_ttl_nanos = EXCLUDED.delivery_ttl_nanos, \
+                 timezone_version = EXCLUDED.timezone_version, \
                  updated_at = now()",
         )
         .bind(&projection.schedule_id)
@@ -517,59 +580,109 @@ impl PostgresSchedulesProjection {
         .bind(catchup_window.map(|window| window.seconds))
         .bind(catchup_window.map(|window| window.nanos))
         .bind(every_starts_at)
-        .execute(&self.pool)
+        .bind(every_nanos)
+        .bind(delivery_ttl_nanos)
+        .bind(timezone_version)
+        .execute(&self.pool);
+        within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to store projected job state",
+            statement,
+        )
         .await
         .map(|_| ())
-        .map_err(|source| SchedulerError::kv_source("failed to store projected job state", source))
     }
 
     pub async fn delete_projection(&self, schedule_id: &ScheduleId) -> Result<(), SchedulerError> {
-        sqlx::query("DELETE FROM schedules_projection WHERE schedule_id = $1")
-            .bind(schedule_id.storage_key())
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .map_err(|source| SchedulerError::kv_source("failed to delete projected job state", source))
+        within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to delete projected job state",
+            sqlx::query("DELETE FROM schedules_projection WHERE schedule_id = $1")
+                .bind(schedule_id.storage_key())
+                .execute(&self.pool),
+        )
+        .await
+        .map(|_| ())
     }
 
     pub async fn reconcile(&self, live_ids: &HashSet<ScheduleId>) -> Result<(), SchedulerError> {
         // `schedule_id <> ALL($1)` deletes every row absent from the folded state;
         // an empty array makes the predicate true for all rows, clearing the table.
         let ids: Vec<String> = live_ids.iter().map(ScheduleId::storage_key).collect();
-        sqlx::query("DELETE FROM schedules_projection WHERE schedule_id <> ALL($1)")
-            .bind(&ids)
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .map_err(|source| SchedulerError::kv_source("failed to reconcile schedules read model", source))
+        within(
+            POSTGRES_RECONCILE_TIMEOUT,
+            "failed to reconcile schedules read model",
+            sqlx::query("DELETE FROM schedules_projection WHERE schedule_id <> ALL($1)")
+                .bind(&ids)
+                .execute(&self.pool),
+        )
+        .await
+        .map(|_| ())
     }
 
     pub async fn read_checkpoint(&self) -> Result<u64, SchedulerError> {
-        let row = sqlx::query("SELECT last_event_sequence FROM jetstream_projection_checkpoint WHERE id = $1")
-            .bind(SCHEDULES_CHECKPOINT_ID)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|source| SchedulerError::kv_source("failed to read schedules read-model checkpoint", source))?;
-        let Some(row) = row else {
-            return Ok(0);
-        };
-        let sequence: i64 = row
-            .try_get("last_event_sequence")
-            .map_err(|source| SchedulerError::kv_source("failed to read schedules checkpoint column", source))?;
-        Ok(sequence.max(0) as u64)
+        self.read_position().await.map(|position| position.sequence)
     }
 
-    pub async fn write_checkpoint(&self, sequence: u64) -> Result<(), SchedulerError> {
-        sqlx::query(
-            "INSERT INTO jetstream_projection_checkpoint (id, last_event_sequence) \
-             VALUES ($1, $2) \
-             ON CONFLICT (id) DO UPDATE SET last_event_sequence = EXCLUDED.last_event_sequence",
+    pub(super) async fn read_position(&self) -> Result<ProjectionPosition, SchedulerError> {
+        let row: Option<(i64, Option<i64>)> = within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to read schedules read-model checkpoint",
+            sqlx::query_as(
+                "SELECT last_event_sequence, stream_created_at_nanos FROM jetstream_projection_checkpoint WHERE id = $1",
+            )
+            .bind(SCHEDULES_CHECKPOINT_ID)
+            .fetch_optional(&self.pool),
         )
-        .bind(SCHEDULES_CHECKPOINT_ID)
-        .bind(sequence as i64)
-        .execute(&self.pool)
+        .await?;
+        Ok(
+            row.map_or_else(ProjectionPosition::default, |(sequence, created)| ProjectionPosition {
+                sequence: sequence.max(0) as u64,
+                stream: created.map(EventStreamIdentity::from_nanos),
+            }),
+        )
+    }
+
+    /// Advances the checkpoint within the event stream it already counts.
+    pub async fn write_checkpoint(&self, sequence: u64) -> Result<(), SchedulerError> {
+        within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to write schedules read-model checkpoint",
+            sqlx::query(
+                "INSERT INTO jetstream_projection_checkpoint (id, last_event_sequence) \
+                 VALUES ($1, $2) \
+                 ON CONFLICT (id) DO UPDATE SET last_event_sequence = EXCLUDED.last_event_sequence",
+            )
+            .bind(SCHEDULES_CHECKPOINT_ID)
+            .bind(sequence as i64)
+            .execute(&self.pool),
+        )
         .await
         .map(|_| ())
-        .map_err(|source| SchedulerError::kv_source("failed to write schedules read-model checkpoint", source))
+    }
+
+    /// Records a finished rebuild and the event stream it folded.
+    pub(super) async fn write_rebuilt_checkpoint(
+        &self,
+        stream: EventStreamIdentity,
+        sequence: u64,
+    ) -> Result<(), SchedulerError> {
+        within(
+            POSTGRES_STATEMENT_TIMEOUT,
+            "failed to write schedules read-model checkpoint",
+            sqlx::query(
+                "INSERT INTO jetstream_projection_checkpoint (id, last_event_sequence, stream_created_at_nanos) \
+                 VALUES ($1, $2, $3) \
+                 ON CONFLICT (id) DO UPDATE SET \
+                     last_event_sequence = EXCLUDED.last_event_sequence, \
+                     stream_created_at_nanos = EXCLUDED.stream_created_at_nanos",
+            )
+            .bind(SCHEDULES_CHECKPOINT_ID)
+            .bind(sequence as i64)
+            .bind(stream.as_nanos())
+            .execute(&self.pool),
+        )
+        .await
+        .map(|_| ())
     }
 }
