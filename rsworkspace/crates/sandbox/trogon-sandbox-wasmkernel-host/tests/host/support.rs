@@ -136,6 +136,7 @@ impl Host {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         loop {
             match self.next()? {
+                (HostMessage::Started { id: of, .. }, _) if of == id => {}
                 (HostMessage::Output { id: of, stream }, bytes) if of == id => match stream {
                     OutputStream::Stdout => stdout.extend(bytes),
                     OutputStream::Stderr => stderr.extend(bytes),
@@ -145,6 +146,16 @@ impl Host {
                 }
                 (other, _) => return Err(format!("not an answer to the run: {other:?}").into()),
             }
+        }
+    }
+
+    /// Starts a request and returns once its process runs in the guest.
+    pub fn begin(&mut self, request: RunRequest) -> TestResult<u32> {
+        let id = request.id;
+        self.send(WorkerMessage::Run(request))?;
+        match self.next()?.0 {
+            HostMessage::Started { id: of, pid } if of == id => Ok(pid),
+            other => Err(format!("not started: {other:?}").into()),
         }
     }
 

@@ -1,3 +1,5 @@
+mod constants;
+
 use std::collections::BTreeMap;
 use std::process;
 use std::time::Duration;
@@ -5,6 +7,7 @@ use std::time::Duration;
 use trogon_sandbox_contract::EnvVarName;
 use trogon_sandbox_wasmkernel_protocol::{Command, Env, GuestPath, RequestId, TimeLimit, Who};
 
+use self::constants::SHELL;
 use super::*;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -28,7 +31,7 @@ fn arguments(args: &[&str]) -> TestResult<Vec<String>> {
         command: Command::new(argv)?,
         ..request(["true"])?
     })?;
-    let output = process::Command::new("/bin/sh").args(["-c", &script]).output()?;
+    let output = process::Command::new(SHELL).args(["-c", &script]).output()?;
     let text = String::from_utf8(output.stdout)?;
     Ok(text.split_terminator('\0').map(String::from).collect())
 }
@@ -71,7 +74,7 @@ fn a_variable_reaches_the_program_unchanged() -> TestResult {
         env,
         ..request(["/usr/bin/printenv", "V"])?
     })?;
-    let output = process::Command::new("/bin/sh").args(["-c", &script]).output()?;
+    let output = process::Command::new(SHELL).args(["-c", &script]).output()?;
     assert_eq!(String::from_utf8(output.stdout)?, format!("{value}\n"));
     Ok(())
 }

@@ -2,6 +2,7 @@
 
 mod constants;
 mod egress_policy_tests;
+mod public_network_tests;
 mod real_guest_tests;
 mod startup_tests;
 mod support;

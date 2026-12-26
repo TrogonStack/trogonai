@@ -8,7 +8,8 @@ use crate::{GuestPath, PayloadCarrier, ProtocolVersion, RequestId, RunRequest, W
 pub enum WorkerMessage {
     /// The first message, and only the first.
     Hello { version: ProtocolVersion },
-    /// Answered by any number of [`HostMessage::Output`](crate::HostMessage::Output) and one
+    /// Answered by [`HostMessage::Started`](crate::HostMessage::Started), any number of
+    /// [`HostMessage::Output`](crate::HostMessage::Output) and one
     /// [`HostMessage::Exited`](crate::HostMessage::Exited), or by an error.
     Run(RunRequest),
     /// Ends the run `id` and its process group. The run's own `Exited` is the answer. A run that has already ended,

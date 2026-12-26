@@ -111,6 +111,22 @@ fn the_ways_a_command_ends_are_told_apart() -> TestResult {
 
 #[test]
 #[ignore = "needs a wasmkernel kernel set: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
+fn a_run_ends_with_its_program_and_not_with_a_background_process() -> TestResult {
+    let folders = Folders::new()?;
+    let mut host = folders.start("state", &[])?;
+    let began = Instant::now();
+    let ran = host.run(root_sh("sleep 1234 & echo hi")?, b"")?;
+    assert_eq!(
+        (ran.exited.exit, ran.stdout.as_slice()),
+        (Exit::Status(0), b"hi\n".as_slice())
+    );
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    assert_eq!(host.sh("ps -o args | grep -c '[s]leep 1234'")?, "1\n");
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a wasmkernel kernel set: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
 fn a_time_limit_may_be_long_but_not_over_the_operators() -> TestResult {
     let folders = Folders::new()?;
     let with_limit = |seconds| -> TestResult<RunRequest> {
@@ -133,7 +149,7 @@ fn a_time_limit_may_be_long_but_not_over_the_operators() -> TestResult {
 fn commands_run_at_once_and_one_can_be_killed() -> TestResult {
     let folders = Folders::new()?;
     let mut host = folders.start("state", &["--max-running-per-sandbox", "2"])?;
-    host.send(WorkerMessage::Run(root_sh("echo up; sleep 1234; echo never")?))?;
+    let pid = host.begin(root_sh("echo up; sleep 1234; echo never")?)?;
     let (up, bytes) = host.next()?;
     let stream = OutputStream::Stdout;
     assert_eq!((up, bytes), (HostMessage::Output { id: RUN, stream }, b"up\n".to_vec()));
@@ -144,6 +160,12 @@ fn commands_run_at_once_and_one_can_be_killed() -> TestResult {
     };
     let ran = host.run(second.clone(), b"")?;
     assert_eq!((ran.exited.exit, ran.stdout), (Exit::Status(0), b"second\n".to_vec()));
+
+    let group = RunRequest {
+        id: OTHER,
+        ..root_sh(&format!("kill -0 -{pid} && echo there"))?
+    };
+    assert_eq!(host.run(group, b"")?.stdout, b"there\n");
 
     let again = WorkerMessage::Run(request(&["true"])?);
     assert_eq!(host.refused(again, vec![])?, ErrorCode::DuplicateId);
@@ -169,7 +191,7 @@ fn commands_run_at_once_and_one_can_be_killed() -> TestResult {
             id,
             ..request(&["sleep", "30"])?
         };
-        host.send(WorkerMessage::Run(sleep))?;
+        host.begin(sleep)?;
     }
     let third = RunRequest {
         id: RequestId::new(3),
@@ -407,7 +429,7 @@ fn the_end_of_stdin_ends_the_host_whatever_it_does() -> TestResult {
 
 #[test]
 #[ignore = "needs a wasmkernel kernel set: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
-fn the_guest_reaches_no_network() -> TestResult {
+fn the_guest_does_not_reach_this_machine() -> TestResult {
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     let port = listener.local_addr()?.port();
     // Connecting a UDP socket sends nothing; it only tells which address of this machine faces outward.
@@ -421,27 +443,11 @@ fn the_guest_reaches_no_network() -> TestResult {
     listener.set_nonblocking(true)?;
     let folders = Folders::new()?;
     let mut host = folders.start("state", &[])?;
-    for address in ["127.0.0.1", "10.0.2.2", "1.1.1.1", &own] {
-        let ran = host.run(
-            root_sh(&format!("echo hi | nc -w 3 {address} {port} && echo reached"))?,
-            b"",
-        )?;
-        assert!(
-            !String::from_utf8_lossy(&ran.stdout).contains("reached") || address == "1.1.1.1",
-            "{address}: {ran:?}"
-        );
+    for address in ["127.0.0.1", "10.0.2.2", &own] {
+        let reached = host.sh(&format!("echo hi | nc -w 3 {address} {port} && echo reached"))?;
+        assert_eq!(reached, "", "{address}");
     }
     assert!(listener.accept().is_err(), "the guest reached this machine");
-    for (what, script) in [
-        ("an address over TLS", "echo hi | nc -w 3 1.1.1.1 443 | wc -c"),
-        (
-            "a resolver of its own",
-            "nslookup -timeout=1 example.com 1.1.1.1 | grep -c '^Name:'",
-        ),
-        ("the guest's resolver", "nslookup example.com | grep -c '^Name:'"),
-    ] {
-        assert_eq!(host.sh(script)?, "0\n", "{what}");
-    }
     Ok(())
 }
 

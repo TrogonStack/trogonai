@@ -41,3 +41,15 @@ fn a_link_to_a_folder_is_refused() -> TestResult {
     assert!(matches!(opened, Err(PrivateDirError::NotADirectory(_))), "{opened:?}");
     Ok(())
 }
+
+#[test]
+fn a_folder_is_locked_for_as_long_as_its_host_holds_it() -> TestResult {
+    let parent = tempfile::tempdir()?;
+    let folder = PrivateDir::open(&parent.path().join("state"))?;
+    let held = folder.lock()?;
+    let second = folder.lock();
+    assert!(matches!(second, Err(PrivateDirError::InUse(_))), "{second:?}");
+    drop(held);
+    folder.lock()?;
+    Ok(())
+}

@@ -10,4 +10,6 @@ pub(crate) enum PrivateDirError {
     NotADirectory(PathBuf),
     #[error("{}: must belong to this account and be writable by no other", .0.display())]
     Shared(PathBuf),
+    #[error("{}: another host uses it", .0.display())]
+    InUse(PathBuf),
 }

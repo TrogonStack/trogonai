@@ -30,6 +30,7 @@ fn serve_on(args: &Args, link: &WorkerLink) -> Result<(), HostError> {
     let kernels = kernels::load(&args.kernels, &args.kernels_sha256)?;
     let cache_dir = PrivateDir::open(&args.cache_dir)?;
     let state_dir = PrivateDir::open(args.state_dir.as_deref().ok_or(HostError::NoStateDir)?)?;
+    let _held = state_dir.lock()?;
     let saved = match (&args.restore, &args.restore_sha256) {
         (Some(file), Some(expected)) => Some(saved_state::load(file, expected, args.memory_mib, &state_dir)?),
         _ => None,

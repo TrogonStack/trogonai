@@ -22,7 +22,7 @@ trogon-sandbox-wasmkernel-host \
 | Option | Default | Sets |
 | --- | --- | --- |
 | `--cache-dir` | required | Compiled kernel and prepared base, shared by the hosts of one account |
-| `--state-dir` | required | Saved states of this lease |
+| `--state-dir` | required | Saved states of this lease. The host holds an exclusive `flock` on the folder until it ends |
 | `--restore`, `--restore-sha256` | | Saved state to start from, and its digest |
 | `--cpus` | 2 | 1 to 16 |
 | `--memory-mib` | 512 | 256 to 4096. The guest's files live in this memory too |
@@ -54,8 +54,9 @@ Logs go to stderr. They hold the output of `--prepare`, and never a lease's comm
   status 1.
 - The quoted command, its variables and its `cwd` may take 64512 bytes together, since the guest receives them in one
   frame. Send more as stdin or as a file.
-- Each command starts in a fresh shell state. Programs a command leaves running in the background stay until the
-  sandbox ends. A time limit or a `kill` ends the command's process group.
+- Each command starts in a fresh shell state. A run ends with its program, also when a program it left in the
+  background still has the run's output open. That program stays until the sandbox ends, or until it writes to the output
+  nobody reads any more, which is a `SIGPIPE`. Give a background program output of its own. A time limit or a `kill` ends the command's process group.
 - Commands run as `user` or `root`, the two accounts wasmkernel offers. There is no terminal, and stdin is given whole
   when the command starts.
 - Output past the limit is dropped from the end, and each stream says so for itself. A worker that keeps the head and
@@ -66,7 +67,9 @@ Logs go to stderr. They hold the output of `--prepare`, and never a lease's comm
 
 ## Network
 
-The guest has no network: no connection and no name lookup leaves it. wasmkernel's `Egress::Policy` can hold a guest to
+The guest has no network: no connection and no name lookup leaves it. A program in the guest that connects to port 80 or
+443 can see the connect succeed, because wasmkernel's own network stack accepts there to read the name that is asked for
+and refuses after that. Nothing is sent on and nothing comes back. wasmkernel's `Egress::Policy` can hold a guest to
 one public host and port, but it refuses loopback, private and this machine's own addresses before the policy is asked,
 so it cannot reach an egress proxy that runs beside the sandbox. `tests/host/egress_policy_tests.rs` shows both. A list
 of allowed names is not offered either, since wasmkernel checks only the first request of a connection against it.
@@ -92,4 +95,5 @@ Hosts that start together on an empty cache each build it, and the last one to f
 WASMKERNEL_TEST_SET="$KERNELS" cargo test -p trogon-sandbox-wasmkernel-host --test host -- --ignored
 ```
 
-The tests in `egress_policy_tests` need the public network as well. Add `real_guest_tests` to leave them out.
+The tests in `egress_policy_tests` and `public_network_tests` need the public network as well, and fail without one. Add
+`real_guest_tests` to leave them out.

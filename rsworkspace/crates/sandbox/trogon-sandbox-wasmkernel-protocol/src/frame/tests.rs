@@ -88,6 +88,7 @@ fn every_message_survives_the_stream_and_frames_do_not_run_together() -> TestRes
             },
             vec![],
         ),
+        (HostMessage::Started { id, pid: 128 }, vec![]),
         (
             HostMessage::Output {
                 id,

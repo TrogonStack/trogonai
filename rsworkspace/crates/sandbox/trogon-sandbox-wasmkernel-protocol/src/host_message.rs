@@ -18,6 +18,12 @@ pub enum HostMessage {
         opened: Opened,
         capacities: Capacities,
     },
+    /// The run `id` has its process in the guest. `pid` is also the id of the process group the run's programs share
+    /// unless they leave it.
+    Started {
+        id: RequestId,
+        pid: u32,
+    },
     /// The frame's payload is the next bytes of one stream of the run `id`.
     Output {
         id: RequestId,

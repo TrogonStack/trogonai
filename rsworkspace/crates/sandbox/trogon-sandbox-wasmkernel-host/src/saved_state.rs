@@ -59,7 +59,7 @@ pub(crate) fn load(
 }
 
 fn load_copy(file: &Path, expected: &Digest, copy: &Path) -> Result<Snapshot, SavedStateError> {
-    let got = copy_hashed(&mut File::open(file)?, &mut File::create(copy)?)?;
+    let got = copy_hashed(&mut File::open(file)?, &mut File::create_new(copy)?)?;
     if got != *expected {
         return Err(SavedStateError::Digest {
             got,
@@ -103,3 +103,6 @@ fn copy_hashed(from: &mut impl Read, to: &mut impl Write) -> io::Result<Digest> 
         to.write_all(read)?;
     }
 }
+
+#[cfg(test)]
+mod tests;

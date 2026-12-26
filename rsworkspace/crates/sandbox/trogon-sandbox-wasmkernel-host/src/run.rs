@@ -2,7 +2,7 @@ use std::task::{Context, Poll};
 use std::thread;
 
 use trogon_sandbox_contract::OutputStream;
-use trogon_sandbox_wasmkernel_protocol::{Capacities, Exit, Exited, RunRequest, Who};
+use trogon_sandbox_wasmkernel_protocol::{Capacities, Exit, Exited, HostMessage, RunRequest, Who};
 use wasmkernel_sandbox::{Cmd, Limits, Sandbox};
 
 use crate::constants::OUTPUT_CHUNK_BYTES;
@@ -34,6 +34,7 @@ pub(crate) fn run(
     }
     let mut running = sandbox.spawn(cmd, Limits::time(request.time_limit_ms.as_duration()))?;
     let id = request.id;
+    link.send(HostMessage::Started { id, pid: running.pid() });
     let mut stdout = OutputForwarder::new(id, OutputStream::Stdout, running.take_stdout(), limit);
     let mut stderr = OutputForwarder::new(id, OutputStream::Stderr, running.take_stderr(), limit);
 

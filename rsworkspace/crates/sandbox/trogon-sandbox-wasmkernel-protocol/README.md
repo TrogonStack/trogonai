@@ -25,7 +25,7 @@ read `FramePrefix::body_bytes` more and call `Frame::decode`.
 
 | Worker message | Payload | Answer |
 | --- | --- | --- |
-| `run` | stdin | any number of `output`, then `exited` |
+| `run` | stdin | `started`, any number of `output`, then `exited` |
 | `kill` | | the run's own `exited`, with `interrupted` |
 | `read_file` | | `file`, with the content as payload |
 | `write_file` | content | `written` |
