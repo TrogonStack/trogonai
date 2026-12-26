@@ -953,7 +953,7 @@ dependencies = [
  "nkeys",
  "pin-project",
  "portable-atomic",
- "rand 0.10.1",
+ "rand 0.10.5",
  "regex",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -1353,7 +1353,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.2",
  "shlex 2.0.1",
- "syn 2.0.118",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -2868,6 +2868,15 @@ dependencies = [
 
 [[package]]
 name = "cranelift-assembler-x64"
+version = "0.135.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e47c69ebe7c131d863ea4c02108172896eda698e6c6860209d87bf99a2ab9b6"
+dependencies = [
+ "cranelift-assembler-x64-meta 0.135.12",
+]
+
+[[package]]
+name = "cranelift-assembler-x64"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0487d91decce9a2d7e0ea1ed15462b15e446de12f5c425812c7aa5e35fe72217"
@@ -2882,6 +2891,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "504fd50d95541c53f68aa8d362971b5820e127e743ee88ef17d0db34cb3b89e2"
 dependencies = [
  "cranelift-srcgen 0.123.25",
+]
+
+[[package]]
+name = "cranelift-assembler-x64-meta"
+version = "0.135.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4454f050afe9e7ffed5e8ccd672fed5a5a1ed1b23276f0c67d24387321ad65d2"
+dependencies = [
+ "cranelift-srcgen 0.135.12",
 ]
 
 [[package]]
@@ -2904,12 +2922,22 @@ dependencies = [
 
 [[package]]
 name = "cranelift-bforest"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4439be9aa2867bcef9effa83a265f550763a37b2cf4ad560c7bc41cbda947a48"
+dependencies = [
+ "cranelift-entity 0.135.10",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "cranelift-bforest"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6dc667f64a03015c29c0e7d4c20837b4d2a353354fa56dc8da7c3b026ad56e4"
 dependencies = [
  "cranelift-entity 0.138.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -2924,13 +2952,24 @@ dependencies = [
 
 [[package]]
 name = "cranelift-bitset"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9913a7776903ccf6a3172633f59a0d6da2b428ec631c4b999a4b7401efdca1a7"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "cranelift-bitset"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d35c0205801aea47b2040cb7f546ebef04eaaa9bf739e18130ff245ad0d1f58"
 dependencies = [
  "serde",
  "serde_derive",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -2962,6 +3001,37 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffc88c2b684ca7df2ed79fa42b38a983e4d3632ee9d57bc2a389f69fc7ff9348"
+dependencies = [
+ "bumpalo",
+ "cranelift-assembler-x64 0.135.12",
+ "cranelift-bforest 0.135.10",
+ "cranelift-bitset 0.135.10",
+ "cranelift-codegen-meta 0.135.10",
+ "cranelift-codegen-shared 0.135.12",
+ "cranelift-control 0.135.12",
+ "cranelift-entity 0.135.10",
+ "cranelift-isle 0.135.10",
+ "gimli 0.33.0",
+ "hashbrown 0.17.1",
+ "libm",
+ "log",
+ "postcard",
+ "pulley-interpreter 48.0.10",
+ "regalloc2 0.15.3",
+ "rustc-hash 2.1.2",
+ "serde",
+ "serde_derive",
+ "sha2 0.10.9",
+ "smallvec",
+ "target-lexicon",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "cranelift-codegen"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12e2ddbf249ae2d83eeba9ede2d630e3fe4ab52b8ed457f48b0f42837db2acdd"
@@ -2988,7 +3058,7 @@ dependencies = [
  "sha2 0.10.9",
  "smallvec",
  "target-lexicon",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -3002,6 +3072,19 @@ dependencies = [
  "cranelift-srcgen 0.123.25",
  "heck",
  "pulley-interpreter 36.0.25",
+]
+
+[[package]]
+name = "cranelift-codegen-meta"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df667a6e48506af68c087cebee157bfe69e04d78df83e243025ce6473a538fcd"
+dependencies = [
+ "cranelift-assembler-x64-meta 0.135.12",
+ "cranelift-codegen-shared 0.135.12",
+ "cranelift-srcgen 0.135.12",
+ "heck",
+ "pulley-interpreter 48.0.10",
 ]
 
 [[package]]
@@ -3025,6 +3108,12 @@ checksum = "e712567a1795e1cf84005718af629a1eb9ca366088150c5f6a151109c4316d84"
 
 [[package]]
 name = "cranelift-codegen-shared"
+version = "0.135.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd40b8bc093a0e602e96007dfb922d667030a750244dbb090f9eb04016f5d476"
+
+[[package]]
+name = "cranelift-codegen-shared"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "041df7e0b0d62718eae8fc7f3760e8fe0a4f5f5d22742e10af69ea657048f6d9"
@@ -3034,6 +3123,15 @@ name = "cranelift-control"
 version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c5e4a8a1a607fe4a2d8c31a888437ce04253ef5b1f61dc20c71a301ccaf0af15"
+dependencies = [
+ "arbitrary",
+]
+
+[[package]]
+name = "cranelift-control"
+version = "0.135.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f433530f5a1d466da7c142745460ca58730157b621d854e3b6e5362024b6961"
 dependencies = [
  "arbitrary",
 ]
@@ -3060,6 +3158,18 @@ dependencies = [
 
 [[package]]
 name = "cranelift-entity"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e9e591820d13f0671f879602ff29b241ea8b1dd54a386acbcbf4c3787f41af0"
+dependencies = [
+ "cranelift-bitset 0.135.10",
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "cranelift-entity"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92b8d61e08826cd7184396a2a0243841939493125ac7c7197b5a5c177bf596d6"
@@ -3067,7 +3177,7 @@ dependencies = [
  "cranelift-bitset 0.138.2",
  "serde",
  "serde_derive",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -3077,6 +3187,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa154eb26ead0d8981b9693710b18bd4ff1b39ec67fb51349c28b7b8ec1fe13f"
 dependencies = [
  "cranelift-codegen 0.123.25",
+ "log",
+ "smallvec",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-frontend"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b00cf9b20096b09b3499d19f82cca658c13c6988ecbc54881caf12a2f01b2f8c"
+dependencies = [
+ "cranelift-codegen 0.135.10",
+ "hashbrown 0.17.1",
  "log",
  "smallvec",
  "target-lexicon",
@@ -3103,6 +3226,12 @@ checksum = "6755c35042de9d417cec58c2f435e3d778537d713fae6aee957ae28cc5f7f9ff"
 
 [[package]]
 name = "cranelift-isle"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c9fc3f2d35b0b5879107b4c83246e3dfb93bf678e0c68f74f7bd9b7001f7a06"
+
+[[package]]
+name = "cranelift-isle"
 version = "0.138.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2979ad82be7544eac09e1390588a954c874052bd506469baa79a53fb264b0cd"
@@ -3114,6 +3243,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce490aaedd84425541fa263ed5d42249273a66681599f6bb931d055aa1ddbf"
 dependencies = [
  "cranelift-codegen 0.123.25",
+ "libc",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-native"
+version = "0.135.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c41c07ce15db19296c5ee3bed3019ec95bf2d773fbb28e73bdcb7fbc6ef9196"
+dependencies = [
+ "cranelift-codegen 0.135.10",
  "libc",
  "target-lexicon",
 ]
@@ -3135,6 +3275,12 @@ name = "cranelift-srcgen"
 version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5bafd582ee2897dd8455395fe2454912659fc61dccde0c8f54420fc1323ed7ee"
+
+[[package]]
+name = "cranelift-srcgen"
+version = "0.135.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c69d2f8978c83c433dd156570a5511469bd0df0d70767fee51322c3a838c0b5"
 
 [[package]]
 name = "cranelift-srcgen"
@@ -4438,7 +4584,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee93edf3c501f0035bbeffeccfed0b79e14c311f12195ec0e661e114a0f60da4"
 dependencies = [
  "portable-atomic",
- "rand 0.10.1",
+ "rand 0.10.5",
  "web-time",
 ]
 
@@ -4997,7 +5143,7 @@ dependencies = [
  "google-cloud-wkt",
  "http",
  "pin-project",
- "rand 0.10.1",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5729,7 +5875,7 @@ dependencies = [
  "mshv-ioctls",
  "oci-spec",
  "page_size",
- "rand 0.10.1",
+ "rand 0.10.5",
  "rust-embed",
  "serde",
  "serde_json",
@@ -7400,7 +7546,7 @@ checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
  "num-integer",
  "num-traits",
- "rand 0.10.1",
+ "rand 0.10.5",
  "rand_core 0.10.1",
 ]
 
@@ -7667,6 +7813,9 @@ version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.0",
  "memchr",
 ]
 
@@ -7709,7 +7858,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "quick-xml",
- "rand 0.10.1",
+ "rand 0.10.5",
  "reqwest 0.13.4",
  "rustls-pki-types",
  "serde",
@@ -8070,7 +8219,7 @@ dependencies = [
  "delegate",
  "futures",
  "log",
- "rand 0.10.1",
+ "rand 0.10.5",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
@@ -8974,6 +9123,18 @@ dependencies = [
 
 [[package]]
 name = "pulley-interpreter"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f153f8d747fe1a04a7323d84963bd99a609f41391357da9d35f1965fb2c58b7"
+dependencies = [
+ "cranelift-bitset 0.135.10",
+ "log",
+ "pulley-macros 48.0.10",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "pulley-interpreter"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3a1d8047611b10c383d1b0011ce2088fc520f3d1875c6d8687d41da6146ab26"
@@ -8981,7 +9142,7 @@ dependencies = [
  "cranelift-bitset 0.138.2",
  "log",
  "pulley-macros 51.0.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -8989,6 +9150,17 @@ name = "pulley-macros"
 version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d40e4561f6209701cfe5432cf996841fe7a797e108c1e5dffa1f38afa24db102"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
+name = "pulley-macros"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90dd329c9c89b9d4cea5803db3399f34f122e93d43549058caf46f5a7d4406ec"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9064,7 +9236,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.4",
  "lru-slab",
- "rand 0.10.1",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash 2.1.2",
@@ -9141,9 +9313,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.1"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2e8e8bcc7961af1fdac401278c6a831614941f6164ee3bf4ce61b7edb162207"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.4",
@@ -9610,7 +9782,7 @@ dependencies = [
  "pastey",
  "percent-encoding",
  "pin-project-lite",
- "rand 0.10.1",
+ "rand 0.10.5",
  "reqwest 0.13.4",
  "rmcp-macros",
  "schemars 1.2.3",
@@ -9746,7 +9918,7 @@ dependencies = [
  "pkcs5",
  "pkcs8 0.11.0",
  "polyval",
- "rand 0.10.1",
+ "rand 0.10.5",
  "rand_core 0.10.1",
  "russh-cryptovec",
  "russh-util",
@@ -11095,7 +11267,7 @@ dependencies = [
  "log",
  "md-5",
  "memchr",
- "rand 0.10.1",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -11566,7 +11738,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -11888,7 +12060,7 @@ dependencies = [
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",
- "tungstenite",
+ "tungstenite 0.29.0",
 ]
 
 [[package]]
@@ -13783,6 +13955,7 @@ dependencies = [
  "trogon-sandbox-virtax-worker",
  "trogon-sandbox-volumes",
  "trogon-sandbox-wasmcloud-worker",
+ "trogon-sandbox-wasmkernel-worker",
 ]
 
 [[package]]
@@ -15273,6 +15446,65 @@ dependencies = [
  "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wat",
+]
+
+[[package]]
+name = "trogon-sandbox-wasmkernel-host"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "hex",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-wasmkernel-protocol",
+ "trogon-std",
+ "wasmkernel-sandbox",
+]
+
+[[package]]
+name = "trogon-sandbox-wasmkernel-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogon-sandbox-contract",
+]
+
+[[package]]
+name = "trogon-sandbox-wasmkernel-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "futures",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "trogon-nats",
+ "trogon-sandbox-conformance",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-file-ops",
+ "trogon-sandbox-observability",
+ "trogon-sandbox-protocol",
+ "trogon-sandbox-wasmkernel-protocol",
+ "trogon-std",
+ "uuid",
 ]
 
 [[package]]
@@ -17402,6 +17634,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.5",
+ "sha1 0.11.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "twilight-gateway"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -17517,7 +17765,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "947dde63b6d514cc5e044edad4e0ca7261afd1099d16c83d942cb2b2f348689c"
 dependencies = [
- "rand 0.10.1",
+ "rand 0.10.5",
  "web-time",
 ]
 
@@ -18063,6 +18311,16 @@ dependencies = [
 
 [[package]]
 name = "wasm-encoder"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebaca0b540bdb15d195ff34fb23074255948708b8916a11a339ba4513dc61906"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.254.2",
+]
+
+[[package]]
+name = "wasm-encoder"
 version = "0.258.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f64765e43c000fae008a48db8b288e175e237fc9ce20a26586836878c1bee89f"
@@ -18089,6 +18347,18 @@ checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
 dependencies = [
  "leb128fmt",
  "wasmparser 0.264.0",
+]
+
+[[package]]
+name = "wasm-metadata"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d1880dd9a848aa68f387966256c34ad49abb4607e3cfa35720d2723d0591cd3"
+dependencies = [
+ "anyhow",
+ "indexmap 2.14.0",
+ "wasm-encoder 0.254.2",
+ "wasmparser 0.254.2",
 ]
 
 [[package]]
@@ -18171,6 +18441,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmkernel"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2fd97029aeb44b1edb4c70ce0f8b83f8428993bafc39a6bd5904180c6ad481b4"
+dependencies = [
+ "flate2",
+ "libc",
+ "mio",
+ "rustls",
+ "serde_json",
+ "sha2 0.10.9",
+ "tungstenite 0.30.0",
+ "ureq",
+ "wasmkernel-lane",
+ "wasmtime 48.0.10",
+ "webpki-roots",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "wasmkernel-lane"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab62a28ef7e9c2b0cc4589cdda1d05bd4df8c2024749de95a5a24548a096fa5a"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "wasmkernel-sandbox"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e81a6b87768f8f305fe8f39903673bc43e4c59b293688f5b8894b7f08a94f842"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "sha2 0.10.9",
+ "tracing",
+ "wasmkernel",
+]
+
+[[package]]
 name = "wasmparser"
 version = "0.236.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18188,6 +18500,19 @@ name = "wasmparser"
 version = "0.252.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3eb099dcadcde5be9eef55e3a337128efd4e44b4c93122487e4d2e4e1c6627c"
+dependencies = [
+ "bitflags 2.13.0",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.0",
+ "semver",
+ "serde",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5ff8685b587722894b6f25958fc608d315b93b8d23647bfb567664e7006d757"
 dependencies = [
  "bitflags 2.13.0",
  "hashbrown 0.17.1",
@@ -18248,6 +18573,17 @@ dependencies = [
 
 [[package]]
 name = "wasmprinter"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b03c8f270f3f384f70f42869b5ff7f6253fe4f0aa8590f7edd332c1943e5f51"
+dependencies = [
+ "anyhow",
+ "termcolor",
+ "wasmparser 0.254.2",
+]
+
+[[package]]
+name = "wasmprinter"
 version = "0.263.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b40c3aedc383a68866a7bae302578765c3f05c9e11ea6d242e5cc450f8300a26"
@@ -18299,6 +18635,45 @@ dependencies = [
 
 [[package]]
 name = "wasmtime"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f47e5ae0d077a8415d626b028a1701fd4d4b3ed4d57e21a0b5daefe99ae81f1"
+dependencies = [
+ "addr2line",
+ "async-trait",
+ "bitflags 2.13.0",
+ "bumpalo",
+ "cc",
+ "futures",
+ "libc",
+ "log",
+ "mach2 0.6.0",
+ "memfd",
+ "object 0.39.1",
+ "once_cell",
+ "postcard",
+ "pulley-interpreter 48.0.10",
+ "rayon",
+ "rustix 1.1.6",
+ "serde",
+ "serde_derive",
+ "smallvec",
+ "target-lexicon",
+ "wasmparser 0.254.2",
+ "wasmtime-environ 48.0.10",
+ "wasmtime-internal-component-macro 48.0.10",
+ "wasmtime-internal-core 48.0.10",
+ "wasmtime-internal-cranelift 48.0.10",
+ "wasmtime-internal-fiber 48.0.10",
+ "wasmtime-internal-jit-debug 48.0.10",
+ "wasmtime-internal-jit-icache-coherence 48.0.10",
+ "wasmtime-internal-unwinder 48.0.10",
+ "wasmtime-internal-versioned-export-macros 48.0.10",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "165b619af78c258e1b1b33c3699ec415d04ca6ef99de1c917b624cb67192b21b"
@@ -18338,11 +18713,11 @@ dependencies = [
  "wasmtime-internal-cache",
  "wasmtime-internal-component-macro 51.0.2",
  "wasmtime-internal-component-util 51.0.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
  "wasmtime-internal-cranelift 51.0.2",
- "wasmtime-internal-fiber",
- "wasmtime-internal-jit-debug",
- "wasmtime-internal-jit-icache-coherence",
+ "wasmtime-internal-fiber 51.0.2",
+ "wasmtime-internal-jit-debug 51.0.2",
+ "wasmtime-internal-jit-icache-coherence 51.0.2",
  "wasmtime-internal-unwinder 51.0.2",
  "wasmtime-internal-versioned-export-macros 51.0.2",
  "wasmtime-internal-winch 51.0.2",
@@ -18378,6 +18753,37 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-environ"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "956c03e93a68f39d8fb93b5b72885e327b38249272b14cac7a968804f5bad49f"
+dependencies = [
+ "anyhow",
+ "cpp_demangle",
+ "cranelift-bforest 0.135.10",
+ "cranelift-bitset 0.135.10",
+ "cranelift-entity 0.135.10",
+ "gimli 0.33.0",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.0",
+ "log",
+ "object 0.39.1",
+ "postcard",
+ "rustc-demangle",
+ "semver",
+ "serde",
+ "serde_derive",
+ "sha2 0.10.9",
+ "smallvec",
+ "target-lexicon",
+ "wasm-encoder 0.254.2",
+ "wasmparser 0.254.2",
+ "wasmprinter 0.254.2",
+ "wasmtime-internal-component-util 48.0.10",
+ "wasmtime-internal-core 48.0.10",
+]
+
+[[package]]
+name = "wasmtime-environ"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a72b22c8b5e3cfb6de7e4350a8e6be6a36142be59c04dd89d35e5c9cb541c3dc"
@@ -18403,7 +18809,7 @@ dependencies = [
  "wasmparser 0.263.0",
  "wasmprinter 0.263.0",
  "wasmtime-internal-component-util 51.0.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
 ]
 
 [[package]]
@@ -18452,6 +18858,21 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-component-macro"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8009a83c6e6f98392e288d5c4a45f85a71076f6ba34af70e3f23d79f2133c047"
+dependencies = [
+ "anyhow",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+ "wasmtime-internal-component-util 48.0.10",
+ "wasmtime-internal-wit-bindgen 48.0.10",
+ "wit-parser 0.254.2",
+]
+
+[[package]]
+name = "wasmtime-internal-component-macro"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f3e4eda7c8cf1a119232ef35adb158ddf3aaf181ac42aa457fab86c67aaf0bb"
@@ -18473,9 +18894,26 @@ checksum = "877198447cfd4fdb60e28be1fefe012ef52432118217a16ddda341930d7dfde7"
 
 [[package]]
 name = "wasmtime-internal-component-util"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59133f8e0df9cb35ed819c3aad45ca3c5984267ec0a38e9c463d2bfadea01988"
+
+[[package]]
+name = "wasmtime-internal-component-util"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c5b4b88e8c53744298cd8f3f1a527fe0126442aa6ee433ecf35a6aab401d273a"
+
+[[package]]
+name = "wasmtime-internal-core"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1463b7c70e14ab1db19709f29f298affc1f0ea50ea59b519d8aec8a6f5a56453"
+dependencies = [
+ "hashbrown 0.17.1",
+ "libm",
+ "serde",
+]
 
 [[package]]
 name = "wasmtime-internal-core"
@@ -18518,6 +18956,32 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-cranelift"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb"
+dependencies = [
+ "cranelift-codegen 0.135.10",
+ "cranelift-control 0.135.12",
+ "cranelift-entity 0.135.10",
+ "cranelift-frontend 0.135.10",
+ "cranelift-native 0.135.10",
+ "gimli 0.33.0",
+ "itertools 0.14.0",
+ "log",
+ "object 0.39.1",
+ "pulley-interpreter 48.0.10",
+ "smallvec",
+ "target-lexicon",
+ "thiserror 2.0.21",
+ "wasmparser 0.254.2",
+ "wasmtime-environ 48.0.10",
+ "wasmtime-internal-core 48.0.10",
+ "wasmtime-internal-unwinder 48.0.10",
+ "wasmtime-internal-versioned-export-macros 48.0.10",
+]
+
+[[package]]
+name = "wasmtime-internal-cranelift"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01e6eaed3059fea35b8b8084b56712a7065e93f8820e9071536e7a14124f38c4"
@@ -18537,9 +19001,23 @@ dependencies = [
  "thiserror 2.0.21",
  "wasmparser 0.263.0",
  "wasmtime-environ 51.0.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
  "wasmtime-internal-unwinder 51.0.2",
  "wasmtime-internal-versioned-export-macros 51.0.2",
+]
+
+[[package]]
+name = "wasmtime-internal-fiber"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291"
+dependencies = [
+ "cc",
+ "libc",
+ "rustix 1.1.6",
+ "wasmtime-environ 48.0.10",
+ "wasmtime-internal-versioned-export-macros 48.0.10",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -18558,6 +19036,16 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-debug"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e380afb5a32fdb509c2eecd8ab55e8203db6487770738ef96c216fef5ff76aa"
+dependencies = [
+ "cc",
+ "wasmtime-internal-versioned-export-macros 48.0.10",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-debug"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87ec0a8c7a4121d880defef126b091f90c1457ad8c2a6b6c02c3a7171ee4740f"
@@ -18570,12 +19058,23 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e944d8cec74d9e20db5a874cbc82e1174bf78d1dc092dbf6d79048ff41abfdf"
+dependencies = [
+ "libc",
+ "wasmtime-internal-core 48.0.10",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-icache-coherence"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7609c548a9c36113f7078b1f18854cb1ea36b013c7ac30db16f4c6d0b61c4150"
 dependencies = [
  "libc",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
  "windows-sys 0.61.2",
 ]
 
@@ -18608,6 +19107,18 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-unwinder"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef8cc822d036e5366d9e458cc918f75e08d2faa24115c75ac5f791b45f1c36d"
+dependencies = [
+ "cranelift-codegen 0.135.10",
+ "log",
+ "object 0.39.1",
+ "wasmtime-environ 48.0.10",
+]
+
+[[package]]
+name = "wasmtime-internal-unwinder"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bca6825e6ab5096fd293dcfc5d7688fa748ac461bcf5291521b031a8d077095e"
@@ -18623,6 +19134,17 @@ name = "wasmtime-internal-versioned-export-macros"
 version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "039ac1c274e574c3a302d8404b632a64cd477113fdc616966723be46957530ad"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
+name = "wasmtime-internal-versioned-export-macros"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb0a732411dc5a84d071df6f8d773cb84338e4c4cb2dbd21bcc4ccd70754df30"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -18689,6 +19211,20 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-wit-bindgen"
+version = "48.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5bc8a4ec2e822054d35c7e5ec800c4a33a3d4199a682a5114ce71e6f63e0de45"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.0",
+ "heck",
+ "indexmap 2.14.0",
+ "wit-component 0.254.2",
+ "wit-parser 0.254.2",
+]
+
+[[package]]
+name = "wasmtime-internal-wit-bindgen"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a9d0d7fde4493175c4f568eddd92d5a2243569d504a076683dadfd7f9a2e8a5d"
@@ -18712,7 +19248,7 @@ dependencies = [
  "bytes",
  "futures",
  "libc",
- "rand 0.10.1",
+ "rand 0.10.5",
  "rustix 1.1.6",
  "rustix-linux-procfs",
  "thiserror 2.0.21",
@@ -19160,7 +19696,7 @@ dependencies = [
  "thiserror 2.0.21",
  "wasmparser 0.263.0",
  "wasmtime-environ 51.0.2",
- "wasmtime-internal-core",
+ "wasmtime-internal-core 51.0.2",
  "wasmtime-internal-cranelift 51.0.2",
 ]
 
@@ -19696,6 +20232,25 @@ dependencies = [
 
 [[package]]
 name = "wit-component"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c96b3cea6838dbea55173baa56991fcb087896c321b0a770db201e5a0bd3506"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.0",
+ "indexmap 2.14.0",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "wasm-encoder 0.254.2",
+ "wasm-metadata 0.254.2",
+ "wasmparser 0.254.2",
+ "wit-parser 0.254.2",
+]
+
+[[package]]
+name = "wit-component"
 version = "0.263.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4189bd180353b942b788715519dff886517b540e648c6f6e5129f57429945bf7"
@@ -19748,6 +20303,25 @@ dependencies = [
  "serde_json",
  "unicode-xid",
  "wasmparser 0.236.1",
+]
+
+[[package]]
+name = "wit-parser"
+version = "0.254.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22672d61bfb9df46a16b46ce38522293aee1cc4749fc84a3464ce4083b3d5fd6"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.1",
+ "id-arena",
+ "indexmap 2.14.0",
+ "log",
+ "semver",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "unicode-ident",
+ "wasmparser 0.254.2",
 ]
 
 [[package]]
