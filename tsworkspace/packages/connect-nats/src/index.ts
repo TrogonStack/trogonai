@@ -3,3 +3,4 @@ export { resolveSubject, selectEncoding, validateRoutes, type RoutingOptions } f
 export type { Encoding, WireOptions } from './wire.js';
 export { createNatsTransport, type NatsTransportOptions } from './transport.js';
 export { registerNatsService, type NatsServiceOptions } from './responder.js';
+export { registerNatsRoutes } from './router.js';

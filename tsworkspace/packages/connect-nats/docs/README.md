@@ -8,6 +8,8 @@
 
 - [Call a service over NATS](how-to/call-a-service.md)
 - [Serve a Connect implementation on NATS](how-to/serve-a-service.md)
+- [Forward Connect, gRPC and gRPC-Web calls](how-to/forward-http.md)
+- [Run the package tests](how-to/test-the-package.md)
 
 ## Reference
 

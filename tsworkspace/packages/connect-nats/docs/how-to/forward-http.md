@@ -1,0 +1,46 @@
+# Forward Connect, gRPC and gRPC-Web calls to NATS
+
+Use an HTTP gateway when callers already use Connect, gRPC or gRPC-Web.
+The gateway needs a NATS.js `connection`, the generated service descriptor
+and a running [NATS responder](serve-a-service.md).
+
+## Register the public methods
+
+Pass only the methods that HTTP callers may use. This example exposes
+`Say` and `Watch` on the unannotated `EchoService` used by the direct client.
+
+```ts
+import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { registerNatsRoutes } from '@trogonstack/connect-nats';
+
+const handler = connectNodeAdapter({
+  routes(router) {
+    registerNatsRoutes(router, [EchoService.method.say, EchoService.method.watch], {
+      connection,
+      subjectPrefix: 'example.echo.v1',
+      allowedHeaders: ['x-request-id'],
+      timeoutMs: 10_000,
+    });
+  },
+});
+```
+
+The gateway prepares the selected methods at registration. It rejects
+duplicate HTTP paths and checks for NATS subject collisions across
+registrations on the same router and connection. New methods stay private
+until added to the list.
+
+## Mount the handler
+
+Use the HTTP server's authentication and authorization middleware. Only
+allow metadata that callers may supply. Mount `handler` on an HTTP/2
+server for gRPC. The Connect adapter handles HTTP framing, trailers and
+stream completion. The gateway forwards the remaining deadline, capped
+by an explicit `timeoutMs`, and releases the inbox on HTTP cancellation.
+
+Call `Say` with an existing client. The HTTP path is
+`/example.echo.v1.EchoService/Say`. With the prefix above the gateway
+publishes to `example.echo.v1.EchoService.Say` and returns the responder's
+message to the HTTP caller.
+
+[How the HTTP path and NATS subject differ](../explanation/subject-names.md)
