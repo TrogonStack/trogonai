@@ -169,6 +169,9 @@ fn worker_futures_stay_small_on_the_stack() {
         ),
     ];
     for (name, bytes) in sizes {
-        assert!(bytes < ENTRY_FUTURE_LIMIT, "{name} future is {bytes} bytes");
+        assert!(
+            bytes < crate::constants::ENTRY_FUTURE_LIMIT,
+            "{name} future is {bytes} bytes"
+        );
     }
 }

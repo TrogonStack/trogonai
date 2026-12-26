@@ -29,10 +29,6 @@ use crate::prompt::task_prompt;
 #[cfg(test)]
 mod tests;
 
-/// Largest future a worker entry point may put on its caller's stack (#2536).
-#[cfg(test)]
-pub(crate) const ENTRY_FUTURE_LIMIT: usize = 4 * 1024;
-
 /// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
 #[derive(Debug, thiserror::Error)]
 #[error("the task's ACP client ended ({0}); agent updates can no longer be received")]

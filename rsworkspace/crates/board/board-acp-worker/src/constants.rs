@@ -2,6 +2,10 @@ use std::time::Duration;
 
 use acp_nats::nats::AcpStream;
 
+/// Largest future a worker entry point may put on its caller's stack (#2536).
+#[cfg(test)]
+pub(crate) const ENTRY_FUTURE_LIMIT: usize = 4 * 1024;
+
 pub(crate) const LIVE_RUN_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Pause after a failed claim or a lost lease before claiming again.
