@@ -128,7 +128,8 @@ Board's NATS subjects combine the protobuf package and RPC name, as in
 caller's reply inbox and marks its final reply with `Board-Stream-End: true`.
 Check `Nats-Service-Error-Code` first because a failure can also end the
 stream. The [Console transport proposal](../research/console/board-sdk.md)
-describes how a client could read these conventions from protobuf options.
+derives subjects from protobuf options and keeps Board's completion header
+in the Board integration.
 
 An optional TypeScript mount adapts the SDK Backend interface to the Rust
 gateway. The host runs connector callbacks and polls native inbox and

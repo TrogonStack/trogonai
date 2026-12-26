@@ -46,86 +46,103 @@ Console selects the transport when it creates the client for a session.
 The TypeScript examples illustrate the proposed NATS APIs. Here
 `httpOptions` includes the Console's existing same-origin fetch and session
 interceptors. `connection` is an authenticated NATS connection for the
-selected tenant. Connect passes a method descriptor to the transport
-on every call, so the application supplies `BoardService` only once.
+selected tenant. Both clients use the same generated service descriptor.
 
 ```ts
-import { createClient, type Transport } from '@connectrpc/connect'
+import { createClient } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { board } from '@trogonai/proto'
 import { createNatsTransport } from '@trogonstack/connect-nats'
 
-const transport: Transport = useNats
-  ? createNatsTransport({ connection })
-  : createConnectTransport(httpOptions)
-
-const client = createClient(board.BoardService, transport)
+const service = board.BoardService
+const httpClient = createClient(service, createConnectTransport(httpOptions))
+const client = useNats
+  ? createClient(service, createNatsTransport({ connection }))
+  : httpClient
 ```
 
 Connect's `Transport` is the TypeScript interface that the client calls.
-On the NATS path the adapter translates method descriptors into the
-existing [protobuf RPC binding](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md).
-The broker carries NATS messages with protobuf payloads. The Board server
-continues to handle the same NATS subjects without decoding HTTP frames.
+The proposed package has one job. It automatically maps ConnectRPC and
+gRPC operations to NATS request/reply using protobuf method descriptors.
+The Console chooses its client, supplies the connection and handles sign-in.
 
 | Package | Responsibility |
 | --- | --- |
 | Existing `@trogonai/proto` | Generated protobuf messages and service descriptors |
 | Existing `@connectrpc/connect` | Typed client, `Transport`, call options, interceptor contracts and `ConnectError` |
 | Existing `@connectrpc/connect-web` | Connect protocol over HTTP in the browser |
-| Proposed `@trogonstack/connect-nats` | Reusable Connect `Transport` that derives NATS RPCs from protobuf descriptors and Trogon NATS micro options |
+| Proposed `@trogonstack/connect-nats` | Automatic ConnectRPC and gRPC mapping to NATS, exposed to TypeScript through Connect's `Transport` |
 | Proposed `@trogonai/nats` | Native subscriptions, publishing and access to NATS messages for application events |
 
-### How the transport reads the contract
+### What the package maps automatically
 
-Connect passes a protobuf method descriptor to `unary()` or `stream()`.
-The transport reads `method.input` and `method.output` for the codecs,
-`method.methodKind` for streaming and `method.name` for the wire name.
-For example, `client.getBoard({ boardId })` identifies the RPC `GetBoard`.
+A Connect client passes a protobuf method descriptor to `unary()` or
+`stream()`. A gRPC adapter can look up the same descriptor by the full
+RPC path, such as `/example.echo.v1.EchoService/Say`, in its registered
+services. A path alone cannot tell the adapter how to decode a message.
 
-Two more facts matter for Board. Its server registers
-`trogonai.board.v1alpha1.GetBoard`, omitting the service name, and ends
-`Tail` with a separate reply. Protobuf's `stream Event` specifies the type
-of each item but leaves the final NATS reply unspecified.
+Both paths use `method.input` and `method.output` for the codecs,
+`method.methodKind` to identify streams and `method.name` for the original
+RPC spelling. The adapter maps metadata, deadlines, status and errors
+at the protocol boundary. NATS carries native requests and replies.
+A native gRPC client still needs a gRPC endpoint that performs the mapping.
+Installing a Connect transport in a browser does not create that endpoint.
 
-Use the shared [NATS micro options](https://github.com/TrogonStack/trogon-proto/blob/main/proto/trogon/nats/micro/v1alpha1/options.proto)
-for those facts. The transport imports its own generated extensions as
-`micro` and uses `@bufbuild/protobuf` to read them. First check
-`hasOption(method.parent, micro.service)` and reject unannotated services.
-Then read `getOption(method.parent, micro.service)` and
-`getOption(method, micro.method)`. Every annotated service follows the
-same steps without a handwritten route table or a callback for each stream.
+The package has no domain registry, event API, authentication flow or
+per-method completion callbacks. It can read optional
+[NATS micro options](https://github.com/TrogonStack/trogon-proto/blob/main/proto/trogon/nats/micro/v1alpha1/options.proto)
+using its own generated extensions and `@bufbuild/protobuf`. Read the
+service option on `method.parent` and the method option on `method`.
+`service.content_type` restricts the encoding. Discovery metadata stays
+independent of routing.
 
-| Descriptor option | How the transport uses it |
+### Choose a subject without changing the RPC
+
+Each call publishes once. A service can choose a layout for its methods,
+and a single method can replace its entire subject. Here are three ways
+to route the same `Say` RPC.
+
+| Routing choice | Resulting request subject |
 | --- | --- |
-| `service.subject_layout` | With `SUBJECT_LAYOUT_PACKAGE_METHOD`, join `method.parent.file.proto.package` and `method.name`. Board's `Tail` becomes `trogonai.board.v1alpha1.Tail`. |
-| `service.content_type` | Choose a permitted encoding for request and reply. Board accepts protobuf and JSON. |
-| `method.stream_end_header` | For `Tail`, look for `Board-Stream-End: true` after checking for a service error. Unary RPCs need no end marker. |
-
-The transport defaults to [ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md)
-when the layout is unspecified. This is also the rule for
-`SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD`. Join the deployment's configured
-prefix, the unqualified service name and the RPC name with dots. Reject
-an unknown layout, a missing required prefix or an unsupported stream
-completion convention before publishing. Keep discovery metadata out of
-routing.
-
-**Rollout.** Board currently pins `trogon-proto` v0.17.0, which lacks
-`subject_layout` and `stream_end_header`. Once a release includes them,
-upgrade the Buf dependency, add these options to the existing declarations
-in `board.proto` and regenerate the descriptors. Keep the HTTP annotations.
+| `SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD` with configured prefix `api.v1` | `api.v1.EchoService.Say` |
+| `SUBJECT_LAYOUT_PACKAGE_METHOD` | `example.echo.v1.Say` |
+| Explicit `endpoint_subject` on the method under either layout | `echo.say` |
 
 ```protobuf
-// On BoardService
+rpc Say(SayRequest) returns (SayResponse) {
+  option (trogon.nats.micro.v1alpha1.method) = {
+    endpoint_subject: "echo.say"
+  };
+}
+```
+
+An explicit subject wins. Otherwise use the service layout or the
+deployment's configured convention when the layout is unspecified.
+TrogonAI uses [ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md)
+for that fallback. A deployment can therefore use plain protobuf descriptors
+without annotating every method. Reject missing routing inputs and unknown
+layouts before sending.
+
+Validate the **resolved** subject on both ends. TrogonAI's subject validator
+requires 2 to 16 tokens and at most 256 bytes. These are local limits. Use a short
+explicit subject when the derived name would exceed them. Reject invalid
+overrides, wildcards and collisions between distinct methods. Never truncate
+names, interpolate request data or try a second subject after a timeout.
+Check grants against the final subject.
+
+### How Board uses the package
+
+Board already registers `trogonai.board.v1alpha1.GetBoard`. Selecting
+the package layout preserves that address and every other Board method.
+Board pins `trogon-proto` v0.17.0. Once a release includes the routing
+options, upgrade the Buf dependency, update the existing service option
+and regenerate the descriptors. Keep the HTTP annotations.
+
+```protobuf
 option (trogon.nats.micro.v1alpha1.service) = {
   version: "0.1.0"
   description: "Board coordination API"
   subject_layout: SUBJECT_LAYOUT_PACKAGE_METHOD
-};
-
-// On the Tail RPC
-option (trogon.nats.micro.v1alpha1.method) = {
-  stream_end_header: "Board-Stream-End"
 };
 ```
 
@@ -137,7 +154,7 @@ Connect. This keeps service knowledge with the application, following
 
 ## Reads, writes and errors
 
-The same client methods handle reads, writes and caller-specific streams.
+The same client methods handle reads and writes over either transport.
 The caller supplies the business request and optional Connect call options.
 
 ```ts
@@ -172,32 +189,41 @@ or redirect private replies through call options.
 
 ## Why streaming needs no extra await
 
+For this example the Console uses its HTTPS client for `Tail`, even when
+the user has selected NATS for unary calls.
+
 ```ts
-const events = client.tail({ boardId, after }, { signal })
+const events = httpClient.tail({ boardId, after }, { signal })
 for await (const event of events) {
   render(event)
 }
 ```
 
-The public `tail()` method returns an `AsyncIterable` immediately on either
-transport. Internally, `Transport.stream()` returns a promise for a
+The public `tail()` method returns an `AsyncIterable` immediately.
+Internally, `Transport.stream()` returns a promise for a
 `StreamResponse`. Connect's iterator waits for that promise and then yields
 decoded events. Opening the call can start before the loop. The caller
 only needs `for await` to consume it.
 
-| Behavior | Connect over HTTPS | Board RPC over NATS |
-| --- | --- | --- |
-| Delivery | One server stream for the caller | Multiple replies to the caller's private inbox |
-| Completion | The stream finishes and trailers become available | Board sends a final reply marked `Board-Stream-End` after at most 60 seconds of streaming |
-| Cancellation | Abort the HTTP request | Stop local delivery and release the inbox subscription. The server can continue until its deadline. |
+The descriptor says that the response is a stream of events. How the caller
+learns the outcome depends on the protocol.
 
-The proposed bridge covers unary and server-streaming methods. It should
-reject unsupported streaming kinds with `Code.Unimplemented`.
-For `Tail`, a final reply can contain both the end marker and an error.
-Report the error first. A successful terminal reply ends iteration without
-yielding an extra event, even when the stream was empty. An empty protobuf
-payload alone can be a valid event. A disconnect without the terminal reply
-interrupts the call. Report opening and midstream failures through the iterator.
+| Source | How a stream finishes |
+| --- | --- |
+| [Connect over HTTP](https://connectrpc.com/docs/protocol/) | A final `EndStreamResponse` carries trailing metadata and any error. |
+| [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) | The final trailers carry `grpc-status`, including zero for success. |
+| Board's existing NATS server | A final private reply carries `Board-Stream-End: true` after up to 60 seconds of streaming. A service error can accompany it. |
+
+Board owns its end marker. Its server or a compatibility adapter
+must translate that final reply into RPC completion, checking the service
+error first. Keep the header out of the shared schema and package.
+Routing alone cannot make an existing NATS responder speak Connect or gRPC.
+
+Keep `Tail` on Connect until the NATS peers agree on how to convey the
+protocol's terminal status and trailers. Reject unsupported streams with
+`Code.Unimplemented` before publishing. Never infer success from silence,
+an empty payload or a disconnect. A successful empty stream yields zero
+events. Report failures through the iterator.
 
 For a continuing view, resume with the last successfully processed event's
 opaque cursor as `after`. If the cursor is unusable, reload an authorized
@@ -350,8 +376,9 @@ operator can tell which carried the read and which delivered the update.
 | `GetBoard` | Both transports return the same visible channels for the same board revision. A user in another tenant is denied. |
 | RPC errors | Both transports preserve the code and typed details of a pending authorization change. |
 | `WriteMessage` | One user action sends one command. A keyed retry preserves the original idempotency key. |
-| `Tail` | Both transports work with direct iteration. Exercise an empty stream, an error, a disconnect, cursor recovery and early cancellation. |
+| `Tail` | Keep direct iteration over Connect. Verify that an unsupported NATS stream fails before publishing. Once completion mapping exists, exercise an empty stream, an error, a disconnect, cursor recovery and early cancellation. |
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
-| Transport reuse | Run a second annotated service with the ADR 0016 layout and its configured prefix through `@trogonstack/connect-nats` without any TrogonAI packages. |
+| Transport reuse | Resolve the same Connect and gRPC method to one subject using only registered descriptors. Exercise both layouts and a short override without any TrogonAI packages. |
+| Subject checks | Reject an empty override, a wildcard, an overlong subject and a collision. Verify that a short override rescues an overlong derived name. |
 | Dependencies | Build an HTTP client without NATS and a native NATS consumer without Connect. The RPC bridge uses both. |
