@@ -13,7 +13,7 @@ import { providerConsole } from '../provider-console.ts';
 const dist = process.env.TROGONAI_CONSOLE_TEST_DIST;
 assert(dist);
 const manifest = JSON.parse(readFileSync(join(dist, '.vite/manifest.json'), 'utf8'));
-const optional: DashboardFeature[] = ['gateway', 'setup', 'worker-access', 'request-history'];
+const optional: DashboardFeature[] = ['gateway', 'setup', 'worker-access', 'request-history', 'sample-dashboard'];
 const assets: Record<string, DashboardFeature> = {
   'src/features/provider-settings/provider-settings.tsx': 'provider-settings',
   'src/features/gateway-dashboard/gateway-dashboard.tsx': 'gateway',
@@ -22,14 +22,16 @@ const assets: Record<string, DashboardFeature> = {
   'src/features/provider-settings/event-ledger.tsx': 'request-history',
   'src/features/provider-settings/request-traces.tsx': 'request-history',
   'src/board-console.tsx': 'board',
+  'src/demo.tsx': 'sample-dashboard',
 };
-for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) assets[key] = 'board';
-const demo = manifest['src/demo.tsx'];
-if (demo?.dynamicImports?.length) {
-  optional.push('sample-dashboard');
-  assets['src/demo.tsx'] = 'sample-dashboard';
-  for (const key of demo.dynamicImports) assets[key] = 'sample-dashboard';
+for (const key of Object.keys(manifest)) {
+  if (key.startsWith('src/routes/')) assets[key] = key.startsWith('src/routes/boards') ? 'board' : 'sample-dashboard';
 }
+for (const feature of ['board', 'sample-dashboard'])
+  assert(
+    Object.entries(assets).some(([key, owner]) => owner === feature && key.startsWith('src/routes/')),
+    'The build has no split pages for ' + feature,
+  );
 
 // Request only names listed on disk, so manifest contents never choose a request target.
 const built = readdirSync(dist, { recursive: true, encoding: 'utf8' });

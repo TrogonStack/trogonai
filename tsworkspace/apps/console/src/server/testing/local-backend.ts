@@ -58,7 +58,13 @@ export async function fixture(
     JSON.stringify({
       'index.html': { file: 'assets/login.js', imports: ['runtime'], dynamicImports: ['src/demo.tsx'] },
       runtime: { file: 'assets/runtime.js' },
-      'src/demo.tsx': { file: 'assets/demo-test.js', dynamicImports: ['src/routes/projects.tsx'] },
+      // The Board Console shares the router, so Vite puts it, and the route imports, in a chunk of its own.
+      'src/demo.tsx': { file: 'assets/demo-test.js', imports: ['_router.js'] },
+      '_router.js': {
+        file: 'assets/router.js',
+        dynamicImports: ['src/routes/projects.tsx', 'src/routes/boards.index.tsx'],
+      },
+      'src/routes/boards.index.tsx': { file: 'assets/board-route.js' },
       'src/routes/projects.tsx': { file: 'assets/route.js' },
       'src/features/gateway-dashboard/gateway-dashboard.tsx': { file: 'assets/gateway.js' },
       'src/features/gateway-dashboard/account-launcher.tsx': { file: 'assets/setup.js' },
@@ -72,7 +78,9 @@ export async function fixture(
   for (const name of [
     'login',
     'runtime',
+    'router',
     'route',
+    'board-route',
     'settings',
     'demo-test',
     'unlisted',

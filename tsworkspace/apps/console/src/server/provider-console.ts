@@ -119,10 +119,11 @@ function consoleScripts(dist: string, features: ReadonlySet<DashboardFeature>) {
   for (const feature of features) {
     for (const entry of featureEntries[feature] ?? []) visit(entry);
   }
-  // The sample router splits each page into its own lazy chunk.
+  // The router splits each page into its own lazy chunk. The Board Console shares the router, so the chunk that
+  // imports the pages belongs to neither entry, and only a page's own name says which feature it is part of.
   if (features.has('sample-dashboard')) {
-    for (const key of manifest['src/demo.tsx'].dynamicImports ?? []) {
-      if (key.startsWith('src/routes/')) visit(key);
+    for (const key of Object.keys(manifest)) {
+      if (key.startsWith('src/routes/') && !key.startsWith('src/routes/boards')) visit(key);
     }
   }
   // Board routes are lazy and are only exposed when the Board feature is enabled.
