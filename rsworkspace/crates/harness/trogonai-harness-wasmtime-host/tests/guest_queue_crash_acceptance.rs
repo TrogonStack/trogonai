@@ -40,7 +40,7 @@ use trogonai_harness_wasmtime_host::{
     HostProviderBackend, HostState, HostStores, NativeCapabilityOptions, embed, embed_linker, engine, store,
 };
 use wasm_restart_disk::Disk;
-use wasmtime::component::{Component, ResourceAny};
+use wasmtime::component::ResourceAny;
 
 const WORKER_ROOT: &str = "TROGONAI_AGENT_GUEST_QUEUE_CRASH_WORKER_ROOT";
 const JOURNAL_ID: &str = "process-kill-queue";
@@ -98,7 +98,12 @@ struct Guest {
 }
 
 impl Guest {
-    async fn open(disk: &Disk, calls: Arc<AtomicUsize>, reopen: Option<&SessionId>) -> anyhow::Result<Self> {
+    async fn open(
+        disk: &Disk,
+        calls: Arc<AtomicUsize>,
+        reopen: Option<&SessionId>,
+        component_digest: &str,
+    ) -> anyhow::Result<Self> {
         let backend = disk.backend().await?;
         let scope = disk.scope();
         let disk_journal = journal(disk).await?;
@@ -117,7 +122,7 @@ impl Guest {
             );
         }
         let engine = engine()?;
-        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
+        let component = support::load_embed_for_worker(&engine, &disk.root, component_digest)?;
         let mut store = store(&engine, state);
         let instance = embed::Embed::instantiate_async(&mut store, &component, &embed_linker(&engine)?).await?;
         let agent = instance.trogonstack_trogonai_agent();
@@ -241,6 +246,7 @@ fn queue_crash_subprocess_worker() -> anyhow::Result<()> {
     let Some(root) = std::env::var_os(WORKER_ROOT).map(PathBuf::from) else {
         return Ok(());
     };
+    let component_digest = std::env::var(support::WORKER_COMPONENT_DIGEST_ENV)?;
     // Only the parent owns removal of the disk fixture after the worker dies.
     let disk = std::mem::ManuallyDrop::new(Disk {
         workspace: root.join("workspace"),
@@ -251,7 +257,7 @@ fn queue_crash_subprocess_worker() -> anyhow::Result<()> {
         .build()?
         .block_on(async {
             let calls = Arc::new(AtomicUsize::new(0));
-            let mut guest = Guest::open(&disk, calls.clone(), None).await?;
+            let mut guest = Guest::open(&disk, calls.clone(), None, &component_digest).await?;
             let messages = [
                 guest.follow_up(INPUTS[0].0, INPUTS[0].1, Disposition::Accepted).await?,
                 guest.follow_up(INPUTS[1].0, INPUTS[1].1, Disposition::Accepted).await?,
@@ -283,12 +289,17 @@ impl Drop for OwnedChild {
 #[tokio::test]
 async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_identity_once() -> anyhow::Result<()> {
     let disk = Disk::new()?;
+    let component_digest = support::precompile_embed_for_worker(&disk.root)?;
     let log_path = disk.root.join("worker.log");
     let log = std::fs::File::create(&log_path)?;
     let mut child = OwnedChild(
         Command::new(std::env::current_exe()?)
             .args(["--exact", "queue_crash_subprocess_worker", "--nocapture"])
             .env(WORKER_ROOT, &disk.root)
+            .env(support::WORKER_COMPONENT_DIGEST_ENV, &component_digest)
+            // The worker must load the parent's precompiled artifact, not
+            // locate and compile the built `.wasm` itself.
+            .env("CARGO_TARGET_DIR", disk.root.join("worker-without-components"))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -319,7 +330,7 @@ async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_
     assert_eq!(exit.signal(), Some(9), "the owned worker must die from SIGKILL: {exit}");
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let mut guest = Guest::open(&disk, calls.clone(), Some(&id)).await?;
+    let mut guest = Guest::open(&disk, calls.clone(), Some(&id), &component_digest).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 0, "reopen must not execute work");
     let pending = guest.pending().await?;
     assert_eq!(pending, ["follow_up/one", "follow_up/two"]);
@@ -341,7 +352,7 @@ async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_
     }
     drop(guest);
 
-    let mut guest = Guest::open(&disk, calls.clone(), Some(&id)).await?;
+    let mut guest = Guest::open(&disk, calls.clone(), Some(&id), &component_digest).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(guest.pending().await?.is_empty());
     guest.check_retries(&messages).await?;
@@ -361,5 +372,29 @@ async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_
     for (turn, (_, text)) in turns.iter().zip(INPUTS) {
         assert_eq!(turn.user().expect("queued user turn").text.as_str(), text);
     }
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
+#[test]
+fn precompiled_worker_artifact_is_bound_to_its_run_and_digest() -> anyhow::Result<()> {
+    let disk = Disk::new()?;
+    let engine = engine()?;
+    let digest = support::precompile_embed_for_worker(&disk.root)?;
+    support::load_embed_for_worker(&engine, &disk.root, &digest)?;
+    assert!(
+        support::precompile_embed_for_worker(&disk.root).is_err(),
+        "the per-run artifact must not be overwritten"
+    );
+    let wrong = "0".repeat(digest.len());
+    assert!(
+        support::load_embed_for_worker(&engine, &disk.root, &wrong).is_err(),
+        "a digest that does not match the parent's artifact must be refused"
+    );
+    let other_run = Disk::new()?;
+    assert!(
+        support::load_embed_for_worker(&engine, &other_run.root, &digest).is_err(),
+        "a run must not use another run's precompiled artifact"
+    );
     Ok(())
 }
