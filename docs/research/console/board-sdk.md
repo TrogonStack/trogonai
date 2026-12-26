@@ -85,8 +85,12 @@ Both paths use `method.input` and `method.output` for the codecs,
 `method.methodKind` to identify streams and `method.name` for the original
 RPC spelling. The adapter maps metadata, deadlines, status and errors
 at the protocol boundary. NATS carries native requests and replies.
-A native gRPC client still needs a gRPC endpoint that performs the mapping.
-Installing a Connect transport in a browser does not create that endpoint.
+Existing Connect and gRPC clients keep calling Board's HTTP endpoints.
+Existing NATS clients keep their subjects and reply inboxes. These paths
+already reach the same handlers. If an HTTP endpoint forwards an RPC over
+NATS, it translates the result back into the caller's protocol. A stock
+gRPC client still needs a gRPC endpoint. Only a client opting into direct
+NATS needs a NATS transport.
 
 The package has no domain registry, event API, authentication flow or
 per-method completion callbacks. It can read optional
@@ -216,38 +220,48 @@ last event alone cannot tell the client whether the call succeeded.
 | [Connect over HTTP](https://connectrpc.com/docs/protocol/) | A flagged final JSON message called `EndStreamResponse` | `{}` when there is no trailing metadata | `{"error":{"code":"permission_denied"}}` |
 | [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) | Trailers, the headers sent at the end of the response | `grpc-status: 0` | `grpc-status: 7` |
 
-**Proposed NATS mapping.** Use the gRPC status convention. Send zero or
-more protobuf items to the caller's private inbox, followed by one final
-NATS reply. Reserve `grpc-status` for that reply and carry permitted
-trailing metadata alongside it. This is a convention for the adapter and
-its peers. NATS already supports message headers, so the receiver can
-identify the outcome before decoding the body.
+**Proposed NATS mapping.** Leave unary request/reply unchanged. For a
+stream, subscribe to the private inbox before sending the request and
+keep reading after the first reply. Send zero or more items followed by
+one final reply with any permitted trailing metadata.
+
+A NATS micro service error already ends the call. Only successful completion
+needs a new signal. Use `grpc-status: 0` for that purpose. The adapter
+and its peers agree on this convention. Core NATS delivers the header
+without interpreting it.
 
 | Reply | Headers | Body | What the caller sees |
 | --- | --- | --- | --- |
 | Data | No status or service error | One encoded item | The iterator yields the item. |
 | Final success | `grpc-status: 0` | Empty | The loop finishes. |
-| Final failure, for example | `grpc-status: 7` and `Nats-Service-Error-Code: 7` | Complete `google.rpc.Status` | The iterator throws `ConnectError` with `Code.PermissionDenied`. |
+| Final permission denial | `Nats-Service-Error-Code: 7` | Complete `google.rpc.Status` | The iterator throws `ConnectError` with `Code.PermissionDenied`. |
 
-On failure, generate both codes from the same status. Check the NATS
-service error first. It takes precedence even if the final status claims
-success. Reject malformed status values and nonzero statuses missing the
-required service error. A timeout or disconnect before the final reply
-interrupts the call. Never infer success from silence or from the
+Check `Nats-Service-Error-Code` first. It takes precedence even if a
+conflicting success marker arrives. A failure needs no second status header
+or extra end message. Reject a malformed or nonzero `grpc-status` in the
+absence of a service error. A timeout or disconnect before the final
+reply interrupts the call. Never infer success from silence or from the
 [empty payload sentinel](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-47.md)
 alone. A valid protobuf item can encode to zero bytes.
 
-The Connect client transport finishes or throws directly. Only an adapter
-serving Connect over HTTP needs to produce an `EndStreamResponse`. A gRPC
-endpoint writes trailers. Neither sends a second completion message over NATS.
+For example, if permission is revoked after two events, the NATS responder
+sends one error reply with code 7. A gRPC endpoint translates that code
+to the `grpc-status: 7` trailer. A Connect HTTP endpoint writes an
+`EndStreamResponse` with `permission_denied`. The direct Connect client
+transport raises the error in the iterator. All callers receive the same
+outcome in the format they already understand.
 
 ### Board compatibility
 
 Board currently ends `Tail` after up to 60 seconds with a private reply
 marked `Board-Stream-End: true`. That reply can also contain a service
-error. Keep `Tail` on HTTPS until Board or its compatibility adapter emits
-the proposed final status. Keep the Board header out of the shared package
-and schema. Reject unsupported NATS streams with `Code.Unimplemented`
+error. To preserve existing NATS clients, keep that header on Board's
+final reply and add `grpc-status: 0` only on success. Existing error
+replies already carry the service error code. The shared package and
+schema need no knowledge of the Board header.
+
+Keep the Console's `Tail` on HTTPS until all responders support the
+success marker. Reject unsupported NATS streams with `Code.Unimplemented`
 before publishing.
 
 For a continuing view, resume with the last successfully processed event's
@@ -401,7 +415,8 @@ operator can tell which carried the read and which delivered the update.
 | `GetBoard` | Both transports return the same visible channels for the same board revision. A user in another tenant is denied. |
 | RPC errors | Both transports preserve the code and typed details of a pending authorization change. |
 | `WriteMessage` | One user action sends one command. A keyed retry preserves the original idempotency key. |
-| Stream completion | Distinguish zero items from a zero-byte item. Check success, failure after an item, conflicting codes and disconnection before the final reply. |
+| Stream completion | Distinguish zero items from a zero-byte item. Verify a service error alone stops iteration, wins over a conflicting success marker and maps to the corresponding Connect and gRPC errors. Check disconnection before the final reply. |
+| Existing clients | Run unchanged Connect, gRPC and NATS callers against the same service. Check that an existing Board subscriber still sees its end marker exactly once on success and on error. |
 | `Tail` | Keep direct iteration over Connect until Board supports the final status. Verify rejection of unsupported NATS calls before publishing, cursor recovery and early cancellation. |
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
