@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{LeaseError, LeaseId, SandboxIdError};
-use trogon_sandbox_protocol::{AttemptLedgerError, LedgerFailure};
+use trogon_sandbox_protocol::{AttemptLedgerError, LedgerFailure, VaultBindingUnsupportedError};
 
 use crate::vx::VxError;
 
@@ -17,6 +17,8 @@ pub(crate) enum ProviderError {
     Evidence(#[from] serde_json::Error),
     #[error("invalid Virtax sandbox ID")]
     SandboxId(#[from] SandboxIdError),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] VaultBindingUnsupportedError),
     #[error("{0}")]
     Rejected(&'static str),
     #[error("lease is not held by the Virtax worker")]
@@ -53,6 +55,9 @@ impl ProviderError {
         match self {
             Self::Rejected(reason) => LeaseError::InvalidSpec {
                 reason: (*reason).to_owned(),
+            },
+            Self::VaultBindingUnsupported(error) => LeaseError::InvalidSpec {
+                reason: error.to_string(),
             },
             Self::NotHeld => LeaseError::LeaseNotFound {
                 lease_id: lease.clone(),

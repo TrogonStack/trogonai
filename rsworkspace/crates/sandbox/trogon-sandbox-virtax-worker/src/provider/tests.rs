@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use serde_json::json;
-use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, NetworkPolicy, SandboxSpec};
+use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseError, NetworkPolicy, SandboxSpec};
 
 use super::*;
 
@@ -178,6 +178,32 @@ async fn refuses_unsupported_requests_before_allocating() -> anyhow::Result<()> 
     spec.vcpu_millis = Some(2000);
     request.request.spec = SandboxSpec::new(spec)?;
     assert!(provider.dispatch(request).await.is_err());
+    assert!(!tmp.path().join("calls").exists());
+    assert!(provider.ledger.try_states().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_asking_for_a_vault_binding_is_refused_before_allocating() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let provider = worker(tmp.path())?;
+    let mut request = dispatch(&provider)?;
+    let mut spec = serde_json::to_value(&request.request.spec)?;
+    spec["vault_binding"] = json!({"session_id": "session-value-under-test", "inject_hosts": ["api.example.com"]});
+    spec["network_policy"] =
+        json!({"user_defined": {"rules": [{"domain": "api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
+    request.request.spec = serde_json::from_value(spec)?;
+    let lease = request.lease_id.clone();
+    let Err(error) = provider.dispatch(request).await else {
+        anyhow::bail!("the vault binding was ignored");
+    };
+    assert!(
+        matches!(&error, ProviderError::VaultBindingUnsupported(refused) if refused.provider() == PROVIDER),
+        "{error}"
+    );
+    let denial = error.denial(&lease);
+    assert!(matches!(denial, LeaseError::InvalidSpec { .. }), "{denial}");
+    assert!(!format!("{error} {error:?} {denial}").contains("session-value-under-test"));
     assert!(!tmp.path().join("calls").exists());
     assert!(provider.ledger.try_states().await?.is_empty());
     Ok(())
