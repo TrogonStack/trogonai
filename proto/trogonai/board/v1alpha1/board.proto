@@ -12,6 +12,7 @@ service BoardService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "0.1.0"
     description: "Board coordination API"
+    subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
   };
   // Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
   // Needs boardId, issueId and the artifact number.
