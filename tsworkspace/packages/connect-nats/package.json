@@ -5,7 +5,8 @@
   "description": "Connect RPC over native NATS requests and replies using protobuf service descriptors.",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "docs"
   ],
   "type": "module",
   "sideEffects": false,
