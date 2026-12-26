@@ -76,6 +76,10 @@ class ImageMatricesTest(unittest.TestCase):
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",
         ])
+        self.assertEqual(amd64["trogon-sandbox-wasmkernel-worker"]["binaries"].split(), [
+            "trogon-sandbox-wasmkernel-worker:trogon-sandbox-wasmkernel-worker",
+            "trogon-sandbox-wasmkernel-host:trogon-sandbox-wasmkernel-host",
+        ])
 
     def test_invalid_catalog_writes_no_partial_outputs(self):
         self.image("a-worker", '{"kind":"rust"}')

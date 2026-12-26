@@ -269,7 +269,10 @@ impl Worker {
 /// Every running process with its parent. One that has ended but was not reaped does not count: a container may have
 /// nobody who reaps what a killed worker leaves.
 async fn processes() -> TestResult<Vec<(u32, u32)>> {
-    let listed = Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat="]).output().await?;
+    let listed = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,stat="])
+        .output()
+        .await?;
     Ok(String::from_utf8(listed.stdout)?
         .lines()
         .filter_map(|line| {

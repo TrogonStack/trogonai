@@ -1,4 +1,4 @@
-use trogon_sandbox_contract::{IsolationTier, PlacementCapability, WorkerDispatchProtocol};
+use trogon_sandbox_contract::{IsolationTier, PlacementCapability, ResourceRange, WorkerDispatchProtocol};
 
 use super::*;
 
@@ -14,6 +14,9 @@ async fn only_wasmkernel_is_free() -> anyhow::Result<Arc<InMemoryWorkerRegistry>
         template: Some(BASE_IMAGE.to_owned()),
         ..PlacementCapability::provider_image_only()
     };
+    // Every sandbox of a wasmkernel worker has one size, and a request has to match it.
+    let memory_mib = make_request(vec![ProviderKind::Wasmkernel])?.spec.memory_mib().get();
+    profile.resources.memory_mib = Some(ResourceRange::new(memory_mib, memory_mib)?);
     let mut wasmkernel = worker_heartbeat("wasmkernel-w1", ProviderKind::Wasmkernel, profile)?;
     wasmkernel.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
     wasmkernel.supports_lease_epoch = CapabilitySupport::Supported;

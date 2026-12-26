@@ -13955,6 +13955,7 @@ dependencies = [
  "trogon-sandbox-virtax-worker",
  "trogon-sandbox-volumes",
  "trogon-sandbox-wasmcloud-worker",
+ "trogon-sandbox-wasmkernel-worker",
 ]
 
 [[package]]

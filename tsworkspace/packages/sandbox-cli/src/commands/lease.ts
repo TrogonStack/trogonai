@@ -25,6 +25,7 @@ import {
   parseImageReference,
   parseInstaboxTemplate,
   parseKeyValueFlags,
+  parseWasmkernelTemplate,
   requireSoleProvider,
   validateTagCount,
   virtaxLeaseOptions,
@@ -230,7 +231,7 @@ export function registerCreateCommand(program: Command): void {
           assertProviderKind(provider);
         }
         const celestoOnly = requireSoleProvider(opts.provider, 'celesto');
-        requireSoleProvider(opts.provider, 'wasmkernel');
+        const wasmkernelOnly = requireSoleProvider(opts.provider, 'wasmkernel');
 
         const reference =
           opts.image === undefined
@@ -239,7 +240,9 @@ export function registerCreateCommand(program: Command): void {
               ? parseCelestoTemplate(opts.image)
               : opts.provider.includes('instabox')
                 ? parseInstaboxTemplate(opts.image)
-                : parseImageReference(opts.image);
+                : wasmkernelOnly
+                  ? parseWasmkernelTemplate(opts.image)
+                  : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {

@@ -452,7 +452,13 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
     ),
     (
         "trogon-sandbox-wasmkernel-worker",
-        &["cpu_seconds", "idle_timeout_seconds", "no_ttl", "idle_policy", "retention"],
+        &[
+            "cpu_seconds",
+            "idle_timeout_seconds",
+            "no_ttl",
+            "idle_policy",
+            "retention",
+        ],
     ),
 ];
 

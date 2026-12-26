@@ -271,6 +271,8 @@ describe('sandbox create', () => {
 
     expect(exitCode).toBe(0);
     expect(payload).toMatchObject({ provider_pref: ['wasmkernel'] });
+    // The worker compares the whole name with the operator's, so nothing is added to it.
+    expect(JSON.stringify(payload)).toContain('"reference":{"registry":"","repository":"alpine:3.22"}');
   });
 
   it('requests a Virtax VM without networking or persistence', async () => {

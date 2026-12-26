@@ -161,6 +161,11 @@ export function parseCelestoTemplate(raw: string): OciImageRef {
   return parseConfiguredTemplate(raw, 'Celesto');
 }
 
+/** wasmkernel names the one guest its operator set up rather than an OCI image. */
+export function parseWasmkernelTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'wasmkernel');
+}
+
 export const CELESTO_MEMORY_MIB_TIERS = [1908, 3815, 7630, 15259, 30518] as const;
 export const DEFAULT_CELESTO_MEMORY_MIB = 1908;
 
