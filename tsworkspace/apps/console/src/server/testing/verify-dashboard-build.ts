@@ -2,7 +2,7 @@
 // of a disabled panel can otherwise make the panel part of a shared entry.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 
@@ -30,6 +30,14 @@ if (demo?.dynamicImports?.length) {
   assets['src/demo.tsx'] = 'sample-dashboard';
   for (const key of demo.dynamicImports) assets[key] = 'sample-dashboard';
 }
+
+// Request only names listed on disk, so manifest contents never choose a request target.
+const built = readdirSync(dist, { recursive: true, encoding: 'utf8' });
+const chunks = Object.entries(assets).map(([key, feature]) => {
+  const file = built.find((name) => name === manifest[key].file);
+  assert(file, key + ' has no built chunk');
+  return { key, feature, file };
+});
 
 const cases = [new Set<DashboardFeature>(), new Set<DashboardFeature>(['provider-settings', 'board'])];
 for (let mask = 0; mask < 2 ** optional.length; ++mask) {
@@ -65,8 +73,8 @@ for (const features of cases) {
         },
       }),
     );
-    for (const [key, feature] of Object.entries(assets)) {
-      const reply = await fetch('http://' + host + '/' + manifest[key].file, { redirect: 'error' });
+    for (const { key, feature, file } of chunks) {
+      const reply = await fetch('http://' + host + '/' + file, { redirect: 'error' });
       await reply.body?.cancel();
       assert.equal(reply.status, features.has(feature) ? 200 : 404, key + ' with ' + [...features].join(','));
     }
