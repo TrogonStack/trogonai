@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(crate) struct OpenBaoSectionWire {
     pub(crate) address: Option<String>,
+    pub(crate) ca: Option<String>,
     pub(crate) mount: Option<String>,
     pub(crate) role_id: Option<String>,
     pub(crate) secret_id_file: Option<String>,

@@ -7,6 +7,7 @@ use super::domain::{
     Sha256DigestError, TrustedProviderValidationReceipt, VerifiedProviderValidation,
 };
 use super::validation::{ProviderConnectionValidationError, validate_state};
+use crate::provider_connection::{RefusedAuthenticationError, executable_authentication};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivateProviderConnection {
@@ -57,6 +58,8 @@ pub enum ActivateProviderConnectionError {
     ConnectionIdMismatch,
     #[error("pending connection has no pending binding")]
     PendingBindingMissing,
+    #[error(transparent)]
+    RefusedAuthentication(#[from] RefusedAuthenticationError),
     #[error("validation evidence is for another connection")]
     ValidationConnectionMismatch,
     #[error("validation evidence is for another binding")]
@@ -133,6 +136,13 @@ impl Decider for ActivateProviderConnection {
             .ok_or(ActivateProviderConnectionError::PendingBindingMissing)?;
         let pending_binding_id = CredentialBindingId::try_from(pending_binding_id)
             .map_err(|_| ActivateProviderConnectionError::PendingBindingMissing)?;
+        // No evidence can activate a binding that no driver executes.
+        executable_authentication(
+            pending_binding
+                .binding
+                .as_option()
+                .and_then(|binding| binding.configuration.as_option()),
+        )?;
 
         let evidence = command.validation.evidence();
         if evidence.connection_id != command.connection_id {

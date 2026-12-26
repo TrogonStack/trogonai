@@ -402,6 +402,7 @@ export default async () => {
               { text: "Product Overview", link: "/product/credential-broker" },
               { text: "Read a Credential Acquisition", link: "/get-started/credential-broker/read-an-acquisition" },
               { text: "Broker Contract", link: "/reference/credential-broker" },
+              { text: "Provider Gateway Capability Matrix", link: "/reference/provider-gateway-capability-matrix" },
               { text: "Linear Connector Profile", link: "/reference/connector-linear-profile" },
               { text: "Integrate Connector HTTP", link: "/how-to/integrate-connector-http" },
             ],

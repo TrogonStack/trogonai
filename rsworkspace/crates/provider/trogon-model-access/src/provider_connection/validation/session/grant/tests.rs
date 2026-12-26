@@ -37,6 +37,47 @@ fn converse_admission_requires_the_exact_single_prompt_and_budget() {
 }
 
 #[test]
+fn invoke_model_admission_requires_the_exact_nova_schema_prompt_and_budget() {
+    fn invocation(body: &[u8]) -> PrimaryInvocation<'_> {
+        PrimaryInvocation {
+            id: Uuid::new_v4(),
+            body,
+        }
+    }
+    let valid = super::super::bedrock::invoke_request_body("hello", 4096).unwrap();
+    assert_eq!(
+        invocation(&valid).check_invoke_model().unwrap(),
+        <[u8; 32]>::from(Sha256::digest(b"hello"))
+    );
+    let converse = super::super::bedrock::request_body("hello", 4096).unwrap();
+    assert!(matches!(
+        invocation(&converse).check_invoke_model(),
+        Err(GrantError::Request)
+    ));
+    assert!(matches!(invocation(&valid).check_converse(), Err(GrantError::Request)));
+    let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    for (path, value) in [
+        ("/schemaVersion", serde_json::json!("messages-v2")),
+        ("/inferenceConfig/maxTokens", serde_json::json!(4097)),
+        ("/messages/0/role", serde_json::json!("assistant")),
+        ("/messages/0/content/0/text", serde_json::json!("")),
+    ] {
+        let mut request = original.clone();
+        *request.pointer_mut(path).unwrap() = value;
+        assert!(matches!(
+            invocation(&serde_json::to_vec(&request).unwrap()).check_invoke_model(),
+            Err(GrantError::Request)
+        ));
+    }
+    let mut extra = original;
+    extra["system"] = serde_json::json!([{"text":"override"}]);
+    assert!(matches!(
+        invocation(&serde_json::to_vec(&extra).unwrap()).check_invoke_model(),
+        Err(GrantError::Request)
+    ));
+}
+
+#[test]
 fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
     let check = |body: &[u8]| {
         PrimaryInvocation {
@@ -71,6 +112,67 @@ fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
         body: &oversized,
     };
     assert!(matches!(large.check_size(), Err(GrantError::Request)));
+}
+
+#[test]
+fn managed_messages_admission_requires_the_canonical_streaming_request() {
+    let model = "claude-sonnet-4-6";
+    let valid = crate::provider_connection::messages::encode(model, "hello", true).unwrap();
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::from_u128(1),
+            body,
+        }
+        .check_messages(model)
+    };
+    assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+    for invalid in [
+        serde_json::json!({"model":model,"messages":[{"role":"user","content":"hello"}],"stream":false,"max_tokens":4096}),
+        serde_json::json!({"model":model,"messages":[{"role":"assistant","content":"hello"}],"stream":true,"max_tokens":4096}),
+        serde_json::json!({"model":model,"messages":[{"role":"user","content":""}],"stream":true,"max_tokens":4096}),
+        serde_json::json!({"model":"claude-opus-5","messages":[{"role":"user","content":"hello"}],"stream":true,"max_tokens":4096}),
+    ] {
+        assert!(matches!(
+            check(&serde_json::to_vec(&invalid).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
+}
+
+#[test]
+fn managed_google_grant_admission_is_only_the_reviewed_public_gemini_contract() {
+    let valid = crate::provider_connection::google::request_body("hello", PRIMARY_MAX_OUTPUT_TOKENS).unwrap();
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::from_u128(1),
+            body,
+        }
+        .check_google()
+    };
+    assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+
+    let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    for (path, value) in [
+        ("/contents/0/role", serde_json::json!("model")),
+        ("/contents/0/parts/0/text", serde_json::json!("")),
+        (
+            "/generationConfig/maxOutputTokens",
+            serde_json::json!(PRIMARY_MAX_OUTPUT_TOKENS + 1),
+        ),
+    ] {
+        let mut request = original.clone();
+        *request.pointer_mut(path).unwrap() = value;
+        assert!(matches!(
+            check(&serde_json::to_vec(&request).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
+    let mut extra = original;
+    extra["project"] = serde_json::json!("vertex-project");
+    assert!(matches!(
+        check(&serde_json::to_vec(&extra).unwrap()),
+        Err(GrantError::Request)
+    ));
 }
 
 #[test]

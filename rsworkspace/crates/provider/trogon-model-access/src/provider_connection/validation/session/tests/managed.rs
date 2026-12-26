@@ -21,6 +21,7 @@ pub(super) struct ManagedSession {
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
     pub(super) history: History,
+    pub(super) driver: trogon_session_plan::wire::plan::ModelDriverRef,
     digest: wire::Digest,
     supervisor: Arc<SupervisorReady>,
     relay_key: trogon_connector_relay::RelayConfirmationKey,
@@ -36,6 +37,7 @@ impl ManagedSession {
         provider: ProviderConnectionHistory,
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
+        let driver = plan::route_driver(&route);
         let (admission, command, plan) = plan::managed(project, route);
         let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
@@ -130,6 +132,7 @@ impl ManagedSession {
                 guest,
                 js: js.clone(),
                 history,
+                driver,
                 digest,
                 supervisor: Arc::new(supervisor),
                 signature,
@@ -222,6 +225,60 @@ impl ManagedSession {
         revoke: impl Future<Output = ()>,
     ) {
         grants::check_grants(self, routes, custody, model, revoke).await;
+    }
+
+    pub(super) async fn check_disconnect_during_reply(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::during_reply(self, routes, &access, custody, revoke).await;
+    }
+
+    pub(super) async fn check_disconnect_before_confirmation(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::before_confirmation(self, routes, &access, custody, revoke).await;
+    }
+
+    pub(super) async fn check_outage_before_confirmation(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::during_outage(self, routes, &access, custody).await;
+    }
+
+    pub(super) async fn check_revocation_during_outage(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::during_outage_with_revocation(self, routes, &access, custody, revoke).await;
+    }
+
+    pub(super) async fn check_revocation_while_authority_unavailable(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        revoke: impl Future<Output = ()>,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        grants::harness::disconnect::revoked_while_authority_unavailable(self, routes, &access, custody, revoke).await;
     }
 
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {
