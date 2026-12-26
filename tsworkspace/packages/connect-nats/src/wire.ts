@@ -95,7 +95,7 @@ const errorMessage = 'Nats-Service-Error';
 export function readError(
   source: MsgHdrs | undefined,
   data: Uint8Array,
-  encoding: Encoding,
+  fallbackEncoding: Encoding,
   options: WireOptions,
 ): ConnectError | undefined {
   if (!source) return;
@@ -104,6 +104,12 @@ export function readError(
   const metadata = fromNatsHeaders(source, options);
   if (codes.length !== 1 || !/^(?:[1-9]|1[0-6])$/.test(codes[0])) {
     return new ConnectError('Invalid NATS service error code', Code.DataLoss, metadata);
+  }
+
+  const types = source.values('Content-Type', Match.IgnoreCase);
+  const encoding = types[0]?.toLowerCase() ?? fallbackEncoding;
+  if (types.length > 1 || (encoding !== 'application/protobuf' && encoding !== 'application/json')) {
+    return new ConnectError('Invalid NATS service error content type', Code.DataLoss, metadata);
   }
 
   const code = Number(codes[0]);

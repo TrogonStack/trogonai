@@ -6,9 +6,8 @@ import {
   SubjectLayout,
 } from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/nats/micro/v1alpha1/options_pb.js';
 import { Code } from '@connectrpc/connect';
-import { resolveSubject, validateRoutes } from '@trogonstack/connect-nats';
+import { resolveSubject, selectEncoding, validateRoutes } from '@trogonstack/connect-nats';
 
-import { selectEncoding } from '../dist/routing.js';
 import { echo, fixture } from './fixture.mjs';
 
 const invalid = { code: Code.InvalidArgument };

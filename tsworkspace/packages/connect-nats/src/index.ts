@@ -1,2 +1,3 @@
-export { resolveSubject, validateRoutes, type RoutingOptions } from './routing.js';
+export { decode, encode, filterHeaders, fromNatsHeaders, readError, toNatsHeaders, writeError } from './wire.js';
+export { resolveSubject, selectEncoding, validateRoutes, type RoutingOptions } from './routing.js';
 export type { Encoding, WireOptions } from './wire.js';

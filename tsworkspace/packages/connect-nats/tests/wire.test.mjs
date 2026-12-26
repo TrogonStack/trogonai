@@ -7,8 +7,15 @@ import { create, createRegistry } from '@bufbuild/protobuf';
 import { anyUnpack, EmptySchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { headers } from '@nats-io/nats-core';
-
-import { decode, encode, filterHeaders, fromNatsHeaders, readError, toNatsHeaders, writeError } from '../dist/wire.js';
+import {
+  decode,
+  encode,
+  filterHeaders,
+  fromNatsHeaders,
+  readError,
+  toNatsHeaders,
+  writeError,
+} from '@trogonstack/connect-nats';
 
 const protobuf = 'application/protobuf';
 const json = 'application/json';
@@ -65,6 +72,24 @@ test('only explicitly allowed application metadata crosses in either direction',
 });
 
 for (const encoding of [protobuf, json]) {
+  test(`a declared ${encoding} Status overrides the request encoding`, () => {
+    const options = { registry: createRegistry(ErrorInfoSchema) };
+    const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
+    const failure = new ConnectError('expired', Code.Unauthenticated, undefined, [
+      { desc: ErrorInfoSchema, value: detail },
+    ]);
+    const { headers: reply, data } = writeError(failure, encoding, options);
+    reply.delete(messageHeader);
+    reply.delete('Content-Type');
+    assert.deepEqual(readError(reply, data, encoding, options).findDetails(ErrorInfoSchema), [detail]);
+
+    reply.set('cOnTeNt-TyPe', encoding);
+    const parsed = readError(reply, data, encoding === json ? protobuf : json, options);
+    assert.equal(parsed.code, Code.Unauthenticated);
+    assert.equal(parsed.rawMessage, 'expired');
+    assert.deepEqual(parsed.findDetails(ErrorInfoSchema), [detail]);
+  });
+
   test(`service error headers, Status and Connect details round-trip over ${encoding}`, () => {
     const options = { registry: createRegistry(ErrorInfoSchema), allowedHeaders: ['x-trace'] };
     const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
@@ -96,6 +121,15 @@ for (const encoding of [protobuf, json]) {
   });
 }
 
+test('an unknown or repeated Status content type never falls back to the request encoding', () => {
+  const { headers: reply, data } = writeError(new ConnectError('denied', Code.PermissionDenied), protobuf, {});
+  reply.set('Content-Type', 'text/plain');
+  assert.equal(readError(reply, data, protobuf, {}).code, Code.DataLoss);
+  reply.set('Content-Type', protobuf);
+  reply.append('content-type', protobuf);
+  assert.equal(readError(reply, data, protobuf, {}).code, Code.DataLoss);
+});
+
 test('a service error depends on the code header, including when the Status is absent or corrupt', () => {
   const reply = headers();
   const body = encode(StatusSchema, create(StatusSchema, { code: 13, message: 'failure' }), protobuf);
@@ -104,7 +138,10 @@ test('a service error depends on the code header, including when the Status is a
   reply.set(messageHeader, 'message');
   assert.equal(readError(reply, body, protobuf, {}), undefined);
   reply.set('nats-service-error-code', '5');
-  assert.equal(readError(reply, Uint8Array.of(255), protobuf, {}).code, Code.NotFound);
+  reply.set('Content-Type', protobuf);
+  const corrupt = readError(reply, Uint8Array.of(255), json, {});
+  assert.equal(corrupt.code, Code.NotFound);
+  assert.equal(corrupt.rawMessage, 'message');
   reply.delete(messageHeader);
   assert.equal(readError(reply, body, protobuf, {}).rawMessage, 'failure');
   reply.set(codeHeader, '5');
