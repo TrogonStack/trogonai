@@ -102,37 +102,48 @@ independent of routing.
 
 ### Choose a subject without changing the RPC
 
-Each call publishes once. A service can choose a layout for its methods,
-and a single method can replace its entire subject. Here are three ways
-to route the same `Say` RPC.
+Each call publishes once. A service lists allowed layouts in
+`subject_layouts`. A method can replace them with literal
+`endpoint_subjects`. For example, the same `Say` RPC can use any of these
+routes.
 
 | Routing choice | Resulting request subject |
 | --- | --- |
 | `SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD` with configured prefix `api.v1` | `api.v1.EchoService.Say` |
 | `SUBJECT_LAYOUT_PACKAGE_METHOD` | `example.echo.v1.Say` |
-| Explicit `endpoint_subject` on the method under either layout | `echo.say` |
+| `endpoint_subjects: ["echo.say"]` on the method under either layout | `echo.say` |
 
 ```protobuf
 rpc Say(SayRequest) returns (SayResponse) {
   option (trogon.nats.micro.v1alpha1.method) = {
-    endpoint_subject: "echo.say"
+    endpoint_subjects: ["echo.say"]
   };
 }
 ```
 
-An explicit subject wins. Otherwise use the service layout or the
-deployment's configured convention when the layout is unspecified.
+A nonempty method list replaces all derived routes. An omitted or empty
+method list inherits the service layouts. An omitted or empty service list
+or `SUBJECT_LAYOUT_UNSPECIFIED` uses the deployment's convention.
 TrogonAI uses [ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md)
-for that fallback. A deployment can therefore use plain protobuf descriptors
-without annotating every method. Reject missing routing inputs and unknown
-layouts before sending.
+for that fallback.
+
+The shared schema uses lists so a binding can support aliases without
+changing the generated API later. TrogonAI's `NATS_RPC_SINGLE_SUBJECT`
+Buf rule allows at most one entry per list today. The transport must also
+reject ambiguous routes before sending, even for descriptors that bypass
+lint. Never pick the first entry by position.
+
+For example, a future migration could list `["echo.say", "legacy.echo.say"]`.
+The server could route both subjects to the same handler while a client
+explicitly selects `echo.say` at setup. This would require relaxing the
+local lint rule and granting access to each active subject.
 
 Validate the **resolved** subject on both ends. TrogonAI's subject validator
 requires 2 to 16 tokens and at most 256 bytes. These are local limits. Use a short
-explicit subject when the derived name would exceed them. Reject invalid
-overrides, wildcards and collisions between distinct methods. Never truncate
-names, interpolate request data or try a second subject after a timeout.
-Check grants against the final subject.
+explicit subject when the derived name would exceed them. Reject missing
+routing inputs, unknown layouts, empty strings, wildcards and collisions
+between distinct methods. Never truncate names, interpolate request data
+or try a second subject after a timeout. Check grants against the final subject.
 
 ### How Board uses the package
 
@@ -146,7 +157,7 @@ and regenerate the descriptors. Keep the HTTP annotations.
 option (trogon.nats.micro.v1alpha1.service) = {
   version: "0.1.0"
   description: "Board coordination API"
-  subject_layout: SUBJECT_LAYOUT_PACKAGE_METHOD
+  subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
 };
 ```
 
@@ -421,5 +432,5 @@ operator can tell which carried the read and which delivered the update.
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
 | Transport reuse | Resolve the same Connect and gRPC method to one subject using only registered descriptors. Exercise both layouts and a short override without any TrogonAI packages. |
-| Subject checks | Reject an empty override, a wildcard, an overlong subject and a collision. Verify that a short override rescues an overlong derived name. |
+| Subject checks | Verify that empty lists inherit and a short override rescues an overlong derived name. Reject multiple entries, an empty string, a wildcard, an overlong subject and a collision before publishing. |
 | Dependencies | Build an HTTP client without NATS and a native NATS consumer without Connect. The RPC bridge uses both. |
