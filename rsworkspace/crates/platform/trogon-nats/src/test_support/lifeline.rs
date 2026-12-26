@@ -520,6 +520,7 @@ async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
 /// Removes the containers and unused networks labelled with exactly `id`, then the lifeline container `id` itself.
 /// Another lifeline's resources and unlabelled containers are never touched. Reports whether every removal
 /// succeeded, and logs each failure so one cleanup pass does not hide the rest.
+#[cfg(unix)]
 async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError> {
     let lifeline_label = format!("{TEST_LIFELINE_LABEL}={id}");
     let filters = HashMap::from([("label".to_owned(), vec![lifeline_label.clone()])]);
@@ -529,11 +530,11 @@ async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError
         .filter(|container| label(container.labels.as_ref(), TEST_LIFELINE_LABEL) == Some(id));
     let mut complete = true;
     for container in owned {
-        if let Some(container_id) = container.id.as_deref() {
-            if let Err(error) = remove(docker, container_id).await {
-                eprintln!("remove container {container_id} of this test lifeline: {error}");
-                complete = false;
-            }
+        if let Some(container_id) = container.id.as_deref()
+            && let Err(error) = remove(docker, container_id).await
+        {
+            eprintln!("remove container {container_id} of this test lifeline: {error}");
+            complete = false;
         }
     }
     for network in labelled_networks_exact(docker, &lifeline_label, id).await? {
@@ -553,6 +554,7 @@ async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError
 }
 
 /// Lists networks labelled with exactly `id`, filtering by the label value and checking it again in the reply.
+#[cfg(unix)]
 async fn labelled_networks_exact(docker: &Docker, label_filter: &str, id: &str) -> Result<Vec<Network>, DockerError> {
     let filters = HashMap::from([("label".to_owned(), vec![label_filter.to_owned()])]);
     let options = ListNetworksOptionsBuilder::default().filters(&filters).build();

@@ -58,6 +58,7 @@ pub mod startup;
 pub mod runtime_environment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod subprocess;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod terminal;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
