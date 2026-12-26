@@ -9,10 +9,7 @@ use testcontainers_modules::testcontainers::{
         Docker, body_full,
         errors::Error as DockerError,
         models::{ContainerCreateBody, NetworkCreateRequest},
-        query_parameters::{
-            CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
-            UploadToContainerOptionsBuilder,
-        },
+        query_parameters::{CreateContainerOptions, StartContainerOptions, UploadToContainerOptionsBuilder},
     },
     core::{
         WaitFor,
@@ -429,12 +426,9 @@ async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
 
     let exists = async |id: &str| docker.inspect_container(id, None).await.is_ok();
     let (orphan_left, kept_left) = (exists(&orphan).await, exists(&kept).await);
-    let _ = docker
-        .remove_container(
-            &kept,
-            Some(RemoveContainerOptionsBuilder::default().force(true).build()),
-        )
-        .await;
+    kill_then_remove(&docker, &kept)
+        .await
+        .expect("remove the kept test container");
     assert!(!orphan_left, "the container of an ended lifeline is still there");
     assert!(kept_left, "the reclaim removed a container of a live lifeline");
 }

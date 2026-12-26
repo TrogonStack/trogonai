@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_nats::jetstream;
 use bollard::Docker;
@@ -15,11 +18,15 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
-use trogon_sandbox_protocol::AttemptLedger;
+#[cfg(unix)]
+use trogon_sandbox_contract::{HostMountAccess, RemoteMountSource, S3BucketName};
+use trogon_sandbox_protocol::{AttemptLedger, WORKER_CLEANUP_REPLY_TIMEOUT};
 use trogon_sandbox_providers::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DOCKER_LABEL_ATTEMPT_ID,
     DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DockerEngine, DockerError, InspectStatus, LocalDockerProvider,
 };
+#[cfg(unix)]
+use trogon_sandbox_volumes::{FuseMetrics, FuseMountConfig, FuseMountHandle, FuseMountManager, FusePlatform};
 
 use super::super::deadline_tests::refused;
 use super::super::{ActiveDockerLease, DockerWorkerProvider, build_oci_client, default_warm_pool_config};
@@ -66,6 +73,9 @@ struct Containers {
     killed: Mutex<Vec<String>>,
     removed: Mutex<Vec<String>>,
     sticky: bool,
+    list_delay: Option<Duration>,
+    kill_delay: Option<Duration>,
+    kill_release: Option<Arc<tokio::sync::Notify>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -84,6 +94,12 @@ impl DockerEngine for Containers {
         Err(refused("inspect"))
     }
     async fn kill(&self, id: &str) -> Result<(), DockerError> {
+        if let Some(release) = &self.kill_release {
+            release.notified().await;
+        }
+        if let Some(delay) = self.kill_delay {
+            tokio::time::sleep(delay).await;
+        }
         locked(&self.killed).push(id.to_owned());
         Ok(())
     }
@@ -106,6 +122,9 @@ impl DockerEngine for Containers {
         Err(refused("create"))
     }
     async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        if let Some(delay) = self.list_delay {
+            tokio::time::sleep(delay).await;
+        }
         Ok(locked(&self.listed)
             .iter()
             .filter(|container| labels.iter().all(|(key, value)| container.label(key) == Some(*value)))
@@ -171,7 +190,7 @@ struct Rig {
     _directory: tempfile::TempDir,
     _api: AbsentApi,
     containers: Arc<Containers>,
-    provider: DockerWorkerProvider,
+    provider: Arc<DockerWorkerProvider>,
     ledger: Arc<AttemptLedger>,
 }
 
@@ -232,7 +251,7 @@ impl Rig {
             _directory: directory,
             _api: api,
             containers,
-            provider,
+            provider: Arc::new(provider),
             ledger,
         })
     }
@@ -414,6 +433,196 @@ async fn an_unreceipted_cleanup_is_refused_while_a_labelled_container_remains() 
         "{response:?}"
     );
     assert_eq!(rig.removed(), vec!["stuck".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout() -> TestResult {
+    let rig = Rig::start(Containers {
+        list_delay: Some(WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(10)),
+        ..Containers::default()
+    })
+    .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = rig.cleanup(&identity).await?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout_when_teardown_stalls()
+-> TestResult {
+    let rig = Rig::start(Containers {
+        kill_delay: Some(WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(10)),
+        ..Containers::default()
+    })
+    .await?;
+    rig.hold("held", "attempt-a", false).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = rig.cleanup(&identity).await?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout_while_the_authority_gate_is_held()
+-> TestResult {
+    let rig = Rig::start(Containers::default()).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+    let gate = rig.provider.authority_gate(&identity.lease_id);
+    let (holding, locked) = tokio::sync::oneshot::channel();
+    let holder = tokio::spawn({
+        let gate = Arc::clone(&gate);
+        async move {
+            let _guard = gate.lock_owned().await;
+            let _ = holding.send(());
+            std::future::pending::<()>().await;
+        }
+    });
+    locked.await.expect("holder acquires the authority gate");
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = tokio::time::timeout(
+        WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(5),
+        rig.cleanup(&identity),
+    )
+    .await
+    .expect("cleanup should return before the test deadline")?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+    holder.abort();
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn script(dir: &std::path::Path, name: &str, body: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(path)
+}
+
+#[cfg(unix)]
+async fn mounted_handle(dir: &std::path::Path) -> Result<(FuseMountHandle, std::path::PathBuf), Box<dyn Error>> {
+    let host = dir.join("mnt");
+    std::fs::write(
+        dir.join("mounts"),
+        format!("mountpoint-s3 {} fuse.mountpoint-s3 rw 0 0\n", host.display()),
+    )?;
+    let config = FuseMountConfig {
+        mount_s3_binary: script(dir, "mount-s3", "exit 0")?,
+        platform: FusePlatform::Supported,
+        ready_timeout: Duration::from_millis(200),
+        ready_poll_interval: Duration::from_millis(10),
+        mount_table: dir.join("mounts"),
+        unmount_binary: script(dir, "fusermount", "exit 0")?,
+        fallback_unmount_binary: script(dir, "umount", "exit 1")?,
+        ..FuseMountConfig::default()
+    };
+    let manager = FuseMountManager::new(config, FuseMetrics::new()?);
+    let source = RemoteMountSource::S3 {
+        bucket: S3BucketName::new("bucket")?,
+        prefix: String::new(),
+    };
+    let handle = manager.mount(&source, &host, HostMountAccess::ReadOnly).await?;
+    Ok((handle, host))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_timed_out_unreceipted_teardown_finishes_and_clears_its_mark_and_fuse_mounts() -> TestResult {
+    let kill_release = Arc::new(tokio::sync::Notify::new());
+    let rig = Rig::start(Containers {
+        kill_release: Some(Arc::clone(&kill_release)),
+        ..Containers::default()
+    })
+    .await?;
+    let fuse_dir = tempfile::tempdir()?;
+    let (handle, host) = mounted_handle(fuse_dir.path()).await?;
+    rig.provider
+        .fuse_handles
+        .lock()
+        .await
+        .insert(LEASE.to_owned(), vec![handle]);
+    rig.hold("held", "attempt-a", false).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = rig.cleanup(&identity).await?;
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    assert!(
+        rig.provider.tearing_down.lock().await.contains("held"),
+        "the teardown should still be running when the reply deadline fires"
+    );
+    tokio::time::resume();
+    kill_release.notify_one();
+
+    let finished = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let marked = rig.provider.tearing_down.lock().await.contains("held");
+            let active = rig.provider.active.lock().await.contains_key(LEASE);
+            let handles = rig.provider.fuse_handles.lock().await.contains_key(LEASE);
+            if !marked && !active && !handles && !host.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let marked = rig.provider.tearing_down.lock().await.contains("held");
+    let active = rig.provider.active.lock().await.contains_key(LEASE);
+    let handles = rig.provider.fuse_handles.lock().await.contains_key(LEASE);
+    let killed = rig.killed();
+    assert!(
+        finished.is_ok(),
+        "background teardown did not finish and clear its mark and FUSE mount: marked={marked} active={active} handles={handles} host_exists={} killed={killed:?}",
+        host.exists()
+    );
     Ok(())
 }
 

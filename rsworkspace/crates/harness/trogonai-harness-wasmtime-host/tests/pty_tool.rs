@@ -154,7 +154,7 @@ fn alive(pid: &str) -> bool {
 }
 
 async fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + support::HANG_GUARD;
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -171,7 +171,7 @@ async fn pid_of(path: &Path) -> String {
 
 const BACKGROUND_PRINTER: &str = "sleep 60 & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; echo $$ > shell.pid.tmp && mv shell.pid.tmp shell.pid; yes";
 
-const BACKGROUND_CHILD: &str = "sleep 60 & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; echo $$ > shell.pid.tmp && mv shell.pid.tmp shell.pid; wait";
+const BACKGROUND_CHILD: &str = "while :; do sleep 1; done & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; echo $$ > shell.pid.tmp && mv shell.pid.tmp shell.pid; wait";
 
 async fn assert_family_gone(root: &TempRoot) {
     let shell = pid_of(&root.marker("shell.pid")).await;
@@ -183,7 +183,7 @@ async fn assert_family_gone(root: &TempRoot) {
 }
 
 async fn started_within<F: Future>(future: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(60), future)
+    tokio::time::timeout(support::HANG_GUARD, future)
         .await
         .expect("the call finishes")
 }

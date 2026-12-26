@@ -24,7 +24,7 @@ impl Drop for OwnedCommand {
 }
 
 fn wait_for_committed_turns(profile: &terminal_acceptance::Profile, count: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + pty_harness::HANG_GUARD;
     while profile.committed_turn_count() < count {
         assert!(Instant::now() < deadline, "the native turn was not committed");
         std::thread::sleep(Duration::from_millis(20));
@@ -83,14 +83,15 @@ fn a_crash_during_a_tool_call_does_not_poison_fresh_native_resume_or_replay_effe
     settings["permission_mode"] = json!("yolo");
     std::fs::write(settings_path, settings.to_string()).expect("fixture permissions");
 
-    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
+    let first =
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     first.submit("Remember the completed conversation before the crash.");
     first.until("CRASH_RECOVERY_SEED");
     wait_for_committed_turns(&profile, 1);
     let session = profile.only_session_id();
     first.submit("Start the fixture command and wait for it.");
     let pid_path = profile.workspace().join("crash-tool.pid");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = first.deadline();
     let mut output = Vec::new();
     let shell_pid = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_path)
@@ -117,7 +118,7 @@ fn a_crash_during_a_tool_call_does_not_poison_fresh_native_resume_or_replay_effe
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(30),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     assert_eq!(provider.requests().len(), 2, "resume must not replay the tool");
     resumed.submit("Continue with a new request after the crash.");
@@ -163,7 +164,7 @@ fn collect_hint_output(
     profile: &terminal_acceptance::Profile,
     needle: &str,
 ) {
-    let bytes = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let bytes = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let mut view = prompt_vt::TerminalHistory::new(24, 80);
         view.feed(bytes);
         view.rows().join("\n").contains(needle)
@@ -294,7 +295,7 @@ fn plain_launch_after_a_real_tool_crash_only_offers_guidance() {
     let first = pty_harness::AcceptancePty::start(TEST, &profile, &["tui"]);
     first.submit("Start the fixture command and wait for it.");
     let pid_path = profile.workspace().join("hint-tool.pid");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = first.deadline();
     let mut output = Vec::new();
     let pid = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_path)

@@ -195,7 +195,8 @@ use trogonai_harness_types::{
 use trogonai_harness_types::{Layout, Metrics, ReasoningEffort};
 use trogonai_harness_workspace::resolve::PathResolver;
 use trogonai_harness_workspace::{
-    AccessScope, DirectoryMenu, Mutation, Reconciliation, WorkspaceRoot, WorkspaceSnapshot,
+    AccessScope, ChangeTracker, DirectoryMenu, FileChange, Mutation, Reconciliation, UndoError, Undone, WorkspaceRoot,
+    WorkspaceSnapshot,
 };
 
 use futures_util::future::{Either, select};
@@ -852,6 +853,8 @@ struct NativeAppRuntimeComposition<'host> {
     environment: Arc<dyn Environment>,
     host: Host,
     files: Arc<dyn FileSystem>,
+    /// The file changes this session can take back.
+    change_tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
     tool_registry: Registry,
     permission_rules: std::sync::Mutex<PermissionRuleSet>,
     /// Where the automatic reviewer sends its requests.
@@ -2651,11 +2654,76 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
     }
 
     async fn finish_undo(&self) -> Result<(), String> {
-        self.publish_notice(SemanticNotice::new(
-            "undo",
-            trogonai_harness_types::NoticeTone::Neutral,
-            "Undoing file changes isn't supported yet.",
-        ))
+        let display = |path: &std::path::Path| {
+            path.strip_prefix(&self.runtime.workspace_root)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        };
+        let mut tracker = self.runtime.change_tracker.lock().await;
+        let described = tracker.changes().last().map(|recorded| match recorded.change() {
+            FileChange::Renamed { from, to, .. } => format!("{} -> {}", display(from), display(to)),
+            change => display(change.path()),
+        });
+        let notice = match tracker.undo_last(self.runtime.files.as_ref()).await {
+            Ok(Undone::Restored(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Neutral,
+                format!(
+                    "Undid the last file change: restored {}.",
+                    described.unwrap_or_else(|| display(&path))
+                ),
+            ),
+            Ok(Undone::Removed(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Neutral,
+                format!(
+                    "Undid the last file change: removed {}.",
+                    described.unwrap_or_else(|| display(&path))
+                ),
+            ),
+            Ok(Undone::Nothing) => {
+                SemanticNotice::new("undo", trogonai_harness_types::NoticeTone::Neutral, "Nothing to undo.")
+            }
+            // `undo_last` already dropped this record, so the next /undo reaches the older one.
+            Err(UndoError::NotCaptured(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Warning,
+                format!(
+                    "Cannot undo {}: its previous contents were never captured.",
+                    display(&path)
+                ),
+            ),
+            Err(UndoError::ChangedSince(path)) | Err(UndoError::Replaced(path)) => {
+                tracker.discard_last();
+                SemanticNotice::new(
+                    "undo",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    format!(
+                        "Cannot undo {}: it changed since the change was made. Skipped it; run /undo again for the previous change.",
+                        display(&path)
+                    ),
+                )
+            }
+            Err(UndoError::Unverified(path)) => {
+                tracker.discard_last();
+                SemanticNotice::new(
+                    "undo",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    format!(
+                        "Cannot undo {}: what the change left there could not be checked, so a later edit cannot be ruled out. Skipped it; run /undo again for the previous change.",
+                        display(&path)
+                    ),
+                )
+            }
+            Err(UndoError::Host(error)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Warning,
+                format!("Could not undo the last file change: {error}"),
+            ),
+        };
+        drop(tracker);
+        self.publish_notice(notice)
     }
 
     async fn finish_trace(&self) -> Result<(), String> {
@@ -7852,6 +7920,8 @@ impl NativeAppRuntimeComposition<'_> {
             .await
             .map_err(|error| error.to_string())?;
         self.prepare_live_session_transition();
+        // Only once the fork exists, so a failed fork leaves the current session's history.
+        self.change_tracker.lock().await.clear();
         drop(
             self.writable
                 .lock()
@@ -7900,6 +7970,7 @@ impl NativeAppRuntimeComposition<'_> {
 
     async fn start_fresh_writable_observing_latest(&self, observe: bool) -> Result<(), String> {
         self.prepare_live_session_transition();
+        self.change_tracker.lock().await.clear();
         let _previous = self
             .writable
             .lock()
@@ -9428,20 +9499,16 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         }
         mark("join_pending_credential");
         self.worker_shutdown.store(true, Ordering::SeqCst);
+        // A direct command the worker already took off the queue is no longer
+        // in `queued_prompt_drafts`, and the worker may stop before it takes
+        // the registration. Clear every accepted registration here instead of
+        // matching only prompts still queued.
+        self.direct_commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         {
             let mut worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let queued: Vec<_> = worker
-                .queued_prompt_drafts()
-                .into_iter()
-                .map(|prompt| prompt.turn_id)
-                .collect();
-            let mut direct = self
-                .direct_commands
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for turn_id in queued {
-                direct.remove(&turn_id);
-            }
             worker.request_shutdown();
         }
         mark("request_worker_shutdown");
@@ -9612,18 +9679,21 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
 
     async fn clear_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("clear_session");
         Ok(())
     }
 
     async fn new_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("new_session");
         Ok(())
     }
 
     async fn reset_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         *self
             .session_persistence
             .lock()
@@ -9668,6 +9738,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.restore_durable_queue()?;
         native_worker::replay_saved_session(self, &state).await?;
         self.continue_paused_recovery(&state);
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("finish_live_session_resume");
         Ok(())
     }
@@ -11047,6 +11118,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             home: None,
             tool_result_store: self.tool_result_store(),
         };
+        let tracked_change = trogonai_harness_tooling::tracked_mutations::capture(&call, &context).await;
         #[allow(
             clippy::arc_with_non_send_sync,
             reason = "AskMcpSeams is Rc-shared with the interactive worker; this caller is used on that same thread"
@@ -11104,6 +11176,21 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             subagent: None,
         };
         let mut result = execute_authorized(&machine, request).await?;
+        if result.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success {
+            if let Some(change) = tracked_change {
+                let mut guard = self.change_tracker.lock().await;
+                trogonai_harness_tooling::tracked_mutations::record(
+                    &mut guard,
+                    context.host.clock().now(),
+                    change,
+                    context.host.files(),
+                )
+                .await;
+            }
+            if let Some(handoff) = &result.committed_file_handoff {
+                handoff.tracker.record_change(&mut *self.change_tracker.lock().await);
+            }
+        }
         trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
             result_writer.as_mut(),
             &call,
@@ -12536,6 +12623,7 @@ fn run_native_interactive(
         environment: machine.environment.clone(),
         host: machine.interactive_host(),
         files: machine.files.clone(),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry: tool_registry.clone(),
         permission_rules: std::sync::Mutex::new(PermissionRuleSet::default()),
         review_endpoint,
@@ -12701,6 +12789,7 @@ impl NativeAppRuntimeComposition<'_> {
             session_persistence: self.session_persistence.clone(),
             session_store: self.session_store.clone(),
             writable: self.writable.clone(),
+            change_tracker: self.change_tracker.clone(),
             transcript: self.transcript.clone(),
             mcp: self.mcp.clone(),
             mcp_availability: self.mcp_availability.clone(),

@@ -36,11 +36,11 @@ async fn repeated_epoch_workers_join_after_guest_return_trap_and_shutdown_withou
     )?;
     let sibling = Arc::new(Worker::default());
     let retained = EpochTicker::start_observed(&engine, Duration::from_millis(1), sibling.clone());
-    tokio::time::timeout(Duration::from_secs(10), sibling.ready.notified()).await?;
+    tokio::time::timeout(crate::support::HANG_GUARD, sibling.ready.notified()).await?;
     for cycle in 0..24 {
         let worker = Arc::new(Worker::default());
         let ticker = EpochTicker::start_observed(&engine, Duration::from_millis(1), worker.clone());
-        tokio::time::timeout(Duration::from_secs(10), worker.ready.notified()).await?;
+        tokio::time::timeout(crate::support::HANG_GUARD, worker.ready.notified()).await?;
         let mut store = store(&engine, HostState::denied());
         let instance = wasmtime::Instance::new_async(&mut store, &guest, &[]).await?;
         let run = instance.get_typed_func::<(), i32>(&mut store, "run")?;

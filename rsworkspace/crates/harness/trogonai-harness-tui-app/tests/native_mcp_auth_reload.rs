@@ -81,7 +81,7 @@ fn capture_launcher(home: &Path) -> String {
 
 fn await_authorization(home: &Path, pty: &pty_harness::AcceptancePty) -> (Value, Vec<u8>) {
     let mut captured = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = pty.deadline();
     loop {
         if let Ok(bytes) = std::fs::read(home.join("authorization.internal.trogonai.md"))
             && let Ok(value) = serde_json::from_slice(&bytes)
@@ -104,7 +104,7 @@ fn release_callback(authorization: &Value) {
     let authority = uri.strip_prefix("http://").unwrap();
     let (address, path) = authority.split_once('/').unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    stream.set_read_timeout(Some(pty_harness::HANG_GUARD)).unwrap();
     write!(
         stream,
         "GET /{path}?code=fixture-code&state={} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n",
@@ -117,7 +117,7 @@ fn release_callback(authorization: &Value) {
 }
 
 fn await_completion(pty: &pty_harness::AcceptancePty) -> Vec<u8> {
-    let completion = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let completion = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let text = String::from_utf8_lossy(bytes);
         text.contains("Authenticated MCP server 'api'.") || text.contains("MCP authentication for 'api' failed:")
     });
@@ -134,7 +134,7 @@ fn tools_menu(pty: &pty_harness::AcceptancePty) -> Vec<u8> {
     pty.submit("/mcp list");
     pty.until("[Servers]");
     pty_harness::write_master(&pty.master, b"\x1b[C");
-    let output = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let output = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let text = String::from_utf8_lossy(bytes);
         text.contains("authority_") || text.contains("No MCP tools available.")
     });
@@ -477,7 +477,7 @@ fn headless_auth(open: bool, suppress: bool, denied: bool) {
             .spawn()
             .unwrap(),
     );
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + pty_harness::HANG_GUARD;
     let mut callback_sent = false;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -494,7 +494,7 @@ fn headless_auth(open: bool, suppress: bool, denied: bool) {
             }
             let parsed = Value::Object(parsed);
             if open && !suppress {
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + pty_harness::HANG_GUARD;
                 let launches = loop {
                     if let Ok(launches) = std::fs::read_to_string(profile.home().join("launches.internal.trogonai.md"))
                         && !launches.is_empty()
@@ -511,7 +511,7 @@ fn headless_auth(open: bool, suppress: bool, denied: bool) {
                 let authority = uri.strip_prefix("http://").unwrap();
                 let (address, path) = authority.split_once('/').unwrap();
                 let mut stream = TcpStream::connect(address).unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                stream.set_read_timeout(Some(pty_harness::HANG_GUARD)).unwrap();
                 write!(
                     stream,
                     "GET /{path}?error=access_denied&state={} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n",
@@ -610,7 +610,7 @@ fn menu_visible_text(frames: &[u8]) -> String {
 }
 
 fn menu_until_visible(pty: &pty_harness::AcceptancePty, frames: &mut Vec<u8>, needle: &str) {
-    let bytes = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let bytes = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let mut candidate = frames.clone();
         candidate.extend_from_slice(bytes);
         menu_visible_text(&candidate).contains(needle)
@@ -647,7 +647,7 @@ fn menu_link_label(frames: &[u8], target: &str) -> String {
 
 fn finish_menu(pty: pty_harness::AcceptancePty, frames: &mut Vec<u8>) {
     pty_harness::send_ctrl_c(&pty.master);
-    let closed = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let closed = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let mut candidate = frames.clone();
         candidate.extend_from_slice(bytes);
         !menu_visible_text(&candidate).contains("[Servers]")
@@ -675,7 +675,7 @@ fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
         &profile,
         &["tui"],
         &[("PATH", &path)],
-        Duration::from_secs(45),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     let mut frames = pty.startup.clone();
     pty.submit("/mcp list");
@@ -697,7 +697,7 @@ fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
     );
     let address = fixture.base.strip_prefix("http://").unwrap();
     let mut release = TcpStream::connect(address).unwrap();
-    release.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    release.set_read_timeout(Some(pty_harness::HANG_GUARD)).unwrap();
     write!(
         release,
         "GET /fixture/release-metadata HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
@@ -740,7 +740,7 @@ fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
         finish_menu(pty, &mut frames);
         return;
     }
-    let menu_ready = pty_harness::read_master_until(&pty.master, Duration::from_secs(5), |bytes| {
+    let menu_ready = pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
         let mut candidate = frames.clone();
         candidate.extend_from_slice(bytes);
         menu_link_label(&candidate, target) == "Open the sign-in page"
@@ -869,7 +869,7 @@ fn top_level_http_add_completes_one_owned_oauth_exchange() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + pty_harness::HANG_GUARD;
     let authorization = loop {
         if let Ok(bytes) = std::fs::read(profile.home().join("authorization.internal.trogonai.md"))
             && let Ok(value) = serde_json::from_slice::<Value>(&bytes)

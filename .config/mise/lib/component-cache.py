@@ -12,12 +12,15 @@ and build dependencies, followed transitively, the parts of the workspace
 Cargo.toml and Cargo.lock those packages can see, `.cargo/`, `wit/`, `wasm-shared/`, the toolchain pin, the component tasks and
 this file, the rustc, cargo, wasm-tools and wasi-sdk builds, the user's Cargo
 config and the environment variables that change what rustc or the C compiler
-emit. Crates from a registry or git are pinned by their lock entries.
+emit. Crates from a registry or git are pinned by their lock entries. The
+checkout's `.git` metadata is not an input: the key deliberately spans commits
+whose component sources match, and `restore` records the commit it restored
+into beside the build the artifacts came from.
 
-`store` checks that claim before writing: every local file rustc's dep-info
-says the builds read must be one the key hashed, and the tree must still hash
-to KEY after the build. Otherwise it stores nothing, so a missed input costs a
-rebuild, never a stale component.
+`store` checks that claim before writing: every local source file rustc's
+dep-info says the builds read must be one the key hashed, and the tree must
+still hash to KEY after the build. Otherwise it stores nothing, so a missed
+input costs a rebuild, never a stale component.
 
 An entry is a directory renamed into place whole, so a reader sees all of it or
 none of it. `restore` checks each file against the entry's manifest, which also
@@ -214,18 +217,20 @@ def compute_key():
 
 
 def dep_info_paths(targets):
-    """Every checkout path rustc's dep-info says the last component builds read, or None without dep-info."""
+    """Every checkout source path rustc's dep-info says the last component builds read, or None without dep-info."""
     infos = [info for target in targets for info in target.glob('wasm32-*/release/*.d')]
     if not infos:
         return None
     paths = set()
+    git = REPO / '.git'
     for info in infos:
         for line in info.read_text().splitlines():
             if line.startswith('#') or ': ' not in line:
                 continue
             for raw in re.split(r'(?<!\\) ', line.split(': ', 1)[1]):
                 path = Path(os.path.normpath(raw.replace('\\ ', ' ').strip()))
-                if path.is_absolute() and path.is_relative_to(REPO) and not any(path.is_relative_to(t) for t in targets):
+                if (path.is_absolute() and path.is_relative_to(REPO) and not path.is_relative_to(git)
+                        and not any(path.is_relative_to(t) for t in targets)):
                     # wit-bindgen lists the wit/ directories it reads whole.
                     paths.update(files_under(path) if path.is_dir() else [path])
     return paths

@@ -18,7 +18,7 @@ use trogonai_harness_tooling::mutation_apply::{
 use trogonai_harness_tooling::mutation_commit::{ApplyEnvironment, apply, validate_noop};
 use trogonai_harness_tooling::mutation_prepare::{approved_change, prepared_mutation};
 use trogonai_harness_tooling::{ModelOutput, OutputLimit};
-use trogonai_harness_types::{ToolCall, ToolLifecycleId, ToolName, UnixMillis};
+use trogonai_harness_types::{ContentHash, ToolCall, ToolLifecycleId, ToolName, UnixMillis};
 
 use trogonai_harness_contracts::RetainedFileMutation;
 use trogonai_harness_contracts::mutation::{MutationOperation, PolicyEvaluatedFileTargets, TraversalScope};
@@ -179,6 +179,7 @@ pub(crate) fn report_retained(
             operation,
             raw_path: targets.canonical_target_path().to_owned(),
             previous_content: contents.before.map(str::to_owned),
+            committed_content: ContentHash::of(contents.after.as_bytes()),
             committed_at,
         },
     );
