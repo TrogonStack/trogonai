@@ -227,6 +227,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1alpha1.ListActorsResponse'
+  /v1alpha1/boards/{boardId}/agents:
+    get:
+      tags:
+        - trogonai.board.v1alpha1.BoardService
+      summary: GetBoardAgents
+      description: |-
+        Read what a board's agents are doing now: who is asking for work, which tasks are being worked on,
+         which need a person, and which finished since doneSinceMs. Covers every channel the caller can read.
+      operationId: trogonai.board.v1alpha1.BoardService.GetBoardAgents
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: doneSinceMs
+          in: query
+          description: Start of the done range, such as the caller's local midnight. Required.
+          schema:
+            type:
+              - integer
+              - string
+            title: done_since_ms
+            format: int64
+        - name: limit
+          in: query
+          description: Tasks to return in each list. Defaults to 50, maximum 500. Totals count every match.
+          schema:
+            type: integer
+            title: limit
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1alpha1.BoardAgents'
   /v1alpha1/boards/{boardId}/assignees:
     get:
       tags:
@@ -6658,6 +6696,42 @@ components:
           title: idempotency_key
       title: AssignIssueRequest
       additionalProperties: false
+    trogonai.board.v1alpha1.AvailableAgent:
+      type: object
+      properties:
+        actor:
+          title: actor
+          $ref: '#/components/schemas/trogonai.board.v1alpha1.BoardActor'
+        channel:
+          type: string
+          title: channel
+          description: The channel and labels it asked for.
+        labels:
+          type: object
+          title: labels
+          additionalProperties:
+            type: string
+            title: value
+        seenAtMs:
+          type:
+            - integer
+            - string
+          title: seen_at_ms
+          format: int64
+      title: AvailableAgent
+      additionalProperties: false
+      description: AvailableAgent asked for work moments ago and found none.
+    trogonai.board.v1alpha1.AvailableAgent.LabelsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          type: string
+          title: value
+      title: LabelsEntry
+      additionalProperties: false
     trogonai.board.v1alpha1.BindGatewayLocationRequest:
       type: object
       properties:
@@ -6762,6 +6836,82 @@ components:
           title: value
           format: int64
       title: ChannelActivityEntry
+      additionalProperties: false
+    trogonai.board.v1alpha1.BoardActor:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type:
+            - string
+            - "null"
+          title: name
+          description: |-
+            The profile's display name, or the profile's own id when Board was sent no display name.
+             Absent for an actor that uses no profile.
+        avatar:
+          type:
+            - string
+            - "null"
+          title: avatar
+        workload:
+          type:
+            - boolean
+            - "null"
+          title: workload
+          description: Whether the actor is a workload rather than a person. Absent when Board did not record it.
+      title: BoardActor
+      additionalProperties: false
+      description: BoardActor is an actor with the profile it last wrote with.
+    trogonai.board.v1alpha1.BoardAgents:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        asOfMs:
+          type:
+            - integer
+            - string
+          title: as_of_ms
+          format: int64
+          description: When this was read, so a client can show elapsed times without trusting its own clock.
+        available:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1alpha1.AvailableAgent'
+          title: available
+          description: 'One entry per actor and channel. Presence is a hint: it expires shortly after an agent stops asking.'
+        working:
+          title: working
+          description: Claimed under a live lease and not waiting for a person.
+          $ref: '#/components/schemas/trogonai.board.v1alpha1.TaskGroup'
+        attention:
+          title: attention
+          description: Blocked, failed, or claimed with an unanswered permission request.
+          $ref: '#/components/schemas/trogonai.board.v1alpha1.TaskGroup'
+        done:
+          title: done
+          description: Completed at or after done_since_ms.
+          $ref: '#/components/schemas/trogonai.board.v1alpha1.TaskGroup'
+        queuedTotal:
+          type:
+            - integer
+            - string
+          title: queued_total
+          format: int64
+          description: Tasks nobody holds, ready or waiting on another task.
+        medianTurnaroundMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: median_turnaround_ms
+          format: int64
+          description: Median time from first claim to completion over every task counted in done. Absent when none has both times.
+      title: BoardAgents
       additionalProperties: false
     trogonai.board.v1alpha1.BoardInsights:
       type: object
@@ -8819,6 +8969,25 @@ components:
           title: revision
           format: int64
       title: GetArtifactVersionRequest
+      additionalProperties: false
+    trogonai.board.v1alpha1.GetBoardAgentsRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        doneSinceMs:
+          type:
+            - integer
+            - string
+          title: done_since_ms
+          format: int64
+          description: Start of the done range, such as the caller's local midnight. Required.
+        limit:
+          type: integer
+          title: limit
+          description: Tasks to return in each list. Defaults to 50, maximum 500. Totals count every match.
+      title: GetBoardAgentsRequest
       additionalProperties: false
     trogonai.board.v1alpha1.GetBoardEventRequest:
       type: object
@@ -14046,6 +14215,23 @@ components:
           title: artifact_numbers
       title: TaskArtifactReceipt
       additionalProperties: false
+    trogonai.board.v1alpha1.TaskGroup:
+      type: object
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1alpha1.TaskListEntry'
+          title: tasks
+        total:
+          type:
+            - integer
+            - string
+          title: total
+          format: int64
+      title: TaskGroup
+      additionalProperties: false
+      description: TaskGroup is one group of tasks, newest state change first.
     trogonai.board.v1alpha1.TaskLeaseAccess:
       type: object
       properties:
@@ -14100,6 +14286,31 @@ components:
         owner:
           type: string
           title: owner
+        createdAtMs:
+          type:
+            - integer
+            - string
+          title: created_at_ms
+          format: int64
+        startedAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: started_at_ms
+          format: int64
+          description: First claim since the task was created or last reopened. Absent until then.
+        stateChangedAtMs:
+          type:
+            - integer
+            - string
+          title: state_changed_at_ms
+          format: int64
+          description: When the task entered the state reported in task.state. An expired claim counts from its expiry.
+        worker:
+          title: worker
+          description: Who last claimed the task. It stays after the task finishes, when the lease is gone.
+          $ref: '#/components/schemas/trogonai.board.v1alpha1.BoardActor'
       title: TaskListEntry
       additionalProperties: false
     trogonai.board.v1alpha1.TaskLiveRun:

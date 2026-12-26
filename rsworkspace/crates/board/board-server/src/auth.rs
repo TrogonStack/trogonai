@@ -23,7 +23,8 @@ use trogon_dashboard_auth::{
 
 mod github;
 
-pub(crate) fn valid_profile(p: &str) -> bool {
+/// Whether a requested profile can become part of an actor id.
+pub fn valid_profile(p: &str) -> bool {
     !p.is_empty() && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
