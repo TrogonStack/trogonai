@@ -127,6 +127,7 @@ export default async () => {
               { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
               { text: "Run the Autonomous Demo", link: "/get-started/board/autonomous-demo" },
               { text: "Architecture", link: "/architecture/board" },
+              { text: "Board RPC over HTTPS and NATS (Proposal)", link: "/research/console/board-sdk" },
               { text: "Run Board for Development", link: "/how-to/board/run-for-development" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Deploy Board on Kubernetes", link: "/how-to/board/deploy-on-kubernetes" },
