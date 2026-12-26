@@ -37,7 +37,7 @@ internal streams and buckets private to this account's scheduler.
 | `T3CODE_SCHEDULER_LEASE` | KV lease for the active service |
 | `SCHEDULER_EVENTS` | Schedule event log consumed by `scheduler_execution_v1` |
 | `scheduler_command_snapshots` | KV snapshots for command handling |
-| `scheduler_schedules` | KV read model for get and list |
+| `scheduler_schedules` | KV read model for get and list. Maintained even when queries [read from Postgres](#read-schedules-from-postgres). |
 | `SCHEDULER_SCHEDULE_EXECUTION` | One-shot NATS timers and wakeups consumed by `scheduler_rrule_wakeup_v1`. Requires scheduling, direct reads and purge. |
 | `SCHEDULER_SCHEDULE_STATE` | KV checkpoints for processing events |
 | `SCHEDULER_WAKEUP_JOURNAL_V1` | KV recovery records for interrupted wakeups |
@@ -64,7 +64,7 @@ mise exec -- cargo run --locked -p t3code-scheduler
 ```
 
 Run one replica with a stop-before-start rollout. The service takes a
-JetStream KV lease before rebuilding the read model. A competing instance
+JetStream KV lease before bringing the read model up to date. A competing instance
 exits. If renewal fails, the process stops serving requests and processing
 timers. Configure your supervisor to restart it after failure. A crash can
 leave the lease held for up to 30 seconds.
@@ -81,6 +81,43 @@ Later releases refuse a bare UUID in commands and queries. Before you deploy
 one, update every caller to send the `sch_` form and let the callers finish
 their unconfirmed commands. A caller that still sends bare UUIDs cannot create,
 change or read any schedule, but its recorded schedules keep running.
+
+## Read schedules from Postgres
+
+`GetSchedule` and `ListSchedules` read from JetStream KV by default. To answer
+them from Postgres, set the following variables before you start the service.
+
+| Variable | Value |
+| --- | --- |
+| `TROGON_SCHEDULER_READ_MODEL` | `nats-kv` (default) or `postgres`. The service refuses to start with any other value. |
+| `TROGON_SCHEDULER_POSTGRES_URL` | Connection URL starting with `postgres://` or `postgresql://`. Required with `postgres` and ignored otherwise. |
+
+The URL carries a password, so pass it from your secret store. The service does
+not log it. The connection verifies the server's certificate and host name. Add
+`sslrootcert=<path>` to the URL if a private certificate authority signed the
+certificate. Use `sslmode=disable` only for an isolated local database without
+TLS. The service refuses every other `sslmode` except `verify-full`.
+
+Create one database per tenant account and do not share it with another
+scheduler. The tables do not record the account, so two accounts in one database
+would overwrite and delete each other's schedules, and callers with the same
+principal could read them. Grant the database user permission to create and alter
+tables, because the service applies its own migrations.
+
+At startup the service connects, applies migrations and folds the recorded events
+into Postgres before it answers queries. It refuses to start when the database
+cannot be reached. The first start against an empty database replays the whole
+event log. The service rebuilds the tables in the same way when they were filled
+from another event stream, for example after you recreate the NATS account.
+
+After startup, Postgres follows the event log asynchronously. A read right after
+an accepted command can still return the previous state or `NOT_FOUND`, so retry
+such a read. If Postgres becomes unavailable, queries answer `UNAVAILABLE`, while
+commands, timers and deliveries continue. The service logs a warning, retries with
+delays of up to 30 seconds and resumes where it stopped.
+
+The service keeps the KV read model current as well, so you can switch back to
+`nats-kv` with a restart.
 
 ## Schedule a delivery
 

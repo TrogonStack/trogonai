@@ -3,7 +3,9 @@
 //! projection: the projection writes the proto, the queries read and shape it for
 //! callers.
 
-use chrono::{TimeZone, Utc};
+use buffa::{MessageField, ProtoBox};
+use chrono::{TimeZone as _, Utc};
+use trogonai_proto::google::r#type::TimeZone;
 
 use crate::{error::SchedulerError, projections_v1};
 
@@ -105,6 +107,7 @@ fn schedule_from_proto(schedule: &projections_v1::Schedule) -> Result<ScheduleEv
                 .as_option()
                 .map(|tz| tz.id.clone())
                 .filter(|s| !s.is_empty()),
+            timezone_version: timezone_version(&inner.timezone),
         }),
         Some(ScheduleKind::Rrule(inner)) => Ok(ScheduleEventSchedule::RRule {
             dtstart: inner.dtstart.as_option().map(timestamp_to_datetime).unwrap_or_default(),
@@ -114,11 +117,19 @@ fn schedule_from_proto(schedule: &projections_v1::Schedule) -> Result<ScheduleEv
                 .as_option()
                 .map(|tz| tz.id.clone())
                 .filter(|s| !s.is_empty()),
+            timezone_version: timezone_version(&inner.timezone),
             rdate: inner.rdate.iter().map(timestamp_to_datetime).collect(),
             exdate: inner.exdate.iter().map(timestamp_to_datetime).collect(),
         }),
         None => Err(malformed("schedule has no supported case")),
     }
+}
+
+fn timezone_version<P: ProtoBox<TimeZone>>(timezone: &MessageField<TimeZone, P>) -> Option<String> {
+    timezone
+        .as_option()
+        .filter(|tz| !tz.id.is_empty() && !tz.version.is_empty())
+        .map(|tz| tz.version.clone())
 }
 
 fn delivery_from_proto(delivery: &projections_v1::Delivery) -> Result<ScheduleEventDelivery, SchedulerError> {

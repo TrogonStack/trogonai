@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use trogonai_proto::convert::{DurationConversionError, duration_from_std};
+use trogonai_proto::scheduler::schedules::v1;
 
 use super::{MessageEnvelope, ScheduleDetails, ScheduleEventDelivery, ScheduleEventSchedule, ScheduleEventStatus};
 
@@ -47,6 +49,16 @@ impl From<(String, ScheduleDetails)> for Schedule {
             delivery: details.delivery,
             message: details.message,
         }
+    }
+}
+
+impl TryFrom<&Schedule> for v1::Schedule {
+    type Error = DurationConversionError;
+
+    fn try_from(value: &Schedule) -> Result<Self, Self::Error> {
+        let mut schedule = Self::try_from(&value.schedule)?;
+        schedule.catchup_window = value.catchup_window.map(duration_from_std).transpose()?.into();
+        Ok(schedule)
     }
 }
 

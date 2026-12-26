@@ -15,18 +15,32 @@ clap = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
-trogon-scheduler = { workspace = true, features = ["command-host"] }
+trogon-scheduler = { workspace = true, features = ["command-host", "postgres"] }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
+testcontainers-modules = { workspace = true, features = ["postgres"] }
 tokio = { workspace = true, features = ["net", "process"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-proto = { workspace = true, features = ["decider", "schedules"] }
+uuid = { workspace = true }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

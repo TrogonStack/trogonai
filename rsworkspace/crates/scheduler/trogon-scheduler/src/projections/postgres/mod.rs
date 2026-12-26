@@ -13,9 +13,13 @@
 //! (testcontainers) rather than unit-covered, and compiled only behind the
 //! `postgres` feature.
 
+mod event_stream_ended_error;
+mod event_stream_identity;
+mod malformed_projection_error;
 mod postgres_root_cert;
 mod postgres_tls;
 mod postgres_url;
+mod projection_position;
 mod projector;
 mod store;
 mod unverified_ssl_mode;
