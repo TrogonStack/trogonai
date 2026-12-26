@@ -520,6 +520,7 @@ async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
 /// Removes the containers and unused networks labelled with exactly `id`, then the lifeline container `id` itself.
 /// Another lifeline's resources and unlabelled containers are never touched. Reports whether every removal
 /// succeeded, and logs each failure so one cleanup pass does not hide the rest.
+#[cfg(unix)]
 async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError> {
     let lifeline_label = format!("{TEST_LIFELINE_LABEL}={id}");
     let filters = HashMap::from([("label".to_owned(), vec![lifeline_label.clone()])]);
@@ -553,6 +554,7 @@ async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError
 }
 
 /// Lists networks labelled with exactly `id`, filtering by the label value and checking it again in the reply.
+#[cfg(unix)]
 async fn labelled_networks_exact(docker: &Docker, label_filter: &str, id: &str) -> Result<Vec<Network>, DockerError> {
     let filters = HashMap::from([("label".to_owned(), vec![label_filter.to_owned()])]);
     let options = ListNetworksOptionsBuilder::default().filters(&filters).build();
