@@ -3,6 +3,7 @@
 mod constants;
 mod delivery;
 mod leadership;
+mod read_model;
 mod readiness;
 mod route;
 
@@ -47,6 +48,7 @@ async fn run() -> Result<()> {
         Ok("false") | Err(std::env::VarError::NotPresent) => false,
         _ => bail!("TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE must be true or false"),
     };
+    let read_model = read_model::Selection::from_env(&SystemEnv)?;
     let route = match Options::parse().verified_route {
         Some(file) => Some(route::load(&file).await?),
         None => {
@@ -66,13 +68,14 @@ async fn run() -> Result<()> {
     .await
     .map_err(|error| anyhow::anyhow!("{error}"))?;
     let js = jetstream::new(client.clone());
-    leadership::run(&js, serve(client, &js, route, ready_file)).await
+    leadership::run(&js, serve(client, &js, route, read_model, ready_file)).await
 }
 
 async fn serve(
     client: Client,
     js: &jetstream::Context,
     route: Option<(RoutedDecider, Arc<route::Guard>)>,
+    read_model: read_model::Selection,
     ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let (module, guard) = route.unzip();
@@ -83,6 +86,7 @@ async fn serve(
     let store = trogon_scheduler::connect_store(client.clone())
         .await
         .context("open scheduler store")?;
+    let (read_model, projection) = read_model.open(js, store.schedules_bucket.clone()).await?;
     let execution = ExecutionRuntime::provision(client.clone(), &store)
         .await
         .context("start execution processor")?;
@@ -93,7 +97,7 @@ async fn serve(
         Some(module) => commands.with_routed_decider(module),
         None => commands,
     };
-    let queries = ScheduleQueryHost::subscribe(client.clone(), prefix, store.schedules_bucket).await?;
+    let queries = ScheduleQueryHost::subscribe(client.clone(), prefix, read_model).await?;
     client.flush().await?;
     if let Some(guard) = &guard {
         guard.check().await?;
@@ -112,6 +116,7 @@ async fn serve(
         result = Box::pin(execution.run_with_authority(current)) => result.context("scheduler execution failed")?,
         result = Box::pin(commands.serve()) => result.context("command host failed")?,
         result = Box::pin(queries.serve()) => result.context("query host failed")?,
+        never = Box::pin(projection.run(js)) => match never {},
     }
     bail!("scheduler worker stopped unexpectedly")
 }
