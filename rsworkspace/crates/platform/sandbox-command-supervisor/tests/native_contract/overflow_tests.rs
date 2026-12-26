@@ -227,6 +227,10 @@ fn overflow_explicit_hard_cancel_drains_pinned_family() {
     run(Control::HardCancel);
 }
 
+/// Parallel tests take turns on the same custody lock, so a handoff can wait for all of them. This is longer than the
+/// whole suite takes, and still names the test when the lock is never released.
+const HANDOFF_WAIT: Duration = Duration::from_secs(120);
+
 #[test]
 fn subreaper_custody_excludes_a_second_owner_until_restoration() -> Result<(), Box<dyn std::error::Error>> {
     let first = Subreaper::enter();
@@ -239,7 +243,7 @@ fn subreaper_custody_excludes_a_second_owner_until_restoration() -> Result<(), B
     });
     let blocked = receive.recv_timeout(WAIT)?;
     drop(first);
-    assert!(!receive.recv_timeout(WAIT)?);
+    assert!(!receive.recv_timeout(HANDOFF_WAIT)?);
     second
         .join()
         .map_err(|_| std::io::Error::other("subreaper owner panicked"))?;
