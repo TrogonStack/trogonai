@@ -505,7 +505,7 @@ async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_t
             std::future::pending::<()>().await;
         }
     });
-    locked.await.expect("holder acquires the authority gate");
+    locked.await?;
 
     tokio::time::pause();
     let started = tokio::time::Instant::now();
@@ -513,8 +513,7 @@ async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_t
         WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(5),
         rig.cleanup(&identity),
     )
-    .await
-    .expect("cleanup should return before the test deadline")?;
+    .await??;
     let elapsed = started.elapsed();
     tokio::time::resume();
     holder.abort();

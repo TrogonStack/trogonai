@@ -3,6 +3,8 @@ mod operations;
 mod profile;
 mod provider;
 mod provider_error;
+#[cfg(all(test, unix))]
+mod test_executable;
 mod vx;
 mod worker;
 

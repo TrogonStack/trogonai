@@ -144,7 +144,7 @@ async fn wait_gone(docker: &Docker, id: &str) -> bool {
 }
 
 async fn exists(docker: &Docker, id: &str) -> bool {
-    matches!(docker.inspect_container(id, None).await, Ok(_))
+    docker.inspect_container(id, None).await.is_ok()
 }
 
 async fn check_cleanup(kill: bool) -> Result<(), Box<dyn std::error::Error>> {

@@ -153,20 +153,14 @@ fn work_size<'a, F: Future + 'a>(
 #[test]
 fn worker_futures_stay_small_on_the_stack() {
     let sizes = [
-        (
-            "run_one",
-            run_one_size(|board, agent, client, settings, stop| run_one(board, agent, client, settings, stop)),
-        ),
+        ("run_one", run_one_size(run_one)),
         (
             "work",
             work_size(|board, agent, client, settings, claimed, cwd, stop| {
                 work(board, agent, client, settings, claimed, cwd, stop)
             }),
         ),
-        (
-            "run",
-            run_one_size(|board, agent, client, settings, stop| run(board, agent, client, settings, stop)),
-        ),
+        ("run", run_one_size(run)),
     ];
     for (name, bytes) in sizes {
         assert!(

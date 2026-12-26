@@ -26,8 +26,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const HOST: &str = "api.example.com";
 const REAL: &str = "sk-live-0123456789abcdef";
-const ITEM: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
-const ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
+const ITEM: &str = "itm_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
+const ATTEMPT: &str = "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
 
 fn forwarded(substitution: &SecretSubstitution, host: &str, body: &str) -> Result<String, Box<dyn std::error::Error>> {
     let scope = substitution
@@ -114,7 +114,7 @@ async fn a_lease_nobody_serves_has_an_empty_runtime_environment() -> TestResult 
 }
 
 const ROTATED: &str = "sk-live-fedcba9876543210";
-const SECOND_ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d70";
+const SECOND_ATTEMPT: &str = "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d70";
 
 fn bind_request(secret_ref: &str, version: u32, variable: &str, key: &str) -> Vec<u8> {
     proto::SandboxBindRequest {
@@ -178,7 +178,7 @@ async fn a_bind_reads_the_exact_version_it_names_after_the_secret_was_rotated() 
             secret_ref.as_str(),
             99,
             "GONE_TOKEN",
-            "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d71",
+            "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d71",
         ))
         .await
         .ok_or("no reply")?;
