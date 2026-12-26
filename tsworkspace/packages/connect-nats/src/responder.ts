@@ -1,4 +1,4 @@
-import type { DescService } from '@bufbuild/protobuf';
+import type { DescMethod, DescService } from '@bufbuild/protobuf';
 import {
   appendHeaders,
   Code,
@@ -20,17 +20,16 @@ import {
 import { type Service, ServiceErrorCodeHeader, ServiceErrorHeader, type ServiceMsg, Svcm } from '@nats-io/services';
 
 import { readTimeout } from './deadline.js';
-import { appendTrailers } from './metadata.js';
+import { Metadata } from './metadata.js';
 import {
-  methodOptions,
-  resolveSubject,
+  claimSubject,
+  prepareEncoding,
+  prepareEndpoint,
   type RoutingOptions,
-  selectEncoding,
   serviceOptions,
-  validateRoutes,
   validateSubject,
 } from './routing.js';
-import { decode, encode, type Encoding, fromNatsHeaders, toNatsHeaders, type WireOptions, writeError } from './wire.js';
+import { decode, encode, type Encoding, type WireOptions, writeError } from './wire.js';
 
 export interface NatsServiceOptions extends RoutingOptions, WireOptions {
   connection: NatsConnection;
@@ -62,27 +61,39 @@ export async function registerNatsService<S extends DescService>(
   if (connection.isClosed() || connection.isDraining()) {
     throw new ConnectError('NATS connection is unavailable', Code.Unavailable);
   }
-  validateRoutes([descriptor], options);
   const discovery = serviceOptions(descriptor);
-  const defaultEncoding = selectEncoding(descriptor);
+  const subjects = new Map<string, DescMethod>();
   const { methods } = createServiceImplSpec(descriptor, implementation);
   const active = registrations.get(connection) ?? new Set<string>();
+  const replyPrefix = `${inboxPrefix}.`;
   const endpoints = Object.values(methods).map((spec) => {
     if (spec.kind !== 'unary' && spec.kind !== 'server_streaming') {
       throw new ConnectError('NATS requires a single request message', Code.Unimplemented);
     }
-    const subject = resolveSubject(spec.method, options);
-    if (subject.startsWith(`${inboxPrefix}.`)) {
+    const { subject, metadata } = prepareEndpoint(spec.method, discovery, options);
+    claimSubject(subjects, subject, spec.method);
+    if (subject.startsWith(replyPrefix)) {
       throw new ConnectError('RPC subjects must be outside the reply namespace', Code.InvalidArgument);
     }
     if (active.has(subject)) throw new ConnectError(`Already serving ${subject}`, Code.AlreadyExists);
-    return { spec, subject, metadata: methodOptions(spec.method).metadata };
+    return { spec, subject, metadata, url: `nats:///${subject}` };
   });
+
+  const shutdown = new AbortController();
+  const config: ResponderConfig = {
+    connection,
+    maxTimeoutMs,
+    shutdownSignal: shutdown.signal,
+    registry: options.registry,
+    interceptors: options.interceptors ?? [],
+    metadata: new Metadata(options.allowedHeaders),
+    allowedHeaders: options.allowedHeaders?.slice(),
+    encoding: prepareEncoding(descriptor, discovery),
+  };
 
   // Reserve before the first await so concurrent registrations cannot race.
   registrations.set(connection, active);
   for (const { subject } of endpoints) active.add(subject);
-  const shutdown = new AbortController();
   function release() {
     for (const { subject } of endpoints) active.delete(subject);
     shutdown.abort(new ConnectError('NATS service stopped', Code.Unavailable));
@@ -98,14 +109,14 @@ export async function registerNatsService<S extends DescService>(
       queue: options.queue,
     });
     void service.stopped.then(release);
-    for (const { spec, subject, metadata } of endpoints) {
+    for (const { spec, subject, metadata, url } of endpoints) {
       service.addEndpoint(spec.method.name, {
         subject,
         metadata,
         handler: (_, msg) => {
           // Never let a caller redirect a service reply to another endpoint.
-          if (msg.reply?.startsWith(`${inboxPrefix}.`)) {
-            return respond(msg, spec, options, defaultEncoding, maxTimeoutMs, shutdown.signal);
+          if (msg.reply?.startsWith(replyPrefix)) {
+            return respond(msg, spec, config, url);
           }
         },
       });
@@ -120,6 +131,15 @@ export async function registerNatsService<S extends DescService>(
   }
 }
 
+interface ResponderConfig extends WireOptions {
+  connection: NatsConnection;
+  metadata: Metadata;
+  interceptors: Interceptor[];
+  encoding: ReturnType<typeof prepareEncoding>;
+  maxTimeoutMs: number;
+  shutdownSignal: AbortSignal;
+}
+
 interface Call {
   msg: ServiceMsg;
   encoding: Encoding;
@@ -127,28 +147,22 @@ interface Call {
   sent: number;
 }
 
-async function respond(
-  msg: ServiceMsg,
-  spec: MethodImplSpec,
-  options: NatsServiceOptions,
-  encoding: Encoding,
-  maxTimeoutMs: number,
-  shutdownSignal: AbortSignal,
-) {
+async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: ResponderConfig, url: string) {
+  let encoding = options.encoding.defaultEncoding;
   let call: Call | undefined;
   try {
     const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
     if (types.length > 1) throw new ConnectError('Multiple Content-Type headers', Code.InvalidArgument);
-    encoding = selectEncoding(spec.method.parent, types[0] ?? 'application/protobuf');
+    encoding = options.encoding.select(types[0] ?? 'application/protobuf');
     const context = createHandlerContext({
       service: spec.method.parent,
       method: spec.method,
       protocolName: 'nats',
       requestMethod: 'PUB',
-      url: `nats:///${msg.subject}`,
-      requestHeader: fromNatsHeaders(msg.headers, options),
-      timeoutMs: readTimeout(msg.headers, maxTimeoutMs),
-      shutdownSignal,
+      url,
+      requestHeader: options.metadata.fromNats(msg.headers),
+      timeoutMs: readTimeout(msg.headers, options.maxTimeoutMs),
+      shutdownSignal: options.shutdownSignal,
     });
     call = { msg, encoding, context, sent: 0 };
     // A handler may ignore cancellation. End its RPC promptly and fence any late replies.
@@ -165,7 +179,7 @@ async function respond(
     if (call) {
       const { responseHeader, responseTrailer } = call.context;
       const metadata = call.sent ? responseTrailer : appendHeaders(responseHeader, responseTrailer);
-      for (const [name, values] of toNatsHeaders(metadata, options)) {
+      for (const [name, values] of options.metadata.toNats(metadata)) {
         for (const value of values) headers.append(name, value);
       }
     }
@@ -200,7 +214,7 @@ function send(msg: ServiceMsg, headers: MsgHdrs, data?: Uint8Array) {
   }
 }
 
-async function invoke(call: Call, spec: MethodImplSpec, options: NatsServiceOptions) {
+async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig) {
   const { msg, context, encoding } = call;
   let request;
   try {
@@ -208,20 +222,30 @@ async function invoke(call: Call, spec: MethodImplSpec, options: NatsServiceOpti
   } catch {
     throw new ConnectError('Malformed request message', Code.InvalidArgument);
   }
-  const run = transformInvokeImplementation(spec, context, options.interceptors ?? []);
+  const run = transformInvokeImplementation(spec, context, options.interceptors);
+  let itemHeaders: MsgHdrs | undefined;
   for await (const response of run(createAsyncIterable([request]))) {
     context.signal.throwIfAborted();
-    const headers = call.sent === 0 ? toNatsHeaders(context.responseHeader, options) : natsHeaders();
-    headers.set('Content-Type', encoding);
-    if (spec.kind === 'unary') appendTrailers(headers, context.responseTrailer, options);
-    send(msg, headers, encode(spec.method.output, response, encoding, options.registry));
+    const data = encode(spec.method.output, response, encoding, options.registry);
+    if (call.sent === 0) {
+      const headers = options.metadata.toNats(context.responseHeader);
+      headers.set('Content-Type', encoding);
+      if (spec.kind === 'unary') options.metadata.appendTrailers(headers, context.responseTrailer);
+      send(msg, headers, data);
+    } else {
+      if (!itemHeaders) {
+        itemHeaders = natsHeaders();
+        itemHeaders.set('Content-Type', encoding);
+      }
+      send(msg, itemHeaders, data);
+    }
     // Let I/O and deadlines run even for an immediately ready, unbounded generator.
     if (++call.sent % 64 === 0) await options.connection.flush();
   }
   if (spec.kind === 'server_streaming') {
     context.signal.throwIfAborted();
-    const headers = toNatsHeaders(call.sent === 0 ? context.responseHeader : context.responseTrailer, options);
-    if (call.sent === 0) appendTrailers(headers, context.responseTrailer, options);
+    const headers = options.metadata.toNats(call.sent === 0 ? context.responseHeader : context.responseTrailer);
+    if (call.sent === 0) options.metadata.appendTrailers(headers, context.responseTrailer);
     headers.set('grpc-status', '0');
     send(msg, headers);
   }

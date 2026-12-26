@@ -9,7 +9,7 @@ import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { headers, Match, RequestError } from '@nats-io/nats-core';
 import { createNatsTransport, registerNatsService } from '@trogonstack/connect-nats';
 
-import { echo, fixture } from './fixture.mjs';
+import { echo, fixture, trackOptionReads } from './fixture.mjs';
 import { startNats } from './server.mjs';
 
 const implementation = {
@@ -51,6 +51,22 @@ test('native micro clients discover the service, call a remapped endpoint and se
   assert.equal(say.num_errors, 1);
 });
 
+test('registration prepares the encoding policy while each request selects its encoding', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture();
+  const service = await registerNatsService({ connection }, descriptor, implementation);
+  t.after(() => service.stop());
+  const reads = trackOptionReads(descriptor);
+
+  const json = headers();
+  json.set('Content-Type', 'application/json');
+  const first = await connection.request('echo.say', '"json"', { headers: json });
+  assert.equal(first.json(), 'json');
+  const second = await connection.request('echo.say', message('binary'));
+  assert.equal(fromBinary(StringValueSchema, second.data).value, 'binary');
+  assert.deepEqual(reads, []);
+});
+
 test('oversized data and errors still return one compact canonical status', async (t) => {
   const connection = await startNats(t, 'max_payload: 1024\n');
   const large = 'x'.repeat(1024);
@@ -81,6 +97,7 @@ test('a native stream preserves zero-byte messages and terminates with one succe
       context.responseHeader.set('x-start', 'first');
       yield { value: '' };
       yield request;
+      yield { value: 'last' };
       context.responseTrailer.set('x-end', 'finished');
       if (request.value === 'fail') throw new ConnectError('denied', Code.PermissionDenied);
     },
@@ -92,11 +109,16 @@ test('a native stream preserves zero-byte messages and terminates with one succe
       maxWait: 2000,
     });
     const items = await Array.fromAsync(replies);
-    assert.equal(items.length, 3);
-    const [empty, data, final] = items;
+    assert.equal(items.length, 4);
+    const [empty, data, last, final] = items;
     assert.equal(empty.data.length, 0);
     assert.equal(empty.headers.get('x-start'), 'first');
-    assert.equal(data.headers.has('x-start'), false);
+    for (const item of [data, last]) {
+      assert.equal(item.headers.has('x-start'), false);
+      assert.equal(item.headers.has('grpc-status'), false);
+      assert.equal(item.headers.get('Content-Type'), 'application/protobuf');
+    }
+    assert.equal(fromBinary(StringValueSchema, last.data).value, 'last');
     assert.equal(final.headers.has('x-start'), false);
     assert.equal(fromBinary(StringValueSchema, data.data).value, value);
     assert.equal(final.headers.get('x-end'), 'finished');
