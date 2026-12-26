@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import inspect
 import json
 import math
@@ -106,10 +107,22 @@ class _ActorTransport(_ObjectCodec):
     def __init__(self, network: Network, name: str, codec: Codec | None) -> None:
         _identifier(name, "name")
         super().__init__(codec)
-        if type(self._codec) is JsonCodec and self._codec._encryptor is not None:
-            raise ValueError("durable actors do not support encrypted inputs")
         self.network = network
         self.name = name
+
+    def _state_id(self, key: str) -> str:
+        return f"actor/{self.name}/{key}"
+
+    def _actor_encode(self, value: Any, promise_id: str, field: str = "value") -> Value:
+        if self._codec.protected:
+            return self._codec.encode(value, promise_id=promise_id, field=field)
+        raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        return Value(data=base64.urlsafe_b64encode(raw.encode()).rstrip(b"=").decode())
+
+    def _actor_decode(self, payload: Value, promise_id: str, field: str = "value") -> Any:
+        if self._codec.protected:
+            return self._codec.decode(payload, promise_id=promise_id, field=field)
+        return self._decode(payload, _KIND)
 
     def snapshot(self, record: _Record) -> ActorInvocation:
         return ActorInvocation(
@@ -122,12 +135,12 @@ class _ActorTransport(_ObjectCodec):
             attempt=record.attempt,
             max_attempts=record.max_attempts,
             checkpoint_index=record.checkpoint_index,
-            input=self._decode(record.input, _KIND),
-            progress=self._decode(record.progress, _KIND) if record.progress else None,
-            result=self._decode(record.result, _KIND) if record.result else None,
-            steering=self._decode(record.steering, _KIND) if record.steering else None,
+            input=self._actor_decode(record.input, record.invocation_id, "param"),
+            progress=self._actor_decode(record.progress, record.invocation_id) if record.progress else None,
+            result=self._actor_decode(record.result, record.invocation_id) if record.result else None,
+            steering=self._actor_decode(record.steering, record.invocation_id) if record.steering else None,
             wait_id=record.wait_id,
-            resume_value=self._decode(record.resume_value, _KIND) if record.resume_value else None,
+            resume_value=self._actor_decode(record.resume_value, record.invocation_id) if record.resume_value else None,
         )
 
     async def request(self, action: str, **fields: Any) -> _Record | None:
@@ -218,7 +231,7 @@ class ActorClient:
         if self._workflow_target is None:
             raise TypeError("workflow_target is required for actor-to-workflow calls")
         function = function_name if version is None else f"{function_name}@{version}"
-        param = self._transport._encode({"func": function, "args": args or [], "kwargs": {}})
+        param = self._transport._actor_encode({"func": function, "args": args or [], "kwargs": {}}, workflow_id, "param")
         envelope = Envelope(
             kind="promise.create",
             head=Head(corrId=""),
@@ -252,15 +265,7 @@ class ActorClient:
         _identifier(invocation_id, "invocation ID")
         if type(max_attempts) is not int or not 1 <= max_attempts <= 100:
             raise ValueError("max_attempts must be an integer from 1 to 100")
-        encoded = self._transport._encode(value)
-        if type(self._transport._codec) is JsonCodec:
-            # Submission identity uses the encoded bytes, including map key order.
-            raw = json.dumps(
-                value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            )
-            encoded = Value(
-                data=base64.urlsafe_b64encode(raw.encode()).rstrip(b"=").decode()
-            )
+        encoded = self._transport._actor_encode(value, invocation_id, "param")
         record = await self._transport.mutate(
             "submit",
             key=key,
@@ -291,12 +296,12 @@ class ActorClient:
         _identifier(wait_id, "wait ID")
         fields: dict[str, Any] = {"waitId": wait_id}
         if value is not _MISSING:
-            fields["value"] = self._transport._encode(value).model_dump_wire()
+            fields["value"] = self._transport._actor_encode(value, invocation_id).model_dump_wire()
         return await self._transport_snapshot("resume", key, invocation_id, **fields)
 
     async def steer(self, key: str, invocation_id: str, instruction: Any) -> ActorInvocation:
         """Persist the latest steering instruction for the next handler checkpoint."""
-        marker = self._transport._encode(instruction)
+        marker = self._transport._actor_encode(instruction, invocation_id)
         return await self._transport_snapshot(
             "steer", key, invocation_id, instruction=marker.model_dump_wire()
         )
@@ -308,7 +313,7 @@ class ActorClient:
         """Persist an outgoing message intent with the actor invocation."""
         for value, field in ((message_id, "message ID"), (target_name, "target name"), (target_key, "target key")):
             _identifier(value, field)
-        encoded = self._transport._encode(payload)
+        encoded = self._transport._actor_encode(payload, invocation_id)
         return await self._transport_snapshot(
             "send", key, invocation_id, messageId=message_id,
             targetName=target_name, targetKey=target_key, payload=encoded.model_dump_wire(),
@@ -341,7 +346,7 @@ class ActorContext(Generic[S]):
         self.attempt = claim.attempt
         self.state = state
         self.progress = (
-            transport._decode(claim.progress, _KIND) if claim.progress else None
+            transport._actor_decode(claim.progress, claim.invocation_id) if claim.progress else None
         )
         self._index = claim.checkpoint_index
         self._transport = transport
@@ -363,11 +368,11 @@ class ActorContext(Generic[S]):
 
     @property
     def steering(self) -> Any:
-        return self._transport._decode(self._steering, _KIND) if self._steering else None
+        return self._transport._actor_decode(self._steering, self.invocation_id) if self._steering else None
 
     @property
     def resume_value(self) -> Any:
-        return self._transport._decode(self._resume_value, _KIND) if self._resume_value else None
+        return self._transport._actor_decode(self._resume_value, self.invocation_id) if self._resume_value else None
 
     async def suspend(self, wait_id: str) -> None:
         _identifier(wait_id, "wait ID")
@@ -380,7 +385,7 @@ class ActorContext(Generic[S]):
     async def steer(self, instruction: Any) -> None:
         if not self._active:
             raise ObjectTurnLostError()
-        marker = self._transport._encode(instruction)
+        marker = self._transport._actor_encode(instruction, self.invocation_id)
         record = await self._transport.mutate(
             "steer", **self._owner, instruction=marker.model_dump_wire()
         )
@@ -393,7 +398,7 @@ class ActorContext(Generic[S]):
             _identifier(value, field)
         if not self._active:
             raise ObjectTurnLostError()
-        encoded = self._transport._encode(payload)
+        encoded = self._transport._actor_encode(payload, self.invocation_id)
         await self._transport.mutate(
             "send", **self._owner, messageId=message_id, targetName=target_name,
             targetKey=target_key, payload=encoded.model_dump_wire(),
@@ -427,8 +432,8 @@ class ActorContext(Generic[S]):
             raise ObjectTurnLostError()
         if self._checkpointing:
             raise RuntimeError("await each checkpoint before starting the next")
-        state = self._transport._encode(self.state)
-        marker = self._transport._encode(progress)
+        state = self._transport._actor_encode(self.state, self._transport._state_id(self.key))
+        marker = self._transport._actor_encode(progress, self.invocation_id)
         self._checkpointing = True
         try:
             encoded_messages = None
@@ -441,7 +446,7 @@ class ActorContext(Generic[S]):
                         "messageId": message["messageId"],
                         "targetName": message["targetName"],
                         "targetKey": message["targetKey"],
-                        "payload": self._transport._encode(message["payload"]).model_dump_wire(),
+                        "payload": self._transport._actor_encode(message["payload"], self.invocation_id).model_dump_wire(),
                     })
             record = await self._transport.mutate(
                 "checkpoint",
@@ -452,7 +457,7 @@ class ActorContext(Generic[S]):
                 **({"messages": encoded_messages} if encoded_messages is not None else {}),
             )
             self._index = record.checkpoint_index
-            self.progress = self._transport._decode(record.progress, _KIND)
+            self.progress = self._transport._actor_decode(record.progress, self.invocation_id)
         except BaseException:
             # A lost reply makes the checkpoint index uncertain. Fence this attempt locally.
             self._active = False
@@ -477,7 +482,7 @@ class ActorWorker(Generic[S]):
         if type(lease_ms) is not int or not 1000 <= lease_ms <= 300_000:
             raise ValueError("lease_ms must be an integer from 1000 to 300000")
         self._transport = _ActorTransport(network, name, codec)
-        self._initial = self._transport._encode(initial_state)
+        self._initial_state = initial_state
         self._lease_ms = lease_ms
         self._workflow_target = workflow_target
         self._handlers: dict[str, Callable[[ActorContext[S], Any], Any]] = {}
@@ -529,14 +534,14 @@ class ActorWorker(Generic[S]):
         transport = self._transport
         ttl = self._lease_ms / 1000
         initial = (
-            claim.state
+            transport._actor_decode(claim.state, transport._state_id(claim.key))
             if claim.state is not None
-            else self._initial.model_copy(deep=True)
+            else copy.deepcopy(self._initial_state)
         )
         ctx = ActorContext(
-            transport, claim, transport._decode(initial, _KIND), self._workflow_target
+            transport, claim, initial, self._workflow_target
         )
-        argument = transport._decode(claim.input, _KIND)
+        argument = transport._actor_decode(claim.input, claim.invocation_id, "param")
 
         async def invoke() -> Any:
             if asyncio.get_running_loop().time() >= started + ttl:
@@ -556,8 +561,8 @@ class ActorWorker(Generic[S]):
             result = await _while_owned(invoke(), renew, started, ttl, ctx._close)
             if not ctx._active or ctx._checkpointing:
                 raise ObjectTurnLostError()
-            state = transport._encode(ctx.state)
-            output = transport._encode(result)
+            state = transport._actor_encode(ctx.state, transport._state_id(claim.key))
+            output = transport._actor_encode(result, claim.invocation_id)
         except ActorSuspended:
             record = await transport.mutate(
                 "get", key=claim.key, invocationId=claim.invocation_id

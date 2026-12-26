@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ActorClient, ActorConflictError, ActorTerminalError, ActorWorker, Client, LocalClock, LocalNetwork,
   ActorSuspended, ObjectHandle, ObjectTurnBusyError, ObjectTurnLostError, PayloadTooLargeError, object,
+  PayloadProtection, ProtectedCodec,
   type ActorContext, type ActorRecord, type ObjectTurnResponseData,
 } from "../src/index.js";
 
@@ -12,6 +13,41 @@ const counter = object({
 });
 
 describe("durable actor inbox", () => {
+  it("protects actor payloads and reads retained state after key rotation", async () => {
+    const network = new LocalNetwork();
+    const key = (value: number) => new Uint8Array(32).fill(value);
+    const oldProtection = new PayloadProtection({
+      origins: { actors: { current: "k1", keys: {
+        k1: { encryptionKey: key(1), fingerprintKey: key(2) },
+      } } },
+    });
+    const oldCodec = new ProtectedCodec("actors", oldProtection);
+    const first = new ActorClient(network, "counter", "a", oldCodec);
+    const worker = new ActorWorker(network, "counter", 0, {}, oldCodec)
+      .register("add", async (ctx, input: number) => {
+        ctx.state += input;
+        await ctx.checkpoint({ progress: input });
+        return ctx.state;
+      });
+    await first.submit("add", 2, { invocationId: "one" });
+    expect(await worker.runOnce()).toMatchObject({ result: 2, progress: { progress: 2 } });
+
+    const rotatedProtection = new PayloadProtection({
+      origins: { actors: { current: "k2", keys: {
+        k1: { encryptionKey: key(1), fingerprintKey: key(2), readOnly: true },
+        k2: { encryptionKey: key(3), fingerprintKey: key(4) },
+      } } },
+    });
+    const rotatedCodec = new ProtectedCodec("actors", rotatedProtection);
+    const rotated = new ActorClient(network, "counter", "a", rotatedCodec);
+    expect(await rotated.get("one")).toMatchObject({ result: 2, progress: { progress: 2 } });
+    await rotated.submit("add", 3, { invocationId: "two" });
+    const rotatedWorker = new ActorWorker(network, "counter", 0, {}, rotatedCodec)
+      .register("add", (ctx, input: number) => ctx.state + input);
+    expect(await rotatedWorker.runOnce()).toMatchObject({ result: 5 });
+    await network.close();
+  });
+
   it("retains matching calls and results while conflicting requests and unknown handlers cannot run", async () => {
     const client = Client.local();
     const actor = client.actor("counter", "a");

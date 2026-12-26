@@ -20,7 +20,9 @@ from durable_nats_sdk import (
     ObjectHandle,
     ObjectTurnBusyError,
     ObjectTurnLostError,
+    PayloadProtection,
 )
+from durable_nats_sdk.codec import ProtectedCodec
 from durable_nats_sdk.connect_network import _build_http_body, _reconstruct_response
 from durable_nats_sdk.errors import PayloadTooLargeError
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
@@ -430,8 +432,7 @@ async def test_connect_preserves_invocation_status_and_rejects_invalid_record() 
 
 async def test_worker_registration_and_validation() -> None:
     network = LocalNetwork()
-    with pytest.raises(ValueError, match="protection"):
-        ActorClient(network, "counter", codec=Mock(protected=True))
+    ActorClient(network, "counter", codec=Mock(protected=True))
     with pytest.raises(ValueError, match="lease_ms"):
         ActorWorker(network, "counter", 0, lease_ms=999)
     with pytest.raises(ValueError, match="max_attempts"):
@@ -446,6 +447,40 @@ async def test_worker_registration_and_validation() -> None:
         worker.register("add", _add)
     with pytest.raises(ValueError, match="poll_interval"):
         await worker.run(poll_interval=0)
+
+
+async def test_protected_actor_payloads_survive_key_rotation() -> None:
+    network = LocalNetwork()
+
+    def config(current: str, rotated: bool = False) -> PayloadProtection:
+        keys: dict[str, dict[str, object]] = {
+            "k1": {"encryption_key": bytes([1]) * 32, "fingerprint_key": bytes([2]) * 32}
+        }
+        if rotated:
+            keys["k1"]["read_only"] = True
+            keys["k2"] = {"encryption_key": bytes([3]) * 32, "fingerprint_key": bytes([4]) * 32}
+        return PayloadProtection.from_mapping({"origins": {"actors": {"current": current, "keys": keys}}})
+
+    old = ProtectedCodec("actors", config("k1"))
+    actor = ActorClient(network, "counter", codec=old)
+    worker = ActorWorker(network, "counter", 0, codec=old)
+
+    async def add(ctx: ActorContext[int], value: int) -> int:
+        ctx.state += value
+        await ctx.checkpoint(value)
+        return ctx.state
+
+    worker.register("add", add)
+    await actor.submit("a", "add", 2, invocation_id="one")
+    assert (await worker.run_once()).result == 2
+
+    rotated = ProtectedCodec("actors", config("k2", True))
+    rotated_actor = ActorClient(network, "counter", codec=rotated)
+    assert (await rotated_actor.get("a", "one")).result == 2
+    await rotated_actor.submit("a", "add", 3, invocation_id="two")
+    rotated_worker = ActorWorker(network, "counter", 0, codec=rotated)
+    rotated_worker.register("add", lambda ctx, value: ctx.state + value)
+    assert (await rotated_worker.run_once()).result == 5
 
 
 async def test_run_polls_registered_handlers_and_stops_on_cancellation() -> None:

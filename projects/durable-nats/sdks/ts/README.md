@@ -110,7 +110,7 @@ Try the other live examples with Docker and a local engine.
   for transparent encrypt/decrypt of promise payloads
   ([docs/api.md#codec-types](docs/api.md#codec-types)).
 - **Protected payloads**: `payloadProtection` encrypts params, results,
-  failures, and signal payloads with AES-256-GCM, keyed argument
+  actor inputs, checkpoints, messages, failures, and signal payloads with AES-256-GCM, keyed argument
   fingerprints, read-only key rotation, typed protection errors, and redacted
   replay/inspection output ([docs/payload-protection.md](docs/payload-protection.md)).
 - **Push-based result via `register_listener`**: `Handle.result()` tries NATS
