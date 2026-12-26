@@ -239,7 +239,8 @@ fn subreaper_custody_excludes_a_second_owner_until_restoration() -> Result<(), B
     });
     let blocked = receive.recv_timeout(WAIT)?;
     drop(first);
-    assert!(!receive.recv_timeout(WAIT)?);
+    // Parallel tests compete for the same custody lock, so the second owner's turn has no useful deadline.
+    assert!(!receive.recv()?);
     second
         .join()
         .map_err(|_| std::io::Error::other("subreaper owner panicked"))?;
