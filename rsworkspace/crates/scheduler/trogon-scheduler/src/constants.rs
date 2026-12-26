@@ -116,12 +116,21 @@ pub const SCHEDULES_CHECKPOINT_KEY: &str = "_query.schedules.read_model.v3.last_
 #[cfg(feature = "postgres")]
 pub(crate) const SCHEDULES_CHECKPOINT_ID: &str = "schedules_read_model";
 
+/// How long one read or write may take, so a database that stops answering
+/// without closing its connections counts as unavailable. Shorter than the
+/// default NATS request timeout, so query callers still get a reply.
+#[cfg(feature = "postgres")]
+pub(crate) const POSTGRES_STATEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Bound for the one statement whose cost grows with the whole table.
+#[cfg(feature = "postgres")]
+pub(crate) const POSTGRES_RECONCILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[cfg(feature = "postgres")]
 macro_rules! select_columns {
     () => {
         "SELECT schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
-         schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
-         delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
+         schedule_kind, at_at, every_seconds, every_nanos, cron_expr, rrule, rrule_dtstart, timezone, timezone_version, rrule_rdate, rrule_exdate, \
+         delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_ttl_nanos, delivery_source_subject, \
          message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at \
          FROM schedules_projection"
     };

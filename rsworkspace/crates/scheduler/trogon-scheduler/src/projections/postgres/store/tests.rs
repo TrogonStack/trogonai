@@ -33,3 +33,19 @@ async fn an_explicit_tls_disable_reaches_the_connection_attempt() {
         Some(sqlx::Error::PoolTimedOut)
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_statement_that_is_never_answered_fails() {
+    let error = within(
+        POSTGRES_STATEMENT_TIMEOUT,
+        "failed to read projected schedule",
+        std::future::pending::<Result<(), sqlx::Error>>(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "KV error: failed to read projected schedule: deadline has elapsed"
+    );
+}

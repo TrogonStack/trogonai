@@ -55,9 +55,12 @@ impl PostgresUrl {
                     .map(PostgresRootCert::from_env)
             });
 
-        let mut options = PgConnectOptions::from_url(&url)
-            .map_err(PostgresUrlError::Unusable)?
-            .ssl_mode(tls.into());
+        // The driver logs the name and value of every parameter it does not know. A
+        // `?` in an unescaped password turns the rest of it into such a parameter.
+        let mut options =
+            tracing::dispatcher::with_default(&tracing::Dispatch::none(), || PgConnectOptions::from_url(&url))
+                .map_err(PostgresUrlError::Unusable)?
+                .ssl_mode(tls.into());
         options = match &root_cert {
             Some(PostgresRootCert::File(path)) => options.ssl_root_cert(path),
             Some(PostgresRootCert::Pem(pem)) => options.ssl_root_cert_from_pem(pem.clone().into_bytes()),

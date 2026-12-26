@@ -9,10 +9,11 @@
 //! (so the table is never emptied — existing rows stay visible and are overwritten),
 //! then reconciles away rows the replay did not produce. A resume folds each new
 //! event onto the row already in the store. A per-event anomaly (undecodable,
-//! foreign subject, misrouted, an invalid transition) is logged and skipped, never
-//! wedging the projector.
+//! foreign subject, misrouted, an invalid transition, a value Postgres cannot store)
+//! is logged and skipped, never wedging the projector.
 
 use std::collections::{BTreeMap, HashSet};
+use std::convert::Infallible;
 
 use async_nats::jetstream;
 use futures::StreamExt;
@@ -26,9 +27,11 @@ use crate::projections::schedules::{
     event_names_schedule, event_replay_consumer_config, event_schedule_id, schedule_id_from_event_subject,
 };
 use crate::queries::ScheduleId;
-use crate::v1;
+use crate::{projections_v1, v1};
 
-use super::store::PostgresSchedulesProjection;
+use super::event_stream_ended_error::EventStreamEndedError;
+use super::event_stream_identity::EventStreamIdentity;
+use super::store::{PostgresSchedulesProjection, is_unstorable};
 
 /// Projects the schedule event stream into a [`PostgresSchedulesProjection`].
 #[derive(Clone)]
@@ -45,12 +48,17 @@ impl SchedulesProjector {
     /// then returns. Idempotent: re-running re-folds only what is past the
     /// checkpoint, and folding an already-applied event yields the same projection.
     ///
-    /// A from-zero rebuild (checkpoint at 0) folds in memory and upserts each row in
+    /// A checkpoint only means something for the stream it was taken from. When the
+    /// stream was recreated, or its tail is behind the checkpoint, this rebuilds from
+    /// zero instead of serving rows the current events never produced.
+    ///
+    /// A from-zero rebuild folds in memory and upserts each row in
     /// place — the table is never emptied, so concurrent reads see a complete (if
     /// briefly stale) set rather than partial data — then reconciles away rows the
     /// replay did not produce. The checkpoint advances only after the pass reaches
     /// the tail, so a crash mid-rebuild leaves it untouched and the next start
-    /// re-folds idempotently.
+    /// re-folds idempotently. Ending before the tail is an error: the read model is
+    /// not ready to serve.
     pub async fn catch_up<J>(&self, js: &J) -> Result<(), SchedulerError>
     where
         J: JetStreamGetStream<Stream = jetstream::stream::Stream>,
@@ -66,20 +74,37 @@ impl SchedulesProjector {
         let info = stream.get_info().await.map_err(|source| {
             SchedulerError::event_source("failed to query events stream info for projector catch-up", source)
         })?;
+        let identity = EventStreamIdentity::from(&info);
+        let target = info.state.last_sequence;
+        let position = self.store.read_position().await?;
+        let from_zero = !position.resumes(identity, target);
+        if from_zero && position.sequence > 0 {
+            tracing::warn!(
+                checkpoint = position.sequence,
+                last_sequence = target,
+                "schedules read model checkpoint does not match the current event stream; rebuilding"
+            );
+        }
         if info.state.messages == 0 {
+            if from_zero {
+                self.store.reconcile(&HashSet::new()).await?;
+                self.store.write_rebuilt_checkpoint(identity, 0).await?;
+            }
             return Ok(());
         }
-        let target = info.state.last_sequence;
-        let checkpoint = self.store.read_checkpoint().await?;
-        if checkpoint >= target {
+        if !from_zero && position.sequence == target {
             return Ok(());
         }
 
         // Resume after the last folded sequence; the ordered consumer filters to
         // schedule-event subjects and replays in per-subject order.
-        let from_zero = checkpoint == 0;
+        let start = if from_zero {
+            1
+        } else {
+            position.sequence.saturating_add(1)
+        };
         let consumer = stream
-            .create_ordered_consumer(event_replay_consumer_config(checkpoint.saturating_add(1)))
+            .create_ordered_consumer(event_replay_consumer_config(start))
             .await
             .map_err(|source| SchedulerError::event_source("failed to create projector catch-up consumer", source))?;
         let mut messages = consumer.messages().await.map_err(|source| {
@@ -108,24 +133,26 @@ impl SchedulesProjector {
         }
 
         if !reached_target {
-            tracing::warn!(
-                target,
-                "projector catch-up ended before reaching the stream tail; will re-fold on next start"
-            );
-            return Ok(());
+            return Err(SchedulerError::event_source(
+                "projector catch-up ended before reaching the stream tail",
+                EventStreamEndedError,
+            ));
         }
 
         if from_zero {
             // The full replay is authoritative for which schedules should exist, so
             // drop any row it did not produce (a reused database, a reset checkpoint).
             self.store.reconcile(&rebuilt.live).await?;
+            return self.store.write_rebuilt_checkpoint(identity, target).await;
         }
         self.store.write_checkpoint(target).await
     }
 
     /// Tails the stream from the store's checkpoint indefinitely, folding each event
-    /// as it arrives. Returns only on a stream error.
-    pub async fn run<J>(&self, js: &J) -> Result<(), SchedulerError>
+    /// as it arrives. Returns only with the error that stopped it, including when the
+    /// message stream ends. Call [`Self::catch_up`] before running it again, which
+    /// also notices a recreated event stream.
+    pub async fn run<J>(&self, js: &J) -> Result<Infallible, SchedulerError>
     where
         J: JetStreamGetStream<Stream = jetstream::stream::Stream>,
     {
@@ -133,7 +160,7 @@ impl SchedulesProjector {
         self.run_stream(&stream).await
     }
 
-    pub(in crate::projections) async fn run_stream<S>(&self, stream: &S) -> Result<(), SchedulerError>
+    pub(in crate::projections) async fn run_stream<S>(&self, stream: &S) -> Result<Infallible, SchedulerError>
     where
         S: crate::projections::ordered_event_stream::OrderedEventStream,
     {
@@ -160,7 +187,10 @@ impl SchedulesProjector {
             self.project_message(&message).await?;
             self.store.write_checkpoint(sequence).await?;
         }
-        Ok(())
+        Err(SchedulerError::event_source(
+            "projector message stream ended",
+            EventStreamEndedError,
+        ))
     }
 
     /// Folds one delivered event onto the schedule's current stored projection
@@ -183,9 +213,29 @@ impl SchedulesProjector {
             }
         };
         match ProjectionChange::from(&after) {
-            ProjectionChange::Upsert(projection) => self.store.upsert_projection(&projection).await,
+            ProjectionChange::Upsert(projection) => {
+                self.upsert_if_storable(&routed.id, &projection).await?;
+                Ok(())
+            }
             // The change always targets this message's schedule, so reuse its id.
             ProjectionChange::Delete(_) => self.store.delete_projection(&routed.id).await,
+        }
+    }
+
+    /// Writes a row unless Postgres cannot store what the event carries. Such a
+    /// schedule keeps its previous row, or stays absent.
+    async fn upsert_if_storable(
+        &self,
+        id: &ScheduleId,
+        projection: &projections_v1::ScheduleProjection,
+    ) -> Result<bool, SchedulerError> {
+        match self.store.upsert_projection(projection).await {
+            Ok(()) => Ok(true),
+            Err(source) if is_unstorable(&source) => {
+                tracing::warn!(schedule_id = %id, %source, "skipping schedule event Postgres cannot store");
+                Ok(false)
+            }
+            Err(source) => Err(source),
         }
     }
 
@@ -216,7 +266,9 @@ impl SchedulesProjector {
         let change = ProjectionChange::from(&after);
         match &change {
             ProjectionChange::Upsert(projection) => {
-                self.store.upsert_projection(projection).await?;
+                if !self.upsert_if_storable(&routed.id, projection).await? {
+                    return Ok(());
+                }
                 rebuilt.live.insert(routed.id.clone());
             }
             ProjectionChange::Delete(_) => {

@@ -321,15 +321,19 @@ async fn postgres_replay_does_not_reconcile_or_checkpoint_an_early_end() {
         ConsumerStep::Ready(vec![Ok(messages[0].clone())]),
     );
 
-    projector.catch_up_stream(&stream).await.unwrap();
+    let error = projector.catch_up_stream(&stream).await.unwrap_err();
 
+    assert_eq!(
+        error.to_string(),
+        "Event error: projector catch-up ended before reaching the stream tail: the schedule event stream ended"
+    );
     assert_eq!(store.read_checkpoint().await.unwrap(), 0);
     assert!(store.get_projection(&orphan_id).await.unwrap().is_some());
 }
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-async fn postgres_live_projection_checkpoints_every_event_before_a_clean_stream_end() {
+async fn postgres_live_projection_checkpoints_every_event_and_reports_the_stream_end() {
     let (_server, _js, _, info, messages) = deliveries().await;
     let (_pg, store) = postgres::start().await;
     let projector = super::SchedulesProjector::new(store.clone());
@@ -338,7 +342,12 @@ async fn postgres_live_projection_checkpoints_every_event_before_a_clean_stream_
         ConsumerStep::Ready(messages.into_iter().map(Ok).collect()),
     );
 
-    projector.run_stream(&stream).await.unwrap();
+    let error = projector.run_stream(&stream).await.unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Event error: projector message stream ended: the schedule event stream ended"
+    );
 
     assert_eq!(store.read_checkpoint().await.unwrap(), 2);
 }
