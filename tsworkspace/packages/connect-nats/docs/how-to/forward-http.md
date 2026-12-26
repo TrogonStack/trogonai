@@ -35,8 +35,12 @@ until added to the list.
 Use the HTTP server's authentication and authorization middleware. Only
 allow metadata that callers may supply. Mount `handler` on an HTTP/2
 server for gRPC. The Connect adapter handles HTTP framing, trailers and
-stream completion. The gateway forwards the remaining deadline, capped
-by an explicit `timeoutMs`, and releases the inbox on HTTP cancellation.
+stream completion. The gateway releases the inbox on HTTP cancellation.
+
+Set `timeoutMs` to cap the remaining client deadline. Without a configured
+cap, the gateway limits client deadlines to 2,147,483,647 ms, the maximum
+JavaScript timer delay. If neither side sets a deadline, the transport
+defaults to 30 seconds.
 
 Call `Say` with an existing client. The HTTP path is
 `/example.echo.v1.EchoService/Say`. With the prefix above the gateway

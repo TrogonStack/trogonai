@@ -2,6 +2,7 @@ import type { DescMethod, DescMethodServerStreaming, DescMethodUnary } from '@bu
 import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@connectrpc/connect';
 import { createAsyncIterable, createMethodUrl, mergeNonProtocolHeaders } from '@connectrpc/connect/protocol';
 
+import { maxTimerMs } from './deadline.js';
 import { claimSubject } from './routing.js';
 import { type NatsTransportOptions, prepareTransport } from './transport.js';
 
@@ -17,7 +18,7 @@ function timeout(context: HandlerContext, limit?: number): number | undefined {
   const remaining = context.timeoutMs();
   if (remaining === undefined) return limit;
   if (remaining <= 0) throw new ConnectError('RPC deadline exceeded', Code.DeadlineExceeded);
-  return limit === undefined ? remaining : Math.min(remaining, limit);
+  return Math.min(remaining, limit ?? maxTimerMs);
 }
 
 /**

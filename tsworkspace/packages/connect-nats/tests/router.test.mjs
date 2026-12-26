@@ -132,6 +132,29 @@ test('stock clients call the same NATS service through HTTP/2', async (t) => {
   assert.deepEqual(reads, [], 'gateway routes should be prepared at registration');
 });
 
+test('long Connect deadlines respect the timer limit and explicit gateway cap', { timeout: 10000 }, async (t) => {
+  const connection = await startNats(t);
+  let forwarded;
+  connection.subscribe('echo.say', {
+    callback: (error, request) => {
+      assert.ifError(error);
+      forwarded = request.headers.get('grpc-timeout', Match.IgnoreCase);
+      request.respond(request.data);
+    },
+  });
+
+  for (const timeoutMs of [60_000, 100_000_500, undefined]) {
+    const http = await gateway(t, { connection, timeoutMs });
+    const client = createClient(echo, createConnectTransport(http));
+    const reply = await client.say({ value: 'hello' }, { timeoutMs: 3_000_000_000, signal: t.signal });
+    assert.equal(reply.value, 'hello');
+    const limit = timeoutMs ?? 0x7fffffff;
+    const deadline = parseTimeout(forwarded, limit);
+    assert.ifError(deadline.error);
+    assert.ok(deadline.timeoutMs > limit - 10_000);
+  }
+});
+
 test('canceling a gRPC stream after one item aborts the NATS call', { timeout: 10000 }, async (t) => {
   const connection = await startNats(t);
   const canceled = Promise.withResolvers();
