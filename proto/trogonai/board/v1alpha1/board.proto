@@ -714,6 +714,11 @@ service BoardService {
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/tasks"};
   }
+  // Read what a board's agents are doing now: who is asking for work, which tasks are being worked on,
+  // which need a person, and which finished since doneSinceMs. Covers every channel the caller can read.
+  rpc GetBoardAgents(GetBoardAgentsRequest) returns (BoardAgents) {
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/agents"};
+  }
   // Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
   // a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
   // Exactly one action per call. After a claim, send the lease epoch from the claim's response with
@@ -1462,6 +1467,65 @@ message TaskListEntry {
   Message root = 3;
   Task task = 4;
   string owner = 5;
+  uint64 created_at_ms = 6;
+  // First claim since the task was created or last reopened. Absent until then.
+  optional uint64 started_at_ms = 7;
+  // When the task entered the state reported in task.state. An expired claim counts from its expiry.
+  uint64 state_changed_at_ms = 8;
+  // Who last claimed the task. It stays after the task finishes, when the lease is gone.
+  BoardActor worker = 9;
+}
+
+// BoardActor is an actor with the profile it last wrote with.
+message BoardActor {
+  string id = 1;
+  // The profile's display name, or the profile's own id when Board was sent no display name.
+  // Absent for an actor that uses no profile.
+  optional string name = 2;
+  optional string avatar = 3;
+  // Whether the actor is a workload rather than a person. Absent when Board did not record it.
+  optional bool workload = 4;
+}
+
+message GetBoardAgentsRequest {
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // Start of the done range, such as the caller's local midnight. Required.
+  uint64 done_since_ms = 2;
+  // Tasks to return in each list. Defaults to 50, maximum 500. Totals count every match.
+  uint32 limit = 3;
+}
+
+// TaskGroup is one group of tasks, newest state change first.
+message TaskGroup {
+  repeated TaskListEntry tasks = 1;
+  uint64 total = 2;
+}
+
+// AvailableAgent asked for work moments ago and found none.
+message AvailableAgent {
+  BoardActor actor = 1;
+  // The channel and labels it asked for.
+  string channel = 2;
+  map<string, string> labels = 3;
+  uint64 seen_at_ms = 4;
+}
+
+message BoardAgents {
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // When this was read, so a client can show elapsed times without trusting its own clock.
+  uint64 as_of_ms = 2;
+  // One entry per actor and channel. Presence is a hint: it expires shortly after an agent stops asking.
+  repeated AvailableAgent available = 3;
+  // Claimed under a live lease and not waiting for a person.
+  TaskGroup working = 4;
+  // Blocked, failed, or claimed with an unanswered permission request.
+  TaskGroup attention = 5;
+  // Completed at or after done_since_ms.
+  TaskGroup done = 6;
+  // Tasks nobody holds, ready or waiting on another task.
+  uint64 queued_total = 7;
+  // Median time from first claim to completion over every task counted in done. Absent when none has both times.
+  optional uint64 median_turnaround_ms = 8;
 }
 message ListTasksResponse {
   repeated TaskListEntry tasks = 1;

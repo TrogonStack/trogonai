@@ -1,5 +1,6 @@
 export const boardSlices = [
   { key: 'issues', label: 'Issues', to: '/boards/$boardId/issues' },
+  { key: 'agents', label: 'Agents', to: '/boards/$boardId/agents' },
   { key: 'inbox', label: 'Inbox', to: '/boards/$boardId/inbox' },
   { key: 'triage', label: 'Triage', to: '/boards/$boardId/triage' },
   { key: 'projects', label: 'Projects', to: '/boards/$boardId/projects' },

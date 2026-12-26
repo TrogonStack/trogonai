@@ -13,7 +13,7 @@ use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
-use super::{ClaimNext, TaskQueue, clock_ms};
+use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
 use crate::{Family, board_id, thread_revision::is_revision_conflict};
 
 /// Outcome of a claim retention pass.
@@ -35,7 +35,7 @@ fn claim_subject(board: &str, id: &str) -> String {
     format!("trogonai.board.v1.events.{board}.task_claim.{id}")
 }
 
-pub(super) fn claim_id(req: &ClaimNext) -> Result<String> {
+pub(crate) fn claim_id(req: &ClaimNext) -> Result<String> {
     let mut hash = Sha256::new();
     for part in ["task-claim.v1", &req.actor, &req.idempotency_key] {
         hash.update(u32::try_from(part.len())?.to_be_bytes());
@@ -55,13 +55,13 @@ pub(super) fn opening(req: &ClaimNext) -> v1::ClaimOpened {
     }
 }
 
-fn grant(req: &ClaimNext, pin: &v1::ClaimPinned, can_write_locked: bool, actor_is_workload: bool) -> ThreadCommand {
+fn grant(req: &ClaimNext, pin: &v1::ClaimPinned, claimant: &Claimant) -> ThreadCommand {
     ThreadCommand {
         thread_id: pin.thread.clone(),
         actor: req.actor.clone(),
-        actor_profile: None,
-        actor_is_workload,
-        can_write_locked,
+        actor_profile: claimant.profile.clone(),
+        actor_is_workload: claimant.is_workload,
+        can_write_locked: claimant.can_write_locked,
         idempotency_key: Some(format!("board.claim-next.{}", req.idempotency_key)),
         action: ThreadAction::ClaimReady {
             if_revision: pin.root_revision,
@@ -287,11 +287,10 @@ impl TaskQueue<'_> {
         id: &str,
         req: &ClaimNext,
         attempt: (&v1::ClaimPinned, u64),
-        manage: bool,
-        workload: bool,
+        claimant: &Claimant,
     ) -> Result<()> {
         let (pin, pin_sequence) = attempt;
-        let mut command = grant(req, pin, manage, workload);
+        let mut command = grant(req, pin, claimant);
         let seen = match self.store.observe_thread(board, &pin.thread).await {
             Err(error) if crate::ResolveError::is_deleted(&error) => {
                 return self
@@ -360,7 +359,12 @@ impl TaskQueue<'_> {
         } else {
             let denied = !self
                 .store
-                .linked_task_claims(board, std::slice::from_ref(&pin.thread), &req.actor, workload)
+                .linked_task_claims(
+                    board,
+                    std::slice::from_ref(&pin.thread),
+                    &req.actor,
+                    claimant.is_workload,
+                )
                 .await?
                 .is_empty();
             if let ThreadAction::ClaimReady { now_ms, .. } = &mut command.action {

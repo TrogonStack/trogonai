@@ -14,7 +14,7 @@ use crate::{Family, Store};
 mod constants;
 pub(crate) use constants::WORKFLOW_REPOSITORY_HEADER;
 
-pub use crate::caller::{AccessError, Caller, actor_id};
+pub use crate::caller::{AccessError, Caller, actor_id, actor_profile_name};
 
 #[derive(Debug, Clone)]
 struct BoardMutation {
@@ -358,7 +358,8 @@ use board_domain::thread::{
 };
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 
-pub(crate) fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
+/// The permission request that a person can still answer at `now_ms`, if the task's live claim has one.
+pub fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
     let permission = task.permission()?;
     let TaskStatusCase::Claimed(claimed) = task.status().case()? else {
         return None;

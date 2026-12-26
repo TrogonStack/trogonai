@@ -81,6 +81,13 @@ lookups, and other views. Claim-next selects ready candidates from a view and
 applies the claim to the chosen thread using its expected revision. View
 state can be rebuilt from the event log.
 
+A claim-next request that finds no task leaves a note that its agent is
+available, so the agents read can show who is asking for work. That presence is
+a hint. It lives in its own expiring KV bucket, outside `BOARD_EVENTS`, cannot
+be rebuilt, and never decides who gets a task. The note goes away when the agent
+wins a task, or 30 seconds after the agent last asked. A failure to write it is
+logged and does not affect the claim.
+
 Native watchers deliver matching events to approved NATS subjects or HTTP
 endpoints. Delivery is at least once and exhausted attempts go to a
 dead-letter subject. Consumers can deduplicate by event cursor.
