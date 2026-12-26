@@ -126,7 +126,7 @@ impl Effects {
     }
 
     pub(super) async fn done(&self, store: &Store, step: TransferStep) -> Result<bool> {
-        let state = store.transfer_process_state(&self.source, &self.id).await?;
+        let state = Box::pin(store.transfer_process_state(&self.source, &self.id)).await?;
         Ok(self
             .plan
             .required_effects
@@ -137,32 +137,35 @@ impl Effects {
     }
     pub(super) async fn begin(store: &Store, decision: &TransferDecision) -> Result<Self> {
         let mut effects = Self::for_decision(decision);
-        if let Some(existing) = store.transfer_process_state(&effects.source, &effects.id).await?.plan() {
+        if let Some(existing) = Box::pin(store.transfer_process_state(&effects.source, &effects.id))
+            .await?
+            .plan()
+        {
             anyhow::ensure!(
                 existing.decision == effects.plan.decision,
                 "conflicting transfer decision"
             );
             effects.plan = existing.clone();
         } else {
-            effects.record(store).await?;
+            Box::pin(effects.record(store)).await?;
         }
         Ok(effects)
     }
 
     pub(super) async fn confirm_step(&self, store: &Store, step: TransferStep) -> Result<()> {
         for effect in self.plan.required_effects.iter().filter(|e| e.step == step) {
-            self.confirm(store, step, &effect.board, &effect.subject).await?;
+            Box::pin(self.confirm(store, step, &effect.board, &effect.subject)).await?;
         }
         Ok(())
     }
 
     pub(super) async fn record(&self, store: &Store) -> Result<()> {
-        self.write(
+        Box::pin(self.write(
             store,
             TransferProcessEvent {
                 event: Some(self.plan.clone().into()),
             },
-        )
+        ))
         .await
     }
 
@@ -173,36 +176,35 @@ impl Effects {
             .iter()
             .find(|e| e.step == step && e.board == board && e.subject == subject)
             .context("transfer effect outside plan")?;
-        self.write(
+        Box::pin(self.write(
             store,
             TransferProcessEvent {
                 event: Some(trogonai_proto::issues::v1::transfer_process_event::Event::Confirmed(
                     Box::new(effect.clone()),
                 )),
             },
-        )
+        ))
         .await
     }
 
     pub(super) async fn finish(&self, store: &Store) -> Result<()> {
-        self.write(
+        Box::pin(self.write(
             store,
             TransferProcessEvent {
                 event: Some((*self.plan.decision).clone().into()),
             },
-        )
+        ))
         .await
     }
     async fn write(&self, store: &Store, event: TransferProcessEvent) -> Result<()> {
-        store
-            .record_transfer_progress(
-                &self.source,
-                &RecordTransferProgress {
-                    id: self.id.clone(),
-                    event,
-                },
-            )
-            .await?;
+        Box::pin(store.record_transfer_progress(
+            &self.source,
+            &RecordTransferProgress {
+                id: self.id.clone(),
+                event,
+            },
+        ))
+        .await?;
         Ok(())
     }
 }
