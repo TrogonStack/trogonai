@@ -26,7 +26,7 @@ describe('healthProbe', () => {
       certFile: deployed.TROGONAI_PROVIDER_TLS_CERT_FILE,
       servername: 'console.example.com',
       port: 8443,
-      path: '/provider-settings',
+      path: '/-/liveness',
       host: 'console.example.com',
     });
     expect(healthProbe(undefined, deployed)).toEqual(healthProbe('console', deployed));
@@ -67,7 +67,11 @@ describe('probe', () => {
     return { port: (server.address() as AddressInfo).port, seen };
   }
 
-  it.each([false, true])('checks the trusted proxy certificate and hostname with Board enabled: %s', async (board) => {
+  it.each([
+    ['no modules', []],
+    ['only Board', ['board']],
+    ['Provider Settings and Board', ['provider-settings', 'board']],
+  ] as const)('checks the trusted proxy certificate and hostname with %s enabled', async (_, enabled) => {
     const dir = mkdtempSync(join(tmpdir(), 'console-probe-'));
     function issue(name: string) {
       const certFile = join(dir, name);
@@ -110,12 +114,12 @@ describe('probe', () => {
         }),
       );
       const handler = providerConsole({
-        features: new Set(['provider-settings', 'board']),
+        features: new Set(enabled),
         dist: dir,
         origin: deployed.VITE_PROVIDER_CONSOLE_ORIGIN,
         relayPort: Number(deployed.TROGONAI_PROVIDER_RELAY_PORT),
         authMode: 'trusted-proxy',
-        boardUpstream: board ? new URL('http://127.0.0.1:1') : undefined,
+        boardUpstream: new URL('http://127.0.0.1:1'),
       });
       server = createHttpsServer({ key, cert: readFileSync(certFile) }, handler);
       await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
