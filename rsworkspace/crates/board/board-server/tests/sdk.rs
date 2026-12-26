@@ -11,6 +11,8 @@ mod cloning_tests;
 #[path = "sdk/comments.rs"]
 mod comments_tests;
 use board_runtime::test_support as common;
+#[path = "sdk/agents.rs"]
+mod agents_tests;
 #[path = "sdk/configured_identity.rs"]
 mod configured_identity_tests;
 #[path = "sdk/configured_projects.rs"]
@@ -59,6 +61,8 @@ mod slack_sdk_tests;
 mod source_import_tests;
 #[path = "sdk/suggestions.rs"]
 mod suggestions_tests;
+#[path = "sdk/task_lists.rs"]
+mod task_lists_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
 #[path = "sdk/triage.rs"]
@@ -194,7 +198,9 @@ impl Authority for TestAuthority {
         let project_environment = ["preview", "production"]
             .into_iter()
             .find(|env| token == self.project_credential(env));
-        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer) || profile.is_some() {
+        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer)
+            || (profile.is_some() && !is_machine)
+        {
             return Err(ConnectError::new(
                 ErrorCode::Unauthenticated,
                 "test principal unavailable",
@@ -225,7 +231,7 @@ impl Authority for TestAuthority {
             profile_details: None,
             credential_until: None,
             can_create_board: is_owner,
-            profile: None,
+            profile: profile.map(str::to_owned),
         })
     }
 }

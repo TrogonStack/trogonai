@@ -2,6 +2,7 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use anyhow::Context;
 use async_nats::jetstream::stream;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{
@@ -14,13 +15,14 @@ use futures_util::TryStreamExt;
 use board_domain::{
     board::{BoardAction, BoardCommand},
     task::TaskCommand,
-    thread::{Content, Labels, ThreadAction, ThreadCommand},
+    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadEvent},
 };
 use board_runtime::{
     Store,
     tasks::{ClaimNext, TaskQueue},
 };
 use std::collections::BTreeSet;
+use trogon_decider::{EventData, EventDecode};
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const WORK: &str = "thr_01jd0000000000000000000001";
@@ -1108,5 +1110,114 @@ async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()
     }
     assert!(pages > 1, "completion used a single fanout plan");
     assert_eq!(delivered, dependents);
+    Ok(())
+}
+
+fn person(name: &str, profile: Option<&str>) -> Caller {
+    Caller {
+        profile_details: profile.map(|name| board_domain::thread::ActorProfile {
+            name: name.into(),
+            avatar: None,
+            workflow_repository: None,
+            workflow_repository_id: None,
+        }),
+        credential_until: None,
+        can_create_board: true,
+        profile: None,
+        access: AccessContext {
+            github: None,
+            principal: Principal::Person(name.to_owned().try_into().unwrap()),
+            groups: Default::default(),
+            role_cap: [
+                Permission::Read,
+                Permission::Post,
+                Permission::Manage,
+                Permission::Label,
+            ]
+            .into(),
+            delegated_cap: None,
+        },
+    }
+}
+
+/// The profile on each claim event of `WORK`.
+async fn claim_profiles(js: &async_nats::jetstream::Context) -> anyhow::Result<Vec<Option<String>>> {
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{WORK}");
+    let mut profiles = Vec::new();
+    for sequence in 1..=stream.get_info().await?.state.last_sequence {
+        let message = stream.get_raw_message(sequence).await?;
+        let kind = message.headers.get("Trogon-Event-Type").context("event type")?;
+        if message.subject.as_str() != subject {
+            continue;
+        }
+        let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind.as_str(), &message.payload))?
+            .into_decoded()
+            .context("thread event")?;
+        if event.kind() == "task.claimed" {
+            profiles.push(event.actor_profile().map(|profile| profile.name.clone()));
+        }
+    }
+    Ok(profiles)
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn a_claim_retry_gets_its_task_back_whatever_profile_it_now_has() -> anyhow::Result<()> {
+    use board_runtime::tasks::TaskInterruption::{AfterPin, AfterThreadAppend};
+
+    // A retry after the grant finds the first writer's event. After only the pin, the retry writes it.
+    for (interruption, first, recorded) in [
+        (None, Some("Before"), Some("Before")),
+        (None, None, None),
+        (Some(AfterThreadAppend), Some("Before"), Some("Before")),
+        (Some(AfterPin), Some("Before"), Some("After")),
+    ] {
+        let server = common::Server::start().await;
+        let js = server.jetstream().await;
+        let store = Store::open(js.clone()).await?;
+        store
+            .mutate_board(
+                BOARD,
+                &person("planner", None),
+                BoardAction::Create { name: "retry".into() },
+            )
+            .await?;
+        store.thread(BOARD, &create(WORK)).await?;
+        store.thread(BOARD, &create(REVIEW)).await?;
+        let request = ClaimNext {
+            actor: "planner".into(),
+            channel: "dev".into(),
+            labels: Default::default(),
+            lease_ms: 60_000,
+            wait_ms: 0,
+            idempotency_key: "retry".into(),
+        };
+        let mut queue = TaskQueue::open(&store).await?;
+        if let Some(interruption) = interruption {
+            queue.interrupt_at(interruption);
+        }
+        let claimed = queue
+            .claim_next_checked(BOARD, &request, || async { Ok(person("planner", first)) })
+            .await;
+        assert_eq!(claimed.is_err(), interruption.is_some());
+
+        let queue = TaskQueue::open(&store).await?;
+        let mut leases = Vec::new();
+        for profile in [Some("After"), None, Some("Later")] {
+            let (thread, state) = queue
+                .claim_next_checked(BOARD, &request, || async { Ok(person("planner", profile)) })
+                .await?
+                .context("the retry lost its task")?;
+            assert_eq!(thread, WORK);
+            assert_eq!(state.task().context("task")?.attempts(), 1);
+            let receipt = store.claim_receipt(BOARD, WORK, "planner", "retry").await?;
+            leases.push((receipt.revision, receipt.cursor.0, receipt.lease));
+        }
+        assert!(leases.windows(2).all(|pair| pair[0] == pair[1]), "{leases:?}");
+        assert_eq!(claim_profiles(&js).await?, [recorded.map(str::to_owned)]);
+        let other = store.thread_state(BOARD, REVIEW).await?;
+        assert_eq!(other.task().context("task")?.attempts(), 0, "no second task was taken");
+    }
     Ok(())
 }

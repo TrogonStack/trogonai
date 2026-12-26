@@ -6,9 +6,9 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    board::{AccessContext, ChannelPath},
+    board::ChannelPath,
     task_claim::TaskClaimState,
-    thread::{ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ActorProfile, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -19,11 +19,13 @@ use trogon_decider_runtime::StreamPosition;
 
 use trogonai_proto::board::tasks::v1::ClaimPinned;
 
-use crate::{Store, board_id, thread_id};
+use crate::{Store, access::Caller, board_id, presence::PresenceSignal, thread_id};
 
 mod claims;
 mod constants;
 pub use claims::ClaimRetention;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use claims::claim_id;
 mod graph;
 mod index;
 mod plan;
@@ -41,6 +43,14 @@ pub struct ClaimNext {
     pub lease_ms: u64,
     pub wait_ms: u64,
     pub idempotency_key: String,
+}
+
+/// What the claim loop learned about its caller the last time it authorized them.
+#[derive(Clone, Debug, Default)]
+struct Claimant {
+    can_write_locked: bool,
+    is_workload: bool,
+    profile: Option<ActorProfile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +192,7 @@ impl<'a> TaskQueue<'a> {
     ) -> Result<Option<(String, ThreadState)>>
     where
         F: Fn() -> Fut,
-        Fut: std::future::Future<Output = Result<AccessContext>>,
+        Fut: std::future::Future<Output = Result<Caller>>,
     {
         self.claim(board, req, || async { Ok(Some(authorize().await?)) }).await
     }
@@ -246,7 +256,7 @@ impl<'a> TaskQueue<'a> {
     async fn claim<F, Fut>(&self, board: &str, req: &ClaimNext, authorize: F) -> Result<Option<(String, ThreadState)>>
     where
         F: Fn() -> Fut,
-        Fut: std::future::Future<Output = Result<Option<AccessContext>>>,
+        Fut: std::future::Future<Output = Result<Option<Caller>>>,
     {
         board_id(board)?;
         let channel: ChannelPath = req.channel.parse()?;
@@ -259,23 +269,31 @@ impl<'a> TaskQueue<'a> {
             .context("invalid wait duration")?;
         let id = claims::claim_id(req)?;
         let mut opened = false;
+        let mut presence = PresenceSignal::new(self.store, board, req, &id)?;
         let mut watch = self
             .ready
             .watch(format!("v2.wake.{}", channel_key(board, &req.channel)))
             .await?;
         loop {
-            let (can_write_locked, actor_is_workload) = if let Some(caller) = authorize().await? {
-                let current = self.store.board_state(board).await?.resolve(&caller, &channel);
+            let caller = authorize().await?;
+            let claimant = if let Some(caller) = &caller {
+                let current = self.store.board_state(board).await?.resolve(&caller.access, &channel);
                 if !current.allows_reply() {
                     return Err(crate::access::AccessError::Denied.into());
                 }
-                (
-                    current.permissions.contains(&board_domain::board::Permission::Manage),
-                    matches!(caller.principal, board_domain::board::Principal::Workload(_)),
-                )
+                Claimant {
+                    can_write_locked: current.permissions.contains(&board_domain::board::Permission::Manage),
+                    is_workload: matches!(caller.access.principal, board_domain::board::Principal::Workload(_)),
+                    profile: caller.actor_profile(),
+                }
             } else {
-                (false, false)
+                Claimant::default()
             };
+            let Claimant {
+                can_write_locked,
+                is_workload: actor_is_workload,
+                ..
+            } = claimant;
             if req.lease_ms == 0 || clock_ms()?.checked_add(req.lease_ms).is_none() {
                 return Err(board_domain::task::TaskError::InvalidDuration.into());
             }
@@ -311,18 +329,14 @@ impl<'a> TaskQueue<'a> {
                         if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
                             return Err(crate::access::AccessError::Denied.into());
                         }
+                        if caller.is_some() {
+                            presence.won(clock_ms()?);
+                        }
                         return Ok(Some((pin.thread.clone(), state)));
                     }
                     TaskClaimState::Pinned { pin, .. } => {
-                        self.finish_pin(
-                            board,
-                            &id,
-                            req,
-                            (&pin, pin_sequence),
-                            can_write_locked,
-                            actor_is_workload,
-                        )
-                        .await?;
+                        self.finish_pin(board, &id, req, (&pin, pin_sequence), &claimant)
+                            .await?;
                         continue;
                     }
                     TaskClaimState::Idle { last_attempt, .. } => {
@@ -351,6 +365,9 @@ impl<'a> TaskQueue<'a> {
                         }
                     }
                 }
+            }
+            if let Some(caller) = &caller {
+                presence.waiting(caller, clock_ms()?);
             }
             if Instant::now() >= end {
                 return Ok(None);
