@@ -120,7 +120,7 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
   const custody = useCustodyQuery();
   const sources = useSourcesQuery();
   const webhooks = useWebhookEndpointsQuery();
-  const schedules = useSchedulesQuery();
+  const schedules = useSchedulesQuery({ refresh: false });
   const label = collapsed ? 'hidden' : 'hidden lg:inline';
   const block = collapsed ? 'hidden' : 'hidden lg:flex';
   return (

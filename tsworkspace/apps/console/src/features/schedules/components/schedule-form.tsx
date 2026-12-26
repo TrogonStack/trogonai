@@ -8,7 +8,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 
-import { emptyScheduleDraft, scheduleDraftSchema, strategyOptions, type ScheduleDraft } from '../draft';
+import {
+  emptyScheduleDraft,
+  scheduleDraftSchema,
+  serviceScheduleDraft,
+  serviceScheduleDraftSchema,
+  strategyOptions,
+  type ScheduleDraft,
+} from '../draft';
+import type { SchedulerIdentity } from '../http/wire';
 import { CronBuilder } from './cron-builder';
 import { RecurrenceBuilder } from './recurrence-builder';
 import { InstantField, IntervalField, ExceptionDates, TimezoneField } from './timing-fields';
@@ -28,15 +36,19 @@ export function ScheduleForm({
   onSubmit,
   error,
   pending,
+  identity,
 }: {
   onSubmit: (draft: ScheduleDraft) => Promise<unknown>;
   error?: unknown;
   pending: boolean;
+  /** Who the live scheduler acts for. Absent in the in-memory demo. */
+  identity?: SchedulerIdentity;
 }) {
-  const [defaults] = useState(emptyScheduleDraft);
+  const [defaults] = useState(() => (identity ? serviceScheduleDraft(identity) : emptyScheduleDraft()));
+  const [schema] = useState(() => (identity ? serviceScheduleDraftSchema(identity) : scheduleDraftSchema));
   const form = useForm({
     defaultValues: defaults,
-    validators: { onSubmit: scheduleDraftSchema },
+    validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       await onSubmit(value);
     },
@@ -235,19 +247,39 @@ export function ScheduleForm({
             )}
           </form.Subscribe>
           <p className="text-muted-foreground text-xs">
-            This mock checks basic syntax only. Cron and recurrence expansion require the scheduler; no fire-time
-            preview is calculated here.
+            {identity
+              ? 'This form checks basic syntax only. The scheduler checks the definition when you create it and then calculates each due time.'
+              : 'This mock checks basic syntax only. Cron and recurrence expansion require the scheduler; no fire-time preview is calculated here.'}
           </p>
         </Section>
         <Section title="Delivery" description="Publish to a concrete NATS subject when the schedule fires.">
-          {text('subject', 'Destination subject', 'No wildcard tokens or whitespace.')}
+          {identity ? (
+            <form.Field name="subject">
+              {(field) => (
+                <TextField
+                  id="subject"
+                  label="Task name"
+                  value={field.state.value.slice(identity.deliveryPrefix.length)}
+                  onChange={(task) => field.handleChange(identity.deliveryPrefix + task)}
+                  onBlur={field.handleBlur}
+                  error={firstMessage(field.state.meta.errors)}
+                  hint={`Messages arrive on ${identity.deliveryPrefix}<task name>. The scheduler delivers nowhere else.`}
+                  mono
+                />
+              )}
+            </form.Field>
+          ) : (
+            text('subject', 'Destination subject', 'No wildcard tokens or whitespace.')
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             {text('ttlSeconds', 'Message TTL in seconds', 'Optional. Leave empty for no explicit TTL.')}
-            {text(
-              'sourceSubject',
-              'Sample latest from subject',
-              'Optional. Uses the latest payload on this subject instead of static content.',
-            )}
+            {identity
+              ? null
+              : text(
+                  'sourceSubject',
+                  'Sample latest from subject',
+                  'Optional. Uses the latest payload on this subject instead of static content.',
+                )}
           </div>
         </Section>
         <Section
@@ -348,7 +380,9 @@ export function ScheduleForm({
           {text(
             'scheduleId',
             'Schedule id',
-            'Generated for you. A replacement needs sch_ followed by a lowercase UUID.',
+            identity
+              ? 'Generated for you. The first 16 digits mark it as yours. A removed id cannot be used again.'
+              : 'Generated for you. A replacement needs sch_ followed by a lowercase UUID.',
           )}
           <form.Field name="status">
             {(field) => (
@@ -365,7 +399,9 @@ export function ScheduleForm({
             )}
           </form.Field>
           <p className="text-muted-foreground text-xs">
-            In-memory demo. Reloading resets your changes. Creating a schedule does not publish a message.
+            {identity
+              ? 'The scheduler starts planning occurrences once it accepts the schedule, unless you create it paused.'
+              : 'In-memory demo. Reloading resets your changes. Creating a schedule does not publish a message.'}
           </p>
           {error ? <FaultAlert error={error} title="Could not create schedule" /> : null}
           <form.Subscribe selector={(state) => [state.isSubmitting, state.isSubmitted, state.isValid] as const}>
