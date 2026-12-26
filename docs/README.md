@@ -65,6 +65,7 @@ contract that other systems consume.
 - [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
 - [Run the autonomous demo](./get-started/board/autonomous-demo.md): one command runs a Board task through a sealed agent and checks the answer.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
+- Explore [Board RPC over HTTPS and NATS](./research/console/board-sdk.md), a proposal to reuse the ConnectRPC client and expose native NATS subscriptions separately.
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
 - [Deploy the Console with Board](./how-to/board/deploy-the-console.md) so people reach Board from one Console hostname.
