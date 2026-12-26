@@ -54,8 +54,8 @@ progress:
     status: built
     note: The standalone scheduler answers get and list requests from Postgres when you select it. JetStream KV is the default.
   - name: Console screens
-    status: in_progress
-    note: Screens to list, create, pause, resume and remove schedules exist, running against a stand-in backend.
+    status: built
+    note: The local Console lists, creates, pauses, resumes and removes schedules in a running scheduler once you connect it. It shows sample data until then.
   - name: Commands over the network
     status: built
     note: The optional command host accepts create, pause, resume and remove over NATS request/reply.
@@ -74,6 +74,8 @@ subscribed to that subject receives it.
 [Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) to send
 commands, query schedules and receive due messages over NATS. The application
 that subscribes to those messages owns task execution.
+[Connect the Console](../how-to/connect-console-to-scheduler.md) to manage
+schedules from its screens.
 :::
 
 ## Four ways to say when
@@ -107,7 +109,8 @@ still fires.
 <BuildProgress :items="$frontmatter.progress" />
 
 The standalone service uses one active processor per tenant account and
-delivers to exact NATS subjects. The console still uses a stand-in backend.
+delivers to exact NATS subjects. The schedule screens run in the local Console
+only. A deployed Console does not serve them yet.
 
 ## Learn more
 
