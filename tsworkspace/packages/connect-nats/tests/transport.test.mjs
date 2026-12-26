@@ -240,3 +240,14 @@ test('a stalled input iterator and a pending unary reply both honor cancellation
   await assert.rejects(createClient(echo, transport).say({}, { signal: abort.signal }), { code: Code.Canceled });
   assert.ok(inboxes[0].isClosed());
 });
+
+test('JSON requests preserve errors when a native responder omits Content-Type', async (t) => {
+  const connection = await startNats(t);
+  respond(connection, 'echo.say', (msg) => {
+    msg.respond(JSON.stringify({ code: Code.PermissionDenied, message: 'restricted' }), {
+      headers: fields({ 'Nats-Service-Error-Code': String(Code.PermissionDenied) }),
+    });
+  });
+  const client = createClient(echo, createNatsTransport({ connection, encoding: 'application/json' }));
+  await assert.rejects(client.say({}), { code: Code.PermissionDenied, rawMessage: 'restricted' });
+});

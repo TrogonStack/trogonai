@@ -66,14 +66,7 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
   headers.set('grpc-timeout', remainingTimeout(deadline));
   let first = true;
   for await (const msg of replies(options, subject, data, headers, signal, stream)) {
-    const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
-    const type = types[0] ?? 'application/protobuf';
-    const fault = readError(
-      msg.headers,
-      msg.data,
-      type === 'application/json' ? type : 'application/protobuf',
-      options,
-    );
+    const fault = readError(msg.headers, msg.data, encoding, options);
     if (fault) throw fault;
     if (msg.headers?.hasError) {
       throw new ConnectError(msg.headers.code === 503 ? 'No NATS responders' : 'NATS request failed', Code.Unavailable);
@@ -90,6 +83,8 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
       if (!first) metadata(trailer, fromNatsHeaders(msg.headers, options));
       return;
     }
+    const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
+    const type = types[0]?.toLowerCase() ?? 'application/protobuf';
     if (types.length > 1 || type !== encoding) {
       throw new ConnectError('Unexpected NATS response content type', Code.DataLoss);
     }
