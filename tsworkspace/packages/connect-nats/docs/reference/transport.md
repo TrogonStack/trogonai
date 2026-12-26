@@ -28,7 +28,10 @@ Distinct methods on one transport must resolve to distinct subjects.
 | `transport.unary(...)`  | Promise               | A response with `message`, `header` and `trailer`.                                                                    |
 | `transport.stream(...)` | Promise               | The first reply makes `header` and the `message` async iterable available. The `trailer` is complete after iteration. |
 
-The transport forwards the remaining deadline as `grpc-timeout`.
+The transport accepts positive timeouts up to 2,147,483,647 ms and forwards
+the remaining time as `grpc-timeout`. When milliseconds exceed the header's
+eight-digit limit, the transport rounds down to whole seconds.
+
 Cancellation and early loop exit release the local inbox. Core NATS cannot
 cancel a running remote handler. A timed-out write may already have taken
 effect. The transport provides no automatic retries or stream resumption.

@@ -2,7 +2,7 @@ import type { DescMessage, DescMethod, MessageShape } from '@bufbuild/protobuf';
 import { Code, ConnectError, createContextValues, type Interceptor, type Transport } from '@connectrpc/connect';
 import { runStreamingCall, runUnaryCall, untilFirst } from '@connectrpc/connect/protocol';
 
-import { remainingTimeout } from './deadline.js';
+import { maxTimerMs, remainingTimeout } from './deadline.js';
 import { type InboxOptions, monitorConnection, replies } from './inbox.js';
 import { Metadata } from './metadata.js';
 import { createMethodResolver, type PreparedMethod, type RoutingOptions, validateSubject } from './routing.js';
@@ -17,7 +17,7 @@ export interface NatsTransportOptions extends InboxOptions, RoutingOptions, Wire
 }
 
 function validateTimeout(ms: number) {
-  if (!Number.isFinite(ms) || ms > 0x7fffffff) throw new ConnectError('Invalid RPC timeout', Code.InvalidArgument);
+  if (!Number.isFinite(ms) || ms > maxTimerMs) throw new ConnectError('Invalid RPC timeout', Code.InvalidArgument);
   if (ms <= 0) throw new ConnectError('RPC deadline exceeded', Code.DeadlineExceeded);
   return ms;
 }
