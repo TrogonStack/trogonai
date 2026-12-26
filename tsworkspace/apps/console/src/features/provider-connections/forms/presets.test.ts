@@ -19,6 +19,9 @@ describe('Google provider presets', () => {
 
     expect(preset?.values.providerId).toBe('google-vertex');
     expect(preset?.values.protocols).toEqual([ProviderProtocol.GOOGLE_GENERATE_CONTENT]);
+    expect(preset?.setupHint).toBe(
+      'This managed route is fixed to Google Cloud project straw-hat-platform-staging in us-central1',
+    );
     expect(binding?.authenticationKind).toBe('stored-api-key');
     expect(binding?.authorization).toBe(AuthorizationScheme.BEARER_TOKEN);
   });

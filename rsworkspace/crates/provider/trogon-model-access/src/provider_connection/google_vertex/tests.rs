@@ -146,6 +146,11 @@ fn validates_the_finite_vertex_request_and_response_contract() {
             "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}
         }),
         serde_json::json!({
+            "modelVersion": "gemini-2.5-flash-lite",
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}
+        }),
+        serde_json::json!({
             "modelVersion": MODEL,
             "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "MAX_TOKENS"}],
             "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}

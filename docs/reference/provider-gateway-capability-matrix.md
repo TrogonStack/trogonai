@@ -312,6 +312,7 @@ The remaining evidence is:
 | Credential | The route uses a short-lived OAuth bearer token. Workload-identity minting and deployed custody enrollment remain outside this repository |
 | Project, location and model | The source contract is fixed to `straw-hat-platform-staging`, `us-central1` and `gemini-2.5-flash`; the deployment must provision and authorize them |
 | Request, response and stream | The managed route is finite JSON. Streaming is intentionally not part of this row |
+| Policy rollout | Registration and validation workers must be upgraded before a Vertex approval is added to a shared policy file. Older workers reject the new endpoint variant while loading the file, so mixed-version workers and approval files must remain compatible during rollout |
 | Hosted acceptance | A Google Cloud project, workload identity and approved credential are required for live acceptance |
 
 `rawPredict` also needs a publisher choice and its own request contract. It

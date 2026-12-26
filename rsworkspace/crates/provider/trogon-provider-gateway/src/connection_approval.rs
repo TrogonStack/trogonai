@@ -102,6 +102,15 @@ impl Approval {
     }
 
     fn model(&self, pin: Sha256Digest) -> Result<ApprovedModel, SettingsError> {
+        if self.endpoint == Endpoint::GoogleVertex {
+            return ApprovedModel::google_vertex(
+                self.served_model.clone(),
+                self.catalog_model_id.clone(),
+                self.catalog_version.clone(),
+                pin,
+            )
+            .map_err(|_| SettingsError::Policy);
+        }
         if let Some(region) = self.endpoint.region() {
             let approve = if self.endpoint == Endpoint::BedrockEastInvokeModel {
                 ApprovedModel::bedrock_invoke_model
@@ -128,15 +137,6 @@ impl Approval {
         }
         if self.endpoint == Endpoint::GoogleGemini {
             return ApprovedModel::google_gemini(
-                self.served_model.clone(),
-                self.catalog_model_id.clone(),
-                self.catalog_version.clone(),
-                pin,
-            )
-            .map_err(|_| SettingsError::Policy);
-        }
-        if self.endpoint == Endpoint::GoogleVertex {
-            return ApprovedModel::google_vertex(
                 self.served_model.clone(),
                 self.catalog_model_id.clone(),
                 self.catalog_version.clone(),

@@ -281,10 +281,7 @@ fn reports_failure(response: &serde_json::Value) -> bool {
 }
 
 fn model_version_matches(expected: &str, actual: &str) -> bool {
-    actual == expected
-        || actual
-            .strip_prefix(expected)
-            .is_some_and(|suffix| suffix.starts_with('-') && suffix.len() > 1)
+    actual == expected || actual.strip_prefix(expected).is_some_and(|suffix| suffix == "-001")
 }
 
 pub struct Reply {

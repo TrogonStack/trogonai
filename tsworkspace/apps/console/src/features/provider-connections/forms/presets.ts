@@ -174,7 +174,7 @@ export const defaultProviderPresets: readonly Preset[] = [
   {
     key: 'gemini-enterprise',
     label: 'Gemini Enterprise Agent Platform',
-    setupHint: 'Configure your Google Cloud project and location endpoint',
+    setupHint: 'This managed route is fixed to Google Cloud project straw-hat-platform-staging in us-central1',
     values: {
       providerId: 'google-vertex',
       endpointKind: 'network',
