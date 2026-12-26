@@ -147,6 +147,7 @@ impl QueryHandler for Handler {
                     match get_schedule_for_owner(&self.bucket, owner, GetSchedule::new(id)).await {
                         Ok(Some(row)) => QueryReply::response(&GetScheduleResponse {
                             schedule: MessageField::some(summary(row)),
+                            ..GetScheduleResponse::default()
                         }),
                         Ok(None) => refusal(Code::NOT_FOUND, "SCHEDULE_NOT_FOUND", "schedule not found"),
                         Err(error) => unavailable(error),
@@ -179,6 +180,7 @@ fn summary(row: Schedule) -> ScheduleSummary {
             ScheduleEventSchedule::Every { starts_at, .. } => starts_at.as_ref().map(timestamp_from_datetime).into(),
             _ => Default::default(),
         },
+        ..ScheduleSummary::default()
     }
 }
 
