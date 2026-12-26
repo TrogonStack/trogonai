@@ -19,7 +19,13 @@ use trogon_decider_runtime::StreamPosition;
 
 use trogonai_proto::board::tasks::v1::ClaimPinned;
 
-use crate::{Store, access::Caller, board_id, presence::PresenceSignal, thread_id};
+use crate::{
+    Store,
+    access::Caller,
+    board_id,
+    presence::{PresenceSignal, WorkRequest},
+    thread_id,
+};
 
 mod claims;
 mod constants;
@@ -269,7 +275,12 @@ impl<'a> TaskQueue<'a> {
             .context("invalid wait duration")?;
         let id = claims::claim_id(req)?;
         let mut opened = false;
-        let mut presence = PresenceSignal::new(self.store, board, req, &id)?;
+        let asked = WorkRequest {
+            actor: &req.actor,
+            channel: &req.channel,
+            labels: &req.labels,
+        };
+        let mut presence = PresenceSignal::new(self.store, board, asked, &id)?;
         let mut watch = self
             .ready
             .watch(format!("v2.wake.{}", channel_key(board, &req.channel)))

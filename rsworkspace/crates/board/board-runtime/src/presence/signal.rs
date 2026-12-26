@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_nats::jetstream::kv;
 use tokio::sync::watch;
 
-use super::{Entry, Key, constants::REFRESH_EVERY_MS, entry, keys_under};
-use crate::{Store, caller::Caller, tasks::ClaimNext};
+use super::{Entry, Key, WorkRequest, constants::REFRESH_EVERY_MS, entry, keys_under};
+use crate::{Store, caller::Caller};
 use board_domain::board::Principal;
 
 #[derive(Clone, Debug)]
@@ -18,14 +18,14 @@ enum Signal {
 /// task ends with the call.
 pub(crate) struct PresenceSignal<'a> {
     store: &'a Store,
-    request: &'a ClaimNext,
+    request: WorkRequest<'a>,
     key: Key,
     signals: Option<watch::Sender<Option<Signal>>>,
     written_at_ms: Option<u64>,
 }
 
 impl<'a> PresenceSignal<'a> {
-    pub(crate) fn new(store: &'a Store, board: &str, request: &'a ClaimNext, claim: &str) -> Result<Self> {
+    pub(crate) fn new(store: &'a Store, board: &str, request: WorkRequest<'a>, claim: &str) -> Result<Self> {
         Ok(Self {
             store,
             request,

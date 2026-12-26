@@ -17,6 +17,7 @@ use t::TaskCommand as Cmd;
 mod agents;
 mod collaboration;
 mod connector_sources;
+mod constants;
 mod enqueue;
 mod gateway_ingress;
 mod github_automation;

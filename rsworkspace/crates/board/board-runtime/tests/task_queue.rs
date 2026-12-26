@@ -17,6 +17,8 @@ use board_domain::{
     task::TaskCommand,
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadEvent},
 };
+#[cfg(feature = "test-support")]
+use board_runtime::tasks::TaskInterruption::{AfterPin, AfterThreadAppend};
 use board_runtime::{
     Store,
     tasks::{ClaimNext, TaskQueue},
@@ -1164,8 +1166,6 @@ async fn claim_profiles(js: &async_nats::jetstream::Context) -> anyhow::Result<V
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn a_claim_retry_gets_its_task_back_whatever_profile_it_now_has() -> anyhow::Result<()> {
-    use board_runtime::tasks::TaskInterruption::{AfterPin, AfterThreadAppend};
-
     // A retry after the grant finds the first writer's event. After only the pin, the retry writes it.
     for (interruption, first, recorded) in [
         (None, Some("Before"), Some("Before")),

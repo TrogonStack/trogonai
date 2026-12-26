@@ -14,16 +14,14 @@ use board_runtime::{
 use connectrpc::{ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
 use super::{
-    Gateway, RpcResult, api, b, invalid, message_with_reactions, readable_channels, service_error, t, task_out,
-    thread_reactions,
+    Gateway, RpcResult, api, b, constants::DEFAULT_TASK_LIMIT, invalid, message_with_reactions, readable_channels,
+    service_error, t, task_out, thread_reactions,
 };
-
-const DEFAULT_LIMIT: usize = 50;
 
 /// The number of tasks to return, from a request's `limit`.
 pub(super) fn task_limit(requested: u32) -> RpcResult<usize> {
     match requested {
-        0 => Ok(DEFAULT_LIMIT),
+        0 => Ok(DEFAULT_TASK_LIMIT),
         1..=500 => Ok(requested as usize),
         _ => Err(invalid("limit exceeds 500")),
     }

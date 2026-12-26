@@ -7,7 +7,12 @@ use board_domain::{
 use tokio::time::Instant;
 
 use super::*;
-use crate::{access::Caller, clock::clock_ms, tasks::TaskQueue, test_support::Server};
+use crate::{
+    access::Caller,
+    clock::clock_ms,
+    tasks::{ClaimNext, TaskQueue},
+    test_support::Server,
+};
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const TASK: &str = "thr_01jd0000000000000000000001";
@@ -262,7 +267,12 @@ async fn a_broken_presence_bucket_does_not_stop_a_claim() -> Result<()> {
 
 #[test]
 fn the_newest_entry_of_an_actor_and_channel_is_the_one_reported() {
-    let entry = |seen_at_ms| Entry::new(&request("any", 0), None, true, seen_at_ms);
+    let asked = WorkRequest {
+        actor: "robot",
+        channel: "dev",
+        labels: &BTreeMap::new(),
+    };
+    let entry = |seen_at_ms| Entry::new(asked, None, true, seen_at_ms);
     assert!(
         entry(1_000).is_available_at(500),
         "a clock behind the writer still sees it"

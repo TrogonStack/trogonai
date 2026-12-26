@@ -16,9 +16,17 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use trogon_decider_nats::ensure_bucket;
 
-use crate::{Store, board_id, lookup_index::dimension, tasks::ClaimNext};
+use crate::{Store, board_id, lookup_index::dimension};
 use constants::{AVAILABLE_FOR, BUCKET};
 pub(crate) use signal::PresenceSignal;
+
+/// What a claim call asked for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkRequest<'a> {
+    pub(crate) actor: &'a str,
+    pub(crate) channel: &'a str,
+    pub(crate) labels: &'a BTreeMap<String, String>,
+}
 
 /// An agent that asked for work in a channel and found none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,16 +56,16 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(request: &ClaimNext, profile: Option<ActorProfile>, is_workload: bool, seen_at_ms: u64) -> Self {
+    fn new(request: WorkRequest<'_>, profile: Option<ActorProfile>, is_workload: bool, seen_at_ms: u64) -> Self {
         let (name, avatar) = profile.map_or((None, None), |profile| {
             (Some(profile.name).filter(|name| !name.is_empty()), profile.avatar)
         });
         Self {
-            actor: request.actor.clone(),
+            actor: request.actor.to_owned(),
             name,
             avatar,
             is_workload,
-            channel: request.channel.clone(),
+            channel: request.channel.to_owned(),
             labels: request.labels.clone(),
             seen_at_ms,
             waiting: true,
@@ -77,8 +85,8 @@ struct Key {
 }
 
 impl Key {
-    fn new(board: &str, request: &ClaimNext, claim: &str) -> Result<Self> {
-        let asked = serde_json::to_string(&(&request.actor, &request.channel, &request.labels))?;
+    fn new(board: &str, request: WorkRequest<'_>, claim: &str) -> Result<Self> {
+        let asked = serde_json::to_string(&(request.actor, request.channel, request.labels))?;
         Ok(Self {
             request: format!("v1.{board}.{}", dimension(&asked)),
             claim: claim.to_owned(),
