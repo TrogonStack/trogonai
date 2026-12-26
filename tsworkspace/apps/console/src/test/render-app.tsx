@@ -10,12 +10,17 @@ import { SourcesClientProvider } from '@/features/gateway-sources/context';
 import { HierarchyClientProvider } from '@/features/hierarchy/context';
 import { ProjectsClientProvider } from '@/features/projects/context';
 import { ProviderConnectionsClientProvider } from '@/features/provider-connections/context';
+import type { SchedulesClients } from '@/features/schedules/client';
 import { SchedulesClientProvider } from '@/features/schedules/context';
 import { SecretsClientProvider } from '@/features/secrets/context';
 
 import { getRouter } from '../router';
 
-export function renderApp(path: string, backend: FakeBackend = createFakeBackend({ latencyMs: 0 })) {
+export function renderApp(
+  path: string,
+  backend: FakeBackend = createFakeBackend({ latencyMs: 0 }),
+  schedules: SchedulesClients = backend.schedules,
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const router = getRouter(queryClient, createMemoryHistory({ initialEntries: [path] }));
   const view = render(
@@ -27,7 +32,7 @@ export function renderApp(path: string, backend: FakeBackend = createFakeBackend
               <SecretsClientProvider clients={backend.secrets}>
                 <AgentVaultClientProvider clients={backend.agentVault}>
                   <SourcesClientProvider clients={backend.gatewaySources}>
-                    <SchedulesClientProvider clients={backend.schedules}>
+                    <SchedulesClientProvider clients={schedules}>
                       <TenantCustodyClientProvider client={backend.keyCustody}>
                         <RouterProvider router={router} />
                       </TenantCustodyClientProvider>

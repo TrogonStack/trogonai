@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { basicCronValid, basicRecurrenceIssue } from './builders';
+import type { SchedulerIdentity } from './http/wire';
+import { ownedScheduleId, ownsScheduleId } from './schedule-id';
 
 export const strategyOptions = [
   { value: 'at', label: 'Once', description: 'Publish at a specific instant.' },
@@ -63,6 +65,13 @@ export const emptyScheduleDraft = (): ScheduleDraft => ({
   headers: [],
 });
 
+/** A draft for the live scheduler, which accepts only ids and subjects derived from the signed-in person. */
+export const serviceScheduleDraft = (identity: SchedulerIdentity): ScheduleDraft => ({
+  ...emptyScheduleDraft(),
+  scheduleId: ownedScheduleId(identity.scheduleIdPrefix),
+  subject: identity.deliveryPrefix,
+});
+
 const positiveSeconds = z
   .string()
   .refine(
@@ -100,97 +109,117 @@ export function dateLines(value: string): string[] {
     .filter(Boolean);
 }
 
-export const scheduleDraftSchema = z
-  .object({
-    scheduleId: z.string().regex(scheduleIdPattern, 'Use sch_ followed by a lowercase UUID.'),
-    kind: z.enum(['at', 'every', 'cron', 'rrule']),
-    status: z.enum(['scheduled', 'paused']),
-    at: z.string(),
-    everySeconds: z.string(),
-    cron: z.string(),
-    timezone: z.string(),
-    timezoneVersion: z.string(),
-    dtstart: z.string(),
-    rrule: z.string(),
-    rdate: z.string(),
-    exdate: z.string(),
-    subject: concreteSubject,
-    ttlSeconds: z.union([z.literal(''), positiveSeconds]),
-    sourceSubject: z.union([z.literal(''), concreteSubject]),
-    contentType: z
-      .string()
-      .regex(
-        /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+(?:\s*;[^\r\n]+)?$/,
-        'Use a media type, such as application/json.',
-      )
-      .refine((value) => !hasControl(value), 'Media types cannot contain controls.'),
-    payload: z.string(),
-    payloadEncoding: z.enum(['utf8', 'base64']),
-    headers: z.array(
-      z.object({
-        name: z
-          .string()
-          .refine(
-            (value) => value.length > 0 && !/[\s:]/.test(value) && !hasControl(value),
-            'Header names cannot contain whitespace, controls or colons.',
-          )
-          .refine(
-            (value) => !/^nats-schedule-/i.test(value) && value.toLowerCase() !== 'content-type',
-            'Scheduler headers and Content-Type are reserved.',
-          ),
-        value: z
-          .string()
-          .refine(
-            (value) => !value.includes('\r') && !value.includes('\n') && !value.includes(String.fromCharCode(0)),
-            'Header values cannot contain CR, LF or NUL.',
-          ),
-      }),
-    ),
-  })
-  .superRefine((value, ctx) => {
-    const validate = (field: keyof ScheduleDraft, schema: z.ZodType, input: unknown) => {
-      const result = schema.safeParse(input);
-      if (!result.success)
-        for (const issue of result.error.issues)
-          ctx.addIssue({ code: 'custom', path: [field], message: issue.message });
-    };
-    if (value.kind === 'at') validate('at', instant, value.at);
-    if (value.kind === 'every') validate('everySeconds', positiveSeconds, value.everySeconds);
-    if (value.kind === 'cron')
-      validate(
-        'cron',
-        z
-          .string()
-          .refine(
-            basicCronValid,
-            'Use six cron fields (seconds first) within their ranges, with an optional seventh year field.',
-          ),
-        value.cron,
-      );
-    if (value.kind === 'cron' || value.kind === 'rrule') validate('timezone', timezone, value.timezone);
-    if (value.kind === 'rrule') {
-      validate('dtstart', instant, value.dtstart);
-      validate(
-        'rrule',
-        z
-          .string()
-          .refine(
-            (rule) =>
-              /(?:^|;)FREQ=(?:SECONDLY|MINUTELY|HOURLY|DAILY|WEEKLY|MONTHLY|YEARLY)(?:;|$)/.test(rule) &&
-              !/^RRULE:/i.test(rule) &&
-              !/\s/.test(rule),
-            'Include FREQ and omit the RRULE: prefix.',
-          ),
-        value.rrule,
-      );
-      const ruleIssue = basicRecurrenceIssue(value.rrule);
-      if (ruleIssue) ctx.addIssue({ code: 'custom', path: ['rrule'], message: ruleIssue });
-      for (const field of ['rdate', 'exdate'] as const)
-        for (const date of dateLines(value[field])) validate(field, instant, date);
-    }
-    if (
-      value.payloadEncoding === 'base64' &&
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.payload)
+const draftFields = z.object({
+  scheduleId: z.string().regex(scheduleIdPattern, 'Use sch_ followed by a lowercase UUID.'),
+  kind: z.enum(['at', 'every', 'cron', 'rrule']),
+  status: z.enum(['scheduled', 'paused']),
+  at: z.string(),
+  everySeconds: z.string(),
+  cron: z.string(),
+  timezone: z.string(),
+  timezoneVersion: z.string(),
+  dtstart: z.string(),
+  rrule: z.string(),
+  rdate: z.string(),
+  exdate: z.string(),
+  subject: concreteSubject,
+  ttlSeconds: z.union([z.literal(''), positiveSeconds]),
+  sourceSubject: z.union([z.literal(''), concreteSubject]),
+  contentType: z
+    .string()
+    .regex(
+      /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+(?:\s*;[^\r\n]+)?$/,
+      'Use a media type, such as application/json.',
     )
-      ctx.addIssue({ code: 'custom', path: ['payload'], message: 'Use padded base64 to represent arbitrary bytes.' });
-  });
+    .refine((value) => !hasControl(value), 'Media types cannot contain controls.'),
+  payload: z.string(),
+  payloadEncoding: z.enum(['utf8', 'base64']),
+  headers: z.array(
+    z.object({
+      name: z
+        .string()
+        .refine(
+          (value) => value.length > 0 && !/[\s:]/.test(value) && !hasControl(value),
+          'Header names cannot contain whitespace, controls or colons.',
+        )
+        .refine(
+          (value) => !/^nats-schedule-/i.test(value) && value.toLowerCase() !== 'content-type',
+          'Scheduler headers and Content-Type are reserved.',
+        ),
+      value: z
+        .string()
+        .refine(
+          (value) => !value.includes('\r') && !value.includes('\n') && !value.includes(String.fromCharCode(0)),
+          'Header values cannot contain CR, LF or NUL.',
+        ),
+    }),
+  ),
+});
+
+function strategyRules(value: z.infer<typeof draftFields>, ctx: z.RefinementCtx) {
+  const validate = (field: keyof ScheduleDraft, schema: z.ZodType, input: unknown) => {
+    const result = schema.safeParse(input);
+    if (!result.success)
+      for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', path: [field], message: issue.message });
+  };
+  if (value.kind === 'at') validate('at', instant, value.at);
+  if (value.kind === 'every') validate('everySeconds', positiveSeconds, value.everySeconds);
+  if (value.kind === 'cron')
+    validate(
+      'cron',
+      z
+        .string()
+        .refine(
+          basicCronValid,
+          'Use six cron fields (seconds first) within their ranges, with an optional seventh year field.',
+        ),
+      value.cron,
+    );
+  if (value.kind === 'cron' || value.kind === 'rrule') validate('timezone', timezone, value.timezone);
+  if (value.kind === 'rrule') {
+    validate('dtstart', instant, value.dtstart);
+    validate(
+      'rrule',
+      z
+        .string()
+        .refine(
+          (rule) =>
+            /(?:^|;)FREQ=(?:SECONDLY|MINUTELY|HOURLY|DAILY|WEEKLY|MONTHLY|YEARLY)(?:;|$)/.test(rule) &&
+            !/^RRULE:/i.test(rule) &&
+            !/\s/.test(rule),
+          'Include FREQ and omit the RRULE: prefix.',
+        ),
+      value.rrule,
+    );
+    const ruleIssue = basicRecurrenceIssue(value.rrule);
+    if (ruleIssue) ctx.addIssue({ code: 'custom', path: ['rrule'], message: ruleIssue });
+    for (const field of ['rdate', 'exdate'] as const)
+      for (const date of dateLines(value[field])) validate(field, instant, date);
+  }
+  if (
+    value.payloadEncoding === 'base64' &&
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.payload)
+  )
+    ctx.addIssue({ code: 'custom', path: ['payload'], message: 'Use padded base64 to represent arbitrary bytes.' });
+}
+
+export const scheduleDraftSchema = draftFields.superRefine(strategyRules);
+
+const maxTaskTokenLength = 128;
+
+/** Adds what the live scheduler requires of the signed-in person's ids and subjects. */
+export function serviceScheduleDraftSchema({ scheduleIdPrefix, deliveryPrefix }: SchedulerIdentity) {
+  return draftFields
+    .extend({
+      scheduleId: draftFields.shape.scheduleId.refine(
+        (value) => ownsScheduleId(scheduleIdPrefix, value),
+        'Keep the first 16 digits. They mark the schedule as yours.',
+      ),
+      subject: z.string().refine((value) => {
+        const task = value.startsWith(deliveryPrefix) ? value.slice(deliveryPrefix.length) : '';
+        return task.length <= maxTaskTokenLength && /^[!-~]+$/.test(task) && !/[.*>]/.test(task);
+      }, `Use one task name of up to ${maxTaskTokenLength} ASCII characters, without dots, wildcards or spaces.`),
+      sourceSubject: draftFields.shape.sourceSubject.refine((value) => value === '', 'The scheduler refuses sampling.'),
+    })
+    .superRefine(strategyRules);
+}

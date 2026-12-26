@@ -7,6 +7,7 @@ import { SourceFault } from '@/features/gateway-sources/domain/faults';
 import { HierarchyFault } from '@/features/hierarchy/domain/faults';
 import { ProjectFault } from '@/features/projects/domain/faults';
 import { ConcurrencyFault, ProviderConnectionFault } from '@/features/provider-connections/domain/faults';
+import { SchedulerServiceError } from '@/features/schedules/faults';
 import { SecretFault } from '@/features/secrets/domain/faults';
 
 export function FaultAlert({ error, title = 'The command was rejected' }: { error: unknown; title?: string }) {
@@ -19,6 +20,7 @@ export function FaultAlert({ error, title = 'The command was rejected' }: { erro
     error instanceof SecretFault ||
     error instanceof AgentVaultFault ||
     error instanceof AgentVaultServiceError ||
+    error instanceof SchedulerServiceError ||
     error instanceof SourceFault ||
     error instanceof EnvironmentFault ||
     error instanceof ProjectFault ||
