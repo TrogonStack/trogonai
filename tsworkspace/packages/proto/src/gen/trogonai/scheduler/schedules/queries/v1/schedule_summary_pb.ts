@@ -7,16 +7,20 @@ import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../../../buf/validate/validate_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
+import type { Delivery } from "../../v1/delivery_pb";
+import { file_trogonai_scheduler_schedules_v1_delivery } from "../../v1/delivery_pb";
+import type { Schedule } from "../../v1/schedule_pb";
+import { file_trogonai_scheduler_schedules_v1_schedule } from "../../v1/schedule_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file trogonai/scheduler/schedules/queries/v1/schedule_summary.proto.
  */
 export const file_trogonai_scheduler_schedules_queries_v1_schedule_summary: GenFile = /*@__PURE__*/
-  fileDesc("Cj50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvc2NoZWR1bGVfc3VtbWFyeS5wcm90bxIndHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy5xdWVyaWVzLnYxIo8CCg9TY2hlZHVsZVN1bW1hcnkSJQoLc2NoZWR1bGVfaWQYASABKAlCEKoBAggDukgIcgY6BHNjaF8SFgoHZW5hYmxlZBgCIAEoCEIFqgECCAMSGAoJY29tcGxldGVkGAMgASgIQgWqAQIIAxI2ChJuZXh0X29jY3VycmVuY2VfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmxhc3Rfb2NjdXJyZW5jZV9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPZXZlcnlfc3RhcnRzX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcGIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_google_protobuf_timestamp]);
+  fileDesc("Cj50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvc2NoZWR1bGVfc3VtbWFyeS5wcm90bxIndHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy5xdWVyaWVzLnYxIokDCg9TY2hlZHVsZVN1bW1hcnkSJQoLc2NoZWR1bGVfaWQYASABKAlCEKoBAggDukgIcgY6BHNjaF8SFgoHZW5hYmxlZBgCIAEoCEIFqgECCAMSGAoJY29tcGxldGVkGAMgASgIQgWqAQIIAxI2ChJuZXh0X29jY3VycmVuY2VfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmxhc3Rfb2NjdXJyZW5jZV9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPZXZlcnlfc3RhcnRzX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI7CghzY2hlZHVsZRgHIAEoCzIpLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUSOwoIZGVsaXZlcnkYCCABKAsyKS50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLkRlbGl2ZXJ5YghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_google_protobuf_timestamp, file_trogonai_scheduler_schedules_v1_delivery, file_trogonai_scheduler_schedules_v1_schedule]);
 
 /**
- * Schedule timing as seen by its owner, without delivery payload or headers.
+ * A schedule as seen by its owner, without the message payload or headers.
  *
  * @generated from message trogonai.scheduler.schedules.queries.v1.ScheduleSummary
  */
@@ -59,6 +63,22 @@ export type ScheduleSummary = Message<"trogonai.scheduler.schedules.queries.v1.S
    * @generated from field: google.protobuf.Timestamp every_starts_at = 6;
    */
   everyStartsAt?: Timestamp | undefined;
+
+  /**
+   * Timing definition recorded at creation. Absent in replies from schedulers
+   * that predate this field.
+   *
+   * @generated from field: trogonai.scheduler.schedules.v1.Schedule schedule = 7;
+   */
+  schedule?: Schedule | undefined;
+
+  /**
+   * Delivery definition recorded at creation. Absent in replies from
+   * schedulers that predate this field.
+   *
+   * @generated from field: trogonai.scheduler.schedules.v1.Delivery delivery = 8;
+   */
+  delivery?: Delivery | undefined;
 };
 
 /**
