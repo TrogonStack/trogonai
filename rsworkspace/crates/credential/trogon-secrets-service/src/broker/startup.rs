@@ -20,6 +20,8 @@ use trogon_nats::ConnectError;
 use trogon_secret_store::{
     OpenBaoAppRole, OpenBaoLoginError, OpenBaoStageDestroyer, OpenBaoTokenSetCreator, OpenBaoTokenSetMaterial,
 };
+#[cfg(feature = "connector-authority")]
+use trogon_std::fs::SystemFs;
 
 #[cfg(feature = "connector-authority")]
 use connector_authorities::ConnectorAuthorityConfig;
@@ -341,13 +343,17 @@ impl NativeConnectorStartup {
             .config
             .token_set_material()
             .ok_or(BrokerStartupError::MissingTokenSetChildScopes)?;
-        OpenBaoTokenSetMaterial::login_with_scopes(
+        let ca_pem = service
+            .openbao_ca_pem(&SystemFs)
+            .map_err(|error| BrokerStartupError::TokenSetLogin(OpenBaoLoginError::Config(error)))?;
+        OpenBaoTokenSetMaterial::login_with_scopes_and_ca(
             service.openbao_address.as_str(),
             service.openbao_address.transport(),
             service.openbao_mount.clone(),
             approle,
             scopes.read.clone(),
             scopes.write.clone(),
+            ca_pem.as_deref(),
         )
         .await
         .map_err(BrokerStartupError::TokenSetLogin)

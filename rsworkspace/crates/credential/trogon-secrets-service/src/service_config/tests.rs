@@ -1,5 +1,6 @@
 use std::env::VarError;
 use std::ffi::OsString;
+use std::io;
 use std::path::Path;
 
 use clap::Parser;
@@ -684,6 +685,66 @@ fn the_environment_overrides_the_file_and_a_flag_overrides_the_environment() {
     assert_eq!(from_env.credential_stream.as_str(), "CREDENTIALS_ENV");
     assert_eq!(from_env.admission_limit, AdmissionLimit::new(8).unwrap());
     assert_eq!(from_flag.nats.servers, ["nats-flag.internal:4222"]);
+}
+
+#[test]
+fn the_openbao_ca_path_is_layered_and_read_without_exposing_pem_contents() {
+    let contents = COMPLETE_FILE.replace(
+        "address = \"https://openbao.internal:8200\"",
+        "address = \"https://openbao.internal:8200\"\nca = \"/etc/trogon/openbao-file-ca.pem\"",
+    );
+    let env = InMemoryEnv::new();
+    let from_file = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_file.openbao_ca_file,
+        Some(Path::new("/etc/trogon/openbao-file-ca.pem").into())
+    );
+
+    env.set(ConfigSetting::OpenBaoCa.env(), "/etc/trogon/openbao-env-ca.pem");
+    let from_env = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_env.openbao_ca_file,
+        Some(Path::new("/etc/trogon/openbao-env-ca.pem").into())
+    );
+
+    let fs = MemFs::new();
+    fs.insert(
+        "/etc/trogon/openbao-env-ca.pem",
+        "-----BEGIN CERTIFICATE-----\nprivate-ca\n-----END CERTIFICATE-----\n",
+    );
+    assert_eq!(
+        from_env.openbao_ca_pem(&fs).unwrap(),
+        Some(b"-----BEGIN CERTIFICATE-----\nprivate-ca\n-----END CERTIFICATE-----\n".to_vec())
+    );
+    fs.remove(Path::new("/etc/trogon/openbao-env-ca.pem"));
+    let refused = from_env.openbao_ca_pem(&fs).unwrap_err();
+    assert!(matches!(
+        refused,
+        trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleUnreadable {
+            ref path, ref source
+        } if path == Path::new("/etc/trogon/openbao-env-ca.pem")
+            && source.kind() == io::ErrorKind::NotFound
+    ));
+}
+
+#[test]
+fn an_openbao_ca_bundle_over_the_limit_is_refused_before_it_is_retained() {
+    let env = InMemoryEnv::new();
+    let config = ServiceConfig::resolve(&with_config_file(), &env, &file(COMPLETE_FILE)).unwrap();
+    let fs = MemFs::new();
+    fs.insert(
+        "/etc/trogon/openbao-ca.pem",
+        "x".repeat(trogon_secret_store::MAX_OPENBAO_CA_BUNDLE_BYTES + 1),
+    );
+
+    let config = ServiceConfig {
+        openbao_ca_file: Some(Path::new("/etc/trogon/openbao-ca.pem").into()),
+        ..config
+    };
+    assert!(matches!(
+        config.openbao_ca_pem(&fs),
+        Err(trogon_secret_store::OpenBaoSecretStoreConfigError::CaBundleTooLarge)
+    ));
 }
 
 #[test]

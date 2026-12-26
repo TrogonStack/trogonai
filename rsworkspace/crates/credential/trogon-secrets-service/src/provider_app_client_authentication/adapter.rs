@@ -407,7 +407,8 @@ fn map_store_error(error: SecretStoreError) -> RefreshProfileError {
     match error {
         SecretStoreError::Missing { .. }
         | SecretStoreError::Unreadable { .. }
-        | SecretStoreError::StaticVersionMismatch => RefreshProfileError::Denied,
+        | SecretStoreError::StaticVersionMismatch
+        | SecretStoreError::StaticVersionRetired => RefreshProfileError::Denied,
         SecretStoreError::BackendUnavailable { .. } => RefreshProfileError::Unavailable,
         SecretStoreError::Unwritable { .. } | SecretStoreError::InvalidGenerated { .. } => RefreshProfileError::Invalid,
     }

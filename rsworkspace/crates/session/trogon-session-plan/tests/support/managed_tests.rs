@@ -5,7 +5,20 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use super::*;
 
+const REVIEWED: [(ProviderProtocol, &str); 6] = [
+    (ProviderProtocol::OpenaiResponses, "openai"),
+    (ProviderProtocol::OpenaiChatCompletions, "openai"),
+    (ProviderProtocol::AnthropicMessages, "anthropic"),
+    (ProviderProtocol::GeminiGenerateContent, "google-gemini"),
+    (ProviderProtocol::BedrockConverse, "bedrock"),
+    (ProviderProtocol::BedrockModelInvoke, "bedrock"),
+];
+
 fn primary() -> plan::ResolvedModel {
+    primary_for(ProviderProtocol::OpenaiResponses)
+}
+
+fn primary_for(protocol: ProviderProtocol) -> plan::ResolvedModel {
     let pin = json!({
         "versionRef":{"modelId":"catalog-model", "version":"1"},
         "definitionDigest":support::digest(b"model")
@@ -23,7 +36,7 @@ fn primary() -> plan::ResolvedModel {
             "contract":{"messageType":plan::ResolvedModelRoute::FULL_NAME, "version":"1", "definitionDigest":support::digest(b"route")},
             "modelSelectionDigest":support::digest(&selection.encode_to_vec()),
             "providerModel":{"value":"gpt-4.1-2025-04-14"},
-            "protocol":"PROVIDER_PROTOCOL_OPENAI_RESPONSES",
+            "protocol":protocol,
             "driver":{
                 "driverId":"responses", "version":"1", "definitionDigest":support::digest(b"driver"),
                 "translationContract":{"messageType":"example.Translation", "version":"1", "definitionDigest":support::digest(b"translation")}
@@ -43,7 +56,7 @@ impl ManagedPlanSourceLease for FixtureLease {
         if original.description != "fixture configuration" {
             return Err(PlanError::SourceUnavailable);
         }
-        Ok(primary())
+        Ok(primary_for(self.primary_protocol))
     }
 }
 
@@ -128,6 +141,83 @@ async fn managed_ready_rechecks_independent_primary_and_retains_authority() {
         ready(&admission, &command).await.err(),
         Some(PlanError::AuthorityWithdrawn)
     );
+}
+
+#[tokio::test]
+async fn managed_ready_accepts_each_reviewed_provider_protocol() {
+    for (protocol, provider) in REVIEWED {
+        let (mut source, original, live) = fixture_material();
+        source.primary_protocol = protocol;
+        let command = managed_command(&original, primary_for(protocol));
+        let admission = managed(source);
+        let created = check(&admission, &command).await.unwrap();
+        let (identity, lease) = ready(&admission, &command).await.unwrap();
+        assert_eq!(identity.primary_model_name(), format!("{provider}/gpt-4.1-2025-04-14"));
+        assert_eq!(identity.primary(), &primary_for(protocol));
+
+        live.send_replace(false);
+        assert!(created.require_live().is_err(), "{protocol:?}");
+        assert!(lease.require_live().is_err(), "{protocol:?}");
+        for refused in [
+            check(&admission, &command).await.err(),
+            ready(&admission, &command).await.err(),
+        ] {
+            assert_eq!(refused, Some(PlanError::AuthorityWithdrawn), "{protocol:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn managed_create_and_ready_hold_each_reviewed_protocol_to_its_approved_route_and_model() {
+    for (approved, _) in REVIEWED {
+        let (mut source, original, _live) = fixture_material();
+        source.primary_protocol = approved;
+        let admission = managed(source);
+        let mut other_model = primary_for(approved);
+        let route = other_model.route.get_or_insert_default();
+        route.provider_model.get_or_insert_default().value = "unapproved-model".into();
+        let substitutes = REVIEWED
+            .into_iter()
+            .filter(|(proposed, _)| *proposed != approved)
+            .map(|(proposed, _)| primary_for(proposed))
+            .chain([other_model]);
+        for substitute in substitutes {
+            let command = managed_command(&original, substitute);
+            for refused in [
+                check(&admission, &command).await.err(),
+                ready(&admission, &command).await.err(),
+            ] {
+                assert_eq!(refused, Some(PlanError::OriginalSourceMismatch), "{approved:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn managed_create_and_ready_refuse_unreviewed_protocols_even_when_the_owner_approves_them() {
+    for protocol in [
+        ProviderProtocol::Unspecified,
+        ProviderProtocol::GoogleGenerateContent,
+        ProviderProtocol::GoogleRawPredict,
+    ] {
+        let (mut source, original, _live) = fixture_material();
+        source.primary_protocol = protocol;
+        let command = managed_command(&original, primary_for(protocol));
+        let admission = managed(source);
+        for refused in [
+            check(&admission, &command).await.err(),
+            ready(&admission, &command).await.err(),
+        ] {
+            assert_eq!(refused, Some(PlanError::UnsupportedRuntime), "{protocol:?}");
+        }
+    }
+
+    // A value outside the vocabulary does not survive plan decoding.
+    let (source, original, _live) = fixture_material();
+    let mut unknown = primary();
+    unknown.route.get_or_insert_default().protocol = Some(9.into());
+    let command = managed_command(&original, unknown);
+    assert_eq!(ready(&managed(source), &command).await.err(), Some(PlanError::Wire));
 }
 
 #[tokio::test]
@@ -217,7 +307,7 @@ async fn managed_create_and_ready_reject_tampered_runtime_pins() {
 async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_digest() {
     let (source, original, _live) = fixture_material();
     let admission = managed(source);
-    for mutation in 0..10 {
+    for mutation in 0..11 {
         let mut model = primary();
         let route = model.route.get_or_insert_default();
         let error = match mutation {
@@ -260,6 +350,11 @@ async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_di
             }
             8 => {
                 route.protocol = Some(ProviderProtocol::BedrockConverse.into());
+                PlanError::OriginalSourceMismatch
+            }
+            // An admitted protocol still has to match the approved source.
+            9 => {
+                route.protocol = Some(ProviderProtocol::BedrockModelInvoke.into());
                 PlanError::OriginalSourceMismatch
             }
             _ => {
