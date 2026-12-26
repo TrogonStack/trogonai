@@ -1,4 +1,5 @@
 import type { ProjectId } from '@/features/projects/domain/project-id';
+import type { BridgeIdentitySource } from '@/lib/service-bridge';
 
 import type { PostalAddress } from './domain/profile';
 import type { ItemKind, UseKind } from './domain/types';
@@ -91,7 +92,7 @@ export interface AddedItem {
 /** The person the console acts as. `local-override` marks a fixed stand-in used in local development. */
 export interface AgentVaultIdentity {
   readonly principalId: string;
-  readonly source: 'session' | 'local-override';
+  readonly source: BridgeIdentitySource;
 }
 
 export interface AgentVaultClient {

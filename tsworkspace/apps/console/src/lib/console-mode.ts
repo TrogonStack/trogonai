@@ -4,3 +4,7 @@
 export const sampleData =
   import.meta.env.DEV ||
   document.head.querySelector('meta[name="trogonai-local-oauth"][content="openrouter"]') !== null;
+
+/** Whether the server that sent this page also relays to the scheduler. Only that server marks the page. */
+export const hostsScheduler = () =>
+  document.head.querySelector('meta[name="trogonai-scheduler"][content="service"]') !== null;

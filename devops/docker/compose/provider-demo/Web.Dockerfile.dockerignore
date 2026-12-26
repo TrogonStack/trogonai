@@ -10,6 +10,7 @@
 !tsworkspace/apps/console/tsconfig.json
 !tsworkspace/apps/console/tsr.config.json
 !tsworkspace/apps/console/vite.config.ts
+!tsworkspace/apps/console/vite.server.config.ts
 !tsworkspace/apps/console/public/**
 !tsworkspace/apps/console/src/**
 !tsworkspace/packages/

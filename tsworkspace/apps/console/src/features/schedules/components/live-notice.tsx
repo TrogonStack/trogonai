@@ -13,7 +13,11 @@ export function LiveScheduleNotice() {
     <div role="note" className="text-muted-foreground flex items-start gap-2 text-[13px]">
       <UserRoundCheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <p>
-        Signed in as <span className="text-foreground font-medium">{identity.data.principalId}</span>
+        {/* The Console names its operator from configuration, so this must not read as the name they signed in with. */}
+        {identity.data.source === 'operator'
+          ? 'Signed in as the operator of this Console. The scheduler knows you as '
+          : 'Signed in as '}
+        <span className="text-foreground font-medium">{identity.data.principalId}</span>
         {identity.data.source === 'local-override' ? ' (local development override)' : null}. Schedules belong to you,
         not to a project, so every project shows the same ones.
       </p>

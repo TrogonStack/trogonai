@@ -55,8 +55,7 @@ class BridgeRefusal extends Error {
   }
 }
 
-const unreachable = () =>
-  new SchedulerServiceError('BRIDGE_UNAVAILABLE', 'The console dev server could not be reached.');
+const unreachable = () => new SchedulerServiceError('BRIDGE_UNAVAILABLE', 'The Console server could not be reached.');
 
 function malformed(): SchedulerServiceError {
   return new SchedulerServiceError('MALFORMED_REPLY', 'The scheduler sent a reply this console cannot read.');
@@ -129,7 +128,7 @@ export class HttpSchedulesClient implements SchedulesClient, SchedulerService {
     if (failure) throw new BridgeRefusal(failure);
     throw new SchedulerServiceError(
       'BRIDGE_UNAVAILABLE',
-      'The scheduler bridge did not answer as expected. Check the output of the console dev server.',
+      'The scheduler bridge did not answer as expected. Check the output of the Console server.',
     );
   }
 

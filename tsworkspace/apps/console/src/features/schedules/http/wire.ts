@@ -17,7 +17,8 @@ export interface SchedulerIdentity {
 export function parseSchedulerIdentity(value: unknown): SchedulerIdentity | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { principalId, source, scheduleIdPrefix, deliveryPrefix } = value as Record<string, unknown>;
-  if (typeof principalId !== 'string' || (source !== 'session' && source !== 'local-override')) return undefined;
+  if (typeof principalId !== 'string') return undefined;
+  if (source !== 'session' && source !== 'operator' && source !== 'local-override') return undefined;
   if (typeof scheduleIdPrefix !== 'string' || !/^[0-9a-f]{16}$/.test(scheduleIdPrefix)) return undefined;
   if (typeof deliveryPrefix !== 'string' || !deliveryPrefix.endsWith('.')) return undefined;
   return { principalId, source, scheduleIdPrefix, deliveryPrefix };

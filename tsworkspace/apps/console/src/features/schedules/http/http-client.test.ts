@@ -12,7 +12,7 @@ import {
   ResumeScheduleSchema,
   ScheduleSummarySchema,
 } from '@trogonai/proto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { createFakeBackend } from '@/fake-backend';
 import { mintProjectId } from '@/features/projects/domain/project-id';
@@ -234,7 +234,7 @@ describe('reaching the bridge', () => {
         throw new TypeError('Failed to fetch');
       },
     });
-    await expect(offline.list()).rejects.toThrow('The console dev server could not be reached.');
+    await expect(offline.list()).rejects.toThrow('The Console server could not be reached.');
     const html = harness({ list: [() => new Response('<html>', { status: 500 })] }).client;
     await expect(html.list()).rejects.toMatchObject({ reason: 'BRIDGE_UNAVAILABLE' });
     const off = harness({
@@ -252,6 +252,18 @@ describe('selectSchedulesClients', () => {
     expect(selectSchedulesClients(undefined, fake)).toBe(fake);
     expect(selectSchedulesClients('demo', fake)).toBe(fake);
     expect(selectSchedulesClients('service', fake).service).toBeInstanceOf(HttpSchedulesClient);
+  });
+
+  it('follows the page when its server hosts the scheduler, whatever the build says', () => {
+    const fake = createFakeBackend({ latencyMs: 0 }).schedules;
+    const marker = document.createElement('meta');
+    marker.name = 'trogonai-scheduler';
+    marker.content = 'service';
+    document.head.append(marker);
+    onTestFinished(() => marker.remove());
+    expect(selectSchedulesClients(undefined, fake).service).toBeInstanceOf(HttpSchedulesClient);
+    marker.content = 'other';
+    expect(selectSchedulesClients(undefined, fake)).toBe(fake);
   });
 
   it('serves every project the same schedules', () => {

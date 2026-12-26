@@ -94,7 +94,20 @@ describe('live schedule list', () => {
     expect(note).toHaveTextContent('Signed in as alice.');
     expect(note).toHaveTextContent('every project shows the same ones');
     expect(screen.queryByText('Preview')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sample data')).not.toBeInTheDocument();
     expect(within(screen.getByRole('main')).queryByText(demoWords)).not.toBeInTheDocument();
+  });
+
+  it('still marks the other pages as sample data', async () => {
+    renderLive('/projects');
+    expect(await screen.findByText('Sample data')).toBeInTheDocument();
+  });
+
+  it('does not claim the configured operator name is who signed in', async () => {
+    renderLive('/schedules', undefined, async () => ({ ...identity, source: 'operator' }));
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent('Signed in as the operator of this Console. The scheduler knows you as alice.');
+    expect(note).not.toHaveTextContent('override');
   });
 
   it('names the local development override', async () => {
