@@ -4,3 +4,4 @@ test-results
 .tanstack
 *.local
 **/routeTree.gen.ts
+dist-server

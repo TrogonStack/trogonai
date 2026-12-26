@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 
 import { fromBinary, toBinary, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import { anyIs, anyUnpack } from '@bufbuild/protobuf/wkt';
@@ -14,6 +14,7 @@ import {
 import { ErrorInfoSchema, StatusSchema } from '@trogonai/proto';
 
 import { protobufContentType, rpcCode, type BridgeError, type BridgeIdentitySource } from '../lib/service-bridge';
+import type { ConsoleRequest, ConsoleResponse } from './console-http';
 import { isLocalRequest } from './llm-gateway';
 
 /*
@@ -26,9 +27,10 @@ import { isLocalRequest } from './llm-gateway';
  * relay's session cookie to its `POST /auth/session`, which answers who the
  * cookie belongs to, and nothing is cached so a sign-out takes effect on the
  * next request. A request with no signed-in person is refused with 401 before
- * anything reaches NATS. A `*_PRINCIPAL_ID` setting is an explicit local-dev
- * override that names a fixed person instead, and cannot be combined with the
- * session lookup.
+ * anything reaches NATS. A `*_PRINCIPAL_ID` setting names a fixed person
+ * instead, and cannot be combined with the session lookup. On the Vite dev
+ * server that is an override with nobody signed in. A host that signs in one
+ * known person passes a guard that checks the session of every request.
  *
  * Messages are decoded with the generated schemas and encoded again without
  * unknown fields, so each side receives only the fields this console knows. A
@@ -46,7 +48,7 @@ export interface ServiceBridgeConfig {
   readonly natsCredsFile?: string;
   /** The Console relay's origin, whose `/auth/session` names the signed-in person. */
   readonly sessionUrl?: string;
-  /** Local-dev override: act as this person whatever the session says. */
+  /** Act as this person whoever sent the request. The host's guard decides who may send one. */
   readonly principalOverride?: string;
   readonly timeoutMs: number;
 }
@@ -261,23 +263,27 @@ function statusToFailure(data: Uint8Array, service: string): BridgeError {
   }
 }
 
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | undefined> {
+async function readBody(req: ConsoleRequest, maxBytes: number): Promise<Buffer | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
+  // Destroying the request on an early exit would also take down an HTTP/2 stream before it carries the 413.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const buffer = chunk as Buffer;
     size += buffer.length;
-    if (size > maxBytes) return undefined;
+    if (size > maxBytes) break;
     chunks.push(buffer);
   }
-  return Buffer.concat(chunks);
+  if (size <= maxBytes) return Buffer.concat(chunks);
+  // Discard the rest. An HTTP/1.1 client still sending into a stalled socket can be cut off before it reads the 413.
+  req.resume();
+  return undefined;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown) {
+function sendJson(res: ConsoleResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
 }
 
-function sendFailure(res: ServerResponse, error: unknown) {
+function sendFailure(res: ConsoleResponse, error: unknown) {
   const failure: BridgeError =
     error instanceof BridgeFailure
       ? error.failure
@@ -300,6 +306,20 @@ export function bridgeRoute<I extends DescMessage, O extends DescMessage>(route:
   return route as unknown as BridgeRoute;
 }
 
+/**
+ * Decides whether a request may use the bridge, before anything is read from it. `false` answers a bare 403, and a
+ * `BridgeError` answers that error, which the browser can explain.
+ */
+export type BridgeGuard = (req: ConsoleRequest) => boolean | BridgeError | Promise<boolean | BridgeError>;
+
+/** What the server that hosts a bridge decides. The defaults suit the Vite dev server. */
+export interface BridgeHost {
+  /** Defaults to a loopback peer that names this very listener and is not another site. */
+  readonly guard?: BridgeGuard;
+  /** How the browser describes a configured `*_PRINCIPAL_ID`. Defaults to `local-override`. */
+  readonly principalSource?: BridgeIdentitySource;
+}
+
 export interface ServiceBridgeOptions<C extends ServiceBridgeConfig> {
   /** The same-origin path the bridge answers under. */
   readonly path: string;
@@ -319,10 +339,11 @@ export interface ServiceBridgeOptions<C extends ServiceBridgeConfig> {
   readonly routes: Readonly<Record<string, BridgeRoute>>;
   readonly service?: ServiceRequest;
   readonly lookup?: SessionLookup;
+  readonly host?: BridgeHost;
 }
 
 export interface ServiceBridge {
-  readonly middleware: (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
+  readonly middleware: (req: ConsoleRequest, res: ConsoleResponse, next: () => void) => void;
   close(): void;
 }
 
@@ -335,12 +356,14 @@ export function serviceBridge<C extends ServiceBridgeConfig>(options: ServiceBri
   const owned = config && !options.service ? connectedServiceRequest(config, options.connectionName) : undefined;
   const request = options.service ?? owned?.request;
   const override = config?.principalOverride;
+  const source = options.host?.principalSource ?? 'local-override';
+  const guard: BridgeGuard = options.host?.guard ?? ((req) => isLocalRequest(req as IncomingMessage));
   const resolve: SessionLookup | undefined = override
-    ? async () => ({ principalId: override, subject: subjectPrincipalToken(override), source: 'local-override' })
+    ? async () => ({ principalId: override, subject: subjectPrincipalToken(override), source })
     : (lookup ?? (config?.sessionUrl ? relaySessionLookup(config.sessionUrl, fetch, config.timeoutMs) : undefined));
 
   /** The signed-in person, or a failure the browser can act on. Never a guess. */
-  async function whoIsCalling(req: IncomingMessage): Promise<SignedInPerson> {
+  async function whoIsCalling(req: ConsoleRequest): Promise<SignedInPerson> {
     if (!resolve) throw unavailable(wording.unconfigured);
     let person: SignedInPerson | undefined;
     try {
@@ -394,9 +417,11 @@ export function serviceBridge<C extends ServiceBridgeConfig>(options: ServiceBri
     return toBinary(route.output, decoded);
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse, name: string) {
+  async function handle(req: ConsoleRequest, res: ConsoleResponse, name: string) {
     res.setHeader('Cache-Control', 'no-store');
-    if (!isLocalRequest(req)) return void res.writeHead(403).end();
+    const admitted = await guard(req);
+    if (admitted === false) return void res.writeHead(403).end();
+    if (admitted !== true) return sendFailure(res, new BridgeFailure(admitted));
 
     if (name === '/identity') {
       if (req.method !== 'GET') return void res.writeHead(405, { Allow: 'GET' }).end();

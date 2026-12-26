@@ -6,8 +6,11 @@
 
 export const protobufContentType = 'application/protobuf';
 
-/** `session` is the person signed in to the Console; `local-override` is a configured stand-in for local development. */
-export type BridgeIdentitySource = 'session' | 'local-override';
+/**
+ * `session` is the person signed in to the Console. `operator` is the name configured for the only person the Console
+ * admits, who is signed in. `local-override` is a configured stand-in for local development, with nobody signed in.
+ */
+export type BridgeIdentitySource = 'session' | 'operator' | 'local-override';
 
 /** `google.rpc.Code` numbers the bridges report, so the clients do not import them. */
 export const rpcCode = {

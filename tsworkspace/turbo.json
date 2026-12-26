@@ -7,7 +7,7 @@
     },
     "@trogonai/console#build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "server/dist/**"]
+      "outputs": ["dist/**", "server/dist/**", "dist-server/**"]
     },
     "@trogonstack/connect-nats#build": {
       "dependsOn": ["^build"],

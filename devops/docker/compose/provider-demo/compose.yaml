@@ -292,9 +292,24 @@ services:
     configs:
       - source: dashboard
         target: /app/dashboard.toml
+    volumes:
+      - console:/home/node
+      # Without a credentials file this mounts an empty device that nothing reads.
+      - type: bind
+        source: "${TROGONAI_SCHEDULER_NATS_CREDS:-/dev/null}"
+        target: /run/trogonai-scheduler/nats.creds
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       <<: *environment
       TROGONAI_LLM_GATEWAY_PORT: "${TROGONAI_LLM_GATEWAY_PORT:-8319}"
+      # The schedule screens keep their sample data while the NATS URL is empty.
+      TROGONAI_SCHEDULER_NATS_URL: "${TROGONAI_SCHEDULER_NATS_URL:-}"
+      TROGONAI_SCHEDULER_NATS_CREDS: "${TROGONAI_SCHEDULER_NATS_CREDS:+/run/trogonai-scheduler/nats.creds}"
+      TROGONAI_SCHEDULER_PRINCIPAL_ID: "${TROGONAI_SCHEDULER_PRINCIPAL_ID:-}"
+      TROGONAI_SCHEDULER_SESSION_URL: "${TROGONAI_SCHEDULER_SESSION_URL:-}"
+      TROGONAI_SCHEDULER_TIMEOUT_MS: "${TROGONAI_SCHEDULER_TIMEOUT_MS:-}"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: *trace-endpoint
     build:
       context: ../../../..

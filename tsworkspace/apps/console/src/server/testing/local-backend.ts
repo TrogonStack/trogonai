@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { onTestFinished } from 'vitest';
 
 import type { DashboardFeature } from '../../lib/dashboard-features';
+import type { HostedScheduler } from '../hosted-scheduler';
 import { gatewayProbe } from '../llm-gateway';
 import { localOAuth } from '../local-oauth';
 import { managedLocal } from '../managed-local';
@@ -47,6 +48,7 @@ export async function fixture(
     'setup',
     'sample-dashboard',
   ],
+  scheduler?: HostedScheduler,
 ) {
   const dist = mkdtempSync(join(tmpdir(), 'plan-'));
   const socket = join(dist, 'backend.sock');
@@ -120,19 +122,19 @@ export async function fixture(
       gateway ? issuer : undefined,
     );
   let consoleServer = start();
-  const client = createServer(
-    providerConsole({
-      features: new Set(enabled),
-      dist,
-      origin: configuredOrigin,
-      gateway,
-      probe: listenerPort ? gatewayProbe(listenerPort) : undefined,
-      localOAuth: {
-        handle: (req, res, features) => consoleServer.handle(req, res, features),
-        session: (req) => consoleServer.session(req),
-      },
-    }),
-  ).listen(0, '127.0.0.1');
+  const handler = providerConsole({
+    features: new Set(enabled),
+    dist,
+    origin: configuredOrigin,
+    gateway,
+    probe: listenerPort ? gatewayProbe(listenerPort) : undefined,
+    scheduler,
+    localOAuth: {
+      handle: (req, res, features) => consoleServer.handle(req, res, features),
+      session: (req) => consoleServer.session(req),
+    },
+  });
+  const client = createServer(handler).listen(0, '127.0.0.1');
   onTestFinished(() => {
     consoleServer.close();
     for (const server of [client, peer]) {
@@ -201,6 +203,8 @@ export async function fixture(
   }
   return {
     send,
+    handler,
+    dist,
     async nextClose() {
       const [, res] = await once(client, 'request');
       await once(res, 'close');

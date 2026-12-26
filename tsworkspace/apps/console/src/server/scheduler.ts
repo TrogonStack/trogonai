@@ -23,6 +23,7 @@ import {
   bridgeRoute,
   serviceBridge,
   serviceBridgeConfigFromEnv,
+  type BridgeHost,
   type ServiceBridge,
   type ServiceBridgeConfig,
   type ServiceRequest,
@@ -92,6 +93,7 @@ export function schedulerBridge(
   config: ServiceBridgeConfig | undefined,
   service?: ServiceRequest,
   lookup?: SessionLookup,
+  host?: BridgeHost,
 ): ServiceBridge {
   return serviceBridge({
     path: schedulerBridgePath,
@@ -101,7 +103,7 @@ export function schedulerBridge(
     wording: {
       service: 'The scheduler',
       signedOut: 'Sign in to the Console to see and manage your schedules.',
-      unconfigured: 'The scheduler is not configured. Set TROGONAI_SCHEDULER_NATS_URL for the console dev server.',
+      unconfigured: 'The scheduler is not configured. Set TROGONAI_SCHEDULER_NATS_URL and restart the Console server.',
       invalidRequest: 'The request is not a valid scheduler message.',
     },
     identity: ({ principalId, subject, source }): SchedulerIdentity => ({
@@ -130,5 +132,6 @@ export function schedulerBridge(
     },
     service,
     lookup,
+    host,
   });
 }
