@@ -245,9 +245,9 @@ fn created_event(
                 status: MessageField::some(v1::ScheduleStatus {
                     kind: Some(v1::schedule_status::Scheduled {}.into()),
                 }),
-                schedule: MessageField::some(proto_schedule(&schedule)),
-                delivery: MessageField::some(proto_delivery(&delivery)),
-                message: MessageField::some(proto_message(&message)),
+                schedule: MessageField::some(v1::Schedule::try_from(&schedule).unwrap()),
+                delivery: MessageField::some(v1::Delivery::try_from(&delivery).unwrap()),
+                message: MessageField::some(v1::Message::from(&message)),
             }
             .into(),
         ),
@@ -310,6 +310,7 @@ async fn append_round_trips_every_schedule_kind() {
             ScheduleEventSchedule::Cron {
                 expr: "0 * * * *".to_string(),
                 timezone: Some("UTC".to_string()),
+                timezone_version: Some("2025b".to_string()),
             },
         ),
         (
@@ -318,6 +319,7 @@ async fn append_round_trips_every_schedule_kind() {
                 dtstart: dt(1_700_000_000),
                 rrule: "FREQ=DAILY".to_string(),
                 timezone: Some("UTC".to_string()),
+                timezone_version: Some("2025b".to_string()),
                 rdate: vec![dt(1_700_000_100)],
                 exdate: vec![dt(1_700_000_200)],
             },

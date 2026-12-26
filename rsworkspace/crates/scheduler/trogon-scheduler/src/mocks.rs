@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use buffa::MessageField;
-use buffa_types::google::protobuf::{Duration, Timestamp};
+use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::snapshot::Snapshot;
 use trogon_decider_runtime::{
@@ -70,10 +70,6 @@ impl MockSchedulerStore {
 
     pub fn seed_schedule(&self, job: Schedule) {
         let id = job.id.clone();
-        let mut schedule = proto_schedule(&job.schedule);
-        if let Some(window) = job.catchup_window {
-            schedule.catchup_window = MessageField::some(trogonai_proto::convert::duration_from_std(window).unwrap());
-        }
         let event = v1::ScheduleEvent {
             event: Some(
                 v1::ScheduleCreated {
@@ -84,9 +80,9 @@ impl MockSchedulerStore {
                             ScheduleEventStatus::Paused => v1::schedule_status::Paused {}.into(),
                         }),
                     }),
-                    schedule: MessageField::some(schedule),
-                    delivery: MessageField::some(proto_delivery(&job.delivery)),
-                    message: MessageField::some(proto_message(&job.message)),
+                    schedule: MessageField::some(v1::Schedule::try_from(&job).unwrap()),
+                    delivery: MessageField::some(v1::Delivery::try_from(&job.delivery).unwrap()),
+                    message: MessageField::some(v1::Message::from(&job.message)),
                 }
                 .into(),
             ),
@@ -134,140 +130,6 @@ impl MockSchedulerStore {
 
     pub async fn list_schedules(&self, _command: ListSchedules) -> Result<Vec<Schedule>, SchedulerError> {
         Ok(self.schedules.lock().unwrap().values().cloned().collect())
-    }
-}
-
-fn proto_schedule(schedule: &ScheduleEventSchedule) -> v1::Schedule {
-    let kind = match schedule {
-        ScheduleEventSchedule::At { at } => {
-            let ts = Timestamp {
-                seconds: at.timestamp(),
-                nanos: at.timestamp_subsec_nanos() as i32,
-                ..Default::default()
-            };
-            v1::schedule::At {
-                at: MessageField::some(ts),
-            }
-            .into()
-        }
-        ScheduleEventSchedule::Every { every, starts_at } => v1::schedule::Every {
-            every: MessageField::some(Duration {
-                seconds: every.as_secs() as i64,
-                nanos: every.subsec_nanos() as i32,
-                ..Default::default()
-            }),
-            starts_at: starts_at
-                .map(|starts_at| Timestamp {
-                    seconds: starts_at.timestamp(),
-                    nanos: starts_at.timestamp_subsec_nanos() as i32,
-                    ..Default::default()
-                })
-                .into(),
-        }
-        .into(),
-        ScheduleEventSchedule::Cron { expr, timezone } => v1::schedule::Cron {
-            expr: expr.clone(),
-            timezone: timezone
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|tz| trogonai_proto::google::r#type::TimeZone {
-                    id: tz.to_string(),
-                    ..Default::default()
-                })
-                .map(MessageField::some)
-                .unwrap_or_else(MessageField::none),
-        }
-        .into(),
-        ScheduleEventSchedule::RRule {
-            dtstart,
-            rrule,
-            timezone,
-            rdate,
-            exdate,
-        } => {
-            let to_ts = |dt: &chrono::DateTime<chrono::Utc>| Timestamp {
-                seconds: dt.timestamp(),
-                nanos: dt.timestamp_subsec_nanos() as i32,
-                ..Default::default()
-            };
-            v1::schedule::RRule {
-                dtstart: MessageField::some(to_ts(dtstart)),
-                rrule: rrule.clone(),
-                timezone: timezone
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(|tz| trogonai_proto::google::r#type::TimeZone {
-                        id: tz.to_string(),
-                        ..Default::default()
-                    })
-                    .map(MessageField::some)
-                    .unwrap_or_else(MessageField::none),
-                rdate: rdate.iter().map(to_ts).collect(),
-                exdate: exdate.iter().map(to_ts).collect(),
-            }
-            .into()
-        }
-    };
-    v1::Schedule {
-        kind: Some(kind),
-        ..Default::default()
-    }
-}
-
-fn proto_delivery(delivery: &ScheduleEventDelivery) -> v1::Delivery {
-    match delivery {
-        ScheduleEventDelivery::NatsMessage { subject, ttl, source } => v1::Delivery {
-            kind: Some(
-                v1::delivery::NatsMessage {
-                    subject: subject.clone(),
-                    ttl: ttl
-                        .map(|d| Duration {
-                            seconds: d.as_secs() as i64,
-                            nanos: d.subsec_nanos() as i32,
-                            ..Default::default()
-                        })
-                        .map(MessageField::some)
-                        .unwrap_or_else(MessageField::none),
-                    source: source
-                        .as_ref()
-                        .map(proto_sampling_source)
-                        .map(MessageField::some)
-                        .unwrap_or_else(MessageField::none),
-                }
-                .into(),
-            ),
-        },
-    }
-}
-
-fn proto_sampling_source(source: &ScheduleEventSamplingSource) -> v1::delivery::nats_message::Source {
-    match source {
-        ScheduleEventSamplingSource::LatestFromSubject { subject } => v1::delivery::nats_message::Source {
-            kind: Some(
-                v1::delivery::nats_message::LatestFromSubject {
-                    subject: subject.clone(),
-                }
-                .into(),
-            ),
-        },
-    }
-}
-
-fn proto_message(message: &MessageEnvelope) -> v1::Message {
-    v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
-            content_type: message.content.content_type().to_string(),
-            data: message.content.as_str().as_bytes().to_vec(),
-        }),
-        headers: message
-            .headers
-            .as_slice()
-            .iter()
-            .map(|(name, value)| v1::Header {
-                name: name.clone(),
-                value: value.clone(),
-            })
-            .collect(),
     }
 }
 
@@ -340,6 +202,11 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> ScheduleEventSchedule {
                 .as_option()
                 .map(|tz| tz.id.clone())
                 .filter(|s| !s.is_empty()),
+            timezone_version: inner
+                .timezone
+                .as_option()
+                .map(|tz| tz.version.clone())
+                .filter(|s| !s.is_empty()),
         },
         Some(ScheduleKind::Rrule(inner)) => ScheduleEventSchedule::RRule {
             dtstart: inner.dtstart.as_option().map(ts_to_dt).unwrap_or_default(),
@@ -348,6 +215,11 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> ScheduleEventSchedule {
                 .timezone
                 .as_option()
                 .map(|tz| tz.id.clone())
+                .filter(|s| !s.is_empty()),
+            timezone_version: inner
+                .timezone
+                .as_option()
+                .map(|tz| tz.version.clone())
                 .filter(|s| !s.is_empty()),
             rdate: inner.rdate.iter().map(ts_to_dt).collect(),
             exdate: inner.exdate.iter().map(ts_to_dt).collect(),

@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use trogonai_proto::convert::{DurationConversionError, duration_from_std};
+use trogonai_proto::scheduler::schedules::v1;
 
 use super::ScheduleEventSamplingSource;
 
@@ -15,4 +17,22 @@ pub enum ScheduleEventDelivery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ScheduleEventSamplingSource>,
     },
+}
+
+impl TryFrom<&ScheduleEventDelivery> for v1::Delivery {
+    type Error = DurationConversionError;
+
+    fn try_from(value: &ScheduleEventDelivery) -> Result<Self, Self::Error> {
+        let ScheduleEventDelivery::NatsMessage { subject, ttl, source } = value;
+        Ok(Self {
+            kind: Some(
+                v1::delivery::NatsMessage {
+                    subject: subject.clone(),
+                    ttl: ttl.map(duration_from_std).transpose()?.into(),
+                    source: source.as_ref().map(v1::delivery::nats_message::Source::from).into(),
+                }
+                .into(),
+            ),
+        })
+    }
 }
