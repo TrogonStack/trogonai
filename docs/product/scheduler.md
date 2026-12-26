@@ -51,8 +51,8 @@ progress:
     status: built
     note: The scheduler calculates the next due time and records each occurrence before delivery.
   - name: Postgres read model
-    status: in_progress
-    note: An optional view stored in Postgres exists behind a build flag. Nothing selects it yet.
+    status: built
+    note: The standalone scheduler answers get and list requests from Postgres when you select it. JetStream KV is the default.
   - name: Console screens
     status: in_progress
     note: Screens to list, create, pause, resume and remove schedules exist, running against a stand-in backend.
