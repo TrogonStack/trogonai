@@ -134,6 +134,7 @@ trogon-sandbox-subprocess-worker = { path = "crates/sandbox/trogon-sandbox-subpr
 trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substrate-worker" }
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
 trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
+trogon-sandbox-wasmkernel-protocol = { path = "crates/sandbox/trogon-sandbox-wasmkernel-protocol" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
 trogon-sandbox-virtax-control = { path = "crates/sandbox/trogon-sandbox-virtax-control" }
 trogon-sandbox-virtax-worker = { path = "crates/sandbox/trogon-sandbox-virtax-worker" }

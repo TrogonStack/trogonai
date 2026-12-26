@@ -1,0 +1,29 @@
+[package]
+name = "trogon-sandbox-wasmkernel-host"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Per-lease host process that runs one wasmkernel Linux sandbox"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+hex = { workspace = true }
+rustix = { workspace = true, features = ["process"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
+trogon-sandbox-wasmkernel-protocol = { workspace = true }
+trogon-std = { workspace = true }
+# Brings its own wasmtime next to the workspace's, so only this binary may link it.
+wasmkernel-sandbox = "=0.1.1"
+
+[dev-dependencies]
+tempfile = { workspace = true }
