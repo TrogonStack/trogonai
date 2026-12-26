@@ -102,3 +102,74 @@ fn a_replayed_turn_for_another_prompt_is_not_the_tasks_answer() {
     );
     assert_eq!(resumed_answer(TurnText::default(), "Check the guide"), "");
 }
+
+struct UnusedAgent;
+
+#[async_trait::async_trait]
+impl AgentHandler for UnusedAgent {
+    async fn initialize(&self, _: InitializeRequest) -> agent_client_protocol::Result<InitializeResponse> {
+        unreachable!()
+    }
+    async fn authenticate(
+        &self,
+        _: agent_client_protocol::v1::schema::AuthenticateRequest,
+    ) -> agent_client_protocol::Result<agent_client_protocol::v1::schema::AuthenticateResponse> {
+        unreachable!()
+    }
+    async fn new_session(
+        &self,
+        _: NewSessionRequest,
+    ) -> agent_client_protocol::Result<agent_client_protocol::v1::schema::NewSessionResponse> {
+        unreachable!()
+    }
+    async fn prompt(&self, _: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
+        unreachable!()
+    }
+    async fn cancel(&self, _: CancelNotification) -> agent_client_protocol::Result<()> {
+        unreachable!()
+    }
+}
+
+fn run_one_size<'a, F: Future + 'a>(
+    _: impl FnOnce(&'a BoardClient, &'a UnusedAgent, &'a TaskClient, &'a WorkerSettings, &'a CancellationToken) -> F,
+) -> usize {
+    std::mem::size_of::<F>()
+}
+
+fn work_size<'a, F: Future + 'a>(
+    _: impl FnOnce(
+        &'a BoardClient,
+        &'a UnusedAgent,
+        &'a TaskClient,
+        &'a WorkerSettings,
+        Claimed,
+        &'a Path,
+        &'a CancellationToken,
+    ) -> F,
+) -> usize {
+    std::mem::size_of::<F>()
+}
+
+#[test]
+fn worker_futures_stay_small_on_the_stack() {
+    const LIMIT: usize = 4 * 1024;
+    let sizes = [
+        (
+            "run_one",
+            run_one_size(|board, agent, client, settings, stop| run_one(board, agent, client, settings, stop)),
+        ),
+        (
+            "work",
+            work_size(|board, agent, client, settings, claimed, cwd, stop| {
+                work(board, agent, client, settings, claimed, cwd, stop)
+            }),
+        ),
+        (
+            "run",
+            run_one_size(|board, agent, client, settings, stop| run(board, agent, client, settings, stop)),
+        ),
+    ];
+    for (name, bytes) in sizes {
+        assert!(bytes < LIMIT, "{name} future is {bytes} bytes");
+    }
+}
