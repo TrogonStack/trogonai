@@ -145,13 +145,13 @@ routing inputs, unknown layouts, empty strings, wildcards and collisions
 between distinct methods. Never truncate names, interpolate request data
 or try a second subject after a timeout. Check grants against the final subject.
 
-### How Board uses the package
+### How Board declares its subjects
 
-Board already registers `trogonai.board.v1alpha1.GetBoard`. Selecting
-the package layout preserves that address and every other Board method.
-Board pins `trogon-proto` v0.17.0. Once a release includes the routing
-options, upgrade the Buf dependency, update the existing service option
-and regenerate the descriptors. Keep the HTTP annotations.
+Board uses the routing options from `trogon-proto` v0.19.0 to describe
+the subjects its server already registers. Every method inherits the
+package layout, so `GetBoard` resolves to `trogonai.board.v1alpha1.GetBoard`
+and `Tail` to `trogonai.board.v1alpha1.Tail`. The HTTP annotations stay
+on the same methods.
 
 ```protobuf
 option (trogon.nats.micro.v1alpha1.service) = {
@@ -161,7 +161,7 @@ option (trogon.nats.micro.v1alpha1.service) = {
 };
 ```
 
-The Console wires these packages together. The reusable transport has no
+The proposed Console integration wires these packages together. The reusable transport has no
 dependency on `@trogonai/proto`, `@trogonai/nats` or the Console's sign-in
 flow. A native NATS consumer can use `@trogonai/nats` without installing
 Connect. This keeps service knowledge with the application, following
