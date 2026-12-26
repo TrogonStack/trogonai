@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.0](https://github.com/TrogonStack/trogonai/compare/trogonai-agent@v0.1.0...trogonai-agent@v0.2.0) (2026-12-26)
+
+
+### Features
+
+* **harness:** Let scripts call read-only file tools as run_script ([#4039](https://github.com/TrogonStack/trogonai/issues/4039)) ([d369c6c](https://github.com/TrogonStack/trogonai/commit/d369c6c9b09165c0f743be2817901ed660d9466c))
+* **harness:** Let scripts change files ([#4043](https://github.com/TrogonStack/trogonai/issues/4043)) ([5374fd7](https://github.com/TrogonStack/trogonai/commit/5374fd7b4d32847c75ba2f1b0c7b9cfe05e7c000))
+* **harness:** Let scripts run shell commands ([#4049](https://github.com/TrogonStack/trogonai/issues/4049)) ([d2509e4](https://github.com/TrogonStack/trogonai/commit/d2509e4969d308529f8b1bd6627ed42a42a2edb1))
+
+
+### Bug Fixes
+
+* **harness:** Clear direct commands on TUI shutdown ([#4055](https://github.com/TrogonStack/trogonai/issues/4055)) ([8a2ad15](https://github.com/TrogonStack/trogonai/commit/8a2ad155812b30d508f615c598ddfb764ec1c437))
+* **harness:** Replace fixed waits with shared hang guards ([#4029](https://github.com/TrogonStack/trogonai/issues/4029)) ([d196f30](https://github.com/TrogonStack/trogonai/commit/d196f30e87cf349f20a31810464e40c05415fe0b))
+* **harness:** Run the agent component tests in Bazel ([#4024](https://github.com/TrogonStack/trogonai/issues/4024)) ([51b50e9](https://github.com/TrogonStack/trogonai/commit/51b50e90aec6540edbe9d18fbd4db665f3cd5122))
+* **harness:** Wire terminal /undo to recorded file changes ([#4027](https://github.com/TrogonStack/trogonai/issues/4027)) ([200df0e](https://github.com/TrogonStack/trogonai/commit/200df0e97e045886ee787d421d9a4d6379cb4aaa))
+* Repair tests broken on main ([#4009](https://github.com/TrogonStack/trogonai/issues/4009)) ([5017247](https://github.com/TrogonStack/trogonai/commit/5017247941309d36e73d9ffcd7851972a48a8173))
+* **vault:** Enforce typed bindings and creator membership ([#4018](https://github.com/TrogonStack/trogonai/issues/4018)) ([da4bd84](https://github.com/TrogonStack/trogonai/commit/da4bd8453823a9e8ca3c3337cbaf8e08f2a054d1))
+
 ## [0.1.0](https://github.com/TrogonStack/trogonai/compare/trogonai-agent@v0.0.1...trogonai-agent@v0.1.0) (2026-12-23)
 
 
