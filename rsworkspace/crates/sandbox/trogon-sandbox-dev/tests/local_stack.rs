@@ -379,10 +379,12 @@ async fn an_occupied_key_file_is_refused_before_anything_starts() -> TestResult 
 
 #[tokio::test]
 async fn waiting_for_a_port_that_never_opens_names_the_service() -> TestResult {
-    let port = free_port()?;
+    // Bound without listening, so it refuses connections and no other test can take the port.
+    let closed = tokio::net::TcpSocket::new_v4()?;
+    closed.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
     let error = wait_for_tcp(
         "example",
-        &format!("127.0.0.1:{port}"),
+        &closed.local_addr()?.to_string(),
         Duration::from_millis(250),
         "; hint",
     )
