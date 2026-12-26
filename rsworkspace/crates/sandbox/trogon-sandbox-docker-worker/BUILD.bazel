@@ -1,18 +1,15 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    # Unit tests share this module directory with the integration tests through `#[path]`.
-    compile_data = ["tests/teardown_docker_support/**/*.rs"],
+    # Unit tests and test binaries share the support module directories through `#[path]` and `mod` items.
+    # Every target gets this list, and Bazel refuses a file that a target lists again.
+    compile_data = [
+        "tests/*/mod.rs",
+        "tests/*_support/**/*.rs",
+    ],
     # Unit tests start a NATS server in a container through Docker.
     unit_test_tags = ["requires-network"],
     integration_tests = {
-        # Test binaries share the `*_support` module directories through `#[path]` and `mod` items.
-        "*": {
-            "compile_data": [
-                "tests/*/mod.rs",
-                "tests/*_support/**/*.rs",
-            ],
-            "tags": ["requires-network"],
-        },
+        "*": {"tags": ["requires-network"]},
     },
 )
