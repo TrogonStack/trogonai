@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb.js';
+import { StatusSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/status_pb.js';
+import { create, createRegistry } from '@bufbuild/protobuf';
+import { anyUnpack, EmptySchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { headers } from '@nats-io/nats-core';
+
+import { decode, encode, filterHeaders, fromNatsHeaders, readError, toNatsHeaders, writeError } from '../dist/wire.js';
+
+const protobuf = 'application/protobuf';
+const json = 'application/json';
+const codeHeader = 'Nats-Service-Error-Code';
+const messageHeader = 'Nats-Service-Error';
+
+test('the same descriptor accepts empty binary protobuf and canonical protobuf JSON', () => {
+  assert.deepEqual(encode(EmptySchema, create(EmptySchema), protobuf), new Uint8Array());
+  assert.deepEqual(decode(EmptySchema, new Uint8Array(), protobuf), create(EmptySchema));
+  const instant = create(TimestampSchema, { seconds: 1n });
+  const data = encode(TimestampSchema, instant, json);
+  assert.equal(new TextDecoder().decode(data), '"1970-01-01T00:00:01Z"');
+  assert.deepEqual(decode(TimestampSchema, data, json), instant);
+  assert.throws(() => decode(EmptySchema, Uint8Array.of(255), protobuf));
+  assert.throws(() => decode(EmptySchema, Uint8Array.of(255), json));
+});
+
+test('only explicitly allowed application metadata crosses in either direction', () => {
+  const blocked = [
+    'Authorization',
+    'Cookie',
+    'Set-Cookie',
+    'X-Api-Key',
+    'X-User-Id',
+    'Nats-Request-Info',
+    'Content-Type',
+    'Grpc-Status',
+    'Grpc-Timeout',
+    'Connect-Timeout-Ms',
+    'Reply-To',
+    'X-Principal',
+    'X-Subject',
+    codeHeader,
+    messageHeader,
+    'Trailer-X-Trace',
+    'Location',
+    'Host',
+  ];
+  const options = { allowedHeaders: [...blocked, 'X-Trace'] };
+  const source = new Headers({ 'x-trace': '123', unlisted: 'ignored' });
+  const incoming = headers();
+  incoming.append('X-Trace', '123');
+  incoming.append('x-trace', '456');
+  incoming.set('Unlisted', 'ignored');
+  for (const name of blocked) {
+    source.set(name, 'ignored');
+    incoming.set(name, 'ignored');
+  }
+  assert.equal(toNatsHeaders(source, {}).size(), 0);
+  assert.deepEqual([...fromNatsHeaders(incoming, {})], []);
+  assert.deepEqual([...filterHeaders(source, options)], [['x-trace', '123']]);
+  assert.deepEqual([...toNatsHeaders(source, options)], [['x-trace', ['123']]]);
+  assert.deepEqual([...fromNatsHeaders(incoming, options)], [['x-trace', '123, 456']]);
+});
+
+for (const encoding of [protobuf, json]) {
+  test(`service error headers, Status and Connect details round-trip over ${encoding}`, () => {
+    const options = { registry: createRegistry(ErrorInfoSchema), allowedHeaders: ['x-trace'] };
+    const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
+    const failure = new ConnectError('denied', Code.PermissionDenied, { 'X-Trace': '123', cookie: 'ignored' }, [
+      { desc: ErrorInfoSchema, value: detail },
+    ]);
+    const { headers: reply, data } = writeError(failure, encoding, options);
+    assert.equal(reply.get('Content-Type'), encoding);
+    assert.equal(reply.get(codeHeader), '7');
+    assert.equal(reply.get(messageHeader), 'denied');
+    assert.equal(reply.has('grpc-status'), false);
+    const status = decode(StatusSchema, data, encoding, options.registry);
+    assert.equal(status.code, 7);
+    assert.equal(status.message, 'denied');
+    assert.deepEqual(anyUnpack(status.details[0], ErrorInfoSchema), detail);
+
+    reply.set(codeHeader, '16');
+    reply.set(messageHeader, 'expired');
+    reply.set('grpc-status', '0');
+    const parsed = readError(reply, data, encoding, options);
+    assert.equal(parsed.code, Code.Unauthenticated);
+    assert.equal(parsed.rawMessage, 'expired');
+    assert.deepEqual([...parsed.metadata], [['x-trace', '123']]);
+    assert.deepEqual(parsed.findDetails(ErrorInfoSchema), [detail]);
+    const forwarded = writeError(parsed, encoding, options);
+    assert.deepEqual(readError(forwarded.headers, forwarded.data, encoding, options).findDetails(ErrorInfoSchema), [
+      detail,
+    ]);
+  });
+}
+
+test('a service error depends on the code header, including when the Status is absent or corrupt', () => {
+  const reply = headers();
+  const body = encode(StatusSchema, create(StatusSchema, { code: 13, message: 'failure' }), protobuf);
+  assert.equal(readError(undefined, body, protobuf, {}), undefined);
+  reply.set('grpc-status', '0');
+  reply.set(messageHeader, 'message');
+  assert.equal(readError(reply, body, protobuf, {}), undefined);
+  reply.set('nats-service-error-code', '5');
+  assert.equal(readError(reply, Uint8Array.of(255), protobuf, {}).code, Code.NotFound);
+  reply.delete(messageHeader);
+  assert.equal(readError(reply, body, protobuf, {}).rawMessage, 'failure');
+  reply.set(codeHeader, '5');
+  assert.equal(readError(reply, body, protobuf, {}).code, Code.DataLoss);
+  reply.delete('nats-service-error-code');
+  for (const invalid of ['', '-1', '0', '17', '3.0', '01', '4x']) {
+    reply.set(codeHeader, invalid);
+    assert.equal(readError(reply, body, protobuf, {}).code, Code.DataLoss);
+  }
+});
+
+test('error messages are single-line header mirrors and cannot inject extra headers', () => {
+  const failure = new ConnectError(' denied\r\ngrpc-status: 0 ', Code.PermissionDenied);
+  const { headers: reply, data } = writeError(failure, protobuf, {});
+  assert.equal(reply.get(messageHeader), 'denied grpc-status: 0');
+  assert.equal(reply.has('grpc-status'), false);
+  assert.equal(decode(StatusSchema, data, protobuf).message, reply.get(messageHeader));
+});
+
+test('a JSON peer without the detail schema still receives an explicit error', () => {
+  const failure = new ConnectError('expired', Code.Unauthenticated, undefined, [
+    { desc: ErrorInfoSchema, value: { reason: 'EXPIRED' } },
+  ]);
+  const { headers: reply, data } = writeError(failure, json, {});
+  const parsed = readError(reply, data, json, {});
+  assert.equal(parsed.code, Code.Unauthenticated);
+  assert.equal(parsed.rawMessage, 'expired');
+  assert.deepEqual(parsed.details, []);
+  const incoming = readError(reply, data, json, { registry: createRegistry(ErrorInfoSchema) });
+  assert.equal(incoming.findDetails(ErrorInfoSchema)[0].reason, 'EXPIRED');
+  const forwarded = writeError(incoming, json, {});
+  assert.equal(decode(StatusSchema, forwarded.data, json).code, Code.Unauthenticated);
+});
