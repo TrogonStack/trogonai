@@ -64,7 +64,7 @@ struct Route {
     other_header: &'static str,
 }
 
-const ROUTES: [Route; 4] = [
+const ROUTES: [Route; 5] = [
     Route {
         endpoint: "openai",
         host: "api.openai.com",
@@ -88,6 +88,12 @@ const ROUTES: [Route; 4] = [
         host: "generativelanguage.googleapis.com",
         header: "x-goog-api-key",
         other_header: "authorization",
+    },
+    Route {
+        endpoint: "google-vertex",
+        host: "us-central1-aiplatform.googleapis.com",
+        header: "authorization",
+        other_header: "x-goog-api-key",
     },
 ];
 

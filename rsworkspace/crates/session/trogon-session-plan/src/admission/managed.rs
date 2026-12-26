@@ -285,6 +285,7 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<(&plan::ResolvedMo
         Some(ProviderProtocol::OpenaiResponses | ProviderProtocol::OpenaiChatCompletions) => "openai",
         Some(ProviderProtocol::AnthropicMessages) => "anthropic",
         Some(ProviderProtocol::GeminiGenerateContent) => "google-gemini",
+        Some(ProviderProtocol::GoogleGenerateContent) => "google-vertex",
         Some(ProviderProtocol::BedrockConverse | ProviderProtocol::BedrockModelInvoke) => "bedrock",
         _ => return Err(PlanError::UnsupportedRuntime),
     };

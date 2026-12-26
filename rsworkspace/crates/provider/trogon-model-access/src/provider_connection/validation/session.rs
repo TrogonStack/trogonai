@@ -48,7 +48,7 @@ use super::super::{
     anthropic, bedrock, chat_completions,
     credential_release::{ModelCredentialBinding, ModelCredentialMappings},
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
-    google,
+    google, google_vertex,
     history::ProviderConnectionHistory,
 };
 use super::{
@@ -132,6 +132,7 @@ enum PrimaryTarget {
     ChatCompletions(Uri, chat_completions::OutputLimitField),
     AnthropicMessages(Uri),
     GoogleGemini(Uri),
+    GoogleVertex(Uri),
     Converse(Uri),
     InvokeModel(Uri),
 }
@@ -509,6 +510,13 @@ fn match_route(
                 ApprovedModel::google_gemini(model, catalog_id, version, definition),
             )
         }
+        Some(ProviderProtocol::GoogleGenerateContent) => {
+            let uri = google_vertex::generate_content_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::GoogleVertex(uri),
+                ApprovedModel::google_vertex(model, catalog_id, version, definition),
+            )
+        }
         Some(ProviderProtocol::BedrockConverse) => {
             let uri = bedrock::converse_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
             (
@@ -523,12 +531,8 @@ fn match_route(
                 ApprovedModel::bedrock_invoke_model("us-east-1", model, catalog_id, version, definition),
             )
         }
-        // The protobuf vocabulary names Vertex protocols, but this crate has
-        // no reviewed endpoint, model catalog or credential contract for
-        // them. Do not let them fall through to another provider driver.
-        Some(ProviderProtocol::GoogleGenerateContent | ProviderProtocol::GoogleRawPredict) => {
-            return Err(SessionRouteError::Route);
-        }
+        // rawPredict has no reviewed endpoint, model catalog or credential contract.
+        Some(ProviderProtocol::GoogleRawPredict) => return Err(SessionRouteError::Route),
         _ => return Err(SessionRouteError::Route),
     };
     let approved = approved.map_err(|_| SessionRouteError::Route)?;

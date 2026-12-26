@@ -106,6 +106,7 @@ pub fn matches(request: &Request, response: &Response) -> bool {
             "anthropic" => super::messages::valid_model(model),
             "openai" => super::validator::is_dated_model(model),
             "google-gemini" => super::google::valid_model(model),
+            "google-vertex" => model == super::google_vertex::MODEL,
             _ => false,
         });
     supported

@@ -225,6 +225,11 @@ async fn google_gemini_enrollment_replays_and_releases_only_through_x_goog_api_k
 }
 
 #[tokio::test]
+async fn google_vertex_enrollment_replays_and_releases_only_through_bearer() {
+    check_release(ProviderEndpoint::GoogleVertex).await;
+}
+
+#[tokio::test]
 async fn cli_plans_bind_anthropic_keys_to_the_reviewed_x_api_key_scope() {
     let account = tenant();
     let args = [

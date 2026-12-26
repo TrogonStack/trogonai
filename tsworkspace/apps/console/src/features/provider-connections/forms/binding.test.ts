@@ -7,10 +7,9 @@ describe('defaultAuthorization', () => {
   it.each([
     [[ProviderProtocol.OPENAI_CHAT_COMPLETIONS], AuthorizationScheme.BEARER_TOKEN],
     [[ProviderProtocol.ANTHROPIC_MESSAGES], AuthorizationScheme.X_API_KEY],
-    [
-      [ProviderProtocol.GEMINI_GENERATE_CONTENT, ProviderProtocol.GOOGLE_GENERATE_CONTENT],
-      AuthorizationScheme.X_GOOG_API_KEY,
-    ],
+    [[ProviderProtocol.GEMINI_GENERATE_CONTENT], AuthorizationScheme.X_GOOG_API_KEY],
+    [[ProviderProtocol.GOOGLE_GENERATE_CONTENT], AuthorizationScheme.BEARER_TOKEN],
+    [[ProviderProtocol.GEMINI_GENERATE_CONTENT, ProviderProtocol.GOOGLE_GENERATE_CONTENT], undefined],
     [[ProviderProtocol.ANTHROPIC_MESSAGES, ProviderProtocol.OPENAI_CHAT_COMPLETIONS], undefined],
     [[], undefined],
   ])('maps %j to %j', (protocols, expected) => {

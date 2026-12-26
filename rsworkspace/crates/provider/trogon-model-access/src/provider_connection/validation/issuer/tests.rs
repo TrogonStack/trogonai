@@ -25,7 +25,7 @@ use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
 use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
 use crate::provider_connection::tests::{register_command, registration};
-use crate::provider_connection::{bedrock, chat_completions};
+use crate::provider_connection::{bedrock, chat_completions, google_vertex};
 
 #[test]
 fn anthropic_approval_uses_the_messages_model_validator() {
@@ -380,6 +380,7 @@ pub(in crate::provider_connection::validation) fn fixture_model(endpoint: Endpoi
         Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1-2025-04-14",
         Endpoint::AnthropicMessages => "claude-sonnet-4-5-20250929",
         Endpoint::GoogleGemini => "gemini-2.5-flash",
+        Endpoint::GoogleVertex => google_vertex::MODEL,
         Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => bedrock::MODEL,
     }
 }
@@ -389,6 +390,7 @@ pub(in crate::provider_connection::validation) fn fixture_host(endpoint: Endpoin
         Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "api.openai.com",
         Endpoint::AnthropicMessages => "api.anthropic.com",
         Endpoint::GoogleGemini => "generativelanguage.googleapis.com",
+        Endpoint::GoogleVertex => "us-central1-aiplatform.googleapis.com",
         Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "bedrock-runtime.us-east-1.amazonaws.com",
     }
 }
@@ -402,6 +404,7 @@ pub(in crate::provider_connection::validation) fn fixture_credential_header(
         Endpoint::GoogleGemini => ("x-goog-api-key", ""),
         Endpoint::OpenAi
         | Endpoint::OpenAiChatCompletions
+        | Endpoint::GoogleVertex
         | Endpoint::BedrockEast
         | Endpoint::BedrockEastInvokeModel => ("authorization", "Bearer "),
     }
@@ -439,6 +442,7 @@ pub(in crate::provider_connection::validation) fn registration_for_model(
         Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1",
         Endpoint::AnthropicMessages => "claude-sonnet",
         Endpoint::GoogleGemini => "gemini-flash",
+        Endpoint::GoogleVertex => "gemini-2.5-flash",
         Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "nova-micro",
     }
     .into();
@@ -465,6 +469,7 @@ pub(in crate::provider_connection::validation) fn registration_for_model(
         Endpoint::GoogleGemini => v1alpha1::AuthorizationScheme::XGoogApiKey,
         Endpoint::OpenAi
         | Endpoint::OpenAiChatCompletions
+        | Endpoint::GoogleVertex
         | Endpoint::BedrockEast
         | Endpoint::BedrockEastInvokeModel => v1alpha1::AuthorizationScheme::BearerToken,
     }
@@ -492,6 +497,7 @@ pub(in crate::provider_connection::validation) fn fixture_approval(endpoint: End
         ),
         Endpoint::AnthropicMessages => ApprovedModel::anthropic(model, "claude-sonnet".into(), version, digest),
         Endpoint::GoogleGemini => ApprovedModel::google_gemini(model, "gemini-flash".into(), version, digest),
+        Endpoint::GoogleVertex => ApprovedModel::google_vertex(model, "gemini-2.5-flash".into(), version, digest),
         Endpoint::BedrockEast => ApprovedModel::bedrock("us-east-1", model, "nova-micro".into(), version, digest),
         Endpoint::BedrockEastInvokeModel => {
             ApprovedModel::bedrock_invoke_model("us-east-1", model, "nova-micro".into(), version, digest)
@@ -561,6 +567,9 @@ async fn serve_probe(
         Endpoint::OpenAiChatCompletions => "/v1/chat/completions",
         Endpoint::AnthropicMessages => "/v1/messages",
         Endpoint::GoogleGemini => "/v1beta/models/gemini-2.5-flash:generateContent",
+        Endpoint::GoogleVertex => {
+            "/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent"
+        }
         Endpoint::BedrockEast => "/model/amazon.nova-micro-v1%3A0/converse",
         Endpoint::BedrockEastInvokeModel => "/model/amazon.nova-micro-v1%3A0/invoke",
     };
@@ -625,6 +634,16 @@ async fn serve_probe(
             assert_eq!(body["contents"][0]["role"], "user");
             assert_eq!(body["contents"][0]["parts"][0]["text"], "Reply with OK.");
             serde_json::json!({
+                "candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],
+                "usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"totalTokenCount":5}
+            })
+        }
+        Endpoint::GoogleVertex => {
+            assert_eq!(body["generationConfig"]["maxOutputTokens"], MAX_OUTPUT_TOKENS);
+            assert_eq!(body["contents"][0]["role"], "user");
+            assert_eq!(body["contents"][0]["parts"][0]["text"], "Reply with OK.");
+            serde_json::json!({
+                "modelVersion":model,
                 "candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],
                 "usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"totalTokenCount":5}
             })

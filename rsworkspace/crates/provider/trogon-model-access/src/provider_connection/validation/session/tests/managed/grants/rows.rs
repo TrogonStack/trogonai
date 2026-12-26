@@ -89,7 +89,7 @@ impl Scenario<'_> {
             provider_wire::REVIEWED
                 .into_iter()
                 .chain([Endpoint::OpenAi])
-                .filter(move |other| *other != row.0)
+                .filter(move |other| *other != row.0 && ProviderWire(*other).body("test") != row.body("test"))
                 .map(ProviderWire)
         };
         for other in others() {

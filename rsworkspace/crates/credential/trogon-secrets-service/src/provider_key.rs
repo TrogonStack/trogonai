@@ -213,6 +213,7 @@ pub async fn enroll_static(
         ProviderEndpoint::BedrockUsEast1,
         ProviderEndpoint::AnthropicMessages,
         ProviderEndpoint::GoogleGemini,
+        ProviderEndpoint::GoogleVertex,
     ]
     .into_iter()
     .find(|endpoint| endpoint.host() == host)

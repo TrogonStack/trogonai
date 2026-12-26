@@ -9,11 +9,12 @@ use trogon_secret_store::{
 use super::*;
 use crate::{CredentialReleaseError, DenialReason, SealedRelease};
 
-const ENDPOINTS: [ProviderEndpoint; 4] = [
+const ENDPOINTS: [ProviderEndpoint; 5] = [
     ProviderEndpoint::OpenAi,
     ProviderEndpoint::BedrockUsEast1,
     ProviderEndpoint::AnthropicMessages,
     ProviderEndpoint::GoogleGemini,
+    ProviderEndpoint::GoogleVertex,
 ];
 
 const LOGIN_POLICY: &str = "secrets_service_login";

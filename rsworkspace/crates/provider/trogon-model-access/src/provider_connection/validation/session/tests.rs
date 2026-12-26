@@ -72,6 +72,11 @@ async fn managed_session_gemini_uses_validated_x_goog_api_key_custody_and_record
 }
 
 #[tokio::test]
+async fn managed_session_google_vertex_uses_validated_bearer_custody_and_records_completion() {
+    managed_session(None, Endpoint::GoogleVertex).await;
+}
+
+#[tokio::test]
 async fn a_disconnect_during_a_streaming_reply_keeps_it_out_of_the_session() {
     for endpoint in [
         Endpoint::OpenAi,
@@ -86,6 +91,7 @@ async fn a_disconnect_during_a_streaming_reply_keeps_it_out_of_the_session() {
 async fn a_disconnect_during_a_finite_reply_keeps_it_out_of_the_session() {
     for endpoint in [
         Endpoint::GoogleGemini,
+        Endpoint::GoogleVertex,
         Endpoint::BedrockEast,
         Endpoint::BedrockEastInvokeModel,
     ] {
@@ -136,8 +142,7 @@ async fn a_connection_revoked_while_authority_is_unavailable_keeps_the_retained_
 #[test]
 fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
     let public = crate::provider_connection::google::BASE_URL;
-    let vertex =
-        "https://us-central1-aiplatform.googleapis.com/v1/projects/acme-models/locations/us-central1/publishers/google";
+    let vertex = crate::provider_connection::google_vertex::BASE_URL;
     for (protocol, protocol_name, provider, base_url, admitted) in [
         (
             v1alpha1::ProviderProtocol::GeminiGenerateContent,
@@ -163,9 +168,9 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
         (
             v1alpha1::ProviderProtocol::GoogleGenerateContent,
             "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
-            "google",
+            "google-vertex",
             vertex,
-            false,
+            true,
         ),
         (
             v1alpha1::ProviderProtocol::GoogleRawPredict,
@@ -215,9 +220,11 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
         else {
             panic!("fixture must use a stored API key");
         };
-        authentication.authorization = EnumValue::from(
-            trogonai_proto::model_access::provider_connections::v1alpha1::AuthorizationScheme::XGoogApiKey,
-        );
+        authentication.authorization = EnumValue::from(if provider == "google-vertex" {
+            trogonai_proto::model_access::provider_connections::v1alpha1::AuthorizationScheme::BearerToken
+        } else {
+            trogonai_proto::model_access::provider_connections::v1alpha1::AuthorizationScheme::XGoogApiKey
+        });
         binding.configuration_bytes = binding_configuration.encode_to_vec();
         binding.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
             algorithm: "sha256".to_owned(),

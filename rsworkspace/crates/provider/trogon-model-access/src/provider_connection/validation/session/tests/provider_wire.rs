@@ -10,13 +10,15 @@ use super::super::super::issuer::{
     tests::{fixture_credential_header, fixture_host, fixture_model},
 };
 use super::{ProviderProtocol, SessionCustody, anthropic, bedrock, chat_completions, google, plan};
+use crate::provider_connection::google_vertex;
 use crate::provider_connection::{messages, validation::constants::OPENAI_RESPONSES_URI};
 
 /// The rows that share one grant lifecycle. OpenAI Responses keeps its own, longer scenario.
-pub(super) const REVIEWED: [Endpoint; 5] = [
+pub(super) const REVIEWED: [Endpoint; 6] = [
     Endpoint::OpenAiChatCompletions,
     Endpoint::AnthropicMessages,
     Endpoint::GoogleGemini,
+    Endpoint::GoogleVertex,
     Endpoint::BedrockEast,
     Endpoint::BedrockEastInvokeModel,
 ];
@@ -41,6 +43,7 @@ impl ProviderWire {
             Endpoint::OpenAiChatCompletions => ProviderProtocol::OpenaiChatCompletions,
             Endpoint::AnthropicMessages => ProviderProtocol::AnthropicMessages,
             Endpoint::GoogleGemini => ProviderProtocol::GeminiGenerateContent,
+            Endpoint::GoogleVertex => ProviderProtocol::GoogleGenerateContent,
             Endpoint::BedrockEast => ProviderProtocol::BedrockConverse,
             Endpoint::BedrockEastInvokeModel => ProviderProtocol::BedrockModelInvoke,
         }
@@ -66,6 +69,9 @@ impl ProviderWire {
             Endpoint::GoogleGemini => {
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
             }
+            Endpoint::GoogleVertex => {
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent"
+            }
             Endpoint::BedrockEast => {
                 "https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/converse"
             }
@@ -88,6 +94,7 @@ impl ProviderWire {
             ),
             Endpoint::AnthropicMessages => messages::encode(model, text, true),
             Endpoint::GoogleGemini => google::request_body(text, 4096),
+            Endpoint::GoogleVertex => google_vertex::request_body(text, 4096),
             Endpoint::BedrockEast => bedrock::request_body(text, 4096),
             Endpoint::BedrockEastInvokeModel => bedrock::invoke_request_body(text, 4096),
         }
@@ -110,6 +117,9 @@ impl ProviderWire {
             Endpoint::GoogleGemini => json!({
                 "contents":[{"role":"user","parts":[{"text":text}]}],"generationConfig":{"maxOutputTokens":4096}
             }),
+            Endpoint::GoogleVertex => json!({
+                "contents":[{"role":"user","parts":[{"text":text}]}],"generationConfig":{"maxOutputTokens":4096}
+            }),
             Endpoint::BedrockEast => json!({
                 "messages":[{"role":"user","content":[{"text":text}]}],"inferenceConfig":{"maxTokens":4096}
             }),
@@ -124,7 +134,10 @@ impl ProviderWire {
     pub(super) fn streams(self) -> bool {
         match self.0 {
             Endpoint::OpenAi | Endpoint::OpenAiChatCompletions | Endpoint::AnthropicMessages => true,
-            Endpoint::GoogleGemini | Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => false,
+            Endpoint::GoogleGemini
+            | Endpoint::GoogleVertex
+            | Endpoint::BedrockEast
+            | Endpoint::BedrockEastInvokeModel => false,
         }
     }
 
@@ -237,6 +250,14 @@ impl ProviderWire {
                     .collect()
             }
             Endpoint::GoogleGemini => json!({
+                "candidates":[{
+                    "content":{"role":"model","parts":[{"text":format!("hi{suffix}")}]},"finishReason":"STOP"
+                }],
+                "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":tokens,"totalTokenCount":tokens + 3}
+            })
+            .to_string(),
+            Endpoint::GoogleVertex => json!({
+                "modelVersion":model,
                 "candidates":[{
                     "content":{"role":"model","parts":[{"text":format!("hi{suffix}")}]},"finishReason":"STOP"
                 }],

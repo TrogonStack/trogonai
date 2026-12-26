@@ -1,7 +1,7 @@
 use super::protocol::PersonalProtocol;
 use super::{GrantError, constants::MAX_BODY_BYTES};
 use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
-use crate::provider_connection::{chat_completions, messages};
+use crate::provider_connection::{chat_completions, google_vertex, messages};
 use sha2::{Digest as _, Sha256};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
@@ -115,6 +115,14 @@ impl PrimaryInvocation<'_> {
     }
 
     pub(super) fn check_google(&self) -> Result<[u8; 32], GrantError> {
+        self.check_google_body(crate::provider_connection::google::request_body)
+    }
+
+    pub(super) fn check_google_vertex(&self) -> Result<[u8; 32], GrantError> {
+        self.check_google_body(google_vertex::request_body)
+    }
+
+    fn check_google_body(&self, encode: fn(&str, u64) -> serde_json::Result<Vec<u8>>) -> Result<[u8; 32], GrantError> {
         let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
         let contents = request["contents"].as_array().ok_or(GrantError::Request)?;
         let [content] = contents.as_slice() else {
@@ -128,9 +136,7 @@ impl PrimaryInvocation<'_> {
         if content["role"].as_str().unwrap_or("user") != "user"
             || text.trim().is_empty()
             || text.len() > MAX_TURN_PROMPT_BYTES
-            || self.body
-                != crate::provider_connection::google::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS)
-                    .map_err(|_| GrantError::Request)?
+            || self.body != encode(text, PRIMARY_MAX_OUTPUT_TOKENS).map_err(|_| GrantError::Request)?
         {
             return Err(GrantError::Request);
         }

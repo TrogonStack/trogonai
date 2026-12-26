@@ -21,7 +21,7 @@ use super::super::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError, ProviderConnectionSnapshot,
 };
 use super::super::transport::{ProviderResponse, ProviderTransport, ProviderTransportError};
-use super::super::{anthropic, bedrock, chat_completions, google};
+use super::super::{anthropic, bedrock, chat_completions, google, google_vertex};
 use super::constants::{
     MAX_OUTPUT_TOKENS, MAX_RESPONSE_BYTES, OPENAI_BASE_URL, OPENAI_RESPONSES_URI, RECEIPT_LIFETIME, VALIDATION_TIMEOUT,
 };
@@ -46,6 +46,8 @@ pub enum Endpoint {
     AnthropicMessages,
     #[serde(rename = "google-gemini")]
     GoogleGemini,
+    #[serde(rename = "google-vertex")]
+    GoogleVertex,
 }
 
 impl Endpoint {
@@ -56,6 +58,7 @@ impl Endpoint {
             Self::BedrockEast | Self::BedrockEastInvokeModel => "bedrock",
             Self::AnthropicMessages => "anthropic",
             Self::GoogleGemini => "google-gemini",
+            Self::GoogleVertex => "google-vertex",
         }
     }
 
@@ -66,6 +69,7 @@ impl Endpoint {
             Self::BedrockEast | Self::BedrockEastInvokeModel => Some("us-east-1"),
             Self::AnthropicMessages => None,
             Self::GoogleGemini => None,
+            Self::GoogleVertex => Some("us-central1"),
         }
     }
 
@@ -76,6 +80,7 @@ impl Endpoint {
             Self::BedrockEast | Self::BedrockEastInvokeModel => bedrock::BASE_URL,
             Self::AnthropicMessages => anthropic::BASE_URL,
             Self::GoogleGemini => google::BASE_URL,
+            Self::GoogleVertex => google_vertex::BASE_URL,
         }
     }
 
@@ -87,6 +92,7 @@ impl Endpoint {
             Self::BedrockEastInvokeModel => v1alpha1::ProviderProtocol::BedrockModelInvoke,
             Self::AnthropicMessages => v1alpha1::ProviderProtocol::AnthropicMessages,
             Self::GoogleGemini => v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            Self::GoogleVertex => v1alpha1::ProviderProtocol::GoogleGenerateContent,
         }
     }
 }
@@ -230,6 +236,28 @@ impl ApprovedModel {
         })
     }
 
+    pub fn google_vertex(
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        if google_vertex::generate_content_uri(google_vertex::BASE_URL, &served_model).is_none()
+            || catalog_model_id.trim().is_empty()
+            || catalog_version.trim().is_empty()
+        {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        Ok(Self {
+            endpoint: Endpoint::GoogleVertex,
+            output_limit_field: None,
+            served_model,
+            catalog_model_id,
+            catalog_version,
+            catalog_digest,
+        })
+    }
+
     pub(super) fn permits(&self, route: &ResponsesRoute<'_>) -> bool {
         route.base_url == self.endpoint.base_url()
             && route.provider == self.endpoint.provider_id()
@@ -300,6 +328,7 @@ enum ProbeKind {
     BedrockInvokeModel,
     Anthropic,
     GoogleGemini,
+    GoogleVertex,
 }
 
 impl<N, C> ProviderValidator<N, C>
@@ -422,6 +451,13 @@ where
                 let payload = google::probe_request(MAX_OUTPUT_TOKENS).map_err(|_| ProviderProbeError::Request)?;
                 (ProbeKind::GoogleGemini, uri.clone(), json_request(&uri, payload)?)
             }
+            ("google-vertex", v1alpha1::ProviderProtocol::GoogleGenerateContent) => {
+                let uri = google_vertex::generate_content_uri(route.base_url, route.served_model)
+                    .ok_or(ProviderProbeError::Request)?;
+                let payload =
+                    google_vertex::probe_request(MAX_OUTPUT_TOKENS).map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::GoogleVertex, uri.clone(), json_request(&uri, payload)?)
+            }
             ("openai", v1alpha1::ProviderProtocol::OpenaiResponses) => {
                 let uri: Uri = OPENAI_RESPONSES_URI.parse().map_err(|_| ProviderProbeError::Request)?;
                 (ProbeKind::OpenAi, uri.clone(), probe_request(&uri, route.served_model)?)
@@ -487,6 +523,8 @@ where
                 (ProbeKind::Anthropic, None) => ValidationKind::AnthropicMessagesXApiKeyActivationV2,
                 (ProbeKind::GoogleGemini, Some(_)) => ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3,
                 (ProbeKind::GoogleGemini, None) => ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV2,
+                (ProbeKind::GoogleVertex, Some(_)) => ValidationKind::GoogleGenerateContentBearerActivationV3,
+                (ProbeKind::GoogleVertex, None) => ValidationKind::GoogleGenerateContentBearerActivationV2,
                 (ProbeKind::OpenAi, Some(_)) => ValidationKind::OpenaiResponsesBearerActivationV3,
                 (ProbeKind::OpenAi, None) => ValidationKind::OpenaiResponsesBearerActivationV2,
                 (ProbeKind::OpenAiChat, Some(_)) => ValidationKind::OpenaiChatCompletionsBearerActivationV3,
@@ -614,6 +652,9 @@ async fn read_probe(
             .then_some(())
             .ok_or(ProviderProbeError::Response),
         ProbeKind::GoogleGemini => google::verify_probe(&body, MAX_OUTPUT_TOKENS)
+            .then_some(())
+            .ok_or(ProviderProbeError::Response),
+        ProbeKind::GoogleVertex => google_vertex::verify_probe(&body, expected_model, MAX_OUTPUT_TOKENS)
             .then_some(())
             .ok_or(ProviderProbeError::Response),
         ProbeKind::OpenAi => verify_probe(&body, expected_model),

@@ -31,7 +31,7 @@ use trogonai_harness_types::{
 };
 
 use super::super::constants::{COMPLETION_METADATA_BYTES, MAX_CONVERSE_JSON_BYTES};
-use super::super::{PrimaryCompletionJournal, bedrock, chat_completions, google, journal::Scope};
+use super::super::{PrimaryCompletionJournal, bedrock, chat_completions, google, google_vertex, journal::Scope};
 use super::*;
 
 /// The driver identity and audience must come from the trusted deployment.
@@ -215,6 +215,7 @@ fn encode(
         }
         PrimaryTarget::AnthropicMessages(_) => crate::provider_connection::messages::encode(model, content, true),
         PrimaryTarget::GoogleGemini(_) => google::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS),
+        PrimaryTarget::GoogleVertex(_) => google_vertex::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS),
         PrimaryTarget::OAuth(super::PersonalProtocol::Messages) => {
             crate::provider_connection::messages::request_body(model, content)
         }
@@ -282,6 +283,35 @@ fn google_events(mut body: trogonai_harness_host::http::ResponseBody) -> EventSt
             bytes.extend_from_slice(&chunk);
         }
         let reply = google::decode_response(&bytes, PRIMARY_MAX_OUTPUT_TOKENS).ok_or_else(uncertain)?;
+        if reply.text.is_empty() || reply.text.len() > PRIMARY_MAX_TEXT_BYTES {
+            return Err(uncertain());
+        }
+        Ok(ProviderCompletion {
+            content: Some(reply.text),
+            finish_reason: Some(FinishReason::Stop),
+            usage: ProviderUsage {
+                input_tokens: Some(reply.input_tokens.into()),
+                output_tokens: Some(reply.output_tokens.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    finite_events(read)
+}
+
+fn google_vertex_events(mut body: trogonai_harness_host::http::ResponseBody, model: &str) -> EventStream {
+    let model = model.to_owned();
+    let read = async move {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|_| uncertain())?;
+            if chunk.len() > MAX_CONVERSE_JSON_BYTES.saturating_sub(bytes.len()) {
+                return Err(uncertain());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let reply = google_vertex::decode_response(&bytes, &model, PRIMARY_MAX_OUTPUT_TOKENS).ok_or_else(uncertain)?;
         if reply.text.is_empty() || reply.text.len() > PRIMARY_MAX_TEXT_BYTES {
             return Err(uncertain());
         }
@@ -519,6 +549,10 @@ where
                     &grant.route.identity.primary().route.provider_model.value,
                 )),
                 PrimaryTarget::GoogleGemini(_) => Ok(google_events(Box::pin(bytes))),
+                PrimaryTarget::GoogleVertex(_) => Ok(google_vertex_events(
+                    Box::pin(bytes),
+                    &grant.route.identity.primary().route.provider_model.value,
+                )),
                 PrimaryTarget::Converse(_) | PrimaryTarget::InvokeModel(_) => Ok(converse_events(Box::pin(bytes))),
                 PrimaryTarget::OAuth(_) | PrimaryTarget::OAuthStream(_) => {
                     Err(DispatchError::Admission(GrantError::Denied))

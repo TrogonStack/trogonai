@@ -82,6 +82,7 @@ fn each_reviewed_row_admits_only_its_own_protocol_and_pinned_target() {
             }
             Endpoint::AnthropicMessages => PrimaryTarget::AnthropicMessages(uri),
             Endpoint::GoogleGemini => PrimaryTarget::GoogleGemini(uri),
+            Endpoint::GoogleVertex => PrimaryTarget::GoogleVertex(uri),
             Endpoint::BedrockEast => PrimaryTarget::Converse(uri),
             Endpoint::BedrockEastInvokeModel => PrimaryTarget::InvokeModel(uri),
         };
@@ -107,6 +108,7 @@ fn each_reviewed_row_refuses_a_model_outside_its_review_even_when_the_connection
             Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => &["gpt-4.1", "claude-sonnet-4-5-20250929"],
             Endpoint::AnthropicMessages => &["claude-sonnet-4-5", "gpt-4.1-2025-04-14"],
             Endpoint::GoogleGemini => &["gemini-", "claude-sonnet-4-5-20250929"],
+            Endpoint::GoogleVertex => &["gemini-2.5-pro", "gemini-2.5-flash:rawPredict"],
             Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => {
                 &["amazon.nova-micro-v1:1", "us.amazon.nova-micro-v1:0"]
             }
@@ -128,6 +130,7 @@ fn each_reviewed_row_refuses_a_model_outside_its_review_even_when_the_connection
             Endpoint::OpenAi | Endpoint::OpenAiChatCompletions => "gpt-4.1-2025-04-15",
             Endpoint::AnthropicMessages => "claude-opus-4-20250514",
             Endpoint::GoogleGemini => "gemini-2.5-pro",
+            Endpoint::GoogleVertex => "gemini-2.5-pro",
             Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => "amazon.nova-lite-v1:0",
         }
         .into();

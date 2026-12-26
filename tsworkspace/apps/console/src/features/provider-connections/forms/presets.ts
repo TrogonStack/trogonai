@@ -178,15 +178,16 @@ export const defaultProviderPresets: readonly Preset[] = [
     values: {
       providerId: 'google-vertex',
       endpointKind: 'network',
-      baseUrl: '',
+      baseUrl:
+        'https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google',
       accessScope: ProviderAccessScope.MANAGED,
-      models: [{ ...emptyModelRow }],
-      protocols: [ProviderProtocol.GEMINI_GENERATE_CONTENT],
+      models: [managedModel('gemini-2.5-flash')],
+      protocols: [ProviderProtocol.GOOGLE_GENERATE_CONTENT],
       outputLimit: OpenAiOutputLimitField.UNSPECIFIED,
       binding: {
         ...emptyBindingValues,
         authenticationKind: 'stored-api-key',
-        authorization: AuthorizationScheme.X_GOOG_API_KEY,
+        authorization: AuthorizationScheme.BEARER_TOKEN,
       },
     },
   },
