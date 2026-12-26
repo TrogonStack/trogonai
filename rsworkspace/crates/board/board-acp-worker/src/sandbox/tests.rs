@@ -205,3 +205,29 @@ fn the_lease_carries_the_configured_network_policy() {
     let request = lease_request(&settings, "key-1", &thread_labelled(&[])).unwrap();
     assert_eq!(request.spec.network_policy(), Some(&network));
 }
+
+fn run_one_sandboxed_size<'a, F: Future + 'a>(
+    _: impl FnOnce(&'a BoardClient, &'a SandboxRuntime, &'a WorkerSettings, &'a CancellationToken) -> F,
+) -> usize {
+    std::mem::size_of::<F>()
+}
+
+#[test]
+fn the_sandboxed_worker_futures_stay_small_on_the_stack() {
+    let sizes = [
+        (
+            "run_one_sandboxed",
+            run_one_sandboxed_size(|board, runtime, settings, stop| run_one_sandboxed(board, runtime, settings, stop)),
+        ),
+        (
+            "run_sandboxed",
+            run_one_sandboxed_size(|board, runtime, settings, stop| run_sandboxed(board, runtime, settings, stop)),
+        ),
+    ];
+    for (name, bytes) in sizes {
+        assert!(
+            bytes < crate::constants::ENTRY_FUTURE_LIMIT,
+            "{name} future is {bytes} bytes"
+        );
+    }
+}
