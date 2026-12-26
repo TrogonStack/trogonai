@@ -1,0 +1,16 @@
+[package]
+name = "trogon-sandbox-wasmkernel-protocol"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Framed messages between the wasmkernel worker and its per-lease host process"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
