@@ -243,3 +243,19 @@ fn registration_rejects_invalid_input_and_unrelated_receipts() {
         assert!(!crate::registration::matches(&request, &wrong));
     }
 }
+
+#[test]
+fn registration_accepts_the_reviewed_non_dated_provider_models() {
+    let request = command();
+    for served_model in [
+        "claude-sonnet-4-5-20250929",
+        "gemini-2.5-flash",
+        "amazon.nova-micro-v1:0",
+    ] {
+        let request = Command {
+            served_model: served_model.into(),
+            ..request.clone()
+        };
+        assert!(crate::registration::parse(&request).is_some(), "{served_model}");
+    }
+}

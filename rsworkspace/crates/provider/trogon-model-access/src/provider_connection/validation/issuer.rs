@@ -14,7 +14,6 @@ use trogon_nats::{RequestClient, jetstream::JetStreamPublishMessage};
 use trogon_std::time::EpochClock;
 use uuid::Uuid;
 
-use super::super::bedrock;
 use super::super::credential_release::{
     ModelCredentialBinding, ModelCredentialReleaseError, ModelCredentialValidation,
 };
@@ -22,6 +21,7 @@ use super::super::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError, ProviderConnectionSnapshot,
 };
 use super::super::transport::{ProviderResponse, ProviderTransport, ProviderTransportError};
+use super::super::{anthropic, bedrock, chat_completions, google};
 use super::constants::{
     MAX_OUTPUT_TOKENS, MAX_RESPONSE_BYTES, OPENAI_BASE_URL, OPENAI_RESPONSES_URI, RECEIPT_LIFETIME, VALIDATION_TIMEOUT,
 };
@@ -36,29 +36,57 @@ pub enum Endpoint {
     #[default]
     #[serde(rename = "openai")]
     OpenAi,
+    #[serde(rename = "openai-chat-completions")]
+    OpenAiChatCompletions,
     #[serde(rename = "bedrock-us-east-1")]
     BedrockEast,
+    #[serde(rename = "bedrock-us-east-1-invoke-model")]
+    BedrockEastInvokeModel,
+    #[serde(rename = "anthropic-messages")]
+    AnthropicMessages,
+    #[serde(rename = "google-gemini")]
+    GoogleGemini,
 }
 
 impl Endpoint {
     pub fn provider_id(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
-            Self::BedrockEast => "bedrock",
+            Self::OpenAiChatCompletions => "openai",
+            Self::BedrockEast | Self::BedrockEastInvokeModel => "bedrock",
+            Self::AnthropicMessages => "anthropic",
+            Self::GoogleGemini => "google-gemini",
         }
     }
 
     pub fn region(self) -> Option<&'static str> {
         match self {
             Self::OpenAi => None,
-            Self::BedrockEast => Some("us-east-1"),
+            Self::OpenAiChatCompletions => None,
+            Self::BedrockEast | Self::BedrockEastInvokeModel => Some("us-east-1"),
+            Self::AnthropicMessages => None,
+            Self::GoogleGemini => None,
         }
     }
 
     pub fn base_url(self) -> &'static str {
         match self {
             Self::OpenAi => OPENAI_BASE_URL,
-            Self::BedrockEast => bedrock::BASE_URL,
+            Self::OpenAiChatCompletions => OPENAI_BASE_URL,
+            Self::BedrockEast | Self::BedrockEastInvokeModel => bedrock::BASE_URL,
+            Self::AnthropicMessages => anthropic::BASE_URL,
+            Self::GoogleGemini => google::BASE_URL,
+        }
+    }
+
+    pub fn protocol(self) -> v1alpha1::ProviderProtocol {
+        match self {
+            Self::OpenAi => v1alpha1::ProviderProtocol::OpenaiResponses,
+            Self::OpenAiChatCompletions => v1alpha1::ProviderProtocol::OpenaiChatCompletions,
+            Self::BedrockEast => v1alpha1::ProviderProtocol::BedrockConverse,
+            Self::BedrockEastInvokeModel => v1alpha1::ProviderProtocol::BedrockModelInvoke,
+            Self::AnthropicMessages => v1alpha1::ProviderProtocol::AnthropicMessages,
+            Self::GoogleGemini => v1alpha1::ProviderProtocol::GeminiGenerateContent,
         }
     }
 }
@@ -67,6 +95,7 @@ impl Endpoint {
 #[derive(Debug)]
 pub struct ApprovedModel {
     endpoint: Endpoint,
+    output_limit_field: Option<chat_completions::OutputLimitField>,
     served_model: String,
     catalog_model_id: String,
     catalog_version: String,
@@ -90,6 +119,27 @@ impl ApprovedModel {
         }
         Ok(Self {
             endpoint: Endpoint::OpenAi,
+            output_limit_field: None,
+            served_model,
+            catalog_model_id,
+            catalog_version,
+            catalog_digest,
+        })
+    }
+
+    pub fn openai_chat(
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+        output_limit_field: chat_completions::OutputLimitField,
+    ) -> Result<Self, ProviderProbeError> {
+        if !is_dated_model(&served_model) || catalog_model_id.trim().is_empty() || catalog_version.trim().is_empty() {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        Ok(Self {
+            endpoint: Endpoint::OpenAiChatCompletions,
+            output_limit_field: Some(output_limit_field),
             served_model,
             catalog_model_id,
             catalog_version,
@@ -107,11 +157,72 @@ impl ApprovedModel {
         if Endpoint::BedrockEast.region() != Some(region) {
             return Err(ProviderProbeError::InvalidApproval);
         }
-        if served_model != bedrock::MODEL || catalog_model_id.trim().is_empty() || catalog_version.trim().is_empty() {
+        if !bedrock::is_supported_model(&served_model)
+            || catalog_model_id.trim().is_empty()
+            || catalog_version.trim().is_empty()
+        {
             return Err(ProviderProbeError::InvalidApproval);
         }
         Ok(Self {
             endpoint: Endpoint::BedrockEast,
+            output_limit_field: None,
+            served_model,
+            catalog_model_id,
+            catalog_version,
+            catalog_digest,
+        })
+    }
+
+    /// Separate from [`Self::bedrock`] so a Converse approval never admits `InvokeModel`.
+    pub fn bedrock_invoke_model(
+        region: &str,
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        let mut approved = Self::bedrock(region, served_model, catalog_model_id, catalog_version, catalog_digest)?;
+        approved.endpoint = Endpoint::BedrockEastInvokeModel;
+        Ok(approved)
+    }
+
+    pub fn anthropic(
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        if !crate::provider_connection::messages::valid_model(&served_model)
+            || catalog_model_id.trim().is_empty()
+            || catalog_version.trim().is_empty()
+        {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        Ok(Self {
+            endpoint: Endpoint::AnthropicMessages,
+            output_limit_field: None,
+            served_model,
+            catalog_model_id,
+            catalog_version,
+            catalog_digest,
+        })
+    }
+
+    pub fn google_gemini(
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        if !google::valid_model(&served_model)
+            || catalog_model_id.trim().is_empty()
+            || catalog_version.trim().is_empty()
+        {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        Ok(Self {
+            endpoint: Endpoint::GoogleGemini,
+            output_limit_field: None,
             served_model,
             catalog_model_id,
             catalog_version,
@@ -122,6 +233,9 @@ impl ApprovedModel {
     pub(super) fn permits(&self, route: &ResponsesRoute<'_>) -> bool {
         route.base_url == self.endpoint.base_url()
             && route.provider == self.endpoint.provider_id()
+            && route.protocol == self.endpoint.protocol()
+            && (self.endpoint.protocol() != v1alpha1::ProviderProtocol::OpenaiChatCompletions
+                || route.output_limit_field == self.output_limit_field)
             && route.served_model == self.served_model
             && route
                 .provider_revision
@@ -176,6 +290,16 @@ pub struct ProviderValidator<N, C> {
     receipts: ProviderValidationReceipts,
     credentials: ModelCredentialValidation<N, C>,
     approved: ApprovedModel,
+}
+
+#[derive(Clone, Copy)]
+enum ProbeKind {
+    OpenAi,
+    OpenAiChat,
+    Bedrock,
+    BedrockInvokeModel,
+    Anthropic,
+    GoogleGemini,
 }
 
 impl<N, C> ProviderValidator<N, C>
@@ -268,17 +392,48 @@ where
             .ok_or(ProviderProbeError::RouteMismatch)?;
 
         self.receipts.check_stream().await?;
-        let converse = route.provider == "bedrock";
-        let (uri, request) = if converse {
-            let uri = bedrock::converse_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
-            let payload = bedrock::request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into())
-                .map_err(|_| ProviderProbeError::Request)?;
-            let request = json_request(&uri, payload)?;
-            (uri, request)
-        } else {
-            let uri = OPENAI_RESPONSES_URI.parse().map_err(|_| ProviderProbeError::Request)?;
-            let request = probe_request(&uri, route.served_model)?;
-            (uri, request)
+        let (kind, uri, request) = match (route.provider, route.protocol) {
+            ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse) => {
+                let uri =
+                    bedrock::converse_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
+                let payload = bedrock::request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into())
+                    .map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::Bedrock, uri.clone(), json_request(&uri, payload)?)
+            }
+            ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke) => {
+                let uri =
+                    bedrock::invoke_model_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
+                let payload = bedrock::invoke_request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into())
+                    .map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::BedrockInvokeModel, uri.clone(), json_request(&uri, payload)?)
+            }
+            ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages) => {
+                let uri =
+                    anthropic::messages_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
+                (
+                    ProbeKind::Anthropic,
+                    uri.clone(),
+                    anthropic_probe_request(&uri, route.served_model)?,
+                )
+            }
+            ("google-gemini", v1alpha1::ProviderProtocol::GeminiGenerateContent) => {
+                let uri = google::generate_content_uri(route.base_url, route.served_model)
+                    .ok_or(ProviderProbeError::Request)?;
+                let payload = google::probe_request(MAX_OUTPUT_TOKENS).map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::GoogleGemini, uri.clone(), json_request(&uri, payload)?)
+            }
+            ("openai", v1alpha1::ProviderProtocol::OpenaiResponses) => {
+                let uri: Uri = OPENAI_RESPONSES_URI.parse().map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::OpenAi, uri.clone(), probe_request(&uri, route.served_model)?)
+            }
+            ("openai", v1alpha1::ProviderProtocol::OpenaiChatCompletions) => {
+                let field = route.output_limit_field.ok_or(ProviderProbeError::Request)?;
+                let uri = chat_completions::chat_completions_uri(route.base_url).ok_or(ProviderProbeError::Request)?;
+                let payload = chat_completions::probe_request(route.served_model, MAX_OUTPUT_TOKENS, field)
+                    .map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::OpenAiChat, uri.clone(), json_request(&uri, payload)?)
+            }
+            _ => return Err(ProviderProbeError::Request),
         };
         let transport = prepare(uri.clone()).await?;
         let correlation =
@@ -290,6 +445,11 @@ where
             .credentials
             .authorize_versioned_request(binding, &pending.state, &uri, correlation, request)
             .await?;
+        let authorized = if matches!(kind, ProbeKind::Anthropic) {
+            authorized.with_anthropic_version()
+        } else {
+            authorized
+        };
         let credential_pin = CredentialPinRecord {
             version: authorized
                 .credential_version()
@@ -303,7 +463,7 @@ where
             return Err(ProviderProbeError::Denied);
         }
         let response = transport.send(authorized).await?;
-        read_probe(response, route.served_model, converse).await?;
+        read_probe(response, route.served_model, kind).await?;
         self.receipts.check_stream().await?;
         self.check_unchanged(binding, &pending).await?;
 
@@ -318,11 +478,19 @@ where
             .checked_add(RECEIPT_LIFETIME.as_secs())
             .ok_or(ProviderProbeError::Clock)?;
         let record = ReceiptRecord {
-            kind: match (converse, command) {
-                (true, Some(_)) => ValidationKind::BedrockConverseBearerActivationV2,
-                (true, None) => ValidationKind::BedrockConverseBearerActivationV1,
-                (false, Some(_)) => ValidationKind::OpenaiResponsesBearerActivationV3,
-                (false, None) => ValidationKind::OpenaiResponsesBearerActivationV2,
+            kind: match (kind, command) {
+                (ProbeKind::Bedrock, Some(_)) => ValidationKind::BedrockConverseBearerActivationV2,
+                (ProbeKind::Bedrock, None) => ValidationKind::BedrockConverseBearerActivationV1,
+                (ProbeKind::BedrockInvokeModel, Some(_)) => ValidationKind::BedrockInvokeModelBearerActivationV2,
+                (ProbeKind::BedrockInvokeModel, None) => ValidationKind::BedrockInvokeModelBearerActivationV1,
+                (ProbeKind::Anthropic, Some(_)) => ValidationKind::AnthropicMessagesXApiKeyActivationV3,
+                (ProbeKind::Anthropic, None) => ValidationKind::AnthropicMessagesXApiKeyActivationV2,
+                (ProbeKind::GoogleGemini, Some(_)) => ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3,
+                (ProbeKind::GoogleGemini, None) => ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV2,
+                (ProbeKind::OpenAi, Some(_)) => ValidationKind::OpenaiResponsesBearerActivationV3,
+                (ProbeKind::OpenAi, None) => ValidationKind::OpenaiResponsesBearerActivationV2,
+                (ProbeKind::OpenAiChat, Some(_)) => ValidationKind::OpenaiChatCompletionsBearerActivationV3,
+                (ProbeKind::OpenAiChat, None) => ValidationKind::OpenaiChatCompletionsBearerActivationV2,
             },
             command_id: command,
             tenant: binding.tenant().as_str().to_owned(),
@@ -398,6 +566,15 @@ fn json_request(uri: &Uri, payload: Vec<u8>) -> Result<Request<Vec<u8>>, Provide
         .map_err(|_| ProviderProbeError::Request)
 }
 
+fn anthropic_probe_request(uri: &Uri, model: &str) -> Result<Request<Vec<u8>>, ProviderProbeError> {
+    let payload = anthropic::probe_request(model, MAX_OUTPUT_TOKENS).map_err(|_| ProviderProbeError::Request)?;
+    let mut request = json_request(uri, payload)?;
+    let mut headers = anthropic::probe_headers();
+    headers.remove("anthropic-version");
+    *request.headers_mut() = headers;
+    Ok(request)
+}
+
 #[derive(Deserialize)]
 struct ProbeResponse {
     model: String,
@@ -407,7 +584,7 @@ struct ProbeResponse {
 async fn read_probe(
     mut response: ProviderResponse,
     expected_model: &str,
-    converse: bool,
+    kind: ProbeKind,
 ) -> Result<(), ProviderProbeError> {
     if response.status() != StatusCode::OK {
         return Err(ProviderProbeError::Declined);
@@ -428,13 +605,22 @@ async fn read_probe(
         }
         body.extend_from_slice(&chunk);
     }
-    if converse {
-        return bedrock::decode_response(&body)
+    match kind {
+        ProbeKind::Bedrock | ProbeKind::BedrockInvokeModel => bedrock::decode_response(&body)
             .filter(|reply| reply.output_tokens <= u32::from(MAX_OUTPUT_TOKENS))
             .map(drop)
-            .ok_or(ProviderProbeError::Response);
+            .ok_or(ProviderProbeError::Response),
+        ProbeKind::Anthropic => anthropic::verify_probe(&body, expected_model, MAX_OUTPUT_TOKENS)
+            .then_some(())
+            .ok_or(ProviderProbeError::Response),
+        ProbeKind::GoogleGemini => google::verify_probe(&body, MAX_OUTPUT_TOKENS)
+            .then_some(())
+            .ok_or(ProviderProbeError::Response),
+        ProbeKind::OpenAi => verify_probe(&body, expected_model),
+        ProbeKind::OpenAiChat => chat_completions::verify_probe(&body, expected_model, MAX_OUTPUT_TOKENS)
+            .then_some(())
+            .ok_or(ProviderProbeError::Response),
     }
-    verify_probe(&body, expected_model)
 }
 
 fn verify_probe(body: &[u8], expected_model: &str) -> Result<(), ProviderProbeError> {
@@ -499,6 +685,15 @@ pub fn is_dated_model(model: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
         && crate::provider_connection::model_date::valid(year, month, day)
+}
+
+/// Return whether a served model has a shape admitted by one of the reviewed
+/// managed provider registrations.
+pub fn is_supported_registration_model(model: &str) -> bool {
+    is_dated_model(model)
+        || bedrock::is_supported_model(model)
+        || crate::provider_connection::messages::valid_model(model)
+        || crate::provider_connection::google::generate_content_uri(google::BASE_URL, model).is_some()
 }
 
 #[cfg(test)]

@@ -6,6 +6,8 @@ use super::GeneratedValueError;
 pub enum SecretStoreError {
     #[error("the active static secret no longer matches the requested version")]
     StaticVersionMismatch,
+    #[error("the current static secret version was deleted or destroyed")]
+    StaticVersionRetired,
     #[error("credential not found: {credential}")]
     Missing { credential: CredentialRef },
     #[error("credential is not readable: {credential} is {status}")]
@@ -28,8 +30,8 @@ pub enum SecretStoreError {
 }
 
 impl SecretStoreError {
-    // No ingress identity exists for a static key. Missing, retired and
-    // unconfirmed versions all fail closed without exposing backend content.
+    // No ingress identity exists for a static key. Missing and unconfirmed
+    // versions fail closed without exposing backend content.
     pub(super) fn static_unavailable() -> Self {
         Self::BackendUnavailable {
             message: "static secret version unavailable".to_owned(),

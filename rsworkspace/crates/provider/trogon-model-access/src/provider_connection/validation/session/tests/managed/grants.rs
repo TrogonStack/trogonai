@@ -1,15 +1,33 @@
 mod dispatch;
 pub(super) mod harness;
+mod key_custody;
+mod rows;
 
-use super::*;
-
-use super::ApprovedPrimaryAccess as Policy;
+use super::{ApprovedPrimaryAccess as Policy, provider_wire::ProviderWire, *};
 
 fn invocation() -> PrimaryInvocation<'static> {
     PrimaryInvocation {
         id: Uuid::new_v4(),
         body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"test","store":false,"max_output_tokens":4096}"#,
     }
+}
+
+/// Current approval for the session's own reader, driver and plan.
+pub(super) fn approve(session: &ManagedSession, routes: &Routes, model: &str) -> (watch::Sender<bool>, Policy) {
+    let (owner, live) = watch::channel(true);
+    let policy = Policy {
+        tenant: routes.tenant.clone(),
+        key: session.history.key.clone(),
+        attempt: "attempt".into(),
+        driver: session.driver.clone(),
+        plan_digest: session.digest.value.as_slice().try_into().unwrap(),
+        model: model.to_owned(),
+        audience: NatsToken::new("model-access").unwrap(),
+        reader: session.history.caller.clone(),
+        live,
+        deadline: Instant::now() + AUTHORITY_LIFETIME,
+    };
+    (owner, policy)
 }
 
 pub(super) async fn check_grants(
@@ -31,19 +49,8 @@ pub(super) async fn check_grants(
             )
             .await
     };
-    let (model_owner, live) = watch::channel(true);
-    let mut policy = Policy {
-        tenant: routes.tenant.clone(),
-        key: session.history.key.clone(),
-        attempt: "attempt".into(),
-        driver: plan::driver(model),
-        plan_digest: session.digest.value.as_slice().try_into().unwrap(),
-        model: model.to_owned(),
-        audience: NatsToken::new("model-access").unwrap(),
-        reader: SubjectPrincipal::from_tokens("person", "other").unwrap(),
-        live,
-        deadline: Instant::now() + AUTHORITY_LIFETIME,
-    };
+    let (model_owner, mut policy) = approve(session, routes, model);
+    policy.reader = SubjectPrincipal::from_tokens("person", "other").unwrap();
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
     policy.reader = session.history.caller.clone();
     policy.plan_digest[0] ^= 1;
@@ -51,54 +58,17 @@ pub(super) async fn check_grants(
     policy.plan_digest[0] ^= 1;
     policy.driver.version = Some("other".into());
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
-    policy.driver = plan::driver(model);
+    policy.driver = session.driver.clone();
     policy.deadline = Instant::now();
     assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
     policy.deadline = Instant::now() + AUTHORITY_LIFETIME;
 
-    let grant = issue(&policy).await.unwrap();
-    if policy.model == bedrock::MODEL {
-        let wrong_profile = invocation();
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &wrong_profile)
-            .await
-            .unwrap();
-        assert!(matches!(
-            grant.admit(&wrong_profile, &proof).await,
-            Err(GrantError::Request)
-        ));
-        let id = grant.primary_invocation_id("same-grant").unwrap();
-        let body = bedrock::request_body("different", 4096).unwrap();
-        let changed = PrimaryInvocation { id, body: &body };
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &changed)
-            .await
-            .unwrap();
-        assert!(matches!(grant.admit(&changed, &proof).await, Err(GrantError::Denied)));
-        custody.assert_only_validation();
-        harness::check_backend(session, routes, &policy, custody).await;
-        // Provider grants are capped, and the checks above can outlast the first one.
-        let grant = issue(&policy).await.unwrap();
-        let body = bedrock::request_body("test", 4096).unwrap();
-        let request = PrimaryInvocation { id, body: &body };
-        let proof = session
-            .supervisor
-            .prove_primary(grant.ticket(), policy.audience(), &request)
-            .await
-            .unwrap();
-        revoke.await;
-        assert!(matches!(
-            grant.admit(&request, &proof).await,
-            Err(GrantError::Route(SessionRouteError::Route))
-        ));
-        assert!(matches!(
-            issue(&policy).await,
-            Err(GrantError::Route(SessionRouteError::Route))
-        ));
+    let row = ProviderWire::for_driver(&policy.driver);
+    if row.0 != Endpoint::OpenAi {
+        rows::check(session, routes, &policy, &model_owner, custody, revoke).await;
         return;
     }
+    let grant = issue(&policy).await.unwrap();
     let other = issue(&policy).await.unwrap();
     assert!(matches!(
         grant.primary_invocation_id("no-input"),
@@ -282,6 +252,7 @@ pub(super) async fn check_grants(
     custody.assert_only_validation();
     harness::check_backend(session, routes, &policy, custody).await;
     dispatch::check_dispatch(session, routes, &policy, &model_owner, custody).await;
+    key_custody::check(session, routes, &policy, custody).await;
     // The dispatch scenarios withdrew the previous policy lease. Issue a
     // fresh grant so this assertion isolates revocation of the connection.
     let grant = issue(&policy).await.unwrap();
