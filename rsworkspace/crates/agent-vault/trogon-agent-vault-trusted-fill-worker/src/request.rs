@@ -286,7 +286,6 @@ mod tests {
             region: Some("IL".into()),
             postal_code: Some("62701".into()),
             country_code: Some("us".into()),
-            ..Default::default()
         }
     }
 

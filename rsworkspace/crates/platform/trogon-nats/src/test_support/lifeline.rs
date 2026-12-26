@@ -529,11 +529,11 @@ async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError
         .filter(|container| label(container.labels.as_ref(), TEST_LIFELINE_LABEL) == Some(id));
     let mut complete = true;
     for container in owned {
-        if let Some(container_id) = container.id.as_deref() {
-            if let Err(error) = remove(docker, container_id).await {
-                eprintln!("remove container {container_id} of this test lifeline: {error}");
-                complete = false;
-            }
+        if let Some(container_id) = container.id.as_deref()
+            && let Err(error) = remove(docker, container_id).await
+        {
+            eprintln!("remove container {container_id} of this test lifeline: {error}");
+            complete = false;
         }
     }
     for network in labelled_networks_exact(docker, &lifeline_label, id).await? {

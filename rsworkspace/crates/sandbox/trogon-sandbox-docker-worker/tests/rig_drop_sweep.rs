@@ -8,13 +8,11 @@ use std::os::unix::fs::PermissionsExt;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_empty_pass_does_not_end_the_rig_drop_sweep() {
-    let rig = docker_support::build_provider("rig-drop-sweep")
-        .await
-        .expect("build the provider for the drop sweep test");
-    let directory = tempfile::tempdir().unwrap();
+async fn an_empty_pass_does_not_end_the_rig_drop_sweep() -> docker_support::TestResult {
+    let rig = docker_support::build_provider("rig-drop-sweep").await?;
+    let directory = tempfile::tempdir()?;
     let bin = directory.path().join("bin");
-    fs::create_dir(&bin).unwrap();
+    fs::create_dir(&bin)?;
     let script = bin.join("docker");
     let log = directory.path().join("calls.log");
     let count = directory.path().join("ps-count");
@@ -40,9 +38,8 @@ exit 0
             count = count.display(),
             log = log.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    )?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
 
     let previous = SystemEnv.var_os("PATH");
     let path = match &previous {
@@ -67,4 +64,5 @@ exit 0
         calls.contains("rm -f fake-container-id"),
         "the sweep did not remove the container it found on a later pass: {calls:?}"
     );
+    Ok(())
 }

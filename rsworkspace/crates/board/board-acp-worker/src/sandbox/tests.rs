@@ -215,14 +215,8 @@ fn run_one_sandboxed_size<'a, F: Future + 'a>(
 #[test]
 fn the_sandboxed_worker_futures_stay_small_on_the_stack() {
     let sizes = [
-        (
-            "run_one_sandboxed",
-            run_one_sandboxed_size(|board, runtime, settings, stop| run_one_sandboxed(board, runtime, settings, stop)),
-        ),
-        (
-            "run_sandboxed",
-            run_one_sandboxed_size(|board, runtime, settings, stop| run_sandboxed(board, runtime, settings, stop)),
-        ),
+        ("run_one_sandboxed", run_one_sandboxed_size(run_one_sandboxed)),
+        ("run_sandboxed", run_one_sandboxed_size(run_sandboxed)),
     ];
     for (name, bytes) in sizes {
         assert!(

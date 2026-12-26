@@ -1374,7 +1374,7 @@ fn a_replacement_claim_retried_after_a_timeout_reuses_its_idempotency_key() {
     assert_eq!(key(&first), key(&retried));
     assert_eq!(
         key(&retried).as_str(),
-        "agent-vault:item:".to_string() + &id.to_string() + ":replacement:1:replace_tokenize"
+        format!("agent-vault:item:{id}:replacement:1:replace_tokenize")
     );
 }
 
@@ -1397,7 +1397,7 @@ fn the_next_replacement_gets_a_new_idempotency_key_and_fresh_claims() {
     assert_eq!(state.claims_of(CardEffect::ReplaceVerify), 0);
     assert_eq!(
         crate::domain::IdempotencyKey::for_card_replacement(&id, CardEffect::ReplaceVerify, 2).as_str(),
-        "agent-vault:item:".to_string() + &id.to_string() + ":replacement:2:replace_verify"
+        format!("agent-vault:item:{id}:replacement:2:replace_verify")
     );
     assert_ne!(
         crate::domain::IdempotencyKey::for_card_replacement(&id, CardEffect::ReplaceTokenize, 1),
