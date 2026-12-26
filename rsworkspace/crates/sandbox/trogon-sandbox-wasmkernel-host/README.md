@@ -26,7 +26,8 @@ trogon-sandbox-wasmkernel-host \
 | `--restore`, `--restore-sha256` | | Saved state to start from, and its digest |
 | `--cpus` | 2 | 1 to 16 |
 | `--memory-mib` | 512 | 256 to 4096. The guest's files live in this memory too |
-| `--prepare` | empty | Shell script run once as root in the base. It has no network |
+| `--prepare` | empty | Shell script run once as root in the base |
+| `--prepare-allow-hosts` | none | Host names `--prepare` may reach, separated by commas: exact, or `*.` for subdomains |
 | `--prepare-time-limit-seconds` | 600 | Time limit of `--prepare` |
 | `--max-time-limit-seconds` | 86400 | Longest time limit a command may ask for |
 | `--max-output-bytes` | 67108864 | Bytes of each of stdout and stderr a command passes on |
@@ -72,7 +73,14 @@ The guest has no network: no connection and no name lookup leaves it. A program 
 and refuses after that. Nothing is sent on and nothing comes back. wasmkernel's `Egress::Policy` can hold a guest to
 one public host and port, but it refuses loopback, private and this machine's own addresses before the policy is asked,
 so it cannot reach an egress proxy that runs beside the sandbox. `tests/host/egress_policy_tests.rs` shows both. A list
-of allowed names is not offered either, since wasmkernel checks only the first request of a connection against it.
+of allowed names is not offered for a sandbox either, since wasmkernel checks only the first request of a connection
+against it.
+
+`--prepare-allow-hosts dl-cdn.alpinelinux.org` lets `--prepare` install packages. The host builds the base in a machine
+of its own that has this network and runs the operator's script alone. That machine is gone before the lease's sandbox
+starts, and the sandbox is made without a network whether the base was just built, came from the cache or was replaced
+by a saved state. A start from the cache takes about 0.1 s longer with this option. The names are not part of what tells
+one base from another: after a change to them alone, clear the cache folder or change the script.
 
 ## Save and restore
 

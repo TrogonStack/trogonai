@@ -6,7 +6,8 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::time::Duration;
 
 use crate::constants::{HTTP_SERVER, SSH_SERVER};
-use crate::support::{Folders, Host, TestResult};
+use crate::support::{Folders, Host, TestResult, text};
+use trogon_sandbox_wasmkernel_protocol::HostMessage;
 
 /// The first bytes `server` sends to this machine after `request`.
 fn answer(server: SocketAddr, request: &str) -> TestResult<String> {
@@ -59,4 +60,49 @@ fn a_guest_gets_nothing_from_the_public_network() -> TestResult {
     this_machine_has_a_network()?;
     let folders = Folders::new()?;
     nothing_comes_back(&mut folders.start("state", &[])?)
+}
+
+#[test]
+#[ignore = "needs public network access and a wasmkernel kernel set: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
+fn prepare_installs_a_package_and_no_sandbox_gets_its_network() -> TestResult {
+    this_machine_has_a_network()?;
+    let folders = Folders::new()?;
+    let prepare = [
+        "--prepare",
+        "apk add --no-cache python3 && ! wget -T 5 -qO- http://example.com/",
+        "--prepare-allow-hosts",
+        "dl-cdn.alpinelinux.org",
+    ];
+    let mut built = folders.start("built", &prepare)?;
+    let mut cached = folders.start("cached", &prepare)?;
+    let (file, sha256) = cached.save()?;
+    let restore = ["--restore", text(&file)?, "--restore-sha256", sha256.as_str()];
+    let mut restored = folders.start("restored", &[&prepare[..], &restore[..]].concat())?;
+    for (which, host) in [
+        ("built", &mut built),
+        ("cached", &mut cached),
+        ("restored", &mut restored),
+    ] {
+        assert_eq!(host.sh("python3 -c 'print(6 * 7)'")?, "42\n", "{which}");
+        nothing_comes_back(host)?;
+        // Neither does the one name that prepare could reach.
+        let mirror = "nslookup dl-cdn.alpinelinux.org | grep -c '^Name:'; \
+                      wget -T 5 -qO- https://dl-cdn.alpinelinux.org/alpine/ 2>/dev/null | wc -c; \
+                      apk add --no-cache lua5.4 >/dev/null 2>&1 || echo refused";
+        assert_eq!(host.sh(mirror)?, "0\n0\nrefused\n", "{which}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs public network access and a wasmkernel kernel set: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
+fn prepare_has_no_network_of_its_own_accord() -> TestResult {
+    this_machine_has_a_network()?;
+    let folders = Folders::new()?;
+    let failed = folders
+        .spawn("state", &["--prepare", "apk add --no-cache lua5.4"])?
+        .next()?
+        .0;
+    assert!(matches!(failed, HostMessage::Error { id: None, .. }), "{failed:?}");
+    Ok(())
 }

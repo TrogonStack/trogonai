@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::process::Command;
-use trogon_sandbox_contract::Digest;
+use trogon_sandbox_contract::{Digest, DomainPattern};
 
 use crate::constants::{START_LIMIT, UNCUT_OUTPUT_BYTES};
 use crate::host::HostError;
@@ -23,6 +23,8 @@ pub struct HostProgram {
     pub cpus: u32,
     pub memory_mib: u32,
     pub prepare: String,
+    /// Host names `prepare` may reach. The sandboxes have no network either way.
+    pub prepare_allow_hosts: Vec<DomainPattern>,
     pub prepare_time_limit_seconds: u64,
     pub max_time_limit_seconds: u64,
     pub max_running_per_sandbox: u32,
@@ -74,6 +76,11 @@ impl HostProgram {
             .args(["--memory-mib", &self.memory_mib.to_string()])
             // One argument, so that a script that starts with a dash is not read as an option.
             .arg(format!("--prepare={}", self.prepare))
+            .args(
+                self.prepare_allow_hosts
+                    .iter()
+                    .map(|host| format!("--prepare-allow-hosts={host}")),
+            )
             .args([
                 "--prepare-time-limit-seconds",
                 &self.prepare_time_limit_seconds.to_string(),

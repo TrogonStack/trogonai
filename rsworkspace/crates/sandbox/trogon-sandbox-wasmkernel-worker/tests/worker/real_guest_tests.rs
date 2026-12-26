@@ -234,3 +234,17 @@ async fn a_guest_that_powers_off_or_loses_its_worker_leaves_nothing() -> TestRes
     worker.crash().await?;
     wait_until_gone(&hosts, Duration::from_secs(5)).await
 }
+
+#[tokio::test]
+#[ignore = "needs public network access, a wasmkernel kernel set and the built host: set WASMKERNEL_TEST_SET to its folder and run with --ignored"]
+async fn a_package_the_operator_prepared_is_there_and_the_network_is_not() -> TestResult {
+    let nats = Fixture::start().await?;
+    let mut options = real()?;
+    options.extend(["--prepare".into(), "apk add --no-cache python3".into()]);
+    options.extend(["--prepare-allow-hosts".into(), "dl-cdn.alpinelinux.org".into()]);
+    let worker = nats.worker(options).await?;
+    let lease = nats.lease(&worker, "python", json!({})).await?;
+    let script = "python3 -c 'print(6 * 7)'; nslookup dl-cdn.alpinelinux.org | grep -c '^Name:'";
+    assert_eq!(completed(nats.run(&lease, &["sh", "-c", script]).await?)?.1, "42\n0\n");
+    Ok(())
+}

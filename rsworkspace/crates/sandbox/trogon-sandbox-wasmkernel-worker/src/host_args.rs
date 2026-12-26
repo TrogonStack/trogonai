@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use trogon_sandbox_contract::Digest;
+use trogon_sandbox_contract::{Digest, DomainPattern};
 use trogon_sandbox_wasmkernel_worker::HostProgram;
 
 /// Options every host gets. They have the host's own names, which are those of the wasmkernel config keys they set.
@@ -31,6 +31,10 @@ pub(crate) struct HostArgs {
     /// Shell script run once as root in the base every sandbox starts from.
     #[arg(long, env = "TROGON_SANDBOX_WASMKERNEL_PREPARE", default_value = "")]
     prepare: String,
+    /// Host names `--prepare` may reach, separated by commas: exact, or `*.` for subdomains. The sandboxes have no
+    /// network either way.
+    #[arg(long, env = "TROGON_SANDBOX_WASMKERNEL_PREPARE_ALLOW_HOSTS", value_delimiter = ',')]
+    prepare_allow_hosts: Vec<DomainPattern>,
     #[arg(long, env = "TROGON_SANDBOX_WASMKERNEL_PREPARE_TIME_LIMIT_SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
     prepare_time_limit_seconds: u64,
     /// Longest timeout a command may ask for.
@@ -54,6 +58,7 @@ impl HostArgs {
             cpus: self.cpus,
             memory_mib: self.memory_mib,
             prepare: self.prepare.clone(),
+            prepare_allow_hosts: self.prepare_allow_hosts.clone(),
             prepare_time_limit_seconds: self.prepare_time_limit_seconds,
             max_time_limit_seconds: self.max_time_limit_seconds,
             max_running_per_sandbox: self.max_running_per_sandbox,

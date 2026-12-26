@@ -18,7 +18,11 @@ pub(crate) fn start(
     cache_dir: &Path,
     saved: Option<Snapshot>,
 ) -> Result<Sandbox, HostError> {
-    let sandboxes = Sandboxes::new(config(args, kernels, cache_dir))?;
+    let config = config(args, kernels, cache_dir);
+    if saved.is_none() {
+        prepare_base(args, &config)?;
+    }
+    let sandboxes = Sandboxes::new(config)?;
     let owner = sandboxes.owner(OwnerSpec {
         save_key: LEASE.into(),
         labels: Vec::new(),
@@ -32,6 +36,24 @@ pub(crate) fn start(
         return Err(HostError::ForeignSave);
     }
     Ok(sandbox)
+}
+
+/// Builds the base with the network `--prepare` was given, unless the cache has it.
+///
+/// The machine that has this network runs the operator's script alone and is gone before the lease's sandbox starts
+/// from the base. That one is made from a config without a network, so no rule stands between a lease and these hosts
+/// that could be got around.
+fn prepare_base(args: &Args, config: &Config) -> Result<(), HostError> {
+    if args.prepare.is_empty() || args.prepare_allow_hosts.is_empty() {
+        return Ok(());
+    }
+    let sandboxes = Sandboxes::new(Config {
+        egress: Egress::allow_hosts(args.prepare_allow_hosts.iter().cloned()),
+        ..config.clone()
+    })?;
+    sandboxes.prepare()?;
+    sandboxes.shutdown();
+    Ok(())
 }
 
 fn config(args: &Args, kernels: KernelSet, cache_dir: &Path) -> Config {

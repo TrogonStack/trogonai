@@ -1,5 +1,7 @@
 //! Runs one wasmkernel sandbox for one lease and serves the worker over stdin and stdout.
 
+mod allow_host;
+mod allow_host_error;
 mod args;
 mod constants;
 mod doctor;

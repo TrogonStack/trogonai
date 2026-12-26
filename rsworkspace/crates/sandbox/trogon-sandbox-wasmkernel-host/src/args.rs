@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use trogon_sandbox_contract::Digest;
 use trogon_sandbox_wasmkernel_protocol::FramePrefix;
 
+use crate::allow_host::AllowHost;
+
 /// Options named after a wasmkernel config key set that key.
 #[derive(Debug, clap::Parser)]
 #[command(version, about = "Runs one wasmkernel Linux sandbox for a lease")]
@@ -32,9 +34,13 @@ pub(crate) struct Args {
     pub(crate) cpus: u32,
     #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u64).range(256..=4096))]
     pub(crate) memory_mib: u64,
-    /// Shell script run once as root, without a network, in the base every sandbox starts from.
+    /// Shell script run once as root in the base every sandbox starts from.
     #[arg(long, default_value = "")]
     pub(crate) prepare: String,
+    /// Host names `--prepare` may reach, as wasmkernel's `allow_hosts` takes them: exact, or `*.` for subdomains.
+    /// Without any it has no network. A sandbox never has one.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) prepare_allow_hosts: Vec<AllowHost>,
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) prepare_time_limit_seconds: u64,
     /// Longest time limit a command may ask for.
