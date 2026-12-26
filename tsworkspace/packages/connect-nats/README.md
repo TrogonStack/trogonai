@@ -1,9 +1,9 @@
 # @trogonstack/connect-nats
 
-**Route protobuf RPCs to NATS micro endpoints.**
+**Call NATS micro endpoints with a typed Connect client.**
 
-**Use generated TypeScript descriptors** to resolve subjects and encode messages.
+**Use your generated protobuf descriptors** for unary and server-streaming RPCs.
 
-**Share routing rules** between clients and responders.
+**Share one service definition** across HTTP and NATS.
 
-**For adapter authors** · [Try the resolver](docs/tutorial/resolve-a-subject.md) · [Documentation](docs/README.md)
+**For TypeScript applications** · [Call a service](docs/how-to/call-a-service.md) · [Documentation](docs/README.md)

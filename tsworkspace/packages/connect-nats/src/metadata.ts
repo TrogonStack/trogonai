@@ -54,3 +54,13 @@ export class Metadata {
     return target;
   }
 }
+
+export function readTrailers(source: MsgHdrs | undefined, options: { allowedHeaders?: readonly string[] }): Headers {
+  const trailers = headers();
+  for (const [key, values] of source ?? []) {
+    if (key.toLowerCase().startsWith('trailer-') && key.length > 8) {
+      for (const value of values) trailers.append(key.slice(8), value);
+    }
+  }
+  return new Metadata(options.allowedHeaders).fromNats(trailers);
+}

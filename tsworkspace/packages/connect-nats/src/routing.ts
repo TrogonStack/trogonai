@@ -88,14 +88,19 @@ export function resolveSubject(rpc: DescMethod, options: RoutingOptions = {}): s
 
 /** Preflight all routes together to catch collisions across service boundaries. */
 export function validateRoutes(services: readonly DescService[], options: RoutingOptions = {}): void {
+  validateMethods(
+    services.flatMap((service) => service.methods),
+    options,
+  );
+}
+
+export function validateMethods(methods: readonly DescMethod[], options: RoutingOptions): void {
   const routes = new Map<string, DescMethod>();
-  for (const descriptor of services) {
-    for (const rpc of descriptor.methods) {
-      const subject = resolveSubject(rpc, options);
-      const existing = routes.get(subject);
-      if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
-      routes.set(subject, rpc);
-    }
+  for (const rpc of methods) {
+    const subject = resolveSubject(rpc, options);
+    const existing = routes.get(subject);
+    if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
+    routes.set(subject, rpc);
   }
 }
 
