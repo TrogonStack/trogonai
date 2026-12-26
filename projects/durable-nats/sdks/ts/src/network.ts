@@ -81,7 +81,11 @@ export interface NetworkOptions {
   url: string;
 }
 
+const scopedOrigin = Symbol("workflow origin");
+const deliveryNamespace = Symbol("delivery namespace");
+
 export interface NetworkRequestOptions {
+  readonly [scopedOrigin]?: string;
   /** Cancels the request and its transport listeners. */
   signal?: AbortSignal | undefined;
 }
@@ -102,6 +106,7 @@ export type NetworkStatus =
   | { readonly type: "close" };
 
 export interface Network {
+  readonly [deliveryNamespace]?: string;
   /** Send a request envelope and await the response. */
   send<D, R>(
     env: RequestEnvelope<D>,
@@ -141,6 +146,54 @@ export interface Network {
   onStatus?(listener: (status: NetworkStatus) => void): () => void;
 
   close(): Promise<void>;
+}
+
+export function requestOrigin(options: NetworkRequestOptions, fallback: string): string {
+  return options[scopedOrigin] ?? fallback;
+}
+
+// Keep origin selection out of user-controlled wire headers. Views borrow
+// subscriptions and connection lifetimes from the owning transport.
+export function forOrigin(network: Network, origin: string, namespace: string): Network {
+  const scoped = (options?: NetworkRequestOptions) => ({ ...options, [scopedOrigin]: origin });
+  const view: Network = {
+    [deliveryNamespace]: namespace,
+    send: (env, options) => network.send(env, scoped(options)),
+    subscribe: (subject, cb, options) => network.subscribe(subject, cb, options),
+    publish: (subject, data) => network.publish(subject, data),
+    close: async () => {},
+  };
+  if (network.sendViaNats) {
+    view.sendViaNats = (env, options) => network.sendViaNats!(env, scoped(options));
+  }
+  return view;
+}
+
+function validateOriginNamespace(namespace: string): void {
+  if (!namespace || namespace.includes("\0") || Buffer.byteLength(namespace) > 4096) {
+    throw new TypeError("Invalid workflow origin namespace");
+  }
+}
+
+export function workflowGroup(namespace: string, group: string): string {
+  validateOriginNamespace(namespace);
+  if (typeof group !== "string" || !group.trim()) throw new TypeError("Invalid workflow worker group");
+  const digest = createHash("sha256").update(JSON.stringify([namespace, group])).digest("base64url");
+  return `wg1-${digest}`;
+}
+
+export function deliverySubject(group: string, network: Network): string {
+  const namespace = network[deliveryNamespace];
+  return workerSubject(namespace === undefined ? group : workflowGroup(namespace, group));
+}
+
+export function workflowOrigin(namespace: string, rootId: string): string {
+  validateOriginNamespace(namespace);
+  if (typeof rootId !== "string" || !rootId || rootId.includes(".") || rootId.includes("\0")) {
+    throw new TypeError("Expected a nonempty workflow root ID without dots or null bytes");
+  }
+  const digest = createHash("sha256").update(JSON.stringify([namespace, rootId])).digest("base64url");
+  return `wf1-${digest}`;
 }
 
 /** Test-only snapshot of transport-side resources. */
@@ -289,19 +342,19 @@ export class NatsNetwork implements Network {
   ): Promise<ResponseEnvelope<R>> {
     if (options.signal?.aborted) throw abortReason(options.signal);
 
-    // Stamp corrId, version, origin into head before serializing.
+    const origin = requestOrigin(options, this.origin);
     const ready: RequestEnvelope<D> = {
       ...env,
       head: {
         ...env.head,
         corrId: newCorrId(),
         version: VERSION,
-        "workflow:origin": this.origin,
+        "workflow:origin": origin,
       },
     };
 
     const body = te.encode(JSON.stringify(ready));
-    const subject = publishSubject(this.origin);
+    const subject = publishSubject(origin);
 
     // Create inbox for reply; matches the Go/Rust client pattern.
     const inbox = createInbox();

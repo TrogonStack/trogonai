@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { workerSubject, type Network } from "./network.js";
+import { deliverySubject, type Network } from "./network.js";
 import {
   decodeWithCodec,
   encodeFailureWithCodec,
@@ -1804,7 +1804,7 @@ async function createTask(
   createReq: PromiseCreateData,
   opts: CoroutineOptions,
 ): Promise<void> {
-  const rawTarget = createReq.tags?.["workflow:target"] ?? workerSubject(opts.group);
+  const rawTarget = createReq.tags?.["workflow:target"] ?? deliverySubject(opts.group, opts.network);
   // Normalize target to nats:// URL for NATS backends; LocalNetwork accepts plain subjects.
   const target = rawTarget.startsWith("nats://") ? rawTarget : `nats://${rawTarget}`;
   const actionData: PromiseCreateData = {

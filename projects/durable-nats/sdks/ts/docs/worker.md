@@ -24,6 +24,44 @@ worker.register("charge", async (_ctx, orderId: unknown) => {
 await worker.start();
 ```
 
+## Workflow origins
+
+For [independent workflow origins](client.md#keep-independent-workflows-in-separate-origins),
+enable routing on every worker that can execute a root or its descendants.
+
+```ts
+const worker = await Worker.connect({
+  url: "nats://127.0.0.1:4222",
+  group: "my-workers",
+  origin: "my-client",
+  workflowOrigins: true,
+  unversionedQueue: true,
+  pid: "billing-worker-1",
+});
+```
+
+The SDK derives a delivery subject from the origin namespace and group.
+Use `Worker.workflowSubject("my-client", "my-workers")` when configuring NATS
+permissions. Append `.<version>` for a versioned registration. Reserve worker
+groups starting with `wg1-` and origins starting with `wf1-` for generated
+routes. Subject separation does not replace broker authorization.
+
+An execute message carries the task ID. The worker uses the part before
+the first dot as the root ID and routes acquisition, heartbeats, children
+and settlement to its origin. Use this mode for TypeScript roots and their
+dot-delimited descendants. The base origin still handles worker discovery
+and announcements. Versioned tasks in scoped origins can rely on the
+engine's periodic redispatch when a compatible worker comes online.
+Protected codecs are rejected because they bind to a fixed origin.
+
+## Sharing unversioned work
+
+Use `unversionedQueue: true` on all replicas serving the same set of
+unversioned functions. The queue name equals the unversioned delivery
+subject. NATS selects one subscriber in that queue for each delivery.
+A worker with different handlers needs its own group. The default remains
+fan-out for compatibility. Versioned queue names stay unchanged.
+
 ## Typed registrations
 
 A typed definition carries the name and contract to registration:
