@@ -104,6 +104,28 @@ impl DispatchVerifier {
         transferred: bool,
     ) -> Result<(), DispatchAuthError> {
         match kind {
+            SignedSubject::WorkerDevice { worker, lease } => {
+                if transferred {
+                    return Err(DispatchMalformedError::DeviceTransfer.into());
+                }
+                if &auth.lease_id != lease {
+                    return Err(DispatchAuthError::LeaseMismatch);
+                }
+                if auth.worker_id.as_ref() != Some(worker) {
+                    return Err(DispatchAuthError::WrongWorker {
+                        expected: worker.as_str().to_owned(),
+                        found: auth
+                            .worker_id
+                            .as_ref()
+                            .map(|found| found.as_str().to_owned())
+                            .unwrap_or_default(),
+                    });
+                }
+                if pointer_str(&body_value(payload)?, "/lease_id") != Some(lease.as_str()) {
+                    return Err(DispatchAuthError::LeaseMismatch);
+                }
+                self.check_verb_fence(lease, auth)
+            }
             SignedSubject::WorkerCheckpoint { worker, lease }
             | SignedSubject::WorkerCommandReadiness { worker, lease, .. } => {
                 if transferred {

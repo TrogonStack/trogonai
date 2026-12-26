@@ -59,6 +59,7 @@ fn lease_subjects_embed_the_lease_id() {
         (lease_read_logs(&l), "sandbox.lease.read_logs.01JTEST"),
         (lease_write_stdin(&l), "sandbox.lease.write_stdin.01JTEST"),
         (lease_terminal(&l), "sandbox.lease.terminal.01JTEST"),
+        (lease_device(&l), "sandbox.lease.device.01JTEST"),
         (worker_lease_activity(&l), "sandbox.worker.activity.01JTEST"),
         (lease_get_domain(&l), "sandbox.lease.get_domain.01JTEST"),
         (lease_native_handle(&l), "sandbox.lease.native_handle.01JTEST"),
@@ -90,7 +91,7 @@ fn lease_subjects_embed_the_lease_id() {
 }
 
 #[test]
-fn provider_subjects_embed_the_token_and_lease_id() {
+fn provider_subjects_embed_the_token_and_lease_id() -> TestResult {
     let l = lease();
     let kind = ProviderKind::Mock;
     let cases: Vec<(String, &str)> = vec![
@@ -150,6 +151,10 @@ fn provider_subjects_embed_the_token_and_lease_id() {
         ),
         (provider_terminal(kind, &l), "sandbox.provider.mock.terminal.01JTEST"),
         (
+            worker_device(kind, &worker()?, &l),
+            "sandbox.provider.mock.worker.w-1.device.01JTEST",
+        ),
+        (
             provider_write_files(kind, &l),
             "sandbox.provider.mock.write_files.01JTEST",
         ),
@@ -183,6 +188,7 @@ fn provider_subjects_embed_the_token_and_lease_id() {
     for (actual, expected) in cases {
         assert_eq!(actual, expected);
     }
+    Ok(())
 }
 
 #[test]
@@ -222,6 +228,7 @@ fn every_lease_filter_matches_its_subject_shape() -> TestResult {
         (lease_read_logs(&l), LEASE_READ_LOGS_FILTER),
         (lease_write_stdin(&l), LEASE_WRITE_STDIN_FILTER),
         (lease_terminal(&l), LEASE_TERMINAL_FILTER),
+        (lease_device(&l), LEASE_DEVICE_FILTER),
         (worker_lease_activity(&l), WORKER_LEASE_ACTIVITY_FILTER),
         (lease_get_domain(&l), LEASE_GET_DOMAIN_FILTER),
         (lease_native_handle(&l), LEASE_NATIVE_HANDLE_FILTER),
