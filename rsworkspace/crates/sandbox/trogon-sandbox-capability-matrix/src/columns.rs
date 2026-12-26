@@ -19,7 +19,7 @@ use crate::constants::{
     INSTABOX_BOOT_TIMEOUT, INSTABOX_MAX_LEASES, INSTABOX_STATE_DIR, INSTABOX_TEMPLATE, MODAL_APP_NAME,
     MODAL_MAX_CONCURRENT_LEASES, MODAL_PYTHON, MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT,
     PROXMOX_IMAGE, PROXMOX_MAX_LEASES, PROXMOX_STATE_DIR, PROXMOX_TEMPLATE, SPACE_MAX_LEASES, SPACE_TEMPLATE,
-    SUBPROCESS_PLATFORM_ROWS,
+    SUBPROCESS_PLATFORM_ROWS, WASMKERNEL_CPUS, WASMKERNEL_MAX_LEASES, WASMKERNEL_MEMORY_MIB, WASMKERNEL_TEMPLATE,
 };
 use crate::unopened_volume_stores::UnopenedVolumeStores;
 use crate::{Column, MatrixError};
@@ -58,6 +58,7 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("substrate", trogon_sandbox_substrate_worker::PROFILE.clone()),
         Column::new("v8-wasm", trogon_sandbox_v8_wasm_worker::PROFILE.clone()),
         Column::new("wasmcloud", trogon_sandbox_wasmcloud_worker::PROFILE.clone()),
+        Column::new("wasmkernel", wasmkernel_profile()?),
         Column::new("modal", modal_profile()?),
         Column::new("e2b", trogon_sandbox_e2b_worker::PROFILE.clone()),
         Column::new("vercel", trogon_sandbox_vercel_worker::PROFILE.clone()),
@@ -155,6 +156,16 @@ fn instabox_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
         max_leases: INSTABOX_MAX_LEASES,
     })?;
     Ok(capability_profile(&config))
+}
+
+/// The wasmkernel profile at the binary defaults.
+fn wasmkernel_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
+    Ok(trogon_sandbox_wasmkernel_worker::capability_profile(
+        &WASMKERNEL_TEMPLATE.parse()?,
+        WASMKERNEL_CPUS,
+        WASMKERNEL_MEMORY_MIB,
+        WASMKERNEL_MAX_LEASES,
+    ))
 }
 
 /// The proxmox profile at the binary defaults, which leave the guest proxy network off.

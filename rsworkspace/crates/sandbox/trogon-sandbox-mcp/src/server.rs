@@ -85,7 +85,8 @@ impl SandboxMcpServer {
     async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
         let mut providers = Vec::new();
         for profile in self.client()?.list_capabilities(None).await? {
-            if profile.provider != ProviderKind::Virtax && !providers.contains(&profile.provider) {
+            let explicit_only = matches!(profile.provider, ProviderKind::Virtax | ProviderKind::Wasmkernel);
+            if !explicit_only && !providers.contains(&profile.provider) {
                 providers.push(profile.provider);
             }
         }

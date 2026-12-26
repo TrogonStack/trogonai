@@ -25,6 +25,8 @@ import {
   parseImageReference,
   parseInstaboxTemplate,
   parseKeyValueFlags,
+  parseWasmkernelTemplate,
+  requireSoleProvider,
   validateTagCount,
   virtaxLeaseOptions,
 } from '../parsing.js';
@@ -49,6 +51,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
+  'wasmkernel',
   'darwin_vm',
   'kube_virt',
   'azure_container_apps',
@@ -148,7 +151,12 @@ export function registerCreateCommand(program: Command): void {
     .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
     .option('--execution-mode <mode>', 'guest execution mode (native, wasm, or emulated)')
     .option('--accelerator <kind>', 'guest accelerator (metal)')
-    .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
+    .option(
+      '--provider <kind>',
+      'preferred provider kind (repeatable; celesto, virtax and wasmkernel must be the only one)',
+      collectFlag,
+      [],
+    )
     .option('--no-monitoring', 'purge the lease command history when it ends')
     .option('--no-snapshots', 'refuse every snapshot, fork or persistence capture of the lease')
     .option('--detach-json', 'print the full LeaseGranted JSON')
@@ -222,10 +230,8 @@ export function registerCreateCommand(program: Command): void {
         for (const provider of opts.provider) {
           assertProviderKind(provider);
         }
-        const celestoOnly = opts.provider.includes('celesto');
-        if (celestoOnly && opts.provider.some((provider) => provider !== 'celesto')) {
-          throw new Error('--provider celesto cannot be combined with other providers');
-        }
+        const celestoOnly = requireSoleProvider(opts.provider, 'celesto');
+        const wasmkernelOnly = requireSoleProvider(opts.provider, 'wasmkernel');
 
         const reference =
           opts.image === undefined
@@ -234,7 +240,9 @@ export function registerCreateCommand(program: Command): void {
               ? parseCelestoTemplate(opts.image)
               : opts.provider.includes('instabox')
                 ? parseInstaboxTemplate(opts.image)
-                : parseImageReference(opts.image);
+                : wasmkernelOnly
+                  ? parseWasmkernelTemplate(opts.image)
+                  : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {

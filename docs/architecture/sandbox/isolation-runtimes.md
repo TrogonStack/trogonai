@@ -15,6 +15,8 @@ Workloads do not ask for a specific technology. They declare an `IsolationTier` 
 | `FullVm` | Full, long-lived VM per workload. | KubeVirt, Proxmox |
 | `WasmMicroVm` | WASM guest in a microVM with a very short cold start. | Hyperlight, V8 WASM |
 
+wasmkernel runs a whole Linux guest, kernel included, in WebAssembly with an emulated CPU. Its profile states the `EmulatedVm` tier, which makes no hardware-backed isolation claim, and no tier selects it: a lease has to name the provider. The boundary is a WebAssembly runtime inside one process per lease, and wasmkernel has had no outside security review, so it should not be the only wall between hostile tenants. See [the wasmkernel worker how-to](../../how-to/sandbox/wasmkernel-worker.md).
+
 The broker uses the tier to pick an eligible provider (`IsolationTier::providers_supporting`), and each provider translates the tier into its own knob. For Kubernetes that knob is the `RuntimeClass`. See [Subprocess isolation](./subprocess-isolation.md) for the `Bwrap` tier.
 
 ## gVisor and runsc are the same thing
@@ -65,6 +67,8 @@ The cluster must define each named `RuntimeClass` with a handler that the node's
 - Needs a real, stateful machine (own kernel modules, long-lived): `FullVm` (KubeVirt or Proxmox).
 - Guest is a WASM component and latency matters: `WasmMicroVm` (Hyperlight).
 - A long-lived sandbox that should resume with its state rather than boot, at either of the first two virtualized tiers: Agent Substrate, provided the workload needs no SSH, no exported snapshot and no more than one exposed port.
+
+- Linux programs on a machine without KVM, root or a container engine, no network needed, and slow interpreters are acceptable: name the `wasmkernel` provider.
 
 Kubernetes egress policy is configured separately from the RuntimeClass. The shared provider builds per-lease policies in `rsworkspace/crates/sandbox/trogon-sandbox-providers/src/k8s_network_policy.rs`. Deployment-level policies live in `devops/helm/charts/trogon-sandbox/templates/networkpolicies.yaml`. Those policies require a CNI that enforces NetworkPolicy. Selecting an isolation tier alone does not establish egress enforcement.
 

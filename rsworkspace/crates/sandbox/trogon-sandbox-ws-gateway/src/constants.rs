@@ -181,6 +181,7 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Virtax,
     ProviderKind::DockerSandboxes,
     ProviderKind::Wasmcloud,
+    ProviderKind::Wasmkernel,
     ProviderKind::Mock,
 ];
 

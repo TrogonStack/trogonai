@@ -68,7 +68,10 @@ fn matches_configured_machine(
     profile: &ProviderCapabilityProfile,
     constraints: WorkerSelectionConstraints<'_>,
 ) -> bool {
-    if !matches!(provider, ProviderKind::Celesto | ProviderKind::Virtax) {
+    if !matches!(
+        provider,
+        ProviderKind::Celesto | ProviderKind::Virtax | ProviderKind::Wasmkernel
+    ) {
         return true;
     }
     if profile.provider != provider {
@@ -81,7 +84,7 @@ fn matches_configured_machine(
     let Some(memory_range) = profile.resources.memory_mib else {
         return false;
     };
-    if provider == ProviderKind::Celesto {
+    if matches!(provider, ProviderKind::Celesto | ProviderKind::Wasmkernel) {
         return memory_range.min() == memory && memory_range.max() == memory;
     }
     if let Some(most) = constraints.virtax_most_cpus {

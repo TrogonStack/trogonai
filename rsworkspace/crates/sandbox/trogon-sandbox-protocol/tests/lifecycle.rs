@@ -78,6 +78,7 @@ fn restore_snapshot_is_only_advertised_by_snapshot_restoring_providers() {
         ProviderKind::AzureContainerApps,
         ProviderKind::V8Wasm,
         ProviderKind::Wasmcloud,
+        ProviderKind::Wasmkernel,
         ProviderKind::Proxmox,
         ProviderKind::Fly,
         ProviderKind::Mock,
@@ -103,6 +104,10 @@ fn restore_snapshot_is_only_advertised_by_snapshot_restoring_providers() {
     assert_eq!(
         phases_supported_by(ProviderKind::Wasmcloud),
         phases_supported_by(ProviderKind::V8Wasm)
+    );
+    assert_eq!(
+        phases_supported_by(ProviderKind::Wasmkernel),
+        &[SandboxPhase::Allocate, SandboxPhase::BootRuntime, SandboxPhase::Reclaim]
     );
 }
 

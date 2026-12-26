@@ -60,6 +60,10 @@ Add one with `mise run skills:add <source> <skill>`, which records it in
 `skills-lock.json`; commit both, and never edit an added skill by hand. Name
 personal skills `internal-*` so git ignores them.
 
+This repository is Apache-2.0. Declare `license = "Apache-2.0"` in the
+`Cargo.toml` of every new first-party crate, without asking. Ask first only when
+a crate copies third-party source under another license.
+
 JavaScript and TypeScript across this repository are ESM-only: never add `.cjs`
 or `.cts` files, `require()`, or `module.exports`; set `"type": "module"` in
 every `package.json`; and pass `--input-type=module` for inline `node -e`

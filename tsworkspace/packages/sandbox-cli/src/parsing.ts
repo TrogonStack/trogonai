@@ -1,4 +1,4 @@
-import { parseVirtaxNativeOptions, type OciImageRef } from '@trogonai/sandbox-ws-client';
+import { parseVirtaxNativeOptions, type OciImageRef, type ProviderKind } from '@trogonai/sandbox-ws-client';
 
 import { readJsonInput } from './json-input.js';
 
@@ -7,9 +7,7 @@ export async function virtaxLeaseOptions(providers: string[], policy?: 'allow-al
     if (optionsFile !== undefined) throw new Error('--virtax-options requires --provider virtax');
     return undefined;
   }
-  if (providers.some((provider) => provider !== 'virtax')) {
-    throw new Error('--provider virtax cannot be combined with other providers');
-  }
+  requireSoleProvider(providers, 'virtax');
   const options =
     optionsFile === undefined
       ? undefined
@@ -137,6 +135,15 @@ export function parseImageReference(raw: string): OciImageRef {
   return { registry, repository: remainder, tag: 'latest' };
 }
 
+/** The broker serves these providers only to a lease that names one of them alone. */
+export function requireSoleProvider(providers: string[], provider: ProviderKind): boolean {
+  if (!providers.includes(provider)) return false;
+  if (providers.some((other) => other !== provider)) {
+    throw new Error(`--provider ${provider} cannot be combined with other providers`);
+  }
+  return true;
+}
+
 function parseConfiguredTemplate(raw: string, provider: string): OciImageRef {
   if (!raw) {
     throw new Error(`invalid ${provider} template: template must not be empty`);
@@ -152,6 +159,11 @@ export function parseInstaboxTemplate(raw: string): OciImageRef {
 /** Celesto names a configured template rather than an OCI image. */
 export function parseCelestoTemplate(raw: string): OciImageRef {
   return parseConfiguredTemplate(raw, 'Celesto');
+}
+
+/** wasmkernel names the one guest its operator set up rather than an OCI image. */
+export function parseWasmkernelTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'wasmkernel');
 }
 
 export const CELESTO_MEMORY_MIB_TIERS = [1908, 3815, 7630, 15259, 30518] as const;
