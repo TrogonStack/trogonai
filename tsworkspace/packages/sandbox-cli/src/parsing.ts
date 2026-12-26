@@ -1,4 +1,4 @@
-import { parseVirtaxNativeOptions, type OciImageRef } from '@trogonai/sandbox-ws-client';
+import { parseVirtaxNativeOptions, type OciImageRef, type ProviderKind } from '@trogonai/sandbox-ws-client';
 
 import { readJsonInput } from './json-input.js';
 
@@ -7,9 +7,7 @@ export async function virtaxLeaseOptions(providers: string[], policy?: 'allow-al
     if (optionsFile !== undefined) throw new Error('--virtax-options requires --provider virtax');
     return undefined;
   }
-  if (providers.some((provider) => provider !== 'virtax')) {
-    throw new Error('--provider virtax cannot be combined with other providers');
-  }
+  requireSoleProvider(providers, 'virtax');
   const options =
     optionsFile === undefined
       ? undefined
@@ -135,6 +133,15 @@ export function parseImageReference(raw: string): OciImageRef {
     throw new Error(`invalid image reference "${raw}": missing repository`);
   }
   return { registry, repository: remainder, tag: 'latest' };
+}
+
+/** The broker serves these providers only to a lease that names one of them alone. */
+export function requireSoleProvider(providers: string[], provider: ProviderKind): boolean {
+  if (!providers.includes(provider)) return false;
+  if (providers.some((other) => other !== provider)) {
+    throw new Error(`--provider ${provider} cannot be combined with other providers`);
+  }
+  return true;
 }
 
 function parseConfiguredTemplate(raw: string, provider: string): OciImageRef {

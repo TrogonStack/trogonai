@@ -3,13 +3,14 @@ use trogon_sandbox_contract::ResourceRange;
 use super::*;
 
 /// The providers whose workers each accept one configured template.
-const TEMPLATE_PROVIDERS: [ProviderKind; 6] = [
+const TEMPLATE_PROVIDERS: [ProviderKind; 7] = [
     ProviderKind::Agent37,
     ProviderKind::Celesto,
     ProviderKind::Instabox,
     ProviderKind::Proxmox,
     ProviderKind::Space,
     ProviderKind::Virtax,
+    ProviderKind::Wasmkernel,
 ];
 const MEMORY_MIB: u32 = 1908;
 

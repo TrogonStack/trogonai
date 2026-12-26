@@ -22,6 +22,7 @@ export const providerKindSchema = z.enum([
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
+  'wasmkernel',
   'darwin_vm',
   'kube_virt',
   'azure_container_apps',

@@ -121,6 +121,29 @@ describe('sandbox run guest routing', () => {
     expect(deleted).toBe(true);
   });
 
+  it('refuses wasmkernel as an implicit alternate provider', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const code = await runCli(
+      baseArgv(gateway, [
+        'run',
+        '--image',
+        'alpine:3.22',
+        '--provider',
+        'wasmkernel',
+        '--provider',
+        'local_docker',
+        '--',
+        '/bin/true',
+      ]),
+    );
+
+    expect(code).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderr.mock.calls.flat().join('')).toContain('--provider wasmkernel cannot be combined');
+  });
+
   it('stops the created lease when command execution fails', async () => {
     let stopped = false;
     onRequest(gateway, 'sandbox_lease', (frame, socket) =>

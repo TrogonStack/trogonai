@@ -4,7 +4,13 @@ import { guestTargetSchema, providerKindSchema, leaseId, Sandbox, type UnixSigna
 import { Command, Option } from 'commander';
 
 import { connectClient, requireTenant, type GlobalOptions } from '../context.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount, virtaxLeaseOptions } from '../parsing.js';
+import {
+  parseImageReference,
+  parseKeyValueFlags,
+  requireSoleProvider,
+  validateTagCount,
+  virtaxLeaseOptions,
+} from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { execStdio, stdioTimeout } from './exec-stdio.js';
 
@@ -127,7 +133,12 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
     .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
     .option('--execution-mode <mode>', 'guest execution mode (native, wasm, or emulated)')
     .option('--accelerator <kind>', 'guest accelerator (metal)')
-    .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
+    .option(
+      '--provider <kind>',
+      'preferred provider kind (repeatable; virtax and wasmkernel must be the only one)',
+      collectFlag,
+      [],
+    )
     .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
     .option('--cpu-seconds <n>', 'CPU seconds quota')
     .option('--virtax-options <file>', 'JSON file with native.virtax settings for --provider virtax')
@@ -163,6 +174,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
             });
       const ports = parsePorts(opts.port);
       const providers = opts.provider.map((value) => providerKindSchema.parse(value));
+      requireSoleProvider(providers, 'wasmkernel');
       const virtax = await virtaxLeaseOptions(providers, opts.networkPolicy, opts.virtaxOptions);
       const resource = (value: string | undefined, name: string, fallback: number): number => {
         const parsed = value === undefined ? fallback : Number(value);

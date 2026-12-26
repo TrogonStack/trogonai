@@ -674,8 +674,8 @@ async fn virtax_matches_the_configured_oci_image_and_size_before_load_balancing(
 }
 
 #[tokio::test]
-async fn celesto_and_virtax_require_targeted_cleanup_protocol() -> Result<(), Box<dyn std::error::Error>> {
-    for provider in [ProviderKind::Celesto, ProviderKind::Virtax] {
+async fn explicit_only_providers_require_targeted_cleanup_protocol() -> Result<(), Box<dyn std::error::Error>> {
+    for provider in [ProviderKind::Celesto, ProviderKind::Virtax, ProviderKind::Wasmkernel] {
         assert!(requires_targeted_dispatch(provider));
         assert!(!prefers_targeted_dispatch(provider));
 

@@ -252,6 +252,27 @@ describe('sandbox create', () => {
     expect(payload).toMatchObject({ provider_pref: ['celesto'], spec: { memory_mib: memoryMib } });
   });
 
+  it('sends wasmkernel as the only provider when it is named', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'wasmkernel-test',
+        provider: 'wasmkernel',
+        sandbox_id: 'wasmkernel-test',
+        evidence_subject: 'sandbox.evidence.wasmkernel-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'alpine:3.22', '--provider', 'wasmkernel', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({ provider_pref: ['wasmkernel'] });
+  });
+
   it('requests a Virtax VM without networking or persistence', async () => {
     let payload: unknown;
     onRequest(gateway, 'sandbox_lease', (frame, socket) => {
@@ -293,7 +314,7 @@ describe('sandbox create', () => {
     expect(stderrSpy.mock.calls.flat().join('')).toContain('--provider virtax requires --network-policy deny-all');
   });
 
-  it.each(['celesto', 'virtax'])('refuses %s as an implicit alternate provider', async (provider) => {
+  it.each(['celesto', 'virtax', 'wasmkernel'])('refuses %s as an implicit alternate provider', async (provider) => {
     const requested = vi.fn();
     onRequest(gateway, 'sandbox_lease', requested);
 

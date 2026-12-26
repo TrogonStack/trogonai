@@ -32,7 +32,7 @@ pub fn phases_supported_by(provider: ProviderKind) -> &'static [SandboxPhase] {
             SandboxPhase::BootRuntime,
             SandboxPhase::Reclaim,
         ],
-        ProviderKind::Subprocess | ProviderKind::AzureContainerApps => {
+        ProviderKind::Subprocess | ProviderKind::AzureContainerApps | ProviderKind::Wasmkernel => {
             &[SandboxPhase::Allocate, SandboxPhase::BootRuntime, SandboxPhase::Reclaim]
         }
         ProviderKind::Hyperlight => &[

@@ -332,6 +332,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::Celesto, "celesto"),
         (ProviderKind::Virtax, "virtax"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
+        (ProviderKind::Wasmkernel, "wasmkernel"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {
