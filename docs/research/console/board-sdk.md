@@ -173,9 +173,10 @@ const receipt = await client.writeMessage(
 For a unary call, the bridge uses the descriptor to resolve the
 approved subject, encode the input and send a request with a private reply
 inbox. It decodes a successful reply with the method's output descriptor.
-When `Nats-Service-Error-Code` is present, the adapter decodes
-`google.rpc.Status` and maps its code, message and typed details to
-`ConnectError`.
+When `Nats-Service-Error-Code` is present, use that header for the
+`ConnectError` code, even if the body disagrees. Decode the complete
+`google.rpc.Status` body for its message and typed details, following
+[ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md).
 
 Board can attach a `PendingAuthorizationChange` with a change ID. Its NATS
 error conversion currently drops the details. The server must preserve
@@ -205,25 +206,49 @@ Internally, `Transport.stream()` returns a promise for a
 decoded events. Opening the call can start before the loop. The caller
 only needs `for await` to consume it.
 
-The descriptor says that the response is a stream of events. How the caller
-learns the outcome depends on the protocol.
+### How a server stream finishes
 
-| Source | How a stream finishes |
-| --- | --- |
-| [Connect over HTTP](https://connectrpc.com/docs/protocol/) | A final `EndStreamResponse` carries trailing metadata and any error. |
-| [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) | The final trailers carry `grpc-status`, including zero for success. |
-| Board's existing NATS server | A final private reply carries `Board-Stream-End: true` after up to 60 seconds of streaming. A service error can accompany it. |
+Both protocols let a server deliver events and then report failure. The
+last event alone cannot tell the client whether the call succeeded.
 
-Board owns its end marker. Its server or a compatibility adapter
-must translate that final reply into RPC completion, checking the service
-error first. Keep the header out of the shared schema and package.
-Routing alone cannot make an existing NATS responder speak Connect or gRPC.
+| Protocol | Where the outcome travels | Success | Permission denied |
+| --- | --- | --- | --- |
+| [Connect over HTTP](https://connectrpc.com/docs/protocol/) | A flagged final JSON message called `EndStreamResponse` | `{}` when there is no trailing metadata | `{"error":{"code":"permission_denied"}}` |
+| [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) | Trailers, the headers sent at the end of the response | `grpc-status: 0` | `grpc-status: 7` |
 
-Keep `Tail` on Connect until the NATS peers agree on how to convey the
-protocol's terminal status and trailers. Reject unsupported streams with
-`Code.Unimplemented` before publishing. Never infer success from silence,
-an empty payload or a disconnect. A successful empty stream yields zero
-events. Report failures through the iterator.
+**Proposed NATS mapping.** Use the gRPC status convention. Send zero or
+more protobuf items to the caller's private inbox, followed by one final
+NATS reply. Reserve `grpc-status` for that reply and carry permitted
+trailing metadata alongside it. This is a convention for the adapter and
+its peers. NATS already supports message headers, so the receiver can
+identify the outcome before decoding the body.
+
+| Reply | Headers | Body | What the caller sees |
+| --- | --- | --- | --- |
+| Data | No status or service error | One encoded item | The iterator yields the item. |
+| Final success | `grpc-status: 0` | Empty | The loop finishes. |
+| Final failure, for example | `grpc-status: 7` and `Nats-Service-Error-Code: 7` | Complete `google.rpc.Status` | The iterator throws `ConnectError` with `Code.PermissionDenied`. |
+
+On failure, generate both codes from the same status. Check the NATS
+service error first. It takes precedence even if the final status claims
+success. Reject malformed status values and nonzero statuses missing the
+required service error. A timeout or disconnect before the final reply
+interrupts the call. Never infer success from silence or from the
+[empty payload sentinel](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-47.md)
+alone. A valid protobuf item can encode to zero bytes.
+
+The Connect client transport finishes or throws directly. Only an adapter
+serving Connect over HTTP needs to produce an `EndStreamResponse`. A gRPC
+endpoint writes trailers. Neither sends a second completion message over NATS.
+
+### Board compatibility
+
+Board currently ends `Tail` after up to 60 seconds with a private reply
+marked `Board-Stream-End: true`. That reply can also contain a service
+error. Keep `Tail` on HTTPS until Board or its compatibility adapter emits
+the proposed final status. Keep the Board header out of the shared package
+and schema. Reject unsupported NATS streams with `Code.Unimplemented`
+before publishing.
 
 For a continuing view, resume with the last successfully processed event's
 opaque cursor as `after`. If the cursor is unusable, reload an authorized
@@ -376,7 +401,8 @@ operator can tell which carried the read and which delivered the update.
 | `GetBoard` | Both transports return the same visible channels for the same board revision. A user in another tenant is denied. |
 | RPC errors | Both transports preserve the code and typed details of a pending authorization change. |
 | `WriteMessage` | One user action sends one command. A keyed retry preserves the original idempotency key. |
-| `Tail` | Keep direct iteration over Connect. Verify that an unsupported NATS stream fails before publishing. Once completion mapping exists, exercise an empty stream, an error, a disconnect, cursor recovery and early cancellation. |
+| Stream completion | Distinguish zero items from a zero-byte item. Check success, failure after an item, conflicting codes and disconnection before the final reply. |
+| `Tail` | Keep direct iteration over Connect until Board supports the final status. Verify rejection of unsupported NATS calls before publishing, cursor recovery and early cancellation. |
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
 | Transport reuse | Resolve the same Connect and gRPC method to one subject using only registered descriptors. Exercise both layouts and a short override without any TrogonAI packages. |
