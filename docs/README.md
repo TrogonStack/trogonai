@@ -75,6 +75,8 @@ Browse the [scheduler product showcase](./product/scheduler.md) for what a
 schedule does and what is built so far. The [scheduler library contract](./reference/scheduler.md)
 covers ownership, NATS commands, queries, delivery headers and late runs.
 [Run the T3 Code scheduler](./how-to/run-t3code-scheduler.md) to serve a NATS client.
+[Connect the Console to the scheduler](./how-to/connect-console-to-scheduler.md)
+covers the settings, permissions and limits of the live schedule screens.
 
 ## Development verification
 

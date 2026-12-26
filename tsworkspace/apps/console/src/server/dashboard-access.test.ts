@@ -49,6 +49,7 @@ it('serves only login and its static dependencies before authentication', async 
     for (const path of [
       '/assets/../index.html',
       '/assets/unlisted.js',
+      '/assets/board-route.js',
       '/.vite/manifest.json',
       '/dashboard.toml',
       '/src/demo.tsx',

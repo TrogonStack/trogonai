@@ -105,6 +105,13 @@ export function definitionSummary(schedule: ScheduleProjection): string {
       return 'No definition';
   }
 }
+/** `live` is a real scheduler, which arms an occurrence shortly after it accepts a change. */
+export function nextOccurrenceLabel(schedule: ScheduleProjection, live: boolean): string {
+  if (schedule.completed) return 'Exhausted';
+  if (schedule.status?.kind.case === 'paused') return 'Paused';
+  if (schedule.nextOccurrenceAt) return instantLabel(schedule.nextOccurrenceAt);
+  return live ? 'Not planned yet' : 'Not armed in mock';
+}
 export function deliverySubject(schedule: ScheduleProjection): string {
   return schedule.delivery?.kind.value?.subject ?? '';
 }

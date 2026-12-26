@@ -3,7 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**", "dist-server/**"]
     },
     "@trogonai/board-hosting#build": {
       "dependsOn": ["^build"],

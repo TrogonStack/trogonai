@@ -30,6 +30,7 @@ import {
   sessionTag,
 } from './console-sign-in.ts';
 import { consoleFeatures } from './dashboard-features.ts';
+import { isSchedulerRequest, operatorGuard, type HostedScheduler } from './hosted-scheduler.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
@@ -79,6 +80,8 @@ const localMarker = '<meta name="trogonai-local-oauth" content="openrouter">';
 const workerMarker = '<meta name="trogonai-worker-access" content="enabled">';
 const signInMarker = '<meta name="trogonai-console-sign-in" content="required">';
 
+const schedulerMarker = '<meta name="trogonai-scheduler" content="service">';
+
 const proxyMarker = '<meta name="trogonai-console-sign-in" content="trusted-proxy">';
 
 export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
@@ -119,10 +122,11 @@ function consoleScripts(dist: string, features: ReadonlySet<DashboardFeature>) {
   for (const feature of features) {
     for (const entry of featureEntries[feature] ?? []) visit(entry);
   }
-  // The sample router splits each page into its own lazy chunk.
+  // The router splits each page into its own lazy chunk. The Board Console shares the router, so the chunk that
+  // imports the pages belongs to neither entry, and only a page's own name says which feature it is part of.
   if (features.has('sample-dashboard')) {
-    for (const key of manifest['src/demo.tsx'].dynamicImports ?? []) {
-      if (key.startsWith('src/routes/')) visit(key);
+    for (const key of Object.keys(manifest)) {
+      if (key.startsWith('src/routes/') && !key.startsWith('src/routes/boards')) visit(key);
     }
   }
   // Board routes are lazy and are only exposed when the Board feature is enabled.
@@ -138,6 +142,7 @@ function settingsFiles(
   local: boolean,
   compose: boolean,
   proxy: boolean,
+  scheduler: boolean,
   features: ReadonlySet<DashboardFeature>,
 ) {
   const { bootstrap, scripts } = consoleScripts(dist, features);
@@ -145,7 +150,9 @@ function settingsFiles(
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
     !html.includes('<head>') ||
-    [localMarker, relayMarker, workerMarker, signInMarker, proxyMarker].some((marker) => html.includes(marker))
+    [localMarker, relayMarker, workerMarker, signInMarker, proxyMarker, schedulerMarker].some((marker) =>
+      html.includes(marker),
+    )
   ) {
     throw new Error('Expected an unconfigured Console build');
   }
@@ -153,7 +160,8 @@ function settingsFiles(
     '<head>',
     '<head>' +
       (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
-      (compose ? signInMarker : ''),
+      (compose ? signInMarker : '') +
+      (scheduler ? schedulerMarker : ''),
   );
   const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
@@ -316,6 +324,7 @@ type Backend =
       probe?: ReturnType<typeof gatewayProbe>;
       board?: ReturnType<typeof boardGateway>;
       boardConfigured?: boolean;
+      scheduler?: HostedScheduler;
     };
 
 export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
@@ -323,7 +332,7 @@ type ConsoleHandler = (req: ConsoleRequest, res: ConsoleResponse) => void;
 
 export function providerConsole(
   options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
-): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler } {
+): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler; close: () => void } {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -357,7 +366,6 @@ export function providerConsole(
   const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...publishedFeatures] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
   const boardPages = features.has('board');
-  const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
     : (req: ConsoleRequest) =>
@@ -369,6 +377,11 @@ export function providerConsole(
             redirect: 'manual',
           }),
         );
+  if ('scheduler' in options && options.scheduler && !compose)
+    throw new Error('Expected the Compose Console, the only one that admits a single operator, to host the scheduler');
+  const scheduler =
+    local && features.has('sample-dashboard') ? options.scheduler?.(operatorGuard(origin, session)) : undefined;
+  const files = features.size ? settingsFiles(dist, local, compose, proxy, !!scheduler, features) : undefined;
   const board = local
     ? compose
       ? options.board
@@ -432,6 +445,9 @@ export function providerConsole(
       if (board.handle(req as IncomingMessage, res as ServerResponse)) return;
     }
     if (!files) return res.writeHead(404).end();
+    if (scheduler && isSchedulerRequest(path)) {
+      return scheduler.middleware(req, res, () => res.writeHead(404).end());
+    }
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
@@ -548,5 +564,5 @@ export function providerConsole(
       () => refuse('503 Service Unavailable'),
     );
   };
-  return Object.assign(withConsoleHealth(listener), { upgrade });
+  return Object.assign(withConsoleHealth(listener), { upgrade, close: () => scheduler?.close() });
 }
