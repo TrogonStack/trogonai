@@ -15,7 +15,6 @@ describe('add provider picker', () => {
       ['Anthropic', 'anthropic'],
       ['AWS Bedrock', 'bedrock'],
       ['Crusoe', 'crusoe'],
-      ['Gemini Enterprise Agent Platform', 'gemini-enterprise'],
       ['Google AI Studio', 'gemini'],
       ['Mistral AI', 'mistral'],
       ['Ollama Cloud', 'ollama-cloud'],
@@ -31,7 +30,6 @@ describe('add provider picker', () => {
       expect(within(links[index]!).getByText(label!, { exact: true })).toBeInTheDocument();
       expect(links[index]).toHaveAttribute('href', key ? `/providers/new?preset=${key}` : '/providers/new');
     });
-    expect(within(picker).getByText('Configure your Google Cloud project and location endpoint')).toBeInTheDocument();
     expect(within(picker).getByText('Configure your deployment test endpoint')).toBeInTheDocument();
   });
 

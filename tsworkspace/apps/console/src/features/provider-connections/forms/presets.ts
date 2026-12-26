@@ -171,25 +171,6 @@ export const defaultProviderPresets: readonly Preset[] = [
     providerId: 'crusoe',
     baseUrl: 'https://api.inference.crusoecloud.com/v1',
   }),
-  {
-    key: 'gemini-enterprise',
-    label: 'Gemini Enterprise Agent Platform',
-    setupHint: 'Configure your Google Cloud project and location endpoint',
-    values: {
-      providerId: 'google-vertex',
-      endpointKind: 'network',
-      baseUrl: '',
-      accessScope: ProviderAccessScope.MANAGED,
-      models: [{ ...emptyModelRow }],
-      protocols: [ProviderProtocol.GEMINI_GENERATE_CONTENT],
-      outputLimit: OpenAiOutputLimitField.UNSPECIFIED,
-      binding: {
-        ...emptyBindingValues,
-        authenticationKind: 'stored-api-key',
-        authorization: AuthorizationScheme.X_GOOG_API_KEY,
-      },
-    },
-  },
   existingPreset('gemini'),
   openAiCompatiblePreset({
     key: 'mistral',
