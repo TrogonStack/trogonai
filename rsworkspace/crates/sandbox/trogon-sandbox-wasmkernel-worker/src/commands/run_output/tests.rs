@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use trogon_sandbox_contract::LeaseError;
 use trogon_sandbox_wasmkernel_protocol::ErrorCode;
 
 use crate::commands::CommandError;
@@ -76,5 +77,8 @@ fn a_hosts_refusal_of_a_long_command_says_what_the_limit_is() {
         message: String::new(),
     };
     let denial = CommandError::from_host(refused, 14).denial();
-    assert!(denial.to_string().contains("64512 bytes"), "{denial}");
+    assert!(
+        matches!(&denial, LeaseError::InvalidSpec { reason } if reason.contains("64512 bytes")),
+        "{denial}"
+    );
 }

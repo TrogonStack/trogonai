@@ -1,5 +1,6 @@
 //! The host process of one lease: how it is started, spoken to and ended.
 
+mod host_check;
 mod host_error;
 mod host_link;
 mod host_process;

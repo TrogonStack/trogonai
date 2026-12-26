@@ -4,6 +4,7 @@ use trogon_sandbox_wasmkernel_protocol::Who;
 use crate::constants::SHORT_ANSWER_BYTES;
 use crate::files::constants::CHECKSUM;
 use crate::files::read::{Range, shell_number};
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -19,7 +20,7 @@ pub(super) async fn checksum(
     let output = lease
         .script(CHECKSUM, &args, Vec::new(), who, SHORT_ANSWER_BYTES)
         .await?;
-    let range = Range::parse(FileError::check(output, path)?.stdout)?;
+    let range = Range::parse(checked(output, path)?.stdout)?;
     let digest = String::from_utf8_lossy(&range.rest);
     let digest = digest.split(' ').next().unwrap_or_default();
     Ok(FileOpResponse::Checksum {

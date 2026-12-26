@@ -6,6 +6,7 @@ use trogon_sandbox_wasmkernel_protocol::Who;
 
 use crate::constants::SHORT_ANSWER_BYTES;
 use crate::files::constants::READ;
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -72,5 +73,5 @@ pub(super) async fn read_range(
         .unwrap_or(usize::MAX)
         .saturating_add(SHORT_ANSWER_BYTES);
     let output = lease.script(READ, &args, Vec::new(), who, most).await?;
-    Range::parse(FileError::check(output, path)?.stdout)
+    Range::parse(checked(output, path)?.stdout)
 }

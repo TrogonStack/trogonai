@@ -4,6 +4,7 @@ use crate::constants::MAX_READ_BYTES;
 use crate::files::constants::READ_WHOLE;
 use crate::files::file_path::place;
 use crate::files::read::read_range;
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -21,7 +22,7 @@ async fn read(lease: &Lease, request: &ReadFileRequest) -> Result<Vec<u8>, FileE
     let most = MAX_READ_BYTES + 1;
     let args = [path.absolute(), &most.to_string()];
     let output = lease.script(READ_WHOLE, &args, Vec::new(), who, most).await?;
-    let data = FileError::check(output, &path)?.stdout;
+    let data = checked(output, &path)?.stdout;
     if data.len() > MAX_READ_BYTES {
         return Err(FileError::TooLarge {
             path: request.path.clone(),

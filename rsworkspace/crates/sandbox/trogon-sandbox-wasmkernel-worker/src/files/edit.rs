@@ -4,6 +4,7 @@ use trogon_sandbox_wasmkernel_protocol::Who;
 
 use crate::files::constants::REPLACE;
 use crate::files::read::read_range;
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -33,6 +34,6 @@ pub(super) async fn edit(
     if size > max {
         return Err(FileOpError::too_large(format!("{} would grow past {max} bytes", path.given())).into());
     }
-    FileError::check(lease.script(REPLACE, &[path.absolute()], content, who, 0).await?, path)?;
+    checked(lease.script(REPLACE, &[path.absolute()], content, who, 0).await?, path)?;
     Ok(FileOpResponse::Edited { occurrences, size })
 }

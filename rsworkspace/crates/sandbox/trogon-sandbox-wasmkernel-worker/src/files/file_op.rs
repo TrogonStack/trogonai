@@ -12,6 +12,7 @@ use crate::files::edit::edit;
 use crate::files::file_path::place;
 use crate::files::list::{flag, list, stat};
 use crate::files::read::read;
+use crate::files::script_check::checked;
 use crate::files::write::Write;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
@@ -80,7 +81,7 @@ async fn run(lease: &Lease, request: FileOpRequest) -> Result<FileOpResponse, Fi
         FileOp::Rename { from, to, overwrite } => {
             let (from, to) = (at(&from)?.below_root()?, at(&to)?.below_root()?);
             let args = [from.absolute(), to.absolute(), flag(overwrite.overwrites())];
-            FileError::check(
+            checked(
                 lease.script(RENAME, &args, Vec::new(), who, SHORT_ANSWER_BYTES).await?,
                 &from,
             )
@@ -117,7 +118,7 @@ async fn changed(
     let output = lease
         .script(script, &[path.absolute(), flag], Vec::new(), who, SHORT_ANSWER_BYTES)
         .await?;
-    match FileError::check(output, path)?.stdout.as_slice() {
+    match checked(output, path)?.stdout.as_slice() {
         b"1\n" => Ok(FilePresence::Present),
         b"0\n" => Ok(FilePresence::Absent),
         _ => Err(FileError::Unreadable),

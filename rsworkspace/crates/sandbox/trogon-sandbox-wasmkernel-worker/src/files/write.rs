@@ -4,6 +4,7 @@ use crate::constants::SHORT_ANSWER_BYTES;
 use crate::files::constants::WRITE;
 use crate::files::list::flag;
 use crate::files::read::shell_number;
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -23,7 +24,7 @@ impl Write {
         let folder = if self.make_folders { path.folder() } else { "" };
         let offset = shell_number(self.offset);
         let args = [path.absolute(), &offset, flag(self.truncate), &mode, folder];
-        let output = FileError::check(lease.script(WRITE, &args, data, who, SHORT_ANSWER_BYTES).await?, path)?;
+        let output = checked(lease.script(WRITE, &args, data, who, SHORT_ANSWER_BYTES).await?, path)?;
         String::from_utf8_lossy(&output.stdout)
             .trim()
             .parse()

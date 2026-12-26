@@ -1,4 +1,5 @@
-use trogon_sandbox_contract::OutputStream;
+use trogon_sandbox_contract::FileOpErrorKind::*;
+use trogon_sandbox_contract::{FileOpResponse, OutputStream};
 
 use super::*;
 use crate::host::OutputSink as _;
@@ -9,7 +10,7 @@ fn response(exit_code: i32, stderr: &str) -> Result<FileOpResponse, Box<dyn std:
     let mut output = ScriptOutput::new(0);
     output.exit_code = exit_code;
     output.push(OutputStream::Stderr, stderr.as_bytes());
-    match FileError::check(output, &FilePath::new("/", "/a")?) {
+    match checked(output, &FilePath::new("/", "/a")?) {
         Ok(_) => Err("no failure".into()),
         Err(error) => Ok(error.response()),
     }
@@ -17,7 +18,6 @@ fn response(exit_code: i32, stderr: &str) -> Result<FileOpResponse, Box<dyn std:
 
 #[test]
 fn a_failed_script_becomes_the_reason_a_caller_can_act_on() -> TestResult {
-    use FileOpErrorKind::*;
     for (exit_code, stderr, expected) in [
         (EXIT_EXISTS, "", AlreadyExists),
         (EXIT_NOT_A_DIRECTORY, "", NotADirectory),

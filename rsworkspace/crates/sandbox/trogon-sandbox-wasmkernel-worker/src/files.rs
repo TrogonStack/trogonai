@@ -11,6 +11,7 @@ mod list;
 mod mode_bits;
 mod read;
 mod read_file;
+mod script_check;
 mod write;
 mod write_files;
 

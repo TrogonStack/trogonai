@@ -4,6 +4,7 @@ use trogon_sandbox_wasmkernel_protocol::Who;
 use crate::constants::MAX_LISTING_BYTES;
 use crate::files::constants::{ENTRIES, LIST};
 use crate::files::mode_bits::ModeBits;
+use crate::files::script_check::checked;
 use crate::files::{FileError, FilePath};
 use crate::lease::Lease;
 
@@ -13,7 +14,7 @@ pub(super) async fn stat(lease: &Lease, who: Who, path: &FilePath) -> Result<Fil
     let output = lease
         .script(&script, &[path.absolute()], Vec::new(), who, MAX_LISTING_BYTES)
         .await?;
-    let output = FileError::check(output, path)?;
+    let output = checked(output, path)?;
     let mut stat = entries(&output.stdout).pop().ok_or(FileError::Unreadable)?;
     stat.path = path.given().to_owned();
     stat.name = path.name().to_owned();
@@ -41,7 +42,7 @@ pub(super) async fn list(
             MAX_LISTING_BYTES,
         )
         .await?;
-    let output = FileError::check(output, path)?;
+    let output = checked(output, path)?;
     let mut entries = entries(&output.stdout);
     let more = entries.len() > max || output.stdout_cut;
     entries.truncate(max);

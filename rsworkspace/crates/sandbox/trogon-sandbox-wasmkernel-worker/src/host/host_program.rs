@@ -6,8 +6,6 @@ use tokio::process::Command;
 use trogon_sandbox_contract::{Digest, DomainPattern};
 
 use crate::constants::{START_LIMIT, UNCUT_OUTPUT_BYTES};
-use crate::host::HostError;
-use crate::host::host_report::HostReport;
 
 /// The host binary and the options every host of this worker starts with. Options named after a wasmkernel config key
 /// set that key.
@@ -44,22 +42,9 @@ impl HostProgram {
         START_LIMIT + Duration::from_secs(self.prepare_time_limit_seconds)
     }
 
-    /// Has the host start a sandbox with these options, run a command and take a snapshot. This also builds the base
-    /// every lease starts from.
-    pub async fn check(&self) -> Result<(), HostError> {
-        let mut command = self.command();
-        command.arg("--doctor").stdin(Stdio::null());
-        let output = tokio::time::timeout(self.start_limit(), command.output())
-            .await
-            .map_err(|_| HostError::NotReady)?
-            .map_err(HostError::Spawn)?;
-        let report: HostReport = serde_json::from_slice(&output.stdout).map_err(|_| HostError::NoReport)?;
-        report.check(self, output.status)
-    }
-
     /// The variables of the worker can hold credentials, so a host gets none. A process group of its own keeps a
     /// Ctrl-C at the worker's terminal from ending the hosts before the worker has.
-    fn command(&self) -> Command {
+    pub(super) fn command(&self) -> Command {
         let mut command = Command::new(&self.binary);
         command
             .env_clear()
