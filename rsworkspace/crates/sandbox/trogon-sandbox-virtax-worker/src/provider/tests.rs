@@ -1,15 +1,15 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use serde_json::json;
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseError, NetworkPolicy, SandboxSpec};
 
 use super::*;
+use crate::test_executable::write_executable;
 
 fn worker(state: &Path) -> anyhow::Result<Provider> {
     let vx_path = state.join("vx");
-    fs::write(
+    write_executable(
         &vx_path,
         r#"#!/bin/sh
 cd "${0%/*}" || exit 2
@@ -38,7 +38,6 @@ case "$1 $2" in
 esac
 "#,
     )?;
-    fs::set_permissions(&vx_path, fs::Permissions::from_mode(0o700))?;
     let api = "https://api.virtax.example".to_owned();
     let vx = Vx::new(vx_path.clone(), api.clone(), "fixture".to_owned())?;
     Provider::new(
