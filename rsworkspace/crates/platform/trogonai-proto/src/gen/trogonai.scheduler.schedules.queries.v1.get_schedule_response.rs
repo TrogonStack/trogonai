@@ -12,10 +12,26 @@ pub struct GetScheduleResponse {
         ScheduleSummary,
         ::buffa::Inline<ScheduleSummary>,
     >,
+    /// Static payload and headers recorded at creation. Only this lookup returns
+    /// them, so lists stay small. Absent in replies from schedulers that predate
+    /// this field.
+    ///
+    /// Field 2: `message`
+    #[serde(
+        rename = "message",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub message: ::buffa::MessageField<
+        super::super::v1::Message,
+        ::buffa::Inline<super::super::v1::Message>,
+    >,
 }
 impl ::core::fmt::Debug for GetScheduleResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("GetScheduleResponse").field("schedule", &self.schedule).finish()
+        f.debug_struct("GetScheduleResponse")
+            .field("schedule", &self.schedule)
+            .field("message", &self.message)
+            .finish()
     }
 }
 impl GetScheduleResponse {
@@ -53,6 +69,14 @@ impl ::buffa::Message for GetScheduleResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.message.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.message.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -69,6 +93,14 @@ impl ::buffa::Message for GetScheduleResponse {
                 buf,
             );
             self.schedule.write_to(__cache, buf);
+        }
+        if self.message.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.message.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -93,6 +125,17 @@ impl ::buffa::Message for GetScheduleResponse {
                     ctx,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.message.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -101,6 +144,7 @@ impl ::buffa::Message for GetScheduleResponse {
     }
     fn clear(&mut self) {
         self.schedule = ::buffa::MessageField::none();
+        self.message = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetScheduleResponse {

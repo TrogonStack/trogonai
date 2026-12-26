@@ -3,8 +3,13 @@ edition = "2024";
 package trogonai.scheduler.schedules.queries.v1;
 
 import "trogonai/scheduler/schedules/queries/v1/schedule_summary.proto";
+import "trogonai/scheduler/schedules/v1/message.proto";
 
 // A missing schedule and another principal's schedule both yield NOT_FOUND.
 message GetScheduleResponse {
   ScheduleSummary schedule = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Static payload and headers recorded at creation. Only this lookup returns
+  // them, so lists stay small. Absent in replies from schedulers that predate
+  // this field.
+  trogonai.scheduler.schedules.v1.Message message = 2;
 }
