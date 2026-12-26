@@ -145,6 +145,7 @@ export const boardMethods = [
   'ListThreads',
   'GetThread',
   'ListTasks',
+  'GetBoardAgents',
   'ChangeTask',
   'CompleteTaskWithArtifacts',
   'CreatePlan',

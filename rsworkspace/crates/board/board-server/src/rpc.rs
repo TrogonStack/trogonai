@@ -14,6 +14,7 @@ use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
+mod agents;
 mod collaboration;
 mod connector_sources;
 mod enqueue;
@@ -79,6 +80,9 @@ fn invalid(message: impl ToString) -> ConnectError {
 fn can_read_board_itself(board: &b::Board, access: &b::AccessContext) -> bool {
     board.resolve_board(access).permissions.contains(&b::Permission::Read)
 }
+fn can_read(board: &b::Board, access: &b::AccessContext, path: &b::ChannelPath) -> bool {
+    board.resolve(access, path).permissions.contains(&b::Permission::Read)
+}
 /// The channels the caller can read.
 fn readable_channels<'a>(
     board: &'a b::Board,
@@ -87,7 +91,7 @@ fn readable_channels<'a>(
     board
         .channels()
         .iter()
-        .filter(move |path| board.resolve(access, path).permissions.contains(&b::Permission::Read))
+        .filter(move |path| can_read(board, access, path))
 }
 fn missing(message: &'static str) -> ConnectError {
     ConnectError::new(ErrorCode::NotFound, message)
@@ -1735,7 +1739,7 @@ impl Gateway {
             .claim_next_checked(&p.board_id, &req, || async {
                 let refreshed = self.caller(&ctx, &p.board_id).await?;
                 anyhow::ensure!(refreshed.actor() == req.actor, denied());
-                Ok(refreshed.access)
+                Ok(refreshed)
             })
             .await
             .map_err(service_error)?
