@@ -651,6 +651,15 @@ sys.stdout.write(json.dumps(route))
         self.add_fallback_pulls([self.associated_pull(head_repo=FORK)])
         self.assert_check('success', 'validate=success')
 
+    def test_fork_pull_request_lookup_keeps_a_slashed_branch_literal(self):
+        # Real branches look like fix/..., so the head= query must keep both
+        # the owner separator and the branch's slash unescaped.
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, head_branch='fix/change',
+                      base_sha=MAIN, main_sha=MAIN, pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(head_repo=FORK)], branch='fix/change')
+        self.assert_check('success', 'validate=success')
+
     def test_fork_pull_request_found_only_closed_is_not_gated(self):
         # A closed or merged fork pull request no longer gates a merge, so its
         # run reports without the stale-base gate, as for a same-repo one.
