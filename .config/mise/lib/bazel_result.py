@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import urllib.parse
 
 WORKFLOW = '.github/workflows/ci-bazel.yml'
 CHECK_NAME = 'Bazel result'
@@ -190,19 +191,35 @@ def pull_request_base(github, run, associated=None):
     # from the commit association instead of treating the run as fresh.
     if associated is None:
         associated = github.list_pages(f'/commits/{head_sha}/pulls')
-    matching = []
-    for pr in associated:
-        require(isinstance(pr, dict))
-        head, base = pr.get('head'), pr.get('base')
-        if not isinstance(head, dict) or not isinstance(base, dict):
-            continue
-        if head.get('sha') != head_sha:
-            continue
-        if repository(head['repo']) != head_repository:
-            continue
-        if repository(base['repo']) != (github.repo_id, github.repo):
-            continue
-        matching.append(pr)
+
+    def matching_pulls(rows):
+        matching = []
+        for pr in rows:
+            require(isinstance(pr, dict))
+            head, base = pr.get('head'), pr.get('base')
+            if not isinstance(head, dict) or not isinstance(base, dict):
+                continue
+            if head.get('sha') != head_sha:
+                continue
+            if repository(head['repo']) != head_repository:
+                continue
+            if repository(base['repo']) != (github.repo_id, github.repo):
+                continue
+            matching.append(pr)
+        return matching
+
+    matching = matching_pulls(associated)
+    if not matching and head_repository != (github.repo_id, github.repo):
+        # A commit that exists only in a fork is not associated with its pull
+        # request by the commit pulls endpoint. Look the pull request up by
+        # fork owner and branch instead, keeping the same strict checks. Closed
+        # pull requests are included so a closed or merged one takes the same
+        # path below, and finding none still fails closed.
+        branch = run.get('head_branch')
+        require(isinstance(branch, str) and 0 < len(branch) <= 1024)
+        owner = head_repository[1].split('/', 1)[0]
+        head = urllib.parse.quote(f'{owner}:{branch}', safe=':/')
+        matching = matching_pulls(github.list_pages(f'/pulls?state=all&head={head}'))
     open_pulls = [pr for pr in matching if pr.get('state') == 'open']
     if not open_pulls:
         # A closed or merged pull request no longer gates a merge. A missing

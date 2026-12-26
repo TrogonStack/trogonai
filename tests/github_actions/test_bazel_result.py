@@ -640,6 +640,66 @@ sys.stdout.write(json.dumps(route))
         self.add_associated_pulls([self.associated_pull(head_repo=FORK)])
         self.assert_check('success', 'validate=success')
 
+    def add_fallback_pulls(self, rows, owner='contributor', branch='change'):
+        endpoint = PREFIX + f'/pulls?state=all&head={owner}:{branch}&per_page=100&page=1'
+        self.routes[endpoint] = rows
+
+    def test_fork_pull_request_without_commit_association_uses_branch_lookup(self):
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, base_sha=MAIN, main_sha=MAIN,
+                      pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(head_repo=FORK)])
+        self.assert_check('success', 'validate=success')
+
+    def test_fork_pull_request_lookup_keeps_a_slashed_branch_literal(self):
+        # Real branches look like fix/..., so the head= query must keep both
+        # the owner separator and the branch's slash unescaped.
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, head_branch='fix/change',
+                      base_sha=MAIN, main_sha=MAIN, pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(head_repo=FORK)], branch='fix/change')
+        self.assert_check('success', 'validate=success')
+
+    def test_fork_pull_request_found_only_closed_is_not_gated(self):
+        # A closed or merged fork pull request no longer gates a merge, so its
+        # run reports without the stale-base gate, as for a same-repo one.
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, base_sha=MAIN, main_sha=NEW_MAIN,
+                      pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(head_repo=FORK, state='closed')])
+        self.assert_check('success', 'validate=success')
+
+    def test_fork_pull_request_with_no_pull_found_refuses(self):
+        # Finding no pull request at all is malformed and fails closed, so a
+        # lookup miss can never skip the stale-base gate.
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, base_sha=MAIN, main_sha=NEW_MAIN,
+                      pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.requests(), [])
+        self.assertIn('refused', result.stderr)
+
+    def test_fork_pull_request_fallback_with_two_open_pulls_refuses(self):
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(number=7, head_repo=FORK),
+                                 self.associated_pull(number=8, head_repo=FORK)])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.requests(), [])
+        self.assertIn('refused', result.stderr)
+
+    def test_fork_pull_request_fallback_with_head_sha_mismatch_refuses(self):
+        self.scenario(jobs=fast_jobs(), head_repository=FORK, pull_requests=[])
+        self.add_associated_pulls([])
+        self.add_fallback_pulls([self.associated_pull(head='d' * 40, head_repo=FORK)])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.requests(), [])
+        self.assertIn('refused', result.stderr)
+
     def test_pull_request_run_targeting_another_base_branch_is_not_gated(self):
         self.scenario(jobs=fast_jobs(), base_ref='release', base_sha=MAIN, main_sha=NEW_MAIN)
         self.assert_check('success', 'validate=success')
