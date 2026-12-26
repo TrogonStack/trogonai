@@ -17,6 +17,7 @@ const details = new Set(['environments', 'projects', 'providers', 'schedules', '
 const keySections = new Set(['backends', 'keys', 'migrations']);
 const boardSections = new Set([
   'issues',
+  'agents',
   'inbox',
   'triage',
   'insights',
