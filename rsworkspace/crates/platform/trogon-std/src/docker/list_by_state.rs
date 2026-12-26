@@ -25,9 +25,14 @@ pub fn is_absent_state_refusal_message(state: &str, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     ENGINE_SPECIFIC_STATES.contains(&state)
         && message.contains(state)
-        && ["unknown container state", "invalid argument", "invalid filter"]
-            .iter()
-            .any(|refusal| message.contains(refusal))
+        && [
+            "unknown container state",
+            "invalid argument",
+            "invalid filter",
+            "invalid value for state",
+        ]
+        .iter()
+        .any(|refusal| message.contains(refusal))
 }
 
 /// Lists every container matching `filters`, running or not, by asking `list` for one state at a time.

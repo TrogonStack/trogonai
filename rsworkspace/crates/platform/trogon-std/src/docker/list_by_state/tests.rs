@@ -124,6 +124,7 @@ async fn a_listing_completes_on_docker_which_has_no_stopping_state() {
         "invalid filter 'status=stopping': invalid value for state (stopping): must be one of created, running, \
          paused, restarting, removing, exited, dead",
         "invalid filter 'status=stopping'",
+        "invalid value for state (stopping): must be one of created, running, paused, restarting, removing, exited, dead",
     ] {
         let docker = |options: Option<ListContainersOptions>| async move {
             match requested_statuses(&options).first().map(String::as_str) {
@@ -137,6 +138,23 @@ async fn a_listing_completes_on_docker_which_has_no_stopping_state() {
         let ids: Vec<_> = listed.into_iter().filter_map(|container| container.id).collect();
         assert_eq!(ids, ["alive", "dead"]);
     }
+}
+
+#[tokio::test]
+async fn a_listing_completes_on_docker_state_value_refusal_without_filter_prefix() {
+    let docker = |options: Option<ListContainersOptions>| async move {
+        match requested_statuses(&options).first().map(String::as_str) {
+            Some("stopping") => Err(answered(
+                400,
+                "invalid value for state (stopping): must be one of created, running, paused, restarting, removing, exited, dead",
+            )),
+            Some("running") => Ok(vec![summary("alive")]),
+            _ => Ok(vec![]),
+        }
+    };
+    let listed = list_by_state(&HashMap::new(), docker).await.expect("list");
+    let ids: Vec<_> = listed.into_iter().filter_map(|container| container.id).collect();
+    assert_eq!(ids, ["alive"]);
 }
 
 #[tokio::test]
