@@ -59,7 +59,7 @@ fn view() -> projections_v1::ScheduleProjection {
 fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
     trogonai_proto::google::r#type::TimeZone {
         id: id.to_string(),
-        ..Default::default()
+        version: "2025b".to_string(),
     }
 }
 
@@ -141,9 +141,14 @@ fn decodes_cron_schedule_with_timezone() {
         .into(),
     );
     match schedule_from_view(&view).unwrap().schedule {
-        ScheduleEventSchedule::Cron { expr, timezone } => {
+        ScheduleEventSchedule::Cron {
+            expr,
+            timezone,
+            timezone_version,
+        } => {
             assert_eq!(expr, "0 * * * *");
             assert_eq!(timezone.as_deref(), Some("UTC"));
+            assert_eq!(timezone_version.as_deref(), Some("2025b"));
         }
         other => panic!("expected cron, got {other:?}"),
     }

@@ -1,4 +1,7 @@
+use buffa::MessageField;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use trogonai_proto::content::v1alpha1::Content;
+use trogonai_proto::scheduler::schedules::v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MessageHeadersError {
@@ -141,6 +144,26 @@ impl MessageContent {
 
     pub fn into_string(self) -> String {
         self.body
+    }
+}
+
+impl From<&MessageEnvelope> for v1::Message {
+    fn from(value: &MessageEnvelope) -> Self {
+        Self {
+            content: MessageField::some(Content {
+                content_type: value.content.content_type.clone(),
+                data: value.content.as_slice().to_vec(),
+            }),
+            headers: value
+                .headers
+                .as_slice()
+                .iter()
+                .map(|(name, value)| v1::Header {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+        }
     }
 }
 

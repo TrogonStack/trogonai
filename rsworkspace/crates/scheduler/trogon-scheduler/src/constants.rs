@@ -103,6 +103,10 @@ pub(crate) const MISSING_CHECKPOINT_DELIVERY_CEILING: i64 = 120;
 // execution::execution_schedules
 pub(crate) const NATS_MSG_ID_HEADER: &str = "Nats-Msg-Id";
 
+// query_host
+#[cfg(feature = "command-host")]
+pub(crate) const QUERY_CONCURRENCY: usize = 8;
+
 // projections::schedules::storage
 /// KV bucket holding the schedules read model.
 pub const SCHEDULES_BUCKET: &str = "scheduler_schedules";

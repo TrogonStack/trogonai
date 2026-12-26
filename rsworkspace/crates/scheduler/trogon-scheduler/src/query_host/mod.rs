@@ -1,26 +1,28 @@
-//! Read-only schedule timing over the same principal-scoped NATS binding as commands.
+//! Read-only schedules over the same principal-scoped NATS binding as commands.
 
 use std::sync::Arc;
 
-use async_nats::{Client, Subscriber, client::PublishErrorKind, jetstream::kv};
+use async_nats::{Client, Message, Subscriber, client::PublishErrorKind};
 use buffa::{Message as _, MessageField};
 use buffa_types::google::protobuf::Any;
-use futures::{StreamExt, future::BoxFuture};
+use futures::{StreamExt, TryStreamExt, future::BoxFuture};
 use trogon_decider_nats_server::{
     QueryDispatcher, QueryEndpoint, QueryEndpointError, QueryHandler, QueryReply, QueryRequest, SubjectPrefix,
     TenantPosition,
 };
 use trogon_decider_runtime::CommandPrincipal;
-use trogonai_proto::convert::timestamp_from_datetime;
+use trogonai_proto::convert::{DurationConversionError, timestamp_from_datetime};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_proto::scheduler::schedules::queries_v1::{
     GetScheduleRequest, GetScheduleResponse, ListSchedulesRequest, ListSchedulesResponse, ScheduleSummary,
 };
 
-use crate::{
-    GetSchedule, Schedule, ScheduleEventSchedule, ScheduleId, ScheduleOwner, SchedulerError, get_schedule_for_owner,
-    list_schedules_for_owner,
-};
+use crate::constants::QUERY_CONCURRENCY;
+use crate::{GetSchedule, Schedule, ScheduleEventSchedule, ScheduleId, ScheduleOwner, v1};
+
+mod schedule_read_model;
+
+pub use schedule_read_model::ScheduleReadModel;
 
 /// Failures binding a query endpoint or sending its reply.
 #[derive(Debug, thiserror::Error)]
@@ -33,7 +35,7 @@ pub enum QueryHostError {
     Publish(#[from] async_nats::PublishError),
 }
 
-/// Owner-scoped GetSchedule and ListSchedules requests over the KV read model.
+/// Owner-scoped GetSchedule and ListSchedules requests over a [`ScheduleReadModel`].
 pub struct ScheduleQueryHost {
     client: Client,
     get: Subscription,
@@ -44,9 +46,14 @@ impl ScheduleQueryHost {
     /// Subscribe to both methods under the command host's prefix.
     /// The tenant account must restrict each caller's publish permissions to
     /// its own `{prefix}.{kind}.{id}.ScheduleQueryService` methods.
-    pub async fn subscribe(client: Client, prefix: SubjectPrefix, bucket: kv::Store) -> Result<Self, QueryHostError> {
-        let get = Subscription::bind(&client, prefix.clone(), bucket.clone(), Method::Get).await?;
-        let list = Subscription::bind(&client, prefix, bucket, Method::List).await?;
+    pub async fn subscribe(
+        client: Client,
+        prefix: SubjectPrefix,
+        read_model: impl Into<ScheduleReadModel>,
+    ) -> Result<Self, QueryHostError> {
+        let read_model = read_model.into();
+        let get = Subscription::bind(&client, prefix.clone(), read_model.clone(), Method::Get).await?;
+        let list = Subscription::bind(&client, prefix, read_model, Method::List).await?;
         Ok(Self { client, get, list })
     }
 
@@ -68,7 +75,7 @@ impl Subscription {
     async fn bind(
         client: &Client,
         prefix: SubjectPrefix,
-        bucket: kv::Store,
+        read_model: ScheduleReadModel,
         method: Method,
     ) -> Result<Self, QueryHostError> {
         let name = match method {
@@ -81,38 +88,45 @@ impl Subscription {
             .await?;
         let dispatcher = QueryDispatcher::new(Arc::new(Handler {
             endpoint,
-            bucket,
+            read_model,
             method,
         }));
         Ok(Self { messages, dispatcher })
     }
 
-    async fn serve(mut self, client: &Client) -> Result<(), QueryHostError> {
-        while let Some(message) = self.messages.next().await {
-            let Some(inbox) = message.reply else { continue };
-            let reply = self
-                .dispatcher
-                .dispatch(message.subject.as_str(), &message.payload, message.headers.as_ref())
-                .await;
-            if let Err(error) = client
-                .publish_with_headers(inbox.clone(), reply.headers(), reply.into_body().into())
-                .await
-            {
-                if error.kind() != PublishErrorKind::MaxPayloadExceeded {
-                    return Err(error.into());
-                }
-                let reply = refusal(
-                    Code::RESOURCE_EXHAUSTED,
-                    "SCHEDULE_REPLY_TOO_LARGE",
-                    "schedule reply exceeds the NATS payload limit",
-                );
-                client
-                    .publish_with_headers(inbox, reply.headers(), reply.into_body().into())
-                    .await?;
-            }
-        }
-        Ok(())
+    /// Answers several requests at once, so callers do not queue behind one
+    /// that is waiting for an unreachable read model.
+    async fn serve(self, client: &Client) -> Result<(), QueryHostError> {
+        let dispatcher = &self.dispatcher;
+        self.messages
+            .map(Ok)
+            .try_for_each_concurrent(QUERY_CONCURRENCY, |message| answer(client, dispatcher, message))
+            .await
     }
+}
+
+async fn answer(client: &Client, dispatcher: &QueryDispatcher, message: Message) -> Result<(), QueryHostError> {
+    let Some(inbox) = message.reply else { return Ok(()) };
+    let reply = dispatcher
+        .dispatch(message.subject.as_str(), &message.payload, message.headers.as_ref())
+        .await;
+    if let Err(error) = client
+        .publish_with_headers(inbox.clone(), reply.headers(), reply.into_body().into())
+        .await
+    {
+        if error.kind() != PublishErrorKind::MaxPayloadExceeded {
+            return Err(error.into());
+        }
+        let reply = refusal(
+            Code::RESOURCE_EXHAUSTED,
+            "SCHEDULE_REPLY_TOO_LARGE",
+            "schedule reply exceeds the NATS payload limit",
+        );
+        client
+            .publish_with_headers(inbox, reply.headers(), reply.into_body().into())
+            .await?;
+    }
+    Ok(())
 }
 
 enum Method {
@@ -122,7 +136,7 @@ enum Method {
 
 struct Handler {
     endpoint: QueryEndpoint,
-    bucket: kv::Store,
+    read_model: ScheduleReadModel,
     method: Method,
 }
 
@@ -144,11 +158,14 @@ impl QueryHandler for Handler {
                         Ok(id) => id,
                         Err(error) => return QueryReply::invalid_request(&error),
                     };
-                    match get_schedule_for_owner(&self.bucket, owner, GetSchedule::new(id)).await {
-                        Ok(Some(row)) => QueryReply::response(&GetScheduleResponse {
-                            schedule: MessageField::some(summary(row)),
-                            ..GetScheduleResponse::default()
-                        }),
+                    match self.read_model.get(owner, GetSchedule::new(id)).await {
+                        Ok(Some(row)) => match summary(&row) {
+                            Ok(summary) => QueryReply::response(&GetScheduleResponse {
+                                schedule: MessageField::some(summary),
+                                message: MessageField::some(v1::Message::from(&row.message)),
+                            }),
+                            Err(error) => unavailable(error),
+                        },
                         Ok(None) => refusal(Code::NOT_FOUND, "SCHEDULE_NOT_FOUND", "schedule not found"),
                         Err(error) => unavailable(error),
                     }
@@ -157,9 +174,9 @@ impl QueryHandler for Handler {
                     if let Err(error) = ListSchedulesRequest::decode_from_slice(request.payload()) {
                         return QueryReply::invalid_request(&error);
                     }
-                    match list_schedules_for_owner(&self.bucket, owner).await {
+                    match self.read_model.list(owner).await {
                         Ok(rows) => QueryReply::response(&ListSchedulesResponse {
-                            schedules: rows.into_iter().map(summary).collect(),
+                            schedules: rows.iter().filter_map(listed).collect(),
                         }),
                         Err(error) => unavailable(error),
                     }
@@ -169,10 +186,11 @@ impl QueryHandler for Handler {
     }
 }
 
-fn summary(row: Schedule) -> ScheduleSummary {
-    ScheduleSummary {
+/// The list view of a schedule, which leaves the message payload and headers to `GetSchedule`.
+fn summary(row: &Schedule) -> Result<ScheduleSummary, DurationConversionError> {
+    Ok(ScheduleSummary {
         enabled: row.is_enabled(),
-        schedule_id: row.id,
+        schedule_id: row.id.clone(),
         completed: row.completed,
         next_occurrence_at: row.next_occurrence_at.as_ref().map(timestamp_from_datetime).into(),
         last_occurrence_at: row.last_occurrence_at.as_ref().map(timestamp_from_datetime).into(),
@@ -180,11 +198,19 @@ fn summary(row: Schedule) -> ScheduleSummary {
             ScheduleEventSchedule::Every { starts_at, .. } => starts_at.as_ref().map(timestamp_from_datetime).into(),
             _ => Default::default(),
         },
-        ..ScheduleSummary::default()
-    }
+        schedule: MessageField::some(v1::Schedule::try_from(row)?),
+        delivery: MessageField::some(v1::Delivery::try_from(&row.delivery)?),
+    })
 }
 
-fn unavailable(error: SchedulerError) -> QueryReply {
+/// One unreadable schedule must not hide the others in a list.
+fn listed(row: &Schedule) -> Option<ScheduleSummary> {
+    summary(row)
+        .inspect_err(|error| tracing::warn!(schedule_id = %row.id, %error, "skipping unreadable schedule during list"))
+        .ok()
+}
+
+fn unavailable(error: impl std::error::Error) -> QueryReply {
     tracing::warn!(%error, "failed to read schedule projection");
     refusal(
         Code::UNAVAILABLE,

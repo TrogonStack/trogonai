@@ -406,6 +406,7 @@ async fn event_store_rebuilds_current_state_for_new_client() {
     let expected_schedule = ScheduleEventSchedule::Cron {
         expr: "*/5 * * * * *".to_string(),
         timezone: Some("UTC".to_string()),
+        timezone_version: Some(chrono_tz::IANA_TZDB_VERSION.to_string()),
     };
 
     CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
