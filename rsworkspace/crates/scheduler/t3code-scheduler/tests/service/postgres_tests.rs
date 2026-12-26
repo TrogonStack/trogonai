@@ -7,6 +7,7 @@ use futures::StreamExt;
 use testcontainers_modules::{postgres::Postgres, testcontainers::ContainerAsync};
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
+use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::commands::domain::ScheduleId;
 use trogon_scheduler::{PostgresSchedulesProjection, PostgresUrl, ScheduleOwner, v1};
@@ -40,7 +41,6 @@ async fn start(server: &JetStreamTestServer, database: &ContainerAsync<Postgres>
 }
 
 fn alice(number: u64) -> ScheduleId {
-    use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
     ScheduleOwner::from_principal(&CommandPrincipal::new(
         PrincipalKind::Agent,
         PrincipalId::new("alice").unwrap(),
