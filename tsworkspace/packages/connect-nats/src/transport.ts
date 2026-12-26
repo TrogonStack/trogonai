@@ -1,13 +1,12 @@
 import type { DescMessage, DescMethod, MessageShape } from '@bufbuild/protobuf';
 import { Code, ConnectError, createContextValues, type Interceptor, type Transport } from '@connectrpc/connect';
 import { runStreamingCall, runUnaryCall, untilFirst } from '@connectrpc/connect/protocol';
-import { Match } from '@nats-io/nats-core';
 
 import { remainingTimeout } from './deadline.js';
 import { type InboxOptions, monitorConnection, replies } from './inbox.js';
-import { readTrailers } from './metadata.js';
-import { resolveSubject, type RoutingOptions, selectEncoding, validateSubject } from './routing.js';
-import { decode, encode, type Encoding, fromNatsHeaders, readError, toNatsHeaders, type WireOptions } from './wire.js';
+import { Metadata } from './metadata.js';
+import { createMethodResolver, type PreparedMethod, type RoutingOptions, validateSubject } from './routing.js';
+import { decode, encode, type Encoding, readError, type WireOptions } from './wire.js';
 
 export interface NatsTransportOptions extends InboxOptions, RoutingOptions, WireOptions {
   /** Default deadline in milliseconds. Per-call timeouts take precedence. Defaults to 30 seconds. */
@@ -42,55 +41,50 @@ async function singleRequest<T>(input: AsyncIterable<T>, signal: AbortSignal): P
   }
 }
 
-function metadata(target: Headers, source: Headers) {
-  source.forEach((value, name) => target.set(name, value));
+interface TransportConfig extends InboxOptions, WireOptions {
+  readonly metadata: Metadata;
 }
 
 async function* exchange<I extends DescMessage, O extends DescMessage>(
-  options: NatsTransportOptions,
+  options: TransportConfig,
   {
     method: rpc,
     signal,
     header: requestHeader,
   }: { method: DescMethod & { input: I; output: O }; signal: AbortSignal; header: Headers },
   request: MessageShape<I>,
-  subject: string,
+  { subject, encoding }: PreparedMethod,
   deadline: number,
   { header, trailer }: { header: Headers; trailer: Headers },
 ): AsyncGenerator<MessageShape<O>> {
   const stream = rpc.methodKind === 'server_streaming';
-  const encoding = selectEncoding(rpc.parent, options.encoding);
-  const headers = toNatsHeaders(requestHeader, options);
-  headers.set('Content-Type', encoding);
-  const data = encode(rpc.input, request, encoding, options.registry);
-  headers.set('grpc-timeout', remainingTimeout(deadline));
+  const outgoing = options.metadata.toNats(requestHeader);
+  outgoing.set('Content-Type', encoding);
+  const payload = encode(rpc.input, request, encoding, options.registry);
+  outgoing.set('grpc-timeout', remainingTimeout(deadline));
   let first = true;
-  for await (const msg of replies(options, subject, data, headers, signal, stream)) {
-    const fault = readError(msg.headers, msg.data, encoding, options);
-    if (fault) throw fault;
-    if (msg.headers?.hasError) {
-      throw new ConnectError(msg.headers.code === 503 ? 'No NATS responders' : 'NATS request failed', Code.Unavailable);
+  for await (const reply of replies(options, subject, payload, outgoing, signal, stream)) {
+    const { headers, data, status, failed, contentType } = reply;
+    if (failed) {
+      const fault = readError(headers, data, encoding, options);
+      if (fault) throw fault;
+      throw new ConnectError(headers?.code === 503 ? 'No NATS responders' : 'NATS request failed', Code.Unavailable);
     }
-    const status = msg.headers?.values('grpc-status', Match.IgnoreCase) ?? [];
-    if (first) {
-      metadata(header, fromNatsHeaders(msg.headers, options));
-      if (!stream || status.length) metadata(trailer, readTrailers(msg.headers, options));
-    }
-    if (status.length) {
-      if (!stream || status.length !== 1 || status[0] !== '0' || msg.data.length !== 0) {
+    const terminal = status !== undefined;
+    if (first) options.metadata.fromNats(headers, header, !stream || terminal ? trailer : undefined);
+    if (terminal) {
+      if (!stream || status !== '0' || data.length !== 0) {
         throw new ConnectError('Invalid NATS stream terminator', Code.DataLoss);
       }
-      if (!first) metadata(trailer, fromNatsHeaders(msg.headers, options));
+      if (!first) options.metadata.fromNats(headers, trailer);
       return;
     }
-    const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
-    const type = types[0]?.toLowerCase() ?? 'application/protobuf';
-    if (types.length > 1 || type !== encoding) {
+    if (contentType !== encoding) {
       throw new ConnectError('Unexpected NATS response content type', Code.DataLoss);
     }
     let item;
     try {
-      item = decode(rpc.output, msg.data, encoding, options.registry);
+      item = decode(rpc.output, data, encoding, options.registry);
     } catch (cause) {
       throw new ConnectError('Malformed NATS response', Code.DataLoss, undefined, undefined, cause);
     }
@@ -103,6 +97,10 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
 
 /** Use with Connect's createClient. The caller owns the connection and its credentials. */
 export function createNatsTransport(options: NatsTransportOptions): Transport {
+  return prepareTransport(options).transport;
+}
+
+export function prepareTransport(options: NatsTransportOptions, methods: readonly DescMethod[] = []) {
   const { interceptors, timeoutMs = 30_000, maxPendingMessages = 256 } = options;
   validateTimeout(timeoutMs);
   if (!Number.isSafeInteger(maxPendingMessages) || maxPendingMessages < 1) {
@@ -110,21 +108,21 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
   }
   if (options.inboxPrefix !== undefined)
     validateSubject(options.inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
-  monitorConnection(options.connection);
+  const config = {
+    ...options,
+    subjectLimits: { ...options.subjectLimits },
+    allowedHeaders: options.allowedHeaders?.slice(),
+    metadata: new Metadata(options.allowedHeaders),
+  };
   const routes = new Map<string, DescMethod>();
-  function route(method: DescMethod) {
-    const subject = resolveSubject(method, options);
-    const previous = routes.get(subject);
-    if (previous && previous !== method)
-      throw new ConnectError(`NATS subject collision on ${subject}`, Code.InvalidArgument);
-    routes.set(subject, method);
-    return subject;
-  }
+  const route = createMethodResolver(config, config.encoding, routes);
+  for (const method of methods) route(method);
+  monitorConnection(config.connection);
 
-  return {
+  const transport: Transport = {
     async unary(method, signal, timeout, headers, input, contextValues = createContextValues()) {
       if (method.methodKind !== 'unary') throw new ConnectError('Expected a unary RPC', Code.Unimplemented);
-      const subject = route(method);
+      const prepared = route(method);
       const ms = validateTimeout(timeout ?? timeoutMs);
       const deadline = performance.now() + ms;
       return runUnaryCall({
@@ -135,7 +133,7 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
           stream: false,
           method,
           service: method.parent,
-          url: `nats:///${subject}`,
+          url: prepared.url,
           requestMethod: 'PUB',
           header: new Headers(headers),
           message: input,
@@ -143,7 +141,7 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
         },
         next: async (req) => {
           const response = { method, service: method.parent, header: new Headers(), trailer: new Headers() };
-          for await (const message of exchange(options, req, req.message, subject, deadline, response)) {
+          for await (const message of exchange(config, req, req.message, prepared, deadline, response)) {
             return { ...response, stream: false, message };
           }
           throw new ConnectError('Missing unary reply', Code.DataLoss);
@@ -155,7 +153,7 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
       if (method.methodKind !== 'server_streaming') {
         throw new ConnectError('NATS requires a single request message', Code.Unimplemented);
       }
-      const subject = route(method);
+      const prepared = route(method);
       const ms = validateTimeout(timeout ?? timeoutMs);
       const deadline = performance.now() + ms;
       return runStreamingCall({
@@ -166,7 +164,7 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
           stream: true,
           method,
           service: method.parent,
-          url: `nats:///${subject}`,
+          url: prepared.url,
           requestMethod: 'PUB',
           header: new Headers(headers),
           message: input,
@@ -175,10 +173,11 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
         next: async (req) => {
           const request = await singleRequest(req.message, req.signal);
           const response = { method, service: method.parent, header: new Headers(), trailer: new Headers() };
-          const message = await untilFirst(exchange(options, req, request, subject, deadline, response));
+          const message = await untilFirst(exchange(config, req, request, prepared, deadline, response));
           return { ...response, stream: true, message };
         },
       });
     },
   };
+  return { transport, routes, metadata: config.metadata };
 }

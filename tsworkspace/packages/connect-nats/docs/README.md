@@ -17,3 +17,4 @@
 ## Explanation
 
 - [How an RPC name becomes a NATS subject](explanation/subject-names.md)
+- [When the transport prepares a method](explanation/rpc-lifecycle.md)

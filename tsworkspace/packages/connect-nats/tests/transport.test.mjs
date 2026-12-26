@@ -8,7 +8,7 @@ import { createAsyncIterable } from '@connectrpc/connect/protocol';
 import { headers, Match } from '@nats-io/nats-core';
 import { createNatsTransport } from '@trogonstack/connect-nats';
 
-import { echo, fixture } from './fixture.mjs';
+import { echo, fixture, trackOptionReads } from './fixture.mjs';
 import { startNats } from './server.mjs';
 
 const watch = 'example.echo.v1.Watch';
@@ -101,6 +101,52 @@ for (const websocket of [false, true]) {
   });
 }
 
+test('repeat unary and streaming calls reuse prepared methods with fresh request headers', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture();
+  const client = createClient(descriptor, createNatsTransport({ connection, allowedHeaders: ['X-Trace'] }));
+  respond(connection, 'echo.say', (msg) => msg.respond(body(msg.headers.get('x-trace'))));
+  respond(connection, watch, (msg) => {
+    msg.respond(body(msg.headers.get('x-trace')));
+    msg.respond(undefined, { headers: fields({ 'grpc-status': '0' }) });
+  });
+
+  async function callBoth(value) {
+    const options = { headers: { 'x-trace': value } };
+    assert.equal((await client.say({}, options)).value, value);
+    assert.deepEqual(await Array.fromAsync(client.watch({}, options), (r) => r.value), [value]);
+  }
+  await callBoth('first');
+  const reads = trackOptionReads(descriptor);
+  await callBoth('second');
+  assert.deepEqual(reads, []);
+});
+
+test('transports bind the same method independently and snapshot routing and metadata policy', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture({ annotated: false });
+  const options = { connection, subjectPrefix: 'one', subjectLimits: { maxTokens: 3 }, allowedHeaders: ['x-one'] };
+  const first = createClient(descriptor, createNatsTransport(options));
+  options.subjectPrefix = 'two';
+  options.allowedHeaders[0] = 'x-two';
+  const second = createClient(descriptor, createNatsTransport(options));
+  options.subjectLimits.maxTokens = 1;
+  const requests = [];
+  for (const subject of ['one.EchoService.Say', 'two.EchoService.Say']) {
+    respond(connection, subject, (msg) => {
+      requests.push([msg.subject, msg.headers.get('x-one'), msg.headers.get('x-two')]);
+      msg.respond(msg.data);
+    });
+  }
+  const headers = { 'x-one': 'first', 'x-two': 'second' };
+  for (const client of [first, second, first]) await client.say({}, { headers });
+  assert.deepEqual(requests, [
+    ['one.EchoService.Say', 'first', ''],
+    ['two.EchoService.Say', '', 'second'],
+    ['one.EchoService.Say', 'first', ''],
+  ]);
+});
+
 test('a zero-byte protobuf item survives, trailers arrive only at the successful end', async (t) => {
   const connection = await startNats(t);
   const inboxes = trackInboxes(t, connection);
@@ -129,6 +175,11 @@ test('micro denial wins over a conflicting success, and malformed terminators fa
     [fields({ 'grpc-status': '0', 'Grpc-Status': '0' }), undefined, Code.DataLoss],
     [fields({ 'grpc-status': '0' }), body('unexpected'), Code.DataLoss],
     [fields({ 'Content-Type': 'application/json' }), undefined, Code.DataLoss],
+    [
+      fields({ 'Content-Type': 'application/protobuf', 'content-type': 'application/protobuf' }),
+      undefined,
+      Code.DataLoss,
+    ],
     [headers(), Uint8Array.of(255), Code.DataLoss],
   ]) {
     const sub = respond(connection, watch, (msg) => {
@@ -140,6 +191,18 @@ test('micro denial wins over a conflicting success, and malformed terminators fa
     await assert.rejects(stream.next(), { code });
     sub.unsubscribe();
   }
+});
+
+test('unary replies reject a stream terminator even on a prepared route', async (t) => {
+  const connection = await startNats(t);
+  const client = createClient(echo, createNatsTransport({ connection }));
+  let first = true;
+  respond(connection, 'echo.say', (msg) => {
+    msg.respond(msg.data, first ? {} : { headers: fields({ 'grpc-status': '0' }) });
+    first = false;
+  });
+  assert.equal((await client.say({})).value, '');
+  await assert.rejects(client.say({}), { code: Code.DataLoss });
 });
 
 test('early exit, cancellation, missing terminator and overflow release private subscriptions', async (t) => {

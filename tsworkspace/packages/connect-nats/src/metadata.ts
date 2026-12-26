@@ -35,32 +35,33 @@ export class Metadata {
     return target;
   }
 
-  private copy(source: Headers, target: Headers | MsgHdrs): void {
+  appendTrailers(target: MsgHdrs, source: Headers): void {
+    this.copy(source, target, 'Trailer-');
+  }
+
+  private copy(source: Headers, target: Headers | MsgHdrs, prefix = ''): void {
     if (!this.allowed.size) return;
     source.forEach((value, name) => {
-      if (this.allowed.has(name) && printable.test(value)) target.set(name, value);
+      if (this.allowed.has(name) && printable.test(value)) target.set(prefix + name, value);
     });
   }
 
-  fromNats(source: MsgHdrs | undefined): Headers {
-    const target = new Headers();
+  fromNats(source: MsgHdrs | undefined, target = new Headers(), trailers?: Headers): Headers {
     if (!source || !this.allowed.size) return target;
-    for (const [name, values] of source) {
-      if (!this.allowed.has(name.toLowerCase())) continue;
+    for (const [key, values] of source) {
+      let name = key.toLowerCase();
+      let destination = target;
+      // Unary and empty stream replies carry trailers beside initial metadata.
+      if (name.startsWith('trailer-')) {
+        if (!trailers) continue;
+        name = name.slice(8);
+        destination = trailers;
+      }
+      if (!this.allowed.has(name)) continue;
       for (const value of values) {
-        if (printable.test(value)) target.append(name, value);
+        if (printable.test(value)) destination.append(name, value);
       }
     }
     return target;
   }
-}
-
-export function readTrailers(source: MsgHdrs | undefined, options: { allowedHeaders?: readonly string[] }): Headers {
-  const trailers = headers();
-  for (const [key, values] of source ?? []) {
-    if (key.toLowerCase().startsWith('trailer-') && key.length > 8) {
-      for (const value of values) trailers.append(key.slice(8), value);
-    }
-  }
-  return new Metadata(options.allowedHeaders).fromNats(trailers);
 }

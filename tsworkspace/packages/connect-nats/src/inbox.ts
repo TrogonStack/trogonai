@@ -2,13 +2,15 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import {
   createInbox,
   InvalidArgumentError,
-  Match,
   type Msg,
   type MsgHdrs,
   type NatsConnection,
   PermissionViolationError,
 } from '@nats-io/nats-core';
 
+import { inspectReply } from './wire.js';
+
+type Reply = ReturnType<typeof inspectReply>;
 type Pending = { subject: string; fail: (error: ConnectError) => void };
 type Monitor = { connected: boolean; calls: Set<Pending> };
 const monitors = new WeakMap<NatsConnection, Monitor>();
@@ -69,13 +71,13 @@ export async function* replies(
   headers: MsgHdrs,
   signal: AbortSignal,
   stream: boolean,
-): AsyncGenerator<Msg> {
+): AsyncGenerator<Reply> {
   signal.throwIfAborted();
   const monitor = monitorConnection(connection);
   if (!monitor.connected || connection.isClosed() || connection.isDraining()) throw unavailable();
   const reply = createInbox(inboxPrefix);
 
-  const queue: Msg[] = [];
+  const queue: Reply[] = [];
   let wake: (() => void) | undefined;
   let failure: ConnectError | undefined;
   let finished = false;
@@ -111,14 +113,15 @@ export async function* replies(
       fail(new ConnectError('Too many pending NATS replies', Code.ResourceExhausted));
       return;
     }
-    queue.push(msg);
-    if (
-      !stream ||
-      msg.headers?.hasError ||
-      msg.headers?.has('Nats-Service-Error-Code', Match.IgnoreCase) ||
-      msg.headers?.has('grpc-status', Match.IgnoreCase)
-    )
-      close();
+    let response: Reply;
+    try {
+      response = inspectReply(msg);
+    } catch (cause) {
+      fail(new ConnectError('Malformed NATS reply headers', Code.DataLoss, undefined, undefined, cause));
+      return;
+    }
+    queue.push(response);
+    if (!stream || response.failed || response.status !== undefined) close();
     wake?.();
   }
 
