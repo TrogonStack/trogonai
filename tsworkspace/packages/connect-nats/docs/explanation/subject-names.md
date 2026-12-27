@@ -1,19 +1,30 @@
 # How an RPC name becomes a NATS subject
 
 The protobuf definition gives the RPC a package (`example.echo.v1`), a service
-(`EchoService`) and a method (`Say`). Each transport uses those names to
-build an address.
+(`EchoService`) and a method (`Say`). The JavaScript client calls
+`client.say()`, but the address uses the protobuf spelling `Say`.
 
-## Where the slash comes from
+## Why the method gets its own NATS token
 
-A Connect or gRPC client sends the request to the HTTP path
-`/example.echo.v1.EchoService/Say`. The slash before `Say` separates the
-fully qualified service name from the method in that path.
+Connect and gRPC use `/` to separate the service and method in the HTTP path
+`/example.echo.v1.EchoService/Say`. NATS splits subjects on dots. Both
+derived layouts put a dot before `Say` so subscriptions and permission rules
+can match the method independently.
 
-NATS uses dots to separate subject tokens. The resolver reads `Say` from
-the method descriptor and uses it as the final token in both derived layouts.
-The JavaScript call is spelled `client.say()`. Its lowercase spelling only
-affects the client API.
+In NATS, `*` matches exactly one whole token. With `PREFIX_SERVICE_METHOD`
+and the prefix `example.echo.v1`, the service and method each have a token.
+
+| Subscription or permission pattern | Matches                                |
+| ---------------------------------- | -------------------------------------- |
+| `example.echo.v1.EchoService.Say`  | Only `Say` on `EchoService`            |
+| `example.echo.v1.EchoService.*`    | Every method on `EchoService`          |
+| `example.echo.v1.*.Say`            | `Say` on any service under this prefix |
+
+An explicit `endpoint_subjects` override can still use
+`example.echo.v1.EchoService/Say`. An exact subscription works, but NATS
+treats `EchoService/Say` as one token. The pattern `example.echo.v1.*`
+matches the entire token, so it cannot select just the service or just the
+method.
 
 ## Who chooses the namespace
 
