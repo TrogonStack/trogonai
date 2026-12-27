@@ -59,6 +59,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "trogonai-console.keycloakArgs" -}}
 {{- $proxy := .Values.authProxy -}}
 {{- $oidc := .Values.relay.oidc -}}
+{{- if .Values.ingress.enabled -}}
+{{- fail "Keycloak requires ingress.enabled=false and an HTTPS ingress that restricts /oauth2/sign_out to same-origin GET requests" -}}
+{{- end -}}
 {{- if or $proxy.command $proxy.args $proxy.env $proxy.envFrom -}}
 {{- fail "authProxy.keycloak manages the oauth2-proxy command, args, env and envFrom" -}}
 {{- end -}}
@@ -71,7 +74,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" $oidc.proxyAudience) -}}
 {{- fail "relay.oidc.proxyAudience must be a Keycloak client ID usable in a client role" -}}
 {{- end -}}
-- --http-address=127.0.0.1:{{ $proxy.keycloak.loopbackPort }}
+- --http-address=0.0.0.0:{{ $proxy.containerPort }}
 - --provider=keycloak-oidc
 - --oidc-issuer-url={{ $oidc.issuer }}
 - --client-id={{ $oidc.proxyAudience }}
@@ -120,9 +123,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $console := int .Values.console.listenPort -}}
 {{- $relay := int .Values.relay.port -}}
 {{- $proxy := int .Values.authProxy.containerPort -}}
-{{- if and .Values.authProxy.keycloak.enabled (has (int .Values.authProxy.keycloak.loopbackPort) (list $console $relay $proxy)) -}}
-{{- fail "authProxy.keycloak.loopbackPort must differ from the Console, relay and proxy service ports" -}}
-{{- end -}}
 {{- if or (eq $console $relay) (eq $console $proxy) (eq $relay $proxy) -}}
 {{- fail "console.listenPort, relay.port and authProxy.containerPort must differ" -}}
 {{- end -}}

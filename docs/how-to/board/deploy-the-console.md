@@ -23,13 +23,11 @@ starts with all modules disabled.
 
 ## How the pod fits together
 
-With Keycloak enabled, the chart runs four containers in one pod.
-Only the logout guard listens on the pod address.
+Only the authenticating proxy listens on the pod address.
 
 | Container | Image | Listens on | Role |
 | --- | --- | --- | --- |
-| `logout-guard` | nginx | Pod address, `authProxy.containerPort` (4180) | Checks logout requests and forwards traffic to the proxy |
-| `auth-proxy` | oauth2-proxy | `http://127.0.0.1:4181` | Signs people in with Keycloak and forwards to the Console |
+| `auth-proxy` | oauth2-proxy or your custom proxy | Pod address, `authProxy.containerPort` (4180) | Signs people in and forwards to the Console |
 | `console` | `trogonai-console` | `https://127.0.0.1:8443` | Serves the web app and forwards Board requests |
 | `relay` | `trogonai-console` | `http://127.0.0.1:8316` | Serves provider settings over the tenant's NATS account |
 
@@ -66,19 +64,23 @@ The role grants entry to the Console. Grant Board access and project
 permissions separately. Keep Board behind its private Service and restrict
 access to trusted workloads.
 
-Preserve the browser's `Sec-Fetch-Site` and `Origin` headers at the ingress.
-The Console checks `/oauth/logout` before redirecting the browser. The guard
-also checks direct requests to `/oauth2/sign_out` before the proxy can clear
-the cookie. It only allows a GET with no query string and
-`Sec-Fetch-Site: same-origin`. If present, `Origin` must match
-`console.publicUrl`. Browsers that omit Fetch Metadata receive `403` on logout.
+### Route Keycloak traffic through your HTTPS ingress
+
+Keep `ingress.enabled` false for Keycloak. Route the public host through
+your HTTPS ingress to the `http` port of the Console ClusterIP Service.
+Restrict access to the Service to that ingress.
+
+The Console checks `/oauth/logout`, but oauth2-proxy handles
+`/oauth2/sign_out` directly. Before exposing the Service, configure your
+ingress to return `403` on that path unless the request is a GET with no
+query string, `Sec-Fetch-Site: same-origin` and, when present, an `Origin`
+matching `console.publicUrl`. Preserve the browser's headers.
 
 ### Use a custom proxy
 
 Leave `authProxy.keycloak.enabled` off to supply your own pinned image,
-arguments and environment. A custom proxy listens on `authProxy.containerPort`
-directly. The chart omits the logout guard in this mode. The proxy must
-verify the user, replace incoming credentials with one signed bearer token,
+arguments and environment. The proxy must verify the user,
+replace incoming credentials with one signed bearer token,
 preserve the public Host and Origin, and forward HTTP and WebSocket traffic
 to `https://127.0.0.1:8443`. Restrict `GET /oauth/logout` and any other
 logout route to same-origin requests. Expose an unauthenticated health
@@ -163,9 +165,9 @@ authProxy:
 ```
 
 Keep `authProxy.command`, `args`, `env` and `envFrom` empty in this mode.
-The chart derives the callback from the HTTPS origin, which must match
-`ingress.host`. Use a distinct port for each listener and configure exactly
-one NATS identity through a credentials file or client certificate.
+The chart derives the callback from `console.publicUrl`. Use a distinct
+port for each listener and configure exactly one NATS identity through a
+credentials file or client certificate.
 
 ### Point the Console at Board
 

@@ -41,7 +41,5 @@ authProxy:
     existingSecret: console-auth-proxy
     clientRole: console-user
 ingress:
-  enabled: true
-  className: nginx
-  host: console.example.com
-  tlsSecretName: console-tls
+  # Your HTTPS ingress must restrict /oauth2/sign_out to same-origin GET requests.
+  enabled: false

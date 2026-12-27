@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Validate Console Helm manifests and deployment configuration boundaries"
-#USAGE flag "--runtime" help="Run the rendered Keycloak logout guard in an isolated Docker container"
 set -euo pipefail
 
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
@@ -124,65 +123,12 @@ helm template ci "${chart}" -f "${chart}/values.example.yaml" -f "${work}/image.
   --set authProxy.containerPort=4418 --set console.listenPort=8843 > "${work}/keycloak.yaml"
 kubeconform -strict -summary "${work}/keycloak.yaml"
 assert_trusted_proxy "${work}/keycloak.yaml"
+yq eval-all -e '[select(.kind == "Ingress")] | length == 0' "${work}/keycloak.yaml" >/dev/null
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers | (
-    ([.[] | select(has("ports")) | .name] | join(",")) == "logout-guard" and
-    (.[] | select(.name == "logout-guard") | (
-      .ports[0].containerPort == 4418 and .ports[0].name == "http" and
-      .readinessProbe.httpGet.path == "/ping" and
-      .securityContext.readOnlyRootFilesystem == true and
-      (.image | test("@sha256:[0-9a-f]{64}$")) and
-      (.volumeMounts[] | select(.mountPath == "/etc/nginx/nginx.conf") | .readOnly == true)
-    )))
-' "${work}/keycloak.yaml"
-yq eval 'select(.kind == "ConfigMap") | .data.LOGOUT_GUARD' "${work}/keycloak.yaml" > "${work}/nginx.conf"
-while IFS= read -r rule; do
-  grep -Fq -- "${rule}" "${work}/nginx.conf" || { echo "Missing logout guard rule ${rule}" >&2; exit 1; }
-done <<'RULES'
-listen 4418;
-location ^~ /oauth2/sign_out {
-if ($http_sec_fetch_site != same-origin) { return 403; }
-if ($request_method != GET) { return 403; }
-if ($request_uri != /oauth2/sign_out) { return 403; }
-if ($allowed_origin = 0) { return 403; }
-"https://console.example.com" 1;
-proxy_pass http://127.0.0.1:4181;
-RULES
-if [[ "${usage_runtime:-false}" == true ]]; then
-  guard_image="$(yq eval 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "logout-guard") | .image' "${work}/keycloak.yaml")"
-  docker run --rm -i --network=none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
-    --user 65532:65532 --cap-drop ALL --entrypoint sh "${guard_image}" -ec '
-    cat > /tmp/nginx.conf
-    nginx -t -c /tmp/nginx.conf
-    # Give the guard a loopback stand-in for oauth2-proxy. Only forwarded requests get a 204.
-    sed -i "s/^http {$/http { server { listen 127.0.0.1:4181; return 204; }/" /tmp/nginx.conf
-    nginx -c /tmp/nginx.conf
-    expect_status() {
-      expected=$1
-      path=$2
-      shift 2
-      status="$(wget -S -T 3 -O /dev/null --header="Host: console.example.com" "$@" "http://127.0.0.1:4418$path" 2>&1 |
-        awk "/^ *HTTP/ {print \$2; exit}")"
-      if [ "$status" != "$expected" ]; then
-        echo "Expected $expected for $path $*, got $status" >&2
-        exit 1
-      fi
-    }
-    same="--header=Sec-Fetch-Site: same-origin"
-    expect_status 204 /ping
-    expect_status 204 /oauth2/sign_out "$same"
-    expect_status 204 /oauth2/sign_out "$same" --header="Origin: https://console.example.com"
-    expect_status 403 /oauth2/sign_out
-    expect_status 403 /oauth2/sign_out --header="Sec-Fetch-Site: cross-site"
-    expect_status 403 /oauth2/sign_out --header="Sec-Fetch-Site: same-site"
-    expect_status 403 /oauth2/sign_out "$same" --header="Origin: https://other.example.com"
-    expect_status 403 "/oauth2/sign_out?rd=/" "$same"
-    expect_status 403 /oauth2/sign_out/ "$same"
-    expect_status 403 /oauth2/sign_out "$same" --post-data=""
-  ' < "${work}/nginx.conf"
-fi
-assert_manifest '
-  select(.kind == "Deployment") | .spec.template.spec.containers | (
+  ([.[].name] | join(",")) == "auth-proxy,console,relay" and
+  ([.[] | select(has("ports")) | .name] | join(",")) == "auth-proxy" and
+  .[0].ports[0].containerPort == 4418 and .[0].ports[0].name == "http" and
   (.[2].args | join(" ") | contains("--issuer https://id.example.invalid/realms/test --auth-mode trusted-proxy --proxy-audience console-ci ")) and
   (.[1].env[] | select(.name == "TROGONAI_CONSOLE_LOGOUT_PATH") | .value == "/oauth2/sign_out") and
   (.[0] | has("envFrom") == false) and
@@ -190,7 +136,7 @@ assert_manifest '
   ([.[0].env[] | select(.valueFrom.secretKeyRef.name == "console-auth-proxy" and .valueFrom.secretKeyRef.key == .name)] | length) == 2)
 ' "${work}/keycloak.yaml"
 yq eval 'select(.kind == "Deployment") | .spec.template.spec.containers[0].args[]' "${work}/keycloak.yaml" > "${work}/proxy-args"
-for flag in --provider=keycloak-oidc --http-address=127.0.0.1:4181 --upstream=https://127.0.0.1:8843/ \
+for flag in --provider=keycloak-oidc --http-address=0.0.0.0:4418 --upstream=https://127.0.0.1:8843/ \
   --oidc-issuer-url=https://id.example.invalid/realms/test --client-id=console-ci --allowed-role=console-ci:console-member \
   --redirect-url=https://console.example.com/oauth2/callback --code-challenge-method=S256 --insecure-oidc-skip-nonce=false \
   --insecure-oidc-allow-unverified-email=false --cookie-secure=true --cookie-httponly=true --cookie-samesite=lax \
@@ -331,10 +277,8 @@ reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string '
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_LOGOUT_PATH' --set-string 'extraEnv[0].value=/'
 keycloak=(-f "${chart}/values.example.yaml" --set-json 'authProxy.args=[]')
 helm template ci "${chart}" -f "${values}" "${keycloak[@]}" > /dev/null
+reject_values "${keycloak[@]}" --set ingress.enabled=true --set-string ingress.host=console.example.com
 reject_values "${keycloak[@]}" --set-string authProxy.keycloak.existingSecret=
-reject_values "${keycloak[@]}" --set authProxy.keycloak.loopbackPort=4180
-reject_values "${keycloak[@]}" --set authProxy.keycloak.loopbackPort=8316
-reject_values "${keycloak[@]}" --set-string authProxy.keycloak.guardImage=nginx:latest
 reject_values "${keycloak[@]}" --set-string authProxy.keycloak.clientRole=
 reject_values "${keycloak[@]}" --set-string authProxy.keycloak.clientRole=other:role
 reject_values "${keycloak[@]}" --set-string relay.oidc.issuer=https://id.example.invalid
