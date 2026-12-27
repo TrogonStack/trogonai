@@ -19,6 +19,12 @@ before subscribing.
 The responder also accepts [routing options](routing.md) and the
 [wire options](wire.md) `allowedHeaders` and `registry`.
 
+## Service errors
+
+If the responder cannot encode a handler's error details, it ends the call
+with `Code.Internal` in the requested encoding. This also applies after a
+stream has sent data. The reply omits the original message and details.
+
 ## Native discovery
 
 The service name is the protobuf service's short name. Service options

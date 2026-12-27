@@ -67,6 +67,44 @@ test('registration prepares the encoding policy while each request selects its e
   assert.deepEqual(reads, []);
 });
 
+test('an unencodable JSON detail produces a terminal internal error for unary and streaming calls', async (t) => {
+  const connection = await startNats(t);
+  const fault = new ConnectError('private failure', Code.PermissionDenied);
+  fault.details = [{ type: 'example.UnknownDetail', value: new Uint8Array() }];
+  const service = await registerNatsService({ connection }, echo, {
+    say() {
+      throw fault;
+    },
+    async *watch(request) {
+      yield request;
+      throw fault;
+    },
+  });
+  t.after(() => service.stop());
+  const json = headers();
+  json.set('Content-Type', 'application/json');
+  const unary = await connection.request('echo.say', '"hello"', { headers: json });
+  const stream = await connection.requestMany('example.echo.v1.Watch', '"hello"', {
+    headers: json,
+    strategy: (reply) => !reply.headers?.has('Nats-Service-Error-Code'),
+    maxWait: 2000,
+  });
+  const replies = await Array.fromAsync(stream);
+  assert.equal(replies.length, 2);
+  assert.equal(replies[0].json(), 'hello');
+  for (const reply of [unary, replies[1]]) {
+    assert.equal(reply.headers.get('Content-Type'), 'application/json');
+    assert.equal(reply.headers.get('Nats-Service-Error-Code'), String(Code.Internal));
+    assert.equal(reply.headers.has('grpc-status'), false);
+    assert.deepEqual(reply.json(), { code: Code.Internal, message: 'Internal service error' });
+    assert.equal(reply.headers.get('Nats-Service-Error'), 'Internal service error');
+  }
+  assert.deepEqual(
+    (await service.stats()).endpoints.map((endpoint) => endpoint.num_errors),
+    [1, 1],
+  );
+});
+
 test('oversized data and errors still return one compact canonical status', async (t) => {
   const connection = await startNats(t, 'max_payload: 1024\n');
   const large = 'x'.repeat(1024);

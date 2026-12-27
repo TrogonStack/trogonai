@@ -174,8 +174,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     await Promise.race([invoke(call, spec, options), aborted]);
   } catch (reason) {
     if (options.connection.isClosed()) return;
-    const error = reason instanceof ConnectError ? reason : new ConnectError('Internal service error', Code.Internal);
-    const { headers, data } = writeError(error, encoding, options);
+    const { headers, data } = encodeServiceError(reason, encoding, options);
     if (call) {
       const { responseHeader, responseTrailer } = call.context;
       const metadata = call.sent ? responseTrailer : appendHeaders(responseHeader, responseTrailer);
@@ -189,7 +188,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
       if (!(cause instanceof InvalidArgumentError)) throw cause;
       // NATS rejected the oversized error locally. Keep its code and omit the details.
       const compact = writeError(
-        new ConnectError('Service error exceeds NATS payload limit', error.code),
+        new ConnectError('Service error exceeds NATS payload limit', Number(headers.get(ServiceErrorCodeHeader))),
         encoding,
         options,
       );
@@ -198,6 +197,17 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
   } finally {
     call?.context.abort();
   }
+}
+
+function encodeServiceError(reason: unknown, encoding: Encoding, options: WireOptions) {
+  if (reason instanceof ConnectError) {
+    try {
+      return writeError(reason, encoding, options);
+    } catch {
+      // A failure to encode details still needs one terminal reply in the requested encoding.
+    }
+  }
+  return writeError(new ConnectError('Internal service error', Code.Internal), encoding, {});
 }
 
 function sendError(msg: ServiceMsg, headers: MsgHdrs, data: Uint8Array) {
