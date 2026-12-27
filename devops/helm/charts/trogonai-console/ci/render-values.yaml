@@ -4,7 +4,8 @@ serviceImage:
 console:
   publicUrl: https://console.example.invalid
   tls:
-    existingSecret: existing-console-loopback-tls
+    existingSecret: existing-console-tls
+    proxyCASecret: existing-console-proxy-ca
   board:
     upstreamUrl: http://trogonai-board:8080
 relay:
@@ -17,15 +18,3 @@ relay:
     credentialsSecret:
       name: existing-console-nats
       key: service.creds
-authProxy:
-  image:
-    repository: registry.example.invalid/auth-proxy
-    tag: v1.0.0
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
-  args:
-    - --config=/etc/auth-proxy/config.yaml
-ingress:
-  enabled: true
-  className: render-only
-  host: console.example.invalid
-  tlsSecretName: existing-console-ingress-tls
