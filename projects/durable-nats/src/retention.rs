@@ -11,12 +11,12 @@
 //! receipt whose value was dropped answers `410` instead of an outcome with a
 //! missing value.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::TAG_PARENT;
+use crate::constants::{TAG_EXTERNAL, TAG_PARENT, TAG_SCOPE, TAG_TARGET};
 use crate::protocol::{Promise, Value};
 use crate::store::{OriginState, StoredPromise};
 
@@ -28,8 +28,6 @@ pub const DEFAULT_RECEIPT_TTL_MS: i64 = 86_400_000;
 pub const DEFAULT_MAX_RECEIPTS: usize = 512;
 /// Largest serialized tags and value a receipt keeps.
 pub const DEFAULT_MAX_RECEIPT_BYTES: usize = 512;
-
-const MAX_ANCESTRY_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetentionPolicy {
@@ -79,6 +77,8 @@ pub struct SettledReceipt {
     pub timeout_at: i64,
     #[serde(rename = "settledAt")]
     pub settled_at: i64,
+    #[serde(default, rename = "evictedAt", skip_serializing_if = "Option::is_none")]
+    pub evicted_at: Option<i64>,
     #[serde(
         rename = "settlementSeq",
         default,
@@ -97,7 +97,7 @@ pub struct ReceiptOutcome {
 }
 
 impl SettledReceipt {
-    fn of(promise: &StoredPromise, max_bytes: usize) -> Self {
+    fn of(promise: &StoredPromise, max_bytes: usize, now: i64) -> Self {
         let outcome = ReceiptOutcome {
             tags: promise.tags.clone(),
             value: promise.value.clone(),
@@ -108,6 +108,7 @@ impl SettledReceipt {
             created_at: promise.created_at,
             timeout_at: promise.timeout_at,
             settled_at: promise.settled_at.unwrap_or(promise.created_at),
+            evicted_at: Some(now),
             settlement_seq: promise.settlement_seq,
             outcome: fits.then_some(outcome),
         }
@@ -138,20 +139,42 @@ pub fn receipt_response(
     corr_id: &str,
     id: &str,
 ) -> Option<Vec<u8>> {
-    let receipt = state.receipts.get(id)?;
-    Some(match receipt.to_promise(id) {
-        Some(promise) => {
+    Some(match receipt_promise(state, id)? {
+        Ok(promise) => {
             crate::protocol::response(kind, corr_id, 200, serde_json::json!({"promise": promise}))
         }
-        None => crate::protocol::response(
-            kind,
-            corr_id,
-            410,
-            format!(
-                "already settled: promise {id} is {} and its value is no longer retained",
-                receipt.state
-            ),
-        ),
+        Err(gone) => crate::protocol::response(kind, corr_id, 410, gone),
+    })
+}
+
+/// The evicted promise `id`, or the `410` message when its value was dropped.
+fn receipt_promise(state: &OriginState, id: &str) -> Option<Result<Promise, String>> {
+    let receipt = state.receipts.get(id)?;
+    Some(receipt.to_promise(id).ok_or_else(|| {
+        format!(
+            "already settled: promise {id} is {} and its value is no longer retained",
+            receipt.state
+        )
+    }))
+}
+
+/// What every path that creates promises must answer instead of creating `id`,
+/// because it or its owning run was evicted: the original promise, or the
+/// `410` message. None lets the create proceed.
+pub fn evicted_create(
+    state: &OriginState,
+    id: &str,
+    tags: &HashMap<String, String>,
+) -> Option<Result<Promise, String>> {
+    if state.promises.contains_key(id) {
+        return None;
+    }
+    receipt_promise(state, id).or_else(|| {
+        evicted_owner(state, id, tags).map(|root| {
+            Err(format!(
+                "already settled: promise {id} belongs to run {root}, which settled and was evicted"
+            ))
+        })
     })
 }
 
@@ -163,37 +186,122 @@ fn parent_of(promise: &StoredPromise) -> Option<&str> {
         .filter(|parent| !parent.is_empty() && *parent != promise.id)
 }
 
+/// A workflow run: it has a target and is neither a timer nor external.
+fn is_run(promise: &StoredPromise) -> bool {
+    promise.has_target()
+        && !promise.is_timer()
+        && promise.tags.get(TAG_EXTERNAL).map(String::as_str) != Some("true")
+        && promise.tags.get(TAG_SCOPE).map(String::as_str) != Some("global")
+}
+
 fn is_root(promise: &StoredPromise) -> bool {
-    promise.has_target() && parent_of(promise).is_none()
+    is_run(promise) && parent_of(promise).is_none()
 }
 
-/// The run `id` belongs to: the top of its parent chain, or for an orphaned
-/// marker without a parent tag the longest root whose ID prefixes it.
-fn owner<'a>(state: &'a OriginState, promise: &'a StoredPromise) -> &'a str {
-    let mut current = promise;
-    for _ in 0..MAX_ANCESTRY_DEPTH {
-        match parent_of(current).and_then(|parent| state.promises.get(parent)) {
-            Some(parent) => current = parent,
-            None => break,
+/// Probe only lengths present in the index. Hashing every separator prefix
+/// of a long ID can cost quadratic work even when there are only two roots.
+fn journal_prefixes<'a>(
+    id: &'a str,
+    lengths: &'a BTreeSet<usize>,
+) -> impl Iterator<Item = &'a str> {
+    lengths.range(..id.len()).rev().filter_map(move |&end| {
+        (end > 0 && matches!(id.as_bytes()[end], b'/' | b'.')).then(|| &id[..end])
+    })
+}
+
+fn is_journal_prefixed(id: &str, root: &str) -> bool {
+    id.strip_prefix(root)
+        .is_some_and(|rest| rest.starts_with(['/', '.']))
+}
+
+/// Maps every promise to the run it belongs to: the top of its parent chain,
+/// or, when that top is not a root, the longest root whose ID prefixes it.
+/// Chains are followed to the end, because stopping early would name the wrong
+/// owner and let the real one be evicted.
+fn owners(state: &OriginState) -> HashMap<&str, &str> {
+    let lengths = state
+        .promises
+        .values()
+        .filter(|p| is_root(p))
+        .map(|p| p.id.len())
+        .collect();
+    let mut owners: HashMap<&str, &str> = HashMap::with_capacity(state.promises.len());
+    for promise in state.promises.values() {
+        let mut path: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut current = promise;
+        let owner = loop {
+            if let Some(owner) = owners.get(current.id.as_str()) {
+                break *owner;
+            }
+            path.push(&current.id);
+            seen.insert(&current.id);
+            match parent_of(current).and_then(|parent| state.promises.get(parent)) {
+                Some(parent) if !seen.contains(parent.id.as_str()) => current = parent,
+                _ if is_root(current) => break current.id.as_str(),
+                _ => {
+                    break journal_prefixes(&current.id, &lengths)
+                        .find_map(|prefix| state.promises.get(prefix).filter(|p| is_root(p)))
+                        .map_or(current.id.as_str(), |root| root.id.as_str())
+                }
+            }
+        };
+        owners.extend(path.into_iter().map(|id| (id, owner)));
+    }
+    owners
+}
+
+/// What the write being made settled or named. Those runs stay, so a request
+/// never evicts what it is working on.
+#[derive(Debug, Clone)]
+pub struct Protected {
+    /// Settlements newer than this sequence were made by the request.
+    after_seq: u64,
+    /// IDs named by the request, including nested task actions.
+    named: HashSet<String>,
+}
+
+impl Protected {
+    pub fn from_request(after_seq: u64, data: &str) -> Self {
+        fn collect(value: serde_json::Value, into: &mut HashSet<String>) {
+            match value {
+                serde_json::Value::Array(items) => {
+                    items.into_iter().for_each(|item| collect(item, into))
+                }
+                serde_json::Value::Object(fields) => {
+                    for (key, item) in fields {
+                        match key.as_str() {
+                            "id"
+                            | "taskId"
+                            | "awaited"
+                            | "awaiter"
+                            | "runId"
+                            | "archivedRun"
+                            | TAG_PARENT
+                            | crate::constants::TAG_BRANCH => {
+                                if let serde_json::Value::String(id) = item {
+                                    into.insert(id);
+                                }
+                            }
+                            "action" | "actions" | "tasks" | "data" | "tags" => collect(item, into),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
+        let mut named = HashSet::new();
+        if let Ok(value) = serde_json::from_str(data) {
+            collect(value, &mut named);
+        }
+        Self { after_seq, named }
     }
-    if current.id == promise.id && parent_of(promise).is_none() && !promise.has_target() {
-        return id_prefix_root(state, &promise.id).unwrap_or(&promise.id);
-    }
-    &current.id
-}
 
-fn id_prefix_root<'a>(state: &'a OriginState, id: &str) -> Option<&'a str> {
-    id.char_indices()
-        .rev()
-        .filter(|(i, c)| *i > 0 && matches!(c, '/' | '.'))
-        .find_map(|(i, _)| {
-            state
-                .promises
-                .get(&id[..i])
-                .filter(|p| is_root(p))
-                .map(|p| p.id.as_str())
-        })
+    fn covers(&self, promise: &StoredPromise) -> bool {
+        promise.settlement_seq.is_some_and(|s| s > self.after_seq)
+            || self.named.contains(&promise.id)
+    }
 }
 
 /// Asks [`prune`] to make room because a write did not fit.
@@ -201,9 +309,6 @@ fn id_prefix_root<'a>(state: &'a OriginState, id: &str) -> Option<&'a str> {
 pub struct Pressure {
     /// Serialized bytes the state must shed.
     pub free_bytes: usize,
-    /// Runs with a settlement newer than this sequence were settled by the
-    /// request being written and stay.
-    pub protect_after_seq: u64,
 }
 
 /// Evicts settled root runs older than the window, drops expired receipts,
@@ -214,11 +319,12 @@ pub fn prune(
     state: &mut OriginState,
     now: i64,
     policy: &RetentionPolicy,
+    protected: &Protected,
     pressure: Option<Pressure>,
 ) -> usize {
     let mut changed = expire_receipts(state, now, policy);
     let evicted = if policy.window_ms > 0 {
-        evict_settled_runs(state, now, policy, pressure)
+        evict_settled_runs(state, now, policy, protected, pressure)
     } else {
         0
     };
@@ -229,14 +335,17 @@ pub fn prune(
     evicted
 }
 
-fn expire_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) -> bool {
+/// Drops receipts older than the TTL. Runs before dispatch so an expired
+/// receipt never answers, even for a request that writes nothing else.
+pub fn expire_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) -> bool {
     if policy.receipt_ttl_ms <= 0 || state.receipts.is_empty() {
         return false;
     }
     let before = state.receipts.len();
-    state
-        .receipts
-        .retain(|_, receipt| now.saturating_sub(receipt.settled_at) <= policy.receipt_ttl_ms);
+    state.receipts.retain(|_, receipt| {
+        now.saturating_sub(receipt.evicted_at.unwrap_or(receipt.settled_at))
+            <= policy.receipt_ttl_ms
+    });
     state.receipts.len() != before
 }
 
@@ -264,24 +373,29 @@ fn evict_settled_runs(
     state: &mut OriginState,
     now: i64,
     policy: &RetentionPolicy,
+    protected: &Protected,
     pressure: Option<Pressure>,
 ) -> usize {
     let cutoff = now.saturating_sub(policy.window_ms);
     let mut families: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut blocked: HashSet<&str> = HashSet::new();
+    let owners = owners(state);
     for promise in state.promises.values() {
-        let root = owner(state, promise);
-        families.entry(root).or_default().push(&promise.id);
-        // A family member that is not a workflow run, such as an approval or
-        // a callback promise, has no receipt of its own. Keep the family.
-        if promise.is_pending() || (root != promise.id && !promise.has_target()) {
+        let id = promise.id.as_str();
+        let root = owners[id];
+        families.entry(root).or_default().push(id);
+        if promise.is_pending() || protected.covers(promise) {
             blocked.insert(root);
         }
-        if pressure.is_some_and(|p| {
-            promise
-                .settlement_seq
-                .is_some_and(|s| s > p.protect_after_seq)
-        }) {
+        if root == id {
+            continue;
+        }
+        // A family member that is not a workflow run, such as an approval or
+        // a callback promise, has no receipt of its own. Keep the family.
+        //
+        // A repeated create under an evicted run is refused by finding the
+        // root in its parent ID. Keep a family whose members that would miss.
+        if !is_run(promise) || !is_journal_prefixed(id, root) {
             blocked.insert(root);
         }
     }
@@ -347,7 +461,7 @@ fn evict_settled_runs(
         let Some(root) = state.promises.get(&root_id) else {
             continue;
         };
-        let receipt = SettledReceipt::of(root, policy.max_receipt_bytes);
+        let receipt = SettledReceipt::of(root, policy.max_receipt_bytes, now);
         if pressure.is_some() {
             let bytes: usize = members
                 .iter()
@@ -401,7 +515,7 @@ pub fn evicted_owner<'a>(
         .get(TAG_PARENT)
         .map(String::as_str)
         .filter(|p| !p.is_empty() && *p != id);
-    let has_target = tags.contains_key(crate::constants::TAG_TARGET);
+    let has_target = tags.get(TAG_TARGET).is_some_and(|t| !t.is_empty());
     let start = match (parent, has_target) {
         (Some(p), _) => p,
         (None, false) => id,
@@ -418,30 +532,20 @@ pub fn evicted_owner<'a>(
             return Some(key);
         }
     }
-    start
-        .char_indices()
-        .rev()
-        .filter(|(i, c)| *i > 0 && matches!(c, '/' | '.'))
-        .find_map(|(i, _)| receipt_key(&start[..i]))
-}
-
-/// `410` for a create under an evicted run, or None.
-pub fn evicted_owner_response(
-    state: &OriginState,
-    kind: &str,
-    corr_id: &str,
-    id: &str,
-    tags: &HashMap<String, String>,
-) -> Option<Vec<u8>> {
-    let root = evicted_owner(state, id, tags)?;
-    Some(crate::protocol::response(
-        kind,
-        corr_id,
-        410,
-        format!(
-            "already settled: promise {id} belongs to run {root}, which settled and was evicted"
-        ),
-    ))
+    if state.receipts.is_empty() || state.promises.contains_key(start) {
+        return None;
+    }
+    let lengths = state.receipts.keys().map(String::len).collect();
+    let owner = journal_prefixes(start, &lengths).find_map(receipt_key)?;
+    // A live run may share a prefix with a previously evicted root.
+    if state
+        .promises
+        .values()
+        .any(|p| p.id.len() > owner.len() && is_root(p) && is_journal_prefixed(start, &p.id))
+    {
+        return None;
+    }
+    Some(owner)
 }
 
 #[cfg(test)]
@@ -510,10 +614,11 @@ mod tests {
     const TAG_TARGET_KEY: &str = crate::constants::TAG_TARGET;
 
     fn squeeze(free_bytes: usize) -> Pressure {
-        Pressure {
-            free_bytes,
-            protect_after_seq: u64::MAX,
-        }
+        Pressure { free_bytes }
+    }
+
+    fn idle() -> Protected {
+        Protected::from_request(u64::MAX, "null")
     }
 
     fn policy() -> RetentionPolicy {
@@ -529,7 +634,7 @@ mod tests {
     fn run_inside_the_window_stays() {
         let mut state = OriginState::new("o");
         insert(&mut state, "r", None, Some(500), "v");
-        assert_eq!(prune(&mut state, 1_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 1_000, &policy(), &idle(), None), 0);
         assert!(state.promises.contains_key("r"));
         assert!(state.receipts.is_empty());
     }
@@ -540,7 +645,7 @@ mod tests {
         insert(&mut state, "r", None, Some(100), "v");
         insert(&mut state, "r.1", Some("r"), Some(90), "c");
         insert(&mut state, "r.1.a", Some("r.1"), Some(80), "g");
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 1);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 1);
         assert!(state.promises.is_empty());
         assert!(state.tasks.is_empty());
         let receipt = state.receipts.get("r").expect("receipt");
@@ -556,7 +661,13 @@ mod tests {
         insert(&mut state, "r", None, Some(100), "v");
         insert(&mut state, "r.1", Some("r"), None, "");
         assert_eq!(
-            prune(&mut state, 5_000, &policy(), Some(squeeze(1_000_000))),
+            prune(
+                &mut state,
+                5_000,
+                &policy(),
+                &idle(),
+                Some(squeeze(1_000_000))
+            ),
             0
         );
         assert_eq!(state.promises.len(), 2);
@@ -568,7 +679,10 @@ mod tests {
         insert(&mut state, "done", None, Some(4_999), "v");
         state.promises.get_mut("done").unwrap().param = value(&"p".repeat(600));
         insert(&mut state, "open", None, None, "");
-        assert_eq!(prune(&mut state, 5_000, &policy(), Some(squeeze(1))), 1);
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &idle(), Some(squeeze(1))),
+            1
+        );
         assert!(state.promises.contains_key("open"));
         assert!(state.receipts.contains_key("done"));
     }
@@ -582,7 +696,13 @@ mod tests {
             ..policy()
         };
         assert_eq!(
-            prune(&mut state, 1_000_000, &off, Some(squeeze(1_000_000))),
+            prune(
+                &mut state,
+                1_000_000,
+                &off,
+                &idle(),
+                Some(squeeze(1_000_000))
+            ),
             0
         );
         assert!(state.promises.contains_key("r"));
@@ -599,7 +719,7 @@ mod tests {
         state
             .callbacks
             .insert("elsewhere".to_owned(), vec!["waiter".to_owned()]);
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
     }
 
     #[test]
@@ -607,14 +727,14 @@ mod tests {
         let mut state = OriginState::new("o");
         insert(&mut state, "p", None, Some(1), "v");
         state.promises.get_mut("p").unwrap().tags.clear();
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
     }
 
     #[test]
     fn oversized_values_leave_a_receipt_without_an_outcome() {
         let mut state = OriginState::new("o");
         insert(&mut state, "big", None, Some(1), &"x".repeat(2_000));
-        prune(&mut state, 5_000, &policy(), None);
+        prune(&mut state, 5_000, &policy(), &idle(), None);
         let receipt = state.receipts.get("big").expect("receipt");
         assert!(receipt.outcome.is_none());
         let resp = receipt_response(&state, "promise.get", "c", "big").unwrap();
@@ -629,11 +749,11 @@ mod tests {
         for i in 0..6 {
             insert(&mut state, &format!("r{i}"), None, Some(10 + i), "v");
         }
-        prune(&mut state, 5_000, &policy(), None);
+        prune(&mut state, 5_000, &policy(), &idle(), None);
         let mut kept: Vec<_> = state.receipts.keys().cloned().collect();
         kept.sort();
         assert_eq!(kept, ["r3", "r4", "r5"]);
-        prune(&mut state, 20_000, &policy(), None);
+        prune(&mut state, 20_000, &policy(), &idle(), None);
         assert!(state.receipts.is_empty(), "past the receipt TTL");
     }
 
@@ -641,7 +761,7 @@ mod tests {
     fn state_with_receipts_round_trips() {
         let mut state = OriginState::new("o");
         insert(&mut state, "r", None, Some(1), "v");
-        prune(&mut state, 5_000, &policy(), None);
+        prune(&mut state, 5_000, &policy(), &idle(), None);
         let bytes = serde_json::to_vec(&state).unwrap();
         let back: OriginState = serde_json::from_slice(&bytes).unwrap();
         assert!(back.receipts["r"].outcome.is_some());
@@ -655,7 +775,7 @@ mod tests {
         insert(&mut state, "r", None, Some(1), "v");
         insert(&mut state, "r.1", Some("r"), Some(1), "c");
         insert(&mut state, "r.1.a", Some("r.1"), Some(1), "g");
-        prune(&mut state, 5_000, &policy(), None);
+        prune(&mut state, 5_000, &policy(), &idle(), None);
         let child = tags(&[(TAG_PARENT, "r"), (TAG_TARGET_KEY, TARGET)]);
         assert_eq!(evicted_owner(&state, "r.1", &child), Some("r"));
         let grandchild = tags(&[(TAG_PARENT, "r.1"), (TAG_TARGET_KEY, TARGET)]);
@@ -665,9 +785,11 @@ mod tests {
         // A fresh root that merely shares a prefix is not refused.
         let fresh = tags(&[(TAG_TARGET_KEY, TARGET)]);
         assert_eq!(evicted_owner(&state, "r.2", &fresh), None);
-        let resp = evicted_owner_response(&state, "promise.create", "c", "r.1", &child).unwrap();
-        let v: serde_json::Value = serde_json::from_slice(&resp).unwrap();
-        assert_eq!(v["head"]["status"], 410);
+        assert!(evicted_create(&state, "r.1", &child).unwrap().is_err());
+        insert(&mut state, "r.2", None, None, "");
+        let nested = tags(&[(TAG_PARENT, "r.2"), (TAG_TARGET_KEY, TARGET)]);
+        assert_eq!(evicted_owner(&state, "r.2.1", &nested), None);
+        assert_eq!(evicted_owner(&state, "r.2/marker", &marker), None);
     }
 
     #[test]
@@ -677,11 +799,11 @@ mod tests {
         insert(&mut state, "fresh", None, Some(4_999), "v");
         state.promises.get_mut("old").unwrap().param = value(&"p".repeat(600));
         let protect_after_seq = state.promises["old"].settlement_seq.unwrap();
-        let p = Pressure {
-            free_bytes: 1,
-            protect_after_seq,
-        };
-        assert_eq!(prune(&mut state, 5_000, &policy(), Some(p)), 1);
+        let protected = Protected::from_request(protect_after_seq, "null");
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &protected, Some(squeeze(1))),
+            1
+        );
         assert!(state.receipts.contains_key("old"));
         assert!(state.promises.contains_key("fresh"));
     }
@@ -698,7 +820,10 @@ mod tests {
                 &"x".repeat(200),
             );
         }
-        assert_eq!(prune(&mut state, 5_000, &policy(), Some(squeeze(1))), 1);
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &idle(), Some(squeeze(1))),
+            1
+        );
         assert!(state.receipts.contains_key("r0"));
         assert_eq!(state.promises.len(), 4);
     }
@@ -713,9 +838,9 @@ mod tests {
         for i in 0..4 {
             insert(&mut state, &format!("r{i}"), None, Some(10 + i), "v");
         }
-        prune(&mut state, 5_000, &big, None);
+        prune(&mut state, 5_000, &big, &idle(), None);
         assert_eq!(state.receipts.len(), 4);
-        prune(&mut state, 5_000, &big, Some(squeeze(1)));
+        prune(&mut state, 5_000, &big, &idle(), Some(squeeze(1)));
         let mut kept: Vec<_> = state.receipts.keys().cloned().collect();
         kept.sort();
         assert_eq!(kept, ["r1", "r2", "r3"]);
@@ -732,7 +857,7 @@ mod tests {
             .unwrap()
             .tags
             .remove(TAG_TARGET_KEY);
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
         assert_eq!(state.promises.len(), 2);
         insert(&mut state, "q", None, Some(1), "v");
         insert(&mut state, "q/marker", None, Some(1), "m");
@@ -742,7 +867,42 @@ mod tests {
             .unwrap()
             .tags
             .remove(TAG_TARGET_KEY);
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
+    }
+
+    #[test]
+    fn journal_lookup_only_visits_possible_owner_lengths() {
+        let id = "x/".repeat(65_536);
+        let lengths = BTreeSet::from([1, 3, id.len() - 1, id.len(), id.len() + 2]);
+        assert_eq!(
+            journal_prefixes(&id, &lengths)
+                .map(str::len)
+                .collect::<Vec<_>>(),
+            [id.len() - 1, 3, 1]
+        );
+    }
+
+    #[test]
+    fn legacy_targeted_timers_and_global_promises_stay_under_pressure() {
+        let mut state = OriginState::new("o");
+        for (tag, value) in [
+            (crate::constants::TAG_TIMER, "true"),
+            (TAG_EXTERNAL, "true"),
+            (TAG_SCOPE, "global"),
+        ] {
+            insert(&mut state, tag, None, Some(1), "v");
+            state
+                .promises
+                .get_mut(tag)
+                .unwrap()
+                .tags
+                .insert(tag.into(), value.into());
+        }
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &idle(), Some(squeeze(1))),
+            0
+        );
+        assert_eq!(state.promises.len(), 3);
     }
 
     #[test]
@@ -751,7 +911,7 @@ mod tests {
         insert(&mut state, "awaited", None, Some(1), "v");
         insert(&mut state, "waiter", None, None, "");
         state.tasks.get_mut("waiter").unwrap().resumes = vec!["awaited".to_owned()];
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
         assert!(state.promises.contains_key("awaited"));
 
         let mut state = OriginState::new("o");
@@ -759,9 +919,9 @@ mod tests {
         let mut inbox = crate::store::SignalInbox::new("inbox");
         inbox.generation_task = Some("gen".to_owned());
         state.inboxes.insert("inbox".to_owned(), inbox);
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 0);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 0);
         state.inboxes.get_mut("inbox").unwrap().state = "terminal".to_owned();
-        assert_eq!(prune(&mut state, 5_000, &policy(), None), 1);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 1);
     }
 
     #[test]

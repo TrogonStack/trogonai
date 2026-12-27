@@ -25,7 +25,7 @@ pub struct RetentionArgs {
     #[arg(long, default_value = "5m")]
     pub settled_run_retention: String,
 
-    /// How long an evicted run's receipt keeps answering repeated requests
+    /// How long after eviction a receipt answers repeated requests
     /// (0s keeps receipts until the count limit drops them)
     #[arg(long, default_value = "24h")]
     pub receipt_ttl: String,
@@ -40,6 +40,10 @@ impl RetentionArgs {
         let millis = |flag: &str, value: &str| -> anyhow::Result<i64> {
             let parsed =
                 humantime::parse_duration(value).map_err(|e| anyhow::anyhow!("--{flag}: {e}"))?;
+            // Zero turns the limit off, so a shorter duration must not round to it.
+            if !parsed.is_zero() && parsed.as_millis() == 0 {
+                anyhow::bail!("--{flag}: must be 0 or at least 1ms");
+            }
             i64::try_from(parsed.as_millis()).map_err(|_| anyhow::anyhow!("--{flag}: too large"))
         };
         let installed =
@@ -110,4 +114,25 @@ fn init_logging(level: &str) -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .try_init();
     Ok(())
+}
+
+#[cfg(test)]
+mod retention_args_tests {
+    use super::RetentionArgs;
+
+    #[test]
+    fn a_duration_that_rounds_to_zero_is_refused() {
+        for (window, ttl, flag) in [
+            ("500us", "24h", "--settled-run-retention"),
+            ("5m", "1ns", "--receipt-ttl"),
+        ] {
+            let args = RetentionArgs {
+                settled_run_retention: window.to_owned(),
+                receipt_ttl: ttl.to_owned(),
+                max_receipts: 1,
+            };
+            let error = args.install().expect_err("sub-millisecond duration");
+            assert!(error.to_string().starts_with(flag), "{error}");
+        }
+    }
 }

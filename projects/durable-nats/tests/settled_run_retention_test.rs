@@ -3,6 +3,7 @@
 //! request for an evicted run still answers with the original outcome.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 
 use durable_nats::clock::ServerClock;
@@ -19,6 +20,8 @@ const FAR: i64 = 4_000_000_000_000;
 struct Io {
     store: Mutex<HashMap<String, (OriginState, u64)>>,
     limit: PayloadLimit,
+    /// Saves that fit and still lose the CAS race.
+    conflicts: AtomicIsize,
 }
 
 impl Io {
@@ -26,6 +29,7 @@ impl Io {
         Io {
             store: Mutex::new(HashMap::new()),
             limit: PayloadLimit::from_max_payload(max_payload),
+            conflicts: AtomicIsize::new(0),
         }
     }
 
@@ -64,7 +68,8 @@ impl PipelineIo for Io {
         self.limit.check(&serde_json::to_vec(state)?)?;
         let mut store = self.store.lock().unwrap();
         let current = store.get(origin).map(|(_, r)| *r).unwrap_or(0);
-        if current != revision {
+        let injected = self.conflicts.fetch_sub(1, Ordering::SeqCst) > 0;
+        if current != revision || injected {
             return Err(StoreError::CasConflict);
         }
         let new_rev = revision + 1;
@@ -95,7 +100,7 @@ static RECOVERY: std::sync::LazyLock<OutboxRecovery> =
 fn install_policy() {
     configure(RetentionPolicy {
         window_ms: 1_000,
-        receipt_ttl_ms: 0,
+        receipt_ttl_ms: 86_400_000,
         max_receipts: 512,
         max_receipt_bytes: 512,
     });
@@ -355,4 +360,290 @@ async fn task_fulfill_on_an_evicted_run_conflicts_like_a_settled_run() {
     .await;
     assert_eq!(status(&before), 409);
     assert_eq!(status(&after), 409);
+}
+
+fn create_with(id: &str, timeout_at: i64, tags: serde_json::Value) -> RawRequest {
+    request(
+        "promise.create",
+        serde_json::json!({"id": id, "timeoutAt": timeout_at, "param": {}, "tags": tags}),
+    )
+}
+
+fn task_create(id: &str, tags: serde_json::Value) -> RawRequest {
+    request(
+        "task.create",
+        serde_json::json!({
+            "pid": "w", "ttl": 60_000,
+            "action": {
+                "kind": "promise.create",
+                "head": {"corrId": "x", "version": VERSION},
+                "data": {"id": id, "timeoutAt": FAR, "param": {}, "tags": tags},
+            },
+        }),
+    )
+}
+
+async fn settled_run(io: &Io, cache: &mut Cache, now: i64, id: &str, value: &str) {
+    send(io, cache, now, create(id)).await;
+    let settled = send(io, cache, now, settle(id, value)).await;
+    assert_eq!(status(&settled), 200, "{settled}");
+}
+
+/// Writes past the window, so everything eligible is evicted.
+async fn later_write(io: &Io, cache: &mut Cache) {
+    send(io, cache, 50_000, create("later")).await;
+}
+
+#[tokio::test]
+async fn task_create_does_not_restart_an_evicted_run() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    let target = serde_json::json!({"workflow:target": "nats://workers.main"});
+    settled_run(&io, &mut cache, 1_000, "r", "dg==").await;
+    settled_run(&io, &mut cache, 1_000, "big", &"eA==".repeat(400)).await;
+    later_write(&io, &mut cache).await;
+
+    let again = send(&io, &mut cache, 60_000, task_create("r", target.clone())).await;
+    assert_eq!(status(&again), 200, "{again}");
+    assert_eq!(again["data"]["task"]["state"], "fulfilled");
+    assert_eq!(again["data"]["promise"]["value"]["data"], "dg==");
+    let gone = send(&io, &mut cache, 60_000, task_create("big", target)).await;
+    assert_eq!(status(&gone), 410, "{gone}");
+    let child = serde_json::json!(
+        {"workflow:target": "nats://workers.main", "workflow:parent": "r"}
+    );
+    let child = send(&io, &mut cache, 60_000, task_create("r.1", child)).await;
+    assert_eq!(status(&child), 410, "{child}");
+    let state = io.stored();
+    for id in ["r", "big", "r.1"] {
+        assert!(!state.promises.contains_key(id), "{id} recreated");
+    }
+}
+
+#[tokio::test]
+async fn task_fence_does_not_restart_an_evicted_run() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    settled_run(&io, &mut cache, 1_000, "r", "dg==").await;
+    later_write(&io, &mut cache).await;
+    let target = serde_json::json!({"workflow:target": "nats://workers.main"});
+    let held = send(&io, &mut cache, 60_000, task_create("holder", target)).await;
+    assert_eq!(status(&held), 200, "{held}");
+
+    let fence = |id: &str, parent: Option<&str>| {
+        let mut tags = serde_json::json!({"workflow:target": "nats://workers.main"});
+        if let Some(parent) = parent {
+            tags["workflow:parent"] = parent.into();
+        }
+        request(
+            "task.fence",
+            serde_json::json!({
+                "id": "holder", "version": 1,
+                "action": {
+                    "kind": "promise.create",
+                    "head": {"corrId": "x", "version": VERSION},
+                    "data": {"id": id, "timeoutAt": FAR, "param": {}, "tags": tags},
+                },
+            }),
+        )
+    };
+    let root = send(&io, &mut cache, 60_000, fence("r", None)).await;
+    assert_eq!(root["data"]["action"]["head"]["status"], 200, "{root}");
+    assert_eq!(
+        root["data"]["action"]["data"]["promise"]["state"],
+        "resolved"
+    );
+    let child = send(&io, &mut cache, 60_000, fence("r.1", Some("r"))).await;
+    assert_eq!(child["data"]["action"]["head"]["status"], 410, "{child}");
+    let state = io.stored();
+    assert!(!state.promises.contains_key("r"));
+    assert!(!state.promises.contains_key("r.1"));
+}
+
+#[tokio::test]
+async fn an_empty_target_does_not_bypass_the_evicted_owner() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    settled_run(&io, &mut cache, 1_000, "r", "dg==").await;
+    later_write(&io, &mut cache).await;
+    let marker = create_with("r/1", FAR, serde_json::json!({"workflow:target": ""}));
+    let resp = send(&io, &mut cache, 60_000, marker).await;
+    assert_eq!(status(&resp), 410, "{resp}");
+    assert!(!io.stored().promises.contains_key("r/1"));
+}
+
+#[tokio::test]
+async fn a_write_does_not_evict_the_run_it_settles() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    // Created already timed out, so it is settled long before the window.
+    let tags = serde_json::json!({"workflow:target": "nats://workers.main"});
+    let created = send(&io, &mut cache, 50_000, create_with("expired", 1_000, tags)).await;
+    assert_eq!(status(&created), 200, "{created}");
+    assert!(io.stored().promises.contains_key("expired"));
+}
+
+#[tokio::test]
+async fn a_write_does_not_evict_the_run_it_names() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    settled_run(&io, &mut cache, 1_000, "r", "dg==").await;
+    let child = send(&io, &mut cache, 50_000, {
+        let tags = serde_json::json!(
+            {"workflow:target": "nats://workers.main", "workflow:parent": "r"}
+        );
+        create_with("r.1", 2_000, tags)
+    })
+    .await;
+    assert_eq!(status(&child), 200, "{child}");
+    let state = io.stored();
+    assert!(state.promises.contains_key("r"));
+    assert!(state.promises.contains_key("r.1"));
+}
+
+#[tokio::test]
+async fn a_family_with_an_independent_descendant_id_is_kept() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    send(&io, &mut cache, 1_000, create("r")).await;
+    send(&io, &mut cache, 1_000, create_child("own-id", "r")).await;
+    send(&io, &mut cache, 1_000, settle("own-id", "Yw==")).await;
+    send(&io, &mut cache, 1_000, settle("r", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    let state = io.stored();
+    assert!(state.promises.contains_key("r"));
+    assert!(state.promises.contains_key("own-id"));
+}
+
+#[tokio::test]
+async fn a_pending_descendant_deeper_than_sixty_four_keeps_the_root() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    send(&io, &mut cache, 1_000, create("r")).await;
+    let mut parent = "r".to_owned();
+    for i in 1..=70 {
+        let id = format!("r.{i}");
+        send(&io, &mut cache, 1_000, create_child(&id, &parent)).await;
+        parent = id;
+    }
+    send(&io, &mut cache, 1_000, settle("r", "dg==")).await;
+    for i in 1..70 {
+        send(&io, &mut cache, 1_000, settle(&format!("r.{i}"), "dg==")).await;
+    }
+    later_write(&io, &mut cache).await;
+    let state = io.stored();
+    assert!(state.promises.contains_key("r"));
+    assert!(state.receipts.is_empty());
+}
+
+#[tokio::test]
+async fn external_promises_with_a_target_are_not_runs() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    let external = serde_json::json!(
+        {"workflow:target": "nats://workers.main", "workflow:external": "true"}
+    );
+    send(
+        &io,
+        &mut cache,
+        1_000,
+        create_with("external", FAR, external),
+    )
+    .await;
+    send(&io, &mut cache, 1_000, settle("external", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    let state = io.stored();
+    assert!(state.promises.contains_key("external"));
+    assert!(state.receipts.is_empty());
+}
+
+#[tokio::test]
+async fn cas_conflicts_do_not_spend_the_pressure_rounds() {
+    install_policy();
+    let io = Io::new(8_192);
+    let mut cache: Cache = HashMap::new();
+    let mut i = 0;
+    while serde_json::to_vec(&*io.store.lock().unwrap()).is_ok_and(|b| b.len() < 6_000) {
+        settled_run(&io, &mut cache, 1_000, &format!("r{i}"), "dg==").await;
+        i += 1;
+    }
+    // Each pressured save fits and then loses the race.
+    io.conflicts.store(5, Ordering::SeqCst);
+    let big = request(
+        "promise.create",
+        serde_json::json!({"id": "big", "timeoutAt": FAR, "param": {"data": "eA==".repeat(700)},
+            "tags": {"workflow:target": "nats://workers.main"}}),
+    );
+    let resp = send(&io, &mut cache, 1_000, big).await;
+    assert_eq!(status(&resp), 200, "{resp}");
+}
+
+#[tokio::test]
+async fn receipt_ttl_runs_from_eviction_and_expires_before_the_next_dispatch() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    let eviction = 100_000_000;
+    for id in ["read", "repeat", "task"] {
+        settled_run(&io, &mut cache, 1_000, id, "dg==").await;
+    }
+    send(&io, &mut cache, eviction, create("newer")).await;
+    assert!(io.stored().receipts.contains_key("read"));
+    let last = eviction + 86_400_000;
+    let read = send(&io, &mut cache, last, get("read")).await;
+    assert_eq!(status(&read), 200, "{read}");
+    let expired = send(&io, &mut cache, last + 1, get("read")).await;
+    assert_eq!(status(&expired), 404, "{expired}");
+    let restarted = send(&io, &mut cache, last + 1, create("repeat")).await;
+    assert_eq!(restarted["data"]["promise"]["state"], "pending");
+    let task = send(
+        &io,
+        &mut cache,
+        last + 1,
+        task_create(
+            "task",
+            serde_json::json!({
+                "workflow:target": "nats://workers.main"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(task["data"]["task"]["state"], "acquired");
+    assert!(io.stored().receipts.is_empty());
+}
+
+#[tokio::test]
+async fn unrelated_write_does_not_prune_a_newly_timed_out_child() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache: Cache = HashMap::new();
+    send(&io, &mut cache, 1_000, create("root")).await;
+    send(
+        &io,
+        &mut cache,
+        1_000,
+        create_with(
+            "root.1",
+            2_000,
+            serde_json::json!({
+                "workflow:target": "nats://workers.main", "workflow:parent": "root"
+            }),
+        ),
+    )
+    .await;
+    send(&io, &mut cache, 1_000, settle("root", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    let result = send(&io, &mut cache, 50_001, get("root.1")).await;
+    assert_eq!(
+        result["data"]["promise"]["state"], "rejected_timedout",
+        "{result}"
+    );
 }

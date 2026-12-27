@@ -526,6 +526,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         entry.state.task_execution_limit = task_execution_limit;
         let revision = entry.revision;
         entry.state.revision = revision;
+        crate::retention::expire_receipts(&mut entry.state, now, &crate::retention::policy());
         let before = serde_json::to_vec(&entry.state).ok();
         let seq_before = entry.state.last_settlement_seq;
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);
@@ -574,9 +575,9 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             &mut cache.get_mut(origin).expect("loaded above").state,
             now,
             &crate::retention::policy(),
+            &crate::retention::Protected::from_request(seq_before, req.data.get()),
             (pressure_bytes > 0).then_some(crate::retention::Pressure {
                 free_bytes: pressure_bytes,
-                protect_after_seq: seq_before,
             }),
         );
         let snapshot = cache[origin].state.clone();
@@ -610,8 +611,8 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
                 }
                 // Make room by evicting settled runs inside the retention
                 // window before refusing the request.
+                pressure_rounds += i32::from(pressure_bytes > 0);
                 if pressure_rounds < 4 && crate::retention::policy().window_ms > 0 {
-                    pressure_rounds += 1;
                     let short = size.saturating_sub(limit);
                     pressure_bytes = (short + short / 4 + 1024).max(pressure_bytes * 2);
                     continue;

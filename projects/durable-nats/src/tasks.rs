@@ -731,6 +731,21 @@ pub fn handle_task_create(
 
     // Task does not exist: create promise + task atomically. The fence runs
     // only after the existing-promise idempotent paths above.
+    if let Some(evicted) = crate::retention::evicted_create(state, &task_id, &action.tags) {
+        return match evicted {
+            Ok(promise) => {
+                let mut task = StoredTask::pending(task_id, None);
+                task.state = "fulfilled".to_owned();
+                crate::protocol::response(
+                    "task.create",
+                    &head.corr_id,
+                    200,
+                    serde_json::json!({"task": task.to_task(), "promise": promise, "preload": []}),
+                )
+            }
+            Err(gone) => crate::protocol::response("task.create", &head.corr_id, 410, gone),
+        };
+    }
     if let Some(parent) = crate::cancellation::canceled_parent(state, &action.id, &action.tags) {
         return crate::cancellation::parent_canceled_response(
             "task.create",
@@ -1235,6 +1250,7 @@ pub fn handle_task_fence(
     let mut action_status: i32 = 200;
     let mut action_promise_id: Option<String> = None;
     let mut action_failure: Option<serde_json::Value> = None;
+    let mut evicted_promise = None;
 
     match action_req.kind.as_str() {
         "promise.create" => {
@@ -1242,6 +1258,16 @@ pub fn handle_task_fence(
                 if crate::protocol::tags_timer_targeted(&create_action.tags) {
                     action_status = 400;
                     action_promise_id = None;
+                } else if let Some(evicted) =
+                    crate::retention::evicted_create(state, &create_action.id, &create_action.tags)
+                {
+                    match evicted {
+                        Ok(promise) => evicted_promise = Some(promise),
+                        Err(gone) => {
+                            action_status = 410;
+                            action_failure = Some(gone.into());
+                        }
+                    }
                 } else {
                     let fenced_parent = if state.promises.contains_key(&create_action.id) {
                         None
@@ -1298,7 +1324,8 @@ pub fn handle_task_fence(
     let action_promise = action_promise_id
         .as_ref()
         .and_then(|id| state.promises.get(id))
-        .map(|sp| sp.to_promise());
+        .map(|sp| sp.to_promise())
+        .or(evicted_promise);
 
     let inner_action = serde_json::json!({
         "kind": action_req.kind,

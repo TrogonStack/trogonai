@@ -673,19 +673,16 @@ pub fn handle_promise_create(
         return crate::protocol::response("promise.create", &head.corr_id, 400, "bad request");
     }
     if !state.promises.contains_key(&data.id) {
-        if let Some(resp) =
-            crate::retention::receipt_response(state, "promise.create", &head.corr_id, &data.id)
-        {
-            return resp;
-        }
-        if let Some(resp) = crate::retention::evicted_owner_response(
-            state,
-            "promise.create",
-            &head.corr_id,
-            &data.id,
-            &data.tags,
-        ) {
-            return resp;
+        if let Some(evicted) = crate::retention::evicted_create(state, &data.id, &data.tags) {
+            return match evicted {
+                Ok(promise) => crate::protocol::response(
+                    "promise.create",
+                    &head.corr_id,
+                    200,
+                    serde_json::json!({"promise": promise}),
+                ),
+                Err(gone) => crate::protocol::response("promise.create", &head.corr_id, 410, gone),
+            };
         }
         if let Some(parent) = crate::cancellation::canceled_parent(state, &data.id, &data.tags) {
             return crate::cancellation::parent_canceled_response(

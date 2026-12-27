@@ -9,8 +9,9 @@ and keeps a small receipt for each one.
 
 A settled root run leaves origin state once it has been settled for longer than
 the retention window. The engine removes the run, every settled descendant, and
-their tasks in the same write that triggers the eviction. Reads never trigger
-it.
+their tasks when a request persists changes. Even a read such as `promise.get`
+can process overdue timeouts and trigger eviction. A request that leaves
+state unchanged skips the write and does not evict runs.
 
 A run stays when any of these hold:
 
@@ -21,19 +22,23 @@ A run stays when any of these hold:
 - A listener, a callback, or a task that is waiting on a family promise still
   refers to it, or an open signal inbox is bound to a family task.
 - A family member is not a workflow run, meaning it has no `workflow:target`
-  tag. Approval, callback, and marker promises under a run are not given
-  receipts of their own, so their run is kept whole.
+  value, or it is a timer, an external promise or a global promise. Approval,
+  callback and marker promises have no separate receipts, so their run stays
+  whole.
+- A descendant's ID does not start with the run's ID followed by `.` or `/`.
+  A receipt could not refuse a repeated create beneath it.
 - The run itself is not a workflow run. External promises, timers, and signal
   state are not evicted.
 
-A run is also kept when it was settled by the write being made.
+A run is also kept when the write being made settled it or names one of its
+promises.
 
 When a write would exceed the state budget, the engine retries it with room
 made on purpose. It evicts the oldest eligible settled runs, even inside the
 retention window, only until the estimated shortfall is covered. If that is not
 enough it drops the oldest receipts, only as far as needed. A write that still
 does not fit after a few rounds fails with the usual state size error. Pending
-work and runs settled by the write are never evicted this way.
+work and runs settled or named by the write are never evicted this way.
 
 ## What a receipt answers
 
@@ -44,7 +49,7 @@ are small enough. The original param is never kept.
 | Request for an evicted run | Receipt kept the value | Receipt dropped the value |
 | --- | --- | --- |
 | `promise.get` | 200 with the original state and value, empty param | 410, `already settled` |
-| `promise.create` with the same ID | 200 with the original outcome, nothing runs again | 410, `already settled` |
+| `promise.create`, `task.create`, or `task.fence` create with the same ID | 200 with the original outcome, nothing runs again | 410, `already settled` |
 | `promise.settle` | 200 with the original outcome | 410, `already settled` |
 
 A caller that polls `result()` keeps working across eviction when the value
@@ -53,7 +58,7 @@ instead of a result with a missing value. Store large results outside the
 engine and settle with a reference, as described in
 [request payload limits](payload-limits.md#what-to-do-with-a-larger-value-today).
 
-A `promise.create` for a child or journal entry of an evicted run, meaning one
+A create for a child or journal entry of an evicted run, meaning one
 whose `workflow:parent` tag or ID prefix names the run, answers 410 and does not
 start anything. Only the root has a receipt, so children are refused by their
 owner rather than remembered one by one.
@@ -64,10 +69,11 @@ Every other request that names an evicted ID answers as for an unknown ID.
 Evicted runs are gone from `promise.search`, `run.inspect`, and run listings.
 Only the requests in the table above keep answering, through the root receipt.
 
-Receipts are bounded, so deduplication has a horizon. A receipt disappears when
-it is older than the receipt TTL or when the origin holds more receipts than the
-count limit, oldest settlement first. A `promise.create` for an ID without a
-receipt starts a new run.
+The receipt TTL starts at eviction. The engine checks expiry before answering
+each request, even on an idle origin. Older receipts without an eviction
+timestamp use the settlement time. The count limit and payload pressure can
+remove receipts sooner, oldest settlement first. After the receipt expires or
+is removed, `promise.create` can start a new run with the same ID.
 
 ## Configuration
 
@@ -76,7 +82,7 @@ These options apply to `serve`, `connect-serve`, and `dev`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--settled-run-retention` | `5m` | How long a settled root run stays in origin state. `0s` keeps settled runs forever and turns eviction off. |
-| `--receipt-ttl` | `24h` | How long a receipt answers repeated requests. `0s` keeps receipts until the count limit drops them. |
+| `--receipt-ttl` | `24h` | How long after eviction a receipt answers repeated requests. `0s` keeps receipts until the count limit drops them. |
 | `--max-receipts` | `512` | Most receipts one origin keeps. |
 
 The `5m` default comes from these flags. A process that never installs a
