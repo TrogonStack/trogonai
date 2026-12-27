@@ -42,6 +42,50 @@ To pause queued work use `actor.suspend(id, waitId)` and resume the named wait
 with `actor.resume(id, { waitId })`. A running handler must suspend itself.
 See [the refund walkthrough](../sdks/ts/examples/pi/refund.md).
 
+## Browse an actor timeline
+
+From `projects/durable-nats/sdks/ts`, complete the [Pi setup](../sdks/ts/examples/pi/README.md#run-it)
+and export `PI_BASE_URL` and `PI_MODEL`. Choose a new file for each recording.
+
+```sh
+DURABLE_NATS_TIMELINE=../../target/refund.jsonl pnpm run demo:refund approve
+pnpm run inspect:timeline replay ../../target/refund.jsonl
+```
+
+Use **←** and **→** to move through observations. Find Alice waiting for
+`review-A17`, then follow the payment child. After the worker dies, the
+next observation of that child shows attempt two and one expired lease.
+The parent resumes on attempt one. Use **↑** and **↓** to select a call,
+**j** and **k** to scroll, **Home** or **End** to jump, and **q** to quit.
+Outside an interactive terminal the command prints newline-delimited JSON.
+
+The [local support agent](../README.md#recover-a-support-agent-after-a-refund),
+[offline approval](../sdks/ts/docs/offline-approval.md),
+[Pi session](../sdks/ts/examples/pi/session.md) and
+[OpenCode](../sdks/ts/examples/opencode/README.md) demos also support
+`DURABLE_NATS_TIMELINE`. The supervisor records selected observations,
+including committed conversation text in cleartext. Use a private directory.
+The recorder refuses to overwrite a file and stops at 8 MiB. Replay needs
+neither the broker nor the model.
+
+For a running actor, supply an origin, name and key. Use the same connection
+settings as `inspect:actor`. The [LangGraph demo](../sdks/python/examples/langgraph/README.md#inspect-the-conversation)
+prints a ready-to-run command with `--inspect`.
+
+```sh
+pnpm run inspect:timeline live default assistant alice
+pnpm run inspect:timeline live default assistant alice --transcript
+```
+
+Press **r** to sample again. The inspector keeps the latest 100 live
+observations in memory. Each shows up to 500 retained calls in queue order.
+If more remain, continue with `inspect:actor` and the displayed sequence.
+Only use `--transcript` on a trusted actor. It reads the committed object
+and displays the examples' `history` or `messages` fields. The queue and
+transcript are separate reads. Changes between observations can be missed.
+Worker exit labels come from the demo supervisor. Lease expiry alone cannot
+identify which worker took over.
+
 ## Explain the wait
 
 `promises inspect` turns the same retained records into an actionable reason. It

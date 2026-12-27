@@ -217,6 +217,10 @@ in the same group. With `Client.local`, they must share the same open local
 network. Use `await worker.run()` to poll continuously and run multiple
 workers for parallel keys.
 
+The [LangGraph order example](examples/langgraph/README.md) shows a worker
+resuming a graph from a checkpoint, reconciling a missing receipt and
+cancelling a follow-up before the answer arrives.
+
 A checkpoint commits state and progress together while the worker retains the
 turn. If the worker disappears after the checkpoint, another worker can claim
 the same invocation after lease expiry. The handler starts at the top and uses
