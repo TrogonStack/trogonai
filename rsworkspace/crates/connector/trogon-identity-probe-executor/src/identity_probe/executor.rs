@@ -134,8 +134,11 @@ where
         &self,
         authorized: &AuthorizedIdentityProbe,
         connector_release: ConnectorReleaseRef,
+        now: SystemTime,
     ) -> IdentityProbeAuditRequest {
         IdentityProbeAuditRequest {
+            context: authorized.audit.clone(),
+            accepted_at: now,
             worker_id: self.worker.worker_id.clone(),
             attempt_ref: authorized.attempt_ref.clone(),
             staged_bundle_ref: authorized.staged_bundle_ref.clone(),
@@ -288,11 +291,12 @@ where
     Q: IdentityReceiptReader,
 {
     async fn probe(&self, request: IdentityProbeRequest) -> Result<ProbedIdentity, IdentityError> {
-        let now = self.now();
+        let mut now = self.now();
         let authorized = self.authority.authorize(&request).await?;
+        now = now.max(self.now());
         let (connector_release, profile) = self.validate_authorization(&request, &authorized, now)?;
 
-        let audit_request = self.audit_request(&authorized, connector_release);
+        let audit_request = self.audit_request(&authorized, connector_release, now);
         let acceptance = self.audit.accept(&audit_request).await?;
         self.validate_audit(&acceptance, &authorized)?;
 
