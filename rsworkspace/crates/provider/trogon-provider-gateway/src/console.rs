@@ -8,7 +8,6 @@ mod oauth;
 #[path = "console/oidc/tests.rs"]
 mod oidc_tests;
 mod relay;
-mod sign_in;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -23,23 +22,26 @@ use axum::{
 };
 use serde::Deserialize;
 use trogon_dashboard_auth::{
-    AUTHENTICATION_CONFIG_PATH, DashboardAuthentication, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
+    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
     proxy::{ExternalSession, TrustedProxy},
 };
 use trogon_nats::NatsConfig;
+use trogon_oidc::{AuthConfig, BrowserAuth};
 use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
 use url::Url;
 
-pub(crate) use self::sign_in::ConsoleSignIn;
-use self::{authentication::Authenticator, relay::Relay};
+use self::{
+    authentication::{Authenticator, bearer_contract, restrict_proxy_peers},
+    relay::Relay,
+};
 use crate::server;
 use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
 use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConsoleError {
-    #[error("invalid Console origin or tenant")]
+    #[error("invalid Console origin, tenant or authentication settings")]
     Configuration,
     #[error("Console requires authenticated TLS to NATS")]
     Connection,
@@ -253,8 +255,7 @@ fn provider_router(
 
 pub(crate) async fn run(
     origin: &str,
-    issuer: &str,
-    sign_in: ConsoleSignIn<'_>,
+    auth: AuthConfig,
     tenant: &str,
     port: u16,
     provider_oauth: Option<&std::path::Path>,
@@ -267,7 +268,7 @@ pub(crate) async fn run(
     let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     serve_console(
         socket,
-        initialize(origin, issuer, sign_in, provider_oauth, public, relay),
+        initialize(origin, auth, provider_oauth, public, relay),
         trogon_std::signal::shutdown_signal(),
     )
     .await
@@ -298,8 +299,7 @@ async fn serve_console(
 
 async fn initialize(
     origin: &str,
-    issuer: &str,
-    sign_in: ConsoleSignIn<'_>,
+    auth: AuthConfig,
     provider_oauth: Option<&std::path::Path>,
     public: HeaderValue,
     relay: Relay,
@@ -310,51 +310,33 @@ async fn initialize(
             .map(Some),
         None => Ok(None),
     };
-    let routes = match sign_in {
-        ConsoleSignIn::DirectOidc { client_id } => {
-            let sessions = ConsoleIdentity::discover_for_tenant(issuer, client_id, origin, &relay.tenant, None)
-                .await
-                .map_err(|error| match error {
-                    OidcError::Configuration => ConsoleError::Configuration,
-                    _ => ConsoleError::Discovery,
-                })?;
-            router(
-                Console {
-                    origin: public,
-                    oauth: load_oauth().await?,
-                    sessions,
-                },
-                relay,
-            )
-        }
-        ConsoleSignIn::TrustedProxy { audience } => {
-            let config = DashboardAuthentication::trusted_proxy("console", "proxy", issuer, audience, origin)
-                .map_err(|_| ConsoleError::Configuration)?;
-            let proxy = TrustedProxy::discover(&config, relay.tenant.as_str())
-                .await
-                .map_err(|_| ConsoleError::Discovery)?;
-            proxy_router(
-                public,
-                config.public_view(),
-                Authenticator::External(proxy),
-                load_oauth().await?,
-                relay,
-            )
-        }
-        ConsoleSignIn::JwtOnly { audience } => {
-            let config = DashboardAuthentication::jwt_only("console", "jwt", issuer, audience, origin)
-                .map_err(|_| ConsoleError::Configuration)?;
-            let proxy = TrustedProxy::discover(&config, relay.tenant.as_str())
-                .await
-                .map_err(|_| ConsoleError::Discovery)?;
-            proxy_router(
-                public,
-                config.public_view(),
-                Authenticator::JwtOnly(proxy),
-                load_oauth().await?,
-                relay,
-            )
-        }
-    };
-    Ok(routes)
+    if let (Some(BrowserAuth::DirectOidc(config)), None) = (auth.browser(), auth.bearer()) {
+        let sessions = ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, None)
+            .await
+            .map_err(|error| match error {
+                OidcError::Configuration => ConsoleError::Configuration,
+                _ => ConsoleError::Discovery,
+            })?;
+        return Ok(router(
+            Console {
+                origin: public,
+                oauth: load_oauth().await?,
+                sessions,
+            },
+            relay,
+        ));
+    }
+    let dashboard = bearer_contract(&auth, origin)?;
+    let proxy = TrustedProxy::discover(&dashboard, relay.tenant.as_str())
+        .await
+        .map_err(|_| ConsoleError::Discovery)?;
+    let oauth = load_oauth().await?;
+    let routes = |verifier| proxy_router(public, dashboard.public_view(), verifier, oauth, relay);
+    Ok(match auth.as_trusted_proxy() {
+        Some(config) => restrict_proxy_peers(
+            routes(Authenticator::External(proxy)),
+            config.trusted_proxy_networks.clone(),
+        ),
+        None => routes(Authenticator::JwtOnly(proxy)),
+    })
 }

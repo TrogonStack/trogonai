@@ -1,7 +1,27 @@
 use super::*;
-use crate::console::{authentication::Authenticator, oauth, proxy_router};
+use crate::console::{
+    authentication::{Authenticator, bearer_contract},
+    oauth, proxy_router,
+};
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
+use trogon_oidc::{AuthConfig, JwtConfig};
+
+#[test]
+fn relay_refuses_to_drop_an_authentication_mode_audience_or_token_header() {
+    let issuer = "https://identity.example/realms/console";
+    let direct = AuthConfig::direct_oidc(issuer, CLIENT, format!("{CONSOLE}/auth/callback"), None, ["openid"]).unwrap();
+    let bearer = JwtConfig::try_new(issuer, [CLIENT]).unwrap();
+    let proxy = AuthConfig::trusted_proxy(issuer, CLIENT, "X-Forwarded-Access-Token", ["127.0.0.1/32"]).unwrap();
+    for settings in [
+        direct.with_bearer(bearer.clone()).unwrap(),
+        proxy.clone().with_bearer(bearer).unwrap(),
+        proxy,
+        AuthConfig::jwt_only(issuer, [CLIENT, "another-api"]).unwrap(),
+    ] {
+        assert!(bearer_contract(&settings, CONSOLE).is_err());
+    }
+}
 
 fn verified_proxy(issuer: &Issuer, relay: &Relay, config: &DashboardAuthentication) -> TrustedProxy {
     let verifier = JwksOidcVerifier::with_static_jwks(
@@ -13,7 +33,8 @@ fn verified_proxy(issuer: &Issuer, relay: &Relay, config: &DashboardAuthenticati
 }
 
 fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
-    let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap();
+    let settings = AuthConfig::trusted_proxy(&issuer.issuer, CLIENT, "Authorization", ["127.0.0.1/32"]).unwrap();
+    let config = bearer_contract(&settings, CONSOLE).unwrap();
     let auth = Authenticator::External(verified_proxy(issuer, &relay, &config));
     proxy_router(
         public_origin(CONSOLE).unwrap(),
@@ -25,7 +46,8 @@ fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> R
 }
 
 fn jwt_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
-    let config = DashboardAuthentication::jwt_only("console", "jwt", &issuer.issuer, CLIENT, CONSOLE).unwrap();
+    let settings = AuthConfig::jwt_only(&issuer.issuer, [CLIENT]).unwrap();
+    let config = bearer_contract(&settings, CONSOLE).unwrap();
     let auth = Authenticator::JwtOnly(verified_proxy(issuer, &relay, &config));
     proxy_router(
         public_origin(CONSOLE).unwrap(),
@@ -86,6 +108,10 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
         let config: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(config["spec"]["session"]["kind"], "external");
         assert_eq!(config["spec"]["methods"][0]["kind"], "trusted-proxy");
+        assert_eq!(
+            config["spec"]["methods"][0]["spec"]["token"]["spec"]["issuer"],
+            issuer.issuer
+        );
         assert_eq!(
             config["spec"]["methods"][0]["spec"]["token"]["spec"]["audience"],
             CLIENT
@@ -160,6 +186,12 @@ async fn jwt_only_accepts_bearers_without_publishing_a_session_and_refuses_a_sta
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
     let app = jwt_app(&issuer, relay, None);
+    let reply = send(&app, get(WELL_KNOWN_AUTHENTICATION_PATH), StatusCode::OK).await;
+    let config: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    let method = &config["spec"]["methods"][0];
+    assert_eq!(method["kind"], "jwt-only");
+    assert_eq!(method["spec"]["issuer"], issuer.issuer);
+    assert_eq!(method["spec"]["audience"], CLIENT);
     for path in ["/auth/login", "/auth/callback", "/auth/logout", "/auth/session"] {
         send(&app, get(path), StatusCode::NOT_FOUND).await;
     }

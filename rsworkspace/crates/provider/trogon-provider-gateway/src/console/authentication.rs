@@ -1,14 +1,61 @@
 //! Authenticate once per request. A direct login stays revocable while an RPC
 //! is in flight, and a proxy token must still be live when the reply returns.
+use std::net::SocketAddr;
+
 use axum::{
+    Router,
+    extract::{ConnectInfo, Request},
     http::{HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use trogon_dashboard_auth::proxy::{ProxyIdentity, TrustedProxy};
+use trogon_dashboard_auth::{
+    DashboardAuthentication,
+    proxy::{ProxyIdentity, TrustedProxy},
+};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
+use trogon_oidc::{AuthConfig, BrowserAuth, TokenHeader, TrustedProxyNetworks};
 
-use super::ConsoleIdentity;
 use super::constants::SESSION_HEADER;
+use super::{ConsoleError, ConsoleIdentity};
+
+pub(super) fn bearer_contract(auth: &AuthConfig, origin: &str) -> Result<DashboardAuthentication, ConsoleError> {
+    // One relay serves one authentication mode and accepts one audience.
+    match (auth.browser(), auth.bearer()) {
+        (Some(BrowserAuth::TrustedProxy(proxy)), None) if proxy.token_header == TokenHeader::Authorization => {
+            DashboardAuthentication::trusted_proxy(
+                "console",
+                "proxy",
+                proxy.issuer.as_str(),
+                proxy.audience.as_str(),
+                origin,
+            )
+        }
+        (None, Some(jwt)) => {
+            let [audience] = jwt.audiences.as_slice() else {
+                return Err(ConsoleError::Configuration);
+            };
+            DashboardAuthentication::jwt_only("console", "jwt", jwt.issuer.as_str(), audience.as_str(), origin)
+        }
+        _ => return Err(ConsoleError::Configuration),
+    }
+    .map_err(|_| ConsoleError::Configuration)
+}
+
+pub(super) fn restrict_proxy_peers(router: Router, networks: TrustedProxyNetworks) -> Router {
+    router.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let trusted = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .is_some_and(|peer| networks.contains(peer.0.ip()));
+        async move {
+            if !trusted {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            next.run(request).await
+        }
+    }))
+}
 
 #[derive(Clone)]
 pub(super) enum Authenticator {

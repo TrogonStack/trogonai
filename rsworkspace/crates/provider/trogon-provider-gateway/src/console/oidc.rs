@@ -8,7 +8,8 @@ use secrecy::ExposeSecret;
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_oidc::{
-    AuthorizationAttempt, ClientAuthentication, IdTokenClaims, OidcClient, OidcError as SharedOidcError,
+    AuthorizationAttempt, ClientAuthentication, DirectOidcConfig, IdTokenClaims, OidcClient,
+    OidcError as SharedOidcError,
 };
 use trogon_secrets_client::TenantAccount;
 use url::Url;
@@ -36,13 +37,23 @@ pub enum OidcError {
 
 pub(super) struct Oidc {
     client: OidcClient,
-    pub(super) issuer: String,
-    client_id: String,
+    pub(super) config: DirectOidcConfig,
     issuer_url: OidcIssuerUrl,
     account: AudienceAccount,
-    callback: Url,
     owner: Option<ExternalSubject>,
     pub(super) authentication: PublicDashboardAuthentication,
+}
+
+/// Build the public-client settings used by the hosted and single-owner Consoles.
+pub fn direct_oidc_config(issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
+    DirectOidcConfig::try_new(
+        issuer,
+        client_id,
+        callback_url(origin)?.as_str(),
+        None,
+        constants::SCOPES,
+    )
+    .map_err(|_| OidcError::Configuration)
 }
 
 fn transport() -> otlp_reqwest::ClientBuilder {
@@ -56,20 +67,22 @@ fn transport() -> otlp_reqwest::ClientBuilder {
 }
 
 impl Oidc {
-    fn authentication_contract(
-        issuer: &str,
-        client_id: &str,
-        origin: &str,
-    ) -> Result<DashboardAuthentication, OidcError> {
+    fn authentication_contract(config: &DirectOidcConfig, origin: &str) -> Result<DashboardAuthentication, OidcError> {
+        if config.client_secret_file.is_some()
+            || config.scopes.as_slice() != constants::SCOPES
+            || config.redirect_uri.as_str() != callback_url(origin)?.as_str()
+        {
+            return Err(OidcError::Configuration);
+        }
         DashboardAuthentication::direct_oidc(
             "console",
             "oidc",
             OidcSpec {
-                issuer: issuer.to_owned(),
-                client_id: client_id.to_owned(),
+                issuer: config.issuer.as_str().to_owned(),
+                client_id: config.client_id.as_str().to_owned(),
                 client_secret_ref: None,
-                callback_path: "/auth/callback".to_owned(),
-                scopes: vec!["openid".to_owned()],
+                callback_path: config.redirect_uri.as_url().path().to_owned(),
+                scopes: config.scopes.as_slice().to_vec(),
             },
             origin,
             GatewaySessionSpec {
@@ -81,21 +94,17 @@ impl Oidc {
     }
 
     pub(super) async fn discover(
-        issuer: &str,
-        client_id: &str,
+        config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
         owner: Option<ExternalSubject>,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let authentication = Self::authentication_contract(issuer, client_id, origin)?.public_view();
+        let authentication = Self::authentication_contract(config, origin)?.public_view();
+        let issuer = config.issuer.as_str();
         let base = https_url(issuer).ok_or(OidcError::Configuration)?;
         let issuer_url = OidcIssuerUrl::parse(issuer).map_err(|_| OidcError::Configuration)?;
-        let callback = callback_url(origin)?;
         let account = AudienceAccount::try_new(tenant.as_str()).map_err(|_| OidcError::Configuration)?;
-        if client_id.chars().any(char::is_control) {
-            return Err(OidcError::Configuration);
-        }
         let mut builder = transport();
         if let Some(pem) = ca_pem {
             let roots = otlp_reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
@@ -126,22 +135,21 @@ impl Oidc {
         }
         Ok(Self {
             client,
-            issuer: issuer.to_owned(),
-            client_id: client_id.to_owned(),
+            config: config.clone(),
             issuer_url,
             account,
-            callback,
             owner,
             authentication,
         })
     }
 
     fn attempt(&self, state: &str, nonce: &str, verifier: &str) -> Result<AuthorizationAttempt, OidcError> {
+        let scopes: Vec<_> = self.config.scopes.as_slice().iter().map(String::as_str).collect();
         self.client
             .authorization_with_values(
-                &self.client_id,
-                self.callback.as_str(),
-                &["openid"],
+                self.config.client_id.as_str(),
+                self.config.redirect_uri.as_str(),
+                &scopes,
                 state,
                 nonce,
                 verifier,
@@ -182,7 +190,11 @@ impl Oidc {
         // rules, so a token they would refuse must not open a session.
         let jwks = self.client.fetch_jwks_json().await.map_err(map_login_error)?;
         let jwks = serde_json::from_value(jwks).map_err(|_| OidcError::Rejected)?;
-        let verifier = JwksOidcVerifier::with_static_jwks(self.issuer_url.clone(), vec![self.client_id.clone()], jwks);
+        let verifier = JwksOidcVerifier::with_static_jwks(
+            self.issuer_url.clone(),
+            vec![self.config.client_id.as_str().to_owned()],
+            jwks,
+        );
         let credential = verifier
             .verify(&BearerToken::new(token), &self.account)
             .await

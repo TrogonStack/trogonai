@@ -44,13 +44,37 @@ fn oidc_urls_reject_credentials_queries_fragments_and_ambiguous_authorities() {
 
 #[test]
 fn console_oidc_configuration_projects_to_the_shared_dashboard_contract() {
-    let authentication =
-        Oidc::authentication_contract("https://login.example", CLIENT, "https://console.example").unwrap();
-    let json = serde_json::to_value(authentication).unwrap();
+    let origin = "https://console.example";
+    let config = direct_oidc_config("https://login.example/realms/team", "tenant-console", origin).unwrap();
+    let authentication = Oidc::authentication_contract(&config, origin).unwrap();
+    let json = serde_json::to_value(authentication.public_view()).unwrap();
     assert_eq!(json["kind"], "DashboardAuthentication");
     assert_eq!(json["spec"]["publicOrigin"], "https://console.example");
     assert_eq!(json["spec"]["session"]["kind"], "gateway");
     assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
-    assert!(json["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
-    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
+    let spec = &json["spec"]["methods"][0]["spec"];
+    assert_eq!(spec["issuer"], "https://login.example/realms/team");
+    assert_eq!(spec["clientId"], "tenant-console");
+    assert_eq!(spec["callbackPath"], "/auth/callback");
+    assert_eq!(spec["scopes"], json!(["openid"]));
+    assert!(spec.get("clientSecretRef").is_none());
+}
+
+#[test]
+fn console_rejects_incompatible_direct_oidc_settings_before_discovery() {
+    let origin = "https://console.example";
+    let callback = "https://console.example/auth/callback";
+    for (redirect, secret_file, scopes) in [
+        ("https://other.example/auth/callback", None, vec!["openid"]),
+        ("https://console.example/other", None, vec!["openid"]),
+        ("https://console.example/auth/callback?rd=/", None, vec!["openid"]),
+        (callback, Some("/client-secret".to_owned()), vec!["openid"]),
+        (callback, None, vec!["openid", "profile"]),
+    ] {
+        let config = DirectOidcConfig::try_new("https://login.example", CLIENT, redirect, secret_file, scopes).unwrap();
+        assert!(matches!(
+            Oidc::authentication_contract(&config, origin),
+            Err(OidcError::Configuration)
+        ));
+    }
 }
