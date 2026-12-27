@@ -13,7 +13,7 @@ declare const echo: GenService<{
 declare const connection: NatsConnection;
 declare const router: ConnectRouter;
 
-const options = { connection, subjectPrefix: 'api.v1' };
+const options = { connection };
 const client = createClient(echo, createNatsTransport(options));
 const unary: Promise<StringValue> = client.say({ value: 'hello' });
 const stream: AsyncIterable<StringValue> = client.watch({ value: 'world' });

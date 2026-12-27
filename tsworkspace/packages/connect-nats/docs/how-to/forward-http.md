@@ -17,7 +17,6 @@ const handler = connectNodeAdapter({
   routes(router) {
     registerNatsRoutes(router, [EchoService.method.say, EchoService.method.watch], {
       connection,
-      subjectPrefix: 'example.echo.v1',
       allowedHeaders: ['x-request-id'],
       timeoutMs: 10_000,
     });
@@ -47,8 +46,8 @@ JavaScript timer delay. If neither side sets a deadline, the transport
 defaults to 30 seconds.
 
 Call `Say` with an existing client. The HTTP path is
-`/example.echo.v1.EchoService/Say`. With the prefix above the gateway
-publishes to `example.echo.v1.EchoService.Say` and returns the responder's
-message to the HTTP caller.
+`/example.echo.v1.EchoService/Say`. By default the gateway uses the
+protobuf package as the prefix and publishes to `example.echo.v1.EchoService.Say`.
+If the responder uses a custom prefix, set `subjectPrefix` to match it.
 
 [How the HTTP path and NATS subject differ](../explanation/subject-names.md)

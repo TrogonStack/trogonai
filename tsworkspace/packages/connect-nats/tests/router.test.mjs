@@ -191,10 +191,18 @@ test('canceling a gRPC stream after one item aborts the NATS call', { timeout: 1
   assert.equal((await canceled.promise).code, Code.Canceled);
 });
 
-test('a sibling RPC stays private when the gateway exposes one method', async (t) => {
+test('the gateway uses the package prefix for an exposed RPC and keeps its sibling private', async (t) => {
   const connection = await startNats(t);
-  const http = await gateway(t, { connection }, [echo.method.say]);
-  const client = createClient(echo, createConnectTransport(http));
+  const descriptor = fixture({ annotated: false });
+  const http = await gateway(t, { connection }, [descriptor.method.say]);
+  const client = createClient(descriptor, createConnectTransport(http));
+  connection.subscribe('example.echo.v1.EchoService.Say', {
+    callback: (error, request) => {
+      assert.ifError(error);
+      request.respond(request.data);
+    },
+  });
+  assert.equal((await client.say({ value: 'hello' })).value, 'hello');
   const before = connection.stats().outMsgs;
   await assert.rejects(Array.fromAsync(client.watch({})), { code: Code.Unimplemented });
   assert.equal(connection.stats().outMsgs, before);
