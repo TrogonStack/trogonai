@@ -8,6 +8,7 @@ use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 
@@ -107,6 +108,33 @@ impl Issuer {
         body
     }
 
+    /// Answers the requests of one login until it completes, and returns its token request.
+    pub(super) async fn answer_login<T>(
+        &self,
+        login: impl Future<Output = T>,
+        id_token: &str,
+        jwks: Value,
+    ) -> (T, Vec<u8>) {
+        let (pending, completed) = oneshot::channel::<()>();
+        tokio::join!(
+            async {
+                let result = login.await;
+                drop(pending);
+                result
+            },
+            async {
+                let tokens = json!({"access_token": "unused", "token_type": "Bearer", "id_token": id_token});
+                let body = self.respond("POST /oidc/token", "200 OK", tokens).await;
+                // The Console asks for the keys only when it has none cached.
+                tokio::select! {
+                    _ = self.respond("GET /oidc/jwks", "200 OK", jwks) => {}
+                    _ = completed => {}
+                }
+                body
+            }
+        )
+    }
+
     pub(super) async fn operator(
         &self,
         tenant: &TenantAccount,
@@ -151,13 +179,9 @@ pub(super) async fn exchange(
     assert_eq!(params["code_challenge_method"], "S256");
     let (token, jwks, _) = issue(&params["nonce"]);
     let code = KeyPair::new_user().public_key();
-    let (result, body) = tokio::join!(console.finish(&headers, &code, &params["state"]), async {
-        let body = issuer
-            .respond("POST /oidc/token", "200 OK", json!({"id_token":token}))
-            .await;
-        issuer.respond("GET /oidc/jwks", "200 OK", jwks).await;
-        body
-    });
+    let (result, body) = issuer
+        .answer_login(console.finish(&headers, &code, &params["state"]), &token, jwks)
+        .await;
     let form: std::collections::BTreeMap<_, _> = url::form_urlencoded::parse(&body).collect();
     assert_eq!(form.len(), 5);
     assert_eq!(form["client_id"], CLIENT);

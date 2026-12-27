@@ -67,7 +67,7 @@ assert_trusted_proxy "${work}/default.yaml"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[2] | (
   (.command | join(" ")) == "/usr/local/bin/trogon-provider-gateway" and
-  (.args | join(" ")) == "serve-provider-console --origin https://console.example.invalid --issuer https://id.example.invalid --proxy-audience console-render --tenant render-only-tenant --port 8316" and
+  (.args | join(" ")) == "serve-provider-console --origin https://console.example.invalid --issuer https://id.example.invalid --auth-mode trusted-proxy --proxy-audience console-render --tenant render-only-tenant --port 8316" and
   (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts relay" and
   (.env[] | select(.name == "TROGONAI_HEALTHCHECK_TARGET") | .value == "relay") and
   (.volumeMounts[] | select(.name == "nats-credentials") | (.mountPath == "/var/run/console/nats" and .readOnly == true)))

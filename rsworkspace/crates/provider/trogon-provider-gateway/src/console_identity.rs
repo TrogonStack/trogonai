@@ -79,13 +79,19 @@ impl ConsoleIdentity {
 
     pub fn begin(&self, headers: &HeaderMap) -> Option<(HeaderValue, Url)> {
         let login = self.sessions.begin(headers)?;
-        let url = self.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
+        let url = self
+            .oidc
+            .authorize_url(&login.state, &login.nonce, &login.verifier)
+            .ok()?;
         Some((login.cookie, url))
     }
 
     pub async fn finish(&self, headers: &HeaderMap, code: &str, state: &str) -> Result<HeaderValue, OidcError> {
         let pending = self.sessions.consume(headers, state).ok_or(OidcError::Rejected)?;
-        let (person, expiry, credential) = self.oidc.exchange(code, &pending.verifier, &pending.nonce).await?;
+        let (person, expiry, credential) = self
+            .oidc
+            .exchange(code, state, &pending.verifier, &pending.nonce)
+            .await?;
         self.sessions
             .establish(pending, person, expiry, credential)
             .ok_or(OidcError::Rejected)

@@ -2,13 +2,14 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcClientId, OidcIssuerUrl};
+use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier};
 use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::{Client, RequestBuilder, StatusCode, header};
-use serde::{Deserialize, de::DeserializeOwned};
+use secrecy::ExposeSecret;
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
+use trogon_oidc::{
+    AuthorizationAttempt, ClientAuthentication, IdTokenClaims, OidcClient, OidcError as SharedOidcError,
+};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
@@ -33,41 +34,23 @@ pub enum OidcError {
     Rejected,
 }
 
-#[derive(Deserialize)]
-struct Metadata {
-    issuer: String,
-    authorization_endpoint: String,
-    token_endpoint: String,
-    jwks_uri: String,
-    response_types_supported: Vec<String>,
-    code_challenge_methods_supported: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    id_token: String,
-    error: Option<String>,
-}
-
 pub(super) struct Oidc {
-    http: Client,
-    pub(super) issuer: OidcIssuerUrl,
-    client: OidcClientId,
+    client: OidcClient,
+    pub(super) issuer: String,
+    client_id: String,
+    issuer_url: OidcIssuerUrl,
     account: AudienceAccount,
     callback: Url,
-    authorization: Url,
-    token: Url,
-    jwks: Url,
     owner: Option<ExternalSubject>,
     pub(super) authentication: PublicDashboardAuthentication,
 }
 
-fn transport() -> reqwest::ClientBuilder {
-    Client::builder()
+fn transport() -> otlp_reqwest::ClientBuilder {
+    otlp_reqwest::Client::builder()
         .https_only(true)
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
+        .redirect(otlp_reqwest::redirect::Policy::none())
+        .retry(otlp_reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
 }
@@ -106,126 +89,174 @@ impl Oidc {
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let authentication = Self::authentication_contract(issuer, client_id, origin)?.public_view();
-        let mut transport = transport();
-        if let Some(pem) = ca_pem {
-            let roots = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
-            let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
-            transport = transport.tls_built_in_root_certs(false).add_root_certificate(root);
-        }
-        let http = transport.build().map_err(|_| OidcError::Configuration)?;
-        let issuer = OidcIssuerUrl::parse(issuer).map_err(|_| OidcError::Configuration)?;
-        let base = https_url(issuer.as_str()).ok_or(OidcError::Configuration)?;
-        let mut callback = https_url(origin).ok_or(OidcError::Configuration)?;
-        if callback.path() != "/" || client_id.chars().any(char::is_control) {
+        let base = https_url(issuer).ok_or(OidcError::Configuration)?;
+        let issuer_url = OidcIssuerUrl::parse(issuer).map_err(|_| OidcError::Configuration)?;
+        let callback = callback_url(origin)?;
+        let account = AudienceAccount::try_new(tenant.as_str()).map_err(|_| OidcError::Configuration)?;
+        if client_id.chars().any(char::is_control) {
             return Err(OidcError::Configuration);
         }
-        callback.set_path("/auth/callback");
-        let client = OidcClientId::new(client_id).map_err(|_| OidcError::Configuration)?;
-        let account = AudienceAccount::try_new(tenant.as_str()).map_err(|_| OidcError::Configuration)?;
-        let discovery = format!(
-            "{}/.well-known/openid-configuration",
-            issuer.as_str().trim_end_matches('/')
-        );
-        let doc: Metadata = document(http.get(discovery)).await?;
-        if doc.issuer != issuer.as_str()
-            || !doc.response_types_supported.iter().any(|v| v == "code")
-            || !doc.code_challenge_methods_supported.iter().any(|v| v == "S256")
+        let mut builder = transport();
+        if let Some(pem) = ca_pem {
+            let roots = otlp_reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
+            let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
+            builder = builder.tls_certs_only([root]);
+        }
+        let http = builder.build().map_err(|_| OidcError::Configuration)?;
+        let client = OidcClient::discover_with_client(http, issuer)
+            .await
+            .map_err(map_discovery_error)?;
+        let metadata = client.metadata();
+        // The shared client accepts a provider that omits these lists. This
+        // public client relies on PKCE, so the issuer must advertise it.
+        if !metadata.response_types_supported.iter().any(|value| value == "code")
+            || !metadata
+                .code_challenge_methods_supported
+                .iter()
+                .any(|value| value == "S256")
+            || ![
+                &metadata.authorization_endpoint,
+                &metadata.token_endpoint,
+                &metadata.jwks_uri,
+            ]
+            .into_iter()
+            .all(|endpoint| https_url(endpoint).is_some_and(|url| url.origin() == base.origin()))
         {
             return Err(OidcError::Discovery);
         }
-        let endpoint = |raw: &str| {
-            https_url(raw)
-                .filter(|url| url.origin() == base.origin())
-                .ok_or(OidcError::Discovery)
-        };
         Ok(Self {
-            http,
-            owner,
-            issuer,
             client,
+            issuer: issuer.to_owned(),
+            client_id: client_id.to_owned(),
+            issuer_url,
             account,
             callback,
-            authorization: endpoint(&doc.authorization_endpoint)?,
-            token: endpoint(&doc.token_endpoint)?,
-            jwks: endpoint(&doc.jwks_uri)?,
+            owner,
             authentication,
         })
     }
 
-    pub(super) fn authorize_url(&self, state: &str, nonce: &str, challenge: &str) -> Url {
-        let mut url = self.authorization.clone();
-        url.query_pairs_mut().extend_pairs([
-            ("response_type", "code"),
-            ("client_id", self.client.as_str()),
-            ("redirect_uri", self.callback.as_str()),
-            ("scope", "openid"),
-            ("state", state),
-            ("nonce", nonce),
-            ("code_challenge", challenge),
-            ("code_challenge_method", "S256"),
-        ]);
+    fn attempt(&self, state: &str, nonce: &str, verifier: &str) -> Result<AuthorizationAttempt, OidcError> {
+        self.client
+            .authorization_with_values(
+                &self.client_id,
+                self.callback.as_str(),
+                &["openid"],
+                state,
+                nonce,
+                verifier,
+            )
+            .map_err(|_| OidcError::Rejected)
+    }
+
+    pub(super) fn authorize_url(&self, state: &str, nonce: &str, verifier: &str) -> Result<Url, OidcError> {
+        let mut url = self.attempt(state, nonce, verifier)?.url().clone();
         // The single-owner Console lets the issuer reuse its existing SSO session.
         if self.owner.is_none() {
             url.query_pairs_mut().append_pair("prompt", "select_account");
         }
-        url
+        Ok(url)
     }
 
     pub(super) async fn exchange(
         &self,
         code: &str,
+        state: &str,
         verifier: &str,
         nonce: &str,
     ) -> Result<(SubjectPrincipal, SystemTime, Credential), OidcError> {
-        if code.is_empty()
-            || nonce.is_empty()
-            || !(43..=128).contains(&verifier.len())
-            || !verifier
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
-        {
-            return Err(OidcError::Rejected);
-        }
-        let request = self.http.post(self.token.clone()).form(&[
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("client_id", self.client.as_str()),
-            ("redirect_uri", self.callback.as_str()),
-            ("code_verifier", verifier),
-        ]);
-        let reply: TokenResponse = document(request).await?;
-        if reply.error.is_some() || reply.id_token.is_empty() {
-            return Err(OidcError::Rejected);
-        }
-        let token = BearerToken::new(reply.id_token);
-        // Use the JWKS endpoint pinned by this discovery, fetching fresh keys
-        // on every exchange so an issuer key rotation needs no restart.
-        let jwks = document(self.http.get(self.jwks.clone())).await?;
-        let verifier =
-            JwksOidcVerifier::with_static_jwks(self.issuer.clone(), vec![self.client.as_str().to_owned()], jwks);
-        let verified = verifier
-            .verify_internal(&token, &self.account)
+        let attempt = self.attempt(state, nonce, verifier)?;
+        let response = self
+            .client
+            .exchange_code(&attempt, state, code, &ClientAuthentication::Public)
+            .await
+            .map_err(map_login_error)?;
+        let token = response.id_token.ok_or(OidcError::Rejected)?;
+        let token = token.expose_secret();
+        let claims = self
+            .client
+            .verify_id_token(token, &attempt)
+            .await
+            .map_err(map_login_error)?;
+        // The services this credential is sent to verify it with the callout
+        // rules, so a token they would refuse must not open a session.
+        let jwks = self.client.fetch_jwks_json().await.map_err(map_login_error)?;
+        let jwks = serde_json::from_value(jwks).map_err(|_| OidcError::Rejected)?;
+        let verifier = JwksOidcVerifier::with_static_jwks(self.issuer_url.clone(), vec![self.client_id.clone()], jwks);
+        let credential = verifier
+            .verify(&BearerToken::new(token), &self.account)
             .await
             .map_err(|_| OidcError::Rejected)?;
-        let principal = verified.claims().subject_principal().map_err(|_| OidcError::Rejected)?;
-        if principal.kind() != PrincipalKind::Person || verified.claims().aud != self.account {
-            return Err(OidcError::Rejected);
-        }
-
-        // The callout returns the principal and deadline. Read the additional
-        // browser binding claims only from the exact token it just verified.
-        let payload = token.as_str().split('.').nth(1).ok_or(OidcError::Rejected)?;
-        let bytes = URL_SAFE_NO_PAD.decode(payload).map_err(|_| OidcError::Rejected)?;
-        let claims: LoginClaims = serde_json::from_slice(&bytes).map_err(|_| OidcError::Rejected)?;
-        let expiry = claims.deadline(self.issuer.as_str(), self.client.as_str(), nonce, SystemTime::now())?;
-        if claims.sub != verified.claims().sub.as_str()
-            || self.owner.as_ref().is_some_and(|owner| owner != &verified.claims().sub)
-            || i64::try_from(claims.exp).ok() != Some(verified.expires_at().unix_seconds())
+        let person = credential
+            .claims()
+            .subject_principal()
+            .map_err(|_| OidcError::Rejected)?;
+        let verified = credential.claims();
+        // Both verifiers read the same token. The session must not outlive or
+        // name anyone other than the identity they agree on.
+        if person.kind() != PrincipalKind::Person
+            || verified.aud != self.account
+            || verified.sub.as_str() != claims.subject
+            || i64::try_from(claims.expires_at).ok() != Some(credential.expires_at().unix_seconds())
+            || self.owner.as_ref().is_some_and(|owner| owner != &verified.sub)
         {
             return Err(OidcError::Rejected);
         }
-        Ok((principal, expiry, Credential::new(token.as_str().to_owned())))
+        let expiry = login_deadline(&claims, SystemTime::now())?;
+        Ok((person, expiry, Credential::new(token.to_owned())))
     }
+}
+
+/// When the session of a login must end. An ID token issued long ago, or in the
+/// future, was not issued for this login.
+fn login_deadline(claims: &IdTokenClaims, now: SystemTime) -> Result<SystemTime, OidcError> {
+    let issued = UNIX_EPOCH
+        .checked_add(Duration::from_secs(claims.issued_at))
+        .ok_or(OidcError::Rejected)?;
+    let expiry = UNIX_EPOCH
+        .checked_add(Duration::from_secs(claims.expires_at))
+        .ok_or(OidcError::Rejected)?;
+    if expiry <= now || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > constants::MAX_ISSUANCE_AGE {
+        return Err(OidcError::Rejected);
+    }
+    Ok(expiry)
+}
+
+/// Separate an issuer that could not answer from a login it did not authorize.
+fn map_login_error(error: SharedOidcError) -> OidcError {
+    match error {
+        SharedOidcError::Http(_)
+        | SharedOidcError::HttpStatus(_)
+        | SharedOidcError::TokenResponse(_)
+        | SharedOidcError::Jwks(_)
+        | SharedOidcError::JwksUnavailable
+        | SharedOidcError::ResponseTooLarge => OidcError::Request,
+        _ => OidcError::Rejected,
+    }
+}
+
+fn map_discovery_error(error: SharedOidcError) -> OidcError {
+    match error {
+        SharedOidcError::Http(_) | SharedOidcError::HttpStatus(_) | SharedOidcError::ResponseTooLarge => {
+            OidcError::Request
+        }
+        SharedOidcError::Metadata(_)
+        | SharedOidcError::InvalidDiscoveryEndpoint(_)
+        | SharedOidcError::InvalidEndpoint(_)
+        | SharedOidcError::IssuerMismatch
+        | SharedOidcError::AuthorizationCodeUnsupported
+        | SharedOidcError::PkceUnsupported => OidcError::Discovery,
+        _ => OidcError::Configuration,
+    }
+}
+
+fn callback_url(origin: &str) -> Result<Url, OidcError> {
+    let mut callback = https_url(origin).ok_or(OidcError::Configuration)?;
+    if callback.path() != "/" {
+        return Err(OidcError::Configuration);
+    }
+    callback.set_path("/auth/callback");
+    Ok(callback)
 }
 
 fn https_url(raw: &str) -> Option<Url> {
@@ -243,83 +274,6 @@ fn https_url(raw: &str) -> Option<Url> {
         && url.query().is_none()
         && url.fragment().is_none())
     .then_some(url)
-}
-
-async fn document<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, OidcError> {
-    let mut response = request.send().await.map_err(|_| OidcError::Request)?;
-    let ty = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(';').next())
-        .map(str::trim)
-        .ok_or(OidcError::Request)?;
-    if response.status() != StatusCode::OK
-        || !(ty.eq_ignore_ascii_case("application/json") || ty.eq_ignore_ascii_case("application/jwk-set+json"))
-        || response
-            .content_length()
-            .is_some_and(|n| n > constants::MAX_DOCUMENT_BYTES as u64)
-    {
-        return Err(OidcError::Request);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| OidcError::Request)? {
-        if bytes.len().saturating_add(chunk.len()) > constants::MAX_DOCUMENT_BYTES {
-            return Err(OidcError::Request);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| OidcError::Request)
-}
-
-#[derive(Deserialize)]
-struct LoginClaims {
-    iss: String,
-    sub: String,
-    nonce: String,
-    aud: Audience,
-    #[serde(default, deserialize_with = "authorized_party")]
-    azp: Option<String>,
-    exp: u64,
-    iat: u64,
-}
-
-fn authorized_party<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Audience {
-    Single(String),
-    Multiple(Vec<String>),
-}
-
-impl LoginClaims {
-    fn deadline(&self, issuer: &str, client: &str, nonce: &str, now: SystemTime) -> Result<SystemTime, OidcError> {
-        let audience_matches = match &self.aud {
-            Audience::Single(value) => value == client,
-            Audience::Multiple(values) => {
-                values.iter().any(|v| v == client) && (values.len() == 1 || self.azp.is_some())
-            }
-        };
-        let issued = UNIX_EPOCH
-            .checked_add(Duration::from_secs(self.iat))
-            .ok_or(OidcError::Rejected)?;
-        let expiry = UNIX_EPOCH
-            .checked_add(Duration::from_secs(self.exp))
-            .ok_or(OidcError::Rejected)?;
-        if self.iss != issuer
-            || aws_lc_rs::constant_time::verify_slices_are_equal(self.nonce.as_bytes(), nonce.as_bytes()).is_err()
-            || !audience_matches
-            || self.azp.as_deref().is_some_and(|party| party != client)
-            || expiry <= now
-            || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > constants::MAX_ISSUANCE_AGE
-        {
-            return Err(OidcError::Rejected);
-        }
-        Ok(expiry)
-    }
 }
 
 #[cfg(test)]
