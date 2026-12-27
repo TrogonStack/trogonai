@@ -2,6 +2,7 @@ import {
   ContentType,
   method,
   service,
+  type ServiceOptions,
   SubjectLayout,
 } from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/nats/micro/v1alpha1/options_pb.js';
 import { type DescMethod, type DescService, getOption } from '@bufbuild/protobuf';
@@ -22,9 +23,7 @@ export function serviceOptions(descriptor: DescService) {
   return getOption(descriptor, service);
 }
 
-export function methodOptions(descriptor: DescMethod) {
-  return getOption(descriptor, method);
-}
+const utf8 = new TextEncoder();
 
 function invalid(reason: string): never {
   throw new ConnectError(reason, Code.InvalidArgument);
@@ -40,7 +39,7 @@ export function validateSubject(
   const tokens = subject.split('.');
   if (
     tokens.some((t) => !t || /[\s*>\p{Cc}]/u.test(t)) ||
-    new TextEncoder().encode(subject).length > maxBytes ||
+    utf8.encode(subject).length > maxBytes ||
     tokens.length < minTokens ||
     tokens.length > maxTokens
   ) {
@@ -50,8 +49,11 @@ export function validateSubject(
 
 /** Resolve exactly one publish subject. An explicit method subject replaces the entire derived route. */
 export function resolveSubject(rpc: DescMethod, options: RoutingOptions = {}): string {
-  const { endpointSubjects } = methodOptions(rpc);
-  const { subjectLayouts } = serviceOptions(rpc.parent);
+  return prepareEndpoint(rpc, serviceOptions(rpc.parent), options).subject;
+}
+
+export function prepareEndpoint(rpc: DescMethod, { subjectLayouts }: ServiceOptions, options: RoutingOptions) {
+  const { endpointSubjects, metadata } = getOption(rpc, method);
   if (endpointSubjects.length > 1 || subjectLayouts.length > 1) invalid('Ambiguous NATS routing options');
   const [layout = SubjectLayout.UNSPECIFIED] = subjectLayouts;
   let convention;
@@ -83,32 +85,86 @@ export function resolveSubject(rpc: DescMethod, options: RoutingOptions = {}): s
     }
   }
   validateSubject(subject, options.subjectLimits);
-  return subject;
+  return { subject, metadata };
+}
+
+export function claimSubject(routes: Map<string, DescMethod>, subject: string, rpc: DescMethod) {
+  const existing = routes.get(subject);
+  if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
+  routes.set(subject, rpc);
 }
 
 /** Preflight all routes together to catch collisions across service boundaries. */
 export function validateRoutes(services: readonly DescService[], options: RoutingOptions = {}): void {
   const routes = new Map<string, DescMethod>();
   for (const descriptor of services) {
+    const discovery = serviceOptions(descriptor);
     for (const rpc of descriptor.methods) {
-      const subject = resolveSubject(rpc, options);
-      const existing = routes.get(subject);
-      if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
-      routes.set(subject, rpc);
+      claimSubject(routes, prepareEndpoint(rpc, discovery, options).subject, rpc);
     }
   }
 }
 
 export function selectEncoding(descriptor: DescService, requested?: string): Encoding {
-  const { contentType } = serviceOptions(descriptor);
-  const encoding = requested ?? (contentType === ContentType.JSON ? 'application/json' : 'application/protobuf');
-  if (
-    (encoding === 'application/json' && contentType === ContentType.JSON) ||
-    (encoding === 'application/protobuf' && contentType === ContentType.PROTOBUF) ||
-    (contentType === ContentType.UNSPECIFIED &&
-      (encoding === 'application/json' || encoding === 'application/protobuf'))
-  ) {
-    return encoding;
+  return prepareEncoding(descriptor, serviceOptions(descriptor)).select(requested);
+}
+
+/** Resolve the service restriction once. The request's actual content type can still vary. */
+export function prepareEncoding(descriptor: DescService, { contentType }: ServiceOptions) {
+  const unsupported = () => invalid(`Unsupported NATS content type for ${descriptor.typeName}`);
+  let required: Encoding | undefined;
+  switch (contentType) {
+    case ContentType.JSON:
+      required = 'application/json';
+      break;
+    case ContentType.PROTOBUF:
+      required = 'application/protobuf';
+      break;
+    case ContentType.UNSPECIFIED:
+      break;
+    default:
+      unsupported();
   }
-  return invalid(`Unsupported NATS content type for ${descriptor.typeName}`);
+  const defaultEncoding: Encoding = required ?? 'application/protobuf';
+  return {
+    defaultEncoding,
+    select(requested: string = defaultEncoding): Encoding {
+      if (required && requested !== required) return unsupported();
+      if (requested === 'application/json' || requested === 'application/protobuf') return requested;
+      return unsupported();
+    },
+  };
+}
+
+export interface PreparedMethod {
+  readonly subject: string;
+  readonly url: string;
+  readonly encoding: Encoding;
+}
+
+/** Each transport owns its routes. Two transports may bind a descriptor differently. */
+export function createMethodResolver(
+  options: RoutingOptions,
+  requested: Encoding | undefined,
+  subjects: Map<string, DescMethod>,
+) {
+  const methods = new Map<DescMethod, PreparedMethod>();
+  const services = new WeakMap<DescService, { discovery: ServiceOptions; encoding: Encoding }>();
+  return (rpc: DescMethod): PreparedMethod => {
+    const cached = methods.get(rpc);
+    if (cached) return cached;
+
+    let binding = services.get(rpc.parent);
+    if (!binding) {
+      const discovery = serviceOptions(rpc.parent);
+      const encoding = prepareEncoding(rpc.parent, discovery).select(requested);
+      binding = { discovery, encoding };
+      services.set(rpc.parent, binding);
+    }
+    const { subject } = prepareEndpoint(rpc, binding.discovery, options);
+    claimSubject(subjects, subject, rpc);
+    const prepared = { subject, encoding: binding.encoding, url: `nats:///${subject}` };
+    methods.set(rpc, prepared);
+    return prepared;
+  };
 }
