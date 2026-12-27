@@ -153,7 +153,7 @@ it('accepts the required session attributes in any order without relaxing the li
   expect((await send('/auth/logout')).headers['set-cookie']).toEqual([issued]);
 });
 
-it('only requests a fresh Keycloak login for an explicit switch and checks the returned prompt', async () => {
+it('only requests a fresh login for an explicit switch and checks the returned prompt', async () => {
   let location = authorized + '&prompt=login';
   const { send, calls } = await fixture(
     (_, res) => res.writeHead(303, { location, 'set-cookie': loginCookie + attributes + '300' }).end(),

@@ -27,6 +27,7 @@ import {
 import { providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
+const hostedOrigin = 'https://console.example';
 const jwt = 'Bearer aaa.bbb.ccc';
 const listMethod = `/${boardServiceName}/ListIssues`;
 const servers = new Set<ReturnType<typeof createServer>>();
@@ -115,7 +116,11 @@ function proxyRelay(current: string) {
   return { calls, listener };
 }
 
-async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, relay?: RequestListener) {
+async function consoleFor(
+  mode: 'oidc' | 'direct-oidc' | 'trusted-proxy',
+  upstream: URL | undefined,
+  relay?: RequestListener,
+) {
   // In trusted-proxy mode Board calls ask the relay only to check a session tag. Direct sign-in asks it for the token.
   const relayPort = await listen(
     relay ?? (mode === 'trusted-proxy' ? proxyRelay('tag_1').listener : (_req, res) => res.writeHead(500).end()),
@@ -125,7 +130,7 @@ async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefi
       providerConsole({
         features: new Set(['provider-settings', 'board']),
         dist,
-        origin,
+        origin: mode === 'direct-oidc' ? hostedOrigin : origin,
         relayPort,
         authMode: mode,
         boardUpstream: upstream,
@@ -426,15 +431,18 @@ function credentialRelay(reply: (seen: RelaySeen) => { status: number; body?: st
 }
 
 describe('Board forwarding in direct sign-in mode', () => {
-  it('attaches the signed-in persons own token, fetched from the relay with only the Console cookie', async () => {
+  it.each(['oidc', 'direct-oidc'] as const)('Board uses the relay credential in %s', async (mode) => {
+    const publicOrigin = mode === 'direct-oidc' ? hostedOrigin : origin;
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{"issues":[]}' }));
     const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
-    const call = await consoleFor('oidc', upstream, relay.listener);
+    const call = await consoleFor(mode, upstream, relay.listener);
     const result = await call(
       'POST',
       listMethod,
       {
         ...post,
+        host: new URL(publicOrigin).host,
+        origin: publicOrigin,
         authorization: 'Bearer forged.page.token',
         cookie: `other=1; ${consoleCookie}; __Host-trogon_connector_oauth=x`,
         'trogonai-session': consoleTag,
@@ -446,7 +454,7 @@ describe('Board forwarding in direct sign-in mode', () => {
     expect(relay.calls).toHaveLength(1);
     expect(relay.calls[0].method).toBe('POST');
     expect(relay.calls[0].url).toBe('/internal/board-credential');
-    expect(relay.calls[0].headers.origin).toBe(origin);
+    expect(relay.calls[0].headers.origin).toBe(publicOrigin);
     expect(relay.calls[0].headers.cookie).toBe(consoleCookie);
     expect(relay.calls[0].headers.authorization).toBeUndefined();
     expect(calls).toHaveLength(1);
