@@ -107,7 +107,7 @@ audit records for credential and raw payload leakage.
   trips and end-to-end latency including search. Reject any result that leaks
   excluded metadata. Choose semantic ranking only if it improves the complete
   task over simple matching.
-- **Replica recovery.** Start with explicit session expiry and reconnect.
+- **Replica recovery.** Start with [session expiry and reconnect](./session-recovery.md).
   Kill the serving replica during a call and verify that a new session
   reauthenticates and recovers the recorded outcome without replaying the
   effect. Require this evidence before enabling shared session routing.
