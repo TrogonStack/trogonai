@@ -9,8 +9,8 @@ spec:
   selector:
     {{- include "trogonai-console.selectorLabels" . | nindent 4 }}
   ports:
-    # Only the auth proxy is reachable from outside the pod.
-    - name: http
+    - name: https
+      appProtocol: https
       port: {{ .Values.service.port }}
-      targetPort: http
+      targetPort: https
       protocol: TCP

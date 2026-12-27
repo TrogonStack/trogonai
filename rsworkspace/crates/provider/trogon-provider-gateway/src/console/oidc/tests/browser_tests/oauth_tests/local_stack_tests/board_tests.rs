@@ -290,7 +290,7 @@ async fn console(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let relay_port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, relay).await });
-    let mut service = Service::spawn(
+    let service = Service::spawn(
         name,
         Command::new("node")
             .current_dir(console_app())
@@ -304,11 +304,21 @@ async fn console(
             .env("TROGONAI_BOARD_UPSTREAM_URL", &stack.board)
             .env("TROGONAI_BOARD_TERMINAL_UPSTREAM_URL", &stack.terminal)
             .env("TROGONAI_SANDBOX_API_KEY_FILE", &stack.sandbox_key)
-            .stdout(Stdio::piped()),
+            .stdout(Stdio::null()),
     );
-    service
-        .announces("Console disabled in dashboard configuration.", Duration::from_secs(60))
-        .await;
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(&tls.cert).unwrap()).unwrap())
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    eventually(name, Duration::from_secs(60), async || {
+        http.get(format!("https://localhost:{port}/boards"))
+            .send()
+            .await
+            .is_ok_and(|reply| reply.status() == StatusCode::OK)
+    })
+    .await;
     service
 }
 

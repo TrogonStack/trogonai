@@ -13,7 +13,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, header};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
-use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
+use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError, SignInRequirements};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
@@ -135,7 +135,7 @@ async fn complete(
     proof: Proof,
     prompt: Option<&str>,
 ) -> Result<axum::http::HeaderValue, OidcError> {
-    issuer::exchange(console, issuer, prompt, |nonce| {
+    issuer::exchange(console, issuer, prompt, "openid", |nonce| {
         let nonce = if matches!(proof, Proof::WrongNonce) {
             "another-login"
         } else {
@@ -180,6 +180,59 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
             complete(&service, &console, "person.example", proof, Some("select_account")).await,
             Err(OidcError::Rejected)
         ));
+    }
+}
+
+#[tokio::test]
+async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    let requirements = SignInRequirements {
+        required_claim: Some("groups=console-member".parse().unwrap()),
+        require_verified_email: true,
+    };
+    let config = requirements.oidc_config(&service.issuer, CLIENT, CONSOLE).unwrap();
+    let (console, _) = tokio::join!(
+        ConsoleIdentity::discover_with_config(&config, CONSOLE, &tenant, requirements, Some(service.ca.as_bytes())),
+        service.respond(
+            "GET /oidc/.well-known/openid-configuration",
+            "200 OK",
+            service.metadata()
+        ),
+    );
+    let console = console.unwrap();
+    let login = async |patch: Value| {
+        issuer::exchange(&console, &service, Some("select_account"), "openid email", |nonce| {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+            let mut token = claims(&service.issuer, now);
+            token["nonce"] = json!(nonce);
+            token["email"] = json!("person@example");
+            token["email_verified"] = json!(true);
+            token["groups"] = json!(["other", "console-member"]);
+            token
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            (sign(&service, &token), signing_keys(&service), now)
+        })
+        .await
+    };
+    let active = login(json!({})).await.unwrap();
+    assert!(console.authenticate(&cookie_headers(&active)).is_some());
+    assert!(login(json!({"groups": "console-member"})).await.is_ok());
+    for patch in [
+        json!({"aud": [CLIENT, "other"]}),
+        json!({"azp": "another-client"}),
+        json!({"email": " "}),
+        json!({"email_verified": false}),
+        json!({"email_verified": "true"}),
+        json!({"groups": null, "roles": ["console-member"]}),
+        json!({"groups": {"roles": ["console-member"]}}),
+        json!({"groups": ["console-member-admin"]}),
+        json!({"groups": [false, "console-member"]}),
+        json!({"groups": "Console-member"}),
+    ] {
+        assert!(matches!(login(patch).await, Err(OidcError::Rejected)));
     }
 }
 
