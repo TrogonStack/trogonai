@@ -212,6 +212,27 @@ pub struct NativeStageTokenSetMaterial {
 
 #[cfg(feature = "connector-authority")]
 impl NativeConnectorStartup {
+    /// Refuses to compose onboarding until every cross-service prerequisite is
+    /// present. Scoped constructors still validate the selected tenant and
+    /// project and open their files and protected histories.
+    pub fn require_onboarding_configuration(&self) -> Result<(), BrokerStartupError> {
+        self.config.require_onboarding_configuration()?;
+        let scopes = self
+            .config
+            .token_set_material()
+            .ok_or(BrokerStartupError::MissingTokenSetChildScopes)?;
+        if scopes.create.is_none() {
+            return Err(BrokerStartupError::MissingTokenSetCreateScope);
+        }
+        if scopes.destroy.is_none() {
+            return Err(BrokerStartupError::MissingTokenSetDestroyScope);
+        }
+        if self.config.key_custody_data_plane().is_none() {
+            return Err(BrokerStartupError::MissingKeyCustodyDataPlane);
+        }
+        Ok(())
+    }
+
     pub async fn open(self) -> Result<ConnectorAuthorities, ConnectorAuthoritiesError> {
         self.config.open(self.restore_fence, self.tenants).await
     }
