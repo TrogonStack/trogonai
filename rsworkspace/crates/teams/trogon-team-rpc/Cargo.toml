@@ -1,0 +1,31 @@
+[package]
+name = "trogon-team-rpc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+async-nats = { workspace = true, features = ["service"] }
+buffa = { workspace = true }
+grpc-nats-micro = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-team = { path = "../trogon-team" }
+trogon-team-service = { path = "../trogon-team-service" }
+trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro"] }
+
+[dev-dependencies]
+trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
+trogon-session-plan = { path = "../../session/trogon-session-plan" }
+trogon-decider-nats = { workspace = true }
+futures = { workspace = true }
+nkeys = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-team-nats = { path = "../trogon-team-nats" }

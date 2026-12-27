@@ -16053,6 +16053,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-team-nats"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "buffa",
+ "hex",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-project-membership-domain",
+ "trogon-session-plan",
+ "trogon-team",
+ "trogon-team-service",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-team-rpc"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "buffa",
+ "futures",
+ "grpc-nats-micro",
+ "nkeys",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-project-membership-domain",
+ "trogon-session-plan",
+ "trogon-team",
+ "trogon-team-nats",
+ "trogon-team-service",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-team-service"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "thiserror 2.0.21",
+ "trogon-decider-runtime",
+ "trogon-team",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "trogon-telemetry"
 version = "0.1.0"
 dependencies = [

@@ -11,6 +11,9 @@ product:
   icon: network
   color: "#7955E8"
 progress:
+  - name: Team membership
+    status: in_progress
+    note: The Rust service saves membership in JetStream and checks Project roles. The integration tests supply the Project hierarchy.
   - name: Direct peer messages
     status: built
     note: The peer service supports enrollment, heartbeats, durable sends, inbox batches and acknowledgments.
@@ -69,10 +72,17 @@ through the team editor. Each change would go through the service API.
 
 ## Which Agent is on the team?
 
-In the [proposed membership model](../adr/0116-team-membership-and-agent-identity.md),
+In the [membership model](../adr/0116-team-membership-and-agent-identity.md),
 Checkout refers to Sol by Agent ID. Each Session pins the Agent revision it
 runs. The team can keep Sol as a member across revisions and reconnects.
 The label `r17` identifies the checkout change under review.
+
+The membership API uses a **database-backed Decider**. An administrator
+calls `CreateTeam` to create Checkout at revision 1, then `AddMember` to
+add Sol at revision 2. A Project member can call `GetTeam` after the service
+restarts and see Sol at revision 2. If someone removes Sol and adds Sol
+back, a delayed `RemoveMember` request for revision 2 fails. The new
+membership stays intact.
 
 ## What survives a restart?
 
@@ -80,16 +90,16 @@ Suppose Kit loses connectivity after starting the test. A missing heartbeat
 changes what the roster shows. The work stays with Kit until the claim expires
 or the service revokes it.
 
-The proposed team service uses a **database-backed Decider**. When Sol asks
-to take over, the service loads the task history and checks eligibility and
+The walkthrough illustrates a proposed handoff. When Sol asks to take
+over, the task service loads the task history and checks eligibility and
 the current claim. If the handoff is valid, it appends the decision at the
 expected revision. If two testers race, the loser must read the newer state
 before trying again.
 
-The dashboard reads views built from those events. A replacement host can
-recover membership, channel history, reader positions and pending work
-without copying a team directory. If the database is unavailable, the service
-cannot confirm a new assignment or save one to a local file.
+The dashboard preview simulates this sequence. The goal is for a replacement
+host to recover channel history, reader positions and pending work from the
+database, just as the membership service recovers the roster. A service
+that loses database access must leave the assignment unconfirmed.
 
 ## Explore the dashboard
 

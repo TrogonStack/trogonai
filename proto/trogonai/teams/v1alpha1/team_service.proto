@@ -1,0 +1,84 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// The authenticated context supplies the caller and tenant. The service checks
+// project access before reading or changing the selected membership history.
+service TeamService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Manages Agent membership in project teams"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc CreateTeam(CreateTeamRequest) returns (CreateTeamResponse);
+  rpc AddMember(AddMemberRequest) returns (AddMemberResponse);
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+  rpc GetTeam(GetTeamRequest) returns (GetTeamResponse);
+}
+
+// A new team starts empty at revision 1. Each membership change advances
+// this revision by one. Agent revisions and Session lifetimes are independent.
+message Team {
+  TeamScope scope = 1 [(buf.validate.field).required = true];
+  uint64 revision = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  // Unique stable Agent IDs in ascending order by value.
+  repeated trogonai.agents.agents.v1alpha1.AgentId member_ids = 3;
+}
+
+message CreateTeamRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+message CreateTeamResponse {
+  Team team = 1 [(buf.validate.field).required = true];
+}
+
+message AddMemberRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  // Preserve the observed Team revision on retry.
+  uint64 expected_revision = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}
+
+message AddMemberResponse {
+  Team team = 1 [(buf.validate.field).required = true];
+}
+
+message RemoveMemberRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  // Retrying with the original Team revision protects an Agent that rejoined.
+  uint64 expected_revision = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}
+
+message RemoveMemberResponse {
+  Team team = 1 [(buf.validate.field).required = true];
+}
+
+message GetTeamRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+message GetTeamResponse {
+  Team team = 1 [(buf.validate.field).required = true];
+}
