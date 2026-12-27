@@ -8,10 +8,10 @@ admission coordinator is still a proposal.
 
 ## Start with manual runs
 
-From `rsworkspace`, build the server and agent.
+From `rsworkspace`, build the server, agent and recovery CLI.
 
 ```sh
-mise exec -- cargo build --locked -p trogon-workflow-server -p trogonai-harness-cli
+mise exec -- cargo build --locked -p trogon-workflow-server -p trogonai-harness-cli -p trogon-workflows
 ```
 
 Create a private JSON configuration file. Replace the example paths, model,
@@ -176,14 +176,43 @@ Only authorize producers trusted to decide the observed result.
 
 Pause takes effect between steps. Resume uses the original plan and checks
 the worker profile. Restore the original profile if it changed. A restart
-requeues interrupted work. Review `catalog.sqlite` for job, Session and
-activity records. Stop the worker before [reconciling an uncertain step](../trogon-workflows/README.md#recover-an-interrupted-run)
-in `runs.sqlite`. For a saved Session, verify the receipt and provide only
-its exact `final_output` as the reconciled result. Keep the verified
-`runs.sqlite.<attempt>.stdout` receipt in place until the server restores
-the Session ID and output on resume. A missing or mismatched receipt blocks
-recovery of an incomplete Session record. Leave unverified attempts reserved.
-Restart the server and resume the failed run after reconciliation.
+requeues interrupted work. The Console's **Resume** action replays recorded
+results. Only an operator with access to the tenant's files can reconcile
+an uncertain agent call.
+
+1. Stop the tenant's server and check for a surviving agent process. Set
+   `state` and `tenant` from the server configuration. Use the run ID and step
+   key from run history as `run_id` and `occurrence`. In `$state/$tenant/runs.sqlite`,
+   find the matching `attempts` row with `release_reason IS NULL`. Its `id`
+   is the attempt number. Set `attempt` to that number.
+1. Independently verify that the call succeeded and that
+   `runs.sqlite.<attempt>.stdout` contains its complete saved Session receipt.
+   Leave unverified attempts reserved. If you proved the agent never started,
+   use the [release procedure](../trogon-workflows/README.md#recover-an-interrupted-run)
+   instead of recording a result.
+1. For a verified success, run this from `rsworkspace` with `jq` installed.
+   The CLI writes to the same journal the server opens for this tenant.
+   It needs the decoded `final_output` string alone. The `-j` flag preserves
+   trailing newlines without adding one.
+
+   ```sh
+   (
+     set -eu
+     journal="$state/$tenant/runs.sqlite"
+     verified_output=$(mktemp "$state/$tenant/reconcile.XXXXXXXX")
+     trap 'rm -f "$verified_output"' EXIT
+     jq -ej '.final_output | strings' "$journal.$attempt.stdout" > "$verified_output"
+     target/debug/trogon-workflows reconcile --journal "$journal" \
+       "$run_id" "$occurrence" < "$verified_output"
+   )
+   ```
+
+1. After the command succeeds, keep the original receipt in place.
+   Restart the server and resume the failed run in the Console. The server
+   compares the receipt with the reconciled journal output, restores the
+   Session ID and output in `catalog.sqlite`, and skips the completed call.
+   A missing or mismatched receipt leaves that run failed. Other runs can
+   still proceed.
 
 ## Verify locally
 
