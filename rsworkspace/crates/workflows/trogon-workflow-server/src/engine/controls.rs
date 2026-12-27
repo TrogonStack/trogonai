@@ -71,9 +71,8 @@ impl Engine {
                                 Answer::Accept
                             }
                             (_, "reject") => Answer::Decline,
-                            (InteractionKind::Completion { .. }, "respond")
-                                if !p.value.trim().is_empty() && p.value.len() <= 1_048_576 =>
-                            {
+                            (InteractionKind::Completion { .. }, "respond") => {
+                                item.kind.validate_guidance(&p.value)?;
                                 Answer::Text(p.value)
                             }
                             _ => bail!("wrong interaction type"),

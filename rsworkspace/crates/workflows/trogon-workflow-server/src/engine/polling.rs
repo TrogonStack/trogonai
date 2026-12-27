@@ -2,7 +2,14 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::task::JoinSet;
 use trogon_workflows::{
     activation::Event,
     journal::{Interaction, InteractionKind},
@@ -103,13 +110,14 @@ impl Engine {
         Ok(())
     }
 
-    fn due(&self) -> Result<Option<Poll>> {
+    fn due(&self, active: &BTreeSet<String>) -> Result<Option<Poll>> {
         let db = self.catalog.lock()?;
         let mut query = db.prepare(
             "SELECT run,occurrence,revision,handler,config FROM polls JOIN jobs ON jobs.id=polls.run
-          WHERE due<=unixepoch() AND jobs.status IN ('waiting','approval') AND jobs.profile=?1 ORDER BY due LIMIT 1",
+          WHERE due<=unixepoch() AND jobs.status IN ('waiting','approval') AND jobs.profile=?1
+            AND run NOT IN (SELECT value FROM json_each(?2)) ORDER BY due LIMIT 1",
         )?;
-        let mut rows = query.query([&self.catalog.profile])?;
+        let mut rows = query.query(params![self.catalog.profile, serde_json::to_string(active)?])?;
         let Some(row) = rows.next()? else { return Ok(None) };
         let run: String = row.get(0)?;
         let occurrence: String = row.get(1)?;
@@ -142,6 +150,17 @@ impl Engine {
     }
 
     fn observed(&self, poll: Poll, observation: Result<Observation>) -> Result<()> {
+        let observation = observation.and_then(|value| {
+            ensure!(
+                serde_json::to_vec(&value.cursor)?.len() <= 1_048_576,
+                "watch cursor too large"
+            );
+            ensure!(
+                serde_json::to_vec(&value.payload)?.len() <= 1_048_576,
+                "watch result too large"
+            );
+            Ok(value)
+        });
         let mut conn = self.catalog.lock()?;
         let tx = conn.transaction()?;
         let eligible: bool = tx.query_row(
@@ -231,28 +250,42 @@ impl Engine {
         })
     }
 
+    #[cfg(all(test, unix))]
     pub(super) async fn poll_once(&self) -> Result<bool> {
-        let Some(poll) = self.due()? else { return Ok(false) };
-        let observation = self.observe(&poll).await.and_then(|value| {
-            ensure!(
-                serde_json::to_vec(&value.cursor)?.len() <= 1_048_576,
-                "watch cursor too large"
-            );
-            ensure!(
-                serde_json::to_vec(&value.payload)?.len() <= 1_048_576,
-                "watch result too large"
-            );
-            Ok(value)
-        });
+        let Some(poll) = self.due(&BTreeSet::new())? else {
+            return Ok(false);
+        };
+        let observation = self.observe(&poll).await;
         self.observed(poll, observation)?;
         Ok(true)
     }
 
-    pub async fn poll_watches(&self) -> Result<()> {
+    pub async fn poll_watches(self: &Arc<Self>) -> Result<()> {
+        let max_concurrent = 8;
+        let mut pending = JoinSet::new();
+        // Each run has one durable work slot, shared by its pending watches.
+        let mut active = BTreeSet::new();
         loop {
-            if !self.poll_once().await? {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+            while pending.len() < max_concurrent {
+                let Some(poll) = self.due(&active)? else { break };
+                active.insert(poll.run.clone());
+                let engine = self.clone();
+                pending.spawn(async move {
+                    let observation = engine.observe(&poll).await;
+                    (poll, observation)
+                });
+            }
+            tokio::select! {
+                Some(done) = pending.join_next(), if !pending.is_empty() => {
+                    let (poll, observation) = done?;
+                    active.remove(&poll.run);
+                    self.observed(poll, observation)?;
+                }
+                () = tokio::time::sleep(Duration::from_secs(1)), if pending.len() < max_concurrent => {}
             }
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

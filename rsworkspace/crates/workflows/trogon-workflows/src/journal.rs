@@ -372,6 +372,20 @@ impl Journal {
         path.into()
     }
 
+    /// Locate the active attempt's retained stdout only after its output has been reconciled.
+    pub fn reconciled_result(&self, run_id: &str, occurrence: &str) -> Result<Option<(PathBuf, String)>> {
+        let result = self
+            .lock()?
+            .query_row(
+                "SELECT attempts.id,steps.output FROM steps JOIN attempts USING(run,occurrence)
+             WHERE run=?1 AND occurrence=?2 AND release_reason IS NULL AND steps.output IS NOT NULL",
+                params![run_id, occurrence],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(result.map(|(attempt, output)| (self.result_path(attempt), output)))
+    }
+
     pub fn release(&self, run_id: &str, occurrence: &str, attempt: i64, evidence: &str) -> Result<()> {
         ensure!(!evidence.trim().is_empty(), "missing evidence of non-dispatch");
         let mut connection = self.lock()?;

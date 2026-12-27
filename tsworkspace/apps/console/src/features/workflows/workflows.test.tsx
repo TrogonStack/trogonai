@@ -99,6 +99,46 @@ it('checks the saved name and sends the JSON edit, enablement and deletion again
   expect(remove.mock.calls[0][0]).toMatchObject({ name: 'summarize', expectedRevision: 'v1' });
 });
 
+it.each([
+  {
+    recipe: 'name: summarize\nsteps: [{type: include, id: child, path: summary.workflow.yaml}]',
+    inputsJson: '{"title":"Test"}',
+    invalid: '[]',
+  },
+  {
+    recipe: `name: summarize
+inputs: {title: prompt}
+steps:
+  - type: parallel
+    id: group
+    joinPolicy: all
+    branches:
+      - type: sequence
+        id: sequence
+        steps: [{type: include, id: child, path: summary.workflow.yaml}]`,
+    inputsJson: '{"title":"Test","count":3}',
+    invalid: '{"count":3}',
+  },
+])('allows inputs from included recipes with $inputsJson', async ({ recipe, inputsJson, invalid }) => {
+  const start = vi.fn((_req: api.StartRunRequest) => ({ run }));
+  open({
+    listWorkflows: () => ({ workflows: [{ ...workflow, recipe, enabled: false }] }),
+    startRun: start,
+    getRun: () => ({ run }),
+  });
+  await click('Run');
+  const inputs = await screen.findByLabelText('Inputs (JSON)');
+  expect(screen.getByText(/Add any inputs declared by included recipes/)).toBeVisible();
+  fireEvent.change(inputs, { target: { value: invalid } });
+  await dialogButton('Start run');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(inputs, { target: { value: inputsJson } });
+  await dialogButton('Start run');
+  await waitFor(() => expect(start).toHaveBeenCalledOnce());
+  expect(start.mock.calls[0][0]).toMatchObject({ inputsJson, revision: 'v1' });
+});
+
 it('checks inputs, retries a manual start with one request ID and opens run details', async () => {
   const start = vi
     .fn((_req: api.StartRunRequest) => ({ run }))
@@ -109,10 +149,12 @@ it('checks inputs, retries a manual start with one request ID and opens run deta
   open({ startRun: start, getRun: get });
   await click('Run');
   const inputs = await screen.findByLabelText('Inputs (JSON)');
-  fireEvent.change(inputs, { target: { value: '{}' } });
-  await dialogButton('Start run');
-  expect(await screen.findByRole('alert')).toHaveTextContent(/exactly these keys/);
-  expect(start).not.toHaveBeenCalled();
+  for (const value of ['{}', '{"title":"Test","extra":true}']) {
+    fireEvent.change(inputs, { target: { value } });
+    await dialogButton('Start run');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/exactly these keys/);
+    expect(start).not.toHaveBeenCalled();
+  }
   fireEvent.change(inputs, { target: { value: '{"title":"Test"}' } });
   await dialogButton('Start run');
   await screen.findByText('Unavailable');

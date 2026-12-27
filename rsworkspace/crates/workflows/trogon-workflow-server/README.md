@@ -179,8 +179,11 @@ the worker profile. Restore the original profile if it changed. A restart
 requeues interrupted work. Review `catalog.sqlite` for job, Session and
 activity records. Stop the worker before [reconciling an uncertain step](../trogon-workflows/README.md#recover-an-interrupted-run)
 in `runs.sqlite`. For a saved Session, verify the receipt and provide only
-its `final_output` as the reconciled result. Leave unverified attempts
-reserved. Restart the server and resume the failed run after reconciliation.
+its exact `final_output` as the reconciled result. Keep the verified
+`runs.sqlite.<attempt>.stdout` receipt in place until the server restores
+the Session ID and output on resume. A missing or mismatched receipt blocks
+recovery of an incomplete Session record. Leave unverified attempts reserved.
+Restart the server and resume the failed run after reconciliation.
 
 ## Verify locally
 

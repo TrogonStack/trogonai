@@ -227,8 +227,8 @@ impl Journal {
             (InteractionKind::Approval { .. } | InteractionKind::RepeatLimit, Decision::Approve) => {
                 respond(&db, run_id, occurrence, Reply::Approved)?
             }
-            (InteractionKind::Completion { .. }, Decision::Input(input)) => {
-                ensure!(!input.trim().is_empty() && input.len() <= MAX_BYTES, "invalid guidance");
+            (kind @ InteractionKind::Completion { .. }, Decision::Input(input)) => {
+                kind.validate_guidance(&input)?;
                 respond(&db, run_id, occurrence, Reply::Input(input))?;
             }
             _ => bail!("decision does not match the interaction"),

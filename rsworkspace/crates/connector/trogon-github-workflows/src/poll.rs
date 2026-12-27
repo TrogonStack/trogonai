@@ -9,6 +9,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::constants::MAX_WATCH_BYTES;
 use crate::{GitHub, Transport, commit, positive};
 use checks::Checks;
 use discussion::{Discussion, Kind};
@@ -89,7 +90,7 @@ impl Cursor {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Activity<'a> {
-    url: String,
+    url: &'a str,
     state: &'static str,
     head_sha: Option<&'a str>,
     mergeable: &'static str,
@@ -98,6 +99,27 @@ struct Activity<'a> {
     discussion: Discussion,
     #[serde(flatten)]
     checks: Checks,
+    backlog: Backlog,
+}
+
+#[derive(Default, Serialize)]
+struct Backlog {
+    remaining: usize,
+    #[serde(skip)]
+    bytes_left: usize,
+}
+
+impl Backlog {
+    fn push<T: Serialize>(&mut self, items: &mut Vec<T>, item: T) -> Result<bool> {
+        let bytes = serde_json::to_vec(&item)?.len() + usize::from(!items.is_empty());
+        if bytes > self.bytes_left {
+            self.remaining += 1;
+            return Ok(false);
+        }
+        self.bytes_left -= bytes;
+        items.push(item);
+        Ok(true)
+    }
 }
 
 pub(crate) fn poll(client: &GitHub<impl Transport>, config: &Value, saved: Option<&Value>) -> Result<PollResult> {
@@ -140,19 +162,27 @@ pub(crate) fn poll(client: &GitHub<impl Transport>, config: &Value, saved: Optio
     } else {
         false
     };
-    let checks = Checks::read(&reader, head_sha, &mut cursor.failures, terminal)?;
-    let awake = terminal || conflict || checks.failed();
-    let discussion = Discussion::read(&reader, &config, &mut cursor, terminal, awake)?;
-    let activity = if awake || discussion.changed() {
-        Some(serde_json::to_value(Activity {
-            url: config.url,
-            state,
-            head_sha,
-            mergeable,
-            merge_state_status: pr["mergeable_state"].as_str().unwrap_or("unknown").to_ascii_uppercase(),
-            discussion,
-            checks,
-        })?)
+    let mut payload = Activity {
+        url: &config.url,
+        state,
+        head_sha,
+        mergeable,
+        merge_state_status: pr["mergeable_state"].as_str().unwrap_or("unknown").to_ascii_uppercase(),
+        discussion: Discussion::empty(),
+        checks: Checks::default(),
+        backlog: Backlog::default(),
+    };
+    // Reserve the envelope and room for the backlog, passing and pending counters to grow.
+    let overhead = serde_json::to_vec(&payload)?.len() + 3 * usize::MAX.ilog10() as usize;
+    payload.backlog.bytes_left = MAX_WATCH_BYTES
+        .checked_sub(overhead)
+        .context("GitHub watch metadata too large")?;
+    payload.checks = Checks::read(&reader, head_sha, &mut cursor.failures, terminal, &mut payload.backlog)?;
+    let awake = terminal || conflict || payload.checks.failed();
+    payload.discussion = Discussion::read(&reader, &config, &mut cursor, terminal, awake, &mut payload.backlog)?;
+    let terminal = terminal && payload.backlog.remaining == 0;
+    let activity = if awake || payload.discussion.changed() {
+        Some(serde_json::to_value(payload)?)
     } else {
         None
     };

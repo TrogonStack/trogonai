@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::Reader;
+use super::{Backlog, Reader};
 use crate::{Transport, positive};
 
 #[derive(Deserialize)]
@@ -97,6 +97,7 @@ impl Checks {
         head: Option<&str>,
         seen: &mut BTreeSet<String>,
         terminal: bool,
+        backlog: &mut Backlog,
     ) -> Result<Self> {
         let mut result = Self::default();
         let Some(head) = head else {
@@ -135,8 +136,7 @@ impl Checks {
                         }
                         workflow_name = run.name.clone();
                     }
-                    seen.insert(key);
-                    result.new_failed_checks.push(Failure {
+                    let failure = Failure {
                         name: check.name,
                         workflow_name,
                         conclusion: conclusion.to_ascii_uppercase(),
@@ -144,7 +144,10 @@ impl Checks {
                         run_id,
                         started_at: check.started_at,
                         completed_at: check.completed_at,
-                    });
+                    };
+                    if backlog.push(&mut result.new_failed_checks, failure)? {
+                        seen.insert(key);
+                    }
                 }
                 _ => {}
             }

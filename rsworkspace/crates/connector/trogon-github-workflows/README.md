@@ -224,15 +224,22 @@ timeouts and maps `PollResult` to the workflow outcome.
 - `activity: None` means idle. Save the cursor and keep waiting.
 - `activity: Some(payload)` with `terminal: false` means `new-activity`.
   The [github-pr payload](https://kiro.dev/docs/workflows/authoring/#watch)
-  includes up to 10 unseen comments, reviews and inline comments, oldest
-  first. `backlog.remaining` counts deferred items. Ignored activity appears
-  only as context. Edits, deletions and pending reviews never wake the watch.
-  REST does not expose the review thread ID, so `threadId` is null.
-- `terminal: true` means `terminal-state`. Deliver the `MERGED` or `CLOSED`
-  payload with all remaining items and stop polling.
+  includes up to 10 unseen comments, reviews and inline comments on an open
+  PR, oldest first. Ignored activity appears only as context. Edits, deletions
+  and pending reviews never wake the watch. REST does not expose the review
+  thread ID, so `threadId` is null.
+- `terminal: true` means `terminal-state`. Deliver the final `MERGED` or
+  `CLOSED` payload and stop polling.
+
+Each activity payload fits within 1 MiB of serialized JSON. Failed checks
+take priority, followed by discussion and then ignored context.
+`backlog.remaining` counts items deferred by the byte or item limit. Their
+IDs remain unseen in the cursor. When the PR closes or merges, the item
+limit lifts. Keep polling with each returned cursor until `terminal: true`,
+even if an earlier batch already reports `MERGED` or `CLOSED`.
 
 A conflict wakes the watch once per head and base commit pair. Failed
-checks and commit statuses bypass the discussion limit. A failure wakes
+checks and commit statuses bypass the discussion item limit. A failure wakes
 once per head, name, details URL and completion time. For a link to a
 GitHub Actions run in the pinned repository, the watch waits for the run
 to finish unless the PR is terminal. Other links are data only.

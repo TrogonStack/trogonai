@@ -24,7 +24,7 @@ pub struct Catalog {
     pub profile: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 pub enum Trigger {
     Manual { id: String, inputs: Value },
     Delivery(Event),
@@ -246,12 +246,15 @@ impl Catalog {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
-        let trigger = serde_json::to_string(&Trigger::Manual {
+        let trigger = Trigger::Manual {
             id: p.request_id,
             inputs: inputs.clone(),
-        })?;
+        };
         if let Some((version, saved)) = previous {
-            ensure!(version == p.revision && saved == trigger, "request id reused");
+            ensure!(
+                version == p.revision && serde_json::from_str::<Trigger>(&saved)? == trigger,
+                "request id reused"
+            );
             return get(&db, &id);
         }
         let raw: String = db.query_row(
@@ -267,7 +270,7 @@ impl Catalog {
             "input names must match"
         );
         self.host.admit(&plan.nodes)?;
-        self.enqueue(&db, &id, &p.revision, &raw, &trigger)?;
+        self.enqueue(&db, &id, &p.revision, &raw, &serde_json::to_string(&trigger)?)?;
         audit(&db, actor, "start", &id, &p.revision)?;
         let run = get(&db, &id)?;
         db.commit()?;

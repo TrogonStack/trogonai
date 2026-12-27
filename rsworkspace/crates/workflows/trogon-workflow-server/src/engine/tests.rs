@@ -405,3 +405,112 @@ fn signal_queued_before_idle_deadline_cannot_override_timeout_on_dispatch() -> R
     assert!(!engine.tick()?);
     Ok(())
 }
+
+#[test]
+fn manual_retry_compares_input_values() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        "inputs: {title: prompt, body: prompt}\nsteps: [{type: step, id: task, agent: reviewer, prompt: Check}]",
+        "",
+        true,
+    )?;
+    let request = |inputs: &str, revision: &str| {
+        engine.catalog.start(
+            "owner",
+            StartRunRequest {
+                name: workflow.name.clone(),
+                revision: revision.into(),
+                request_id: "same".into(),
+                inputs_json: inputs.into(),
+                ..Default::default()
+            },
+        )
+    };
+    let first = request(r#"{"title":"one","body":"two"}"#, &workflow.revision)?;
+    let retry = r#"{"body":"two","title":"one"}"#;
+    assert_eq!(request(retry, &workflow.revision)?.id, first.id);
+    assert!(request(r#"{"body":"changed","title":"one"}"#, &workflow.revision).is_err());
+    assert!(request(retry, "different").is_err());
+    assert_eq!(engine.catalog.history("review")?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn reconciled_receipt_restores_session_without_redispatch() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        "steps: [{type: step, id: task, agent: reviewer, prompt: Check}]",
+        "",
+        true,
+    )?;
+    let run = start(&engine, &workflow)?;
+    engine.catalog.lock()?.execute_batch(
+        "CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE ON sessions WHEN NEW.status='completed'
+         BEGIN SELECT RAISE(ABORT,'simulated ledger failure'); END;",
+    )?;
+    assert!(engine.tick()?);
+    let failed = engine.catalog.read(&run.id)?;
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.steps[0].status, "running");
+    let home = engine.catalog.home.clone();
+    drop(engine);
+    trogon_workflows::journal::Journal::open(&home.join("runs.sqlite"))?.reconcile(
+        &run.id,
+        "/task",
+        "private draft",
+    )?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let path = home.join("runs.sqlite.1.stdout");
+    let verified = fs::read(&path)?;
+    fs::write(&path, r#"{"session_id":"other","final_output":"mismatch"}"#)?;
+    control(&engine, &failed, "resume")?;
+    assert!(engine.tick()?);
+    let blocked = engine.catalog.read(&run.id)?;
+    assert_eq!(blocked.status, "failed");
+    assert!(blocked.steps[0].session_id.is_empty());
+    fs::write(&path, verified)?;
+    control(&engine, &blocked, "resume")?;
+    assert!(engine.tick()?);
+    let result = engine.catalog.read(&run.id)?;
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.steps[0].status, "completed");
+    assert_eq!(result.steps[0].session_id, "saved-session");
+    assert_eq!(result.steps[0].output, "private draft");
+    assert_eq!(fs::read_to_string(home.join("agent/calls"))?, "Check");
+    Ok(())
+}
+
+#[test]
+fn oversized_guidance_keeps_managed_decision_open() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        "steps: [{type: step, id: task, agent: reviewer, prompt: Question, completion: {containsText: DONE}}]",
+        "",
+        true,
+    )?;
+    let run = start(&engine, &workflow)?;
+    assert!(engine.tick()?);
+    let pending = engine.catalog.read(&run.id)?;
+    assert_eq!(pending.status, "waiting");
+    let respond = |value| {
+        engine.control(
+            "owner",
+            ControlRunRequest {
+                id: run.id.clone(),
+                revision: pending.decision_revision.clone(),
+                action: "respond".into(),
+                value,
+                ..Default::default()
+            },
+        )
+    };
+    assert!(respond("a".repeat(1_048_576)).is_err());
+    assert_eq!(respond("short".into())?.status, "queued");
+    Ok(())
+}

@@ -961,6 +961,32 @@ it('requires both workflow opt-ins for the route, protected bundle and service',
   }
 });
 
+it.each(['oidc', 'trusted-proxy'] as const)(
+  'returns %s sign-in to Workflows when Board is configured but disabled',
+  async (authMode) => {
+    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+    const call = client(
+      await listen(
+        providerConsole({
+          features: new Set(['workflows']),
+          dist,
+          origin,
+          relayPort: await listen(relay),
+          authMode,
+          boardUpstream: new URL('http://127.0.0.1:1'),
+          workflowUpstream: 'http://127.0.0.1:1234',
+        }),
+      ),
+      origin,
+    );
+    for (const path of ['/', '/provider-settings']) {
+      expect(await call('GET', path)).toMatchObject({ status: 303, headers: { location: '/workflows' } });
+    }
+    expect((await call('GET', '/boards')).status).toBe(404);
+    expect(relay).not.toHaveBeenCalled();
+  },
+);
+
 async function workflowProxy(upstream: RequestListener) {
   const workflowUpstream = 'http://127.0.0.1:' + (await listen(upstream));
   const relayPort = await listen((req, res) => {

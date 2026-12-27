@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Config, Cursor, Reader};
+use super::{Backlog, Config, Cursor, Reader};
 use crate::Transport;
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -53,11 +53,6 @@ struct Inline {
 }
 
 #[derive(Default, Serialize)]
-struct Backlog {
-    remaining: usize,
-}
-
-#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Discussion {
     new_comments: Vec<Item>,
@@ -67,10 +62,16 @@ pub(super) struct Discussion {
     excluded_reviews: Vec<Item>,
     excluded_inline_comments: Vec<Inline>,
     inline_comments_fetch: &'static str,
-    backlog: Backlog,
 }
 
 impl Discussion {
+    pub fn empty() -> Self {
+        Self {
+            inline_comments_fetch: "ok",
+            ..Self::default()
+        }
+    }
+
     pub fn changed(&self) -> bool {
         !self.new_comments.is_empty() || !self.new_reviews.is_empty() || !self.inline_comments.is_empty()
     }
@@ -81,6 +82,7 @@ impl Discussion {
         cursor: &mut Cursor,
         terminal: bool,
         already_awake: bool,
+        backlog: &mut Backlog,
     ) -> Result<Self> {
         let number = cursor.number;
         let mut unseen = Vec::new();
@@ -110,44 +112,51 @@ impl Discussion {
             let viewer = reader.get("user")?;
             ignored.push(viewer["login"].as_str().context("missing GitHub login")?.to_owned());
         }
-        let mut result = Self {
-            inline_comments_fetch: "ok",
-            ..Self::default()
-        };
-        let mut delivered = 0;
-        for (_, kind, item) in unseen {
-            let excluded = item
-                .author
+        // Ignored context must never crowd out the item that wakes an open watch.
+        let (excluded, active): (Vec<_>, Vec<_>) = unseen.into_iter().partition(|(_, _, item)| {
+            item.author
                 .as_ref()
-                .is_some_and(|author| ignored.iter().any(|login| login.eq_ignore_ascii_case(&author.login)));
-            if !excluded {
-                if !terminal && delivered >= 10 {
-                    ids.remove(&(kind, item.id));
-                    result.backlog.remaining += 1;
-                    continue;
+                .is_some_and(|author| ignored.iter().any(|login| login.eq_ignore_ascii_case(&author.login)))
+        });
+        let mut result = Self::empty();
+        let mut delivered = Vec::new();
+        for (items, excluded) in [(active, false), (excluded, true)] {
+            let mut items = items.into_iter();
+            while let Some((_, kind, item)) = items.next() {
+                if !terminal && !excluded && delivered.len() >= 10 {
+                    backlog.remaining += items.len() + 1;
+                    break;
                 }
-                delivered += 1;
-            }
-            match (kind, excluded) {
-                (Kind::Comment, false) => result.new_comments.push(item),
-                (Kind::Comment, true) => result.excluded_comments.push(item),
-                (Kind::Review, false) => result.new_reviews.push(item),
-                (Kind::Review, true) => result.excluded_reviews.push(item),
-                (Kind::Inline, excluded) => {
-                    let comments = if excluded {
-                        &mut result.excluded_inline_comments
-                    } else {
-                        &mut result.inline_comments
-                    };
-                    comments.push(Inline {
-                        comment: item,
-                        thread_id: None,
-                    });
+                let key = (kind, item.id);
+                let accepted = match (kind, excluded) {
+                    (Kind::Comment, false) => backlog.push(&mut result.new_comments, item)?,
+                    (Kind::Comment, true) => backlog.push(&mut result.excluded_comments, item)?,
+                    (Kind::Review, false) => backlog.push(&mut result.new_reviews, item)?,
+                    (Kind::Review, true) => backlog.push(&mut result.excluded_reviews, item)?,
+                    (Kind::Inline, excluded) => {
+                        let comments = if excluded {
+                            &mut result.excluded_inline_comments
+                        } else {
+                            &mut result.inline_comments
+                        };
+                        backlog.push(
+                            comments,
+                            Inline {
+                                comment: item,
+                                thread_id: None,
+                            },
+                        )?
+                    }
+                };
+                if !accepted {
+                    backlog.remaining += items.len();
+                    break;
                 }
+                delivered.push(key);
             }
         }
         if already_awake || result.changed() {
-            cursor.delivered.extend(ids);
+            cursor.delivered.extend(delivered);
         }
         Ok(result)
     }

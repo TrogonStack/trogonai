@@ -183,7 +183,8 @@ steps:
     assert_eq!(
         turn.kind,
         InteractionKind::Completion {
-            output: "Question".into()
+            output: "Question".into(),
+            max_input_bytes: 1_048_576 - "Question\nPrevious response:\nQuestion\nUser input:\n".len(),
         }
     );
     case.open()?
@@ -431,5 +432,23 @@ fn rejected_event_redelivery_is_acknowledgeable_but_conflicting_evidence_fails()
     ));
     event.payload = json!({"changed":true});
     assert!(journal.queue_if_needed(&case.recipe, &event, "v1").is_err());
+    Ok(())
+}
+
+#[test]
+fn guidance_budget_includes_prompt_and_previous_response() -> Result<()> {
+    let case = Case::new(
+        "name: ask\nsteps: [{type: step, id: check, agent: bot, prompt: Question, completion: {containsText: DONE}}]",
+    )?;
+    let state = case.start()?;
+    let turn = &state.pending[0];
+    let journal = case.open()?;
+    let decide = |input| journal.decide(&state.run_id, &turn.occurrence, &turn.revision, Decision::Input(input));
+    let prefix = "Question\nPrevious response:\nQuestion\nUser input:\n";
+    let exact = format!("DONE{}", "a".repeat(1_048_576 - prefix.len() - 4));
+    assert!(decide(format!("{exact}x")).is_err());
+    assert_eq!(journal.inspect(&state.run_id)?, state);
+    decide(exact)?;
+    assert_eq!(case.replay(&state.run_id)?.status, RunStatus::Completed);
     Ok(())
 }

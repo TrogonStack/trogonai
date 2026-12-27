@@ -39,8 +39,22 @@ pub enum InteractionKind {
     },
     Completion {
         output: String,
+        max_input_bytes: usize,
     },
     RepeatLimit,
+}
+
+impl InteractionKind {
+    pub fn validate_guidance(&self, input: &str) -> Result<()> {
+        let Self::Completion { max_input_bytes, .. } = self else {
+            bail!("expected an interactive step");
+        };
+        ensure!(
+            !input.trim().is_empty() && input.len() <= *max_input_bytes,
+            "invalid guidance"
+        );
+        Ok(())
+    }
 }
 
 pub trait Runner: Sync {
@@ -202,13 +216,21 @@ fn run_step(step: &Step, key: &str, bindings: &mut Bindings, runner: &dyn Runner
             return bindings.capture(step, output);
         }
         ensure!(turn < 256, "interactive step exhausted turn limit");
-        let Reply::Input(input) =
-            runner.interact(&request.key, InteractionKind::Completion { output: output.clone() })?
+        let mut prompt = format!("{original}\nPrevious response:\n{output}\nUser input:\n");
+        ensure!(prompt.len() < MAX_BYTES, "no room for interactive guidance");
+        let Reply::Input(input) = runner.interact(
+            &request.key,
+            InteractionKind::Completion {
+                output,
+                max_input_bytes: MAX_BYTES - prompt.len(),
+            },
+        )?
         else {
             bail!("expected guidance")
         };
         request.key = format!("{key}/turn/{}", turn + 1);
-        request.prompt = format!("{original}\nPrevious response:\n{output}\nUser input:\n{input}");
+        prompt.push_str(&input);
+        request.prompt = prompt;
         ensure!(request.prompt.len() <= MAX_BYTES, "interactive prompt too large");
     }
     bail!("interactive step exhausted turn limit")

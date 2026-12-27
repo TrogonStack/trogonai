@@ -109,6 +109,7 @@ impl Engine {
             engine: self,
             run: &job.id,
         };
+        sessions.restore_reconciled()?;
         let state = match &job.work {
             Work::Start | Work::Approved(_) => {
                 let start = match &job.trigger {
@@ -195,7 +196,7 @@ impl Engine {
                 match &item.kind {
                     InteractionKind::Approval { prompt } => ("approval", prompt.clone()),
                     InteractionKind::Delivery { subject } => ("approval", format!("{subject} at {}", item.revision)),
-                    InteractionKind::Completion { output } => ("waiting", output.clone()),
+                    InteractionKind::Completion { output, .. } => ("waiting", output.clone()),
                     InteractionKind::RepeatLimit => ("approval", "Continue after reaching the repeat limit?".into()),
                     InteractionKind::Watch { handler, .. } => {
                         revision.clear();

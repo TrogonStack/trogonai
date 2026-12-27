@@ -357,3 +357,107 @@ fn excluded_only_context_is_available_at_the_next_wake() -> Result<()> {
     assert_eq!(end.activity.context("closed")?["excludedComments"], json!([]));
     Ok(())
 }
+
+#[test]
+fn delivery_limit_drains_terminal_discussion_without_skipping_or_repeating_items() -> Result<()> {
+    let mut client = watcher()?;
+    client.transport.pr["state"] = json!("closed");
+    client.transport.pr["merged"] = json!(true);
+    client.transport.comments = (1..=32).map(|id| comment(id, "author")).collect();
+    for item in &mut client.transport.comments {
+        item["body"] = json!("\n".repeat(20 * 1024));
+    }
+    let first = poll(&client, &config(), None)?;
+    let payload = first.activity.context("first batch")?;
+    assert!(serde_json::to_vec(&payload)?.len() <= 1_048_576);
+    assert!(!first.terminal);
+    assert_eq!(payload["state"], "MERGED");
+    let mut items = payload["newComments"].as_array().context("comments")?.clone();
+    assert_eq!(payload["backlog"]["remaining"], 32 - items.len());
+    let last = poll(&client, &config(), Some(&first.cursor))?;
+    assert!(last.terminal);
+    let payload = last.activity.context("last batch")?;
+    assert!(serde_json::to_vec(&payload)?.len() <= 1_048_576);
+    assert_eq!(payload["backlog"]["remaining"], 0);
+    items.extend_from_slice(payload["newComments"].as_array().context("comments")?);
+    assert_eq!(items.len(), 32);
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(item["id"], index + 1);
+        assert_eq!(item["body"], client.transport.comments[index]["body"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn delivery_limit_prioritizes_waking_activity_over_ignored_context() -> Result<()> {
+    let mut client = watcher()?;
+    client.transport.inline = (1..=20).map(|id| comment(id, "bot")).collect();
+    for item in &mut client.transport.inline {
+        item["body"] = json!("a".repeat(60 * 1024));
+    }
+    let idle = poll(&client, &config(), None)?;
+    assert!(idle.activity.is_none());
+    client.transport.comments.push(comment(21, "author"));
+    let first = poll(&client, &config(), Some(&idle.cursor))?;
+    let payload = first.activity.context("discussion")?;
+    assert!(serde_json::to_vec(&payload)?.len() <= 1_048_576);
+    assert_eq!(payload["newComments"][0]["id"], 21);
+    let count = payload["excludedInlineComments"].as_array().context("context")?.len();
+    assert_eq!(payload["backlog"]["remaining"], 20 - count);
+    assert!(poll(&client, &config(), Some(&first.cursor))?.activity.is_none());
+    client.transport.pr["state"] = json!("closed");
+    let last = poll(&client, &config(), Some(&first.cursor))?;
+    assert!(last.terminal);
+    let payload = last.activity.context("closed")?;
+    assert_eq!(payload["excludedInlineComments"][0]["id"], count + 1);
+    assert_eq!(payload["newComments"], json!([]));
+    assert_eq!(payload["backlog"]["remaining"], 0);
+    Ok(())
+}
+
+#[test]
+fn delivery_limit_includes_checks_and_escaped_bytes_on_open_prs() -> Result<()> {
+    let mut client = watcher()?;
+    client.transport.comments = (1..=10).map(|id| comment(id, "author")).collect();
+    for item in &mut client.transport.comments {
+        item["body"] = json!("\u{1}".repeat(17_400));
+    }
+    client.transport.statuses = vec![json!({"context":"build","state":"error","target_url":"x".repeat(6000)})];
+    let first = poll(&client, &config(), None)?;
+    let payload = first.activity.context("discussion")?;
+    assert!(serde_json::to_vec(&payload)?.len() <= 1_048_576);
+    assert_eq!(payload["newFailedChecks"][0]["name"], "build");
+    assert_eq!(payload["newComments"].as_array().map(Vec::len), Some(9));
+    assert_eq!(payload["backlog"]["remaining"], 1);
+    let next = poll(&client, &config(), Some(&first.cursor))?
+        .activity
+        .context("remainder")?;
+    assert_eq!(next["newComments"][0]["id"], 10);
+    assert_eq!(next["newFailedChecks"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn delivery_limit_defers_failed_checks_until_delivered() -> Result<()> {
+    let mut client = watcher()?;
+    client.transport.pr["state"] = json!("closed");
+    client.transport.statuses = (1..=20)
+        .map(|id| {
+            json!({
+                "context":format!("build-{id}"),"state":"error","target_url":"x".repeat(60 * 1024)
+            })
+        })
+        .collect();
+    let first = poll(&client, &config(), None)?;
+    let payload = first.activity.context("first batch")?;
+    assert!(serde_json::to_vec(&payload)?.len() <= 1_048_576);
+    assert!(!first.terminal);
+    let count = payload["newFailedChecks"].as_array().context("checks")?.len();
+    assert_eq!(payload["backlog"]["remaining"], 20 - count);
+    let last = poll(&client, &config(), Some(&first.cursor))?;
+    assert!(last.terminal);
+    let payload = last.activity.context("last batch")?;
+    assert_eq!(payload["newFailedChecks"][0]["name"], format!("build-{}", count + 1));
+    assert_eq!(payload["newFailedChecks"].as_array().map(Vec::len), Some(20 - count));
+    Ok(())
+}

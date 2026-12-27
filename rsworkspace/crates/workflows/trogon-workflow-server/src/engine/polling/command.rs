@@ -56,12 +56,14 @@ pub(super) async fn observe(argv: &[String], workspace: &Path, poll: &Poll) -> R
         Ok::<Observation, anyhow::Error>(serde_json::from_slice(&bytes)?)
     })
     .await;
-    if !matches!(result, Ok(Ok(_))) && child.id().is_some() {
+    if !matches!(result, Ok(Ok(_))) {
         #[cfg(unix)]
         if let Some(group) = group {
             let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
         }
-        let _ = child.kill().await;
+        if child.id().is_some() {
+            let _ = child.kill().await;
+        }
     }
     result.context("watch timeout")?
 }

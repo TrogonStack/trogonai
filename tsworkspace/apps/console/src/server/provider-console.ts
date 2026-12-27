@@ -389,7 +389,8 @@ export function providerConsole(
   const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...publishedFeatures] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
   const boardPages = features.has('board');
-  const entry = features.has('workflows') && !boardConfigured ? '/workflows' : boardPages ? '/boards' : undefined;
+  const entry =
+    features.has('workflows') && !publishedFeatures.has('board') ? '/workflows' : boardPages ? '/boards' : undefined;
   const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session

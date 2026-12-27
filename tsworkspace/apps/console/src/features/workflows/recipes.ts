@@ -68,7 +68,21 @@ export function starter(kind: Starter) {
   );
 }
 
-export function inputsSchema(keys: string[]) {
+function hasIncludes(steps: unknown[]): boolean {
+  return steps.some((step) => {
+    if (!step || typeof step !== 'object') return false;
+    if ('type' in step && step.type === 'include') return true;
+    if ('steps' in step && Array.isArray(step.steps) && hasIncludes(step.steps)) return true;
+    return 'branches' in step && Array.isArray(step.branches) && hasIncludes(step.branches);
+  });
+}
+
+export function manualInputs(source?: string) {
+  const root = source ? readRecipe(source).data : undefined;
+  return { keys: Object.keys(root?.inputs ?? {}), includes: hasIncludes(root?.steps ?? []) };
+}
+
+export function inputsSchema({ keys, includes }: ReturnType<typeof manualInputs>) {
   return z.object({
     inputs: z.string().refine(
       (text) => {
@@ -78,14 +92,18 @@ export function inputsSchema(keys: string[]) {
             !!value &&
             typeof value === 'object' &&
             !Array.isArray(value) &&
-            Object.keys(value).length === keys.length &&
+            (includes || Object.keys(value).length === keys.length) &&
             keys.every((key) => Object.hasOwn(value, key))
           );
         } catch {
           return false;
         }
       },
-      keys.length ? 'Enter a JSON object with exactly these keys: ' + keys.join(', ') : 'Enter an empty object, {}.',
+      includes
+        ? 'Enter a JSON object with all inputs from this recipe and its included recipes.'
+        : keys.length
+          ? 'Enter a JSON object with exactly these keys: ' + keys.join(', ')
+          : 'Enter an empty object, {}.',
     ),
   });
 }
