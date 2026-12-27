@@ -196,3 +196,71 @@ async fn serve_commands_reject_old_brokers_without_creating_engine_resources() -
     }
     Ok(())
 }
+
+#[test]
+fn serve_commands_reject_unbounded_partition_and_replica_settings() {
+    for command in ["serve", "connect-serve"] {
+        let help = std::process::Command::new(env!("CARGO_BIN_EXE_durable-nats"))
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        assert!(
+            help.status.success(),
+            "{command} --help: {}",
+            String::from_utf8_lossy(&help.stderr)
+        );
+        let usage = String::from_utf8_lossy(&help.stdout);
+        assert!(usage.contains("--replicas") && usage.contains("--partition-concurrency"));
+        for (flag, value) in [
+            ("--replicas", "0"),
+            ("--replicas", "6"),
+            ("--partition-concurrency", "0"),
+            ("--partition-concurrency", "65"),
+        ] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_durable-nats"))
+                .args([command, flag, value])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("invalid value"));
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn explicit_replication_checks_both_stores_without_resizing() -> anyhow::Result<()> {
+    use durable_nats::stream::{ensure_kv_with_replicas, ensure_stream_with_replicas, KV_BUCKET};
+
+    let (_container, _nc, js) = broker().await?;
+    ensure_stream_with_replicas(&js, 2, Some(1)).await?;
+    let kv = ensure_kv_with_replicas(&js, Some(1)).await?;
+    kv.put("retained", "value".into()).await?;
+    let error = ensure_stream_with_replicas(&js, 2, Some(3))
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("WORKFLOW replica count is 1, expected 3"));
+    let error = ensure_kv_with_replicas(&js, Some(3)).await.unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("WORKFLOW_STATE replica count is 1, expected 3"));
+    let stream = js.get_stream(STREAM_NAME).await?;
+    assert_eq!(stream.cached_info().config.num_replicas, 1);
+    let kv = js.get_key_value(KV_BUCKET).await?;
+    assert_eq!(kv.stream.cached_info().config.num_replicas, 1);
+    assert_eq!(&kv.get("retained").await?.unwrap()[..], b"value");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_lone_broker_cannot_satisfy_three_replica_bootstrap() -> anyhow::Result<()> {
+    use durable_nats::stream::{ensure_kv_with_replicas, ensure_stream_with_replicas};
+
+    let (_container, _nc, js) = broker().await?;
+    assert!(ensure_stream_with_replicas(&js, 1, Some(3)).await.is_err());
+    assert!(ensure_kv_with_replicas(&js, Some(3)).await.is_err());
+    Ok(())
+}
