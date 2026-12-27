@@ -22,6 +22,10 @@ checks to listings, search and pagination.
 may reach an agent. [Invocation audit](./invocation-audit.md) explains how
 to investigate a missing result without repeating an action.
 
+[Session recovery](./session-recovery.md) separates a lost transport from
+an interrupted provider action. The [failover cases](./failover-cases.md)
+describe evidence required across replicas.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
