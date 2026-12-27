@@ -363,6 +363,15 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
         .publish_with_headers(subject, claim_headers, serde_json::to_vec(&malformed)?.into())
         .await?
         .await?;
+    let bucket = ClaimBucket::new("workflow-claims")?;
+    NatsObjectStore::provision_claim_bucket(&js, bucket.clone(), ClaimRetention::EventSourced).await?;
+    let mut missing_key_headers = async_nats::HeaderMap::new();
+    missing_key_headers.insert(async_nats::header::NATS_MESSAGE_ID, "missing-claim-key");
+    missing_key_headers.insert(HEADER_CLAIM_CHECK, "v1");
+    let missing_key_ack = js
+        .publish_with_headers(subject, missing_key_headers, Default::default())
+        .await?
+        .await?;
     for (id, body) in [
         ("bad", b"{".to_vec()),
         (rejected.id.as_str(), serde_json::to_vec(&rejected)?),
@@ -381,7 +390,7 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
                 stream: "TRACKER",
                 consumer: "reviews",
                 subject,
-                claim_bucket: None,
+                claim_bucket: Some(bucket),
             },
             &Envelope,
             |event| {
@@ -403,10 +412,12 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
         "temporary handler failure"
     );
     assert_eq!(consumer.info().await?.num_ack_pending, 1);
-    let termination = tokio::time::timeout(std::time::Duration::from_secs(10), terminations.next())
-        .await?
-        .context("missing termination advisory")?;
-    let advisory: serde_json::Value = serde_json::from_slice(&termination.payload)?;
-    assert_eq!(advisory["stream_seq"], malformed_ack.sequence);
+    for ack in [malformed_ack, missing_key_ack] {
+        let termination = tokio::time::timeout(std::time::Duration::from_secs(10), terminations.next())
+            .await?
+            .context("missing termination advisory")?;
+        let advisory: serde_json::Value = serde_json::from_slice(&termination.payload)?;
+        assert_eq!(advisory["stream_seq"], ack.sequence);
+    }
     Ok(())
 }

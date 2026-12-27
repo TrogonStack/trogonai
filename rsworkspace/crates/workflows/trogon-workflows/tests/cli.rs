@@ -69,7 +69,7 @@ fn cli_disables_ambient_instruction_context_for_event_runs() -> Result<()> {
         r#"#!/bin/sh
 set -eu
 case " $* " in
-  *" --config=context=false "*) ;;
+  *" --config=context=false --no-skills "*) ;;
   *) exit 1 ;;
 esac
 test "$(/bin/cat)" = 'review new issue'

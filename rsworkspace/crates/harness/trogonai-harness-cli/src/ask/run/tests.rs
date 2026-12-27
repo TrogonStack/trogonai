@@ -488,6 +488,7 @@ fn run_options_for(
         images: Vec::new(),
         command_timeout_ms: None,
         save_session,
+        no_skills: false,
         resume_target: None,
         color_enabled: false,
         continue_recovery,
@@ -3749,6 +3750,67 @@ fn a_raw_run_propagates_the_failure_the_json_run_reports() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
     );
+}
+
+#[test]
+fn no_skills_skips_discovery_and_preloading_for_an_explicit_skill_mention() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    for no_skills in [false, true] {
+        let discoveries = Rc::new(Cell::new(0));
+        let turns = Rc::new(Cell::new(0));
+        let processed = Rc::clone(&turns);
+        let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+            Rc::new(move |ctx, _, _, _, _| {
+                processed.set(processed.get() + 1);
+                assert_eq!(ctx.subagent_skills_prompt.contains("Catalog fixture"), !no_skills);
+                assert_eq!(
+                    ctx.subagent_explicit_skills_prompt
+                        .contains("Private fixture instructions."),
+                    !no_skills,
+                );
+                Box::pin(std::future::ready(Ok(())))
+            });
+        let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+        let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_file(
+            "/w/.agents/skills/reviewer/SKILL.md",
+            "---\nname: reviewer\ndescription: Catalog fixture\n---\n\nPrivate fixture instructions.\n",
+        ));
+        deps.files = Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>;
+        deps.host = trogonai_harness_host::Host::builder(
+            trogonai_harness_host::Capabilities::current(),
+            Arc::clone(&deps.clock),
+            Arc::clone(&deps.files),
+            Arc::new(trogonai_harness_host::memory::OfflineTransport),
+            Arc::new(trogonai_harness_host::secrets::NoSecretStore),
+            Arc::new(trogonai_harness_host::secrets::NoUrlOpener),
+        )
+        .with_directories(skill_files)
+        .build();
+        let discovery_calls = Rc::clone(&discoveries);
+        deps.load_skills = Rc::new(move |_, _| {
+            discovery_calls.set(discovery_calls.get() + 1);
+            let skill = trogonai_harness_skills::Skill::new(
+                trogonai_harness_skills::SkillName::new("reviewer").unwrap(),
+                "Catalog fixture".to_owned(),
+                PathBuf::from("/w/.agents/skills/reviewer"),
+                trogonai_harness_skills::SkillSource::WorkspaceShared,
+            );
+            Box::pin(std::future::ready(LoadedSkills {
+                skills: vec![skill],
+                ..LoadedSkills::default()
+            }))
+        });
+        let mut args = vec!["--no-save".to_owned()];
+        if no_skills {
+            args.push("--no-skills".to_owned());
+        }
+        args.push("$reviewer review this".to_owned());
+        let code = run_with_deps(&args, config_deps.config(&resolver), deps).expect("the turn runs");
+        assert_eq!(code, 0);
+        assert_eq!(turns.get(), 1);
+        assert_eq!(discoveries.get(), usize::from(!no_skills));
+    }
 }
 
 #[test]

@@ -246,6 +246,7 @@ pub(crate) struct AskOptions {
     pub(crate) quiet: bool,
     pub(crate) verbose: bool,
     pub(crate) no_save: bool,
+    pub(crate) no_skills: bool,
     pub(crate) no_color: bool,
     pub(crate) continue_recovery: bool,
 }
@@ -899,6 +900,7 @@ pub(crate) struct RunOptions<T: HttpTransport + Clone + 'static> {
     pub(crate) images: Vec<ImageAttachment>,
     pub(crate) command_timeout_ms: Option<usize>,
     pub(crate) save_session: bool,
+    pub(crate) no_skills: bool,
     pub(crate) resume_target: Option<ResumeTarget>,
     pub(crate) color_enabled: bool,
     pub(crate) continue_recovery: bool,
@@ -2290,6 +2292,7 @@ fn live_run_options<T: HttpTransport + Clone + 'static>(queued: &QueuedPrompt, d
         images: queued.images.clone(),
         command_timeout_ms: None,
         save_session: true,
+        no_skills: false,
         resume_target: None,
         color_enabled: true,
         continue_recovery: queued.recovery.is_some(),
@@ -2415,6 +2418,7 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         images: parsed.images,
         command_timeout_ms: parsed.timeout_ms,
         save_session: !parsed.no_save,
+        no_skills: parsed.no_skills,
         resume_target: parsed.resume_target,
         color_enabled: !parsed.no_color,
         continue_recovery: parsed.continue_recovery,
@@ -2574,6 +2578,7 @@ fn run_prompt_common(
         images: Vec::new(),
         command_timeout_ms: None,
         save_session: true,
+        no_skills: false,
         resume_target: None,
         color_enabled: true,
         continue_recovery: false,
@@ -3368,7 +3373,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.cfg
             .skill_symlink_authorities
             .replace(startup.skill_symlink_authorities.clone());
-        let mut loaded = (ctx.deps.load_skills)(startup_workspace.as_path(), &startup.skill_symlink_authorities).await;
+        let mut loaded = if options.no_skills {
+            LoadedSkills::default()
+        } else {
+            (ctx.deps.load_skills)(startup_workspace.as_path(), &startup.skill_symlink_authorities).await
+        };
         ctx.check_cancellation()
             .map_err(|error| io::Error::other(error.to_string()))?;
         trogonai_harness_skills::trace_diagnostics(ctx.tracer.as_ref(), "ask_startup", &loaded.diagnostics);

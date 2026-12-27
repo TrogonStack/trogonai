@@ -82,7 +82,7 @@ does not supply external context. The combined mappings must cover exactly
 the declared inputs.
 
 For event-triggered runs, including resumed approvals, the worker disables
-automatic collection of local agent instructions.
+automatic collection of local agent instructions and startup skill loading.
 
 ## Approve a delivery
 
@@ -105,8 +105,9 @@ workflow. Reusing a delivery identity with changed evidence, compiled recipe
 or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
-The listener terminates redelivery for invalid message IDs, payloads rejected
-by the connector and required context the connector permanently rejects.
+The listener terminates redelivery for invalid message IDs, malformed claim
+checks, payloads rejected by the connector and required context the connector
+permanently rejects.
 JetStream emits a termination advisory. Unmatched events are acknowledged
 without starting a run. Claim retrieval, retryable context lookup and
 execution errors leave the delivery unacknowledged and stop the listener.

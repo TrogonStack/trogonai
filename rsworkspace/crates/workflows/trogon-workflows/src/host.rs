@@ -89,6 +89,7 @@ impl Dispatch for AgentDispatch<'_> {
         ]);
         if !self.use_local_context {
             cmd.arg("--config=context=false");
+            cmd.arg("--no-skills");
         }
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
