@@ -954,9 +954,8 @@ async fn timed_wait_for(
     id: &PromiseId,
     deadline: i64,
 ) -> Result<std::result::Result<String, String>> {
-    if !state.marked && state.playback.is_none() {
-        flush_before_wait(state).await?;
-    }
+    // A timed wait claims a race child, which cannot carry the guest's batch.
+    flush_before_wait(state).await?;
     match state
         .ctx
         .timed_wait_until(id.as_str(), EpochMillis::new(deadline))
@@ -1020,7 +1019,7 @@ async fn mark_wait(state: &mut HostState, id: &PromiseId, create: bool) -> Resul
     Ok(())
 }
 
-// Runs started before wait markers retain their existing child numbering.
+// Legacy waits and timed races only claim a flush child for a nonempty batch.
 async fn flush_before_wait(state: &mut HostState) -> Result<()> {
     let ctx = state.ctx.clone();
     let next = ctx.peek_next().await;
@@ -1037,6 +1036,7 @@ async fn flush_before_wait(state: &mut HostState) -> Result<()> {
             let batch = Batch::of_promise(&stored)?;
             let identity = ChildIdentity::of(&stored);
             if identity == ChildIdentity::Function(FLUSH_FUNCTION.to_owned())
+                && ParamHeaders::of(&stored).get(WAIT_HEADER).is_none()
                 && batch.len() == consumed
             {
                 ctx.flush(&batch.headers()?).await?;

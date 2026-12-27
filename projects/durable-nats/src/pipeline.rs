@@ -633,21 +633,21 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             archive::DEFAULT_TOMBSTONE_RETENTION_MS,
         );
         let needed =
-            archive::required(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
+            archive::lookups(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
         archive_missing = false;
-        for (run_id, reference) in needed {
+        for lookup in needed {
             let encoded = io
-                .load_archive(&reference)
+                .load_archive(&lookup.reference)
                 .await
                 .map_err(ExecuteError::Load)?;
             let inserted = encoded.is_some_and(|encoded| {
                 entry
                     .state
                     .archives
-                    .insert(origin, run_id, &encoded)
+                    .insert(origin, lookup.run_id, &encoded)
                     .is_ok()
             });
-            if !inserted {
+            if !inserted && lookup.required {
                 archive_missing = true;
                 break;
             }

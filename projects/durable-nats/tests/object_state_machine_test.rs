@@ -678,6 +678,7 @@ mod invocations {
     use super::*;
 
     mod coordination;
+    mod protection;
 
     fn submit(id: &str) -> Value {
         json!({"name":"accounts","key":"alice","invocationId":id,"method":"add","action":"submit","input":{"data":"Mw"}})

@@ -685,6 +685,203 @@ async fn a_live_run_can_still_use_a_promise_that_was_archived() {
 // ---- What must be retained ----
 
 #[tokio::test]
+async fn archive_lookup_finds_recorded_members_behind_a_live_prefix() {
+    let engine = Engine::default();
+    engine
+        .create("run", json!({"workflow:fn": "checkout"}))
+        .await;
+    for id in ["run/a", "run/version"] {
+        engine
+            .create(id, json!({"workflow:fn": "independent"}))
+            .await;
+    }
+    let mut records = Vec::new();
+    for (id, tags) in [
+        ("run/a/0", json!({"workflow:parent": "run"})),
+        ("run/version/change", json!({"workflow:version": "change"})),
+    ] {
+        engine.create(id, tags).await;
+        engine.resolve(id).await;
+        records.push((id, engine.ok("promise.get", json!({"id": id}), 2_000).await));
+    }
+    engine.resolve("run").await;
+    assert_eq!(engine.archive("run").await.0, 200);
+
+    for (id, original) in records {
+        let mut state = engine.state();
+        assert!(!state.promises.contains_key(id));
+        assert_eq!(
+            engine.ok("promise.get", json!({"id": id}), LATER).await,
+            original
+        );
+        archive::restore_any(&engine.objects, &mut state, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            state.promises[id].value.data.as_deref(),
+            original["promise"]["value"]["data"].as_str()
+        );
+        for independent in ["run/a", "run/version"] {
+            assert!(state.promises[independent].is_pending());
+        }
+    }
+    assert_eq!(
+        engine
+            .send("promise.get", json!({"id": "run/a/1"}), LATER)
+            .await
+            .0,
+        404
+    );
+    let mut state = engine.state();
+    assert!(matches!(
+        archive::restore_any(&engine.objects, &mut state, "run/a/1").await,
+        Err(archive::RestoreError::Unavailable)
+    ));
+    assert!(!state.promises.contains_key("run/a/0"));
+}
+
+#[tokio::test]
+async fn archive_lookup_skips_unavailable_ancestors_of_a_live_run() {
+    let engine = Engine::default();
+    engine.finished_run("order").await;
+    engine
+        .create("order.other", json!({"workflow:fn": "independent"}))
+        .await;
+    assert_eq!(engine.archive("order").await.0, 200);
+    engine.objects.entries.lock().unwrap().clear();
+
+    let created = engine
+        .try_send(
+            "promise.create",
+            json!({"id": "order.other/0", "timeoutAt": i64::MAX, "tags": {"workflow:parent": "order.other"}}),
+            LATER,
+        )
+        .await;
+    assert!(matches!(created, Ok((200, _))), "{created:?}");
+    let probe = engine
+        .send("promise.get", json!({"id": "order.other/1"}), LATER)
+        .await;
+    assert_eq!(probe.0, 404);
+    assert!(matches!(
+        engine
+            .try_send("promise.get", json!({"id": "order/0"}), LATER)
+            .await,
+        Err(ExecuteError::ArchiveUnavailable)
+    ));
+}
+
+#[tokio::test]
+async fn archive_lookup_restores_a_wait_target_despite_an_unrelated_broken_archive() {
+    let engine = Engine::default();
+    for run in ["other", "broken"] {
+        engine.finished_run(run).await;
+        assert_eq!(engine.archive(run).await.0, 200);
+    }
+    let mut state = engine.state();
+    state
+        .promises
+        .get_mut("broken")
+        .unwrap()
+        .tags
+        .insert("workflow:archive".into(), "invalid".into());
+    let restored = archive::restore_any(&engine.objects, &mut state, "other/0").await;
+    assert!(restored.is_ok(), "{restored:?}");
+    assert_eq!(
+        state.promises["other/0"].value.data.as_deref(),
+        Some("result of other/0")
+    );
+    assert!(!state.promises.contains_key("broken/0"));
+    for unavailable in ["other/42", "broken/0"] {
+        assert!(matches!(
+            archive::restore_any(&engine.objects, &mut state, unavailable).await,
+            Err(archive::RestoreError::Unavailable)
+        ));
+    }
+
+    engine
+        .ok(
+            "archive.delete",
+            json!({"id":"other","olderThanMs":0}),
+            LATER,
+        )
+        .await;
+    assert!(matches!(
+        archive::restore_any(&engine.objects, &mut engine.state(), "other/0").await,
+        Err(archive::RestoreError::Deleted)
+    ));
+}
+
+#[tokio::test]
+async fn archive_lookup_persists_marker_expiry_once_on_a_read() {
+    let engine = Engine::default();
+    engine.finished_run("run").await;
+    engine.archive("run").await;
+    engine
+        .ok("archive.delete", json!({"id":"run","olderThanMs":0}), LATER)
+        .await;
+    let revision = || engine.origin.lock().unwrap().as_ref().unwrap().1;
+    let prior = revision();
+    let cutoff = LATER + archive::DEFAULT_TOMBSTONE_RETENTION_MS;
+    for now in [cutoff - 1, cutoff, cutoff + 1] {
+        let root = engine.ok("promise.get", json!({"id":"run"}), now).await;
+        assert_eq!(root["promise"]["value"]["data"], "result of run");
+        assert_eq!(
+            archive::reference(&engine.state().promises["run"]).is_some(),
+            now < cutoff
+        );
+        assert_eq!(revision(), prior + u64::from(now >= cutoff));
+    }
+}
+
+#[tokio::test]
+async fn archive_lookup_preloads_an_awaited_result_once_on_immediate_resume() {
+    let engine = Engine::default();
+    engine
+        .create("run", json!({"workflow:fn": "checkout"}))
+        .await;
+    engine
+        .create(
+            "run/0",
+            json!({"workflow:parent": "run", "workflow:branch": "run", "workflow:external":"true"}),
+        )
+        .await;
+    engine.resolve("run/0").await;
+    engine.resolve("run").await;
+    let nested = |kind: &str, data: Value| {
+        json!({
+            "kind": kind,
+            "head": {"corrId": "a", "version": VERSION, "origin": ORIGIN},
+            "data": data,
+        })
+    };
+    let create = nested(
+        "promise.create",
+        json!({
+            "id": "other", "timeoutAt": i64::MAX, "tags": {"workflow:target": "nats://w", "workflow:branch": "run"}
+        }),
+    );
+    engine
+        .ok(
+            "task.create",
+            json!({"pid":"w", "ttl":60_000, "action":create}),
+            LATER,
+        )
+        .await;
+    let wait = nested(
+        "promise.register_callback",
+        json!({"awaited":"run/0","awaiter":"other"}),
+    );
+    let suspend = json!({"id":"other", "version":1, "actions":[wait]});
+    let (status, live) = engine.send("task.suspend", suspend.clone(), LATER).await;
+    assert_eq!(status, 300, "{live}");
+    assert_eq!(live["preload"][0]["value"]["data"], "result of run/0");
+    assert_eq!(engine.archive("run").await.0, 200);
+    let (status, archived) = engine.send("task.suspend", suspend, LATER).await;
+    assert_eq!(status, 300);
+    assert_eq!(archived["preload"], live["preload"]);
+}
+
+#[tokio::test]
 async fn an_unrelated_run_with_a_similar_id_is_left_alone() {
     let engine = Engine::default();
     engine.finished_run("order").await;

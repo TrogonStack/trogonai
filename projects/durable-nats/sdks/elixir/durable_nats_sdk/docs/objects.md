@@ -168,25 +168,31 @@ keys concurrently. `ActorWorker.stop(pid)` interrupts the handler. After
 lease expiry, another worker can claim the invocation if attempts remain.
 
 - The group, name, key and invocation ID identify a record. Retry a lost
-  submission with the same ID, method, encoded input and attempt limit.
+  submission with the same ID, method, input and attempt limit.
   Different intent returns `{:error, :invocation_conflict}`. Actor IDs and
   object command IDs use separate namespaces. Records count toward the
   origin payload limit and have no expiry.
-- Inputs use UTF-8 JSON with recursively sorted string keys and unpadded
+- Clear inputs use UTF-8 JSON with recursively sorted string keys and unpadded
   base64url encoding. Preserve the exact JSON bytes on a cross-language
-  retry. For example, `2` and `2.0` encode differently. The actor API
-  refuses clients with payload protection.
-- Actors and exclusive calls use the same state and FIFO ordering per key.
+  retry. For example, `2` and `2.0` encode differently.
+- On a protected origin, actor inputs, state, checkpoints, messages, steering
+  and results use the configured keyring. Retain previous keys as read-only
+  for recovery. On conflict the SDK compares authenticated logical inputs for
+  submissions and messages.
+- On clear origins, actors and exclusive calls share state and FIFO ordering
+  per key. Use a separate origin for protected actors. An ordinary object
+  handle cannot view or acquire a turn on a protected actor's key.
   An unhandled method at the head blocks later writers on that key.
   `ActorClient.cancel/2` releases a queued or running invocation, prevents
   further writes by its worker and preserves earlier checkpoints. Cancelling
   a terminal invocation returns its existing record.
 - A handler receives the key, invocation ID, attempt, state, progress and
   checkpoint index in its context. Each synchronous checkpoint commits
-  state and progress together and keeps the lease. Views can read that
-  state immediately. Use `checkpoint_index` to distinguish absent progress
-  from JSON null. The context is immutable, so keep updated state in the
-  handler and return `{next_state, result}` to commit both atomically.
+  state and progress together and keeps the lease. On clear origins, views
+  can read that state immediately. Use `checkpoint_index` to distinguish
+  absent progress from JSON null. The context is immutable, so keep updated
+  state in the handler and return `{next_state, result}` to commit both
+  atomically.
 - A raised exception, `{:error, :retry}` or expired lease consumes one
   attempt. The default limit is three. Return `{:error, :terminal}` to fail
   immediately. A retry starts the handler from the beginning. Resume from
@@ -266,7 +272,16 @@ settles. Keep the child on an independent key in the same group.
 ### Read ordered instructions and inspect the queue
 
 Send `ActorClient.steer(alice, "payment-4", "review", instruction_id: "check-1")`
-while the invocation is unfinished. Retry with the same ID and payload.
+while the invocation is unfinished. On a clear origin, retry a lost reply
+with the same ID and payload.
+
+On a protected origin, each `ActorClient.steer/4` call creates a fresh
+envelope. If the engine accepted an instruction but the reply was lost,
+repeating the call can return `instruction_conflict`. The Elixir SDK has no
+recovery path for that lost reply. It does not expose the original encoded
+request, and `ActorClient.inspect/2` counts pending instructions without
+identifying which ones were accepted. A new ID can enqueue a duplicate.
+
 Inside the handler, `{:ok, items} = ActorWorker.read_steering(ctx)` returns
 new instructions in sequence order. Each item has `sequence`, `instruction_id`
 and `instruction`. A checkpoint or successful completion acknowledges the items
