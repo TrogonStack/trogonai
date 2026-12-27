@@ -36,7 +36,7 @@ use self::{
     relay::Relay,
 };
 use crate::server;
-use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
+use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError, SignInRequirements};
 use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
@@ -256,6 +256,7 @@ fn provider_router(
 pub(crate) async fn run(
     origin: &str,
     auth: AuthConfig,
+    requirements: SignInRequirements,
     tenant: &str,
     port: u16,
     provider_oauth: Option<&std::path::Path>,
@@ -268,7 +269,7 @@ pub(crate) async fn run(
     let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     serve_console(
         socket,
-        initialize(origin, auth, provider_oauth, public, relay),
+        initialize(origin, auth, requirements, provider_oauth, public, relay),
         trogon_std::signal::shutdown_signal(),
     )
     .await
@@ -300,6 +301,7 @@ async fn serve_console(
 async fn initialize(
     origin: &str,
     auth: AuthConfig,
+    requirements: SignInRequirements,
     provider_oauth: Option<&std::path::Path>,
     public: HeaderValue,
     relay: Relay,
@@ -311,7 +313,7 @@ async fn initialize(
         None => Ok(None),
     };
     if let (Some(BrowserAuth::DirectOidc(config)), None) = (auth.browser(), auth.bearer()) {
-        let sessions = ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, None)
+        let sessions = ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, requirements, None)
             .await
             .map_err(|error| match error {
                 OidcError::Configuration => ConsoleError::Configuration,
@@ -325,6 +327,9 @@ async fn initialize(
             },
             relay,
         ));
+    }
+    if requirements != SignInRequirements::default() {
+        return Err(ConsoleError::Configuration);
     }
     let dashboard = bearer_contract(&auth, origin)?;
     let proxy = TrustedProxy::discover(&dashboard, relay.tenant.as_str())
