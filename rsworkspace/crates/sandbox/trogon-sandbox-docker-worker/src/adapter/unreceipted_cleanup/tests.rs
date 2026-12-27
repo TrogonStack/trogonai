@@ -20,7 +20,7 @@ use trogon_sandbox_contract::{
 };
 #[cfg(unix)]
 use trogon_sandbox_contract::{HostMountAccess, RemoteMountSource, S3BucketName};
-use trogon_sandbox_protocol::{AttemptLedger, WORKER_CLEANUP_REPLY_TIMEOUT};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, WORKER_CLEANUP_REPLY_TIMEOUT};
 use trogon_sandbox_providers::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DOCKER_LABEL_ATTEMPT_ID,
     DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DockerEngine, DockerError, InspectStatus, LocalDockerProvider,
@@ -519,12 +519,74 @@ async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_t
     holder.abort();
 
     assert!(
+        matches!(
+            &response,
+            ProviderCleanupResponse::Failed { message, .. }
+                if message.contains("waiting for the lease authority gate")
+        ),
+        "{response:?}"
+    );
+    assert!(
+        elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
+        "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_returns_failed_before_the_broker_cleanup_reply_timeout_while_the_ledger_gate_is_held()
+-> TestResult {
+    let rig = Rig::start(Containers::default()).await?;
+    let target_identity = identity("attempt-a")?;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
+    let holder = tokio::spawn({
+        let ledger = Arc::clone(&rig.ledger);
+        let holder_identity = target_identity.clone();
+        let tenant = TenantId::new("acme")?;
+        async move {
+            ledger
+                .dispatch(&holder_identity, &tenant, || async move {
+                    let _ = started_tx.send(());
+                    let _ = finish_rx.await;
+                    Err::<ProviderLease, _>(anyhow::anyhow!("holder stops after cleanup"))
+                })
+                .await
+        }
+    });
+    started_rx.await.expect("holder acquires the ledger gate");
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = tokio::time::timeout(
+        WORKER_CLEANUP_REPLY_TIMEOUT + Duration::from_secs(5),
+        rig.cleanup(&target_identity),
+    )
+    .await
+    .expect("cleanup should return before the test deadline")?;
+    let elapsed = started.elapsed();
+    tokio::time::resume();
+    holder.abort();
+    drop(finish_tx);
+
+    assert!(
         matches!(response, ProviderCleanupResponse::Failed { .. }),
         "{response:?}"
     );
     assert!(
         elapsed < WORKER_CLEANUP_REPLY_TIMEOUT,
         "cleanup took {elapsed:?}, not less than the broker's {WORKER_CLEANUP_REPLY_TIMEOUT:?}"
+    );
+    let states = rig.ledger.try_states().await?;
+    assert_eq!(states.len(), 1, "{states:?}");
+    assert_eq!(
+        states.first().map(|state| state.identity.target.attempt_id.as_str()),
+        Some("attempt-a")
+    );
+    assert_eq!(
+        states.first().map(|state| state.phase),
+        Some(AttemptPhase::CleanupRequested),
+        "the cleanup mark must be durable before waiting for the gate"
     );
     Ok(())
 }
