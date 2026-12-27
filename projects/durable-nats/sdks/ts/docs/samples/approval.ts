@@ -5,6 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { ActorTerminalError, Client } from "@durable-nats/sdk";
 import { z } from "zod";
 import { connection, withDemo, type Connection } from "./actor-demo.ts";
+import { recordActor } from "./actor-timeline.ts";
 
 const decision = z.enum(["approve", "deny"]);
 const request = z.object({ order: z.literal("A17"), amount: z.literal(25) });
@@ -58,6 +59,7 @@ if (process.argv[2] === "worker") {
   const [scripted] = z.array(decision).max(1).parse(process.argv.slice(2));
   await withDemo(async (client, settings) => {
     const actor = client.actor("refunds", "alice");
+    const record = (event: string) => recordActor(client, "refunds", "alice", event);
     const input = { order: "A17", amount: 25 };
     await actor.submit("review", input, { invocationId: "refund", maxAttempts: 1 });
     await suspendAndExit(settings);
@@ -68,9 +70,11 @@ if (process.argv[2] === "worker") {
     const pending = await actor.get("refund");
     assert.equal(pending.status, "suspended");
     assert.equal(pending.waitId, waitId);
+    await record("Worker A exited. Awaiting approval.");
     const value = scripted ?? await ask();
     const resumed = await actor.resume("refund", { waitId, value });
     assert.equal(resumed.status, "queued");
+    await record(`Decision recorded offline · ${value}`);
     await assert.rejects(actor.resume("refund", { waitId, value }), staleWait);
     assert.equal((await actor.get("next")).status, "queued");
     process.stdout.write(`Decision recorded offline: ${value}. Starting worker B.\n`);
@@ -81,9 +85,11 @@ if (process.argv[2] === "worker") {
     assert.equal(reviewed.attempt, 1);
     assert.equal(reviewed.status, "succeeded");
     assert.equal(reviewed.result, value);
+    await record("Worker B completed the review");
     const balance = await replacement.runOnce();
     assert.equal(balance?.invocationId, "next");
     assert.equal(balance.result, value === "approve" ? input.amount : 0);
+    await record(`Worker B read the balance · $${balance.result}`);
     assert.equal(await replacement.runOnce(), undefined);
     process.stdout.write(`Worker B finished the original attempt, then read the authorized balance of $${balance.result}.\n`);
   });

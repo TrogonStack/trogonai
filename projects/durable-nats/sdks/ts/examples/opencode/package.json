@@ -1,0 +1,15 @@
+{
+  "name": "durable-nats-opencode-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node recovery.ts",
+    "test": "node --test recovery.test.ts",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit"
+  },
+  "dependencies": {
+    "@durable-nats/sdk": "link:../..",
+    "opencode-ai": "1.19.6",
+    "zod": "4.6.7"
+  }
+}

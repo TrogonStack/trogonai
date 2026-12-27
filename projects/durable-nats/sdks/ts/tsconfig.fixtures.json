@@ -40,6 +40,7 @@
     "test/inspectionE2E.test.ts",
     "test/retryReplacementE2E.test.ts",
     "test/workerRecovery.test.ts",
+    "test/replaySafety.test.ts",
     "test/workerShutdownRace.test.ts",
     "test/workerReadiness.test.ts",
     "test/workerReadinessE2E.test.ts",

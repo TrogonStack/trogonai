@@ -33,8 +33,14 @@ confirmed refund and an unknown outcome. No model key or payment account is need
 ```sh
 cd sdks/ts
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm run demo:support:local
+trace="$(mktemp -d)/support.jsonl"
+DURABLE_NATS_TIMELINE="$trace" pnpm run demo:support:local
+pnpm run inspect:timeline replay "$trace"
 ```
+
+Press **→** to follow each simulation through the lost reply and receipt
+lookup. Press **q** to quit. Omit `DURABLE_NATS_TIMELINE` and the replay
+command to run without writing a transcript.
 
 Then [kill a real worker](sdks/ts/docs/support-recovery.md) with a disposable
 JetStream broker. Watch Bob's chat finish while Alice's follow-up stays queued.
@@ -42,15 +48,23 @@ The replacement uses the saved intent to find Alice's receipt.
 
 ## Try a durable agent on JetStream
 
-Each example starts a disposable broker and a local engine. Follow the linked
-setup from `sdks/ts` with Docker running.
+Each example starts a disposable broker and a local engine. Start Docker
+and follow the linked setup in the TypeScript or Python SDK.
 
 | Run | What to watch |
 | --- | --- |
+| [Pi session](sdks/ts/examples/pi/session.md) | Kill a worker mid-stream, cancel the next reply and decide whether to repeat an interrupted print command. |
+| [OpenCode](sdks/ts/examples/opencode/README.md) | Import the saved session in an empty workspace. Cancel a shipping request and look up its receipt. |
+| [LangGraph](sdks/python/examples/langgraph/README.md) | Resume a graph in a new Python process after a reservation commits. Check that cancellation keeps a late reply out of the conversation. |
 | [`pnpm run demo:refund`](sdks/ts/examples/pi/refund.md) | Steer Pi while it works. Bob gets an answer while Alice waits for approval. Authorize the refund offline, kill the payment worker and watch the receipt wake Alice. Requires a model gateway. |
 | [`pnpm run demo:approval`](sdks/ts/docs/offline-approval.md) | Approve or deny a refund after the worker exits. A replacement finishes the review before the next message. |
 | [`pnpm run demo:pi`](sdks/ts/examples/pi/README.md) | Ask a model for a tracking code. Kill Pi after a tool call and recover the answer without repeating the lookup. Requires a model gateway and the example dependencies. |
 | [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Replace an isolated container with an empty workspace, then repeat with a private Docker volume. Check which results came from JetStream and which files survived. |
+
+Use the [interactive actor inspector](docs/inspect-a-run.md#browse-an-actor-timeline)
+to review approvals, retries and committed messages after a demo exits or
+to inspect a running actor. The framework examples use real model requests
+and synthetic orders. Each guide lists its optional dependencies.
 
 ## Recover an order on a replacement worker
 

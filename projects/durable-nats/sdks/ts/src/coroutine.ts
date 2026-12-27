@@ -476,7 +476,8 @@ export async function loadJournal(
       }
       if (page?.promise) {
         if (page.journalTail !== undefined) batchSupport = true;
-        complete = page.journalComplete === true;
+        // Older servers can trim the tail to fit a broker limit but leave the flag set.
+        complete = page.journalComplete === true && (page.journalTail?.length ?? 0) > 0;
         cache.set(id, page.promise);
         ids.add(id);
         const tail = page.journalTail ?? [];
