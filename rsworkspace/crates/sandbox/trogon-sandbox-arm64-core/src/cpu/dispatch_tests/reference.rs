@@ -145,7 +145,13 @@ impl Machine {
             _ if op & 0x7fbe_fc00 == 0x1e22_0000 => self.integer_to_float(op)?,
             _ if op & 0x7f3e_fc00 == 0x1e38_0000 => self.float_to_integer(op)?,
             _ if op & 0xff80_0000 == 0x1f00_0000 => self.scalar_fused(op)?,
-            _ if op & 0xdfbf_fc00 == 0x5e21_d800 => self.simd_scalar_integer_to_float(op)?,
+            _ if op & 0xdfbf_fc00 == 0x5e21_d800 || op & 0x9fbf_fc00 == 0x0e21_d800 => {
+                self.simd_float_lanes(op, crate::simd::FloatLanes::ConvertInteger)?
+            }
+            _ if op & 0xbfa0_fc00 == 0x2e20_dc00 => self.simd_float_lanes(op, crate::simd::FloatLanes::Multiply)?,
+            _ if op & 0xffa0_fc00 == 0x7ea0_d400 => {
+                self.simd_float_lanes(op, crate::simd::FloatLanes::AbsoluteDifference)?
+            }
             _ if op & 0xffa0_0c00 == 0x1e20_0c00 => self.scalar_select(op)?,
             _ if op & 0xffa0_0c00 == 0x1e20_0400 => self.scalar_conditional_compare(op)?,
             _ if op & 0xffa0_fc07 == 0x1e20_2000 => self.scalar_compare(op)?,
@@ -267,6 +273,8 @@ impl Machine {
                         }
                         (64, value)
                     }
+                    15 if !inverted => (32, crate::float::RawFloat::from_immediate(byte as u8, false).bits()),
+                    15 if op & (1 << 30) != 0 => (64, crate::float::RawFloat::from_immediate(byte as u8, true).bits()),
                     _ => return Err(bad()),
                 };
                 self.cpu.require_simd()?;

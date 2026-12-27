@@ -1,4 +1,7 @@
 mod crypto;
+mod float_lanes;
+
+pub(crate) use float_lanes::FloatLanes;
 
 use crate::float::{Arithmetic, ComparisonMode, Control, RawFloat, RawInteger};
 use crate::{
@@ -53,27 +56,6 @@ impl Machine {
         let (result, exceptions) = source.convert_to_integer(signed, wide, Control::from_fpcr(self.cpu.fpcr));
         self.cpu.write((op & 31) as usize, false, result);
         self.cpu.fpsr |= exceptions.bits();
-        Ok(())
-    }
-
-    pub(crate) fn simd_scalar_integer_to_float(&mut self, op: u32) -> Result<(), Fault> {
-        self.cpu.require_simd()?;
-        let input = self.cpu.vectors[((op >> 5) & 31) as usize];
-        let double = op & (1 << 22) != 0;
-        let integer = match (double, op & (1 << 29) != 0) {
-            (false, false) => RawInteger::Signed32(input as i32),
-            (false, true) => RawInteger::Unsigned32(input as u32),
-            (true, false) => RawInteger::Signed64(input as i64),
-            (true, true) => RawInteger::Unsigned64(input as u64),
-        };
-        let precision = if double {
-            RawFloat::Double(0)
-        } else {
-            RawFloat::Single(0)
-        };
-        let result = precision.convert_integer(integer, Control::from_fpcr(self.cpu.fpcr));
-        self.cpu.vectors[(op & 31) as usize] = u128::from(result.value.bits());
-        self.cpu.fpsr |= result.exceptions.bits();
         Ok(())
     }
 
@@ -209,17 +191,7 @@ impl Machine {
 
     pub(crate) fn scalar_float_immediate(&mut self, op: u32) -> Result<(), Fault> {
         self.cpu.require_simd()?;
-        let immediate = (op >> 13) & 255;
-        let sign = immediate >> 7;
-        let exponent = ((immediate >> 4) & 7) ^ 4;
-        let fraction = immediate & 15;
-        let value = if op & (1 << 22) == 0 {
-            RawFloat::Single((sign << 31) | ((exponent + 124) << 23) | (fraction << 19))
-        } else {
-            RawFloat::Double(
-                (u64::from(sign) << 63) | ((u64::from(exponent) + 1020) << 52) | (u64::from(fraction) << 48),
-            )
-        };
+        let value = RawFloat::from_immediate((op >> 13) as u8, op & (1 << 22) != 0);
         self.cpu.vectors[(op & 31) as usize] = u128::from(value.bits());
         Ok(())
     }
