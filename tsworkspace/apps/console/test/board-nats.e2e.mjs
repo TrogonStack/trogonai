@@ -36,7 +36,8 @@ try {
       assert.ok(error instanceof ConnectError);
       assert.equal(error.code, Code.FailedPrecondition);
       const [change] = error.findDetails(board.PendingAuthorizationChangeSchema);
-      assert.equal(change?.changeId, 18_446_744_073_709_551_615n);
+      assert.ok(change, 'Expected a PendingAuthorizationChange detail');
+      assert.equal(change.changeId, 18_446_744_073_709_551_615n);
       return true;
     },
   );

@@ -21,6 +21,8 @@
 !tsworkspace/packages/
 !tsworkspace/packages/connect-nats/
 !tsworkspace/packages/connect-nats/package.json
+!tsworkspace/packages/connect-nats/tsconfig.json
+!tsworkspace/packages/connect-nats/src/**
 !tsworkspace/packages/proto/
 !tsworkspace/packages/proto/package.json
 !tsworkspace/packages/proto/src/**

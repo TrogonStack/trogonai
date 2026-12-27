@@ -10,6 +10,8 @@ RUN --mount=type=cache,id=provider-demo-pnpm-v1,target=/pnpm/store \
     && pnpm --store-dir=/pnpm/store --filter @trogonai/console... install --frozen-lockfile --ignore-scripts
 COPY tsworkspace/apps/console apps/console
 COPY tsworkspace/packages/proto packages/proto
+COPY tsworkspace/packages/connect-nats packages/connect-nats
+RUN pnpm --filter @trogonstack/connect-nats build
 RUN pnpm --filter @trogonai/console build
 
 # Serve the built assets with the Node runtime dependencies only.
@@ -18,6 +20,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 const manifest = 'apps/console/package.json';
 const pkg = JSON.parse(readFileSync(manifest));
 delete pkg.devDependencies;
+delete pkg.dependenciesMeta;
 for (const name of Object.keys(pkg.dependencies)) {
     if (!name.startsWith('@opentelemetry/') && !['smol-toml', 'zod'].includes(name)) delete pkg.dependencies[name];
 }

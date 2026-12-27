@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Run the Console Board check against real services"
+#MISE description="Check Board over NATS and through the Console against real services"
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 pnpm --dir tsworkspace install --frozen-lockfile --ignore-scripts
+mise run --skip-tools check:board-connect-nats
 exec mise run --skip-tools check:console-board
