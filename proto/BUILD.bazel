@@ -75,6 +75,26 @@ genrule(
     ],
 )
 
+genrule(
+    name = "workflow_descriptor_set",
+    srcs = [
+        "trogonai/workflow_management/v1alpha1/workflow_management.proto",
+        ":buf.lock",
+        ":buf.yaml",
+        ":buf_cache",
+    ],
+    outs = ["workflow.binpb"],
+    cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
+          "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
+          "$(execpath :buf_cache) workflow-descriptor $$PWD/$@ -- " +
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath trogonai/workflow_management/v1alpha1/workflow_management.proto)",
+    tools = [
+        "buf_test.sh",
+        "//.config/bazel:buf",
+    ],
+    visibility = ["//rsworkspace/crates/workflows/trogon-workflow-server:__pkg__"],
+)
+
 # The registry modules pinned in buf.lock. Fetching them is the only step that
 # needs the network; the tests below run offline from this archive.
 genrule(

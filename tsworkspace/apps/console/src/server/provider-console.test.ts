@@ -5,11 +5,13 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
 import { matchesProviderPage, providerConsole } from './provider-console';
+import { workflowPaths, workflowPort, workflowService } from './workflow-gateway';
 
 const origin = 'https://localhost:8443';
 const features = new Set(['provider-settings'] as const);
@@ -24,12 +26,14 @@ beforeEach(() => {
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-console-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'workflows-test.js'), 'export {}');
   mkdirSync(join(dist, '.vite'));
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/routes/workflows.tsx?tsr-split=component': { file: 'assets/workflows-test.js' },
       'src/board-console.tsx': { file: 'assets/board-console-test.js' },
     }),
   );
@@ -915,4 +919,177 @@ it('redirects Vite visitors only to opted-in pages and discards untrusted return
   expect((await gateway('GET', '/projects/123')).status).toBe(404);
   expect((await gateway('GET', '/assets/settings.js')).status).toBe(404);
   expect((await gateway('GET', '/dashboard.toml')).status).toBe(404);
+});
+
+const workflowRpc = '/' + workflowService + '/ControlRun';
+const workflowHeaders = {
+  origin,
+  'content-type': 'application/proto',
+  'connect-protocol-version': '1',
+  'trogonai-session': 'shown',
+};
+
+it('keeps workflow exposure in sync with reviewed unary RPCs and permits only a literal loopback port', () => {
+  const service = workflowManagement.WorkflowManagementService;
+  expect(service.typeName).toBe(workflowService);
+  expect(new Set(service.methods.map((method) => '/' + service.typeName + '/' + method.name))).toEqual(workflowPaths);
+  expect(service.methods.every((method) => method.methodKind === 'unary')).toBe(true);
+  expect(workflowPort(undefined)).toBeUndefined();
+  expect(workflowPort('http://127.0.0.1:8754/')).toBe(8754);
+  for (const value of [
+    'http://127.0.0.1:0',
+    'http://127.0.0.1:65536',
+    'http://example.com:8754',
+    'http://user@127.0.0.1:8754',
+    'http://127.0.0.1:8754/path',
+    'http://127.0.0.1:8754?test',
+    'http://127.0.0.1:8754#fragment',
+  ])
+    expect(() => workflowPort(value)).toThrow();
+});
+
+it('requires both workflow opt-ins for the route, protected bundle and service', async () => {
+  const relayPort = await listen((_, res) => res.writeHead(500).end());
+  for (const config of [
+    { features: new Set(['workflows'] as const) },
+    { features, workflowUpstream: 'http://127.0.0.1:1234' },
+  ]) {
+    const call = client(await listen(providerConsole({ dist, origin, relayPort, ...config })), origin);
+    expect((await call('GET', '/workflows')).status).toBe(404);
+    expect((await call('GET', '/assets/workflows-test.js')).status).toBe(404);
+    expect((await call('POST', workflowRpc, workflowHeaders)).status).toBe(404);
+  }
+});
+
+it.each(['oidc', 'trusted-proxy'] as const)(
+  'returns %s sign-in to Workflows when Board is configured but disabled',
+  async (authMode) => {
+    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+    const call = client(
+      await listen(
+        providerConsole({
+          features: new Set(['workflows']),
+          dist,
+          origin,
+          relayPort: await listen(relay),
+          authMode,
+          boardUpstream: new URL('http://127.0.0.1:1'),
+          workflowUpstream: 'http://127.0.0.1:1234',
+        }),
+      ),
+      origin,
+    );
+    for (const path of ['/', '/provider-settings']) {
+      expect(await call('GET', path)).toMatchObject({ status: 303, headers: { location: '/workflows' } });
+    }
+    expect((await call('GET', '/boards')).status).toBe(404);
+    expect(relay).not.toHaveBeenCalled();
+  },
+);
+
+async function workflowProxy(upstream: RequestListener) {
+  const workflowUpstream = 'http://127.0.0.1:' + (await listen(upstream));
+  const relayPort = await listen((req, res) => {
+    if (req.url !== '/auth/session' || req.headers.authorization !== authorization) return res.writeHead(401).end();
+    if (req.headers['trogonai-session'] === 'stale')
+      return res.writeHead(409, { 'trogonai-session': 'mismatch' }).end();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+  });
+  return client(
+    await listen(
+      providerConsole({
+        features: new Set(['workflows']),
+        dist,
+        origin,
+        relayPort,
+        authMode: 'trusted-proxy',
+        workflowUpstream,
+      }),
+    ),
+    origin,
+  );
+}
+
+it.each([
+  { type: 'application/json; charset=utf-8', upstream: 400, expected: 'application/json', status: 400 },
+  { type: 'application/json', upstream: 503, expected: 'application/json', status: 503 },
+  { type: 'application/json', upstream: 200, expected: undefined, status: 502 },
+  { type: 'application/proto', upstream: 400, expected: undefined, status: 502 },
+  { type: 'application/json', upstream: 302, expected: undefined, status: 502 },
+  { type: 'application/json', upstream: 600, expected: undefined, status: 502 },
+  { type: 'application/proto', upstream: 200, expected: 'application/proto', status: 200 },
+  { type: 'text/html', upstream: 200, expected: undefined, status: 502 },
+  { type: ['application/proto', 'text/html'], upstream: 200, expected: undefined, status: 502 },
+])('limits workflow responses for $upstream $type', async ({ type, upstream, expected, status }) => {
+  const call = await workflowProxy((_, res) => {
+    res.setHeader('content-type', type);
+    res.writeHead(upstream, { 'x-upstream': 'private' }).end('reply');
+  });
+  const reply = await call('POST', workflowRpc, { ...workflowHeaders, authorization });
+  expect(reply.status).toBe(status);
+  expect(reply.headers['content-type']).toBe(expected);
+  expect(reply.headers['x-upstream']).toBeUndefined();
+  expect(reply.text).toBe(expected ? 'reply' : '');
+});
+
+it('checks the proxy session, strips ambient credentials and forwards only exact workflow calls', async () => {
+  const received = vi.fn();
+  const call = await workflowProxy((req, res) => {
+    received(req.url, req.headers);
+    res
+      .writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignore=1', location: '/other' })
+      .end('reply');
+  });
+  const headers = { ...workflowHeaders, authorization, cookie: 'ignored=1', 'x-tenant': 'untrusted' };
+  expect((await call('GET', '/')).headers.location).toBe('/workflows');
+  expect((await call('GET', '/workflows')).text).toContain('content="workflows"');
+  expect((await call('GET', '/assets/workflows-test.js')).status).toBe(401);
+  expect((await call('GET', '/assets/workflows-test.js', { authorization })).status).toBe(200);
+  for (const path of [workflowRpc + '?x', workflowRpc + '/', workflowRpc + 'Other'])
+    expect((await call('POST', path, headers)).status).toBe(404);
+  expect((await call('GET', workflowRpc, headers)).status).toBe(404);
+  expect((await call('POST', workflowRpc, { ...headers, origin: 'https://other.example' })).status).toBe(403);
+  expect(
+    (await call('POST', workflowRpc, { ...workflowHeaders, Authorization: [authorization, authorization] })).status,
+  ).toBe(401);
+  expect(await call('POST', workflowRpc, { ...headers, 'trogonai-session': 'stale' })).toMatchObject({
+    status: 409,
+    headers: { 'trogonai-session': 'mismatch' },
+  });
+  expect((await call('POST', workflowRpc, { ...headers, 'content-type': 'text/plain' })).status).toBe(415);
+  expect(received).not.toHaveBeenCalled();
+  const reply = await call('POST', workflowRpc, headers, 'body');
+  expect(reply).toMatchObject({ status: 200, text: 'reply' });
+  expect(reply.headers['set-cookie']).toBeUndefined();
+  expect(reply.headers.location).toBeUndefined();
+  expect(received).toHaveBeenCalledExactlyOnceWith(workflowRpc, expect.objectContaining({ origin, authorization }));
+  for (const key of ['cookie', 'x-tenant', 'trogonai-session']) expect(received.mock.calls[0][1][key]).toBeUndefined();
+});
+
+it('uses only the session credential for a direct sign-in and rejects a stale tab', async () => {
+  const received = vi.fn();
+  const workflowUpstream =
+    'http://127.0.0.1:' +
+    (await listen((req, res) => {
+      received(req.headers.authorization, req.headers.cookie, req.headers.origin);
+      res.writeHead(200, { 'content-type': 'application/proto' }).end();
+    }));
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const relayPort = await listen((req, res) => {
+    if (req.headers.cookie !== cookie || req.headers.origin !== origin) return res.writeHead(401).end();
+    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '900' }).end();
+    if (req.url === '/internal/board-credential')
+      return res.writeHead(200).end(JSON.stringify({ token: authorization.slice(7) }));
+    res.writeHead(404).end();
+  });
+  const call = client(
+    await listen(providerConsole({ features: new Set(['workflows']), dist, origin, relayPort, workflowUpstream })),
+    origin,
+  );
+  const tag = (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
+  const headers = { ...workflowHeaders, cookie, authorization: 'ignored' };
+  expect((await call('POST', workflowRpc, headers)).status).toBe(409);
+  expect(received).not.toHaveBeenCalled();
+  expect((await call('POST', workflowRpc, { ...headers, 'trogonai-session': tag })).status).toBe(200);
+  expect(received).toHaveBeenCalledExactlyOnceWith(authorization, undefined, origin);
 });

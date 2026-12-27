@@ -2,6 +2,7 @@ import { isBoardPath, isDashboardPath } from './dashboard-path.ts';
 
 const modules = [
   'board',
+  'workflows',
   'provider-settings',
   'gateway',
   'worker-access',
@@ -35,13 +36,17 @@ export function parseDashboardFeatures(value: unknown): ReadonlySet<DashboardFea
     throw new Error('Invalid DashboardFeatures configuration');
   const enabled = new Set(value.spec.enabled);
   if (enabled.size !== value.spec.enabled.length) throw new Error('Repeated dashboard feature');
-  if (!enabled.has('provider-settings') && value.spec.enabled.some((feature) => feature !== 'board'))
+  if (
+    !enabled.has('provider-settings') &&
+    value.spec.enabled.some((feature) => feature !== 'board' && feature !== 'workflows')
+  )
     throw new Error('Console modules require provider-settings');
   return enabled;
 }
 
 export function dashboardFeature(path: string): DashboardFeature | undefined {
   if (path === '/provider-settings' || path === '/provider-settings/') return 'provider-settings';
+  if (path === '/workflows' || path === '/workflows/') return 'workflows';
   if (isBoardPath(path)) return 'board';
   if (!isDashboardPath(path)) return;
   if (path === '/gateway' || path === '/gateway/') return 'gateway';

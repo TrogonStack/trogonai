@@ -1,17 +1,19 @@
 import { dashboardFeature, type DashboardFeature } from './dashboard-features';
 import { isBoardPath, isDashboardPath } from './dashboard-path';
 
+const hostedPath = (path: string) => isBoardPath(path) || dashboardFeature(path) === 'workflows';
+
 const returnPath = 'trogonai.console.return-path';
 
 // Hosted Board sign-in may begin at Provider Settings with a Board fragment.
-export function rememberDashboardPath(boardOnly = false) {
+export function rememberDashboardPath(hosted = false) {
   const { pathname, search, hash } = window.location;
   const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
-  const path = settings && !boardOnly ? hash.slice(1) : pathname;
+  const path = settings && !hosted ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
-    if (boardOnly ? isBoardPath(path) : isDashboardPath(path)) {
-      sessionStorage.setItem(returnPath, boardOnly ? pathname + search + hash : path);
+    if (hosted ? hostedPath(path) : isDashboardPath(path)) {
+      sessionStorage.setItem(returnPath, hosted ? pathname + search + hash : path);
     }
   } catch {
     // Without storage, sign-in still returns to Provider Settings.
@@ -32,18 +34,19 @@ export function takeDashboardPath(features: ReadonlySet<DashboardFeature>) {
   }
 }
 
-export function takeDashboardUrl(boardOnly = false) {
+export function takeDashboardUrl(hosted = false) {
   const { pathname, search, hash } = window.location;
-  // A Console without Provider Settings returns sign-in to /boards.
-  const returned = pathname === '/provider-settings' || (boardOnly && pathname === '/boards');
-  if (!returned || search !== (boardOnly ? '' : '?view=personal') || hash) return;
+  // The server redirects sign-in to an enabled page when Provider Settings is disabled.
+  const returned =
+    pathname === '/provider-settings' || (hosted && (pathname === '/boards' || pathname === '/workflows'));
+  if (!returned || search !== (hosted ? '' : '?view=personal') || hash) return;
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
     if (!path || path === pathname) return;
     // Validate the raw route before URL parsing can normalize dot segments.
     const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-    if (boardOnly ? !isBoardPath(rawPath) : !isDashboardPath(path)) return;
+    if (hosted ? !hostedPath(rawPath) : !isDashboardPath(path)) return;
     return new URL(window.location.origin + path).href;
   } catch {
     return;
