@@ -45,9 +45,32 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s:%s@%s" $repository $tag $digest -}}
 {{- end -}}
 
+{{- define "trogonai-console.authMode" -}}
+{{- $oidc := .Values.relay.oidc -}}
+{{- $proxy := .Values.authProxy -}}
+{{- if eq (empty $oidc.clientId) (empty $oidc.proxyAudience) -}}
+{{- fail "set exactly one of relay.oidc.clientId for direct login or relay.oidc.proxyAudience for a proxy" -}}
+{{- end -}}
+{{- if $oidc.clientId -}}
+{{- if or $proxy.keycloak.enabled $proxy.keycloak.existingSecret $proxy.image.repository $proxy.image.digest $proxy.image.tag $proxy.command $proxy.args $proxy.env $proxy.envFrom $proxy.volumeMounts -}}
+{{- fail "remove authProxy settings when using relay.oidc.clientId" -}}
+{{- end -}}
+{{- if .Values.console.board.terminalUpstreamUrl -}}
+{{- fail "console.board.terminalUpstreamUrl requires a trusted proxy" -}}
+{{- end -}}
+{{- $host := include "trogonai-console.host" . -}}
+{{- if or (hasSuffix ".localhost" $host) (not (regexMatch "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?[.])+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $host)) -}}
+{{- fail "direct login requires a public HTTPS DNS name in console.publicUrl" -}}
+{{- end -}}
+direct-oidc
+{{- else -}}
+trusted-proxy
+{{- end -}}
+{{- end -}}
+
 {{- define "trogonai-console.authProxyImage" -}}
 {{- $image := .Values.authProxy.image -}}
-{{- $repository := required "authProxy.image.repository is required: the Console trusts only an authenticating proxy in its pod" $image.repository -}}
+{{- $repository := required "authProxy.image.repository is required for relay.oidc.proxyAudience" $image.repository -}}
 {{- $tag := required "authProxy.image.tag is required" $image.tag -}}
 {{- $digest := required "authProxy.image.digest is required: pin the proxy image digest" $image.digest -}}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
@@ -110,20 +133,27 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not (regexMatch "^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?$" $url) -}}
 {{- fail "console.publicUrl must be an https origin such as https://console.example.com, with no path or trailing slash" -}}
 {{- end -}}
-{{- if .Values.ingress.enabled -}}
-{{- $host := regexReplaceAll "^https://([^:]+)(:[0-9]+)?$" $url "${1}" -}}
-{{- if ne $host .Values.ingress.host -}}
-{{- fail "ingress.host must be the host of console.publicUrl" -}}
+{{- with regexFind ":[0-9]+$" $url | trimPrefix ":" -}}
+{{- if or (hasPrefix "0" .) (eq . "443") (gt (int .) 65535) -}}
+{{- fail "console.publicUrl must omit the default HTTPS port or use a valid non-default port" -}}
 {{- end -}}
 {{- end -}}
 {{- $url -}}
+{{- end -}}
+
+{{- define "trogonai-console.host" -}}
+{{- $host := (urlParse (include "trogonai-console.publicUrl" .)).hostname -}}
+{{- if and .Values.ingress.enabled .Values.ingress.host (ne $host .Values.ingress.host) -}}
+{{- fail "ingress.host must be the host of console.publicUrl" -}}
+{{- end -}}
+{{- $host -}}
 {{- end -}}
 
 {{- define "trogonai-console.ports" -}}
 {{- $console := int .Values.console.listenPort -}}
 {{- $relay := int .Values.relay.port -}}
 {{- $proxy := int .Values.authProxy.containerPort -}}
-{{- if or (eq $console $relay) (eq $console $proxy) (eq $relay $proxy) -}}
+{{- if or (eq $console $relay) (and .Values.relay.oidc.proxyAudience (or (eq $console $proxy) (eq $relay $proxy))) -}}
 {{- fail "console.listenPort, relay.port and authProxy.containerPort must differ" -}}
 {{- end -}}
 {{- end -}}

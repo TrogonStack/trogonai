@@ -68,9 +68,11 @@ it('rejects an unrelated 204 or a stopped listener without falling back to local
   await expect(checkProviderRelay(port, origin)).rejects.toThrow('serve:relay');
 });
 
-it('uses direct sign-in by default and only allows a separate proxy listener with explicit opt-in', () => {
+it('keeps local sign-in and the trusted-proxy listener on loopback', () => {
   const env = { TROGONAI_PROVIDER_RELAY_PORT: '8316' };
-  expect(consoleListener(origin, env)).toEqual({ authMode: 'oidc', relayPort: 8316, port: 8443 });
+  expect(consoleListener(origin, env)).toEqual({ authMode: 'oidc', relayPort: 8316, port: 8443, host: '127.0.0.1' });
+  expect(consoleListener(origin, { ...env, TROGONAI_CONSOLE_AUTH_MODE: 'oidc' })).toEqual(consoleListener(origin, env));
+  expect(() => consoleListener('https://console.example', env)).toThrow('loopback');
   for (const mode of ['', 'proxy', 'OIDC', 'trusted-proxy ']) {
     expect(() => consoleListener(origin, { ...env, TROGONAI_CONSOLE_AUTH_MODE: mode })).toThrow(
       'TROGONAI_CONSOLE_AUTH_MODE',
@@ -84,9 +86,50 @@ it('uses direct sign-in by default and only allows a separate proxy listener wit
     authMode: 'trusted-proxy',
     relayPort: 8316,
     port: 8444,
+    host: '127.0.0.1',
   });
   for (const port of ['', '0', '8444.0', ' 8444', '8316', '65536']) {
     expect(() => consoleListener(origin, { ...proxy, TROGONAI_CONSOLE_LISTEN_PORT: port })).toThrow(
+      'TROGONAI_CONSOLE_LISTEN_PORT',
+    );
+  }
+});
+
+it('requires explicit direct OIDC, an HTTPS public hostname and a separate listener port for hosted access', () => {
+  const hosted = {
+    TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc',
+    TROGONAI_PROVIDER_RELAY_PORT: '8316',
+    TROGONAI_CONSOLE_LISTEN_PORT: '8443',
+  };
+  const publicOrigin = 'https://console.example';
+  expect(consoleListener(publicOrigin, hosted)).toEqual({
+    authMode: 'direct-oidc',
+    relayPort: 8316,
+    port: 8443,
+    host: '0.0.0.0',
+  });
+  expect(() => consoleListener(publicOrigin, { ...hosted, TROGONAI_SANDBOX_API_KEY_FILE: '/sandbox/key' })).toThrow(
+    'TROGONAI_SANDBOX_API_KEY_FILE',
+  );
+  for (const value of [
+    origin,
+    'https://console',
+    'https://example.localhost',
+    'https://localhost.',
+    'https://127.0.0.1',
+    'https://127.0.0.2',
+    'https://[::1]',
+    'https://0.0.0.0',
+    'http://console.example',
+    'https://user@console.example',
+    publicOrigin + ':0',
+    publicOrigin + '/',
+    publicOrigin + '?query',
+  ]) {
+    expect(() => consoleListener(value, hosted)).toThrow();
+  }
+  for (const port of [undefined, '', '0', '443', ' 8444', '8444.0', '8316', '65536']) {
+    expect(() => consoleListener(publicOrigin, { ...hosted, TROGONAI_CONSOLE_LISTEN_PORT: port })).toThrow(
       'TROGONAI_CONSOLE_LISTEN_PORT',
     );
   }
@@ -124,11 +167,29 @@ it('launches the relay with exactly the selected login mode and public origin', 
     expect(launch({ OIDC_CLIENT_ID: 'console' })).toEqual(
       launched(origin, '--auth-mode direct-oidc --client-id console'),
     );
+    const hosted = { ...proxy, TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc', OIDC_CLIENT_ID: 'console' };
+    expect(launch({ ...hosted, PROVIDER_OAUTH_POLICY: undefined })).toEqual({
+      started: true,
+      args:
+        'serve-provider-console --origin https://console.example --issuer https://identity.example ' +
+        '--auth-mode direct-oidc --client-id console --keycloak-client-role console-user --tenant project --port 8316',
+    });
+    for (const role of [undefined, 'console-member']) {
+      expect(launch({ ...hosted, KEYCLOAK_CLIENT_ROLE: role })).toEqual(
+        launched(
+          hosted.VITE_PROVIDER_CONSOLE_ORIGIN,
+          '--auth-mode direct-oidc --client-id console --keycloak-client-role ' + (role ?? 'console-user'),
+        ),
+      );
+    }
     expect(launch({ ...proxy, OIDC_PROXY_AUDIENCE: 'api' })).toEqual(
       launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience api'),
     );
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
     for (const rejected of [
+      { OIDC_CLIENT_ID: 'console', PROVIDER_OAUTH_POLICY: undefined },
+      { ...hosted, PROVIDER_OAUTH_POLICY: 'relative' },
+      { ...hosted, KEYCLOAK_CLIENT_ROLE: '' },
       { ...proxy, OIDC_CLIENT_ID: 'console' },
       mixed,
       { ...proxy, ...mixed },

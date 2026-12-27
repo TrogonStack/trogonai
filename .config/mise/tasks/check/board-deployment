@@ -24,7 +24,13 @@ reject_oidc() {
 }
 
 verify_oidc "${console_values}" "${values}"
-verify_oidc devops/helm/charts/trogonai-console/values.example.yaml "${chart}/values.console-keycloak.example.yaml"
+direct_values="devops/helm/charts/trogonai-console/values.example.yaml"
+verify_oidc "${direct_values}" "${chart}/values.console-keycloak.example.yaml"
+verify_oidc devops/helm/charts/trogonai-console/values.proxy.example.yaml "${chart}/values.console-keycloak.example.yaml"
+yq '.relay.oidc.clientId = "different"' "${direct_values}" >"${work}/direct.yaml"
+reject_oidc "${work}/direct.yaml" "${chart}/values.console-keycloak.example.yaml" "Board must accept the Console audience"
+yq '.relay.oidc.clientId = "wrong,client"' "${direct_values}" >"${work}/direct.yaml"
+reject_oidc "${work}/direct.yaml" "${chart}/values.console-keycloak.example.yaml" "Invalid relay.oidc.clientId"
 helm template ci "${chart}" -f "${values}" -f "${chart}/values.console-keycloak.example.yaml" >"${work}/keycloak.yaml"
 yq eval -e 'select(.kind == "ConfigMap") | .data | (
   .BOARD_OIDC_ISSUER == "https://identity.example.com/realms/trogonai" and
@@ -58,7 +64,7 @@ yq '.board.oidc.issuer += "/realms/another"' "${values}" >"${board_values}"
 reject_oidc "${console_values}" "${board_values}" "Console and Board OIDC issuers must match exactly"
 for audiences in '[]' '["other-console-render"]' '["*"]'; do
   yq ".board.oidc.acceptedAudiences = ${audiences}" "${values}" >"${board_values}"
-  reject_oidc "${console_values}" "${board_values}" "Board must accept the Console proxy audience"
+  reject_oidc "${console_values}" "${board_values}" "Board must accept the Console audience"
 done
 yq '.board.oidc.acceptedAudiences = "console-render"' "${values}" >"${board_values}"
 reject_oidc "${console_values}" "${board_values}" "Invalid board.oidc.acceptedAudiences"
@@ -68,7 +74,9 @@ for issuer in 'http://id.example.invalid' 'https://user@localhost' 'https://id.e
   reject_oidc "${work}/console-values.yaml" "${values}" "Invalid relay.oidc.issuer"
 done
 yq '.relay.oidc.proxyAudience = ""' "${console_values}" >"${work}/console-values.yaml"
-reject_oidc "${work}/console-values.yaml" "${values}" "Invalid relay.oidc.proxyAudience"
+reject_oidc "${work}/console-values.yaml" "${values}" "Set exactly one of relay.oidc.clientId or relay.oidc.proxyAudience"
+yq '.relay.oidc.clientId = "console-render"' "${console_values}" >"${work}/console-values.yaml"
+reject_oidc "${work}/console-values.yaml" "${values}" "Set exactly one of relay.oidc.clientId or relay.oidc.proxyAudience"
 printf 'board: [\n' >"${board_values}"
 reject_oidc "${console_values}" "${board_values}" "Cannot read a single board.oidc configuration"
 printf 'board: {}\n' >"${board_values}"

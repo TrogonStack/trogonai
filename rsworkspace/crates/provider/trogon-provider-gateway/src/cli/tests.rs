@@ -120,6 +120,21 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
     assert!(Cli::try_parse_from(args).is_err());
     assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
+    let with_role = |mode: [&str; 4], role: &str| {
+        Cli::try_parse_from(args.into_iter().chain(mode).chain(["--keycloak-client-role", role]))
+    };
+    assert!(matches!(
+        with_role(direct, "console-user").unwrap().command,
+        Some(super::Command::ServeProviderConsole {
+            keycloak_client_role: Some(_),
+            ..
+        })
+    ));
+    for role in ["", " ", "other:role", "user admin", ".role", "role\n"] {
+        assert!(with_role(direct, role).is_err());
+    }
+    assert!(with_role(proxy, "console-user").is_err());
+    assert!(with_role(jwt, "console-user").is_err());
     let config = |flags: [&str; 4]| {
         let cli = Cli::try_parse_from(args.into_iter().chain(flags)).unwrap();
         let Some(super::Command::ServeProviderConsole {

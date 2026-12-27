@@ -57,7 +57,7 @@ assert_manifest '
   (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)))
 ' "${work}/default.yaml"
 
-# A deployed Console always trusts the proxy in its pod. The explicit entry outranks envFrom.
+# A proxy deployment pins the mode even when extra environment sources are present.
 assert_trusted_proxy() {
   assert_manifest '
     select(.kind == "Deployment") | .spec.template.spec.containers[1] | (
@@ -114,9 +114,53 @@ assert_dashboard "${work}/default.yaml" provider-settings,board
 helm template ci "${chart}" -f "${values}" --set-string console.board.upstreamUrl= > "${work}/without-board.yaml"
 assert_dashboard "${work}/without-board.yaml" provider-settings
 
-# Exercise the published Keycloak example with a different issuer, client, role and port pair.
+# The published example needs only the Console image. Its relay owns sign-in.
 yq eval '{"serviceImage": .serviceImage}' "${values}" > "${work}/image.yaml"
-helm template ci "${chart}" -f "${chart}/values.example.yaml" -f "${work}/image.yaml" \
+direct=(-f "${chart}/values.example.yaml" -f "${work}/image.yaml")
+EXAMPLE="${chart}/values.example.yaml" yq eval --exit-status '
+  load(strenv(EXAMPLE)) as $example | (
+  .clientId == $example.relay.oidc.clientId and
+  (.redirectUris | length) == 1 and .redirectUris[0] == ($example.console.publicUrl + "/auth/callback") and
+  .publicClient and .standardFlowEnabled and .implicitFlowEnabled == false and
+  .directAccessGrantsEnabled == false and .attributes."pkce.code.challenge.method" == "S256" and
+  (.defaultClientScopes | contains(["email"])) and
+  ([.protocolMappers[] | select(
+    .protocolMapper == "oidc-usermodel-client-role-mapper" and
+    .config."usermodel.clientRoleMapping.clientId" == $example.relay.oidc.clientId and
+    .config."claim.name" == "resource_access.${client_id}.roles" and
+    .config."multivalued" == "true" and .config."id.token.claim" == "true"
+  )] | length) == 1)
+' "${chart}/keycloak-client.example.json" >/dev/null
+helm lint --strict "${chart}" "${direct[@]}"
+helm template ci "${chart}" "${direct[@]}" > "${work}/direct.yaml"
+kubeconform -strict -summary "${work}/direct.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers | (
+  ([.[].name] | join(",")) == "console,relay" and
+  ([.[].ports[]?.name] | join(",")) == "https" and
+  .[0].ports[0].containerPort == 8443 and
+  (.[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
+  (.[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com/realms/trogonai --auth-mode direct-oidc --client-id console --keycloak-client-role console-user --tenant TENANT_ACCOUNT --port 8316")
+' "${work}/direct.yaml"
+assert_manifest '
+  select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].port == 443 and
+  .spec.ports[0].targetPort == "https" and .spec.ports[0].appProtocol == "https")
+' "${work}/direct.yaml"
+helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
+  --set relay.oidc.clientId=custom --set relay.oidc.clientRole=member > "${work}/direct-ingress.yaml"
+kubeconform -strict -summary "${work}/direct-ingress.yaml"
+assert_manifest '
+  select(.kind == "Ingress") | .spec | (
+    .tls[0].secretName == "console-tls" and .tls[0].hosts[0] == "console.example.com" and
+    .rules[0].host == "console.example.com" and .rules[0].http.paths[0].backend.service.port.name == "https")
+' "${work}/direct-ingress.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | (.spec.template.spec.containers[1].args | join(" ") |
+    contains("--client-id custom --keycloak-client-role member"))
+' "${work}/direct-ingress.yaml"
+
+# Existing oauth2-proxy installations keep their private listener and ingress contract.
+helm template ci "${chart}" -f "${chart}/values.proxy.example.yaml" -f "${work}/image.yaml" \
   --set-string relay.oidc.issuer=https://id.example.invalid/realms/test \
   --set-string relay.oidc.proxyAudience=console-ci --set-string authProxy.keycloak.clientRole=console-member \
   --set authProxy.containerPort=4418 --set console.listenPort=8843 > "${work}/keycloak.yaml"
@@ -200,7 +244,8 @@ assert_manifest '
   .metadata.labels["example.invalid/team"] == "console" and
   .metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
   (.spec.containers[1].env[] | select(.name == "HTTPS_PROXY") | .value == "http://127.0.0.1:3128") and
-  .spec.containers[1].envFrom[1].configMapRef.name == "existing-console-overrides" and
+  .spec.containers[1].envFrom[0].configMapRef.name == "existing-console-overrides" and
+  .spec.containers[1].envFrom[1].configMapRef.name == "ci-trogonai-console" and
   .spec.containers[0].envFrom[0].secretRef.name == "existing-console-auth-proxy")
 ' "${work}/extras-rendered.yaml"
 assert_trusted_proxy "${work}/extras-rendered.yaml"
@@ -234,8 +279,8 @@ if yq eval --exit-status 'select(.kind == "Ingress" or .kind == "ServiceAccount"
   exit 1
 fi
 
-reject_values() {
-  if helm template ci "${chart}" -f "${values}" "$@" > "${work}/invalid.yaml" 2> "${work}/invalid.log"; then
+reject_render() {
+  if helm template ci "${chart}" "$@" > "${work}/invalid.yaml" 2> "${work}/invalid.log"; then
     echo "Console unexpectedly accepted: $*" >&2
     exit 1
   fi
@@ -243,10 +288,26 @@ reject_values() {
   grep -Eq 'values don.t meet|values do not meet|execution error|schema' "${work}/invalid.log"
 }
 
+reject_values() {
+  reject_render -f "${values}" "$@"
+}
+
+reject_render "${direct[@]}" --set relay.oidc.clientId=
+reject_render "${direct[@]}" --set relay.oidc.clientRole=
+reject_render "${direct[@]}" --set relay.oidc.clientRole=other:role
+reject_render "${direct[@]}" --set relay.oidc.proxyAudience=console
+reject_render "${direct[@]}" --set authProxy.keycloak.enabled=true
+reject_render "${direct[@]}" --set authProxy.image.repository=example.invalid/proxy
+reject_render "${direct[@]}" --set console.publicUrl=https://localhost
+reject_render "${direct[@]}" --set console.publicUrl=https://127.0.0.1
+reject_render "${direct[@]}" --set console.publicUrl=https://console.example.com:443
+reject_render "${direct[@]}" --set console.publicUrl=https://console.example.com:65536
+reject_render "${direct[@]}" --set console.board.terminalUpstreamUrl=http://trogonai-board-terminal:8081
+reject_render "${direct[@]}" --set 'extraEnv[0].name=TROGONAI_PROVIDER_RELAY_PORT'
 reject_values --set-string serviceImage.tag=canary
 reject_values --set-string serviceImage.tag=
 reject_values --set-string serviceImage.digest=sha256:invalid
-# The Console trusts only an authenticating proxy pinned by digest.
+# Proxy mode requires an image pinned by digest.
 reject_values --set-string authProxy.image.repository=
 reject_values --set-string authProxy.image.digest=
 reject_values --set-string authProxy.image.digest=sha256:invalid
@@ -272,7 +333,7 @@ reject_values --set-string relay.nats.credentialsSecret.name= --set-string natsT
   --set-string natsTLS.mountPath=relative/nats-tls
 reject_values --set-string relay.providerOAuth.existingSecret=existing --set-string relay.providerOAuth.mountPath=relative
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string 'extraEnv[0].value=oidc'
-keycloak=(-f "${chart}/values.example.yaml" --set-json 'authProxy.args=[]')
+keycloak=(-f "${chart}/values.proxy.example.yaml" --set-json 'authProxy.args=[]')
 helm template ci "${chart}" -f "${values}" "${keycloak[@]}" > /dev/null
 reject_values "${keycloak[@]}" --set ingress.enabled=true --set-string ingress.host=console.example.com
 reject_values "${keycloak[@]}" --set-string authProxy.keycloak.existingSecret=

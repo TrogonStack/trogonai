@@ -1,9 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# The Console: the Node server that serves the built app and forwards Board traffic, and the
-# trogon-provider-gateway relay that owns sign-in and provider credentials. Both listen on
-# loopback only, so a pod runs this image twice, one container per process, behind an
-# authenticating proxy in the same pod. The trogonai-console chart wires that up.
+# The chart runs this image once for the HTTPS web server and once for the loopback relay.
+# In trusted-proxy mode only the proxy listens on the pod address.
 #
 #   docker build -f devops/docker/images/trogonai-console/Dockerfile --target runtime -t trogonai-console:dev .
 

@@ -30,6 +30,9 @@ describe('healthProbe', () => {
       host: 'console.example.com',
     });
     expect(healthProbe(undefined, deployed)).toEqual(healthProbe('console', deployed));
+    expect(healthProbe('console', { ...deployed, TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc' })).toEqual(
+      healthProbe('console', deployed),
+    );
   });
 
   it('checks the relay on its loopback port', () => {

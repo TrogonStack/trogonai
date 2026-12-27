@@ -169,11 +169,19 @@ export function ConsoleSignOut() {
   );
 }
 
+function signInHeader(hosted: boolean, page: DashboardFeature | undefined) {
+  if (!hosted) return { title: 'LLM Gateway', description: 'Sign in to manage provider connections.' };
+  if (page === 'board') return { title: 'Board', description: 'Sign in to view your boards and track issues.' };
+  if (page === 'workflows')
+    return { title: 'Workflows', description: 'Sign in to manage recipes and review workflow runs.' };
+  return { title: 'Provider settings', description: 'Sign in to manage provider connections and project credentials.' };
+}
+
 export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
   const { session, tag, logout, retry } = useConsoleSession(hosted);
+  const page = dashboardFeature(window.location.pathname);
   if (typeof session === 'object') {
     const { features } = session;
-    const page = dashboardFeature(window.location.pathname);
     return (
       <SignOutContext value={logout}>
         <DashboardCapabilities value={features} key={[...features].sort().join(',')}>
@@ -204,20 +212,7 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <PageHeader
           eyebrow={hosted ? 'TrogonAI Console' : 'TrogonAI Console · Local'}
-          title={
-            hosted
-              ? dashboardFeature(window.location.pathname) === 'workflows'
-                ? 'Workflows'
-                : 'Provider settings'
-              : 'LLM Gateway'
-          }
-          description={
-            hosted
-              ? dashboardFeature(window.location.pathname) === 'workflows'
-                ? 'Sign in to manage recipes and review workflow runs.'
-                : 'Sign in to manage provider connections and project credentials.'
-              : 'Sign in to manage provider connections.'
-          }
+          {...signInHeader(hosted, page)}
         />
         {session === 'checking' || session === 'suspended' || session === 'signing-out' ? (
           <p className="text-muted-foreground text-sm" role="status">

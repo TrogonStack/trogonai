@@ -8,7 +8,7 @@ import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
 
-// TROGONAI_SANDBOX_API_KEY_FILE holds the sandbox gateway key that lets direct sign-in open the Board terminal.
+// TROGONAI_SANDBOX_API_KEY_FILE lets a local loopback Console open the Board terminal.
 // The key stays in this process: it is never logged and never reaches the page.
 function sandboxApiKey() {
   const path = process.env.TROGONAI_SANDBOX_API_KEY_FILE;
@@ -31,7 +31,7 @@ async function start() {
   const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const { authMode, relayPort, port } = consoleListener(origin, process.env);
+  const { authMode, relayPort, port, host } = consoleListener(origin, process.env);
   if (development) await checkProviderRelay(relayPort, origin);
   const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   const handler = providerConsole({
@@ -54,7 +54,7 @@ async function start() {
     console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
     process.exitCode = 1;
   });
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, host, () => {
     if (features.has('workflows') && process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL)
       console.log('Open Workflows at %s/workflows', origin);
     if (features.has('provider-settings'))

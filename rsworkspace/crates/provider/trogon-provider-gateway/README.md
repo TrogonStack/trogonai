@@ -40,6 +40,20 @@ headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
 `jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
 expiry and tenant binding before a request reaches the relay.
 
+For a hosted Keycloak client, add `--keycloak-client-role console-user` to
+`direct-oidc`. The relay requires a verified email, the client ID in `azp`
+and the exact role in the ID token's `resource_access.<client-id>.roles`.
+The [Console deployment guide](../../../../docs/how-to/board/deploy-the-console.md)
+covers the public client import and the required claims.
+
+Outside Helm, set `TROGONAI_CONSOLE_AUTH_MODE=direct-oidc` for the web
+server and `pnpm run serve:relay`. Set `VITE_PROVIDER_CONSOLE_ORIGIN` to
+the public HTTPS origin and `TROGONAI_CONSOLE_LISTEN_PORT` to the web
+server's port, such as `8443`. The web server listens on all IPv4 interfaces.
+The relay stays on loopback. The wrapper uses `OIDC_CLIENT_ID` and defaults
+`KEYCLOAK_CLIENT_ROLE` to `console-user`. Hosted deployments need
+`PROVIDER_OAUTH_POLICY` only for personal provider connections.
+
 In `trusted-proxy` mode, the relay accepts application requests only from
 `127.0.0.1`. It checks the TCP peer address and ignores forwarding headers
 when deciding whether to trust the connection. Run the Console web server
@@ -1221,7 +1235,8 @@ issuer, subject and tenant. When nobody is signed in, or the token has expired
 or Board refuses it, the Board pages ask the person to sign in to the Console
 again, which returns them to the page they were on.
 
-The Board terminal in this mode is off until you set
+The hosted direct listener keeps the Board terminal off. For a local
+loopback Console, the terminal is off until you set
 `TROGONAI_SANDBOX_API_KEY_FILE` to the absolute path of a file holding the
 sandbox gateway API key. The Console server then opens a short sandbox session
 for each signed-in person and closes the socket when that session or the

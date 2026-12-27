@@ -168,6 +168,14 @@
               "type": "string",
               "pattern": "^$|^https://[^/@?#\\s]+(/[^?#\\s]*)?$"
             },
+            "clientId": {
+              "type": "string",
+              "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+            },
+            "clientRole": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+            },
             "proxyAudience": {
               "type": "string",
               "pattern": "^[^\\s,]*$"
@@ -175,6 +183,8 @@
           },
           "required": [
             "issuer",
+            "clientId",
+            "clientRole",
             "proxyAudience"
           ]
         },
@@ -446,7 +456,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "$comment": "A deployed Console always trusts the proxy in its pod, so extra variables cannot change how it authenticates.",
+        "$comment": "The chart selects the same authentication mode for the Console and relay.",
         "not": {
           "required": [
             "name"
@@ -454,7 +464,10 @@
           "properties": {
             "name": {
               "enum": [
-                "TROGONAI_CONSOLE_AUTH_MODE"
+                "TROGONAI_CONSOLE_AUTH_MODE",
+                "VITE_PROVIDER_CONSOLE_ORIGIN",
+                "TROGONAI_CONSOLE_LISTEN_PORT",
+                "TROGONAI_PROVIDER_RELAY_PORT"
               ]
             }
           }
@@ -490,14 +503,14 @@
       "additionalProperties": false,
       "properties": {
         "port": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "maximum": 65535
         }
-      },
-      "required": [
-        "port"
-      ]
+      }
     },
     "terminationGracePeriodSeconds": {
       "type": "integer",
@@ -617,12 +630,6 @@
           "ingress": {
             "properties": {
               "className": {
-                "minLength": 1
-              },
-              "host": {
-                "minLength": 1
-              },
-              "tlsSecretName": {
                 "minLength": 1
               }
             }

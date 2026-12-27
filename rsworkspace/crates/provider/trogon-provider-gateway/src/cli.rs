@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
 use trogon_oidc::{AuthConfig, TokenHeader};
-use trogon_provider_gateway::console_identity::direct_oidc_config;
+use trogon_provider_gateway::console_identity::{KeycloakClientRole, direct_oidc_config};
 
 use crate::console::ConsoleError;
 
@@ -90,6 +90,9 @@ pub(crate) enum Command {
         /// Public OIDC client for login managed by the Console.
         #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
         client_id: Option<String>,
+        /// Require a verified email and this Keycloak client role in the direct sign-in ID token.
+        #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
+        keycloak_client_role: Option<KeycloakClientRole>,
         /// Audience required on signed bearer tokens forwarded by the OIDC proxy.
         #[arg(
             long,

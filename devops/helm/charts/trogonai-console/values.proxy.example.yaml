@@ -1,0 +1,37 @@
+# For installations where oauth2-proxy owns Keycloak login and the ingress restricts logout.
+# Source charts also require serviceImage.tag and serviceImage.digest from the published image.
+console:
+  publicUrl: https://console.example.com
+  tls:
+    # kubernetes.io/tls Secret for the loopback listener, issued for console.example.com.
+    existingSecret: console-loopback-tls
+  board:
+    # The trogonai-board Service in the same namespace.
+    upstreamUrl: http://trogonai-board:8080
+relay:
+  tenant: TENANT_ACCOUNT
+  oidc:
+    # The issuer Board trusts (board.oidc.issuer).
+    issuer: https://identity.example.com/realms/trogonai
+    # Add this audience to board.oidc.acceptedAudiences in the trogonai-board release.
+    proxyAudience: console
+  nats:
+    url: tls://nats.example.com:4222
+    # Set exactly one NATS identity: this credentials Secret, or natsTLS.existingSecret below.
+    credentialsSecret:
+      name: console-nats-credentials
+      key: credentials.creds
+# Register https://console.example.com/oauth2/callback as the exact Keycloak redirect URI.
+authProxy:
+  image:
+    repository: quay.io/oauth2-proxy/oauth2-proxy
+    tag: v7.15.6
+    digest: sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  keycloak:
+    enabled: true
+    existingSecret: console-auth-proxy
+    clientRole: console-user
+ingress:
+  # Block /oauth2/sign_in and /oauth2/sign_out at your HTTPS ingress.
+  # Route only same-origin GET /oauth/logout to /oauth2/sign_out internally.
+  enabled: false

@@ -382,6 +382,24 @@ function openHosted(session: Response) {
 }
 
 it.each([
+  ['/boards', 'Board'],
+  ['/boards/brd-1/issues/ISS-1', 'Board'],
+  ['/workflows', 'Workflows'],
+  ['/provider-settings', 'Provider settings'],
+])('names the destination at %s and posts no account data for hosted sign-in', async (path, title) => {
+  window.history.replaceState(null, '', path);
+  const request = openHosted(expired());
+  const signIn = await screen.findByRole('button', { name: 'Sign in' });
+  expect(screen.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  const form = signIn.closest('form')!;
+  expect(form).toHaveAttribute('method', 'post');
+  expect(form).toHaveAttribute('action', '/auth/login');
+  expect([...new FormData(form, signIn)]).toEqual([]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
+  expect(screen.queryByText('Hosted page')).toBeNull();
+});
+
+it.each([
   '/boards/brd-1/issues/ISS-1',
   '/boards/brd-1/channels?view=tasks&thread=thr-2&message=m-2#comment',
   '/boards/brd-1/issues/ISS-1#comment?detail',

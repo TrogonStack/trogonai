@@ -16,9 +16,53 @@ pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_oidc::DirectOidcConfig;
+use trogon_oidc::{DirectOidcConfig, IdTokenClaims};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
+
+#[derive(Clone, Debug)]
+pub struct KeycloakClientRole(String);
+
+impl std::str::FromStr for KeycloakClientRole {
+    type Err = &'static str;
+
+    fn from_str(role: &str) -> Result<Self, Self::Err> {
+        if role.is_empty()
+            || !role
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| c.is_ascii_alphanumeric() || c == b'_' || (i > 0 && matches!(c, b'.' | b'-')))
+        {
+            return Err("expected a Keycloak client role name");
+        }
+        Ok(Self(role.to_owned()))
+    }
+}
+
+impl KeycloakClientRole {
+    fn allows(&self, claims: &IdTokenClaims, client_id: &str) -> bool {
+        use serde_json::Value;
+
+        claims.azp.as_deref() == Some(client_id)
+            && claims.extra.get("email_verified") == Some(&Value::Bool(true))
+            && claims
+                .extra
+                .get("email")
+                .and_then(Value::as_str)
+                .is_some_and(|email| !email.trim().is_empty())
+            && claims
+                .extra
+                .get("resource_access")
+                .and_then(|access| access.get(client_id)?.get("roles")?.as_array())
+                .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some(&self.0)))
+    }
+}
+
+enum SignInPolicy {
+    Tenant,
+    Owner(ExternalSubject),
+    Keycloak(KeycloakClientRole),
+}
 
 #[derive(Clone)]
 pub struct ConsoleIdentity {
@@ -42,7 +86,7 @@ impl ConsoleIdentity {
         }
         let owner = ExternalSubject::new(owner_subject).map_err(|_| OidcError::Configuration)?;
         let config = direct_oidc_config(issuer, client_id, origin)?;
-        Self::open(&config, origin, tenant, Some(owner), ca_pem).await
+        Self::open(&config, origin, tenant, SignInPolicy::Owner(owner), ca_pem).await
     }
 
     /// The hosted relay authorizes each signed-in person at the requested service.
@@ -54,7 +98,7 @@ impl ConsoleIdentity {
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let config = direct_oidc_config(issuer, client_id, origin)?;
-        Self::discover_with_config(&config, origin, tenant, ca_pem).await
+        Self::discover_with_config(&config, origin, tenant, None, ca_pem).await
     }
 
     /// Start a tenant's public-client sign-in with its configured Console callback.
@@ -62,19 +106,21 @@ impl ConsoleIdentity {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
+        keycloak_client_role: Option<KeycloakClientRole>,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        Self::open(config, origin, tenant, None, ca_pem).await
+        let policy = keycloak_client_role.map_or(SignInPolicy::Tenant, SignInPolicy::Keycloak);
+        Self::open(config, origin, tenant, policy, ca_pem).await
     }
 
     async fn open(
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        owner: Option<ExternalSubject>,
+        policy: SignInPolicy,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let oidc = Oidc::discover(config, origin, tenant, owner, ca_pem).await?;
+        let oidc = Oidc::discover(config, origin, tenant, policy, ca_pem).await?;
         Ok(Self {
             oidc: Arc::new(oidc),
             sessions: Sessions::swept(),

@@ -2,8 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use a2a_auth_callout::AudienceAccount;
 use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier};
-use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
 use secrecy::ExposeSecret;
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
@@ -21,7 +21,7 @@ use url::Url;
 #[path = "oidc/constants.rs"]
 mod constants;
 
-use super::sessions::Credential;
+use super::{SignInPolicy, sessions::Credential};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
@@ -40,7 +40,7 @@ pub(super) struct Oidc {
     pub(super) config: DirectOidcConfig,
     issuer_url: OidcIssuerUrl,
     account: AudienceAccount,
-    owner: Option<ExternalSubject>,
+    policy: SignInPolicy,
     pub(super) authentication: PublicDashboardAuthentication,
 }
 
@@ -97,7 +97,7 @@ impl Oidc {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        owner: Option<ExternalSubject>,
+        policy: SignInPolicy,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let authentication = Self::authentication_contract(config, origin)?.public_view();
@@ -138,7 +138,7 @@ impl Oidc {
             config: config.clone(),
             issuer_url,
             account,
-            owner,
+            policy,
             authentication,
         })
     }
@@ -160,7 +160,7 @@ impl Oidc {
     pub(super) fn authorize_url(&self, state: &str, nonce: &str, verifier: &str) -> Result<Url, OidcError> {
         let mut url = self.attempt(state, nonce, verifier)?.url().clone();
         // The single-owner Console lets the issuer reuse its existing SSO session.
-        if self.owner.is_none() {
+        if !matches!(self.policy, SignInPolicy::Owner(_)) {
             url.query_pairs_mut().append_pair("prompt", "select_account");
         }
         Ok(url)
@@ -210,7 +210,12 @@ impl Oidc {
             || verified.aud != self.account
             || verified.sub.as_str() != claims.subject
             || i64::try_from(claims.expires_at).ok() != Some(credential.expires_at().unix_seconds())
-            || self.owner.as_ref().is_some_and(|owner| owner != &verified.sub)
+            || matches!(&self.policy, SignInPolicy::Owner(owner) if owner != &verified.sub)
+        {
+            return Err(OidcError::Rejected);
+        }
+        if let SignInPolicy::Keycloak(role) = &self.policy
+            && !role.allows(&claims, self.config.client_id.as_str())
         {
             return Err(OidcError::Rejected);
         }
