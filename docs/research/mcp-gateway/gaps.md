@@ -43,7 +43,8 @@ the caller's permitted subjects fails even when it names a valid server.
 
 ### Publish a reviewed definition
 
-Start with an explicit owner-approved record containing the target, exact
+The [tool publication proposal](./tool-publication.md) starts with an
+explicit owner-approved record containing the target, exact
 definition digest, exposure state and review evidence. Inspect descriptions,
 annotations and schemas before publication. Record who approved a change
 and which revision it replaces. Keep the searchable view derived from these
