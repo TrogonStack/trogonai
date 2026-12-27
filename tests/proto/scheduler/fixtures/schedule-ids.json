@@ -1,0 +1,478 @@
+[
+  {
+    "name": "CreateSchedule takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.CreateSchedule",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "status": {
+        "scheduled": {}
+      },
+      "schedule": {
+        "at": {
+          "at": "2026-01-01T00:00:00Z"
+        }
+      },
+      "delivery": {
+        "natsMessage": {
+          "subject": "jobs.run"
+        }
+      },
+      "message": {
+        "content": {
+          "contentType": "text/plain",
+          "data": ""
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "CreateSchedule rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.CreateSchedule",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "status": {
+        "scheduled": {}
+      },
+      "schedule": {
+        "at": {
+          "at": "2026-01-01T00:00:00Z"
+        }
+      },
+      "delivery": {
+        "natsMessage": {
+          "subject": "jobs.run"
+        }
+      },
+      "message": {
+        "content": {
+          "contentType": "text/plain",
+          "data": ""
+        }
+      }
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "PauseSchedule takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.PauseSchedule",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "PauseSchedule rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.PauseSchedule",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ResumeSchedule takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ResumeSchedule",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "ResumeSchedule rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ResumeSchedule",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "RemoveSchedule takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.RemoveSchedule",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "RemoveSchedule rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.RemoveSchedule",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleCreated takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleCreated",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "status": {
+        "scheduled": {}
+      },
+      "schedule": {
+        "at": {
+          "at": "2026-01-01T00:00:00Z"
+        }
+      },
+      "delivery": {
+        "natsMessage": {
+          "subject": "jobs.run"
+        }
+      },
+      "message": {
+        "content": {
+          "contentType": "text/plain",
+          "data": ""
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleCreated rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleCreated",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "status": {
+        "scheduled": {}
+      },
+      "schedule": {
+        "at": {
+          "at": "2026-01-01T00:00:00Z"
+        }
+      },
+      "delivery": {
+        "natsMessage": {
+          "subject": "jobs.run"
+        }
+      },
+      "message": {
+        "content": {
+          "contentType": "text/plain",
+          "data": ""
+        }
+      }
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "SchedulePaused takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.SchedulePaused",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "SchedulePaused rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.SchedulePaused",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleResumed takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleResumed",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleResumed rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleResumed",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleRemoved takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleRemoved",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleRemoved rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleRemoved",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleOccurrenceScheduled takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleOccurrenceScheduled",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "occurrenceSequence": "1",
+      "occurrenceAt": "2026-01-01T00:00:00Z",
+      "scheduledAt": "2026-01-01T00:00:00Z"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleOccurrenceScheduled rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleOccurrenceScheduled",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "occurrenceSequence": "1",
+      "occurrenceAt": "2026-01-01T00:00:00Z",
+      "scheduledAt": "2026-01-01T00:00:00Z"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleOccurrenceRecorded takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleOccurrenceRecorded",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "occurrenceSequence": "1",
+      "occurrenceAt": "2026-01-01T00:00:00Z",
+      "recordedAt": "2026-01-01T00:00:00Z"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleOccurrenceRecorded rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleOccurrenceRecorded",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "occurrenceSequence": "1",
+      "occurrenceAt": "2026-01-01T00:00:00Z",
+      "recordedAt": "2026-01-01T00:00:00Z"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleCompleted takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleCompleted",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "lastOccurrenceSequence": "1"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleCompleted rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.v1.ScheduleCompleted",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "lastOccurrenceSequence": "1"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "GetScheduleRequest takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.queries.v1.GetScheduleRequest",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "GetScheduleRequest rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.queries.v1.GetScheduleRequest",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleSummary takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.queries.v1.ScheduleSummary",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "enabled": true,
+      "completed": false
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleSummary rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.queries.v1.ScheduleSummary",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e",
+      "enabled": true,
+      "completed": false
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ScheduleCheckpoint takes a schedule object ID",
+    "type": "trogonai.scheduler.schedules.checkpoints.v1.ScheduleCheckpoint",
+    "message": {
+      "scheduleId": "sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": true
+  },
+  {
+    "name": "ScheduleCheckpoint rejects a bare UUID",
+    "type": "trogonai.scheduler.schedules.checkpoints.v1.ScheduleCheckpoint",
+    "message": {
+      "scheduleId": "0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an issue ID cannot name a schedule",
+    "type": "trogonai.scheduler.schedules.v1.PauseSchedule",
+    "message": {
+      "scheduleId": "iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  }
+]

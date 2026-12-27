@@ -83,7 +83,7 @@ fn journal_decode_rejects_malformed_or_misidentified_records() {
         replaced(
             &value,
             "/schedule_id",
-            json!(ScheduleId::from(Uuid::from_u128(10)).to_string()),
+            json!(ScheduleId::from(Uuid::from_u128(10)).storage_key()),
         ),
         replaced(&value, "/guard", json!("Any")),
         replaced(&value, "/guard", json!({"At": 0})),

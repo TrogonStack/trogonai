@@ -4,12 +4,6 @@ use board_client::tasks::{RunTarget, create_plan, run};
 use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
-#[path = "sdk/browser_session.rs"]
-mod browser_session_tests;
-#[path = "sdk/browser_sign_in.rs"]
-mod browser_sign_in_tests;
-#[path = "sdk/browser.rs"]
-mod browser_tests;
 #[path = "sdk/cli.rs"]
 mod cli_tests;
 #[path = "sdk/cloning.rs"]
@@ -17,6 +11,8 @@ mod cloning_tests;
 #[path = "sdk/comments.rs"]
 mod comments_tests;
 use board_runtime::test_support as common;
+#[path = "sdk/agents.rs"]
+mod agents_tests;
 #[path = "sdk/configured_identity.rs"]
 mod configured_identity_tests;
 #[path = "sdk/configured_projects.rs"]
@@ -41,8 +37,6 @@ mod inbox_tests;
 mod insights_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
-#[path = "sdk/inspector.rs"]
-mod inspector_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
 #[path = "sdk/list_boards.rs"]
@@ -57,6 +51,8 @@ mod multi_select_tests;
 mod projects_tests;
 #[path = "sdk/provider_sources.rs"]
 mod provider_sources_tests;
+#[path = "sdk/service_routes.rs"]
+mod service_routes_tests;
 #[path = "sdk/slack_delivery.rs"]
 mod slack_delivery_tests;
 #[path = "sdk/slack_sdk.rs"]
@@ -65,6 +61,8 @@ mod slack_sdk_tests;
 mod source_import_tests;
 #[path = "sdk/suggestions.rs"]
 mod suggestions_tests;
+#[path = "sdk/task_lists.rs"]
+mod task_lists_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
 #[path = "sdk/triage.rs"]
@@ -111,29 +109,12 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
-use board_server::{
-    Gateway,
-    auth::Authority,
-    sign_in::{BrowserRoutes, TokenEntry},
-};
+use board_server::{Gateway, auth::Authority};
 use connectrpc::{ConnectError, ErrorCode, Protocol};
-use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
-
-fn dashboard_features() -> trogon_dashboard_auth::features::DashboardFeatures {
-    trogon_dashboard_auth::features::DashboardFeatures::from_toml(
-        "kind = 'DashboardFeatures'\n[spec]\nenabled = ['board']",
-    )
-    .unwrap()
-}
-
-fn with_dashboard(router: axum::Router) -> axum::Router {
-    BrowserRoutes::WithoutSignIn(TokenEntry::Off).mount(router, None, &dashboard_features())
-}
 
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;
@@ -211,33 +192,15 @@ impl Authority for TestAuthority {
             .await?;
         Ok((caller.owner() == *owner).then_some(caller))
     }
-    /// Browser tests sign in by setting the session cookie to the SHA-256 of one of these tokens.
-    async fn session_caller(
-        &self,
-        store: &Store,
-        board: &str,
-        session: &board_server::sign_in::SessionId,
-        profile: Option<&str>,
-    ) -> Result<Caller, ConnectError> {
-        let token = [
-            self.owner.clone(),
-            self.observer.clone(),
-            self.machine_credential(),
-            self.project_credential("preview"),
-            self.project_credential("production"),
-        ]
-        .into_iter()
-        .find(|token| URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())) == session.as_str())
-        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown"))?;
-        self.caller(store, board, &token, profile).await
-    }
     async fn caller(&self, _: &Store, _: &str, token: &str, profile: Option<&str>) -> Result<Caller, ConnectError> {
         let is_owner = token == self.owner;
         let is_machine = token == self.machine_credential();
         let project_environment = ["preview", "production"]
             .into_iter()
             .find(|env| token == self.project_credential(env));
-        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer) || profile.is_some() {
+        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer)
+            || (profile.is_some() && !is_machine)
+        {
             return Err(ConnectError::new(
                 ErrorCode::Unauthenticated,
                 "test principal unavailable",
@@ -268,7 +231,7 @@ impl Authority for TestAuthority {
             profile_details: None,
             credential_until: None,
             can_create_board: is_owner,
-            profile: None,
+            profile: profile.map(str::to_owned),
         })
     }
 }

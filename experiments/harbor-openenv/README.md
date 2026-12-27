@@ -18,7 +18,7 @@ training.
 | OpenEnv | `openenv[harbor]==0.15.0` |
 | Harbor | `harbor==0.25.0` |
 | TRL recipe | `examples/async_grpo_harbor` on `main`, read 2026-12-04 |
-| Native agent | this checkout, crate version `0.0.1` |
+| Native agent | this checkout, crate version `0.1.0` |
 
 OpenEnv 0.15.0 is the release named by the TRL recipe. Harbor 0.25.0 is the
 version OpenEnv's validation profile pins. The two are mutually compatible.
@@ -49,6 +49,15 @@ version OpenEnv's validation profile pins. The two are mutually compatible.
   the same outcome. Harbor grades the workspace after a normal exit or a
   step or time budget stop. Provider and other execution failures abort the
   trial with the native outcome still available for diagnosis.
+- Session collection is opt-in: pass `keep_sessions: true` as an agent option,
+  set `TROGONAI_AGENT_KEEP_SESSIONS=1`, or use `bench.py --keep-sessions`.
+  Only then does the adapter omit `--no-save`.
+  It snapshots `<profile>/sessions` into `<logs>/sessions` every 20 seconds
+  and once at exit or timeout, so a killed trial keeps its tool calls and
+  refusals. Only the sessions directory is copied, never the profile's
+  settings or credentials, and the capture credential is redacted from copied
+  text files. Without the option the adapter passes `--no-save` and keeps
+  today's logs only.
 
 ## Setup
 
@@ -66,12 +75,12 @@ binary. Choose the target for the Docker host:
 ```sh
 # Apple Silicon Docker host
 TARGET=aarch64-unknown-linux-gnu mise run harness:release
-VERSION=0.0.1 TARGET=aarch64-unknown-linux-gnu \
+VERSION=0.1.0 TARGET=aarch64-unknown-linux-gnu \
   mise run github:workflows:release-artifacts:package-agent-archive
 
 # x86_64 Linux Docker host
 TARGET=x86_64-unknown-linux-gnu mise run harness:release
-VERSION=0.0.1 TARGET=x86_64-unknown-linux-gnu \
+VERSION=0.1.0 TARGET=x86_64-unknown-linux-gnu \
   mise run github:workflows:release-artifacts:package-agent-archive
 ```
 

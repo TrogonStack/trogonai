@@ -621,6 +621,43 @@ async fn receipt_ttl_runs_from_eviction_and_expires_before_the_next_dispatch() {
 }
 
 #[tokio::test]
+async fn a_bound_inbox_compacts_before_the_run_disappears_and_cannot_rebind() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache = Cache::new();
+    send(&io, &mut cache, 1_000, create("run")).await;
+    let bind = |generation: u64| {
+        request(
+            "signal.bind",
+            serde_json::json!({
+                "inbox": "mail", "generation": generation, "taskId": "run"
+            }),
+        )
+    };
+    let bound = send(&io, &mut cache, 1_000, bind(1)).await;
+    assert_eq!(status(&bound), 200, "{bound}");
+    let message = request(
+        "signal.send",
+        serde_json::json!({
+            "inbox": "mail", "signal": "go", "messageId": "m", "payload": {"data": "YQ=="}
+        }),
+    );
+    let accepted = send(&io, &mut cache, 1_000, message).await;
+    assert_eq!(status(&accepted), 200, "{accepted}");
+    send(&io, &mut cache, 1_000, settle("run", "dg==")).await;
+    assert_eq!(io.stored().inboxes["mail"].messages.len(), 1);
+    later_write(&io, &mut cache).await;
+    let state = io.stored();
+    assert!(state.receipts.contains_key("run"));
+    assert_eq!(state.inboxes["mail"].state, "terminal");
+    assert!(state.inboxes["mail"].messages.is_empty());
+    let fresh = send(&io, &mut cache, 100_000_000, create("run")).await;
+    assert_eq!(fresh["data"]["promise"]["state"], "pending");
+    let rebound = send(&io, &mut cache, 100_000_000, bind(2)).await;
+    assert_eq!(status(&rebound), 409, "{rebound}");
+}
+
+#[tokio::test]
 async fn unrelated_write_does_not_prune_a_newly_timed_out_child() {
     install_policy();
     let io = Io::new(1_048_576);

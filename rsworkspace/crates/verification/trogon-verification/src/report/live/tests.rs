@@ -24,16 +24,42 @@ use crate::{
     wire::{CompleteReport, ReportCommand, ReportSpec, RequestReportRun, report_command::Action},
 };
 
-#[test]
-fn schedule_source_must_match_the_occurrence_not_just_the_subject() {
-    let request = LiveRequest {
-        schedule_id: "report".into(),
+fn live_request(schedule_id: &str) -> LiveRequest {
+    LiveRequest {
+        schedule_id: schedule_id.into(),
         due_at: "2026-01-01T00:00:00Z".into(),
         provider: Provider::Kubernetes,
         image_digest: digest(b"image"),
         registry_port: 2048,
         source_sequence: 3,
-    };
+    }
+}
+
+#[test]
+fn source_subject_ends_in_the_hex_uuid_of_an_object_id() {
+    let subject = live_request("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
+        .source_subject()
+        .ok();
+    assert_eq!(
+        subject.as_deref(),
+        Some("scheduler.schedules.events.0198fa2f6d0a7b1a8cf9f762e73a1c01")
+    );
+    for id in [
+        "report",
+        "sch_",
+        "sch_>",
+        "0198fa2f6d0a7b1a8cf9f762e73a1c01",
+        "iss_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01",
+        "sch_0198fa2f6d0a7b1a8cf9f762e73a1c01",
+        "sch_0198FA2F-6D0A-7B1A-8CF9-F762E73A1C01",
+    ] {
+        assert!(live_request(id).source_subject().is_err(), "{id}");
+    }
+}
+
+#[test]
+fn schedule_source_must_match_the_occurrence_not_just_the_subject() {
+    let request = live_request("report");
     let mut event = ScheduleOccurrenceRecorded {
         schedule_id: "report".into(),
         sequence: 1,

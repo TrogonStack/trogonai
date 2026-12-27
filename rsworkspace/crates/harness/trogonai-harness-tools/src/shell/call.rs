@@ -1,13 +1,19 @@
 //! Running one decoded `shell` call through the managed execution runtime.
 
+use std::time::Duration;
+
+use trogonai_harness_contracts::CommandRun;
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
-use trogonai_harness_tooling::managed_execution::{ManagedExecutionError, PreparedSnapshot, StartCapturedInput};
+use trogonai_harness_tooling::managed_execution::{
+    EndedCommand, ManagedExecutionError, PreparedSnapshot, StartCapturedInput,
+};
 use trogonai_harness_tooling::managed_execution_contract::Backend;
+use trogonai_harness_tooling::script_command::{command_not_started, command_run};
 use trogonai_harness_tooling::shell_snapshot::{self, DirtyReason, ShellSnapshots, StartupNotice};
 
 use super::arguments::effective_interact_yield_time;
 use super::call_types::{ShellCallError, ShellCallResult, ShellExecutionContext};
-use super::delivery::{FinishAction, finish_prepared};
+use super::delivery::{FinishAction, TIMED_OUT, command_result, finish_prepared};
 use super::errors::{runtime_failure, unavailable};
 use super::input::{Action, Input};
 use super::resolution::{command_environment, resolve_cwd};
@@ -57,6 +63,67 @@ async fn call_captured_run(
     input: Input,
     ctx: ShellExecutionContext<'_>,
 ) -> Result<(ShellCallResult, Option<StartupNotice>), ShellCallError> {
+    if input.reload
+        && let Some(owner) = shell_snapshot::installed()
+    {
+        owner.mark_dirty(DirtyReason::AgentReload);
+    }
+    let timeout_ms = match input.timeout_ms {
+        Some(value) => Some(value),
+        None => ctx.command_timeout_ms,
+    };
+    let prepared = ctx
+        .runtime
+        .start_captured(captured_input(&input, &ctx, timeout_ms).await?)
+        .await
+        .map_err(map_runtime_error)?;
+    let result = finish(ctx, prepared, FinishAction::Command)?;
+    let notice = shell_snapshot::installed().and_then(ShellSnapshots::take_result_notice);
+    Ok((result, notice))
+}
+
+/// Runs a command for a code-mode program, which waits for it to end and could
+/// not find it again afterwards.
+///
+/// The notice about startup files is left for the model's next command: the
+/// program has nobody to pass it on to.
+///
+/// # Errors
+///
+/// Only that the call was cancelled. A command that could not be started is
+/// reported as one that never did.
+pub(super) async fn call_to_the_end(
+    input: Input,
+    timeout: Duration,
+    ctx: ShellExecutionContext<'_>,
+) -> Result<CommandRun, ShellCallError> {
+    let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+    let ended = match captured_input(&input, &ctx, Some(timeout_ms)).await {
+        Ok(captured) => ctx.runtime.run_to_the_end(captured).await.map_err(|error| match error {
+            ManagedExecutionError::Cancelled => ShellCallError::Cancelled,
+            error => ShellCallError::Runtime(error.to_string()),
+        }),
+        Err(error) => Err(error),
+    };
+    let EndedCommand { started, snapshot } = match ended {
+        Ok(ended) => ended,
+        Err(ShellCallError::Cancelled) => return Err(ShellCallError::Cancelled),
+        Err(error) => return Ok(command_not_started(&error.to_string())),
+    };
+    let problem = snapshot.error_name.clone().filter(|name| name != TIMED_OUT);
+    Ok(match command_result(&snapshot) {
+        Some(_) if !started => command_not_started(problem.as_deref().unwrap_or("the shell could not be started")),
+        Some(result) => command_run(&result, &snapshot.output_delta, problem),
+        None => return Err(ShellCallError::Unavailable(unavailable())),
+    })
+}
+
+/// What a captured run of `input` is started with.
+async fn captured_input(
+    input: &Input,
+    ctx: &ShellExecutionContext<'_>,
+    timeout_ms: Option<u64>,
+) -> Result<StartCapturedInput, ShellCallError> {
     let authority = ctx
         .authority
         .clone()
@@ -68,42 +135,25 @@ async fn call_captured_run(
         .command
         .as_deref()
         .ok_or_else(|| ShellCallError::Unavailable(unavailable()))?;
-    if input.reload
-        && let Some(owner) = shell_snapshot::installed()
-    {
-        owner.mark_dirty(DirtyReason::AgentReload);
-    }
     let cwd = resolve_cwd(input.cwd.as_deref(), ctx.tool)
         .await
         .map_err(ShellCallError::Runtime)?;
     let environment = command_environment(ctx.captured_command_host, ctx.login_shell, input.profile, ctx.target_os)
         .map_err(ShellCallError::Runtime)?;
-    let execution_id = ctx.runtime.generated_id();
-    let timeout_ms = match input.timeout_ms {
-        Some(value) => Some(value),
-        None => ctx.command_timeout_ms,
-    };
-    let prepared = ctx
-        .runtime
-        .start_captured(StartCapturedInput {
-            execution_id,
-            command: command.to_owned(),
-            cwd: cwd.display().to_string(),
-            environment,
-            authority,
-            max_output_bytes: ctx.max_command_output_bytes,
-            timeout_ms,
-            on_output_chunk: None,
-            replay_capability: ctx.replay_capability.clone(),
-            artifacts: ctx.command_artifacts.clone(),
-            yield_time_ms: input.yield_time_ms,
-            cancel_flag: ctx.cancel_flag.clone(),
-        })
-        .await
-        .map_err(map_runtime_error)?;
-    let result = finish(ctx, prepared, FinishAction::Command)?;
-    let notice = shell_snapshot::installed().and_then(ShellSnapshots::take_result_notice);
-    Ok((result, notice))
+    Ok(StartCapturedInput {
+        execution_id: ctx.runtime.generated_id(),
+        command: command.to_owned(),
+        cwd: cwd.display().to_string(),
+        environment,
+        authority,
+        max_output_bytes: ctx.max_command_output_bytes,
+        timeout_ms,
+        on_output_chunk: None,
+        replay_capability: ctx.replay_capability.clone(),
+        artifacts: ctx.command_artifacts.clone(),
+        yield_time_ms: input.yield_time_ms,
+        cancel_flag: ctx.cancel_flag.clone(),
+    })
 }
 
 /// Adds a notice to a run's JSON body: that startup files now run for every

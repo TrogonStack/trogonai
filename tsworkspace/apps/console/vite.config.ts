@@ -53,6 +53,24 @@ const config = defineConfig({
         );
       },
     },
+    {
+      // Loaded on first use: the bridge imports the raw-TypeScript proto package, which the config loader cannot.
+      name: 'local-agent-vault',
+      configureServer(server) {
+        type Bridge = ReturnType<typeof import('./src/server/agent-vault.ts').agentVaultBridge>;
+        let bridge: Promise<Bridge> | undefined;
+        server.httpServer?.once('close', () => void bridge?.then((loaded) => loaded.close()));
+        server.middlewares.use((req, res, next) => {
+          if (!req.url?.startsWith('/__console/agent-vault')) return next();
+          bridge ??= server.ssrLoadModule('/src/server/agent-vault.ts').then((module) => {
+            const { agentVaultBridge, agentVaultConfigFromEnv } =
+              module as typeof import('./src/server/agent-vault.ts');
+            return agentVaultBridge(agentVaultConfigFromEnv(process.env));
+          });
+          bridge.then((loaded) => loaded.middleware(req, res, next), next);
+        });
+      },
+    },
     devtools(),
     tailwindcss(),
     tanstackRouter({ target: 'react', autoCodeSplitting }),

@@ -24,9 +24,9 @@ pub async fn run_for_owner(
     owner: crate::ScheduleOwner,
     command: GetSchedule,
 ) -> Result<Option<Schedule>, SchedulerError> {
-    if !owner.owns_key(command.id.as_str()) {
+    if !owner.owns_key(&command.id.storage_key()) {
         return Ok(None);
     }
-    let id = command.id.clone();
-    Ok(run(store, command).await?.filter(|row| row.id == id.as_str()))
+    let id = command.id.to_string();
+    Ok(run(store, command).await?.filter(|row| row.id == id))
 }

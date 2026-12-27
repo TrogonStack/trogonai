@@ -54,7 +54,9 @@ describe('scheduling boundary', () => {
     { subject: 'jobs.*' },
     { sourceSubject: 'jobs.>' },
     { subject: 'jobs..refresh' },
-    { scheduleId: 'not-a-uuid' },
+    { scheduleId: 'schedule_not-a-uuid' },
+    { scheduleId: '00000000-0000-4000-8000-000000000001' },
+    { scheduleId: 'sch_00000000-0000-4000-8000-00000000000A' },
     { headers: [{ name: 'nAtS-sChEdUlE-Source', value: 'x' }] },
     { headers: [{ name: 'CONTENT-TYPE', value: 'text/plain' }] },
     { headers: [{ name: 'X-Tag', value: 'bad\r\nvalue' }] },
@@ -106,6 +108,18 @@ describe('in-memory schedules', () => {
     expect((await client.get(completed.scheduleId))?.completed).toBe(true);
     rows[0]!.scheduleId = 'mutated';
     expect((await client.list())[0]!.scheduleId).not.toBe('mutated');
+  });
+  it('finds and changes a schedule by its bare UUID', async () => {
+    const client = new InMemorySchedulesClient();
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    const status = async () => (await client.get(uuid))?.status?.kind.case;
+    expect((await client.get(uuid))?.scheduleId).toBe(`sch_${uuid}`);
+    await client.pause(uuid);
+    expect(await status()).toBe('paused');
+    await client.resume(uuid);
+    expect(await status()).toBe('scheduled');
+    await client.remove(uuid);
+    expect(await client.get(`sch_${uuid}`)).toBeUndefined();
   });
   it('isolates changes by project and starts non-demo projects empty', async () => {
     const backend = createFakeBackend({ latencyMs: 0 });

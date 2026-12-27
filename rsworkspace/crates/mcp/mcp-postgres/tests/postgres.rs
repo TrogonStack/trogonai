@@ -804,6 +804,7 @@ async fn mcp_spicedb_and_postgres_enforce_hard_column_denial_together() {
                 "memory",
                 "--grpc-preshared-key",
                 "test-only-token",
+                "--telemetry-endpoint=",
             ])
     })
     .await

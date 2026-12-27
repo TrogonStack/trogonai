@@ -12,6 +12,7 @@ use std::sync::{Arc, Weak};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Deserialize;
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse,
     ProviderKind, ProviderLease, TenantId, WorkerId,
@@ -558,21 +559,36 @@ impl AttemptLedger {
         Fut: Future<Output = Result<(), E>>,
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        match self.cleanup_inner(request, tenant, teardown).await {
-            Ok(()) => ProviderCleanupResponse::Cleaned {
-                identity: request.identity.clone(),
-                intent: request.intent,
-            },
-            Err(AttemptLedgerError::CleanupTenantMismatch) => crate::refused_cleanup(request),
-            Err(error) => ProviderCleanupResponse::Failed {
-                identity: request.identity.clone(),
-                message: error.to_string(),
-            },
-        }
+        cleanup_response(request, self.cleanup_inner(None, request, tenant, teardown).await)
+    }
+
+    /// Like [`AttemptLedger::cleanup`], but waits for the per-lease ledger gate only until `deadline`.
+    ///
+    /// The deadline bounds the gate acquisition alone: the attempt is marked for cleanup first, as in
+    /// [`AttemptLedger::cleanup`], and once the gate is held teardown runs to completion so a timeout never drops it
+    /// halfway or leaves its marks set. When the gate cannot be acquired in time this returns a failed cleanup
+    /// without starting teardown.
+    pub async fn cleanup_until<F, Fut, E>(
+        &self,
+        deadline: Instant,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+        teardown: F,
+    ) -> ProviderCleanupResponse
+    where
+        F: FnOnce(CleanupState) -> Fut,
+        Fut: Future<Output = Result<(), E>>,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        cleanup_response(
+            request,
+            self.cleanup_inner(Some(deadline), request, tenant, teardown).await,
+        )
     }
 
     async fn cleanup_inner<F, Fut, E>(
         &self,
+        deadline: Option<Instant>,
         request: &ProviderCleanupRequest,
         tenant: Option<&TenantId>,
         teardown: F,
@@ -621,7 +637,14 @@ impl AttemptLedger {
             write_state(&tx, &state)?;
             tx.commit()?;
         }
-        let _gate = self.gate(&identity.lease_id).lock_owned().await;
+        // The attempt is already marked for cleanup, so a deferred allocation cannot slip past this gate. The
+        // deadline bounds only the wait for the gate; an expired wait returns before teardown begins.
+        let _gate = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, self.gate(&identity.lease_id).lock_owned())
+                .await
+                .map_err(|_| AttemptLedgerError::CleanupGateTimeout)?,
+            None => self.gate(&identity.lease_id).lock_owned().await,
+        };
         let state = {
             let database = self.database.lock().await;
             self.read(&database, &identity.target.attempt_id)?
@@ -654,6 +677,23 @@ impl AttemptLedger {
         write_state(&tx, &state)?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+fn cleanup_response(
+    request: &ProviderCleanupRequest,
+    result: Result<(), AttemptLedgerError>,
+) -> ProviderCleanupResponse {
+    match result {
+        Ok(()) => ProviderCleanupResponse::Cleaned {
+            identity: request.identity.clone(),
+            intent: request.intent,
+        },
+        Err(AttemptLedgerError::CleanupTenantMismatch) => crate::refused_cleanup(request),
+        Err(error) => ProviderCleanupResponse::Failed {
+            identity: request.identity.clone(),
+            message: error.to_string(),
+        },
     }
 }
 

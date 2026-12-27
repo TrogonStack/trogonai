@@ -154,3 +154,6 @@ export { ResumeScheduleSchema } from './gen/trogonai/scheduler/schedules/v1/resu
 export { RemoveScheduleSchema } from './gen/trogonai/scheduler/schedules/v1/remove_schedule_pb';
 // Board names (Event, Message, Schedule, Thread) collide with other contracts, so they stay namespaced.
 export * as board from './gen/trogonai/board/v1alpha1/board_pb';
+export * from './gen/trogonai/agent_vault/service/v1alpha1/agent_vault_query_pb';
+export * from './gen/trogonai/agent_vault/service/v1alpha1/agent_vault_request_pb';
+export { ErrorInfoSchema, type ErrorInfo } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb.js';

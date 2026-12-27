@@ -8,7 +8,7 @@ use async_nats::jetstream::{self, stream::RetentionPolicy};
 use std::time::Duration;
 
 pub(crate) fn event_subject(schedule_id: &ScheduleId) -> String {
-    format!("{EVENTS_SUBJECT_PREFIX}{schedule_id}")
+    format!("{EVENTS_SUBJECT_PREFIX}{}", schedule_id.storage_key())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

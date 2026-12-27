@@ -115,6 +115,7 @@ impl WasmcloudProvider {
             return Err(WasmcloudDispatchError::TargetMismatch);
         }
         reject_unsupported_privileged(&dispatch.request.spec, &PROFILE)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&dispatch.request.spec, &PROFILE)?;
         reject_unsupported_resources(&dispatch.request.spec, &PROFILE)?;
         let identity = LeaseAttemptIdentity {
             lease_id: dispatch.lease_id.clone(),
@@ -169,6 +170,7 @@ impl Provider for WasmcloudProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&req.spec, &PROFILE)?;
         reject_unsupported_resources(&req.spec, &PROFILE)?;
         if req.native.is_some() {
             return Err(NativeOptionsError::new("wasmCloud does not support native options").into());

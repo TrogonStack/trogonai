@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { defaultCodec } from "../src/codec.js";
 import { NetworkError } from "../src/errors.js";
 import { Context } from "../src/context.js";
+import { loadJournal } from "../src/coroutine.js";
 import { FunctionRegistry } from "../src/registry.js";
 import { Never } from "../src/retry.js";
 import type { RequestEnvelope } from "../src/wire.ts";
@@ -609,7 +610,7 @@ describe("worker in-flight markers", () => {
       unsafeEffect();
       return yield* ctx.step(refund, 1);
     } as never, { idempotent: false }));
-    let replacement: Worker | undefined;
+    let replacement: typeof worker | undefined;
     try {
       network.publish("workers.divergent-payment", executeMessage("divergent-payment", 1));
       await releasing;
@@ -754,7 +755,7 @@ describe("ctx.version", () => {
 describe("replay debugger", () => {
   const checkout = (extra?: (ctx: Context) => Generator<never, void, unknown>) =>
     function* (ctx: Context, orderId: unknown) {
-      const charged: { charged: unknown } = yield* ctx.step(charge, orderId);
+      const charged = yield* ctx.step(charge, orderId);
       if (extra) yield* extra(ctx);
       return charged;
     } as unknown as Workflow;
@@ -1110,6 +1111,90 @@ describe("transient journal errors", () => {
     const data = created[0] as { param: unknown; timeoutAt: number };
     expect(defaultCodec.decode(data.param as never)).toBe(4);
     expect(data.timeoutAt).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe("batched journal recovery", () => {
+  it("keeps an interrupted non-idempotent step fenced when the broker reply lost its tail", async () => {
+    const network = new SpyNetwork();
+    await createPromise(network, "trimmed", { "workflow:fn": "wf" });
+    await createPromise(network, "trimmed.0", { "workflow:invoke": "quote" });
+    await settlePromise(network, "trimmed.0", "resolved", defaultCodec.encode(25));
+    await createPromise(network, "trimmed.1", { "workflow:invoke": "pay" });
+    const first = await getPromise(network, "trimmed.0");
+    network.intercept(env => {
+      if (env.kind === "promise.get" && (env.data as { id: string }).id === "trimmed.0") {
+        return {
+          kind: "promise.get", head: { status: 200, corrId: "", version: "" },
+          data: { promise: first, journalComplete: true },
+        };
+      }
+      return undefined;
+    });
+    const pay = vi.fn(async () => "paid");
+    const registry = registryWith({
+      quote: { fn: async () => 25 },
+      pay: { fn: pay, idempotent: false },
+      wf: {
+        fn: function* (ctx: Context) {
+          yield* ctx.step(function quote() {});
+          try {
+            return yield* ctx.step(function pay() {});
+          } catch (error) {
+            return error;
+          }
+        },
+      },
+    });
+
+    const result = await attempt(network, registry, "trimmed", "wf");
+    expect(pay).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ type: "done", value: expect.any(InterruptedError) });
+    expect((await getPromise(network, "trimmed.1"))?.state).toBe("rejected");
+  });
+
+  it("uses a journal page and preserves detached child IDs", async () => {
+    class PageNetwork extends SpyNetwork {
+      pageRequests = 0;
+
+      override async send<D, R>(env: RequestEnvelope<D>) {
+        if (env.kind !== "promise.get" || !(env.data as { journalLimit?: number }).journalLimit) {
+          return super.send<D, R>(env);
+        }
+        this.pageRequests += 1;
+        const id = (env.data as { id: string }).id;
+        const first = await super.send<{ id: string }, { promise: import("../src/wire.js").DurablePromise }>({
+          ...env,
+          data: { id },
+        });
+        const journalTail: import("../src/wire.js").DurablePromise[] = [];
+        for (const childId of ["paged.1", "paged.d2", "paged.3"]) {
+          try {
+            journalTail.push((await super.send<{ id: string }, typeof first.data>({
+              kind: "promise.get",
+              head: { corrId: "", version: "" },
+              data: { id: childId },
+            })).data.promise);
+          } catch {
+            break;
+          }
+        }
+        return {
+          ...first,
+          data: { ...first.data, journalTail, journalComplete: true },
+        } as unknown as import("../src/wire.js").ResponseEnvelope<R>;
+      }
+    }
+
+    const network = new PageNetwork();
+    for (const id of ["paged.0", "paged.1", "paged.d2", "paged.3"]) {
+      await createPromise(network, id, { "workflow:fn": "charge" });
+    }
+    const cache = new Map<string, import("../src/wire.js").DurablePromise>();
+    const journal = await loadJournal("paged", network, cache);
+    expect(journal.length).toBe(4);
+    expect([...journal.ids]).toEqual(["paged.0", "paged.1", "paged.d2", "paged.3"]);
+    expect(network.pageRequests).toBe(1);
   });
 });
 

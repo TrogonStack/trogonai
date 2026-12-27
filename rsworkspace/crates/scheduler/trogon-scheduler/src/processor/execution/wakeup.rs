@@ -142,7 +142,7 @@ where
 /// do not agree on `recorded_at` (each reads the clock), and that is the point: deduplication keeps
 /// whichever attempt won rather than recording the occurrence twice at two different times.
 fn wakeup_command_id(schedule_id: &ScheduleId, occurrence_at: DateTime<Utc>) -> CommandId {
-    let key = format!("{schedule_id}/{}", occurrence_at.to_rfc3339());
+    let key = format!("{}/{}", schedule_id.storage_key(), occurrence_at.to_rfc3339());
     CommandId::derive(&RRULE_WAKEUP_COMMAND_NAMESPACE, key.as_bytes())
 }
 

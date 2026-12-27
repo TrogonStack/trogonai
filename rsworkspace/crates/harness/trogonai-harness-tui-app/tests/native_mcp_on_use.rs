@@ -210,11 +210,7 @@ fn a_failed_external_workspace_read_retains_the_loaded_roster() {
     );
     pty.submit("Inspect the initial configuration.");
     pty.until("TROGONAI_CONFIG_SEEDED");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while profile.committed_turn_count() != 1 {
-        assert!(std::time::Instant::now() < deadline, "seed turn was not committed");
-        pty_harness::read_master_for(&pty.master, std::time::Duration::from_millis(20));
-    }
+    pty.wait_until("the seed turn was committed", || profile.committed_turn_count() == 1);
     std::fs::write(&config, "[").unwrap();
     pty.submit("Use the current configuration after the invalid edit.");
     let output = pty.until("TROGONAI_BAD_CONFIG_DONE");
@@ -264,33 +260,27 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
             ("TROGONAI_AGENT_TRACE_LOG", trace.to_str().unwrap()),
             ("TROGONAI_AGENT_TRACE_SCOPES", "input,worker,mcp"),
         ],
-        std::time::Duration::from_secs(30),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     pty.submit("Hold the first turn open.");
     pty.until("TROGONAI_MCP_BUSY");
     std::fs::write(&config, "{}").unwrap();
     const QUEUED: &str = "Queue this turn while the first is held.";
     pty.submit(QUEUED);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !std::fs::read_to_string(&trace)
-        .unwrap_or_default()
-        .contains(&format!("queued prompt bytes={}", QUEUED.len()))
-    {
-        assert!(std::time::Instant::now() < deadline, "queued turn was not admitted");
-        pty_harness::read_master_for(&pty.master, std::time::Duration::from_millis(20));
-    }
+    pty.wait_until("the queued turn was admitted", || {
+        std::fs::read_to_string(&trace)
+            .unwrap_or_default()
+            .contains(&format!("queued prompt bytes={}", QUEUED.len()))
+    });
     assert_eq!(provider.request_count(), 1);
     provider.finish_held_request(1);
     pty.until("TROGONAI_MCP_QUEUED");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while profile.committed_turn_count() < 2
-        || !std::fs::read_to_string(&trace)
-            .unwrap_or_default()
-            .contains("finish processing queued=0")
-    {
-        assert!(std::time::Instant::now() < deadline, "queued turn was not committed");
-        pty_harness::read_master_for(&pty.master, std::time::Duration::from_millis(20));
-    }
+    pty.wait_until("the queued turn was committed", || {
+        profile.committed_turn_count() >= 2
+            && std::fs::read_to_string(&trace)
+                .unwrap_or_default()
+                .contains("finish processing queued=0")
+    });
     pty.submit("Use the current idle roster.");
     pty.until("TROGONAI_MCP_IDLE");
     let requests = provider.requests();

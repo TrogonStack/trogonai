@@ -254,7 +254,7 @@ fn owners(state: &OriginState) -> HashMap<&str, &str> {
 /// What the write being made settled or named. Those runs stay, so a request
 /// never evicts what it is working on.
 #[derive(Debug, Clone)]
-pub struct Protected {
+pub(crate) struct Protected {
     /// Settlements newer than this sequence were made by the request.
     after_seq: u64,
     /// IDs named by the request, including nested task actions.
@@ -262,7 +262,21 @@ pub struct Protected {
 }
 
 impl Protected {
-    pub fn from_request(after_seq: u64, data: &str) -> Self {
+    pub(crate) fn capture(state: &OriginState, data: &str) -> Self {
+        let mut protected = Self::from_request(state.last_settlement_seq, data);
+        // Acquiring a task consumes its buffered resumes. Protect these
+        // references during this save even when they disappear on dispatch.
+        let resumes: Vec<_> = protected
+            .named
+            .iter()
+            .filter_map(|id| state.tasks.get(id))
+            .flat_map(|task| task.resumes.iter().cloned())
+            .collect();
+        protected.named.extend(resumes);
+        protected
+    }
+
+    fn from_request(after_seq: u64, data: &str) -> Self {
         fn collect(value: serde_json::Value, into: &mut HashSet<String>) {
             match value {
                 serde_json::Value::Array(items) => {
@@ -306,7 +320,7 @@ impl Protected {
 
 /// Asks [`prune`] to make room because a write did not fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pressure {
+pub(crate) struct Pressure {
     /// Serialized bytes the state must shed.
     pub free_bytes: usize,
 }
@@ -315,7 +329,7 @@ pub struct Pressure {
 /// and enforces the receipt cap. Under `pressure` it also evicts the oldest
 /// settled runs inside the window, and then the oldest receipts, only until
 /// `free_bytes` are shed. Returns how many runs it evicted.
-pub fn prune(
+pub(crate) fn prune(
     state: &mut OriginState,
     now: i64,
     policy: &RetentionPolicy,
@@ -337,7 +351,7 @@ pub fn prune(
 
 /// Drops receipts older than the TTL. Runs before dispatch so an expired
 /// receipt never answers, even for a request that writes nothing else.
-pub fn expire_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) -> bool {
+pub(crate) fn expire_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) -> bool {
     if policy.receipt_ttl_ms <= 0 || state.receipts.is_empty() {
         return false;
     }
@@ -384,7 +398,10 @@ fn evict_settled_runs(
         let id = promise.id.as_str();
         let root = owners[id];
         families.entry(root).or_default().push(id);
-        if promise.is_pending() || protected.covers(promise) {
+        if promise.is_pending()
+            || protected.covers(promise)
+            || promise.tags.contains_key(crate::constants::TAG_ARCHIVE)
+        {
             blocked.insert(root);
         }
         if root == id {
@@ -411,6 +428,7 @@ fn evict_settled_runs(
         watched.extend(task.resumes.iter().map(String::as_str));
     }
     for inbox in state.inboxes.values().filter(|i| i.state != "terminal") {
+        watched.extend(inbox.waiters.iter().map(|w| w.task_id.as_str()));
         if let Some(task) = inbox.generation_task.as_deref() {
             watched.insert(task);
         }
@@ -903,6 +921,61 @@ mod tests {
             0
         );
         assert_eq!(state.promises.len(), 3);
+    }
+
+    #[test]
+    fn pressure_keeps_named_callbacks_and_resumes_consumed_by_acquire() {
+        let mut state = OriginState::new("o");
+        insert(&mut state, "waiter", None, None, "");
+        insert(&mut state, "resumed", None, Some(1), "v");
+        insert(&mut state, "root", None, Some(1), "v");
+        insert(&mut state, "root.1", Some("root"), Some(1), "v");
+        state
+            .tasks
+            .get_mut("waiter")
+            .unwrap()
+            .resumes
+            .push("resumed".to_owned());
+        let protected = Protected::capture(&state, r#"{"id":"waiter"}"#);
+        state.tasks.get_mut("waiter").unwrap().resumes.clear();
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &protected, Some(squeeze(1))),
+            1
+        );
+        assert!(state.promises.contains_key("resumed"));
+
+        let callback = Protected::capture(
+            &state,
+            r#"{"actions":[{"data":{"awaited":"resumed","awaiter":"waiter"}}]}"#,
+        );
+        assert_eq!(
+            prune(&mut state, 5_000, &policy(), &callback, Some(squeeze(1))),
+            0
+        );
+        assert!(state.promises.contains_key("resumed"));
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 1);
+    }
+
+    #[test]
+    fn an_archive_reference_survives_ordinary_and_pressured_eviction() {
+        let mut state = OriginState::new("o");
+        insert(&mut state, "root", None, Some(1), "v");
+        state.promises.get_mut("root").unwrap().tags.insert(
+            crate::constants::TAG_ARCHIVE.to_owned(),
+            "reference".to_owned(),
+        );
+        for pressure in [None, Some(squeeze(1))] {
+            assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), pressure), 0);
+            assert!(state.promises.contains_key("root"));
+            assert!(state.receipts.is_empty());
+        }
+        state
+            .promises
+            .get_mut("root")
+            .unwrap()
+            .tags
+            .remove(crate::constants::TAG_ARCHIVE);
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 1);
     }
 
     #[test]

@@ -42,6 +42,154 @@ presigned URLs signed elsewhere, which stay allowed so downloads keep working; a
 placeholder is substituted without a transform rule, since the proxy cannot tell which value there is a credential.
 Allow only the hosts a task needs, and use a `Decider` to judge uploads on hosts that accept arbitrary accounts.
 
+## Bindings added while a lease runs
+
+A lease's secrets normally come from its spec when the proxy starts. `RuntimeBindings` adds a masked binding to the
+registry of a proxy that is already running, which is how the Agent Vault attaches a secret to a live sandbox:
+
+- The registry sits behind a swappable snapshot. A connection or request keeps the snapshot it started with, so a
+  binding applies to connections opened and requests made after it, not to ones in flight.
+- A binding is named `vault.<variable>` and masked: the sandbox sees a sentinel and the proxy substitutes the real value
+  only at the inject hosts the lease owner configured. A name the lease spec declared is never overwritten.
+- It is idempotent on a caller key. A repeat with the same key, variable and secret returns the same binding without
+  reading the secret again; the same key for another variable or secret is refused. A new key for a bound variable
+  keeps the sentinel and takes the new value. At most 256 runtime bindings are held.
+- With the `vault-binding` feature, `vault_binding::VaultBindingResponder` answers the Agent Vault's request on
+  `agent_vault.processor.sandbox_binding.Bind`. It reads the value through a `SecretValueSource`
+  (`CredentialStoreSource` reads the vault's secrets from the secret store), replies with the lease id and stays
+  silent for a session another proxy serves. The value is held in zeroizing types and never logged.
+
+### Serving it from the daemon
+
+`trogon-sandbox-egress-proxyd` serves the responder only when `EGRESS_PROXY_VAULT_BINDING_NATS_URL` is set. Then every
+other variable it needs must be set too, and any failure to start (a missing variable, a refused connection, a bad
+secret store address) stops the daemon; it never skips the feature silently. A variable set without the URL is an error.
+
+| Variable | Holds |
+| --- | --- |
+| `EGRESS_PROXY_VAULT_BINDING_NATS_URL` | NATS server for bind requests and runtime environment requests. Its own connection, since the vault's account can differ from the violation events'. |
+| `EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE` | Optional credentials file for that connection. |
+| `EGRESS_PROXY_VAULT_BINDING_SESSION_ID` | The Agent Vault session this proxy serves. |
+| `EGRESS_PROXY_VAULT_BINDING_LEASE_ID` | The lease it serves. Falls back to `EGRESS_PROXY_LEASE_ID`. |
+| `EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS` | Comma-separated domain patterns a bound value may be substituted at. Required and not empty. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR` | Address of the OpenBao the vault service writes to. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN` | Its token. Read by name when the responder starts; never held in the configuration or printed. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT` | `true` allows a plaintext address; TLS is required otherwise. |
+
+The binary builds the responder only with the `vault-binding` cargo feature, which is off by default because it links
+the Agent Vault contract and the secret store client (an HTTP and TLS stack) into every library crate that depends on
+this one. A build without the feature that is given the URL exits with an error. The stock images (the egress proxy
+image and the subprocess worker image) and the prebuilt Bazel binaries build the daemon with the feature, and it stays
+inactive until `EGRESS_PROXY_VAULT_BINDING_NATS_URL` is set; vault variables without the URL are refused. Any other
+build of the daemon passes `--features vault-binding`. A bind request names the exact secret version to read, so a
+rotated secret never changes what an earlier bind resolves to. Without a secrets handoff the registry starts empty and
+bindings fill it.
+
+### Terminating TLS at the inject hosts
+
+The proxy substitutes into HTTPS only, and only at the inject hosts. Once a binding is registered, the proxy terminates
+TLS for a connection whose server name matches an inject host, even under a `PassThrough` rule, and replaces the
+sentinel in the decrypted request. Every other host is relayed as before, so it receives the sentinel and the upstream's
+own certificate. Plaintext HTTP is never substituted (`plaintext_inject` stays off in the daemon). The decision is made
+from the TLS server name, so an inject host must be a domain name: a connection to an IP literal has no server name and
+is always relayed untouched. The inject host must also be covered by a rule of the lease's network policy, because the
+per-lease CA is name-constrained to the policy's domains.
+
+The command must trust that CA, so every worker that starts a lease with `spec.vault_binding` exposes the CA to it,
+even when no rule transforms traffic. The Docker worker mounts the CA and sets the usual trust variables, the
+subprocess worker passes the CA file and trust variables, and the Windows worker installs the fence CA.
+
+An upstream with a private CA is trusted by listing the CA's PEM file in `EGRESS_PROXY_UPSTREAM_CA_FILES`
+(comma-separated; an unreadable file stops the daemon). The platform roots stay trusted.
+
+### Getting the sentinel into a command
+
+A process only uses a sentinel it can find, so the proxy also answers `sandbox.egress.runtime_env.{lease_id}`
+(`RuntimeEnvironmentResponder`, always built) with the variable and sentinel of every runtime binding. A worker asks on
+that subject each time it starts a command in a lease and layers the answer over the lease's start environment and under
+the command's own, so a command started after a bind sees `<variable>=<sentinel>`. A process that was already running
+keeps the environment it started with and never sees the binding; start a new command. The reply type
+(`trogon_sandbox_protocol::RuntimeEnvironment`) is built from sentinels and refuses any value that is not sentinel-shaped
+when decoded, so a real value can neither be put on the channel nor accepted from it. If the proxy does not answer in
+time the command starts without the variable, which cannot leak anything.
+
+Workers share one helper, `trogon_sandbox_protocol::RuntimeEnvironmentSource` (`NatsRuntimeEnvironment` in production),
+and the two layering functions `layer_over_lease_env` and `layer_under_command_env`.
+
+| Path | Asks for runtime bindings | Why |
+| --- | --- | --- |
+| Subprocess worker terminal | Yes | |
+| Docker worker synchronous command | Yes | |
+| Docker worker detached or process command, including the native-supervised and controlled paths | Yes | The supervised path layers the sentinels between the supervisor's environment and the command's. |
+| Docker worker terminal | Yes | |
+| Subprocess worker lease agent | No | It starts with the lease, before any binding exists. The subprocess worker has no separate per-command exec; commands go through terminals. |
+| Windows worker lease agent | No | The Windows worker starts only the lease agent, with the lease, before any binding exists, and has no terminal path. See the paths that cannot carry a binding. |
+
+### Paths that cannot carry a binding
+
+A path where no proxy daemon answers `sandbox.egress.runtime_env.{lease_id}`, or where no command is started after the
+bind, cannot get a sentinel into a command. These workers refuse a lease with `spec.vault_binding` before launch.
+The error names the provider and the reason and never carries a key value.
+
+| Path | What happens to a lease with `spec.vault_binding` | Why |
+| --- | --- | --- |
+| Proxmox | `ProxmoxProviderError::VaultBindingUnsupported`, before any backend call. | The proxy runs inside the worker with no daemon, so nothing serves the subject. |
+| Firecracker | `ProviderError::VaultBindingUnsupported`, before any VM starts. | Commands run through the guest agent over vsock, and the in-process proxy answers no runtime environment. |
+| Kubernetes, Modal, Daytona, E2B, Vercel, Fly, Azure Container Apps, KubeVirt, Hyperlight, V8 Wasm, wasmCloud, Docker Sandboxes | `ProviderError::VaultBindingUnsupported` from `lease`, because none advertises secret substitution. | The provider runs the command through its own API and the worker spawns no proxy daemon that serves the subject. |
+| Agent37, Celesto, Darwin, Instabox, Memory, Space, Substrate | The typed refusal (`ProviderError::VaultBindingUnsupported`, or the crate's own variant for a dispatch-only worker), before any backend call, on both the lease and the targeted dispatch path. | None advertises secret substitution and none runs a proxy daemon that serves the subject. |
+| Targeted dispatch of Azure Container Apps, KubeVirt, wasmCloud | The same refusal, before the attempt is recorded where the path allows. | The targeted path skips the broker's capability check. |
+
+The broker refuses these earlier: a lease with `spec.vault_binding` needs secret substitution and TLS interception, so
+only a worker that advertises both is offered it, and a lease no worker can satisfy fails with
+`NoWorkerSatisfiesCapabilities`. The per-worker refusals above are the second line, for a broker that does not enforce
+the worker registry or a targeted dispatch that skips it. Every targeted dispatch path now refuses it too.
+
+Policy exec and the in-guest actor agent have no message bus. They reject the retired vault environment keys
+with `RuntimeError::VaultBindingUnsupported` and HTTP 422 respectively.
+
+### The Windows worker
+
+The Windows worker accepts the same vault flags as the Unix worker (`--vault-binding-nats-url` and the flags that
+need it) and, for a lease with a fenced `UserDefined` network policy, starts the lease's `trogon-sandbox-egress-proxyd`
+with the vault responder, so the proxy holds the binding and substitutes it on the allowed hosts. A lease that asks for
+a binding on a worker with no vault configuration, or without a fenced proxy (no network fence installed, or a policy
+that is not `UserDefined`), is refused. The Windows worker has no terminal path, so no sentinel is injected into a
+command, and its profile does not advertise secret substitution, so the broker does not route a vault lease to it.
+
+### Starting the daemon with the vault responder
+
+The subprocess worker starts one `trogon-sandbox-egress-proxyd` per lease. It passes the vault responder settings
+through when it is configured with `--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), which also needs
+`--vault-binding-openbao-addr` and `--vault-binding-openbao-token-env`, and optionally
+`--vault-binding-nats-creds-file` and `--vault-binding-openbao-allow-plaintext`. `--vault-binding-openbao-token-env`
+names the worker environment variable holding the OpenBao token. The worker reads the token from that variable when it
+starts a proxy and hands it to the daemon in its environment only, never in argv, a flag or a log, and it refuses to
+start when the variable is unset.
+
+The lease owner sets `spec.vault_binding` when creating the lease. This example shows the relevant spec fields.
+
+```json
+{
+  "vault_binding": {
+    "session_id": "session-1",
+    "inject_hosts": ["api.example.com:443"]
+  },
+  "network_policy": {
+    "user_defined": {
+      "rules": [{ "domain": "api.example.com:443" }],
+      "allow_ranges": [],
+      "deny_ranges": []
+    }
+  }
+}
+```
+
+The session ID must be nonblank, contain no control characters and fit in 128 bytes. Each host must be inside
+the user-defined network policy and outside any rule that fully denies it. The broker requires the same binding
+when reconnecting to a named lease, and refuses forks that would duplicate the session. Neither a command
+environment nor a bind request can change these destinations. The lease contract rejects the former environment
+keys. A missing worker configuration or proxy also causes a refusal. Build the daemon with the `vault-binding` feature.
+
 ## Records of allowed traffic
 
 Violations say what a sandbox tried and was refused. An `EgressRecorder`

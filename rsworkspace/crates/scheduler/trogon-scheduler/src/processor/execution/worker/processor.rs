@@ -465,7 +465,7 @@ where
                 break;
             }
             let sequence = next.sequence;
-            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.to_string())
+            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.storage_key())
                 .map_err(|source| RetryableError::ReadPredecessor {
                     source: Box::new(source),
                 })?;
@@ -585,7 +585,9 @@ where
         {
             Ok(_) => Ok(()),
             Err(CommandError::Decide(rejection)) => match rejection {
-                ScheduleNextOccurrenceError::AlreadyArmed { .. }
+                // The event that removed the schedule comes later in the stream and purges its timer.
+                ScheduleNextOccurrenceError::ScheduleDeleted { .. }
+                | ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }
                 | ScheduleNextOccurrenceError::SchedulePaused { .. } => Ok(()),
                 other => Err(RetryableError::ArmSchedule {

@@ -486,6 +486,7 @@ pub struct PromiseCreateData {
     #[serde(default)]
     pub param: Value,
     #[serde(default)]
+    #[validate(custom(function = "crate::validate::no_archive_reference"))]
     pub tags: Tags,
 }
 
@@ -1413,6 +1414,7 @@ pub struct ScheduleCreateData {
     #[serde(rename = "promiseParam", default)]
     pub promise_param: Value,
     #[serde(rename = "promiseTags", default)]
+    #[validate(custom(function = "crate::validate::no_archive_reference"))]
     pub promise_tags: Tags,
 }
 

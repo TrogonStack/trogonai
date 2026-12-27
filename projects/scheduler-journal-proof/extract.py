@@ -166,7 +166,7 @@ ENCODE_EVENT_MAP = """        let events = self
 ENCODE_EVENT_FINISH = """        serde_json::to_vec(&StoredWakeup {
             version: 1,
             command_id: self.prepared.command_id,
-            schedule_id: self.prepared.schedule_id.to_string(),
+            schedule_id: self.prepared.schedule_id.storage_key(),
             guard,
             events,
             confirmed: self.confirmed,

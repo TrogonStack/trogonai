@@ -315,7 +315,7 @@ async fn postgres_replay_does_not_reconcile_or_checkpoint_an_early_end() {
     let orphan_id =
         crate::queries::ScheduleId::from(crate::commands::domain::ScheduleId::from(uuid::Uuid::from_u128(3)));
     sqlx::query("INSERT INTO schedules_projection (schedule_id, status, schedule_kind, delivery_kind, delivery_subject) VALUES ($1, 'scheduled', 'every', 'nats_message', 'agent.run')")
-        .bind(orphan_id.as_str()).execute(store.pool()).await.unwrap();
+        .bind(orphan_id.storage_key()).execute(store.pool()).await.unwrap();
     let stream = ScriptedStream::new(
         [InfoStep::Ready(Box::new(info))],
         ConsumerStep::Ready(vec![Ok(messages[0].clone())]),

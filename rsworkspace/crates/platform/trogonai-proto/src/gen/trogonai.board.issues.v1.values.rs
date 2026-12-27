@@ -2295,13 +2295,19 @@ pub mod issue_status {
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
     pub struct Duplicate {
-        /// Field 1: `canonical`
-        #[serde(rename = "canonical", with = "::buffa::json_helpers::proto_string")]
-        pub canonical: ::buffa::alloc::string::String,
+        /// Field 1: `canonical_issue_id`
+        #[serde(
+            rename = "canonicalIssueId",
+            alias = "canonical_issue_id",
+            with = "::buffa::json_helpers::proto_string"
+        )]
+        pub canonical_issue_id: ::buffa::alloc::string::String,
     }
     impl ::core::fmt::Debug for Duplicate {
         fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-            f.debug_struct("Duplicate").field("canonical", &self.canonical).finish()
+            f.debug_struct("Duplicate")
+                .field("canonical_issue_id", &self.canonical_issue_id)
+                .finish()
         }
     }
     impl Duplicate {
@@ -2331,7 +2337,10 @@ pub mod issue_status {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
             let mut size = 0u64;
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.canonical) as u64;
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.canonical_issue_id)
+                        as u64;
             ::buffa::saturate_size(size)
         }
         fn write_to(
@@ -2341,7 +2350,7 @@ pub mod issue_status {
         ) {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
-            ::buffa::types::put_string_field(1u32, &self.canonical, buf);
+            ::buffa::types::put_string_field(1u32, &self.canonical_issue_id, buf);
         }
         fn merge_field(
             &mut self,
@@ -2359,7 +2368,7 @@ pub mod issue_status {
                         tag,
                         ::buffa::encoding::WireType::LengthDelimited,
                     )?;
-                    ::buffa::types::merge_string(&mut self.canonical, buf)?;
+                    ::buffa::types::merge_string(&mut self.canonical_issue_id, buf)?;
                 }
                 _ => {
                     ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -2368,7 +2377,7 @@ pub mod issue_status {
             ::core::result::Result::Ok(())
         }
         fn clear(&mut self) {
-            self.canonical.clear();
+            self.canonical_issue_id.clear();
         }
     }
     impl ::buffa::json_helpers::ProtoElemJson for Duplicate {
@@ -3461,9 +3470,13 @@ pub struct Applied {
     /// Field 1: `fingerprint`
     #[serde(rename = "fingerprint", with = "::buffa::json_helpers::bytes")]
     pub fingerprint: ::buffa::alloc::vec::Vec<u8>,
-    /// Field 2: `id`
-    #[serde(rename = "id", with = "::buffa::json_helpers::proto_string")]
-    pub id: ::buffa::alloc::string::String,
+    /// Field 2: `issue_id`
+    #[serde(
+        rename = "issueId",
+        alias = "issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub issue_id: ::buffa::alloc::string::String,
     /// Field 3: `revision`
     #[serde(rename = "revision", with = "::buffa::json_helpers::uint64")]
     pub revision: u64,
@@ -3472,7 +3485,7 @@ impl ::core::fmt::Debug for Applied {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Applied")
             .field("fingerprint", &self.fingerprint)
-            .field("id", &self.id)
+            .field("issue_id", &self.issue_id)
             .field("revision", &self.revision)
             .finish()
     }
@@ -3505,7 +3518,7 @@ impl ::buffa::Message for Applied {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::bytes_encoded_len(&self.fingerprint) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.revision) as u64;
         ::buffa::saturate_size(size)
     }
@@ -3517,7 +3530,7 @@ impl ::buffa::Message for Applied {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_shared_bytes_field(1u32, &self.fingerprint, buf);
-        ::buffa::types::put_string_field(2u32, &self.id, buf);
+        ::buffa::types::put_string_field(2u32, &self.issue_id, buf);
         ::buffa::types::put_uint64_field(3u32, self.revision, buf);
     }
     fn merge_field(
@@ -3543,7 +3556,7 @@ impl ::buffa::Message for Applied {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.id, buf)?;
+                ::buffa::types::merge_string(&mut self.issue_id, buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3560,7 +3573,7 @@ impl ::buffa::Message for Applied {
     }
     fn clear(&mut self) {
         self.fingerprint.clear();
-        self.id.clear();
+        self.issue_id.clear();
         self.revision = 0u64;
     }
 }
@@ -3607,13 +3620,13 @@ pub struct TriageDecision {
     /// Field 4: `reason`
     #[serde(rename = "reason", skip_serializing_if = "::core::option::Option::is_none")]
     pub reason: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 5: `duplicate_of`
+    /// Field 5: `duplicate_of_issue_id`
     #[serde(
-        rename = "duplicateOf",
-        alias = "duplicate_of",
+        rename = "duplicateOfIssueId",
+        alias = "duplicate_of_issue_id",
         skip_serializing_if = "::core::option::Option::is_none"
     )]
-    pub duplicate_of: ::core::option::Option<::buffa::alloc::string::String>,
+    pub duplicate_of_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
     /// Field 6: `decided_by`
     #[serde(
         rename = "decidedBy",
@@ -3651,7 +3664,7 @@ impl ::core::fmt::Debug for TriageDecision {
             .field("classification", &self.classification)
             .field("assignee", &self.assignee)
             .field("reason", &self.reason)
-            .field("duplicate_of", &self.duplicate_of)
+            .field("duplicate_of_issue_id", &self.duplicate_of_issue_id)
             .field("decided_by", &self.decided_by)
             .field("decided_at_ms", &self.decided_at_ms)
             .field("issue_revision", &self.issue_revision)
@@ -3699,12 +3712,12 @@ impl TriageDecision {
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::duplicate_of`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_duplicate_of(
+    ///Sets [`Self::duplicate_of_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_duplicate_of_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.duplicate_of = Some(value.into());
+        self.duplicate_of_issue_id = Some(value.into());
         self
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
@@ -3755,7 +3768,7 @@ impl ::buffa::Message for TriageDecision {
         if let Some(ref v) = self.reason {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.duplicate_of {
+        if let Some(ref v) = self.duplicate_of_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.decided_by) as u64;
@@ -3785,7 +3798,7 @@ impl ::buffa::Message for TriageDecision {
         if let Some(ref v) = self.reason {
             ::buffa::types::put_string_field(4u32, v, buf);
         }
-        if let Some(ref v) = self.duplicate_of {
+        if let Some(ref v) = self.duplicate_of_issue_id {
             ::buffa::types::put_string_field(5u32, v, buf);
         }
         ::buffa::types::put_string_field(6u32, &self.decided_by, buf);
@@ -3856,7 +3869,7 @@ impl ::buffa::Message for TriageDecision {
                 )?;
                 ::buffa::types::merge_string(
                     self
-                        .duplicate_of
+                        .duplicate_of_issue_id
                         .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
@@ -3907,7 +3920,7 @@ impl ::buffa::Message for TriageDecision {
         self.classification = ::core::option::Option::None;
         self.assignee = ::core::option::Option::None;
         self.reason = ::core::option::Option::None;
-        self.duplicate_of = ::core::option::Option::None;
+        self.duplicate_of_issue_id = ::core::option::Option::None;
         self.decided_by.clear();
         self.decided_at_ms = 0u64;
         self.issue_revision = ::core::option::Option::None;
@@ -5775,21 +5788,26 @@ pub const __WORKFLOW_REFERENCE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = 
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct DuplicateChange {
-    /// Field 1: `previous`
+    /// Field 1: `previous_issue_id`
     #[serde(
-        rename = "previous",
+        rename = "previousIssueId",
+        alias = "previous_issue_id",
         skip_serializing_if = "::core::option::Option::is_none"
     )]
-    pub previous: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 2: `current`
-    #[serde(rename = "current", skip_serializing_if = "::core::option::Option::is_none")]
-    pub current: ::core::option::Option<::buffa::alloc::string::String>,
+    pub previous_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 2: `current_issue_id`
+    #[serde(
+        rename = "currentIssueId",
+        alias = "current_issue_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub current_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for DuplicateChange {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("DuplicateChange")
-            .field("previous", &self.previous)
-            .field("current", &self.current)
+            .field("previous_issue_id", &self.previous_issue_id)
+            .field("current_issue_id", &self.current_issue_id)
             .finish()
     }
 }
@@ -5803,22 +5821,22 @@ impl DuplicateChange {
 impl DuplicateChange {
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::previous`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_previous(
+    ///Sets [`Self::previous_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_previous_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.previous = Some(value.into());
+        self.previous_issue_id = Some(value.into());
         self
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::current`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_current(
+    ///Sets [`Self::current_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_current_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.current = Some(value.into());
+        self.current_issue_id = Some(value.into());
         self
     }
 }
@@ -5842,10 +5860,10 @@ impl ::buffa::Message for DuplicateChange {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if let Some(ref v) = self.previous {
+        if let Some(ref v) = self.previous_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.current {
+        if let Some(ref v) = self.current_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
@@ -5857,10 +5875,10 @@ impl ::buffa::Message for DuplicateChange {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if let Some(ref v) = self.previous {
+        if let Some(ref v) = self.previous_issue_id {
             ::buffa::types::put_string_field(1u32, v, buf);
         }
-        if let Some(ref v) = self.current {
+        if let Some(ref v) = self.current_issue_id {
             ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
@@ -5882,7 +5900,7 @@ impl ::buffa::Message for DuplicateChange {
                 )?;
                 ::buffa::types::merge_string(
                     self
-                        .previous
+                        .previous_issue_id
                         .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
@@ -5893,7 +5911,9 @@ impl ::buffa::Message for DuplicateChange {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::types::merge_string(
-                    self.current.get_or_insert_with(::buffa::alloc::string::String::new),
+                    self
+                        .current_issue_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
             }
@@ -5904,8 +5924,8 @@ impl ::buffa::Message for DuplicateChange {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.previous = ::core::option::Option::None;
-        self.current = ::core::option::Option::None;
+        self.previous_issue_id = ::core::option::Option::None;
+        self.current_issue_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for DuplicateChange {
@@ -11350,7 +11370,7 @@ impl ::buffa::Message for CloseReason {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
-                __buffa::oneof::close_reason::Reason::Duplicate(x) => {
+                __buffa::oneof::close_reason::Reason::DuplicateOfIssueId(x) => {
                     size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
                 }
             }
@@ -11382,7 +11402,7 @@ impl ::buffa::Message for CloseReason {
                     );
                     x.write_to(__cache, buf);
                 }
-                __buffa::oneof::close_reason::Reason::Duplicate(x) => {
+                __buffa::oneof::close_reason::Reason::DuplicateOfIssueId(x) => {
                     ::buffa::types::put_string_field(3u32, x, buf);
                 }
             }
@@ -11445,7 +11465,7 @@ impl ::buffa::Message for CloseReason {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 self.reason = ::core::option::Option::Some(
-                    __buffa::oneof::close_reason::Reason::Duplicate(
+                    __buffa::oneof::close_reason::Reason::DuplicateOfIssueId(
                         ::buffa::types::decode_string(buf)?,
                     ),
                 );
@@ -11531,7 +11551,7 @@ impl<'de> ::serde::Deserialize<'de> for CloseReason {
                                 );
                             }
                         }
-                        "duplicate" => {
+                        "duplicateOfIssueId" | "duplicate_of_issue_id" => {
                             let v: ::core::option::Option<
                                 ::buffa::alloc::string::String,
                             > = map
@@ -11551,7 +11571,7 @@ impl<'de> ::serde::Deserialize<'de> for CloseReason {
                                     );
                                 }
                                 __oneof_reason = Some(
-                                    __buffa::oneof::close_reason::Reason::Duplicate(v),
+                                    __buffa::oneof::close_reason::Reason::DuplicateOfIssueId(v),
                                 );
                             }
                         }

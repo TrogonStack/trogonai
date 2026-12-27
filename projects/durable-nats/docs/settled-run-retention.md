@@ -16,6 +16,9 @@ state unchanged skips the write and does not evict runs.
 A run stays when any of these hold:
 
 - Any promise in its family is still pending.
+- The root holds an [archive reference](run-retention.md). After archive
+  deletion, this protection continues until the reference expires, by
+  default after 30 days. The usual eligibility rules then apply.
 - Any promise in its family has a cancellation or compensation record. The
   retention window never applies to those runs. They keep their promises,
   tasks, and records as [cancellation](cancellation.md) describes.

@@ -23,7 +23,7 @@ use trogon_sandbox_providers::{
 
 use super::super::deadline_tests::refused;
 use super::super::{DockerWorkerProvider, build_oci_client, default_warm_pool_config};
-use super::restored_image_tag;
+use super::{LiveCheckpointRestore, restored_image_tag};
 use crate::digest_cache::DigestCache;
 use crate::snapshot::{ROOTFS_LAYER_MEDIA_TYPE, gzip_tar};
 use crate::support_tests::{TestResult, lease_request_with, spec_parts};
@@ -307,12 +307,18 @@ impl Rig {
         let SandboxImage::Snapshot { reference, parent } = request.spec.image() else {
             anyhow::bail!("the request names no snapshot");
         };
-        let live = self
+        let manifest = match self
             .provider
             .try_restore_live_checkpoint(reference, parent.as_ref(), &request, &lease, None)
+            .await?
+        {
+            LiveCheckpointRestore::Restored(_) => anyhow::bail!("a rootfs snapshot is not a live checkpoint"),
+            LiveCheckpointRestore::NotCheckpoint(manifest) => manifest,
+        };
+        let (prepared, _) = self
+            .provider
+            .prepare_lease_request(&request, &lease, Some(manifest))
             .await?;
-        assert!(live.is_none(), "a rootfs snapshot is not a live checkpoint");
-        let (prepared, _) = self.provider.prepare_lease_request(&request, &lease).await?;
         let image = match prepared.spec.image() {
             SandboxImage::Registry { reference, .. } => reference.to_string(),
             other => anyhow::bail!("the prepared lease still names {other:?}"),
@@ -325,6 +331,10 @@ impl Rig {
 
     fn layer_pulls(&self) -> usize {
         self.registry.requests.layers.load(Ordering::SeqCst)
+    }
+
+    fn manifest_reads(&self) -> usize {
+        self.registry.requests.manifests.load(Ordering::SeqCst)
     }
 
     fn imports(&self) -> usize {
@@ -347,6 +357,7 @@ async fn a_lease_for_a_new_snapshot_pulls_its_layer_once() -> TestResult {
     let image = rig.lease_image().await?;
 
     assert_eq!(rig.layer_pulls(), 1, "the lease downloaded the layer more than once");
+    assert_eq!(rig.manifest_reads(), 1, "the lease read the manifest more than once");
     assert_eq!(rig.imports(), 1);
     assert_eq!(
         image,
@@ -361,15 +372,22 @@ async fn a_lease_for_a_new_snapshot_pulls_its_layer_once() -> TestResult {
 async fn a_lease_for_a_cached_digest_downloads_no_layer() -> TestResult {
     let rig = Rig::start().await?;
     rig.lease_image().await?;
+    assert_eq!(
+        rig.manifest_reads(),
+        1,
+        "the first lease read the manifest more than once"
+    );
     let pulls = rig.layer_pulls();
+    let reads = rig.manifest_reads();
 
     let image = rig.lease_image().await?;
 
     assert_eq!(rig.layer_pulls(), pulls, "a cached digest was downloaded again");
     assert_eq!(rig.imports(), 1, "a cached digest was imported again");
-    assert!(
-        rig.registry.requests.manifests.load(Ordering::SeqCst) > 0,
-        "the manifest is still read to tell a checkpoint from a rootfs"
+    assert_eq!(
+        rig.manifest_reads() - reads,
+        1,
+        "a cached lease must read the manifest once to tell a checkpoint from a rootfs"
     );
     assert_eq!(
         image,

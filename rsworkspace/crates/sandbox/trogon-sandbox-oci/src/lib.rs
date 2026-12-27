@@ -1,6 +1,7 @@
 //! Typed, digest-verifying OCI registry client for sandbox snapshot artifacts.
 
 mod annotations;
+mod artifact_manifest;
 mod artifact_pull_limits;
 mod artifact_type_label;
 mod auth;
@@ -48,6 +49,7 @@ mod transport;
 mod wasm_component;
 
 pub use annotations::Annotations;
+pub use artifact_manifest::ArtifactManifest;
 pub use artifact_pull_limits::ArtifactPullLimits;
 pub use artifact_type_label::artifact_type_label;
 pub use client::OciClient;

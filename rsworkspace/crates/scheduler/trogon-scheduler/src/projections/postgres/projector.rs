@@ -23,7 +23,7 @@ use crate::kv::open_events_stream;
 use crate::projections::ordered_event_consumer::OrderedEventConsumer;
 use crate::projections::schedules::{
     ProjectionChange, ScheduleStreamState, apply, decode_recorded_delivery_message, event_message_sequence,
-    event_replay_consumer_config, event_schedule_id, schedule_id_from_event_subject,
+    event_names_schedule, event_replay_consumer_config, event_schedule_id, schedule_id_from_event_subject,
 };
 use crate::queries::ScheduleId;
 use crate::v1;
@@ -175,10 +175,10 @@ impl SchedulesProjector {
             .get_projection(&routed.id)
             .await?
             .map_or(ScheduleStreamState::Initial, ScheduleStreamState::from);
-        let after = match apply(&routed.schedule_id, before, &routed.event) {
+        let after = match apply(&routed.storage_key, before, &routed.event) {
             Ok(after) => after,
             Err(source) => {
-                tracing::warn!(schedule_id = %routed.schedule_id, %source, "skipping invalid schedule transition during projection");
+                tracing::warn!(schedule_id = %routed.id, %source, "skipping invalid schedule transition during projection");
                 return Ok(());
             }
         };
@@ -203,13 +203,13 @@ impl SchedulesProjector {
         };
         let before = rebuilt
             .states
-            .get(&routed.schedule_id)
+            .get(&routed.storage_key)
             .cloned()
             .unwrap_or(ScheduleStreamState::Initial);
-        let after = match apply(&routed.schedule_id, before, &routed.event) {
+        let after = match apply(&routed.storage_key, before, &routed.event) {
             Ok(after) => after,
             Err(source) => {
-                tracing::warn!(schedule_id = %routed.schedule_id, %source, "skipping invalid schedule transition during rebuild");
+                tracing::warn!(schedule_id = %routed.id, %source, "skipping invalid schedule transition during rebuild");
                 return Ok(());
             }
         };
@@ -224,7 +224,7 @@ impl SchedulesProjector {
                 rebuilt.live.remove(&routed.id);
             }
         }
-        rebuilt.states.insert(routed.schedule_id, after.into());
+        rebuilt.states.insert(routed.storage_key, after.into());
         Ok(())
     }
 }
@@ -239,7 +239,7 @@ struct RebuildState {
 
 /// One delivered event resolved to its schedule.
 struct RoutedEvent {
-    schedule_id: String,
+    storage_key: String,
     id: ScheduleId,
     event: v1::ScheduleEvent,
 }
@@ -271,20 +271,17 @@ fn route(message: &jetstream::Message) -> Option<RoutedEvent> {
             return None;
         }
     };
-    let schedule_id = subject_schedule_id.to_string();
-    let payload_schedule_id = event_schedule_id(&decoded);
-    if payload_schedule_id != Some(schedule_id.as_str()) {
+    if !event_names_schedule(&decoded, &subject_schedule_id) {
         tracing::warn!(
             %subject_schedule_id,
-            schedule_id = ?payload_schedule_id,
+            schedule_id = ?event_schedule_id(&decoded),
             "skipping schedule event whose payload id does not route to its subject during projection"
         );
         return None;
     }
-    let id = ScheduleId::from(subject_schedule_id);
     Some(RoutedEvent {
-        schedule_id,
-        id,
+        storage_key: subject_schedule_id.storage_key(),
+        id: ScheduleId::from(subject_schedule_id),
         event: decoded,
     })
 }

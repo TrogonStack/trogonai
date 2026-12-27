@@ -43,6 +43,11 @@ protowit_test(
     name = "protowit_test",
     test_binary = ":protowit_test_binary",
     buf = "//.config/bazel:buf",
+    buf_cache = "//proto:buf_cache",
+    buf_module = [
+        "//proto:buf.lock",
+        "//proto:buf.yaml",
+    ],
     schemas = "//proto/trogonai/scheduler/schedules/v1:schedule_fixture_sources",
     go_mod = "//goworkspace:go.mod",
 )

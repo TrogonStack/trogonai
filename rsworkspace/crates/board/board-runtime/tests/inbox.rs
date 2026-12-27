@@ -352,6 +352,10 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
         .await?;
     assert_eq!(view.unread_count, 1);
     assert!(view.items[0].preview.contains("Allow once"));
+    assert_eq!(
+        view.items[0].link,
+        format!("/boards/{BOARD}/channels?view=tasks&thread={thread}")
+    );
     let mut reader = observer.clone();
     reader.access.role_cap = [Permission::Read].into();
     let restricted = store
@@ -933,7 +937,10 @@ async fn acknowledgement_through_eight_retains_nine_and_exact_comment_link() -> 
     assert_eq!(view.items[0].comment_id.as_deref(), Some(comments[8].as_str()));
     assert_eq!(view.items[0].reasons.len(), 1);
     assert_eq!(view.items[0].reasons[0].kind, "subscription");
-    assert!(view.items[0].link.contains(&format!("message={}", comments[8])));
+    assert_eq!(
+        view.items[0].link,
+        format!("/boards/{BOARD}/issues/{}?comment={}", issue.id, comments[8])
+    );
     Ok(())
 }
 
@@ -1341,10 +1348,13 @@ async fn same_time_events_keep_the_newest_exact_comment_link() -> anyhow::Result
         .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
         .await?;
     assert_eq!(view.items[0].comment_id.as_deref(), comments.last().map(String::as_str));
-    assert!(
-        view.items[0]
-            .link
-            .contains(&format!("message={}", comments.last().unwrap()))
+    assert_eq!(
+        view.items[0].link,
+        format!(
+            "/boards/{BOARD}/issues/{}?comment={}",
+            issue.id,
+            comments.last().unwrap()
+        )
     );
     Ok(())
 }

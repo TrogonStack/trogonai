@@ -5,6 +5,8 @@ Durable-execution server (promises, tasks, schedules) on
 Connect-RPC HTTP transport (Connect + gRPC + gRPC-Web) sharing state with the
 NATS path. Four first-party SDKs (Rust, TypeScript, Python, Elixir).
 
+See the [roadmap](ROADMAP.md) for SDK coverage, open work and acceptance criteria.
+
 [Durable objects](docs/durable-objects.md) keep application state under a
 stable key across workflow runs. All four SDKs can read and update the same
 object over NATS or Connect. Supply a command ID to recover the original
@@ -31,8 +33,14 @@ confirmed refund and an unknown outcome. No model key or payment account is need
 ```sh
 cd sdks/ts
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm run demo:support:local
+trace="$(mktemp -d)/support.jsonl"
+DURABLE_NATS_TIMELINE="$trace" pnpm run demo:support:local
+pnpm run inspect:timeline replay "$trace"
 ```
+
+Press **→** to follow each simulation through the lost reply and receipt
+lookup. Press **q** to quit. Omit `DURABLE_NATS_TIMELINE` and the replay
+command to run without writing a transcript.
 
 Then [kill a real worker](sdks/ts/docs/support-recovery.md) with a disposable
 JetStream broker. Watch Bob's chat finish while Alice's follow-up stays queued.
@@ -40,15 +48,24 @@ The replacement uses the saved intent to find Alice's receipt.
 
 ## Try a durable agent on JetStream
 
-Each example starts a disposable broker and a local engine. Follow the linked
-setup from `sdks/ts` with Docker running.
+Each example starts a disposable broker and a local engine. Start Docker
+and follow the linked setup in the TypeScript or Python SDK.
 
 | Run | What to watch |
 | --- | --- |
+| [`pnpm run demo:factory`](sdks/ts/docs/software-factory.md) | Kill a coordinator and sandbox workers on a live board. Recover on a second Docker host and run the project's tests from the published artifacts. |
+| [Pi session](sdks/ts/examples/pi/session.md) | Kill a worker mid-stream, cancel the next reply and decide whether to repeat an interrupted print command. |
+| [OpenCode](sdks/ts/examples/opencode/README.md) | Import the saved session in an empty workspace. Cancel a shipping request and look up its receipt. |
+| [LangGraph](sdks/python/examples/langgraph/README.md) | Resume a graph in a new Python process after a reservation commits. Check that cancellation keeps a late reply out of the conversation. |
 | [`pnpm run demo:refund`](sdks/ts/examples/pi/refund.md) | Steer Pi while it works. Bob gets an answer while Alice waits for approval. Authorize the refund offline, kill the payment worker and watch the receipt wake Alice. Requires a model gateway. |
 | [`pnpm run demo:approval`](sdks/ts/docs/offline-approval.md) | Approve or deny a refund after the worker exits. A replacement finishes the review before the next message. |
 | [`pnpm run demo:pi`](sdks/ts/examples/pi/README.md) | Ask a model for a tracking code. Kill Pi after a tool call and recover the answer without repeating the lookup. Requires a model gateway and the example dependencies. |
 | [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Replace an isolated container with an empty workspace, then repeat with a private Docker volume. Check which results came from JetStream and which files survived. |
+
+Use the [interactive actor inspector](docs/inspect-a-run.md#browse-an-actor-timeline)
+to review approvals, retries and committed messages after a demo exits or
+to inspect a running actor. The framework examples use real model requests
+and synthetic orders. Each guide lists its optional dependencies.
 
 ## Recover an order on a replacement worker
 
@@ -418,7 +435,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `dev` | Start with a containerized NATS server and a fresh state KV |
 | `serve` | Connect to an existing NATS server (NATS-only transport) |
 | `connect-serve` | Run NATS server AND Connect-RPC HTTP server side-by-side, sharing state |
-| `promises` | Create, get, settle, register-callback, register-listener, journal, runs |
+| `promises` | Create, get, settle, register-callback, register-listener, journal, runs, retention-report, archive, delete-archive |
 | `tasks` | Create, acquire, release, heartbeat, fulfill, suspend, fence, halt, continue |
 | `schedules` | Create, get, delete |
 | `invoke` | Invoke a target with a promise (convenience for function-style calls) |
@@ -427,6 +444,13 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `status` | Read-only readiness and retained-origin progress status, with bounded `--all` aggregation |
 
 Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
+
+By default the server [evicts eligible finished runs](docs/settled-run-retention.md)
+after five minutes, or sooner under payload pressure. A bounded receipt lets
+callers retry. To preserve the full journal for inspection or replay, set
+`--settled-run-retention 0s` and [archive the journal](docs/run-retention.md).
+`promises retention-report` lists runs ready for archiving. Normal request
+processing can still settle overdue work and evict eligible runs during a search.
 
 ## License
 

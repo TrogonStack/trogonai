@@ -2602,6 +2602,42 @@ async fn live_payload_limits_small_broker() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker and a built engine"]
+async fn live_journal_fallback_does_not_claim_the_page_is_complete() -> anyhow::Result<()> {
+    let harness = LiveHarness::start("journal", "nats-small.conf").await?;
+    let origin = "journal-fallback";
+    let request = async |body: Value| {
+        let bytes = nats_raw_reply(&harness.nc, origin, serde_json::to_vec(&body)?)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let reply: Value = serde_json::from_slice(&bytes)?;
+        anyhow::ensure!(reply["head"]["status"] == 200, "request failed");
+        Ok::<_, anyhow::Error>(reply)
+    };
+    for (id, size) in [("run.0", 0), ("run.1", 4096)] {
+        let data = promise_create_data(id, &vec![0; size]);
+        request(envelope("promise.create", origin, data)).await?;
+    }
+    let mut get = envelope(
+        "promise.get",
+        origin,
+        json!({"id":"run.0","journalLimit":32}),
+    );
+    let full = request(get.clone()).await?;
+    assert_eq!(full["data"]["journalTail"][0]["id"], "run.1");
+    assert_eq!(full["data"]["journalComplete"], true);
+
+    // Leave space for the first promise but not the tail in the echoed reply.
+    get["head"]["corrId"] = json!("x".repeat(SMALL_MAX_PAYLOAD - 2048));
+    let single = request(get.clone()).await?;
+    assert_eq!(single["head"]["corrId"], get["head"]["corrId"]);
+    assert_eq!(single["data"]["promise"], full["data"]["promise"]);
+    assert!(single["data"].get("journalTail").is_none());
+    assert!(single["data"].get("journalComplete").is_none());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker and a built engine"]
 async fn live_payload_probe_leaves_no_retrying_task() -> anyhow::Result<()> {
     let harness = LiveHarness::start("retry-ttl", "nats-default.conf").await?;
     let (origin, id, child_id) = probe_names(Mutation::TaskFenceCreate, Door::Nats);

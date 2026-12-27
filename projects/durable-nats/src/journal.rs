@@ -877,6 +877,13 @@ pub fn inspect_state(
     });
 
     let mut missing_evidence = Vec::new();
+    if let Some(Ok(archive)) = crate::archive::reference(root_promise) {
+        // An archived journal is restored before this runs, so a reference
+        // that is still here means the children are gone.
+        if archive.state == crate::archive::ArchiveState::Deleted {
+            missing_evidence.push("deleted journal".to_owned());
+        }
+    }
     let reason = if let Some(reason) = compensation_reason {
         reason
     } else if root.state != "pending" {

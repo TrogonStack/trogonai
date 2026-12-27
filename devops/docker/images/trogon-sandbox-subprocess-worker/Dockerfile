@@ -32,7 +32,7 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-rust-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=trogonai-rust-1.100.1-${TARGETARCH},target=/cargo-target,sharing=locked \
     find . -type f -exec touch {} + \
-    && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-sandbox-subprocess-worker --bin trogon-sandbox-subprocess-worker --package trogon-sandbox-egress-proxy --bin trogon-sandbox-egress-proxyd \
+    && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-sandbox-subprocess-worker --bin trogon-sandbox-subprocess-worker --package trogon-sandbox-egress-proxy --features trogon-sandbox-egress-proxy/vault-binding --bin trogon-sandbox-egress-proxyd \
     && install -D /cargo-target/release/trogon-sandbox-subprocess-worker /out/trogon-sandbox-subprocess-worker \
     && install -D /cargo-target/release/trogon-sandbox-egress-proxyd /out/trogon-sandbox-egress-proxyd
 

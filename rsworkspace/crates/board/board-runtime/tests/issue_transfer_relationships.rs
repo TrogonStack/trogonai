@@ -86,35 +86,39 @@ fn qualify_event(board: &str, event: &mut RelationshipEvent) {
             }
         }
         RelationshipEventCase::Relocated(event) => {
-            qualify(board, &mut event.previous);
-            qualify(board, &mut event.current);
+            qualify(board, &mut event.previous_issue_id);
+            qualify(board, &mut event.current_issue_id);
         }
         RelationshipEventCase::RelatedAdded(event) => {
-            qualify(board, &mut event.issue);
-            qualify(board, &mut event.other);
+            qualify(board, &mut event.issue_id);
+            qualify(board, &mut event.other_issue_id);
         }
         RelationshipEventCase::RelatedRemoved(event) => {
-            qualify(board, &mut event.issue);
-            qualify(board, &mut event.other);
+            qualify(board, &mut event.issue_id);
+            qualify(board, &mut event.other_issue_id);
         }
         RelationshipEventCase::ChildPlaced(event) => {
-            qualify(board, &mut event.child);
+            qualify(board, &mut event.child_issue_id);
             qualify(board, &mut event.parent_issue_id);
-            for id in event.before.iter_mut().chain(event.previous_parent_issue_id.iter_mut()) {
+            for id in event
+                .before_issue_id
+                .iter_mut()
+                .chain(event.previous_parent_issue_id.iter_mut())
+            {
                 qualify(board, id);
             }
         }
         RelationshipEventCase::ChildRemoved(event) => {
-            qualify(board, &mut event.child);
+            qualify(board, &mut event.child_issue_id);
             qualify(board, &mut event.parent_issue_id);
         }
         RelationshipEventCase::DependencyAdded(event) => {
-            qualify(board, &mut event.blocked);
-            qualify(board, &mut event.blocker);
+            qualify(board, &mut event.blocked_issue_id);
+            qualify(board, &mut event.blocker_issue_id);
         }
         RelationshipEventCase::DependencyRemoved(event) => {
-            qualify(board, &mut event.blocked);
-            qualify(board, &mut event.blocker);
+            qualify(board, &mut event.blocked_issue_id);
+            qualify(board, &mut event.blocker_issue_id);
         }
     }
 }
@@ -616,8 +620,8 @@ async fn relocation_finishes_after_a_cycle_and_a_crash_before_quarantine() -> Re
     let existing = RelationshipEvent {
         event: Some(
             board_domain::issue_relationships::v1::DependencyAdded {
-                blocked: a_ref.clone(),
-                blocker: b_ref.clone(),
+                blocked_issue_id: a_ref.clone(),
+                blocker_issue_id: b_ref.clone(),
             }
             .into(),
         ),
@@ -649,9 +653,9 @@ async fn relocation_finishes_after_a_cycle_and_a_crash_before_quarantine() -> Re
     let receipt = recovered.transfer_issue(A, &all, &x.id, B, None, "cycle").await?;
     let refused = recovered.readable_transfer_quarantines(&all, &receipt).await?;
     assert_eq!(refused.len(), 1);
-    assert_eq!((&refused[0].from_id, &refused[0].to_id), (&x_ref, &a_ref));
+    assert_eq!((&refused[0].from_issue_id, &refused[0].to_issue_id), (&x_ref, &a_ref));
     assert_eq!(
-        refused[0].conflicting_path,
+        refused[0].conflicting_path_issue_ids,
         [a_ref.clone(), b_ref.clone(), x_ref.clone()]
     );
     let graph = relationship_graph(&target_js, B).await?;
@@ -752,7 +756,7 @@ async fn a_parent_edit_racing_the_transfer_lock_is_rejected_or_survives_the_move
             .iter()
             .any(|event| {
                 matches!(&event.event, Some(RelationshipEventCase::ChildPlaced(edge))
-                if edge.child == child_key && edge.parent_issue_id == new_key)
+                if edge.child_issue_id == child_key && edge.parent_issue_id == new_key)
             });
         assert!(edit.is_err() || committed, "a successful edit must have a placement");
         let expected = if committed { new_key } else { format!("{A}/{}", old.id) };

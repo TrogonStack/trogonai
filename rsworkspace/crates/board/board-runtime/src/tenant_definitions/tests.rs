@@ -3,6 +3,7 @@ use crate::access::Caller;
 use crate::test_support::Server;
 use board_domain::board::{AccessContext, Principal};
 use board_domain::tenant_definitions::DefinitionKind;
+use buffa::Message;
 use trogon_decider_runtime::{SnapshotPayloadEncode, SnapshotType, StreamPosition, snapshot::EncodedSnapshot};
 use trogonai_proto::tenants::state_v1;
 
@@ -197,8 +198,6 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
 
 #[tokio::test]
 async fn tenant_catalog_ids_reject_unprefixed_history_at_startup() -> Result<()> {
-    use buffa::Message;
-
     let broker = Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let mut bug = identified("bug", "Bug");

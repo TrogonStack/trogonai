@@ -345,7 +345,11 @@ export function ScheduleForm({
       </div>
       <aside className="flex flex-col gap-4 lg:sticky lg:top-20">
         <Section title="Create schedule" description="A definition persists until it is removed.">
-          {text('scheduleId', 'Schedule id', 'Generated UUID. You can replace it with another UUID.')}
+          {text(
+            'scheduleId',
+            'Schedule id',
+            'Generated for you. A replacement needs sch_ followed by a lowercase UUID.',
+          )}
           <form.Field name="status">
             {(field) => (
               <SelectField

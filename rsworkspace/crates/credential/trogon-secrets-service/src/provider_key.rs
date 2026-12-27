@@ -136,11 +136,13 @@ async fn login_writer(config: &ServiceConfig) -> Result<OpenBaoSecretStore, Erro
         Arc::new(SystemFs),
     )
     .map_err(|_| Error::Writer)?;
-    OpenBaoSecretStore::login(
+    let ca_pem = config.openbao_ca_pem(&SystemFs).map_err(|_| Error::Writer)?;
+    OpenBaoSecretStore::login_with_ca(
         config.openbao_address.as_str(),
         OpenBaoTransport::TlsRequired,
         config.openbao_mount.clone(),
         role,
+        ca_pem.as_deref(),
     )
     .await
     .map_err(|_| Error::Writer)
@@ -176,6 +178,25 @@ fn read_key(input: impl Read) -> Result<SecretString, Error> {
     SecretString::new(value).map_err(|_| Error::Input)
 }
 
+/// Enroll a plan with the checks `provider-key enroll` runs, for tests whose
+/// NATS and OpenBao the command refuses because they do not serve TLS.
+#[cfg(feature = "test-support")]
+pub async fn enroll_planned(
+    context: &async_nats::jetstream::Context,
+    store: &impl trogon_secret_store::StaticSecretStore,
+    plan: &std::path::Path,
+    owners: &StaticTenantOwners,
+    policies: &StaticReleasePolicies,
+    value: SecretString,
+) -> Result<trogon_credential_domain::CredentialKey, ProviderKeyError> {
+    let authorized = Plan::load(plan)?.authorize(owners, policies)?;
+    History::open(context.clone())
+        .await?
+        .enroll(&authorized, store, value)
+        .await?;
+    Ok(authorized.key)
+}
+
 /// Enroll a fixture through the real writer and return the matching release policy.
 #[cfg(feature = "test-support")]
 #[allow(clippy::expect_used, reason = "Invalid fixture inputs must fail the calling test")]
@@ -187,10 +208,15 @@ pub async fn enroll_static(
     host: &str,
     value: SecretString,
 ) -> (trogon_credential_domain::CredentialKey, StaticReleasePolicies, History) {
-    let endpoint = [ProviderEndpoint::OpenAi, ProviderEndpoint::BedrockUsEast1]
-        .into_iter()
-        .find(|endpoint| endpoint.host() == host)
-        .expect("reviewed fixture host");
+    let endpoint = [
+        ProviderEndpoint::OpenAi,
+        ProviderEndpoint::BedrockUsEast1,
+        ProviderEndpoint::AnthropicMessages,
+        ProviderEndpoint::GoogleGemini,
+    ]
+    .into_iter()
+    .find(|endpoint| endpoint.host() == host)
+    .expect("reviewed fixture host");
     let plan = Plan::from_approval(tenant.as_str(), owner.as_str(), &"A".repeat(43), endpoint);
     let (_, key) = plan.identity().expect("valid fixture plan");
     let (_, policy) = endpoint

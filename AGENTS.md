@@ -43,6 +43,10 @@ doing so. CI sets it in the "Real-bubblewrap tests" job of `ci-sandbox-conforman
 (`ci:full` on a pull request). The shared bench box's builder image has no bubblewrap:
 run these tests there with `--host-native`, not in the builder container.
 
+The `trogon-sandbox-wasmcloud-worker` tests that compose guests in wasmtime load
+`rsworkspace/target/components/sandbox-wasmcloud`, which `mise run sandbox:wasmcloud-runner`
+builds. Run that task before a scoped worker test run, locally and on the shared bench box.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.
@@ -55,6 +59,10 @@ Shared agent skills live in `.agents/skills`, and `.claude/skills` links to it.
 Add one with `mise run skills:add <source> <skill>`, which records it in
 `skills-lock.json`; commit both, and never edit an added skill by hand. Name
 personal skills `internal-*` so git ignores them.
+
+This repository is Apache-2.0. Declare `license = "Apache-2.0"` in the
+`Cargo.toml` of every new first-party crate, without asking. Ask first only when
+a crate copies third-party source under another license.
 
 JavaScript and TypeScript across this repository are ESM-only: never add `.cjs`
 or `.cts` files, `require()`, or `module.exports`; set `"type": "module"` in

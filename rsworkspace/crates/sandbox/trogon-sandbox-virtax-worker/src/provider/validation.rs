@@ -2,6 +2,7 @@ use trogon_sandbox_contract::{
     BootMode, CommandExecution, IsolationTier, LeasePrewarm, OutputRetention, PrivilegedAccess,
     ProviderDispatchPayload, SandboxImage, StreamedOutput, WorkspaceSource,
 };
+use trogon_sandbox_protocol::refuse_vault_binding;
 
 use super::native::{Provisioning, valid_env};
 use crate::PROVIDER;
@@ -21,6 +22,11 @@ impl Provider {
                 "lease image must name the configured Virtax OCI image",
             ));
         }
+        refuse_vault_binding(
+            PROVIDER,
+            spec.vault_binding(),
+            "the worker runs no egress proxy that can substitute the sentinel",
+        )?;
         if !matches!(spec.workspace(), WorkspaceSource::Empty(_))
             || !spec.mounts().is_empty()
             || !spec.drives().is_empty()

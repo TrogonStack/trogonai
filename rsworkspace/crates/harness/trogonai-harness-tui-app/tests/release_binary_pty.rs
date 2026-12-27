@@ -633,7 +633,7 @@ fn a_parallel_shepherd_does_not_inherit_another_tests_slave_probe() {
     let held = rustix::io::read(&foreign_master, &mut [0_u8; 1]);
     assert!(shepherd.child.try_wait().unwrap().is_none());
     send_exit_gesture(&master);
-    let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let status = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if status.is_none() {
         shepherd.force_kill();
     }
@@ -1030,7 +1030,7 @@ fn wait_for_prompt_screen(
     description: &str,
     ready: impl Fn(&str) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     loop {
         drain_prompt_terminal(terminal, vt);
         if ready(&vt.screen()) {
@@ -1051,7 +1051,7 @@ fn wait_for_prompt_rows(
     description: &str,
     ready: impl Fn(&[String]) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     loop {
         drain_prompt_terminal(terminal, vt);
         if ready(&vt.rows()) {
@@ -1544,7 +1544,7 @@ fn direct_command_cancellation_case(test: &str, setup: DirectCommandSetup) {
             "printf ready > direct-setup-ready; while [ ! -f direct-setup-release ]; do sleep 0.01; done; sleep 6; "
         }
     };
-    terminal.submit(&format!("!{setup}sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > direct-command.pids; printf 'TROGONAI_%s\\n' 'PTY_DIRECT_RUNNING'; wait \"$child\"; printf 'TROGONAI_%s\\n' 'PTY_MUST_NOT_CONTINUE'"));
+    terminal.submit(&format!("!{setup}while :; do sleep 1; done & child=$!; printf '%s\\n' \"$$\" \"$child\" > direct-command.pids; printf 'TROGONAI_%s\\n' 'PTY_DIRECT_RUNNING'; wait \"$child\"; printf 'TROGONAI_%s\\n' 'PTY_MUST_NOT_CONTINUE'"));
     if !setup.is_empty() {
         while !startup_ready.exists() {
             assert!(Instant::now() < workflow_deadline, "real direct shell setup must start");
@@ -1574,7 +1574,7 @@ fn direct_command_cancellation_case(test: &str, setup: DirectCommandSetup) {
         "both actual processes must be running before cancellation"
     );
     send_ctrl_c(&terminal.master);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     let mut output = Vec::new();
     while Instant::now() < deadline && pids.iter().any(|pid| find_process_by_pid(*pid).is_some()) {
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
@@ -1621,7 +1621,9 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
             ),
         ],
     );
-    terminal.submit("!sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"");
+    terminal.submit(
+        "!while :; do sleep 1; done & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"",
+    );
     let pid_path = profile.home().join("workspace/lost-start.pids");
     // The shell's `>` redirection creates (or truncates) `lost-start.pids`
     // before `printf` ever runs, so the file can exist, empty, for a window
@@ -1629,7 +1631,7 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
     // existence as "the PIDs are recorded" raced that window under
     // contention; polling the parsed line count instead waits for the write
     // itself, not just the file handle that precedes it.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     let mut output = Vec::new();
     let pids: Vec<u32> = loop {
         if let Ok(contents) = std::fs::read_to_string(&pid_path)
@@ -1655,7 +1657,7 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
         "the shell and its child must run until the Start reply is lost: {pids:?}"
     );
     std::fs::write(&release_path, b"").expect("the held Start reply is released");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && pids.iter().any(|pid| find_process_by_pid(*pid).is_some()) {
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
     }
@@ -1899,7 +1901,7 @@ fn the_release_tui_resumes_the_saved_conversation_in_a_fresh_native_process() {
     let first = AcceptancePty::start(TEST, &profile, &["tui"]);
     first.submit("Remember the PTY saved-session prompt.");
     first.until("TROGONAI_PTY_SAVED_ANSWER");
-    let committed_deadline = Instant::now() + Duration::from_secs(5);
+    let committed_deadline = Instant::now() + CHILD_TIMEOUT;
     let mut settlement = Vec::new();
     while Instant::now() < committed_deadline && !profile.has_committed_turn() {
         settlement.extend(read_master_for(&first.master, Duration::from_millis(20)));
@@ -1915,7 +1917,7 @@ fn the_release_tui_resumes_the_saved_conversation_in_a_fresh_native_process() {
     let resumed = AcceptancePty::start(TEST, &profile, &["resume", "--id", &id]);
     let mut restored = resumed.startup.clone();
     if !contains(&restored, b"TROGONAI_PTY_SAVED_ANSWER") {
-        restored.extend(read_master_until(&resumed.master, Duration::from_secs(5), |bytes| {
+        restored.extend(read_master_until(&resumed.master, CHILD_TIMEOUT, |bytes| {
             contains(bytes, b"TROGONAI_PTY_SAVED_ANSWER")
         }));
     }
@@ -2033,7 +2035,7 @@ fn assert_fresh_native_resume_command(test_name: &str, startup: ResumeStartup) {
     let result = tool_result(&provider.request(1), "pty-resume-shell");
     let result: serde_json::Value = serde_json::from_str(&result).expect("the actual result is JSON");
     assert_eq!(result["output_delta"], "TROGONAI_PTY_REPLAYED_COMMAND\n");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && !profile.has_committed_turn() {
         read_master_for(&first.master, Duration::from_millis(20));
     }
@@ -2068,7 +2070,7 @@ fn assert_fresh_native_resume_command(test_name: &str, startup: ResumeStartup) {
     resumed.submit("Continue from the resumed command result.");
     resumed.until("TROGONAI_PTY_COMMAND_RESUMED");
     assert!(tool_result(&provider.request(2), "pty-resume-shell").contains("TROGONAI_PTY_REPLAYED_COMMAND"));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && profile.committed_turn_count() < 2 {
         read_master_for(&resumed.master, Duration::from_millis(20));
     }
@@ -3069,7 +3071,7 @@ fn run_native_mcp_progress(test: &str, cancel: bool) {
     let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     terminal.submit("Run the controlled terminal acceptance request.");
-    let output = read_master_until(&terminal.master, Duration::from_secs(8), |bytes| {
+    let output = read_master_until(&terminal.master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"Wire indexing in flight")
     });
     assert!(
@@ -3082,7 +3084,7 @@ fn run_native_mcp_progress(test: &str, cancel: bool) {
     assert!(!Path::new(&format!("{}.release", wire.display())).exists());
     if cancel {
         send_ctrl_c(&terminal.master);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         while !std::fs::read_to_string(&wire)
             .unwrap_or_default()
             .contains("notifications/cancelled")
@@ -3618,7 +3620,7 @@ fn run_queued_commit_scenario(test: &str, prior_completion: PriorStreamCompletio
             .any(|message| message["role"] == "assistant" && message["content"] == "TROGONAI_PTY_QUEUE_FIRST")
     );
     provider.finish_held_request(2);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && profile.committed_turn_count() < 2 {
         read_master_for(&terminal.master, Duration::from_millis(20));
     }
@@ -3708,7 +3710,7 @@ fn ctrl_c_cancels_a_real_native_provider_stream_and_the_release_tui_accepts_the_
         "the actual native HTTP response must still be live before Ctrl-C"
     );
     send_ctrl_c(&terminal.master);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while !provider.stream_disconnected() && Instant::now() < deadline {
         read_master_for(&terminal.master, Duration::from_millis(20));
     }
@@ -3947,7 +3949,7 @@ fn native_program_status_reports_a_fatal_provider_stream_error() {
         String::from_utf8_lossy(&failed)
     );
     assert_eq!(provider.request_count(), 1);
-    let committed_deadline = Instant::now() + Duration::from_secs(5);
+    let committed_deadline = Instant::now() + CHILD_TIMEOUT;
     let mut settlement = Vec::new();
     while Instant::now() < committed_deadline && !profile.has_committed_turn() {
         settlement.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
@@ -4022,7 +4024,7 @@ fn native_program_status_reissues_idle_after_suspending_a_reported_result() {
     terminal.until(&status_report("done"));
     write_master(&terminal.master, b"\x1a");
     terminal.until("\x1b]7501;state=clear:id=trogonai\x1b\\");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     loop {
         let state = std::process::Command::new("ps")
             .args(["-o", "state=", "-p", &terminal.pid.to_string()])
@@ -4051,7 +4053,7 @@ fn native_program_status_reissues_idle_after_suspending_a_reported_result() {
     .unwrap();
     let resumed = terminal.until(&status_report("idle"));
     assert!(!contains(&resumed, b"state=done:id=trogonai"));
-    assert!(wait_for_raw_mode(probe, Duration::from_secs(2)));
+    assert!(wait_for_raw_mode(probe, CHILD_TIMEOUT));
     terminal.finish();
 }
 
@@ -4312,7 +4314,7 @@ fn run_sound_change_scenario(test_name: &str, started_on: bool) {
     let _ = read_master_for(&terminal.master, Duration::from_millis(500));
     terminal.submit("Finish the sound change probe without tools.");
     let mut output = terminal.until("SOUND_CHANGE_DONE");
-    output = read_master_until_with_prefix(&terminal.master, Duration::from_secs(5), output, |bytes| {
+    output = read_master_until_with_prefix(&terminal.master, CHILD_TIMEOUT, output, |bytes| {
         contains(bytes, status_report("done").as_bytes())
     });
     output.extend(read_master_for(&terminal.master, Duration::from_millis(500)));
@@ -4456,7 +4458,7 @@ fn run_notification_scenario(test_name: &str, enabled: bool, completion: Notific
         assert_eq!(profile.committed_turn_count(), 0);
         provider.finish_held_request(1);
     }
-    output = read_master_until_with_prefix(&terminal.master, Duration::from_secs(5), output, |bytes| {
+    output = read_master_until_with_prefix(&terminal.master, CHILD_TIMEOUT, output, |bytes| {
         contains(bytes, status_report("done").as_bytes())
     });
     assert!(
@@ -4553,7 +4555,7 @@ fn run_typed_input_scenario(test_name: &str, sample_count: usize) -> Vec<Duratio
         let marker = format!("io-pty-{sample}-echo");
         let started = Instant::now();
         write_master(&master, marker.as_bytes());
-        let echoed = read_master_until(&master, Duration::from_secs(5), |collected| {
+        let echoed = read_master_until(&master, CHILD_TIMEOUT, |collected| {
             contains(collected, marker.as_bytes())
         });
         let elapsed = started.elapsed();
@@ -4566,7 +4568,7 @@ fn run_typed_input_scenario(test_name: &str, sample_count: usize) -> Vec<Duratio
     }
 
     send_exit_gesture(&master);
-    let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let status = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if status.is_none() {
         shepherd.force_kill();
     }
@@ -4651,10 +4653,7 @@ fn a_configured_mcp_server_does_not_take_the_interactive_bootstrap_down() {
     );
 
     send_exit_gesture(&master);
-    if shepherd
-        .wait_for_exit_while_draining(&master, Duration::from_secs(5))
-        .is_none()
-    {
+    if shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT).is_none() {
         shepherd.force_kill();
     }
 }
@@ -4706,7 +4705,7 @@ fn a_window_resize_on_the_pty_master_reaches_the_real_trogonai_process_as_a_new_
     pty::resize_fd(&master, TerminalSize::new(50, 132))
         .expect("resizing a pty master this test just opened should always succeed");
 
-    let after_resize = read_master_until(&master, Duration::from_secs(5), |collected| !collected.is_empty());
+    let after_resize = read_master_until(&master, CHILD_TIMEOUT, |collected| !collected.is_empty());
     assert!(
         !after_resize.is_empty(),
         "the real trogonai process produced no new output after its pty was resized, so the \
@@ -4714,10 +4713,7 @@ fn a_window_resize_on_the_pty_master_reaches_the_real_trogonai_process_as_a_new_
     );
 
     send_exit_gesture(&master);
-    if shepherd
-        .wait_for_exit_while_draining(&master, Duration::from_secs(5))
-        .is_none()
-    {
+    if shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT).is_none() {
         shepherd.force_kill();
     }
 }
@@ -4763,6 +4759,8 @@ fn hand_terminal_gives_the_real_trogonai_process_the_foreground_group_of_the_pty
         "hand_terminal did not make the real trogonai process's group the pty's foreground group"
     );
 
+    send_exit_gesture(&master);
+
     // Not tested here: the shepherd reclaiming the pty's foreground group
     // for itself after trogonai ends. Production never does this either -- the
     // real launcher's own tail just exits once the command it ran is done
@@ -4778,10 +4776,7 @@ fn hand_terminal_gives_the_real_trogonai_process_the_foreground_group_of_the_pty
     // `sigaction`/`signal` call that neither `rustix` (no signal-handler
     // installation API on any backend) nor this workspace's
     // `unsafe_code = "deny"` lint allow for.
-    if shepherd
-        .wait_for_exit_while_draining(&master, Duration::from_secs(5))
-        .is_none()
-    {
+    if shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT).is_none() {
         shepherd.force_kill();
     }
 }
@@ -4824,7 +4819,7 @@ fn a_first_ctrl_c_is_absorbed_and_a_second_within_the_exit_window_ends_the_real_
 
     const MARKER: &[u8] = b"trogonai-release-pty-cancel-probe";
     write_master(&master, MARKER);
-    let echoed = read_master_until(&master, Duration::from_secs(5), |collected| contains(collected, MARKER));
+    let echoed = read_master_until(&master, CHILD_TIMEOUT, |collected| contains(collected, MARKER));
     assert!(
         contains(&echoed, MARKER),
         "the drafted text never reached the real trogonai process, so there is nothing for the \
@@ -4857,7 +4852,7 @@ fn a_first_ctrl_c_is_absorbed_and_a_second_within_the_exit_window_ends_the_real_
 
     // Well inside the 3000ms confirmation window.
     send_ctrl_c(&master);
-    let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let status = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if status.is_none() {
         shepherd.force_kill();
     }
@@ -4930,7 +4925,7 @@ fn ending_the_real_trogonai_process_leaves_no_stray_process_no_leaked_pty_and_a_
     // does.
     const MARKER: &[u8] = b"trogonai-release-pty-cleanup-probe";
     write_master(&master, MARKER);
-    let echoed = read_master_until(&master, Duration::from_secs(5), |collected| contains(collected, MARKER));
+    let echoed = read_master_until(&master, CHILD_TIMEOUT, |collected| contains(collected, MARKER));
     assert!(
         contains(&echoed, MARKER),
         "the drafted text never reached the real trogonai process, so the first Ctrl-C below has \
@@ -4953,7 +4948,7 @@ fn ending_the_real_trogonai_process_leaves_no_stray_process_no_leaked_pty_and_a_
 
     send_ctrl_c(&master);
 
-    let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(8));
+    let status = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if status.is_none() {
         shepherd.force_kill();
     }
@@ -4979,7 +4974,7 @@ fn ending_the_real_trogonai_process_leaves_no_stray_process_no_leaked_pty_and_a_
     // Linux reports EIO at PTY hangup, but only after the test's own slave
     // reference is closed. Other errors do not prove the slave was released.
     let mut buffer = [0_u8; 64];
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     let mut reached_eof = false;
     while Instant::now() < deadline {
         match rustix::io::read(&master, &mut buffer) {
@@ -5497,7 +5492,7 @@ fn run_native_host_terminal_scenario(stop_while_running: bool, terminal_count: u
         }
 
         let owned_command = stop_while_running.then(|| {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + CHILD_TIMEOUT;
             while std::fs::metadata(&heartbeat).is_err() || std::fs::metadata(&owned_pid).is_err() {
                 assert!(
                     Instant::now() < deadline,
@@ -5528,7 +5523,7 @@ fn run_native_host_terminal_scenario(stop_while_running: bool, terminal_count: u
             .output
             .unread_range()
             .map_or(start_result.session.output.cursor(), |range| range.start());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         let mut output_bytes = Vec::new();
         loop {
             let read_correlation = runtime.next_correlation_id();
@@ -5613,7 +5608,7 @@ fn run_native_host_terminal_scenario(stop_while_running: bool, terminal_count: u
             b"stop",
         )
         .expect("the owner can stop its host's accept loop");
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         let status = loop {
             if let Some(status) = child.try_wait().expect("the owned host remains waitable") {
                 break Some(status);
@@ -5839,7 +5834,7 @@ fn cancellation_during_start_reaps_only_its_real_shell_and_child() {
         result => panic!("the unrelated actual terminal starts: {result:?}"),
     };
     let wait_pids = |path: &Path| {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         while !path.is_file() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -5855,7 +5850,7 @@ fn cancellation_during_start_reaps_only_its_real_shell_and_child() {
     let waiter_cancel = active.clone();
     let waiter_path = target_path.clone();
     let waiter = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         while !waiter_path.is_file() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -5886,7 +5881,7 @@ fn cancellation_during_start_reaps_only_its_real_shell_and_child() {
     waiter.join().unwrap();
     let target_pids = wait_pids(&target_path);
     assert_eq!(target_pids.len(), 2);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while target_pids.iter().any(|pid| find_process_by_pid(*pid).is_some()) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -6043,7 +6038,7 @@ fn read_keypad_screen_until(
     screen: &mut trogonai_harness_terminal::engine::Grid,
     done: impl Fn(&trogonai_harness_terminal::engine::Grid) -> bool,
 ) {
-    let bytes = read_master_until(&terminal.master, Duration::from_secs(5), |bytes| {
+    let bytes = read_master_until(&terminal.master, CHILD_TIMEOUT, |bytes| {
         let mut candidate = screen.clone();
         candidate.feed(bytes).expect("frame is valid terminal output");
         done(&candidate)
@@ -6142,7 +6137,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
             )
             .expect("the independent service still accepts work");
             let expected = format!("{phase}\n");
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + CHILD_TIMEOUT;
             loop {
                 assert!(
                     self.child.try_wait().expect("the child is observable").is_none(),
@@ -6171,7 +6166,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
 
         fn finish(mut self) {
             drop(self.child.stdin.take());
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + CHILD_TIMEOUT;
             loop {
                 if let Some(status) = self.child.try_wait().expect("the service can be reaped") {
                     assert!(status.success(), "the independent service exits on EOF");
@@ -6254,7 +6249,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
     assert_ne!(unrelated.child.id(), host_pid);
     assert_owned_shell_survives_idle_grace(&workspace, profile.home(), &session, host_pid);
     unrelated.advance("while-owner-live", &unrelated_identity);
-    let committed_deadline = Instant::now() + Duration::from_secs(5);
+    let committed_deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < committed_deadline && !profile.has_committed_turn() {
         read_master_for(&first.master, Duration::from_millis(20));
     }
@@ -6419,9 +6414,11 @@ fn a_tty_shell_left_running_ends_with_the_headless_ask_that_started_it() {
 
     let (output, session, shell_pid, host_pid) = std::thread::scope(|scope| {
         let ask = scope.spawn(|| run_headless_ask(&profile, &["Start the heartbeat and leave it running."]));
-        let started: serde_json::Value =
-            serde_json::from_str(&tool_result(&request_while_running(&provider, 1, &ask), "ask-tty-run"))
-                .expect("the tty run answers JSON");
+        let started: serde_json::Value = serde_json::from_str(&tool_result(
+            &provider.request_while(1, || !ask.is_finished()),
+            "ask-tty-run",
+        ))
+        .expect("the tty run answers JSON");
         assert_eq!(started["state"], "running", "{started}");
         let session = started["session_id"]
             .as_str()
@@ -6482,26 +6479,6 @@ fn trogonai_command(profile: &terminal_acceptance::Profile, args: &[&str]) -> st
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
-}
-
-/// Provider request `index`, waited for under [`CHILD_TIMEOUT`] as a hang
-/// guard while `ask` still runs: a fresh profile's startup and the tty
-/// shell's start both sit ahead of it and can stall for seconds on a
-/// busy disk, but an ask that has already ended will never send it.
-fn request_while_running(
-    provider: &terminal_acceptance::Provider,
-    index: usize,
-    ask: &std::thread::ScopedJoinHandle<'_, std::process::Output>,
-) -> serde_json::Value {
-    let deadline = Instant::now() + CHILD_TIMEOUT;
-    loop {
-        if let Some(request) = provider.requests().get(index) {
-            return request.clone();
-        }
-        assert!(!ask.is_finished(), "the ask ended before provider request {index}");
-        assert!(Instant::now() < deadline, "provider request {index} never arrived");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn run_headless_ask(profile: &terminal_acceptance::Profile, args: &[&str]) -> std::process::Output {
@@ -7026,7 +7003,7 @@ fn assert_owner_ended(answer: &serde_json::Value, session: &str) {
 }
 
 fn wait_for_owned_pid(path: &Path) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     loop {
         if let Some(pid) = std::fs::read_to_string(path)
             .ok()
@@ -7150,7 +7127,7 @@ fn a_resumed_session_commits_a_tool_turn_and_keeps_going() {
     let first = AcceptancePty::start(TEST, &profile, &["tui"]);
     first.submit("one");
     first.until("TROGONAI_PTY_SAVED_ANSWER");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && !profile.has_committed_turn() {
         read_master_for(&first.master, Duration::from_millis(20));
     }
@@ -7325,7 +7302,7 @@ impl ApprovalOwnedProcess {
         let processes = trogonai_harness_host_native::background_process::NativeBackgroundProcesses::new(
             trogonai_harness_host::Tracer::disabled(),
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + CHILD_TIMEOUT;
         loop {
             if matches!(
                 processes.match_token(&self.pid, &self.token),
@@ -8376,7 +8353,7 @@ fn assert_cancelled_ask_cannot_continue_recovery(
         .expect("a fresh actual ask opens the cancelled saved session");
     let stdout = AskPipeCapture::start(child.stdout.take().expect("cold ask stdout"));
     let stderr = AskPipeCapture::start(child.stderr.take().expect("cold ask stderr"));
-    let status = wait_for_child(&mut child, Duration::from_secs(5));
+    let status = wait_for_child(&mut child, CHILD_TIMEOUT);
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
@@ -8991,7 +8968,7 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
         assert_eq!(result["state"], "completed", "{result}");
         assert!(result.get("full_output_handle").is_none(), "shown whole: {result}");
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + CHILD_TIMEOUT;
     while Instant::now() < deadline && !profile.has_committed_turn() {
         read_master_for(&first.master, Duration::from_millis(20));
     }

@@ -11,7 +11,7 @@ use crate::processor::execution::checkpoints::corrupt_checkpoint_schedule;
 use crate::processor::execution::checkpoints::{ReconcileOutcome, ScheduleStatus};
 
 fn record(id: &str) -> ScheduleCheckpointRecord {
-    let schedule_id = ScheduleId::parse(id).unwrap();
+    let schedule_id = ScheduleId::from_recorded(id).unwrap();
     ScheduleCheckpointRecord {
         schedule_id,
         status: ScheduleStatus::Scheduled,
@@ -104,7 +104,7 @@ async fn deleted_entries_are_absent() {
     kv.enqueue_entry(Bytes::new(), 4, kv::Operation::Delete);
     let store = ScheduleCheckpointStore::new(kv);
     let loaded = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap();
     assert!(loaded.is_none());
@@ -116,7 +116,7 @@ async fn missing_entry_is_absent() {
     kv.enqueue_entry_none();
     let store = ScheduleCheckpointStore::new(kv);
     let loaded = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap();
     assert!(loaded.is_none());
@@ -136,7 +136,7 @@ async fn load_by_subject_reads_the_same_key_space() {
     let loaded = store.load_by_subject(&record.subject()).await.unwrap().unwrap();
     assert_eq!(loaded.record.schedule_id, record.schedule_id);
     assert_eq!(loaded.revision, 7);
-    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key()));
+    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key().storage_key()));
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn load_by_id_reads_the_schedule_id_key_space() {
     let loaded = store.load_by_id(&record.schedule_id).await.unwrap().unwrap();
 
     assert_eq!(loaded.record.schedule_id, record.schedule_id);
-    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key()));
+    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key().storage_key()));
 }
 
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn list_skips_failure_and_non_checkpoint_keys() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
     kv.set_keys_result(Ok(vec![
-        format!("v1.{}", record.key()),
+        format!("v1.{}", record.key().storage_key()),
         "failure.v1.STREAM.7".to_string(),
     ]));
     kv.enqueue_get_some(Bytes::from(encode_checkpoint_record(&record).unwrap()));
@@ -214,14 +214,14 @@ async fn list_skips_failure_and_non_checkpoint_keys() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].schedule_id, record.schedule_id);
     // Only the checkpoint key triggers a value read.
-    assert_eq!(kv.get_calls(), vec![format!("v1.{}", record.key())]);
+    assert_eq!(kv.get_calls(), vec![format!("v1.{}", record.key().storage_key())]);
 }
 
 #[tokio::test]
 async fn list_skips_corrupt_checkpoint_records() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
-    let healthy_key = format!("v1.{}", record.key());
+    let healthy_key = format!("v1.{}", record.key().storage_key());
     kv.set_keys_result(Ok(vec!["v1.corrupt".to_string(), healthy_key.clone()]));
     kv.enqueue_get_some(Bytes::from_static(b"not proto"));
     kv.enqueue_get_some(Bytes::from(encode_checkpoint_record(&record).unwrap()));
@@ -275,7 +275,7 @@ async fn backend_errors_are_transient() {
     kv.enqueue_entry_error(kv::EntryErrorKind::Other);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
     assert!(error.is_transient());
@@ -287,7 +287,7 @@ async fn invalid_key_backend_errors_are_permanent() {
     kv.enqueue_entry_error(kv::EntryErrorKind::InvalidKey);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 
@@ -317,7 +317,7 @@ async fn corrupt_stored_bytes_are_a_codec_error() {
     kv.enqueue_entry(Bytes::from_static(b"not proto"), 1, kv::Operation::Put);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
     assert!(!error.is_transient());
@@ -332,7 +332,7 @@ async fn corrupt_stored_bytes_capture_watermark_when_envelope_parses() {
     kv.enqueue_entry(Bytes::from(corrupt), 1, kv::Operation::Put);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 
@@ -360,7 +360,7 @@ async fn backend_errors_have_no_corrupt_revision() {
     kv.enqueue_entry_error(kv::EntryErrorKind::Other);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 
@@ -373,7 +373,7 @@ async fn backend_errors_have_no_corrupt_revision() {
 async fn list_skips_checkpoint_keys_without_values() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
-    kv.set_keys_result(Ok(vec![format!("v1.{}", record.key())]));
+    kv.set_keys_result(Ok(vec![format!("v1.{}", record.key().storage_key())]));
     kv.enqueue_get_none();
     let store = ScheduleCheckpointStore::new(kv);
 

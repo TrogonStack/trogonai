@@ -88,7 +88,7 @@ impl StreamAppend<ScheduleId> for EventStore {
         let stream_id = request.stream_id;
         let projected_events = request.events.clone();
         let outcome = self.inner.append_stream(request).await.map_err(SchedulerError::from)?;
-        let stream_id = stream_id.to_string();
+        let storage_key = stream_id.storage_key();
 
         // The append is the source of truth and has committed. The KV read model
         // is a derived projection, so a projection failure must NOT turn a durable
@@ -97,7 +97,7 @@ impl StreamAppend<ScheduleId> for EventStore {
         // idempotent). Surface the failure loudly for observability instead.
         if let Err(source) = project_appended_events(
             &self.schedules_bucket,
-            stream_id.as_str(),
+            storage_key.as_str(),
             projected_events.as_slice(),
             outcome.stream_position,
         )

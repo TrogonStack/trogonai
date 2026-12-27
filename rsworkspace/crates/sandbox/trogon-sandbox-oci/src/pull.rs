@@ -13,7 +13,10 @@ use crate::limited_writer::LimitedWriter;
 use crate::media_types::manifest_artifact_type;
 use crate::references::digest_reference;
 use crate::transport::BoundedRegistry;
-use crate::{ArtifactPullLimits, Layer, ManifestSummary, OciClient, OciError, PulledArtifact, artifact_type_label};
+use crate::{
+    ArtifactManifest, ArtifactPullLimits, Layer, ManifestSummary, OciClient, OciError, PulledArtifact,
+    artifact_type_label,
+};
 
 impl OciClient {
     /// Pulls an artifact and verifies the manifest and every layer against their digests.
@@ -143,6 +146,12 @@ impl OciClient {
     /// Reads the manifest of an artifact without downloading its layers.
     #[instrument(skip(self), fields(registry = %target.registry, repository = %target.repository, digest = %target.digest))]
     pub async fn head_manifest(&self, target: &OciArtifactRef) -> Result<ManifestSummary, OciError> {
+        Ok(self.read_manifest(target).await?.summary().clone())
+    }
+
+    /// Reads an artifact manifest once so its annotations and layers can be used without another manifest read.
+    #[instrument(skip(self), fields(registry = %target.registry, repository = %target.repository, digest = %target.digest))]
+    pub async fn read_manifest(&self, target: &OciArtifactRef) -> Result<ArtifactManifest, OciError> {
         let reference = digest_reference(target)?;
         let mut transport = self.transport(
             &reference,
@@ -153,7 +162,57 @@ impl OciClient {
         let manifest: OciImageManifest =
             serde_json::from_slice(&raw).map_err(|_| OciError::Layout("invalid artifact manifest".into()))?;
         let artifact_type = requested_artifact_type(&manifest, target)?;
-        manifest_summary_from(&manifest, digest, artifact_type)
+        let summary = manifest_summary_from(&manifest, digest, artifact_type)?;
+        Ok(ArtifactManifest::new(target.clone(), summary, manifest.layers))
+    }
+
+    /// Pulls one layer of a manifest read by [`Self::read_manifest`], without reading the manifest again.
+    #[instrument(skip(self, manifest), fields(registry = %manifest.target().registry, repository = %manifest.target().repository, digest = %manifest.target().digest))]
+    pub async fn pull_layer(&self, manifest: &ArtifactManifest, index: usize) -> Result<Layer, OciError> {
+        let target = manifest.target();
+        let descriptor = manifest
+            .layer(index)
+            .ok_or_else(|| OciError::Layout(format!("artifact layer {index} is missing")))?;
+        let started = Instant::now();
+        let result = self.pull_layer_inner(target, descriptor).await;
+        if let Some(metrics) = &self.metrics {
+            let pull_bytes = result.as_ref().map_or(0, |layer| layer.data.len() as u64);
+            let artifact_type = artifact_type_label(target.artifact_type);
+            metrics
+                .pull_bytes_total
+                .with_label_values(&[target.registry.as_str(), artifact_type])
+                .inc_by(pull_bytes);
+            metrics
+                .pull_duration_seconds
+                .with_label_values(&[target.registry.as_str(), artifact_type])
+                .observe(started.elapsed().as_secs_f64());
+        }
+        result
+    }
+
+    async fn pull_layer_inner(
+        &self,
+        target: &OciArtifactRef,
+        descriptor: &oci_client::manifest::OciDescriptor,
+    ) -> Result<Layer, OciError> {
+        if has_foreign_urls(descriptor) {
+            return Err(OciError::Config("foreign OCI artifact URLs are not supported".into()));
+        }
+        descriptor_size(descriptor)?;
+        let reference = digest_reference(target)?;
+        let auth = self.registry_auth(&target.registry)?;
+        self.inner()
+            .store_auth_if_needed(reference.resolve_registry(), &auth)
+            .await;
+        self.inner().auth(&reference, &auth, RegistryOperation::Pull).await?;
+        let mut data = Vec::new();
+        self.inner().pull_blob(&reference, descriptor, &mut data).await?;
+        verify_sha256(&data, &descriptor.digest)?;
+        Ok(Layer {
+            data,
+            media_type: descriptor.media_type.clone(),
+            annotations: descriptor.annotations.clone().unwrap_or_default(),
+        })
     }
 }
 

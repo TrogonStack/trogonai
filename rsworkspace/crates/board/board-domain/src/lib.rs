@@ -50,6 +50,7 @@ mod connector_key;
 mod connector_source_binding;
 mod connector_source_change;
 mod constants;
+mod definition_id;
 mod external_channel;
 pub use connector_key::{ConnectorKey, ConnectorKeyError};
 pub use connector_source_binding::ConnectorSourceBinding;

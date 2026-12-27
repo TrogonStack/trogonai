@@ -4,6 +4,7 @@ use trogon_nats::jetstream::{JetStreamKvGet, JetStreamKvKeys};
 
 use crate::{constants::SCHEDULES_CHECKPOINT_KEY, error::SchedulerError};
 
+use super::ScheduleId;
 use super::decode::decode_schedule;
 use super::read_model::Schedule;
 
@@ -52,7 +53,7 @@ where
         // One corrupt entry must not suppress every other schedule in the listing.
         // Skip it with a warning; catch-up rebuilds the read model on restart.
         match decode_schedule(&value) {
-            Ok(job) if job.id == key => jobs.push(job),
+            Ok(job) if ScheduleId::parse(&job.id).is_ok_and(|id| id.storage_key() == key) => jobs.push(job),
             Ok(_) => tracing::warn!(%key, "skipping projected schedule with a mismatched identifier"),
             Err(source) => {
                 tracing::warn!(%key, %source, "skipping unreadable projected schedule entry during list");

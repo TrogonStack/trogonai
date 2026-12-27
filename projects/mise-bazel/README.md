@@ -58,8 +58,8 @@ the last segment of the tool name, so `github:open-telemetry/weaver` provides
 `weaver`. A `filter_bins` option names it instead with its first entry, and an
 `exe` option overrides both.
 
-The Rust toolchain supports macOS ARM64 and Linux x86-64 hosts. Each target
-in the rust entry's `targets` option, such as
+The Rust toolchain supports macOS ARM64 and Linux ARM64 and x86-64 hosts. Each
+target in the rust entry's `targets` option, such as
 `rust = { version = "...", targets = "wasm32-unknown-unknown" }`, also gets
 `@mise_rust//:rust_toolchain_<target>`, which compiles for that target on the
 host. Register it next to `@mise_rust//:rust_toolchain`. Only

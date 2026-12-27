@@ -4,6 +4,7 @@ use crate::test_support::Server;
 #[cfg(feature = "test-support")]
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 use board_domain::issue::{IssueStatus, NewIssue};
+use board_domain::tenant_definitions::constants::{BUG_ID, PRIORITY_ID, URGENT_ID};
 #[cfg(feature = "test-support")]
 use board_domain::transfer_process::RecordTransferProgress;
 #[cfg(feature = "test-support")]
@@ -455,7 +456,6 @@ async fn concurrent_starts_append_one_lock_receipt() {
 
 #[test]
 fn tenant_catalog_ids_are_required_on_replayed_assignments() {
-    use board_domain::tenant_definitions::constants::{BUG_ID, PRIORITY_ID, URGENT_ID};
     let decode = |issue_type: &str, field: &str, value: FieldValue| {
         assignments_from_proto(&assignments_to_proto(&Assignments {
             issue_type: Some(issue_type.into()),

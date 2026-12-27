@@ -10,7 +10,9 @@ from uuid import uuid4
 import pytest
 
 from durable_nats_sdk import (
+    OBJECT_COORDINATION_CAPABILITY,
     OBJECT_INVOKE_CAPABILITY,
+    ActorAddress,
     ActorClient,
     ActorContext,
     ActorInvocationConflictError,
@@ -24,6 +26,124 @@ from durable_nats_sdk.network import NatsNetwork, ServerError, discover_engine
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)
+
+
+async def test_parent_wakes_and_inspection_agrees_over_both_transports(live_engine: Any) -> None:
+    origin = f"coordination-{uuid4()}"
+    network = await NatsNetwork.connect(live_engine.nats_url, origin=origin)
+    try:
+        assert OBJECT_COORDINATION_CAPABILITY in (await discover_engine(network)).capabilities
+        async with await Client.connect(
+            live_engine.nats_url, live_engine.http_url, group=origin
+        ) as client:
+            native = ActorClient(network, "assistant")
+            actor = client.actor("assistant")
+            for key in ("connect", "nats"):
+                parent = client.actor_worker("assistant", 0)
+                payment = ActorWorker(network, "payment", 0)
+                if key == "nats":
+                    parent = ActorWorker(network, "assistant", 0)
+                    payment = client.actor_worker("payment", 0)
+
+                async def handle(ctx: ActorContext[int], _value: Any) -> Any:
+                    if ctx.invocation_id == "later":
+                        return "next"
+                    child = await ctx.call_actor(
+                        target_name="payment", target_key=ctx.key, method="pay",
+                        input=7, child_invocation_id="refund",
+                    )
+                    if not ctx.checkpoint_index:
+                        await ctx.checkpoint("submitted")
+                        await ctx.steer("receipt requested")
+                    settled = await ctx.wait_for_child(child)
+                    return [settled.status, settled.result, ctx.steering]
+
+                parent.register("chat", handle)
+                payment.register("pay", lambda ctx, amount: amount)
+                assert (await actor.inspect(key)).entries == ()
+                await native.submit(key, "chat", "private", invocation_id="first", max_attempts=1)
+                await actor.submit(key, "chat", None, invocation_id="later")
+                waiting = await parent.run_once()
+                assert waiting.child == ActorAddress("payment", key, "refund")
+                assert await parent.run_once() is None
+                with pytest.raises(ServerError, match="not_suspended"):
+                    await native.resume(key, "first", wait_id="refund")
+                page = await actor.inspect(key, limit=1)
+                assert page == await native.inspect(key, limit=1)
+                assert page.entries[0].child == waiting.child
+                assert page.entries[0].status == "suspended" and page.next_sequence == 1
+                rest = await native.inspect(key, after_sequence=page.next_sequence)
+                assert rest.entries[0].attempt == 0 and rest.next_sequence is None
+                assert (await payment.run_once()).status == "succeeded"
+                completed = await parent.run_once()
+                assert completed.attempt == 1
+                assert completed.result == ["succeeded", 7, "receipt requested"]
+                assert (await parent.run_once()).result == "next"
+                assert await payment.run_once() is None
+    finally:
+        await network.close()
+
+
+async def test_steering_redelivery_over_nats_and_connect(live_engine: Any) -> None:
+    origin = f"steering-{uuid4()}"
+    network = await NatsNetwork.connect(live_engine.nats_url, origin=origin)
+    try:
+        async with await Client.connect(
+            live_engine.nats_url, live_engine.http_url, group=origin
+        ) as client:
+            native = ActorClient(network, "assistant")
+            actor = client.actor("assistant")
+            await actor.submit("a", "chat", None, invocation_id="first", max_attempts=2)
+            await native.submit("a", "chat", None, invocation_id="later")
+            reads = []
+
+            async def interrupted(ctx: ActorContext[int], _value: Any) -> None:
+                await actor.steer("a", "first", "short", instruction_id="one")
+                await ctx.steer("urgent", instruction_id="two")
+                reads.append(await ctx.read_steering())
+                raise asyncio.CancelledError()
+
+            async def recover(ctx: ActorContext[int], _value: Any) -> str:
+                if ctx.invocation_id == "later":
+                    return "next"
+                if not ctx.checkpoint_index:
+                    await native.steer("a", "first", "short", instruction_id="one")
+                    reads.append(await ctx.read_steering())
+                    await ctx.steer("confirm", instruction_id="three")
+                    await ctx.checkpoint("saved")
+                    reads.append(await ctx.read_steering())
+                    await native.steer("a", "first", "correct", instruction_id="four")
+                    return "discard"
+                reads.append(await ctx.read_steering())
+                await ctx.checkpoint("committed")
+                reads.append(await ctx.read_steering())
+                return ctx.progress
+
+            first = ActorWorker(network, "assistant", 0, lease_ms=1000)
+            first.register("chat", interrupted)
+            with pytest.raises(asyncio.CancelledError):
+                await first.run_once()
+            async with asyncio.timeout(10):
+                while (await actor.get("a", "first")).status == "running":
+                    await asyncio.sleep(0.05)
+            current, later = (await actor.inspect("a")).entries
+            assert (current.lease_expirations, current.pending_instructions, later.attempt) == (1, 2, 0)
+            worker = client.actor_worker("assistant", 0)
+            worker.register("chat", recover)
+            raced = await worker.run_once()
+            assert (raced.status, raced.attempt, raced.checkpoint_index) == ("queued", 2, 1)
+            assert (await native.inspect("a")).entries[0].pending_instructions == 2
+            done = await worker.run_once()
+            assert (done.attempt, done.result) == (2, "committed")
+            assert reads[0] == reads[1] and reads[-1] == ()
+            assert [[item.sequence for item in batch] for batch in reads] == [
+                [1, 2], [1, 2], [3], [3, 4], [],
+            ]
+            assert [item.instruction for item in reads[3]] == ["confirm", "correct"]
+            assert (await actor.inspect("a")).entries[0].pending_instructions == 0
+            assert (await worker.run_once()).result == "next"
+    finally:
+        await network.close()
 
 
 async def test_named_wait_resume_over_connect_and_nats(live_engine: Any) -> None:
