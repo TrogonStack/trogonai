@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import type { DashboardFeature } from '../../lib/dashboard-features.ts';
 import { boardGateway } from '../board-gateway.ts';
+import { loadDashboardFeatures } from '../dashboard-features.ts';
 import { providerConsole } from '../provider-console.ts';
 
 const dist = process.env.TROGONAI_CONSOLE_TEST_DIST;
@@ -46,6 +47,8 @@ assert(
   chunks.some(({ feature }) => feature === 'workflows'),
   'Missing Workflows route chunk',
 );
+// The packaged server must be able to load its configuration before any deployment overrides.
+loadDashboardFeatures();
 const cases = [new Set<DashboardFeature>(), new Set<DashboardFeature>(['provider-settings', 'board'])];
 for (let mask = 0; mask < 2 ** optional.length; ++mask) {
   cases.push(new Set<DashboardFeature>(['provider-settings', ...optional.filter((_, index) => mask & (1 << index))]));

@@ -454,8 +454,7 @@
           "properties": {
             "name": {
               "enum": [
-                "TROGONAI_CONSOLE_AUTH_MODE",
-                "TROGONAI_CONSOLE_LOGOUT_PATH"
+                "TROGONAI_CONSOLE_AUTH_MODE"
               ]
             }
           }

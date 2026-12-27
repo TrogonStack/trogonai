@@ -726,31 +726,6 @@ it('forwards the proxy bearer only on allowed protected requests and the binding
   }
 });
 
-it('routes a same-origin sign-out only to the configured oauth2-proxy endpoint', async () => {
-  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
-  const options = {
-    features,
-    dist,
-    origin: proxyOrigin,
-    relayPort: await listen(relay),
-    authMode: 'trusted-proxy' as const,
-    logoutPath: '/oauth2/sign_out',
-  };
-  const call = client(await listen(providerConsole(options)), proxyOrigin);
-  const headers = { authorization, 'sec-fetch-site': 'same-origin' };
-  expect(await call('GET', '/oauth/logout', headers)).toMatchObject({
-    status: 303,
-    headers: { location: '/oauth2/sign_out', 'cache-control': 'no-store' },
-  });
-  expect((await call('GET', '/oauth/logout?rd=https://other.example', headers)).status).toBe(404);
-  expect((await call('GET', '/oauth/logout', { authorization, 'sec-fetch-site': 'cross-site' })).status).toBe(403);
-  expect((await call('GET', '/oauth/logout', { ...headers, origin })).status).toBe(403);
-  expect((await call('POST', '/oauth/logout', { ...headers, origin: proxyOrigin })).status).toBe(404);
-  expect(() => providerConsole({ ...options, logoutPath: '//other.example' })).toThrow(/logout/i);
-  expect(() => providerConsole({ ...options, origin, authMode: 'oidc' })).toThrow(/logout/i);
-  expect(relay).not.toHaveBeenCalled();
-});
-
 it('fails closed on missing or ambiguous proxy credentials, incorrect origins and unrecognized routes', async () => {
   const relay = vi.fn((_req, res) => res.writeHead(204).end());
   const call = await consoleClient(await listen(relay), 'trusted-proxy');

@@ -70,11 +70,29 @@ Keep `ingress.enabled` false for Keycloak. Route the public host through
 your HTTPS ingress to the `http` port of the Console ClusterIP Service.
 Restrict access to the Service to that ingress.
 
-The Console checks `/oauth/logout`, but oauth2-proxy handles
-`/oauth2/sign_out` directly. Before exposing the Service, configure your
-ingress to return `403` on that path unless the request is a GET with no
-query string, `Sec-Fetch-Site: same-origin` and, when present, an `Origin`
-matching `console.publicUrl`. Preserve the browser's headers.
+The browser signs out at `/oauth/logout`. Allow only a same-origin GET
+without a query string and forward it internally to `/oauth2/sign_out`.
+Block direct requests to both `/oauth2/sign_out` and `/oauth2/sign_in`.
+Both can clear the session cookie before the Console sees the request.
+The sign-in form at `/` uses `/oauth2/start`.
+
+For an existing NGINX ingress, add these locations to the Console host's
+HTTPS server. Adjust the origin and Service name for your release. Keep the
+usual route for all other traffic, including the callback and WebSockets.
+
+```nginx
+location ^~ /oauth2/sign_ { return 403; }
+
+location = /oauth/logout {
+    if ($request_method != GET) { return 403; }
+    if ($request_uri != /oauth/logout) { return 403; }
+    if ($http_sec_fetch_site != same-origin) { return 403; }
+    if ($http_origin !~ "^(https://console[.]example[.]com)?$") { return 403; }
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Auth-Request-Redirect /;
+    proxy_pass http://console-trogonai-console.console.svc.cluster.local/oauth2/sign_out;
+}
+```
 
 ### Use a custom proxy
 
@@ -246,11 +264,12 @@ policies must allow the pod to reach the issuer, NATS and the Board Service.
 1. Open an authorized board and a worker terminal. A Board `401` calls for
    checking the issuer, audience and authorized party. Verify the same
    account cannot read a board or project without a grant.
-1. Open `https://console.example.com/oauth2/sign_out` directly from the
-   address bar. Expect `403` and confirm the session still works.
+1. Open `/oauth/logout`, `/oauth2/sign_out` and `/oauth2/sign_in` directly
+   from the address bar. Expect `403` each time and confirm the session
+   still works.
 1. Sign out from the Console and check that `/auth/session` returns `401`
-   again. The Console sends the browser to `/oauth2/sign_out` to clear the
-   proxy cookie. The Keycloak SSO session remains active. Sign out of
+   again. The proxy clears its cookie and redirects the browser to `/`.
+   The Keycloak SSO session remains active. Sign out of
    Keycloak separately before leaving a shared computer.
 
 ## Operate and upgrade

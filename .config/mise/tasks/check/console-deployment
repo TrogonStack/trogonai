@@ -43,7 +43,6 @@ assert_manifest '
   .template.spec.containers[0].image ==
     "registry.example.invalid/auth-proxy:v1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" and
   (.template.spec.containers[0].args | join(" ")) == "--config=/etc/auth-proxy/config.yaml" and
-  ([.template.spec.containers[1].env[] | select(.name == "TROGONAI_CONSOLE_LOGOUT_PATH")] | length) == 0 and
   .template.spec.containers[0].readinessProbe.httpGet.path == "/ping")
 ' "${work}/default.yaml"
 
@@ -130,7 +129,6 @@ assert_manifest '
   ([.[] | select(has("ports")) | .name] | join(",")) == "auth-proxy" and
   .[0].ports[0].containerPort == 4418 and .[0].ports[0].name == "http" and
   (.[2].args | join(" ") | contains("--issuer https://id.example.invalid/realms/test --auth-mode trusted-proxy --proxy-audience console-ci ")) and
-  (.[1].env[] | select(.name == "TROGONAI_CONSOLE_LOGOUT_PATH") | .value == "/oauth2/sign_out") and
   (.[0] | has("envFrom") == false) and
   ([.[0].env[].name] | join(",")) == "OAUTH2_PROXY_CLIENT_SECRET,OAUTH2_PROXY_COOKIE_SECRET" and
   ([.[0].env[] | select(.valueFrom.secretKeyRef.name == "console-auth-proxy" and .valueFrom.secretKeyRef.key == .name)] | length) == 2)
@@ -274,7 +272,6 @@ reject_values --set-string relay.nats.credentialsSecret.name= --set-string natsT
   --set-string natsTLS.mountPath=relative/nats-tls
 reject_values --set-string relay.providerOAuth.existingSecret=existing --set-string relay.providerOAuth.mountPath=relative
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string 'extraEnv[0].value=oidc'
-reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_LOGOUT_PATH' --set-string 'extraEnv[0].value=/'
 keycloak=(-f "${chart}/values.example.yaml" --set-json 'authProxy.args=[]')
 helm template ci "${chart}" -f "${values}" "${keycloak[@]}" > /dev/null
 reject_values "${keycloak[@]}" --set ingress.enabled=true --set-string ingress.host=console.example.com

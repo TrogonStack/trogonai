@@ -40,7 +40,6 @@ async function start() {
     origin,
     relayPort,
     authMode,
-    logoutPath: process.env.TROGONAI_CONSOLE_LOGOUT_PATH,
     boardUpstream: board,
     workflowUpstream: process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),

@@ -134,10 +134,6 @@ spec:
             # extraEnvFrom cannot change it.
             - name: TROGONAI_CONSOLE_AUTH_MODE
               value: trusted-proxy
-            {{- if .Values.authProxy.keycloak.enabled }}
-            - name: TROGONAI_CONSOLE_LOGOUT_PATH
-              value: /oauth2/sign_out
-            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

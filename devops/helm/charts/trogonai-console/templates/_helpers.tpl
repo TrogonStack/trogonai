@@ -60,7 +60,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $proxy := .Values.authProxy -}}
 {{- $oidc := .Values.relay.oidc -}}
 {{- if .Values.ingress.enabled -}}
-{{- fail "Keycloak requires ingress.enabled=false and an HTTPS ingress that restricts /oauth2/sign_out to same-origin GET requests" -}}
+{{- fail "Keycloak requires ingress.enabled=false. Block /oauth2/sign_in and /oauth2/sign_out at your HTTPS ingress and route only same-origin GET /oauth/logout to /oauth2/sign_out internally." -}}
 {{- end -}}
 {{- if or $proxy.command $proxy.args $proxy.env $proxy.envFrom -}}
 {{- fail "authProxy.keycloak manages the oauth2-proxy command, args, env and envFrom" -}}

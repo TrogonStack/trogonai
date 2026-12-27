@@ -41,5 +41,6 @@ authProxy:
     existingSecret: console-auth-proxy
     clientRole: console-user
 ingress:
-  # Your HTTPS ingress must restrict /oauth2/sign_out to same-origin GET requests.
+  # Block /oauth2/sign_in and /oauth2/sign_out at your HTTPS ingress.
+  # Route only same-origin GET /oauth/logout to /oauth2/sign_out internally.
   enabled: false
