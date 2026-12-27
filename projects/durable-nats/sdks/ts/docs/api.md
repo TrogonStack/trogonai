@@ -955,8 +955,10 @@ result type come from the definition.
 
 ### `*ctx.beginStep(fn, ...args): Generator<BeginRunEffect, Future<T>, unknown>`
 
-Starts a local child and returns a `Future<T>`. On replay, a stored
-rejection throws at `yield* ctx.beginStep(...)`.
+Starts a local child and returns a `Future<T>`. If the child fails during
+this attempt, `yield* ctx.awaitFuture(future)` throws the error. On replay,
+`yield* ctx.beginStep(...)` throws the stored rejection before it returns a
+future. To handle either case, put both calls in the same `try` block.
 
 ### `*ctx.beginRpc(fn, ...args): Generator<BeginRpcEffect, Future<T>, unknown>`
 
