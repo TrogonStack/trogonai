@@ -46,19 +46,23 @@ pub(super) struct Oidc {
 
 /// Build the public-client settings used by the hosted and single-owner Consoles.
 pub fn direct_oidc_config(issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
-    SignInRequirements::default().oidc_config(issuer, client_id, origin)
+    direct_oidc_config_with_requirements(issuer, client_id, origin, &SignInRequirements::default())
 }
 
-impl SignInRequirements {
-    pub fn oidc_config(&self, issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
-        let scopes: &[&str] = if self.require_verified_email {
-            &constants::EMAIL_SCOPES
-        } else {
-            &constants::SCOPES
-        };
-        DirectOidcConfig::try_new(issuer, client_id, callback_url(origin)?.as_str(), None, scopes)
-            .map_err(|_| OidcError::Configuration)
-    }
+/// Request only the scopes needed for the configured sign-in requirements.
+pub fn direct_oidc_config_with_requirements(
+    issuer: &str,
+    client_id: &str,
+    origin: &str,
+    requirements: &SignInRequirements,
+) -> Result<DirectOidcConfig, OidcError> {
+    let scopes: &[&str] = if requirements.require_verified_email {
+        &constants::EMAIL_SCOPES
+    } else {
+        &constants::SCOPES
+    };
+    DirectOidcConfig::try_new(issuer, client_id, callback_url(origin)?.as_str(), None, scopes)
+        .map_err(|_| OidcError::Configuration)
 }
 
 fn transport() -> otlp_reqwest::ClientBuilder {
@@ -186,11 +190,16 @@ impl Oidc {
             .map_err(map_login_error)?;
         let token = response.id_token.ok_or(OidcError::Rejected)?;
         let token = token.expose_secret();
-        let claims = self
+        let requirements = match &self.policy {
+            SignInPolicy::Tenant(requirements) => requirements,
+            SignInPolicy::Owner(_) => &SignInRequirements::default(),
+        };
+        let verified_token = self
             .client
-            .verify_id_token(token, &attempt)
+            .verify_id_token_with_requirements(token, &attempt, requirements)
             .await
             .map_err(map_login_error)?;
+        let claims = verified_token.claims();
         // The services this credential is sent to verify it with the callout
         // rules, so a token they would refuse must not open a session.
         let jwks = self.client.fetch_jwks_json().await.map_err(map_login_error)?;
@@ -219,12 +228,7 @@ impl Oidc {
         {
             return Err(OidcError::Rejected);
         }
-        if let SignInPolicy::Tenant(requirements) = &self.policy
-            && !requirements.allows(&claims)
-        {
-            return Err(OidcError::Rejected);
-        }
-        let expiry = login_deadline(&claims, SystemTime::now())?;
+        let expiry = login_deadline(claims, SystemTime::now())?;
         Ok((person, expiry, Credential::new(token.to_owned())))
     }
 }

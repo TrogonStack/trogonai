@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
 use trogon_oidc::{AuthConfig, TokenHeader};
-use trogon_provider_gateway::console_identity::{RequiredClaim, SignInRequirements};
+use trogon_provider_gateway::console_identity::{
+    RequiredClaim, SignInRequirements, direct_oidc_config_with_requirements,
+};
 
 use crate::console::ConsoleError;
 
@@ -29,7 +31,7 @@ pub(crate) struct ConsoleAuthArgs {
     /// Public OIDC client for login managed by the Console.
     #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
     client_id: Option<String>,
-    /// Match an additional ID-token claim by exact string or string array membership.
+    /// Match a top-level ID-token claim by exact string or string array membership.
     #[arg(
         long,
         value_name = "NAME=VALUE",
@@ -61,10 +63,11 @@ impl ConsoleAuthArgs {
             self.client_id.as_deref(),
             self.proxy_audience.as_deref(),
         ) {
-            (ConsoleAuthMode::DirectOidc, Some(client), None) => requirements
-                .oidc_config(issuer, client, origin)
-                .map(AuthConfig::from)
-                .map_err(|_| ConsoleError::Configuration),
+            (ConsoleAuthMode::DirectOidc, Some(client), None) => {
+                direct_oidc_config_with_requirements(issuer, client, origin, &requirements)
+                    .map(AuthConfig::from)
+                    .map_err(|_| ConsoleError::Configuration)
+            }
             (ConsoleAuthMode::TrustedProxy, None, Some(audience)) => {
                 AuthConfig::trusted_proxy(issuer, audience, TokenHeader::Authorization.as_str(), ["127.0.0.1/32"])
                     .map_err(|_| ConsoleError::Configuration)

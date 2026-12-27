@@ -13,7 +13,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, header};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
-use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError, SignInRequirements};
+use trogon_provider_gateway::console_identity::{
+    ConsoleIdentity, OidcError, SignInRequirements, direct_oidc_config, direct_oidc_config_with_requirements,
+};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
@@ -191,7 +193,7 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
         required_claim: Some("groups=console-member".parse().unwrap()),
         require_verified_email: true,
     };
-    let config = requirements.oidc_config(&service.issuer, CLIENT, CONSOLE).unwrap();
+    let config = direct_oidc_config_with_requirements(&service.issuer, CLIENT, CONSOLE, &requirements).unwrap();
     let (console, _) = tokio::join!(
         ConsoleIdentity::discover_with_config(&config, CONSOLE, &tenant, requirements, Some(service.ca.as_bytes())),
         service.respond(
@@ -234,6 +236,38 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
     ] {
         assert!(matches!(login(patch).await, Err(OidcError::Rejected)));
     }
+}
+
+#[tokio::test]
+async fn sign_in_can_require_a_standard_authentication_method_without_email() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    let requirements = SignInRequirements {
+        required_claim: Some("amr=otp".parse().unwrap()),
+        require_verified_email: false,
+    };
+    let config = direct_oidc_config(&service.issuer, CLIENT, CONSOLE).unwrap();
+    let (console, _) = tokio::join!(
+        ConsoleIdentity::discover_with_config(&config, CONSOLE, &tenant, requirements, Some(service.ca.as_bytes())),
+        service.respond(
+            "GET /oidc/.well-known/openid-configuration",
+            "200 OK",
+            service.metadata()
+        ),
+    );
+    let console = console.unwrap();
+    let login = async |methods: Value| {
+        issuer::exchange(&console, &service, Some("select_account"), "openid", |nonce| {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+            let mut token = claims(&service.issuer, now);
+            token["nonce"] = json!(nonce);
+            token["amr"] = methods;
+            (sign(&service, &token), signing_keys(&service), now)
+        })
+        .await
+    };
+    assert!(login(json!(["pwd", "otp"])).await.is_ok());
+    assert!(matches!(login(json!(["pwd"])).await, Err(OidcError::Rejected)));
 }
 
 #[tokio::test]

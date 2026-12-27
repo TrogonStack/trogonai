@@ -82,10 +82,12 @@ audiences. By default it requests only the `openid` scope.
 
 To limit access further, set either or both options under `relay.oidc`.
 
-- `requiredClaim: groups=console-users` requires an additional top-level
-  claim in the ID token. Its value must be the exact string `console-users`
+- `requiredClaim: groups=console-users` requires a top-level claim in the
+  ID token. Its value must be the exact string `console-users`
   or a string array containing that entry. Configure your issuer to include
-  the claim in the ID token and restrict who can change it.
+  the claim in the ID token and restrict who can change it. You can also
+  match a standard claim. For example, `requiredClaim: amr=otp` requires
+  the issuer to report `otp` among the authentication methods.
 - `requireVerifiedEmail: true` requests the `email` scope and requires a
   nonblank `email` and the boolean `email_verified: true` in the ID token.
 
