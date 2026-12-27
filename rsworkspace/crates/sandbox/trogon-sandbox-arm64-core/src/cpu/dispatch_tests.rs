@@ -219,6 +219,14 @@ fn fallback_primary_classes_match_canonical_complete_state_and_faults() -> Resul
         0x0ee2_e020,
         0x4ee2_e020,
         0x5f78_5508,
+        0x0f02_f606,
+        0x4f02_f606,
+        0x4e21_da73,
+        0x6e21_da73,
+        0x6e26_de73,
+        0x7ea2_d462,
+        0x6f02_f606,
+        0x2f02_f606,
         0x0000_0000,
         0x0400_0000,
         0xffff_ffff,
@@ -251,7 +259,7 @@ fn fallback_primary_classes_match_canonical_complete_state_and_faults() -> Resul
             count += 1;
         }
     }
-    assert_eq!(count, 736);
+    assert_eq!(count, 744);
     Ok(())
 }
 
