@@ -37,6 +37,7 @@ impl Host {
     pub fn admit(&self, nodes: &[Node]) -> Result<()> {
         for node in nodes {
             match node {
+                Node::Watch(_) | Node::Approval { .. } => {}
                 Node::Step(step) => {
                     self.select(&step.agent, step.model_id.as_deref())?;
                 }
@@ -54,6 +55,13 @@ pub(crate) struct AgentDispatch<'a> {
 }
 
 impl<'a> AgentDispatch<'a> {
+    pub(crate) fn for_resume(host: &'a Host, use_local_context: bool) -> Self {
+        Self {
+            host,
+            use_local_context,
+        }
+    }
+
     pub(crate) fn for_start(host: &'a Host, start: &Start<'_>) -> Self {
         Self {
             host,

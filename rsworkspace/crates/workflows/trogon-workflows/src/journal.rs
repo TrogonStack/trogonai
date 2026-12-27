@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 
 use crate::activation::{Connector, Event};
 use crate::recipe::Recipe;
-use crate::runtime::{self, Request, Runner};
+use crate::runtime::{self, Reply, Request, Runner, Suspended};
+mod controls;
+pub use controls::{Decision, Interaction, InteractionKind, RunState, RunStatus};
 
 pub enum QueueDecision {
     Dispatch,
@@ -99,6 +101,7 @@ impl Journal {
              CREATE UNIQUE INDEX IF NOT EXISTS active_attempt
                 ON attempts(run, occurrence) WHERE release_reason IS NULL;",
         )?;
+        controls::initialize(&db)?;
         Ok(Self {
             db: Mutex::new(db),
             path: path.to_owned(),
@@ -133,8 +136,13 @@ impl Journal {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         ensure!(same, "conflicting pending delivery");
+        let rejected: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM rejected WHERE run=?1)", [&id], |r| {
+            r.get(0)
+        })?;
         db.commit()?;
-        Ok(if finished {
+        Ok(if rejected {
+            QueueDecision::Ignore
+        } else if finished {
             QueueDecision::Completed
         } else {
             QueueDecision::Pending {
@@ -149,7 +157,7 @@ impl Journal {
         let mut query = db.prepare(
             "SELECT pending.id, json_extract(event,'$.approval.subject'),json_extract(event,'$.approval.revision')
              FROM pending LEFT JOIN runs ON runs.id=pending.id
-             WHERE runs.output IS NULL ORDER BY pending.rowid",
+             WHERE runs.id IS NULL AND NOT EXISTS(SELECT 1 FROM rejected WHERE run=pending.id) ORDER BY pending.rowid",
         )?;
         let rows = query.query_map([], |r| {
             Ok(Approval {
@@ -162,11 +170,11 @@ impl Journal {
     }
 
     pub fn pending(&self, id: &str, recipe: &Recipe, host_revision: &str) -> Result<Event> {
-        let (revision, bytes): (String, String) =
-            self.lock()?
-                .query_row("SELECT revision,event FROM pending WHERE id=?1", [id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
+        let (revision, bytes): (String, String) = self.lock()?.query_row(
+            "SELECT revision,event FROM pending WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM rejected WHERE run=?1)",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let event = serde_json::from_str(&bytes)?;
         ensure!(
             revision == digest((recipe, host_revision, &event))?,
@@ -183,6 +191,26 @@ impl Journal {
         runner: &dyn Dispatch,
         connector: &dyn Connector,
     ) -> Result<Option<Outcome>> {
+        self.handle(recipe, start, host_revision, runner, connector)?
+            .map(|state| {
+                Ok(Outcome {
+                    output: state
+                        .output
+                        .with_context(|| format!("run {} incomplete ({:?})", state.run_id, state.status))?,
+                    run_id: state.run_id,
+                })
+            })
+            .transpose()
+    }
+
+    pub fn handle(
+        &self,
+        recipe: &Recipe,
+        start: Start<'_>,
+        host_revision: &str,
+        runner: &dyn Dispatch,
+        connector: &dyn Connector,
+    ) -> Result<Option<RunState>> {
         let (source, delivery, fingerprint) = match &start {
             Start::Manual { id, inputs } => ("manual", *id, digest((recipe, host_revision, inputs))?),
             Start::Delivery {
@@ -209,6 +237,11 @@ impl Journal {
         let saved_inputs: Option<String> = {
             let mut connection = self.lock()?;
             let db = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let rejected: bool =
+                db.query_row("SELECT EXISTS(SELECT 1 FROM rejected WHERE run=?1)", [&run_id], |r| {
+                    r.get(0)
+                })?;
+            ensure!(!rejected, "run rejected");
             let pending: Option<String> = db
                 .query_row("SELECT revision FROM pending WHERE id=?1", [&run_id], |row| row.get(0))
                 .optional()?;
@@ -230,39 +263,85 @@ impl Journal {
                 saved == fingerprint,
                 "run identity already bound to different configuration or input"
             );
+            let event = match &start {
+                Start::Manual { .. } => None,
+                Start::Delivery { event, .. } => Some(serde_json::to_string(event)?),
+            };
+            db.execute(
+                "INSERT INTO controls(run,binding,event) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
+                params![run_id, digest((recipe, host_revision))?, event],
+            )?;
             db.commit()?;
             if let Some(output) = output {
-                return Ok(Some(Outcome { run_id, output }));
+                return Ok(Some(RunState {
+                    run_id,
+                    output: Some(output),
+                    pending: Vec::new(),
+                    status: RunStatus::Completed,
+                }));
             }
             inputs
         };
-        let inputs = match (saved_inputs, start) {
-            (Some(bytes), _) => serde_json::from_str(&bytes)?,
-            (_, Start::Manual { inputs, .. }) => inputs,
-            (_, Start::Delivery { event, .. }) => {
-                let on = recipe.on.as_ref().context("workflow has no event binding")?;
-                let resolved = on.inputs(event, connector)?;
-                let db = self.lock()?;
-                db.execute(
-                    "INSERT INTO run_inputs VALUES (?1,?2) ON CONFLICT(run) DO NOTHING",
-                    params![run_id, serde_json::to_string(&resolved)?],
-                )?;
-                let bytes: String =
-                    db.query_row("SELECT inputs FROM run_inputs WHERE run=?1", [&run_id], |r| r.get(0))?;
-                serde_json::from_str(&bytes)?
-            }
-        };
+        if saved_inputs.is_none() {
+            let resolved = match start {
+                Start::Manual { inputs, .. } => inputs,
+                Start::Delivery { event, .. } => recipe
+                    .on
+                    .as_ref()
+                    .context("workflow has no event binding")?
+                    .inputs(event, connector)?,
+            };
+            self.lock()?.execute(
+                "INSERT INTO run_inputs VALUES (?1,?2) ON CONFLICT(run) DO NOTHING",
+                params![run_id, serde_json::to_string(&resolved)?],
+            )?;
+        }
+        self.rerun(&run_id, recipe, host_revision, runner).map(Some)
+    }
+
+    pub(crate) fn manual_run(&self, id: &str, recipe: &Recipe, host_revision: &str) -> Result<bool> {
+        Ok(self.lock()?.query_row(
+            "SELECT source='manual' FROM runs JOIN controls ON runs.id=controls.run WHERE run=?1 AND binding=?2",
+            params![id, digest((recipe, host_revision))?],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn rerun(&self, run_id: &str, recipe: &Recipe, host_revision: &str, runner: &dyn Dispatch) -> Result<RunState> {
+        let bytes: String = self
+            .lock()?
+            .query_row(
+                "SELECT inputs FROM run_inputs JOIN controls USING(run) WHERE run=?1 AND binding=?2",
+                params![run_id, digest((recipe, host_revision))?],
+                |r| r.get(0),
+            )
+            .context("missing saved inputs or changed configuration")?;
+        let state = self.inspect(run_id)?;
+        if matches!(
+            state.status,
+            RunStatus::Paused | RunStatus::Rejected | RunStatus::Completed
+        ) {
+            return Ok(state);
+        }
+        let inputs = serde_json::from_str(&bytes)?;
         let steps = Steps {
             journal: self,
-            run_id: &run_id,
+            run_id,
             runner,
         };
-        let output = runtime::execute(recipe, &inputs, &steps).with_context(|| format!("run {run_id} incomplete"))?;
-        self.lock()?.execute(
-            "UPDATE runs SET output=?1 WHERE id=?2 AND output IS NULL",
-            params![output, run_id],
-        )?;
-        Ok(Some(Outcome { run_id, output }))
+        match runtime::execute(recipe, &inputs, &steps) {
+            Ok(output) => {
+                self.lock()?.execute(
+                    "UPDATE runs SET output=?1 WHERE id=?2 AND output IS NULL
+                     AND EXISTS(SELECT 1 FROM controls WHERE run=?2 AND paused=0)
+                     AND NOT EXISTS(SELECT 1 FROM rejected WHERE run=?2)",
+                    params![output, run_id],
+                )?;
+            }
+            Err(error) if error.is::<Suspended>() => (),
+            Err(error) => return Err(error).with_context(|| format!("run {run_id} incomplete")),
+        }
+        self.inspect(run_id)
     }
 
     pub fn output(&self, run_id: &str) -> Result<Option<String>> {
@@ -312,11 +391,37 @@ struct Steps<'a> {
 }
 
 impl Runner for Steps<'_> {
+    fn interact(&self, key: &str, kind: InteractionKind) -> Result<Reply> {
+        controls::interact(self.journal, self.run_id, key, kind)
+    }
+
+    fn winner(&self, key: &str, candidate: Option<&str>) -> Result<Option<String>> {
+        controls::winner(self.journal, self.run_id, key, candidate)
+    }
+
+    fn settled(&self, key: &str) -> Result<()> {
+        let unresolved: Option<(String, i64)> = self
+            .journal
+            .lock()?
+            .query_row(
+                "SELECT occurrence,attempts.id FROM steps JOIN attempts USING(run,occurrence)
+            WHERE run=?1 AND instr(occurrence,?2||'/')=1 AND output IS NULL AND release_reason IS NULL LIMIT 1",
+                params![self.run_id, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((occurrence, attempt)) = unresolved {
+            anyhow::bail!("{occurrence} attempt {attempt} requires reconciliation");
+        }
+        Ok(())
+    }
+
     fn run(&self, request: &Request) -> Result<String> {
         let fingerprint = digest(request)?;
         let attempt = {
             let mut connection = self.journal.lock()?;
             let db = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            controls::active(&db, self.run_id, &request.key)?;
             let claimed = db.execute(
                 "INSERT INTO steps VALUES (?1,?2,?3,NULL) ON CONFLICT(run,occurrence) DO NOTHING",
                 params![self.run_id, request.key, fingerprint],

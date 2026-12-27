@@ -22,7 +22,7 @@ pub struct Approval {
 }
 
 impl Event {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         validate_source(&self.source)?;
         ensure!(valid_text(&self.id), "invalid delivery ID");
         if let Some(approval) = &self.approval {
