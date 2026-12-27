@@ -20,11 +20,10 @@ spec:
         {{- end }}
         {{- include "trogonai-board.selectorLabels" . | nindent 8 }}
       annotations:
-        {{- with omit .Values.podAnnotations "checksum/config" "checksum/dashboard" }}
+        {{- with omit .Values.podAnnotations "checksum/config" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/dashboard: {{ include (print $.Template.BasePath "/dashboard-configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "trogonai-board.serviceAccountName" . }}
       automountServiceAccountToken: false
@@ -44,7 +43,6 @@ spec:
         - name: trogonai-board
           image: {{ include "trogonai-board.image" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
-          args: ["--dashboard-config", "/etc/trogonai/dashboard.toml"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -88,18 +86,10 @@ spec:
                 secretKeyRef:
                   name: {{ required "board.spicedb.tokenSecret.name is required" .Values.board.spicedb.tokenSecret.name | quote }}
                   key: {{ required "board.spicedb.tokenSecret.key is required" .Values.board.spicedb.tokenSecret.key | quote }}
-            {{- /* The pasted-token browser path is local development only (ADR#0018). An explicit entry wins over
-            the same name from envFrom, so a ConfigMap or Secret in extraEnvFrom cannot turn it on; empty means off. */}}
-            - name: BOARD_BROWSER_TOKEN_ENTRY
-              value: ""
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
-            - name: dashboard-config
-              mountPath: /etc/trogonai/dashboard.toml
-              subPath: dashboard.toml
-              readOnly: true
             {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
             - name: nats-credentials
               mountPath: /var/run/board/nats
@@ -114,11 +104,6 @@ spec:
               mountPath: /var/run/board/spicedb
               readOnly: true
             {{- end }}
-            {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
-            - name: oidc-client
-              mountPath: /var/run/board/oidc-client
-              readOnly: true
-            {{- end }}
             - name: temporary
               mountPath: /tmp
             {{- with .Values.extraVolumeMounts }}
@@ -130,9 +115,6 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       volumes:
-        - name: dashboard-config
-          configMap:
-            name: {{ include "trogonai-board.fullname" . }}-dashboard
         {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
         - name: nats-credentials
           secret:
@@ -157,15 +139,6 @@ spec:
               - key: {{ required "board.spicedb.caSecret.key is required" .key | quote }}
                 path: ca.crt
         {{- end }}
-        {{- end }}
-        {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
-        - name: oidc-client
-          secret:
-            secretName: {{ .Values.board.signIn.clientSecret.existingSecret | quote }}
-            defaultMode: 288
-            items:
-              - key: {{ .Values.board.signIn.clientSecret.key | quote }}
-                path: client-secret
         {{- end }}
         - name: temporary
           emptyDir:

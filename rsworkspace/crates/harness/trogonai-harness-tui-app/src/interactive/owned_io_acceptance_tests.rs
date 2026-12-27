@@ -315,6 +315,36 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
 }
 
 #[test]
+fn shutdown_clears_a_direct_command_no_longer_in_the_worker_queue() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_a_credential(runtime);
+        AppRuntimeComposition::submit_direct_terminal(runtime, "printf 'unowned direct'")
+            .expect("the direct command is admitted");
+        let taken = runtime
+            .worker
+            .lock()
+            .unwrap()
+            .try_take_next_prompt(&runtime.tracer)
+            .expect("the worker queue holds the direct command");
+        assert!(
+            !runtime.direct_commands.lock().unwrap().is_empty(),
+            "the accepted direct command is registered before shutdown"
+        );
+        AppRuntimeComposition::shutdown(runtime, false);
+        assert!(
+            runtime.direct_commands.lock().unwrap().is_empty(),
+            "shutdown leaves no accepted direct command registered, even after it left the queue"
+        );
+        drop(taken);
+        assert_eq!(
+            runtime.readback_saved_queue().unwrap(),
+            vec![("!printf 'unowned direct'".to_owned(), true)],
+            "the saved queue reports the direct command as interrupted, not run"
+        );
+    });
+}
+
+#[test]
 fn shutdown_forgets_a_direct_command_the_worker_had_taken_from_the_queue() {
     with_native_writable_tool_result_runtime(|runtime| {
         give_runtime_a_credential(runtime);

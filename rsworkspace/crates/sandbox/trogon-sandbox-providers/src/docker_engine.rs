@@ -52,6 +52,27 @@ pub trait DockerEngine: Send + Sync {
     }
     /// Ids of every container, running or not, that carries every one of `labels` with its value.
     async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError>;
+    /// Ids of every container matching `labels` before `deadline`.
+    ///
+    /// Callers with a reply budget pass their deadline so a slow listing cannot outlive it. The default bounds the
+    /// listing call; engines that list in several requests bound each request by what is left of the deadline.
+    async fn list_by_labels_until(
+        &self,
+        labels: &[(&str, &str)],
+        deadline: tokio::time::Instant,
+    ) -> Result<Vec<String>, DockerError> {
+        tokio::time::timeout_at(deadline, self.list_by_labels(labels))
+            .await
+            .map_err(|_| DockerError::Api {
+                operation: "list_containers",
+                source: bollard::errors::Error::IOError {
+                    err: std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "listing containers exceeded the cleanup deadline",
+                    ),
+                },
+            })?
+    }
     /// Force-removes one container by id. A container that is already gone is not an error.
     async fn remove(&self, container_id: &str) -> Result<(), DockerError>;
 }

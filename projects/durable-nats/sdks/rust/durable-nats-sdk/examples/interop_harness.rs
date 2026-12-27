@@ -411,6 +411,18 @@ enum ActorStep {
         key: String,
         id: String,
         input: i64,
+        method: Option<String>,
+    },
+    Steer {
+        key: String,
+        id: String,
+        #[serde(rename = "instructionId")]
+        instruction_id: String,
+        value: String,
+    },
+    Delegate,
+    Inspect {
+        key: String,
     },
     Get {
         key: String,
@@ -430,11 +442,72 @@ async fn run_actor(args: &[String]) -> anyhow::Result<()> {
     let mut results = Vec::new();
     for step in steps {
         let record = match step {
-            ActorStep::Submit { key, id, input } => {
+            ActorStep::Submit {
+                key,
+                id,
+                input,
+                method,
+            } => {
                 client
                     .actor("counter", key)?
-                    .submit("add", &id, input)
+                    .submit(method.as_deref().unwrap_or("add"), &id, input)
                     .await?
+            }
+            ActorStep::Steer {
+                key,
+                id,
+                instruction_id,
+                value,
+            } => {
+                client
+                    .actor("counter", key)?
+                    .enqueue_instruction(&id, &instruction_id, value)
+                    .await?
+            }
+            ActorStep::Inspect { key } => {
+                let page = client.actor("counter", key)?.inspect(0, 1).await?;
+                let [entry] = page.entries.as_slice() else {
+                    anyhow::bail!("expected one actor entry");
+                };
+                results.push(json!({
+                    "status":entry.status, "attempt":entry.attempt,
+                    "checkpointIndex":entry.checkpoint_index,
+                    "pendingInstructions":entry.pending_instructions,
+                    "leaseExpirations":entry.lease_expirations,
+                    "child":entry.child.as_ref().map(|c| [&c.name, &c.key, &c.invocation_id]),
+                    "nextSequence":page.next_sequence,
+                }));
+                continue;
+            }
+            ActorStep::Delegate => {
+                let mut worker = client.actor_worker(&counter)?;
+                worker.register("delegate", |ctx, input: i64| {
+                    Box::pin(async move {
+                        let mut instructions: Vec<serde_json::Value> = ctx
+                            .invocation()
+                            .progress
+                            .clone()
+                            .map(serde_json::from_value)
+                            .transpose()?
+                            .unwrap_or_default();
+                        for item in ctx.read_steering().await? {
+                            instructions.push(json!([
+                                item.sequence,
+                                item.instruction_id,
+                                item.instruction
+                            ]));
+                        }
+                        if ctx.invocation().checkpoint_index == 0 {
+                            ctx.checkpoint(&instructions).await?;
+                        }
+                        let id = &ctx.invocation().invocation_id;
+                        let child = ctx.call_actor("counter", "child", "add", id, input).await?;
+                        let settled = ctx.wait_for_child(&child).await?;
+                        Ok(json!({"child":settled.result, "instructions":instructions}))
+                    })
+                })?;
+                results.push(json!({"worked":worker.run_once().await?.is_some()}));
+                continue;
             }
             ActorStep::Get { key, id } => client.actor("counter", key)?.get(&id).await?,
             ActorStep::Work { hold, ledger } => {

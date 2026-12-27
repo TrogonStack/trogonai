@@ -2,8 +2,13 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
+/// A non-empty secret that redacts itself in `Debug` and is overwritten with
+/// zeros when the last clone is dropped. The source the value was copied from
+/// is the caller's to clear.
 #[derive(Clone)]
-pub struct SecretString(Arc<str>);
+pub struct SecretString(Arc<Zeroizing<String>>);
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("secret must not be empty")]
@@ -15,11 +20,11 @@ impl SecretString {
         if s.is_empty() {
             return Err(EmptySecretError);
         }
-        Ok(Self(Arc::from(s)))
+        Ok(Self(Arc::new(Zeroizing::new(s.to_owned()))))
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 

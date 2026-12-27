@@ -26,7 +26,7 @@ checks establish neither benchmark throughput nor availability across zones.
 | G2 | [Start with fixed partitions](../self-hosting/scale-out.md). The [process test](../../tests/shared_partition_live_test.rs) adds three engines to three while issuing requests. | Measure S4 on the engine tier. Record unchanged partition count and broker placement. |
 | G3 | [Share durable consumers](../../tests/shared_partition_live_test.rs) and fence writes by revision. The test races settlements and kills an engine holding a delivery. | Check redeliveries and conflicts during zone loss. |
 | G4 | [Bound partition concurrency](../self-hosting/scale-out.md) and serialize local deliveries per origin. | Record queue depth and contention. Concurrent engines can commit in a different order from arrival. |
-| G5 | [Page journal reads](../../sdks/ts/test/journalPageE2E.test.ts) over Connect and NATS. A contiguous 34-child journal needs four reads including the end probes. | Measure initial execution and replay separately. Step writes still require acknowledgements. |
+| G5 | [Page journal reads](../../sdks/ts/test/journalPageE2E.test.ts) over Connect and NATS. The engine returns a contiguous 34-child journal in two reads and marks the second page complete. | Measure initial execution and replay separately. Step writes still require acknowledgements. |
 | G6 | [Require three replicas](../../tests/stream_bootstrap_test.rs) for both stores. The [replicated gate](../../scripts/run-replicated-gate.sh) exercises leader changes and loss of quorum. | Inspect actual replica placement in three zones before admitting writes. |
 | G7 | [Freeze production settings](../self-hosting.md#production-settings-for-a-three-zone-deployment) before the first load point. | Record resource limits and broker configuration with the run. |
 | G8 | [Build from a pinned source revision](../self-hosting/artifacts.md) and verify the SDK tarball twice. | Retain the built image, deployment digest and SDK integrity. This path requires no public package release. |
@@ -398,3 +398,23 @@ These came up while writing the benchmark app against the TypeScript SDK:
   `workers.<group>` receives each execute message, and all but one then log lost task
   ownership. Versioning every function avoids this.
 - **`isNotFound` is not exported,** so callers check for status 404 themselves.
+
+## Roadmap qualification evidence
+
+The implementation work in this branch also needs controlled evidence before
+performance or roadmap items can close. Local unit tests are separate from a
+same-engine transport comparison and from release qualification.
+
+| Area | Evidence available | Missing evidence |
+| --- | --- | --- |
+| Journal recovery batching | Rust handler coverage and SDK tests cover bounded pages, short pages, legacy 400 responses and slash, dot and detached child IDs. | A controlled NATS versus Connect run on the same engine with the same journal sizes and a fresh process for each trial. |
+| Application checkpoints | Existing guests use the signed 64-bit checkpoint import. Structured byte checkpoints add a size cap, version marker and recovery tests. | Replacement-worker measurements for 50 and 100 entries, plus replay and oversize failure results from the release toolchain. |
+| Retention | [Archive and deletion](../run-retention.md) with interruption, race and retry tests. | A sustained load run that archives while it accepts work, automatic expiry, and retention for tombstones and actor records. |
+| Protected actors | The actor matrix records the missing payload contract. | Deterministic encryption, associated data, key rotation and cross-SDK recovery tests. |
+| Tracing | Engine and SDK spans document transport and journal boundaries. | A sampled production-like trace run with bounded resource use and an explicit latency budget. |
+
+Every comparison must use one engine revision, one broker configuration and the
+same workload. Record the host, tool versions, memory pressure, run order, warm
+up policy, journal size, sample count, median, p95 and failure count. Run NATS
+and Connect in separate rotated trials. Keep tracing disabled for baseline
+latency and enable it only for a diagnostic trial.

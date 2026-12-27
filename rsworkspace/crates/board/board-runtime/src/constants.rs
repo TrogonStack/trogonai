@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 pub(crate) const WORKFLOW_REPOSITORY_HEADER: &str = "actor-workflow-repository-id";
 
 pub(crate) const VERCEL_OCCURRENCE: &str = "board.schedule.vercel.";
@@ -58,3 +60,13 @@ pub(crate) const INVALID_THREAD_ID: &str = concat!(
     ulid_form!(),
     ", such as thr_01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
 );
+
+/// How long a reactor may work on a message before the server delivers it again.
+pub(crate) const DURABLE_ACK_WAIT: Duration = Duration::from_secs(120);
+/// How many messages of one consumer a reactor works on at once.
+pub(crate) const DURABLE_CONCURRENCY: usize = 8;
+pub(crate) const DURABLE_REOPEN_DELAY: Duration = Duration::from_secs(1);
+pub(crate) const DURABLE_RETRY_CEILING: Duration = Duration::from_secs(30);
+
+/// How many stored events one watcher step looks through for the next one the watcher may see.
+pub(crate) const WATCHER_SCAN: usize = 128;

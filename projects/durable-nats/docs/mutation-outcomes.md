@@ -79,6 +79,10 @@ identify this call. The engine retains the record for the life of the origin.
 
 ## Promise mutations
 
+Origin state lifetime ends for a run's children when an operator
+[archives the run](run-retention.md). The archive keeps the same evidence until it
+is deleted. After that, a retry for a child is refused.
+
 | Mutation | Request identity and intent comparison | Evidence a caller reads | Retention | Same identity, different intent |
 | --- | --- | --- | --- | --- |
 | `promise.create` | Origin and `id`. Intent is `param`, `tags`, `timeoutAt`. The first create wins; a repeat returns the existing record unchanged. | `data.promise` on the response, or `promise.get`. Compare `param`, `tags`, `timeoutAt`, and `createdAt`. | Promise lifetime in origin state. Expiry settles the record but keeps these fields. | 200 with the original record. The returned fields differ from the conflicting intent; there is no 409. |

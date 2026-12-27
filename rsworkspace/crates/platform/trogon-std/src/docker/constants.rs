@@ -23,9 +23,20 @@ pub const TEST_LIFELINE_LABEL_ONLY_ENV: &str = "SANDBOX_DOCKER_TEST_LIFELINE_LAB
 /// deliberately so its unknown-state decode error prevents cleanup from treating an incomplete inventory as empty.
 pub const LISTED_STATES: [&str; 6] = ["created", "running", "paused", "exited", "dead", "stopping"];
 
+/// The [`LISTED_STATES`] only one engine has, so the other refuses them as a status filter.
+///
+/// Podman has no `dead`, where Docker keeps containers no removal could finish. Docker has no `stopping`, in any
+/// release up to 29.8, and answers 400 `invalid filter 'status=stopping'`.
+pub const ENGINE_SPECIFIC_STATES: [&str; 2] = ["dead", "stopping"];
+
 /// How long one state's listing may go on asking again while the engine describes a container in a state bollard
 /// does not know, as Podman 4.9 does while a container stops (`stopping`, `stopped`).
 pub const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long one state's listing request may take. A loaded host can take several seconds to answer a normal listing,
+/// so this is separate from [`SETTLE_LIMIT`], which only bounds asking again while the engine describes a container
+/// in a state bollard does not know.
+pub const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long to wait before asking again for a state whose reply bollard could not decode.
 pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);

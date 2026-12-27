@@ -23,7 +23,6 @@ use trogonai_harness_host::process::Command;
 pub mod private_modes;
 
 pub const ARGS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_ARGS";
-const WAIT: Duration = Duration::from_secs(8);
 /// How long the fixture waits for a connection that has not started a request before treating it as idle.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Ends a hung fixture test instead of leaving it to run forever. It proves nothing about speed, so it is far
@@ -891,11 +890,22 @@ impl Provider {
     }
 
     pub fn request(&self, index: usize) -> Value {
-        let deadline = Instant::now() + WAIT;
+        self.request_while(index, || true)
+    }
+
+    /// Waits for provider request `index` under [`HANG_GUARD`], failing at
+    /// once if `running` reports that the process which would send it ended.
+    pub fn request_while(&self, index: usize, running: impl FnMut() -> bool) -> Value {
+        self.request_while_within(index, HANG_GUARD, running)
+    }
+
+    fn request_while_within(&self, index: usize, within: Duration, mut running: impl FnMut() -> bool) -> Value {
+        let deadline = Instant::now() + within;
         loop {
             if let Some(request) = self.requests().get(index) {
                 return request.clone();
             }
+            assert!(running(), "the process ended before provider request {index}");
             assert!(Instant::now() < deadline, "provider request {index} never arrived");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1049,6 +1059,31 @@ fn a_request_that_started_that_never_finishes_ends_at_the_hang_guard() {
     assert!(
         panic.contains(&format!("after {hang_guard:?}")),
         "the started request used the idle timeout instead of the hang guard: {panic}"
+    );
+}
+
+#[test]
+fn a_request_wait_fails_at_once_when_the_process_it_waits_on_ended() {
+    let provider = Provider::new(Vec::new());
+    let started = Instant::now();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        provider.request_while_within(0, Duration::from_secs(5), || false);
+    }));
+    let panic = outcome.expect_err("a wait for an ended process must fail");
+    let panic = if let Some(message) = panic.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = panic.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else {
+        "a non-string panic payload".to_owned()
+    };
+    assert!(
+        panic.contains("ended before provider request 0"),
+        "the wait must name the ended process: {panic}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the wait must fail at once, not at its deadline"
     );
 }
 

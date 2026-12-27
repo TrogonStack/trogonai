@@ -28,10 +28,10 @@ describe("journal pages", () => {
     expect(reads).toEqual([
       { id: "root.0", journalLimit: 32 },
       { id: "root.2", journalLimit: 32 },
-      { id: "root.d2" },
+      { id: "root.d2", journalLimit: 32 },
       { id: "root.3", journalLimit: 32 },
       { id: "root.5", journalLimit: 32 },
-      { id: "root.d5" },
+      { id: "root.d5", journalLimit: 32 },
     ]);
   });
 

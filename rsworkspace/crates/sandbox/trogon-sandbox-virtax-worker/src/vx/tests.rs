@@ -1,17 +1,14 @@
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
 use serde_json::json;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{CommandOutput, RunCommandRequest};
 
 use super::{Vx, VxError};
+use crate::test_executable::write_executable;
 
 pub(super) fn fake(script: &str) -> anyhow::Result<(TempDir, Vx)> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("vx");
-    fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+    write_executable(&path, &format!("#!/bin/sh\nset -eu\n{script}\n"))?;
     Ok((dir, Vx::new(path, "https://api.example.com".into(), "fixture".into())?))
 }
 

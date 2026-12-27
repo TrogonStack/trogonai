@@ -43,6 +43,7 @@ impl Daemon {
             .arg(&log)
             .args(["--tick-ms", "50"])
             .args(isolation_override())
+            .args(host_readings(dir.path(), args))
             .args(args)
             .stderr(Stdio::null())
             .spawn()
@@ -128,6 +129,24 @@ impl Drop for Daemon {
 /// `HOSTBUDGET_TEST_ISOLATION=supervisor` runs the suite against another Linux backend.
 fn isolation() -> Option<String> {
     SystemEnv.var("HOSTBUDGET_TEST_ISOLATION").ok()
+}
+
+/// Stand-ins for the host's free memory and memory pressure, for each reading a test does not set
+/// itself. The daemon holds the queue when the host runs short, so reading the real host would make
+/// a test's timing depend on what else the machine is running.
+fn host_readings(dir: &Path, args: &[&str]) -> Vec<String> {
+    let mut flags = Vec::new();
+    for (flag, file, idle) in [
+        ("--available-from", "available", "1000000"),
+        ("--pressure-from", "pressure", "0"),
+    ] {
+        if !args.contains(&flag) {
+            let path = dir.join(file);
+            std::fs::write(&path, idle).unwrap();
+            flags.extend([flag.to_owned(), path.to_str().unwrap().to_owned()]);
+        }
+    }
+    flags
 }
 
 fn isolation_override() -> Vec<String> {

@@ -14,6 +14,8 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
+mod durable;
+mod event_reader;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
@@ -53,6 +55,8 @@ pub mod issues;
 mod keyed_streams;
 pub mod lookup;
 mod lookup_index;
+mod presence;
+pub use presence::AvailableAgent;
 pub mod projects;
 pub mod pull_watchers;
 mod reactors;
@@ -338,6 +342,7 @@ pub struct StoreHandles {
     attachment_blobs: tokio::sync::OnceCell<jetstream::object_store::ObjectStore>,
     attachment_refs: tokio::sync::OnceCell<kv::Store>,
     pull_watchers: tokio::sync::OnceCell<pull_watchers::PullWatchers>,
+    presence: tokio::sync::OnceCell<kv::Store>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -410,6 +415,7 @@ impl Store {
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
+            presence: Default::default(),
             access_cache,
             requests: keyed_streams::KeyedStreams::new(keyed.clone(), constants::REQUESTS_SCOPE),
             subscriptions: keyed_streams::KeyedStreams::new(keyed.clone(), constants::SUBSCRIPTIONS_SCOPE),

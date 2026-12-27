@@ -3,12 +3,13 @@
 use crate::tool_schema::shipped_name;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
 use trogonai_harness_contracts::{
-    CallPresentation, CapturedCommandHost, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
-    ToolSpec,
+    CallPresentation, CapturedCommandHost, MAX_SCRIPT_COMMAND_TIMEOUT, PermissionTarget, ScriptCommand, ScriptCommands,
+    Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_tooling::ResultCommitToken;
@@ -17,14 +18,17 @@ use trogonai_harness_tooling::command_artifact::CommandArtifacts;
 use trogonai_harness_tooling::command_replay::{ReplaySpoolStore, UnsavedReplay};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::managed_execution::Runtime;
+use trogonai_harness_tooling::script_command::SCRIPT_COMMAND_RETAINED_BYTES;
+use trogonai_harness_types::ToolName;
 
 #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
 use super::call::call;
+use super::call::call_to_the_end;
 use super::call_types::{ShellCallError, ShellExecutionContext};
 use super::classification::{presentation, reads_only};
 use super::decode::{DecodeError, decode_for, try_decode, try_decode_for};
-use super::fields::ShellSurface;
-use super::input::Action;
+use super::fields::{ShellSurface, names_interactive_field};
+use super::input::{Action, Input};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use super::native::{ShellTerminalSource, call_with_terminal};
 use super::schema;
@@ -45,6 +49,8 @@ pub struct ShellTool {
     command_timeout_ms: Option<u64>,
     command_artifacts: Option<Arc<dyn CommandArtifacts>>,
     replay_capability: Arc<dyn ReplaySpoolStore>,
+    /// Whether each command is run to its end, for a code-mode program.
+    to_the_end: bool,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     terminal: Option<Arc<ShellTerminalSource>>,
 }
@@ -87,6 +93,7 @@ impl ShellTool {
             command_timeout_ms: None,
             command_artifacts: None,
             replay_capability: Arc::new(UnsavedReplay),
+            to_the_end: false,
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             terminal: None,
         }
@@ -159,6 +166,39 @@ impl ShellTool {
     pub fn terminal_served_by(mut self, source: Arc<ShellTerminalSource>) -> Self {
         self.terminal = Some(source);
         self
+    }
+
+    /// What a program's call asks for, once it is known to be a command that can
+    /// be run to its end.
+    fn one_shot(&self, arguments: &Value) -> Result<(Input, ScriptCommand), String> {
+        let refused = || script_refusal(&self.spec.name);
+        let input = try_decode(arguments).map_err(|DecodeError| {
+            super::correction::request_correction_for(self.surface, arguments, self.runtime.is_some())
+        })?;
+        let in_a_session = input.action != Action::Run
+            || input.tty
+            || input.yield_time_ms == 0
+            || arguments.as_object().is_some_and(names_interactive_field);
+        if in_a_session {
+            return Err(refused());
+        }
+        let command = input.command.clone().ok_or_else(refused)?;
+        let default = self
+            .command_timeout_ms
+            .map(|timeout_ms| Duration::from_millis(timeout_ms).min(MAX_SCRIPT_COMMAND_TIMEOUT));
+        let timeout = input.timeout_ms.map(Duration::from_millis).or(default);
+        Ok((input, ScriptCommand::new(command, timeout)?))
+    }
+
+    async fn call_to_the_end(&self, arguments: &Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        let (input, command) = self.one_shot(arguments).map_err(ToolError::InvalidArguments)?;
+        let exec = self.execution_context(context, None)?;
+        let run = call_to_the_end(input, command.timeout(), exec)
+            .await
+            .map_err(map_call_error)?;
+        let mut outcome = ToolOutcome::text(run.output.clone());
+        outcome.observations.get_or_insert_with(Box::default).command_run = Some(run);
+        Ok(outcome)
     }
 
     fn execution_context<'a>(
@@ -274,7 +314,20 @@ impl Tool for ShellTool {
         validate(&input)
     }
 
+    fn script_callable(&self) -> bool {
+        self.script_commands().is_some()
+    }
+
+    /// `shell` alone: everything `shell_session` adds is about a session, which a
+    /// program could neither watch nor end.
+    fn script_commands(&self) -> Option<&dyn ScriptCommands> {
+        (self.surface == ShellSurface::Shell).then_some(self)
+    }
+
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        if self.to_the_end {
+            return self.call_to_the_end(&arguments, context).await;
+        }
         let input = decode_for(self.surface, &arguments, self.runtime.is_some()).map_err(ToolError::Failed)?;
         let mut result_commit_sink = None;
         let exec = self.execution_context(context, Some(&mut result_commit_sink))?;
@@ -311,6 +364,41 @@ impl Tool for ShellTool {
         }
         Ok(outcome)
     }
+}
+
+impl ScriptCommands for ShellTool {
+    fn script_command(&self, arguments: &Value) -> Result<ScriptCommand, String> {
+        self.one_shot(arguments).map(|(_, command)| command)
+    }
+
+    /// Nothing saves the output: no result names a handle to read it back by,
+    /// and the program holds what it was given.
+    fn running_to_the_end(&self) -> Arc<dyn Tool> {
+        #[cfg_attr(
+            all(unix, not(target_arch = "wasm32")),
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "shell carries a terminal owner seam that is not Send/Sync on an ACP host"
+            )
+        )]
+        let tool = Arc::new(Self {
+            to_the_end: true,
+            max_command_output_bytes: SCRIPT_COMMAND_RETAINED_BYTES,
+            command_artifacts: None,
+            replay_capability: Arc::new(UnsavedReplay),
+            ..self.clone()
+        });
+        tool
+    }
+}
+
+/// What a program is told that asked `tool` for something it could not end.
+fn script_refusal(tool: &ToolName) -> String {
+    format!(
+        "a script runs each command once and waits for it to end: \
+         tools.{tool}({{ command, cwd, timeout_ms }}). It cannot open or drive a session, use a terminal, or leave \
+         a command running in the background, so leave out action, session_id, tty and a yield_time_ms of 0."
+    )
 }
 
 trait ShellOutcomeExt {
@@ -361,3 +449,6 @@ pub fn shell_process_only_spec() -> ToolSpec {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod to_the_end_tests;

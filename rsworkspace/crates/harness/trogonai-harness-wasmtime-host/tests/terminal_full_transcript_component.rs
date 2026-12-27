@@ -37,7 +37,6 @@ use trogonai_harness_wasmtime_host::{
 use wasmtime_wasi::WasiCtx;
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 
-const WAIT: Duration = Duration::from_secs(60);
 const ALTERNATE_SCREEN_ENTER: &str = "\x1b[?1049h";
 const ALTERNATE_SCREEN_LEAVE: &str = "\x1b[?1049l";
 const WELCOME: &str = "Run /help for commands";
@@ -121,7 +120,7 @@ async fn built_terminal_opens_the_full_transcript_on_ctrl_o_and_closes_it_on_esc
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
     Ok(())
 }
 
@@ -255,7 +254,7 @@ async fn prompt_arriving_under_the_full_transcript_takes_the_terminal(handoff: H
 
         let opened = screen.len();
         tokio::time::timeout(
-            TOOL_CALL_DELAY + Duration::from_secs(10),
+            support::HANG_GUARD,
             screen.wait_for_since(opened, |text| {
                 text.contains(ALTERNATE_SCREEN_LEAVE) && text.contains(handoff.prompt_marker)
             }),
@@ -289,7 +288,7 @@ async fn prompt_arriving_under_the_full_transcript_takes_the_terminal(handoff: H
     };
     // try_join so a failed expectation ends the journey at once rather than
     // waiting on a guest that is still running.
-    tokio::time::timeout(WAIT, async { tokio::try_join!(run, person).map(|_| ()) })
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person).map(|_| ()) })
         .await
         .map_err(|_| anyhow::anyhow!("handoff journey timed out: {}", screen.text()))?
         .map_err(|error| anyhow::anyhow!("{error}: {}", screen.text()))?;
@@ -469,7 +468,7 @@ impl Screen {
     }
 
     async fn wait_for(&self, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {
-        tokio::time::timeout(WAIT, async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while !ready(&self.text()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }

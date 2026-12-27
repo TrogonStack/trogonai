@@ -5,7 +5,8 @@ use trogon_nats::test_support::JetStreamTestServer;
 
 use super::ProviderValidationReceiptError as Error;
 use super::*;
-use crate::provider_connection::tests::{registered_event, registration, revoked_event};
+use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
+use v1alpha1::ProviderProtocol as Protocol;
 
 fn tenant() -> TenantAccount {
     TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
@@ -28,6 +29,129 @@ fn state_with_subject(subject: Option<&str>) -> (v1alpha1::ProviderConnectionReg
         .evolve(&registered_event(&registration))
         .unwrap();
     (registration, state)
+}
+
+fn anthropic_registration(
+    authorization: v1alpha1::AuthorizationScheme,
+    base_url: &str,
+    protocol: v1alpha1::ProviderProtocol,
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.provider = MessageField::some(v1alpha1::ProviderId {
+        value: "anthropic".to_owned(),
+    });
+    configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+            v1alpha1::NetworkEndpoint {
+                base_url: base_url.to_owned(),
+            },
+        ))),
+    });
+    configuration.allowed_models[0].identifier.get_or_insert_default().value = "claude-sonnet-4-6".to_owned();
+    configuration.allowed_models[0]
+        .catalog_pin
+        .get_or_insert_default()
+        .version_ref
+        .get_or_insert_default()
+        .model_id = "claude-sonnet".to_owned();
+    configuration.supported_protocols = vec![EnumValue::from(protocol)];
+    configuration.provider_subject = MessageField::none();
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+
+    let mut binding = registration.initial_binding.take().unwrap();
+    let mut binding_configuration = binding.configuration.take().unwrap();
+    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) =
+        binding_configuration.authentication.as_mut().unwrap()
+    else {
+        panic!("fixture must use a stored API key");
+    };
+    authentication.authorization = EnumValue::from(authorization);
+    binding.configuration_bytes = binding_configuration.encode_to_vec();
+    binding.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+    });
+    binding.configuration = MessageField::some(binding_configuration);
+    registration.initial_binding = MessageField::some(binding);
+    registration
+}
+
+fn google_registration(
+    authorization: v1alpha1::AuthorizationScheme,
+    base_url: &str,
+    protocol: v1alpha1::ProviderProtocol,
+    model: &str,
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.provider = MessageField::some(v1alpha1::ProviderId {
+        value: if protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent {
+            "google-gemini"
+        } else {
+            "google"
+        }
+        .to_owned(),
+    });
+    configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+            v1alpha1::NetworkEndpoint {
+                base_url: base_url.to_owned(),
+            },
+        ))),
+    });
+    configuration.allowed_models[0].identifier.get_or_insert_default().value = model.to_owned();
+    configuration.allowed_models[0]
+        .catalog_pin
+        .get_or_insert_default()
+        .version_ref
+        .get_or_insert_default()
+        .model_id = model.to_owned();
+    configuration.supported_protocols = vec![EnumValue::from(protocol)];
+    configuration.provider_subject = MessageField::none();
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+
+    let mut binding = registration.initial_binding.take().unwrap();
+    let mut binding_configuration = binding.configuration.take().unwrap();
+    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) =
+        binding_configuration.authentication.as_mut().unwrap()
+    else {
+        panic!("fixture must use a stored API key");
+    };
+    authentication.authorization = EnumValue::from(authorization);
+    binding.configuration_bytes = binding_configuration.encode_to_vec();
+    binding.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+    });
+    binding.configuration = MessageField::some(binding_configuration);
+    registration.initial_binding = MessageField::some(binding);
+    registration
+}
+
+fn anthropic_record_for(
+    tenant: &TenantAccount,
+    registration: &v1alpha1::ProviderConnectionRegistration,
+    revision: StreamPosition,
+    issued_at: u64,
+) -> ReceiptRecord {
+    let mut record = record_for(tenant, registration, revision, issued_at);
+    record.kind = ValidationKind::AnthropicMessagesXApiKeyActivationV2;
+    record.credential_pin = Some(CredentialPinRecord {
+        version: 1,
+        credential_sha256: hex::encode(Sha256Digest::of(b"fixture").as_bytes()),
+    });
+    record
 }
 
 fn record_for(
@@ -100,6 +224,385 @@ fn verify_fixture(
         &id,
         UNIX_EPOCH + Duration::from_secs(now),
     )
+}
+
+#[test]
+fn managed_route_supports_only_declared_driver_pairs() {
+    assert!(managed_route_supports_scheme(
+        "openai",
+        v1alpha1::ProviderProtocol::OpenaiResponses,
+        Some(v1alpha1::AuthorizationScheme::BearerToken),
+    ));
+    assert!(managed_route_supports_scheme(
+        "bedrock",
+        v1alpha1::ProviderProtocol::BedrockConverse,
+        Some(v1alpha1::AuthorizationScheme::BearerToken),
+    ));
+    assert!(managed_route_supports_scheme(
+        "anthropic",
+        v1alpha1::ProviderProtocol::AnthropicMessages,
+        Some(v1alpha1::AuthorizationScheme::XApiKey),
+    ));
+    assert!(managed_route_supports_scheme(
+        "google-gemini",
+        v1alpha1::ProviderProtocol::GeminiGenerateContent,
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+    ));
+    assert!(!managed_route_supports_scheme(
+        "anthropic",
+        v1alpha1::ProviderProtocol::AnthropicMessages,
+        Some(v1alpha1::AuthorizationScheme::BearerToken),
+    ));
+    assert!(managed_route_supports_scheme(
+        "bedrock",
+        v1alpha1::ProviderProtocol::BedrockModelInvoke,
+        Some(v1alpha1::AuthorizationScheme::BearerToken),
+    ));
+    for scheme in [
+        None,
+        Some(v1alpha1::AuthorizationScheme::XApiKey),
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+    ] {
+        assert!(!managed_route_supports_scheme(
+            "bedrock",
+            v1alpha1::ProviderProtocol::BedrockModelInvoke,
+            scheme,
+        ));
+    }
+
+    for scheme in [
+        None,
+        Some(v1alpha1::AuthorizationScheme::XApiKey),
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+        Some(v1alpha1::AuthorizationScheme::HecToken),
+        Some(v1alpha1::AuthorizationScheme::CloudflareAiGateway),
+    ] {
+        assert!(!managed_route_supports_scheme(
+            "openai",
+            v1alpha1::ProviderProtocol::OpenaiResponses,
+            scheme,
+        ));
+    }
+
+    for (provider, protocol) in [
+        ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
+        ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent),
+        ("google", v1alpha1::ProviderProtocol::GoogleRawPredict),
+        ("unknown", v1alpha1::ProviderProtocol::OpenaiResponses),
+    ] {
+        assert!(!managed_route_supports_scheme(
+            provider,
+            protocol,
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        ));
+    }
+}
+
+#[test]
+fn an_output_limit_selection_does_not_change_what_a_responses_connection_is_approved_for() {
+    for field in [
+        v1alpha1::OpenAiOutputLimitField::MaxTokens,
+        v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens,
+    ] {
+        let mut registration = state_with_subject(None).0;
+        let mut configuration = registration.configuration.take().unwrap();
+        configuration.open_ai_output_limit_field = Some(field.into());
+        configuration.allowed_models[0].identifier.get_or_insert_default().value = "gpt-4.1-2025-04-14".to_owned();
+        registration.configuration_bytes = configuration.encode_to_vec();
+        registration.configuration_digest = MessageField::some(Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+        });
+        registration.configuration = MessageField::some(configuration);
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(&registration))
+            .unwrap();
+        let route = responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).unwrap();
+        let approved = issuer::ApprovedModel::new(
+            route.served_model.to_owned(),
+            route.catalog_model_id.to_owned(),
+            route.catalog_version.to_owned(),
+            route.catalog_digest.clone(),
+        )
+        .unwrap();
+
+        assert!(approved.permits(&route), "{field:?}");
+    }
+}
+
+#[test]
+fn unreviewed_google_protocols_have_no_validation_route() {
+    let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(registration))
+            .unwrap();
+        responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).is_some()
+    };
+
+    for protocol in [
+        v1alpha1::ProviderProtocol::GoogleGenerateContent,
+        v1alpha1::ProviderProtocol::GoogleRawPredict,
+    ] {
+        for base_url in [
+            crate::provider_connection::google::BASE_URL,
+            "https://generativelanguage.googleapis.com/v1",
+        ] {
+            for authorization in [
+                v1alpha1::AuthorizationScheme::BearerToken,
+                v1alpha1::AuthorizationScheme::XApiKey,
+                v1alpha1::AuthorizationScheme::XGoogApiKey,
+            ] {
+                assert!(
+                    !routed(&google_registration(
+                        authorization,
+                        base_url,
+                        protocol,
+                        "gemini-2.5-flash",
+                    )),
+                    "{protocol:?} {base_url} {authorization:?}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reviewed_gemini_route_requires_exact_public_endpoint_model_protocol_and_auth() {
+    let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(registration))
+            .unwrap();
+        responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).is_some()
+    };
+
+    assert!(routed(&google_registration(
+        v1alpha1::AuthorizationScheme::XGoogApiKey,
+        crate::provider_connection::google::BASE_URL,
+        v1alpha1::ProviderProtocol::GeminiGenerateContent,
+        "gemini-2.5-flash",
+    )));
+    for (authorization, base_url, protocol, model) in [
+        (
+            v1alpha1::AuthorizationScheme::BearerToken,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            "https://generativelanguage.googleapis.com/v1",
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "gemini-2.5-flash",
+        ),
+        (
+            v1alpha1::AuthorizationScheme::XGoogApiKey,
+            crate::provider_connection::google::BASE_URL,
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "not-gemini",
+        ),
+    ] {
+        assert!(
+            !routed(&google_registration(authorization, base_url, protocol, model)),
+            "{protocol:?} {base_url} {model} {authorization:?}",
+        );
+    }
+}
+
+#[test]
+fn hec_and_cloudflare_schemes_have_no_managed_route_for_any_provider_or_protocol() {
+    for provider in [
+        "openai",
+        "bedrock",
+        "anthropic",
+        "google-gemini",
+        "google",
+        "splunk",
+        "cloudflare-ai-gateway",
+    ] {
+        for protocol in [
+            Protocol::OpenaiChatCompletions,
+            Protocol::OpenaiResponses,
+            Protocol::AnthropicMessages,
+            Protocol::GeminiGenerateContent,
+            Protocol::BedrockModelInvoke,
+            Protocol::BedrockConverse,
+            Protocol::GoogleGenerateContent,
+            Protocol::GoogleRawPredict,
+        ] {
+            for scheme in [
+                v1alpha1::AuthorizationScheme::HecToken,
+                v1alpha1::AuthorizationScheme::CloudflareAiGateway,
+            ] {
+                assert!(
+                    !managed_route_supports_scheme(provider, protocol, Some(scheme)),
+                    "{provider} {protocol:?} {scheme:?}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn managed_anthropic_routes_are_pinned_to_the_reviewed_destination_and_models() {
+    let routed = |registration: &v1alpha1::ProviderConnectionRegistration| {
+        let state = ProviderConnectionState::default()
+            .evolve(&registered_event(registration))
+            .unwrap();
+        responses_route(&state, v1alpha1::ProviderConnectionLifecycle::Pending).is_some()
+    };
+    let anthropic = |base_url: &str| {
+        anthropic_registration(
+            v1alpha1::AuthorizationScheme::XApiKey,
+            base_url,
+            v1alpha1::ProviderProtocol::AnthropicMessages,
+        )
+    };
+    assert!(routed(&anthropic(crate::provider_connection::anthropic::BASE_URL)));
+    assert!(!routed(&anthropic("https://api.anthropic.com/v1")));
+
+    let mut registration = anthropic(crate::provider_connection::anthropic::BASE_URL);
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.allowed_models[0].identifier.get_or_insert_default().value = "claude-3-7-sonnet-20250219".to_owned();
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+    assert!(!routed(&registration));
+}
+
+#[test]
+fn newly_admitted_routes_have_no_unpinned_receipt_kind() {
+    for kind in [
+        "anthropic_messages_x_api_key_activation_v1",
+        "gemini_generate_content_x_goog_api_key_activation_v1",
+    ] {
+        assert!(
+            serde_json::from_value::<ValidationKind>(serde_json::json!(kind)).is_err(),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn legacy_chat_completions_receipts_stay_readable_and_current_kinds_require_a_pin() {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.take().unwrap();
+    configuration.open_ai_output_limit_field = Some(v1alpha1::OpenAiOutputLimitField::MaxCompletionTokens.into());
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+    });
+    registration.configuration = MessageField::some(configuration);
+    let active = ProviderConnectionState::default()
+        .evolve(&registered_event(&registration))
+        .unwrap()
+        .evolve(&activated_event(&registration))
+        .unwrap();
+    let tenant = tenant();
+    let verify = |record: &ReceiptRecord| {
+        let (bytes, id) = encode(record);
+        verify_active_record(&bytes, &tenant, &active, &id)
+    };
+
+    let mut record = record_for(&tenant, &registration, revision(5), 100);
+    record.kind = serde_json::from_value(serde_json::json!("openai_chat_completions_bearer_activation_v1")).unwrap();
+    assert!(verify(&record).unwrap().is_none());
+
+    record.kind = ValidationKind::OpenaiChatCompletionsBearerActivationV2;
+    assert!(matches!(verify(&record), Err(Error::Malformed)));
+
+    record.credential_pin = Some(CredentialPinRecord {
+        version: 1,
+        credential_sha256: hex::encode(Sha256Digest::of(b"fixture").as_bytes()),
+    });
+    assert!(verify(&record).unwrap().is_some());
+
+    record.kind = ValidationKind::OpenaiChatCompletionsBearerActivationV1;
+    assert!(matches!(verify(&record), Err(Error::Malformed)));
+}
+
+#[test]
+fn anthropic_route_records_require_exact_x_api_key_route_and_live_receipt() {
+    let tenant = tenant();
+    let position = revision(5);
+    let registration = anthropic_registration(
+        v1alpha1::AuthorizationScheme::XApiKey,
+        crate::provider_connection::anthropic::BASE_URL,
+        v1alpha1::ProviderProtocol::AnthropicMessages,
+    );
+    let state = ProviderConnectionState::default()
+        .evolve(&registered_event(&registration))
+        .unwrap();
+    let record = anthropic_record_for(&tenant, &registration, position, 100);
+    assert!(verify_fixture(&record, &tenant, &state, position, 101).is_ok());
+
+    let wrong_scheme = anthropic_registration(
+        v1alpha1::AuthorizationScheme::BearerToken,
+        crate::provider_connection::anthropic::BASE_URL,
+        v1alpha1::ProviderProtocol::AnthropicMessages,
+    );
+    let wrong_scheme_state = ProviderConnectionState::default()
+        .evolve(&registered_event(&wrong_scheme))
+        .unwrap();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &wrong_scheme_state, position, 101),
+        Err(Error::Mismatch)
+    ));
+
+    let wrong_host = anthropic_registration(
+        v1alpha1::AuthorizationScheme::XApiKey,
+        "https://api.anthropic.example",
+        v1alpha1::ProviderProtocol::AnthropicMessages,
+    );
+    let wrong_host_state = ProviderConnectionState::default()
+        .evolve(&registered_event(&wrong_host))
+        .unwrap();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &wrong_host_state, position, 101),
+        Err(Error::Mismatch)
+    ));
+
+    let wrong_protocol = anthropic_registration(
+        v1alpha1::AuthorizationScheme::XApiKey,
+        crate::provider_connection::anthropic::BASE_URL,
+        v1alpha1::ProviderProtocol::OpenaiResponses,
+    );
+    let wrong_protocol_state = ProviderConnectionState::default()
+        .evolve(&registered_event(&wrong_protocol))
+        .unwrap();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &wrong_protocol_state, position, 101),
+        Err(Error::Mismatch)
+    ));
+
+    let mut missing_pin = anthropic_record_for(&tenant, &registration, position, 100);
+    missing_pin.credential_pin = None;
+    assert!(matches!(
+        verify_fixture(&missing_pin, &tenant, &state, position, 101),
+        Err(Error::Malformed)
+    ));
+
+    let mut expired = anthropic_record_for(&tenant, &registration, position, 100);
+    expired.expires_at = 101;
+    assert!(matches!(
+        verify_fixture(&expired, &tenant, &state, position, 101),
+        Err(Error::Expired)
+    ));
+
+    let revoked = state.clone().evolve(&revoked_event(&registration)).unwrap();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &revoked, position, 101),
+        Err(Error::Mismatch)
+    ));
 }
 
 #[test]

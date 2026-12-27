@@ -615,7 +615,30 @@ async fn a_lease_holds_at_most_the_terminal_cap() -> TestResult {
             max: MAX_TERMINALS_PER_LEASE as u32
         }))
     );
-    f.terminals.forget_lease(&LeaseId::new("l1")).await;
+    tokio::time::timeout(Duration::from_secs(30), f.terminals.forget_lease(&LeaseId::new("l1"))).await?;
+    Ok(())
+}
+
+/// A command killed while its output is queued on the pty must still be reaped: its exit can block on the
+/// queued output until the master is read or closed, and the master stays open until the terminal is dropped.
+#[tokio::test]
+async fn closing_a_terminal_mid_output_reaps_its_command() -> TestResult {
+    let f = fixture(&["l1"])?;
+    let flood = [
+        "/bin/sh",
+        "-c",
+        "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done",
+    ];
+    assert_eq!(
+        f.terminals.handle(&request("l1", "t1", open(&flood))).await,
+        opened("t1")
+    );
+    f.sink
+        .wait_until("the flood to start", |sink| !sink.text("t1").is_empty())
+        .await?;
+    let lease = LeaseId::new("l1");
+    tokio::time::timeout(Duration::from_secs(30), f.terminals.forget_lease(&lease)).await?;
+    assert!(exited(&f.sink, "t1"), "no exit frame");
     Ok(())
 }
 

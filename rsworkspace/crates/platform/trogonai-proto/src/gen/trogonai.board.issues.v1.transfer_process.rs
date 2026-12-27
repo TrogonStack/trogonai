@@ -1826,13 +1826,13 @@ pub struct TransferRelationshipIntent {
         transfer_relationship_intent::Edges,
         ::buffa::Inline<transfer_relationship_intent::Edges>,
     >,
-    /// Field 3: `previous_coordinate`
+    /// Field 3: `previous_issue_id`
     #[serde(
-        rename = "previousCoordinate",
-        alias = "previous_coordinate",
+        rename = "previousIssueId",
+        alias = "previous_issue_id",
         skip_serializing_if = "::core::option::Option::is_none"
     )]
-    pub previous_coordinate: ::core::option::Option<::buffa::alloc::string::String>,
+    pub previous_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
     /// Field 4: `input_digest`
     #[serde(
         rename = "inputDigest",
@@ -1846,7 +1846,7 @@ impl ::core::fmt::Debug for TransferRelationshipIntent {
         f.debug_struct("TransferRelationshipIntent")
             .field("source", &self.source)
             .field("baseline", &self.baseline)
-            .field("previous_coordinate", &self.previous_coordinate)
+            .field("previous_issue_id", &self.previous_issue_id)
             .field("input_digest", &self.input_digest)
             .finish()
     }
@@ -1861,12 +1861,12 @@ impl TransferRelationshipIntent {
 impl TransferRelationshipIntent {
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::previous_coordinate`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_previous_coordinate(
+    ///Sets [`Self::previous_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_previous_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.previous_coordinate = Some(value.into());
+        self.previous_issue_id = Some(value.into());
         self
     }
 }
@@ -1906,7 +1906,7 @@ impl ::buffa::Message for TransferRelationshipIntent {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if let Some(ref v) = self.previous_coordinate {
+        if let Some(ref v) = self.previous_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         size += 1u64 + ::buffa::types::bytes_encoded_len(&self.input_digest) as u64;
@@ -1935,7 +1935,7 @@ impl ::buffa::Message for TransferRelationshipIntent {
             );
             self.baseline.write_to(__cache, buf);
         }
-        if let Some(ref v) = self.previous_coordinate {
+        if let Some(ref v) = self.previous_issue_id {
             ::buffa::types::put_string_field(3u32, v, buf);
         }
         ::buffa::types::put_shared_bytes_field(4u32, &self.input_digest, buf);
@@ -1980,7 +1980,7 @@ impl ::buffa::Message for TransferRelationshipIntent {
                 )?;
                 ::buffa::types::merge_string(
                     self
-                        .previous_coordinate
+                        .previous_issue_id
                         .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
@@ -2001,7 +2001,7 @@ impl ::buffa::Message for TransferRelationshipIntent {
     fn clear(&mut self) {
         self.source = ::buffa::MessageField::none();
         self.baseline = ::buffa::MessageField::none();
-        self.previous_coordinate = ::core::option::Option::None;
+        self.previous_issue_id = ::core::option::Option::None;
         self.input_digest.clear();
     }
 }
@@ -2039,53 +2039,60 @@ pub mod transfer_relationship_intent {
             skip_serializing_if = "::core::option::Option::is_none"
         )]
         pub parent_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
-        /// Field 2: `parent_after`
+        /// Field 2: `parent_after_issue_ids`
         #[serde(
-            rename = "parentAfter",
-            alias = "parent_after",
+            rename = "parentAfterIssueIds",
+            alias = "parent_after_issue_ids",
             skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
-        pub parent_after: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
-        /// Field 3: `children`
+        pub parent_after_issue_ids: ::buffa::alloc::vec::Vec<
+            ::buffa::alloc::string::String,
+        >,
+        /// Field 3: `child_issue_ids`
         #[serde(
-            rename = "children",
+            rename = "childIssueIds",
+            alias = "child_issue_ids",
             skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
-        pub children: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
-        /// Field 4: `blocked_by`
+        pub child_issue_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+        /// Field 4: `blocked_by_issue_ids`
         #[serde(
-            rename = "blockedBy",
-            alias = "blocked_by",
+            rename = "blockedByIssueIds",
+            alias = "blocked_by_issue_ids",
             skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
-        pub blocked_by: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
-        /// Field 5: `blocks`
+        pub blocked_by_issue_ids: ::buffa::alloc::vec::Vec<
+            ::buffa::alloc::string::String,
+        >,
+        /// Field 5: `blocks_issue_ids`
         #[serde(
-            rename = "blocks",
+            rename = "blocksIssueIds",
+            alias = "blocks_issue_ids",
             skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
-        pub blocks: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
-        /// Field 6: `related`
+        pub blocks_issue_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+        /// Field 6: `related_issue_ids`
         #[serde(
-            rename = "related",
+            rename = "relatedIssueIds",
+            alias = "related_issue_ids",
             skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
-        pub related: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+        pub related_issue_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
     }
     impl ::core::fmt::Debug for Edges {
         fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
             f.debug_struct("Edges")
                 .field("parent_issue_id", &self.parent_issue_id)
-                .field("parent_after", &self.parent_after)
-                .field("children", &self.children)
-                .field("blocked_by", &self.blocked_by)
-                .field("blocks", &self.blocks)
-                .field("related", &self.related)
+                .field("parent_after_issue_ids", &self.parent_after_issue_ids)
+                .field("child_issue_ids", &self.child_issue_ids)
+                .field("blocked_by_issue_ids", &self.blocked_by_issue_ids)
+                .field("blocks_issue_ids", &self.blocks_issue_ids)
+                .field("related_issue_ids", &self.related_issue_ids)
                 .finish()
         }
     }
@@ -2131,19 +2138,19 @@ pub mod transfer_relationship_intent {
             if let Some(ref v) = self.parent_issue_id {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
-            for v in &self.parent_after {
+            for v in &self.parent_after_issue_ids {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
-            for v in &self.children {
+            for v in &self.child_issue_ids {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
-            for v in &self.blocked_by {
+            for v in &self.blocked_by_issue_ids {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
-            for v in &self.blocks {
+            for v in &self.blocks_issue_ids {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
-            for v in &self.related {
+            for v in &self.related_issue_ids {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
             ::buffa::saturate_size(size)
@@ -2158,19 +2165,19 @@ pub mod transfer_relationship_intent {
             if let Some(ref v) = self.parent_issue_id {
                 ::buffa::types::put_string_field(1u32, v, buf);
             }
-            for v in &self.parent_after {
+            for v in &self.parent_after_issue_ids {
                 ::buffa::types::put_string_field(2u32, v, buf);
             }
-            for v in &self.children {
+            for v in &self.child_issue_ids {
                 ::buffa::types::put_string_field(3u32, v, buf);
             }
-            for v in &self.blocked_by {
+            for v in &self.blocked_by_issue_ids {
                 ::buffa::types::put_string_field(4u32, v, buf);
             }
-            for v in &self.blocks {
+            for v in &self.blocks_issue_ids {
                 ::buffa::types::put_string_field(5u32, v, buf);
             }
-            for v in &self.related {
+            for v in &self.related_issue_ids {
                 ::buffa::types::put_string_field(6u32, v, buf);
             }
         }
@@ -2206,7 +2213,7 @@ pub mod transfer_relationship_intent {
                     ctx.register_element_memory(
                         ::buffa::__private::element_footprint(&__elem),
                     )?;
-                    self.parent_after.push(__elem);
+                    self.parent_after_issue_ids.push(__elem);
                 }
                 3u32 => {
                     ::buffa::encoding::check_wire_type(
@@ -2217,7 +2224,7 @@ pub mod transfer_relationship_intent {
                     ctx.register_element_memory(
                         ::buffa::__private::element_footprint(&__elem),
                     )?;
-                    self.children.push(__elem);
+                    self.child_issue_ids.push(__elem);
                 }
                 4u32 => {
                     ::buffa::encoding::check_wire_type(
@@ -2228,7 +2235,7 @@ pub mod transfer_relationship_intent {
                     ctx.register_element_memory(
                         ::buffa::__private::element_footprint(&__elem),
                     )?;
-                    self.blocked_by.push(__elem);
+                    self.blocked_by_issue_ids.push(__elem);
                 }
                 5u32 => {
                     ::buffa::encoding::check_wire_type(
@@ -2239,7 +2246,7 @@ pub mod transfer_relationship_intent {
                     ctx.register_element_memory(
                         ::buffa::__private::element_footprint(&__elem),
                     )?;
-                    self.blocks.push(__elem);
+                    self.blocks_issue_ids.push(__elem);
                 }
                 6u32 => {
                     ::buffa::encoding::check_wire_type(
@@ -2250,7 +2257,7 @@ pub mod transfer_relationship_intent {
                     ctx.register_element_memory(
                         ::buffa::__private::element_footprint(&__elem),
                     )?;
-                    self.related.push(__elem);
+                    self.related_issue_ids.push(__elem);
                 }
                 _ => {
                     ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -2260,11 +2267,11 @@ pub mod transfer_relationship_intent {
         }
         fn clear(&mut self) {
             self.parent_issue_id = ::core::option::Option::None;
-            self.parent_after.clear();
-            self.children.clear();
-            self.blocked_by.clear();
-            self.blocks.clear();
-            self.related.clear();
+            self.parent_after_issue_ids.clear();
+            self.child_issue_ids.clear();
+            self.blocked_by_issue_ids.clear();
+            self.blocks_issue_ids.clear();
+            self.related_issue_ids.clear();
         }
     }
     impl ::buffa::json_helpers::ProtoElemJson for Edges {

@@ -271,7 +271,10 @@ async fn triage_api_routes_deduplicates_decides_and_filters_by_access() -> anyho
         })
         .await?
         .into_owned();
-    assert_eq!(duplicate_issue.duplicate_of.as_deref(), Some(first.id.as_str()));
+    assert_eq!(
+        duplicate_issue.duplicate_of_issue_id.as_deref(),
+        Some(first.id.as_str())
+    );
     server.abort();
     Ok(())
 }

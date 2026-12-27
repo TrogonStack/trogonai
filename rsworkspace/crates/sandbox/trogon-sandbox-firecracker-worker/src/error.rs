@@ -8,6 +8,9 @@ pub enum ProviderError {
     /// worker's capabilities, so this is the authoritative refusal.
     #[error("{0}")]
     InvalidSpec(String),
+    /// A lease asking for an Agent Vault runtime binding, which this worker cannot honor.
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
     #[error("worker is at capacity: {max} microVMs already leased")]
     AtCapacity { max: u32 },
     #[error(transparent)]
