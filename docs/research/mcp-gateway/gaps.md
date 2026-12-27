@@ -87,9 +87,8 @@ A destination must never receive the inbound gateway credential.
 
 Correlate caller, session, reviewed definition, authorization decision,
 invocation and terminal outcome across the edge and relay. Keep publication
-findings separate from runtime decisions. Define argument and response limits,
-redaction rules and the result returned when output is withheld after a
-successful effect.
+findings separate from runtime decisions. The [runtime guardrails proposal](./runtime-guardrails.md)
+covers argument validation and when to withhold provider output.
 
 **Acceptance.** Audit records distinguish a refusal before send, an unknown
 provider outcome and a completed action with withheld output. A lost send
