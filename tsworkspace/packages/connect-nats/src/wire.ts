@@ -12,7 +12,7 @@ import {
 } from '@bufbuild/protobuf';
 import { anyPack } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { Match, type MsgHdrs } from '@nats-io/nats-core';
+import { Match, type Msg, type MsgHdrs } from '@nats-io/nats-core';
 
 import { Metadata } from './metadata.js';
 
@@ -64,6 +64,35 @@ export function fromNatsHeaders(source: MsgHdrs | undefined, options: WireOption
 
 const errorCode = 'Nats-Service-Error-Code';
 const errorMessage = 'Nats-Service-Error';
+const errorCodeKey = errorCode.toLowerCase();
+
+// Preserve duplicates as invalid values, including differently cased names.
+function singleValue(previous: string | undefined, values: string[]): string {
+  return previous === undefined && values.length === 1 ? values[0] : '';
+}
+
+/** The inbox and decoder share one pass over the reply's protocol headers. */
+export function inspectReply({ headers, data }: Msg) {
+  let status: string | undefined;
+  let contentType: string | undefined;
+  let failed = headers?.hasError ?? false;
+  if (headers) {
+    for (const [key, values] of headers) {
+      switch (key.toLowerCase()) {
+        case errorCodeKey:
+          failed = true;
+          break;
+        case 'grpc-status':
+          status = singleValue(status, values);
+          break;
+        case 'content-type':
+          contentType = singleValue(contentType, values);
+          break;
+      }
+    }
+  }
+  return { headers, data, failed, status, contentType: contentType?.toLowerCase() ?? 'application/protobuf' };
+}
 
 export function readError(
   source: MsgHdrs | undefined,
