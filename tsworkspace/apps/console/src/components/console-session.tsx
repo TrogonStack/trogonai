@@ -169,11 +169,19 @@ export function ConsoleSignOut() {
   );
 }
 
+function signInHeader(hosted: boolean, page: DashboardFeature | undefined) {
+  if (!hosted) return { title: 'LLM Gateway', description: 'Sign in to manage provider connections.' };
+  if (page === 'board') return { title: 'Board', description: 'Sign in to view your boards and track issues.' };
+  if (page === 'workflows')
+    return { title: 'Workflows', description: 'Sign in to manage recipes and review workflow runs.' };
+  return { title: 'Provider settings', description: 'Sign in to manage provider connections and project credentials.' };
+}
+
 export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
   const { session, tag, logout, retry } = useConsoleSession(hosted);
+  const page = dashboardFeature(window.location.pathname);
   if (typeof session === 'object') {
     const { features } = session;
-    const page = dashboardFeature(window.location.pathname);
     return (
       <SignOutContext value={logout}>
         <DashboardCapabilities value={features} key={[...features].sort().join(',')}>
@@ -204,20 +212,7 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <PageHeader
           eyebrow={hosted ? 'TrogonAI Console' : 'TrogonAI Console · Local'}
-          title={
-            hosted
-              ? dashboardFeature(window.location.pathname) === 'workflows'
-                ? 'Workflows'
-                : 'Provider settings'
-              : 'LLM Gateway'
-          }
-          description={
-            hosted
-              ? dashboardFeature(window.location.pathname) === 'workflows'
-                ? 'Sign in to manage recipes and review workflow runs.'
-                : 'Sign in to manage provider connections and project credentials.'
-              : 'Sign in to manage provider connections.'
-          }
+          {...signInHeader(hosted, page)}
         />
         {session === 'checking' || session === 'suspended' || session === 'signing-out' ? (
           <p className="text-muted-foreground text-sm" role="status">
@@ -251,23 +246,16 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                 <>
                   {session === 'denied' && (
                     <p role="alert" className="text-danger-ink">
-                      Sign-in failed. Try again or use {hosted ? 'an' : 'a Keycloak'} account with access to this
-                      Console.
+                      Sign-in failed. Try again or use an account with access to this Console.
                     </p>
                   )}
                   {session === 'expired' && <p role="status">Your Console session expired.</p>}
                   {session === 'signed-out' && (
                     <p role="status">
-                      You’re signed out of the Console. This leaves your {hosted ? 'identity provider' : 'Keycloak'}{' '}
-                      session open.
+                      You’re signed out of the Console. You may still be signed in with your identity provider.
                     </p>
                   )}
-                  {!hosted && (
-                    <p>
-                      If you have an active Keycloak session, you can continue without signing in again. Otherwise,
-                      Keycloak will ask you to sign in.
-                    </p>
-                  )}
+                  {!hosted && <p>Your identity provider may sign you in automatically.</p>}
                   <form
                     className="flex flex-wrap gap-2"
                     method="post"
@@ -282,11 +270,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                     }
                   >
                     <Button type="submit">
-                      <LogInIcon aria-hidden="true" /> {hosted ? 'Sign in' : 'Continue with Keycloak'}
+                      <LogInIcon aria-hidden="true" /> Sign in
                     </Button>
                     {!hosted && (session === 'denied' || session === 'signed-out') && (
                       <Button type="submit" variant="outline" name="prompt" value="login">
-                        Use a different Keycloak account
+                        Use a different account
                       </Button>
                     )}
                   </form>
