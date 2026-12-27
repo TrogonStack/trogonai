@@ -28,7 +28,17 @@ const HANDLER: [u32; 16] = [
     0xd53b_4407,
     0xf900_2427,
 ];
-const OPERATIONS: [u32; 97] = [
+const OPERATIONS: [u32; 107] = [
+    0x0e21_d820,
+    0x4e61_d820,
+    0x6e21_d820,
+    0x6e22_dc20,
+    0x6e62_dc20,
+    0x7ea2_d420,
+    0x7ee2_d420,
+    0x0f02_f600,
+    0x4f02_f600,
+    0x6f02_f600,
     0x1e2e_1000,
     0x1e6e_1000,
     0x1e3e_1000,
@@ -238,6 +248,10 @@ fn permitted_fp_and_simd_access_reaches_the_following_instruction() -> Result<()
 #[test]
 fn unsupported_and_reserved_encodings_remain_instruction_faults_with_fp_disabled() -> Result<(), Fault> {
     for op in [
+        0x2f00_f400,
+        0x0f00_fc00,
+        0x4f00_fc00,
+        0x6f00_fc00,
         0x1eae_1000,
         0x1eee_1000,
         0x9e2e_1000,
@@ -250,8 +264,9 @@ fn unsupported_and_reserved_encodings_remain_instruction_faults_with_fp_disabled
         0x7ea1_d820,
         0xde21_d820,
         0xfe61_d820,
-        0x0e21_d820,
-        0x4e61_d820,
+        0x0e61_d820,
+        0x2e61_d820,
+        0x2e62_dc20,
         0x5f3f_e420,
         0x7f7f_e420,
         0x1ea22820,
