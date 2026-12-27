@@ -1,0 +1,11 @@
+# Merge into the Board values for a new deployment behind the Console.
+# Keep existing Board identities on their original issuer until access has been migrated.
+board:
+  oidc:
+    issuer: https://identity.example.com/realms/trogonai
+    audience: board
+    acceptedAudiences:
+      - console
+  signIn:
+    mode: ""
+    publicUrl: ""
