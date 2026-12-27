@@ -38,6 +38,7 @@ impl SecretsService {
         }
         let broker = Box::pin(broker::prepare(&self.config, &self.sources)).await?;
         let startup = broker.connector_startup()?;
+        startup.require_onboarding_configuration()?;
         let fs = Arc::new(SystemFs);
         let effects = ProviderGrantEffects::new(
             ReqwestProviderHttp::new().map_err(BrokerStartupError::OAuthTransport)?,
