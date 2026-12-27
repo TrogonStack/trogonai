@@ -507,9 +507,13 @@ async fn check_stream_transports(
     }
     let received: api::Event = serde_json::from_slice(line.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(received.cursor, expected);
+    drop(response);
 
-    // This feed has one matching event. Board closes its NATS stream after 60 seconds.
-    let end = tokio::time::timeout(Duration::from_secs(75), replies.next())
+    // Advance to the Tail deadline, then use real time for the NATS reply.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    let end = tokio::time::timeout(Duration::from_secs(10), replies.next())
         .await
         .expect("Tail did not send its final reply")
         .expect("Tail inbox closed before completion");
