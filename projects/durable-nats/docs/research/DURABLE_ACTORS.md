@@ -16,6 +16,18 @@ Use the [durable actor capability matrix](DURABLE_ACTOR_MATRIX.md) to track
 runtime work and its acceptance tests. The priorities here apply to the
 showcase. Runtime recovery is covered separately by the [four-SDK crash tests](../../conformance/interop.md#durable-actors).
 
+## Try a framework
+
+- [Pi](../../sdks/ts/examples/pi/session.md) interrupts a streamed reply,
+  cancels another and asks before retrying a command with an unknown outcome.
+- [OpenCode](../../sdks/ts/examples/opencode/README.md) restores a native
+  session on a fresh worker and reconciles an interrupted shipping request.
+- [LangGraph](../../sdks/python/examples/langgraph/README.md) resumes an
+  order graph after a tool commits and cancels a follow-up before delivery.
+
+[Inspect a timeline](../inspect-a-run.md#browse-an-actor-timeline) to
+compare committed messages and queue state across attempts.
+
 ## Which recovery model are we demonstrating?
 
 The [counter sample](../../sdks/ts/docs/samples/durable-actor.ts) retries from a checkpoint. The chat sample uses workflow replay. [Durable objects and
@@ -45,13 +57,13 @@ record of external effects.
 | --- | --- | --- |
 | Identity and turn order | The [refund conversation](../../sdks/ts/examples/pi/refund.md) shows Bob finish while Alice waits and preserves the sequence of Alice's repeated follow-up. | Show registration order across process and host changes. |
 | Durable mailbox | The [signal inbox](../signal-inbox.md) assigns sequences per signal name, deduplicates by message ID and carries pending messages across generations. | Replace the sample's slot scan. Show retry, conflicting payload and full-inbox behavior. There is no total order across signal names. |
-| Idle suspension and recovery | [Pi and offline approval](../../sdks/ts/examples/pi/refund.md) accept a decision after all workers exit. The restarted handler uses the saved exchange and reconciles a child payment. | Interrupt commands and cancel an active multi-turn session. |
-| Streaming | The [agent example](../../sdks/ts/docs/actors.md#streaming-is-a-side-channel) uses a simulated model and transient token events. | Reconnect, recover the settled answer and reset partial output on a new attempt. Token replay would require a durable stream. |
+| Idle suspension and recovery | [Pi and offline approval](../../sdks/ts/examples/pi/refund.md) accept a decision after all workers exit. [Interrupted commands](../../sdks/ts/examples/pi/session.md) require a decision before retry. | Demonstrate a late approval racing with cancellation in a live chat client. |
+| Streaming | [Pi session recovery](../../sdks/ts/examples/pi/session.md) discards a partial reply and restores the committed turns for a fresh model request. | Reconnect a streaming client during the retry. Token replay would require a durable stream. |
 | Steering and views | [The handler](../../sdks/ts/examples/pi/refund-agent.ts) checkpoints ordered instructions and the validated exchange together. A view reads the committed transcript during review. | Exercise late instructions during token streaming. |
 | Agent and workflow calls | A settled [child actor](../durable-actors.md#wait-for-a-child-actor) wakes its parent. [Workflow replay](../replay-semantics.md) can reuse settled promises. | Exercise calls between agents and workflows in both directions. |
 | State and dispatch | [Actor checkpoints](../durable-actors.md#compose-actor-work-with-other-durable-operations) commit state and same-origin message intents together. | Kill the coordinator at each dispatch boundary and verify recipients and effects separately. |
 | Sandbox placement | [Sandbox workers](../../sdks/ts/docs/sandbox-workers.md) recover actor progress in both storage modes. A private Docker volume also preserves the original file. | Replace the host and account for artifact placement. |
-| Operator experience | [Actor inspection](../inspect-a-run.md#inspect-an-actor-queue) shows queue order, attempts, checkpoints, wait reasons and lease expirations. | Combine snapshots, receipts and [operational events](../operational-events.md) in an interactive timeline. |
+| Operator experience | The [interactive timeline](../inspect-a-run.md#browse-an-actor-timeline) combines queue snapshots, transcript views and supervised worker events. | Correlate those observations with retained [operational events](../operational-events.md) beyond the lifetime of the supervisor. |
 
 The [actor guide](../../sdks/ts/docs/actors.md#known-gap-a-message-that-lands-mid-turn)
 says a message arriving mid-turn can wait for lease expiry. The reviewed
