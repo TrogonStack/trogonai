@@ -82,7 +82,8 @@ does not supply external context. The combined mappings must cover exactly
 the declared inputs.
 
 For event-triggered runs, including resumed approvals, the worker disables
-automatic collection of local agent instructions and startup skill loading.
+automatic collection of local agent instructions, skips startup skill loading,
+and excludes the tools that search for, load, or install skills.
 
 ## Approve a delivery
 

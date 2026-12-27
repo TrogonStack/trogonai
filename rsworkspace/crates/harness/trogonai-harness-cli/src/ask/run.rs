@@ -89,14 +89,14 @@ use trogonai_harness_skills::{
 
 use super::skill_call::RetainedStartupSkills;
 use rustix::termios;
-use trogonai_harness_tooling::Registry as ToolRegistry;
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::web_search_runtime::WebSearchRuntime;
+use trogonai_harness_tooling::{CAPABILITY_SEARCH, Registry as ToolRegistry};
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::config::{CredentialSource, ReasoningEffort};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::recovery::RouteRecoveryStatus;
-use trogonai_harness_types::{ModelId, ProviderId, ProviderUsage, SessionId};
+use trogonai_harness_types::{ModelId, ProviderId, ProviderUsage, SessionId, ToolName};
 use trogonai_harness_workspace::ChangeTracker;
 use trogonai_harness_workspace::StatuslineIdentityRuntime;
 use trogonai_harness_workspace::access::{DirectoryIdentities, WorkspaceAccess};
@@ -3526,6 +3526,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.check_cancellation()
             .map_err(|error| io::Error::other(error.to_string()))?;
         ctx.prune_mcp_tools_without_servers(skills_section.omitted_count > 0);
+        if options.no_skills {
+            for name in [CAPABILITY_SEARCH, "skill", "install_skill"] {
+                ctx.deps.tool_registry.remove(&ToolName::from_static(name));
+            }
+        }
         ctx.offer_script_tool();
         let offered = options.offered_tools.apply(&mut ctx.deps.tool_registry);
         ctx.redescribe_script_tool();

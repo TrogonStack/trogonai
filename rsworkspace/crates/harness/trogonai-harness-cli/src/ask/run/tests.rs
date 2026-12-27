@@ -40,6 +40,7 @@ use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
 
 use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
+use trogonai_harness_mcp::server_runtime::{catalog::McpServerConfig, server::McpServer};
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::UserTurn;
@@ -1904,7 +1905,11 @@ fn tools_all_offers_what_an_unattended_run_holds_back() {
 
 /// The tools the first provider request of a real `--no-save` turn declares,
 /// by name, alongside that request's raw body.
-fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Registry) -> (Vec<String>, String) {
+fn first_request_tools(
+    args: &[&str],
+    registry: trogonai_harness_tooling::Registry,
+    load_mcp_runtime: Option<LoadMcpRuntimeFn>,
+) -> (Vec<String>, String) {
     let reply = concat!(
         "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\n",
         "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
@@ -1925,6 +1930,9 @@ fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Regist
         });
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_scripted(transport.clone(), process);
     deps.tool_registry = registry;
+    if let Some(load_mcp_runtime) = load_mcp_runtime {
+        deps.load_mcp_runtime = load_mcp_runtime;
+    }
     let config_deps = ScriptedAskConfigDeps::new(transport.clone());
     let resolver = config_deps.credential_resolver();
     let mut argv = vec!["--no-save".to_owned()];
@@ -1960,7 +1968,7 @@ fn shipped_registry() -> trogonai_harness_tooling::Registry {
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
-    let (names, raw) = first_request_tools(&[], shipped_registry());
+    let (names, raw) = first_request_tools(&[], shipped_registry(), None);
 
     assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
     for absent in [
@@ -1985,7 +1993,7 @@ fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_ba
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
-    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
+    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry(), None);
 
     for name in ["memory", "semantic_search", "open_file", "read_file"] {
         assert!(
@@ -2007,10 +2015,39 @@ fn a_runs_first_request_offers_the_registry_it_was_given() {
         &trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
     );
 
-    let (names, _) = first_request_tools(&[], registry);
+    let (names, _) = first_request_tools(&[], registry, None);
 
     assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
     assert!(!names.iter().any(|name| name == "run_command"), "saw {names:?}");
+}
+
+#[test]
+fn no_skills_with_mcp_omits_skill_tools_from_the_model_request() {
+    let load_mcp_runtime: LoadMcpRuntimeFn = Arc::new(|elicitation| {
+        let mut runtime = McpRuntime::new(elicitation);
+        runtime.servers.push(McpServer::configured(McpServerConfig {
+            name: "docs".to_owned(),
+            transport: trogonai_harness_mcp::contract::McpTransport::Stdio,
+            command: Some("server".to_owned()),
+            required: false,
+            enabled: true,
+            ..McpServerConfig::default()
+        }));
+        Ok(Some(runtime))
+    });
+    let registry = trogonai_harness_tools::builtin_tools::builtin_registry("/skills");
+    let (ordinary, _) = first_request_tools(
+        &["--tools", "all"],
+        registry.clone(),
+        Some(Arc::clone(&load_mcp_runtime)),
+    );
+    let (isolated, _) = first_request_tools(&["--tools", "all", "--no-skills"], registry, Some(load_mcp_runtime));
+
+    for tool in [CAPABILITY_SEARCH, "skill"] {
+        assert!(ordinary.iter().any(|name| name == tool), "saw {ordinary:?}");
+        assert!(!isolated.iter().any(|name| name == tool), "saw {isolated:?}");
+    }
+    assert!(isolated.iter().any(|name| name == "file_info"), "saw {isolated:?}");
 }
 
 #[test]

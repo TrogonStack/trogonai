@@ -66,7 +66,7 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
             "Do not save the session; incompatible with --resume and --resume-id",
         ),
         OptionDoc::new("--no-color", "Render TTY output without colors or hyperlinks"),
-        OptionDoc::new("--no-skills", "Skip startup skill discovery and preloading"),
+        OptionDoc::new("--no-skills", "Disable local skill discovery, loading, and installation tools"),
         OptionDoc::new("--resume <last|id>", "Continue the last session or a session by id"),
         OptionDoc::new("--resume-id <id>", "Continue a session by exact id"),
         OptionDoc::new(
