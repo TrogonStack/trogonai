@@ -48,7 +48,8 @@ body and HTTP header section have separate budgets.
 ## Proposed V1 resource ceilings
 
 These proposed platform limits apply to both tools-only profiles. They need
-adapter conformance evidence before activation. The protobuf types establish
+[adapter conformance evidence](./connector-conformance.md#managed-mcp-executor-acceptance)
+before activation. The protobuf types establish
 the profile identities and binding constraints above. They cannot demonstrate
 that a reader stops at a byte limit or that a deadline survives pagination.
 Keep execution disabled for participants that cannot enforce the selected

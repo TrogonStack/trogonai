@@ -117,6 +117,67 @@ idempotency collisions/expiry, lost redirect, cancellation during exchange,
 disconnect cleanup and response/log redaction. These use the
 [control contract](./connector-control-api.md), not public aggregate commands.
 
+## Managed MCP executor acceptance
+
+These cases evaluate the [proposed V1 resource ceilings](./connector-mcp-execution.md#proposed-v1-resource-ceilings).
+Run them separately for each declared profile using the actual adapter, a
+disposable upstream, a controlled clock and an isolated grant. Keep every
+other input within bounds. Start with one successful list and one successful
+call so a disabled adapter cannot pass by refusing everything.
+
+Use the exact serialized bytes received at the boundary. Pad a valid JSON
+string for byte cases and split the same response at different HTTP chunk
+boundaries. Record acquisition count, upstream requests by method, bytes
+released to the caller, catalog publication and journal outcome separately.
+Exclude credentials, session identifiers, arguments and response bodies from
+the evidence.
+
+### Boundary cases
+
+For each inclusive maximum, run the exact limit and one unit above. The
+exact-limit case must succeed under the otherwise valid fixture. Measure the
+failure at the boundary named in the table.
+
+| Case | Fixture | Expected result beyond the limit |
+| --- | --- | --- |
+| Request | 262,144 bytes, then 262,145 with a valid proof for each body | No credential acquisition or provider send |
+| Context | 4,096 decoded bytes, then 4,097 | Reject oversized context before dispatch. Test the decoder limit in isolation if no valid descriptor reaches the maximum. |
+| Headers | 16,384 bytes or 128 fields, varying one dimension at a time | Refuse the oversized section without dropping a required field. A response failure releases no provider content. |
+| Response | 2,097,152 bytes, then one extra byte in the last chunk | Withhold the entire result. The upstream call count stays at one. |
+| Event stream | 1,023 comment frames followed by a valid terminal frame, then repeat with one extra comment | Stop at the frame limit even if the byte budget has room. No partial result reaches the caller. |
+| Aggregate stream bytes | Split the response budget across small valid progress events and one terminal frame | Refuse excess bytes even when each event fits and the frame count is low. |
+| Definitions | 64 KiB per definition, then 32 such definitions across multiple pages and one extra small definition | Reject an oversized definition or aggregate. No partial catalog is published. |
+| Catalog size | 128 distinct tools, then one more hidden by policy | Count before filtering. Reject the entire oversized listing. |
+| Page count | Page 16 ends the listing, then repeat with a continuation on page 16 | No request for page 17 and no published listing |
+| Schema | Vary nesting depth and node count independently around 32 levels and 2,048 nodes | Refuse the definition before exposure. No remote reference fetch occurs. |
+
+Also repeat a cursor before reaching the page limit, duplicate a name across
+pages and change a pinned definition during traversal. Verify that another
+principal cannot observe the failed candidate through a shared cache.
+
+### Deadlines and recovery
+
+- Hold connection establishment past five seconds, then separately leave an
+  established response idle for over ten seconds. Verify transport shutdown
+  and release of the grant's in-flight slot in both cases.
+- Return a page every four seconds. The eighth page would arrive at 32
+  seconds. Stop the listing at 30 seconds even though no page was idle for
+  ten seconds. Repeat with a grant expiring after nine seconds and require
+  the earlier stop.
+- Hold four requests under one grant across two replicas. Include discovery
+  and control traffic. Observe that a fifth request cannot start upstream
+  until a slot is free. Expire the grant while it waits and verify that the
+  request never starts.
+- Let the provider record an effect before a timeout or response overflow.
+  Retry the same invocation on the other replica. Require one provider
+  effect in total, no replayed response content and an outcome consistent
+  with the durable evidence. Cancellation alone cannot prove non-delivery.
+
+Keep a profile disabled until the evidence identifies the tested revision,
+adapter build, applied limits and observed outcomes. The
+[execution binding fixture](https://github.com/TrogonStack/trogonai/blob/7804049e9e058f09652ee045dbfb527dc9ec8d9d/tests/proto/connector_mcp/fixtures/execution-binding.json)
+exercises contract data. It cannot establish runtime enforcement.
+
 ## Provider enablement receipt
 
 The first provider needs the real app registration, exact callback, release and
