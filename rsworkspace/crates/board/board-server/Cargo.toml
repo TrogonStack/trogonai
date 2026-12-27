@@ -25,6 +25,7 @@ hex = { workspace = true }
 sha2 = { workspace = true }
 unicode-normalization = { workspace = true }
 buffa = { workspace = true }
+buffa-types = { workspace = true }
 connectrpc = { workspace = true, features = ["server", "axum"] }
 http = { workspace = true }
 bytes = { workspace = true }
