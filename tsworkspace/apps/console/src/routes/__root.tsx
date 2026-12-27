@@ -13,7 +13,7 @@ import '../styles.css';
 
 interface RouterContext {
   queryClient: QueryClient;
-  boardOnly: boolean;
+  hosted: boolean;
 }
 
 function isBoardPath(pathname: string) {
@@ -25,14 +25,15 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     typeof search.project === 'string' && search.project !== '' ? { project: search.project } : {},
   search: { middlewares: [retainSearchParams(['project'])] },
   beforeLoad: ({ context, location }) => {
-    if (context.boardOnly && !isBoardPath(location.pathname)) throw redirect({ to: '/boards', replace: true });
+    if (context.hosted && !isBoardPath(location.pathname) && !/^\/workflows\/?$/.test(location.pathname))
+      throw redirect({ to: '/boards', replace: true });
   },
   component: RootComponent,
 });
 
 function RootComponent() {
-  const { boardOnly } = Route.useRouteContext();
-  const Shell = boardOnly ? BoardShell : AppShell;
+  const { hosted } = Route.useRouteContext();
+  const Shell = hosted ? BoardShell : AppShell;
   return (
     <ThemeProvider>
       <TooltipProvider delay={300}>

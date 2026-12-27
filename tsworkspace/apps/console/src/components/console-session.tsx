@@ -16,8 +16,8 @@ import {
   takeDashboardUrl,
 } from '@/lib/dashboard-return';
 
-// A hosted Console can enable the Board without Provider Settings.
-const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board'];
+// Hosted areas can run independently of Provider Settings.
+const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board', 'workflows'];
 
 type Session =
   | 'checking'
@@ -148,8 +148,10 @@ function useConsoleSession(hosted: boolean) {
     }
   };
 
-  return { session, logout, retry: () => setSession('checking') };
+  return { session, tag: shown.current, logout, retry: () => setSession('checking') };
 }
+
+export const ConsoleSessionTag = createContext<string | undefined>(undefined);
 
 const SignOutContext = createContext<(() => Promise<void>) | null>(null);
 
@@ -168,7 +170,7 @@ export function ConsoleSignOut() {
 }
 
 export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
-  const { session, logout, retry } = useConsoleSession(hosted);
+  const { session, tag, logout, retry } = useConsoleSession(hosted);
   if (typeof session === 'object') {
     const { features } = session;
     const page = dashboardFeature(window.location.pathname);
@@ -176,7 +178,7 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
       <SignOutContext value={logout}>
         <DashboardCapabilities value={features} key={[...features].sort().join(',')}>
           {page && features.has(page) ? (
-            children
+            <ConsoleSessionTag value={tag}>{children}</ConsoleSessionTag>
           ) : (
             <main className="flex items-center justify-center gap-3 p-6">
               <p role="alert">This page is unavailable.</p>
@@ -185,8 +187,8 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                   Provider settings
                 </a>
               ) : (
-                <a href="/boards" className="underline">
-                  Board
+                <a href={features.has('board') ? '/boards' : '/workflows'} className="underline">
+                  {features.has('board') ? 'Board' : 'Workflows'}
                 </a>
               )}
               <ConsoleSignOut />
@@ -202,10 +204,18 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <PageHeader
           eyebrow={hosted ? 'TrogonAI Console' : 'TrogonAI Console · Local'}
-          title={hosted ? 'Provider settings' : 'LLM Gateway'}
+          title={
+            hosted
+              ? dashboardFeature(window.location.pathname) === 'workflows'
+                ? 'Workflows'
+                : 'Provider settings'
+              : 'LLM Gateway'
+          }
           description={
             hosted
-              ? 'Sign in to manage provider connections and project credentials.'
+              ? dashboardFeature(window.location.pathname) === 'workflows'
+                ? 'Sign in to manage recipes and review workflow runs.'
+                : 'Sign in to manage provider connections and project credentials.'
               : 'Sign in to manage provider connections.'
           }
         />
