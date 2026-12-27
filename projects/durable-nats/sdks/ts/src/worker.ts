@@ -371,12 +371,8 @@ interface AdmissionWaiter {
   resolve: (admitted: boolean) => void;
 }
 
-/**
- * Tracks the number of delivery attempts for plain async functions across
- * server re-deliveries. The map key is the promise/task ID. Cleared on
- * success or final rejection.
- */
-type AttemptMap = Map<string, number>;
+/** Local identity across re-deliveries. Wire requests always use the original ID. */
+type TaskKey = string & { readonly __brand: "TaskKey" };
 
 /**
  * Identity of one delivered execute message: the task and the version the
@@ -384,10 +380,6 @@ type AttemptMap = Map<string, number>;
  * later attempt carries a higher version.
  */
 type DeliveryKey = string & { readonly __brand: "DeliveryKey" };
-
-function deliveryKey(taskId: string, version: number): DeliveryKey {
-  return JSON.stringify([taskId, version]) as DeliveryKey;
-}
 
 /**
  * Decodes the retained payloads the worker must read before user code starts
@@ -453,7 +445,7 @@ export class Worker {
   private readonly registry: FunctionRegistry;
   private readonly operationalEventsOption: WorkerOperationalEventsOption | undefined;
   private operationalEvents: WorkerOperationalEventDispatcher | undefined;
-  private readonly suspendedWaits: Map<string, number> = new Map();
+  private readonly suspendedWaits: Map<DeliveryKey, number> = new Map();
   private deliveryUnsubscribes: Array<() => void> = [];
   private deliverySubscriptionList: Array<{
     readonly subject: string;
@@ -461,7 +453,7 @@ export class Worker {
   }> = [];
   /** Declaration sent on acquire and announce; empty for legacy-only workers. */
   private declaration: WorkerFunction[] = [];
-  private readonly inFlight: Map<string, InFlightEntry> = new Map();
+  private readonly inFlight: Map<TaskKey, InFlightEntry> = new Map();
   private readonly pendingHeartbeats: Set<Promise<void>> = new Set();
   /** Deliveries whose heartbeat or reply lost the right to settle. */
   private readonly blockedDeliveries: Map<DeliveryKey, Error> = new Map();
@@ -490,9 +482,9 @@ export class Worker {
    * task.version identifies the delivery and lease fence, but is not an
    * application retry counter. Cleared on success or final rejection.
    */
-  private readonly attemptCounts: AttemptMap = new Map();
-  /** Tasks stopped by a protection failure, keyed by task id. */
-  private readonly parkedTasks = new Map<string, ProtectionError>();
+  private readonly attemptCounts: Map<TaskKey, number> = new Map();
+  /** Tasks stopped by a protection failure. */
+  private readonly parkedTasks = new Map<TaskKey, ProtectionError>();
   private readonly parkedDeliveries = new Set<DeliveryKey>();
   private requestNetwork: Network | undefined;
   private observedNetworkSource: Network | undefined;
@@ -677,15 +669,16 @@ export class Worker {
    *
    * This is the worker-local counter used by the application retry policy.
    * Transport recovery, lease loss, suspension and replay divergence do not
-   * increment it. A replacement worker starts at 0.
+   * increment it. A replacement worker starts at 0. Outside a handler, pass
+   * the scoped client origin for scheduled IDs that do not encode their root.
    */
-  retryAttempt(taskId: string): number {
-    return this.attemptCounts.get(taskId) ?? 0;
+  retryAttempt(taskId: string, origin?: string): number {
+    return this.attemptCounts.get(this.taskKey(taskId, origin)) ?? 0;
   }
 
   /** Redacted reason for a run parked by payload protection. */
   parkedTaskReason(taskId: string): string | undefined {
-    return this.parkedTasks.get(taskId)?.reason;
+    return this.parkedTasks.get(this.taskKey(taskId))?.reason;
   }
 
   /**
@@ -1161,14 +1154,15 @@ export class Worker {
 
   private startHeartbeat(taskId: string, version: number, ttl: number): void {
     const intervalMs = Math.max(1000, Math.floor(ttl / 2));
-    const existing = this.inFlight.get(taskId);
+    const key = this.taskKey(taskId);
+    const existing = this.inFlight.get(key);
     if (existing) clearInterval(existing.intervalHandle);
     const handle = setInterval(() => {
-      const entry = this.inFlight.get(taskId);
+      const entry = this.inFlight.get(key);
       if (!entry || entry.intervalHandle !== handle) return;
       this.beginHeartbeat(taskId, version);
     }, intervalMs);
-    this.inFlight.set(taskId, { taskId, version, ttl, intervalHandle: handle });
+    this.inFlight.set(key, { taskId, version, ttl, intervalHandle: handle });
   }
 
   private beginHeartbeat(taskId: string, version: number): void {
@@ -1527,11 +1521,12 @@ export class Worker {
   }
 
   private stopHeartbeat(taskId: string, version?: number): void {
-    const entry = this.inFlight.get(taskId);
+    const key = this.taskKey(taskId);
+    const entry = this.inFlight.get(key);
     if (!entry) return;
     if (version !== undefined && entry.version !== version) return;
     clearInterval(entry.intervalHandle);
-    this.inFlight.delete(taskId);
+    this.inFlight.delete(key);
   }
 
   private async sendHeartbeat(taskId: string, version: number): Promise<void> {
@@ -1556,12 +1551,12 @@ export class Worker {
       );
     } catch (err) {
       if (isUnrecognizedReply(err)) {
-        this.blockedDeliveries.set(deliveryKey(taskId, version), err);
+        this.blockedDeliveries.set(this.deliveryKey(taskId, version), err);
         this.stopHeartbeat(taskId, version);
         return;
       }
       if (isLeaseConflict(err)) {
-        const key = deliveryKey(taskId, version);
+        const key = this.deliveryKey(taskId, version);
         if (!this.blockedDeliveries.has(key)) {
           console.warn(
             `[worker] heartbeat refused, ownership lost task_id=${taskId} version=${version}`,
@@ -1678,7 +1673,7 @@ export class Worker {
     id: string,
     version: number,
   ): Promise<void> {
-    const run = this.cancellationRuns.get(deliveryKey(id, version));
+    const run = this.cancellationRuns.get(this.deliveryKey(id, version));
     if (run === undefined) return;
     if (!run.beginLateDiscovery()) return;
     let found: Awaited<ReturnType<typeof getCancellationForLease>>;
@@ -1703,8 +1698,24 @@ export class Worker {
     parentId: string,
   ): void {
     this.cancellationRuns
-      .get(deliveryKey(taskId, version))
+      .get(this.deliveryKey(taskId, version))
       ?.observe({ parentCanceled: true, parentId });
+  }
+
+  // Older engines omit the state origin. Only the first segment identifies the root.
+  private legacyOrigin(taskId: string): string | undefined {
+    const root = taskId.split(".", 1)[0];
+    return root && !root.includes("\0") ? workflowOrigin(this.origin, root) : undefined;
+  }
+
+  private taskKey(taskId: string, origin?: string): TaskKey {
+    if (!this.deliveryNetwork) return taskId as TaskKey;
+    const scope = origin ?? this.deliveryNetwork.getStore() ?? this.legacyOrigin(taskId);
+    return JSON.stringify([scope, taskId]) as TaskKey;
+  }
+
+  private deliveryKey(taskId: string, version: number): DeliveryKey {
+    return JSON.stringify([this.taskKey(taskId), version]) as DeliveryKey;
   }
 
   private async handleExecuteMsg(raw: Uint8Array, generation: number): Promise<void> {
@@ -1725,7 +1736,16 @@ export class Worker {
     const { id, version } = msg.data.task;
     if (typeof id !== "string") return;
 
-    const key = deliveryKey(id, version);
+    if (this.deliveryNetwork) {
+      const origin = msg.data.task.origin ?? this.legacyOrigin(id);
+      if (!origin || typeof origin !== "string") return;
+      return this.deliveryNetwork.run(origin, () => this.admitDelivery(id, version, generation));
+    }
+    return this.admitDelivery(id, version, generation);
+  }
+
+  private async admitDelivery(id: string, version: number, generation: number): Promise<void> {
+    const key = this.deliveryKey(id, version);
     if (this.heldDeliveries.has(key)) {
       console.debug(`[worker] duplicate delivery of task ${id} version ${version} dropped`);
       return;
@@ -1737,17 +1757,7 @@ export class Worker {
       return;
     }
     try {
-      if (this.deliveryNetwork) {
-        // New engines include the authoritative state origin in execute
-        // messages. Keep the root-derived fallback for older engines.
-        const taskOrigin = msg.data.task.origin;
-        const root = id.split(".", 1)[0];
-        if (!taskOrigin && (!root || root.includes("\0"))) return;
-        const origin = taskOrigin ?? workflowOrigin(this.origin, root!);
-        await this.deliveryNetwork.run(origin, () => this.handleDelivery(id, version));
-      } else {
-        await this.handleDelivery(id, version);
-      }
+      await this.handleDelivery(id, version);
     } finally {
       releaseAdmission();
       this.heldDeliveries.delete(key);
@@ -1792,7 +1802,8 @@ export class Worker {
   }
 
   private async handleDelivery(id: string, version: number): Promise<void> {
-    if (this.parkedTasks.has(id) || this.parkedDeliveries.has(deliveryKey(id, version))) {
+    const key = this.taskKey(id);
+    if (this.parkedTasks.has(key) || this.parkedDeliveries.has(this.deliveryKey(id, version))) {
       return;
     }
     // 1. Acquire the task.
@@ -1805,15 +1816,15 @@ export class Worker {
         return;
       }
       if (this.operationalEvents !== undefined) {
-        this.suspendedWaits.delete(deliveryKey(id, version));
+        this.suspendedWaits.delete(this.deliveryKey(id, version));
       }
       if (isUnrecognizedReply(err)) {
-        this.attemptCounts.delete(id);
+        this.attemptCounts.delete(key);
         console.error(`[worker] unrecognized reply acquiring task ${id}; leaving it for reconciliation`);
       } else if (err instanceof LeaseLostError) {
         this.abandon(err);
       } else {
-        if (isNotFound(err)) this.attemptCounts.delete(id);
+        if (isNotFound(err)) this.attemptCounts.delete(key);
         this.logRequestFailure("error", `[worker] failed to acquire task ${id}:`, err);
       }
       return;
@@ -1826,7 +1837,7 @@ export class Worker {
     }
     let handlerOutcome: WorkerHandlerOutcome = "failed";
     const task = acquireResp.task;
-    const cancellationKey = deliveryKey(id, task.version);
+    const cancellationKey = this.deliveryKey(id, task.version);
     const cancellation = new RunCancellation(id, {
       onObserved: (run) => this.observeCancellationRun(run, task.version),
       onCleanupHookRegistered: (run) => {
@@ -1838,7 +1849,7 @@ export class Worker {
     try {
       // A new acquisition of the same task version must not inherit a block
       // recorded by an earlier delivery.
-      this.blockedDeliveries.delete(deliveryKey(id, task.version));
+      this.blockedDeliveries.delete(cancellationKey);
       const promise = acquireResp.promise;
       const preload = acquireResp.preload ?? [];
 
@@ -1859,7 +1870,7 @@ export class Worker {
           });
         } catch (err) {
           if (isUnrecognizedReply(err)) {
-            this.attemptCounts.delete(id);
+            this.attemptCounts.delete(key);
             console.error(`[worker] unrecognized reply fulfilling task ${id}; leaving it for reconciliation`);
           } else if (err instanceof LeaseLostError) {
             handlerOutcome = "lost_ownership";
@@ -1880,10 +1891,10 @@ export class Worker {
       const retryScope: RetryAttemptScope = durableRetry ? "run-wide" : "worker-local";
       const retryAttempt = durableRetry
         ? (task.attemptCount ?? 0)
-        : (this.attemptCounts.get(id) ?? 0);
+        : (this.attemptCounts.get(key) ?? 0);
       if (durableRetry) {
-        if (retryAttempt > 0) this.attemptCounts.set(id, retryAttempt);
-        else this.attemptCounts.delete(id);
+        if (retryAttempt > 0) this.attemptCounts.set(key, retryAttempt);
+        else this.attemptCounts.delete(key);
       }
 
       if (durableRetry) {
@@ -1921,7 +1932,7 @@ export class Worker {
         if (isProtectionError(err)) {
           handlerOutcome = this.parkProtection(id, task.version, err);
         } else if (isUnrecognizedReply(err)) {
-          this.attemptCounts.delete(id);
+          this.attemptCounts.delete(key);
           console.error(`[worker] unrecognized reply for task ${id}; leaving it for reconciliation`);
         } else if (err instanceof LeaseLostError) {
           handlerOutcome = "lost_ownership";
@@ -1937,7 +1948,7 @@ export class Worker {
             handlerOutcome = "released";
           } catch (releaseErr) {
             if (isUnrecognizedReply(releaseErr)) {
-              this.attemptCounts.delete(id);
+              this.attemptCounts.delete(key);
               console.error(`[worker] unrecognized reply releasing task ${id}; leaving it for reconciliation`);
             } else if (releaseErr instanceof LeaseLostError) {
               handlerOutcome = "lost_ownership";
@@ -1968,7 +1979,7 @@ export class Worker {
     version: number,
     error: ProtectionError,
   ): WorkerHandlerOutcome {
-    const delivery = deliveryKey(taskId, version);
+    const delivery = this.deliveryKey(taskId, version);
     if (!this.parkedDeliveries.has(delivery)) {
       if (this.parkedDeliveries.size >= MAX_PARKED_DELIVERIES) {
         const oldest = this.parkedDeliveries.values().next().value;
@@ -1976,12 +1987,13 @@ export class Worker {
       }
       this.parkedDeliveries.add(delivery);
     }
-    if (!this.parkedTasks.has(taskId) && this.parkedTasks.size >= MAX_PARKED_TASKS) {
+    const key = this.taskKey(taskId);
+    if (!this.parkedTasks.has(key) && this.parkedTasks.size >= MAX_PARKED_TASKS) {
       const oldest = this.parkedTasks.keys().next().value;
       if (oldest !== undefined) this.parkedTasks.delete(oldest);
     }
-    this.parkedTasks.set(taskId, error);
-    this.attemptCounts.delete(taskId);
+    this.parkedTasks.set(key, error);
+    this.attemptCounts.delete(key);
     console.error(`[worker] ${error.message} for task ${taskId}; parking without retry`);
     return "failed";
   }
@@ -1996,6 +2008,7 @@ export class Worker {
     retryScope: RetryAttemptScope,
     cancellation: RunCancellation,
   ): Promise<WorkerHandlerOutcome> {
+    const key = this.taskKey(taskId);
     const { last, next } = registered.idempotent
       ? { last: undefined, next: 0 }
       : await this.probeInflightMarkers(taskId);
@@ -2008,7 +2021,7 @@ export class Worker {
       );
       await this.fulfillTask(taskId, taskVersion, "rejected", interrupted);
       await this.settleMarker(last.id);
-      this.attemptCounts.delete(taskId);
+      this.attemptCounts.delete(key);
       return "failed";
     }
 
@@ -2026,7 +2039,7 @@ export class Worker {
       if (isProtectionError(error)) throw error;
       if (!(error instanceof ValueDecodeError)) throw error;
       await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
-      this.attemptCounts.delete(taskId);
+      this.attemptCounts.delete(key);
       return "failed";
     }
 
@@ -2042,7 +2055,7 @@ export class Worker {
         () => invalidInputFailureValue(error),
       );
       await this.fulfillTask(taskId, taskVersion, "rejected", failure);
-      this.attemptCounts.delete(taskId);
+      this.attemptCounts.delete(key);
       return "failed";
     }
 
@@ -2053,7 +2066,7 @@ export class Worker {
       if (isProtectionError(error)) throw error;
       if (!(error instanceof ValueDecodeError)) throw error;
       await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
-      this.attemptCounts.delete(taskId);
+      this.attemptCounts.delete(key);
       return "failed";
     }
 
@@ -2137,7 +2150,7 @@ export class Worker {
     rawNotices: unknown[] | undefined,
   ): void {
     if (!Array.isArray(rawNotices)) return;
-    const run = this.cancellationRuns.get(deliveryKey(taskId, version));
+    const run = this.cancellationRuns.get(this.deliveryKey(taskId, version));
     if (run === undefined) return;
     for (const raw of rawNotices) {
       const notice = parseCancellationNotice(raw);
@@ -2214,6 +2227,7 @@ export class Worker {
     retryScope: RetryAttemptScope,
     cancellation: RunCancellation,
   ): Promise<WorkerHandlerOutcome> {
+    const key = this.taskKey(taskId);
     const isDetachedChild = (): boolean =>
       promise.tags["workflow:parent"] !== undefined &&
       promise.tags["workflow:scope"] === "global" &&
@@ -2276,7 +2290,7 @@ export class Worker {
           if (isProtectionError(error)) throw error;
           if (!(error instanceof ValueDecodeError)) throw error;
           await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
-          this.attemptCounts.delete(taskId);
+          this.attemptCounts.delete(key);
           return "failed";
         }
 
@@ -2323,7 +2337,7 @@ export class Worker {
             if (isProtectionError(error)) throw error;
             if (!(error instanceof ValueDecodeError)) throw error;
             await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
-            this.attemptCounts.delete(taskId);
+            this.attemptCounts.delete(key);
             return "failed";
           }
           continue;
@@ -2331,14 +2345,14 @@ export class Worker {
 
         if (coroutineResult.type === "error") {
           if (coroutineResult.settledByCompensation === true) {
-            this.attemptCounts.delete(taskId);
+            this.attemptCounts.delete(key);
             errored = true;
             result = coroutineResult.error;
             settledByCompensation = true;
             break;
           }
           if (coroutineResult.error instanceof PayloadTooLargeError) {
-            this.attemptCounts.delete(taskId);
+            this.attemptCounts.delete(key);
             errored = true;
             result = coroutineResult.error;
             break;
@@ -2346,7 +2360,7 @@ export class Worker {
           const nextAttempt = retryAttempt + 1;
           const nextDelay = retry.nextDelayMs(nextAttempt);
           if (nextDelay === null) {
-            this.attemptCounts.delete(taskId);
+            this.attemptCounts.delete(key);
             errored = true;
             result = coroutineResult.error;
             break;
@@ -2367,7 +2381,7 @@ export class Worker {
         if (coroutineResult.settledByCompensation === true) {
           settledByCompensation = true;
         }
-        this.attemptCounts.delete(taskId);
+        this.attemptCounts.delete(key);
         result = coroutineResult.value;
         break;
       }
@@ -2420,24 +2434,24 @@ export class Worker {
     let errored = false;
     const delay = retry.nextDelayMs(retryAttempt);
     if (delay === null) {
-      this.attemptCounts.delete(taskId);
+      this.attemptCounts.delete(key);
       errored = true;
       result = new Error(`Function exhausted retry attempts after ${retryAttempt} attempt(s)`);
     } else {
       try {
         result = await Promise.resolve(fn(ctx, ...args));
-        this.attemptCounts.delete(taskId);
+        this.attemptCounts.delete(key);
         errored = false;
       } catch (err) {
         if (err instanceof PayloadTooLargeError) {
-          this.attemptCounts.delete(taskId);
+          this.attemptCounts.delete(key);
           errored = true;
           result = err;
         } else {
           const nextAttempt = retryAttempt + 1;
           const nextDelay = retry.nextDelayMs(nextAttempt);
           if (nextDelay === null) {
-            this.attemptCounts.delete(taskId);
+            this.attemptCounts.delete(key);
             errored = true;
             result = err;
           } else {
@@ -2535,7 +2549,7 @@ export class Worker {
     retryScope: RetryAttemptScope,
   ): Promise<"released" | "failed"> {
     const nextAttempt = retryAttempt + 1;
-    this.attemptCounts.set(taskId, nextAttempt);
+    this.attemptCounts.set(this.taskKey(taskId), nextAttempt);
     const durable = retryScope === "run-wide" || (await this.resolveRetryAccounting());
     if (!durable) {
       console.warn(
@@ -2569,7 +2583,7 @@ export class Worker {
     taskVersion: number,
     error: RetryPolicyMismatchError,
   ): Promise<void> {
-    this.attemptCounts.delete(taskId);
+    this.attemptCounts.delete(this.taskKey(taskId));
     console.error(`[worker] ${error.message}; rejecting task`);
     const failure = await encodeFailureWithCodec(
       this.codec,
@@ -2581,7 +2595,7 @@ export class Worker {
   }
 
   private rememberSuspension(taskId: string, taskVersion: number): void {
-    const key = deliveryKey(taskId, taskVersion);
+    const key = this.deliveryKey(taskId, taskVersion);
     if (this.suspendedWaits.has(key)) {
       this.suspendedWaits.delete(key);
     } else if (this.suspendedWaits.size >= MAX_SUSPENSION_TRACKERS) {
@@ -2595,7 +2609,7 @@ export class Worker {
     taskId: string,
     version: number,
   ): Extract<WorkerOperationalEvent, { name: "wait_latency" }> | undefined {
-    const key = deliveryKey(taskId, version);
+    const key = this.deliveryKey(taskId, version);
     const suspendedAt = this.suspendedWaits.get(key);
     if (suspendedAt === undefined) return undefined;
     this.suspendedWaits.delete(key);
@@ -2618,11 +2632,11 @@ export class Worker {
       "abandoning without release or retry";
     if (operatorVisible) console.warn(message);
     else console.debug(message);
-    this.attemptCounts.delete(err.taskId);
+    this.attemptCounts.delete(this.taskKey(err.taskId));
   }
 
   private noteVersionMismatch(taskId: string, version: number): void {
-    const key = deliveryKey(taskId, version);
+    const key = this.deliveryKey(taskId, version);
     if (this.versionMismatchLogs.has(key)) return;
     if (this.versionMismatchLogs.size >= MAX_VERSION_MISMATCH_LOGS) {
       const oldest = this.versionMismatchLogs.keys().next().value;
@@ -2669,7 +2683,7 @@ export class Worker {
     state: "resolved" | "rejected",
     value: Value,
   ): Promise<boolean> {
-    const key = deliveryKey(id, version);
+    const key = this.deliveryKey(id, version);
     const blocked = this.blockedDeliveries.get(key);
     if (blocked !== undefined) {
       this.blockedDeliveries.delete(key);
@@ -2758,7 +2772,7 @@ export class Worker {
     version: number,
     retry?: TaskRetryDecision,
   ): Promise<void> {
-    const key = deliveryKey(id, version);
+    const key = this.deliveryKey(id, version);
     const blocked = this.blockedDeliveries.get(key);
     if (blocked !== undefined) {
       this.blockedDeliveries.delete(key);
