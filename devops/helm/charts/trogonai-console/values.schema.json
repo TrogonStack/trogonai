@@ -303,6 +303,29 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "keycloak": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingSecret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            },
+            "clientRole": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+            }
+          },
+          "required": [
+            "enabled",
+            "existingSecret",
+            "clientRole"
+          ]
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,
@@ -396,6 +419,7 @@
       },
       "required": [
         "image",
+        "keycloak",
         "command",
         "args",
         "env",

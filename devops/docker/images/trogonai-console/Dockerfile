@@ -57,9 +57,10 @@ RUN apt-get update \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-# The server imports only Node built-ins, so it needs no node_modules.
-COPY --from=web /build/apps/console/package.json ./
+COPY --from=web /build/apps/console/package.json /build/apps/console/dashboard.toml ./
+COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-toml/
 COPY --from=web /build/apps/console/dist dist
+COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
 COPY --from=web /build/apps/console/src/server src/server
 
 ENV NODE_ENV=production
