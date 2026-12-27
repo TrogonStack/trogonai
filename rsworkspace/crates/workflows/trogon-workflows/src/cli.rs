@@ -7,7 +7,7 @@ use std::{
 
 use crate::activation::{Connector, Event};
 use crate::host::{AgentDispatch, Host};
-use crate::journal::{Journal, QueueDecision, Start};
+use crate::journal::{Decision, Journal, QueueDecision, Start};
 use crate::{recipe, stream};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
@@ -17,6 +17,12 @@ use trogon_std::env::SystemEnv;
 
 #[derive(Args)]
 pub struct Cli {
+    /// Trusted include directories in lookup order. Repeat to add more.
+    #[arg(long, global = true)]
+    recipe_dir: Vec<PathBuf>,
+    /// Trusted directory for bundled://name includes.
+    #[arg(long, global = true)]
+    bundle_dir: Option<PathBuf>,
     #[command(subcommand)]
     action: Action,
 }
@@ -28,6 +34,24 @@ struct Execution {
     agents: PathBuf,
     #[arg(long)]
     journal: PathBuf,
+}
+
+#[derive(Args)]
+struct Target {
+    #[arg(long)]
+    journal: PathBuf,
+    #[arg(long)]
+    run_id: String,
+}
+
+#[derive(Args)]
+struct Pending {
+    #[command(flatten)]
+    target: Target,
+    #[arg(long)]
+    occurrence: String,
+    #[arg(long)]
+    revision: String,
 }
 
 #[derive(Subcommand)]
@@ -63,7 +87,27 @@ enum Action {
         run_id: String,
         #[arg(long)]
         revision: String,
+        /// Omit for a pending delivery.
+        #[arg(long)]
+        occurrence: Option<String>,
     },
+    /// Inspect state and outstanding interactions.
+    Inspect(Target),
+    /// Suspend new dispatches. Active calls may still finish.
+    Pause(Target),
+    /// Clear an operator pause and replay from saved inputs.
+    Resume {
+        #[command(flatten)]
+        execution: Execution,
+        #[arg(long)]
+        run_id: String,
+    },
+    /// Reject the exact interaction or delivery (occurrence /).
+    Reject(Pending),
+    /// Supply guidance on stdin for an interactive step.
+    Input(Pending),
+    /// Record a verified watch event envelope from stdin.
+    Signal(Pending),
     /// Subscribe to an existing JetStream pull consumer of verified deliveries.
     Listen {
         #[command(flatten)]
@@ -117,8 +161,8 @@ struct Worker<'a> {
 }
 
 impl Execution {
-    fn open(self, connector: &dyn Connector) -> Result<Worker<'_>> {
-        let recipe = recipe::load(&self.recipe)?;
+    fn open<'a>(self, connector: &'a dyn Connector, paths: &recipe::RecipePaths) -> Result<Worker<'a>> {
+        let recipe = paths.load(&self.recipe)?;
         let host: Host = serde_json::from_slice(&fs::read(self.agents)?)?;
         host.admit(&recipe.nodes)?;
 
@@ -134,6 +178,19 @@ impl Execution {
 }
 
 impl Worker<'_> {
+    fn resume(&self, id: &str, approval: Option<(&str, &str)>) -> Result<()> {
+        let manual = self.journal.manual_run(id, &self.recipe, &self.revision)?;
+        if let Some((key, revision)) = approval {
+            self.journal.decide(id, key, revision, Decision::Approve)?;
+        } else {
+            self.journal.resume(id)?;
+        }
+        let runner = AgentDispatch::for_resume(&self.host, manual);
+        let state = self.journal.rerun(id, &self.recipe, &self.revision, &runner)?;
+        writeln!(std::io::stdout(), "{}", serde_json::to_string(&state)?)?;
+        Ok(())
+    }
+
     fn deliver(&self, event: Event, print_result: bool) -> Result<()> {
         match self.journal.queue_if_needed(&self.recipe, &event, &self.revision)? {
             QueueDecision::Completed | QueueDecision::Ignore => Ok(()),
@@ -155,7 +212,7 @@ impl Worker<'_> {
         let runner = AgentDispatch::for_start(&self.host, &start);
         let outcome = self
             .journal
-            .start(&self.recipe, start, &self.revision, &runner, self.connector)?;
+            .handle(&self.recipe, start, &self.revision, &runner, self.connector)?;
         if print_result {
             writeln!(std::io::stdout(), "{}", serde_json::to_string(&outcome)?)?;
         } else if let Some(outcome) = outcome {
@@ -165,11 +222,20 @@ impl Worker<'_> {
     }
 }
 
+fn print_state(journal: &Journal, id: &str) -> Result<()> {
+    writeln!(std::io::stdout(), "{}", serde_json::to_string(&journal.inspect(id)?)?)?;
+    Ok(())
+}
+
 impl Cli {
     pub async fn run(self, connector: impl Connector) -> Result<()> {
+        let paths = recipe::RecipePaths {
+            search: self.recipe_dir,
+            bundled: self.bundle_dir,
+        };
         match self.action {
             Action::Validate { recipe } => {
-                recipe::load(&recipe)?;
+                paths.load(&recipe)?;
             }
             Action::Output { journal, run_id } => {
                 writeln!(
@@ -193,7 +259,7 @@ impl Cli {
                 }
             }
             Action::Run { execution, id, inputs } => {
-                execution.open(&connector)?.handle(
+                execution.open(&connector, &paths)?.handle(
                     Start::Manual {
                         id: &id,
                         inputs: serde_json::from_str::<Value>(&inputs)?,
@@ -203,7 +269,7 @@ impl Cli {
             }
             Action::Event { execution, id } => {
                 let body = read_stdin(32 * 1024 * 1024)?;
-                let worker = execution.open(&connector)?;
+                let worker = execution.open(&connector, &paths)?;
                 if let Some(event) = connector.decode(&id, &async_nats::HeaderMap::new(), body.as_bytes())? {
                     ensure!(event.id == id, "connector changed the delivery ID");
                     worker.deliver(event, true)?;
@@ -216,12 +282,52 @@ impl Cli {
                     serde_json::to_string(&Journal::open(&journal)?.approvals()?)?
                 )?;
             }
+            Action::Inspect(target) => print_state(&Journal::open(&target.journal)?, &target.run_id)?,
+            Action::Pause(target) => {
+                let journal = Journal::open(&target.journal)?;
+                journal.pause(&target.run_id)?;
+                print_state(&journal, &target.run_id)?;
+            }
+            Action::Resume { execution, run_id } => {
+                let worker = execution.open(&connector, &paths)?;
+                worker.resume(&run_id, None)?;
+            }
+            Action::Reject(pending) => {
+                let journal = Journal::open(&pending.target.journal)?;
+                journal.decide(
+                    &pending.target.run_id,
+                    &pending.occurrence,
+                    &pending.revision,
+                    Decision::Reject,
+                )?;
+                print_state(&journal, &pending.target.run_id)?;
+            }
+            Action::Signal(pending) => {
+                let journal = Journal::open(&pending.target.journal)?;
+                let event = serde_json::from_str(&read_stdin(2 * 1024 * 1024)?)?;
+                journal.signal(&pending.target.run_id, &pending.occurrence, &pending.revision, &event)?;
+                print_state(&journal, &pending.target.run_id)?;
+            }
+            Action::Input(pending) => {
+                let journal = Journal::open(&pending.target.journal)?;
+                journal.decide(
+                    &pending.target.run_id,
+                    &pending.occurrence,
+                    &pending.revision,
+                    Decision::Input(read_stdin(1024 * 1024)?),
+                )?;
+                print_state(&journal, &pending.target.run_id)?;
+            }
             Action::Approve {
                 execution,
                 run_id,
                 revision,
+                occurrence,
             } => {
-                let worker = execution.open(&connector)?;
+                let worker = execution.open(&connector, &paths)?;
+                if let Some(occurrence) = occurrence {
+                    return worker.resume(&run_id, Some((&occurrence, &revision)));
+                }
                 let event = worker.journal.pending(&run_id, &worker.recipe, &worker.revision)?;
                 worker.handle(
                     Start::Delivery {
@@ -239,7 +345,7 @@ impl Cli {
                 claim_bucket,
                 once,
             } => {
-                let worker = execution.open(&connector)?;
+                let worker = execution.open(&connector, &paths)?;
                 ensure!(worker.recipe.on.is_some(), "missing event binding");
                 let client = connect(&NatsConfig::from_env(&SystemEnv), Duration::from_secs(10)).await?;
                 let js = async_nats::jetstream::new(client);

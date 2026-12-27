@@ -1,12 +1,21 @@
 # Workflows
 
-Inspired by Kiro.
+The [managed workflow server](../../rsworkspace/crates/workflows/trogon-workflow-server/README.md)
+and the local runner implement a subset of Kiro recipes. Both persist
+decisions, watch responses, pauses and first-success joins. A trigger belongs
+to a workflow definition. Matching an event starts a new run, while a watch
+response resumes an existing one.
 
-This is a proposal for durable agent workflow contracts. The protobuf packages
-remain `v1alpha1` and are excluded from Rust code generation while their design
-is reviewed. They describe definitions, commands, events, replay state, faults,
-and read requests. The hosted coordinator, watcher service and query handler
-remain proposals.
+The Console uses the generated [workflow management API](../../proto/trogonai/workflow_management/v1alpha1/workflow_management.proto).
+One server per tenant authenticates dashboard members, snapshots compiled
+recipes, queues work and records saved local harness Sessions. It can poll
+registered commands and GitHub pull requests. A reviewer must authorize
+publication of the exact draft separately from any fork approval.
+
+The broader event-sourced contracts described below remain proposals.
+Their protobuf packages stay excluded from Rust code generation. The
+local worker uses SQLite and per-tenant profiles. Platform Session admission,
+the Agent registry and the distributed coordinator remain open design work.
 
 ## Local execution
 
@@ -16,7 +25,6 @@ A workflow can run manually or match an event by source and payload fields.
 The default listener reads normalized envelopes from a dedicated JetStream
 consumer. A connector can instead translate verified provider deliveries,
 specify whether a revision needs approval and resolve named context values.
-Matching starts a new run. A wait, described below, would resume an existing run.
 
 For example, `trogon-github-workflows` in `rsworkspace/crates/connector`
 checks repository identity and fork policy. The review recipe requests

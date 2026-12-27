@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 
 use anyhow::{Result, ensure};
 
-use super::{Bindings, Node, Recipe};
+use super::{Bindings, JoinPolicy, Node, Recipe};
 
 #[derive(Default)]
 struct Plan<'a> {
     ids: BTreeSet<&'a str>,
     artifacts: BTreeSet<&'a str>,
     invocations: usize,
+    inside_parallel: bool,
 }
 
 pub fn validate(recipe: &Recipe) -> Result<()> {
@@ -38,10 +39,27 @@ impl<'a> Plan<'a> {
                 "invalid node id {id}"
             );
             ensure!(self.ids.insert(id), "duplicate node id {id}");
+            if matches!(node, Node::Step(_) | Node::Watch(_) | Node::Approval { .. }) {
+                self.invocations += iterations;
+                ensure!(self.invocations <= 256, "workflow exceeds 256 step invocations");
+            }
             match node {
+                Node::Watch(watch) => {
+                    watch.render(bindings)?;
+                    bindings.output(id, String::new())?;
+                    bindings.values.insert(format!("{id}.terminal"), "false".into());
+                }
+                Node::Approval { prompt, .. } => {
+                    ensure!(!prompt.trim().is_empty(), "empty approval prompt");
+                    bindings.render(prompt)?;
+                }
                 Node::Step(step) => {
-                    self.invocations += iterations;
-                    ensure!(self.invocations <= 256, "workflow exceeds 256 step invocations");
+                    if let Some(completion) = &step.completion {
+                        ensure!(
+                            !self.inside_parallel && !completion.contains_text.trim().is_empty(),
+                            "invalid or parallel interactive completion"
+                        );
+                    }
                     bindings.render(&step.prompt)?;
                     for name in step.artifacts.keys() {
                         ensure!(!name.is_empty() && !name.contains('.'), "invalid artifact name");
@@ -52,10 +70,14 @@ impl<'a> Plan<'a> {
                 Node::Sequence { steps, .. } => {
                     self.visit(steps, bindings, depth + 1, width, iterations)?;
                 }
-                Node::Parallel { branches, .. } => {
+                Node::Parallel {
+                    branches, join_policy, ..
+                } => {
                     let parallelism = width.saturating_mul(branches.len());
                     ensure!((1..=8).contains(&parallelism), "parallel width must be 1 through 8");
                     let inherited = bindings.clone();
+                    let nested = self.inside_parallel;
+                    self.inside_parallel = true;
                     for branch in branches {
                         let mut local = inherited.clone();
                         self.visit(
@@ -65,9 +87,16 @@ impl<'a> Plan<'a> {
                             parallelism,
                             iterations,
                         )?;
-                        bindings.values.extend(local.values);
+                        if *join_policy != JoinPolicy::Any {
+                            bindings.values.extend(local.values);
+                        }
                     }
-                    bindings.previous = None;
+                    self.inside_parallel = nested;
+                    if *join_policy == JoinPolicy::Any {
+                        bindings.output(id, String::new())?;
+                    } else {
+                        bindings.previous = None;
+                    }
                 }
                 Node::Repeat {
                     steps,

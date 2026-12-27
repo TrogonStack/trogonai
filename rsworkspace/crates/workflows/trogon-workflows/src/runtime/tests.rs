@@ -22,6 +22,7 @@ fn step(id: &str, prompt: &str) -> Node {
         effort_level: Some("high".into()),
         prompt: prompt.into(),
         capture_output: true,
+        completion: None,
         artifacts: BTreeMap::new(),
     })
 }
