@@ -117,10 +117,25 @@ impl Journal {
         if !on.matches(event)? {
             return Ok(QueueDecision::Ignore);
         }
+        let id = digest((&recipe.name, &event.source, &event.id))?;
         let Some(approval) = &event.approval else {
+            let rejected: Option<String> = self
+                .lock()?
+                .query_row(
+                    "SELECT fingerprint FROM runs JOIN rejected ON runs.id=rejected.run WHERE runs.id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(saved) = rejected {
+                ensure!(
+                    saved == digest((recipe, host_revision, event))?,
+                    "conflicting rejected delivery"
+                );
+                return Ok(QueueDecision::Ignore);
+            }
             return Ok(QueueDecision::Dispatch);
         };
-        let id = digest((&recipe.name, &event.source, &event.id))?;
         let revision = digest((recipe, host_revision, event))?;
         let mut connection = self.lock()?;
         let db = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

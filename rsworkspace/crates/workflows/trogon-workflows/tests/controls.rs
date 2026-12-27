@@ -297,7 +297,8 @@ steps:
             &Race(Barrier::new(2)),
             &Envelope,
         )
-        .unwrap_err();
+        .err()
+        .context("uncertain losing dispatch must block progress")?;
     let message = error.to_string();
     let id = message.split_whitespace().nth(1).context("run")?;
     assert!(case.replay(id).is_err());
@@ -351,5 +352,84 @@ fn bundled_include_resolves_nested_reuse_only_from_trusted_roots() -> Result<()>
         )?;
         assert!(paths.load(&file).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn suspended_parallel_branch_does_not_cancel_its_sibling() -> Result<()> {
+    for (join, status) in [("all", RunStatus::Waiting), ("any", RunStatus::Completed)] {
+        let case = Case::new(&format!(
+            r#"
+name: review
+steps:
+  - type: parallel
+    id: parallel
+    joinPolicy: {join}
+    branches:
+      - {{type: approval, id: wait, prompt: "Continue?"}}
+      - {{type: step, id: work, agent: bot, prompt: "result"}}
+"#
+        ))?;
+        let state = case.start()?;
+        assert_eq!(state.status, status);
+        if join == "any" {
+            assert!(state.pending.is_empty());
+            assert_eq!(state.output.as_deref(), Some("result"));
+        } else {
+            let gate = &state.pending[0];
+            case.open()?
+                .decide(&state.run_id, &gate.occurrence, &gate.revision, Decision::Approve)?;
+            assert_eq!(case.start()?.status, RunStatus::Completed);
+        }
+        assert_eq!(case.calls.into_inner().map_err(|_| anyhow::anyhow!("lock"))?.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_watch_config_and_parallel_interactivity_fail_validation() {
+    for node in [
+        "{type: watch, id: w, handler: command, config: {command: '{{hidden}}'}}",
+        "{type: watch, id: w, handler: github-pr, config: {url: x, prRef: null}}",
+        "{type: watch, id: w, handler: github-pr, config: {url: x, pollIntervalSec: 1}}",
+        "{type: watch, id: w, handler: unsupported, config: {}}",
+        "{type: parallel, id: p, joinPolicy: all, branches: [{type: step, id: s, agent: bot, prompt: Q, completion: {containsText: OK}}]}",
+    ] {
+        assert!(
+            Case::new(&format!("name: invalid\nsteps:\n  - {node}")).is_err(),
+            "{node}"
+        );
+    }
+}
+
+#[test]
+fn rejected_event_redelivery_is_acknowledgeable_but_conflicting_evidence_fails() -> Result<()> {
+    let case = Case::new("name: review\non: {source: tracker}\nsteps: [{type: approval, id: gate, prompt: OK}]")?;
+    let mut event = Event {
+        source: "tracker".into(),
+        id: "item".into(),
+        payload: json!({}),
+        approval: None,
+    };
+    let journal = case.open()?;
+    let state = journal
+        .handle(
+            &case.recipe,
+            Start::Delivery {
+                event: &event,
+                approved_revision: None,
+            },
+            "v1",
+            &case,
+            &Envelope,
+        )?
+        .context("missing run")?;
+    journal.decide(&state.run_id, "/gate", &state.pending[0].revision, Decision::Reject)?;
+    assert!(matches!(
+        journal.queue_if_needed(&case.recipe, &event, "v1")?,
+        QueueDecision::Ignore
+    ));
+    event.payload = json!({"changed":true});
+    assert!(journal.queue_if_needed(&case.recipe, &event, "v1").is_err());
     Ok(())
 }

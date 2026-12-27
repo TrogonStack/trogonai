@@ -33,7 +33,11 @@ impl Watch {
                 10
             }
             "github-pr" => {
-                ensure!(required("url") ^ required("prRef"), "expected github-pr url or prRef");
+                ensure!(
+                    (fields.contains_key("url") ^ fields.contains_key("prRef"))
+                        && (required("url") || required("prRef")),
+                    "expected github-pr url or prRef"
+                );
                 ensure!(
                     fields.keys().all(|key| matches!(
                         key.as_str(),

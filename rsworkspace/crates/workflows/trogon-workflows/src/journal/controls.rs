@@ -160,8 +160,11 @@ fn pending_kind(db: &Connection, id: &str, key: &str, revision: &str) -> Result<
 }
 
 fn respond(db: &Connection, id: &str, key: &str, reply: Reply) -> Result<()> {
-    let changed=db.execute("UPDATE interactions SET response=?3 WHERE run=?1 AND occurrence=?2 AND response IS NULL AND (deadline IS NULL OR deadline>unixepoch())",
-        params![id,key,serde_json::to_string(&reply)?])?;
+    let changed = db.execute(
+        "UPDATE interactions SET response=?3 WHERE run=?1 AND occurrence=?2
+         AND response IS NULL AND (deadline IS NULL OR deadline>unixepoch())",
+        params![id, key, serde_json::to_string(&reply)?],
+    )?;
     ensure!(changed == 1, "interaction expired or already resolved");
     Ok(())
 }
@@ -303,8 +306,15 @@ pub(super) fn interact(journal: &Journal, id: &str, key: &str, kind: Interaction
     )?;
     if let Some(seconds) = timeout {
         let output = serde_json::json!({"outcome":"idle-timeout","idleTimeoutSec":seconds}).to_string();
-        db.execute("UPDATE interactions SET response=?3 WHERE run=?1 AND occurrence=?2 AND response IS NULL AND deadline<=unixepoch()",
-            params![id,key,serde_json::to_string(&Reply::Activity{output,terminal:true})?])?;
+        db.execute(
+            "UPDATE interactions SET response=?3 WHERE run=?1 AND occurrence=?2
+             AND response IS NULL AND deadline<=unixepoch()",
+            params![
+                id,
+                key,
+                serde_json::to_string(&Reply::Activity { output, terminal: true })?
+            ],
+        )?;
     }
     let response: Option<String> = db
         .query_row(
