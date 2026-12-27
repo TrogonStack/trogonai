@@ -35,6 +35,38 @@ describe("journal pages", () => {
     ]);
   });
 
+  it.each([
+    { preloaded: 0, next: 32 },
+    { preloaded: 1, next: 33 },
+  ])("reads past a full page without journalComplete (preloaded: $preloaded)", async ({ preloaded, next }) => {
+    const network = new SpyNetwork();
+    const reads: unknown[] = [];
+    const ids = Array.from({ length: 35 }, (_, i) => `root.${i}`);
+    const cache = new Map<string, DurablePromise>();
+    if (preloaded) cache.set("root.0", child("root.0"));
+    network.intercept(({ head, data, kind }) => {
+      reads.push(data);
+      const { id } = data as { id: string };
+      if (id === ids[preloaded]) {
+        const journalTail = ids.slice(preloaded + 1, next).map(child);
+        return { head: { ...head, status: 200 }, data: { promise: child(id), journalTail }, kind };
+      }
+      if (id === ids[next]) {
+        const journalTail = ids.slice(next + 1).map(child);
+        return { head: { ...head, status: 200 }, data: { promise: child(id), journalTail, journalComplete: true }, kind };
+      }
+      return undefined;
+    });
+    const journal = await loadJournal("root", network, cache);
+    expect(journal.length).toBe(35);
+    expect([...journal.ids]).toEqual(ids);
+    expect([...cache.keys()]).toEqual(ids);
+    expect(reads).toEqual([
+      { id: ids[preloaded], journalLimit: 32 },
+      { id: ids[next], journalLimit: 32 },
+    ]);
+  });
+
   it("falls back to individual reads after a legacy server rejects the request field", async () => {
     const network = new SpyNetwork();
     await createPromise(network, "root.0", {});

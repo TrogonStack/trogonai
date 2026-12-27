@@ -176,10 +176,10 @@ function* quotePair(ctx: Context, orderId: unknown) {
 
 Both calls reach the engine before the first join. The return order follows
 the joins even if the express quote finishes first. A pending child suspends
-the parent. On resume, the generator recreates the futures from retained
-children. A rejection throws at the join, where the generator can catch it.
-Returning with unfinished children also waits for them. Use `ctx.detached`
-when the parent should complete independently.
+the parent. On resume, `beginRpc` throws a stored rejection before it can
+return a future. To handle a remote failure, include the `beginRpc` call
+inside your `try` block. Returning with unfinished children also waits for
+them. Use `ctx.detached` when the parent should complete independently.
 
 ### `ctx.sleep(ms)` - durable sleep
 
