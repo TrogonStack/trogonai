@@ -27,7 +27,7 @@ import { registerNatsRoutes, registerNatsService } from '@trogonstack/connect-na
 import { echo, fixture, trackOptionReads } from './fixture.mjs';
 import { startNats } from './server.mjs';
 
-const allowedHeaders = ['x-request-id', 'x-start', 'x-end'];
+const allowedHeaders = ['x-request-id', 'x-user-locale', 'x-start', 'x-end'];
 const key = createContextKey('unset');
 
 async function gateway(t, options, methods = [echo.method.say, echo.method.watch]) {
@@ -70,6 +70,7 @@ test('stock clients call the same NATS service through HTTP/2', async (t) => {
     say(request, context) {
       if (request.value === 'deny') throw denied();
       deadlines.push(context.timeoutMs());
+      context.responseHeader.set('x-user-locale', context.requestHeader.get('x-user-locale'));
       context.responseHeader.set('x-start', 'say');
       context.responseTrailer.set('x-end', 'done');
       return { value: context.requestHeader.get('x-request-id') };
@@ -91,7 +92,7 @@ test('stock clients call the same NATS service through HTTP/2', async (t) => {
       (next) => (request) => {
         requests.push({
           id: request.header.get('x-request-id'),
-          ignored: request.header.get('x-omitted'),
+          authorization: request.header.get('authorization'),
           source: request.contextValues.get(key),
         });
         return next(request);
@@ -110,13 +111,18 @@ test('stock clients call the same NATS service through HTTP/2', async (t) => {
     await t.test(protocol, async () => {
       const client = createClient(echo, transport);
       const metadata = [];
+      let locale;
       const call = {
-        headers: { 'x-request-id': protocol, 'x-omitted': 'discard' },
-        onHeader: (headers) => metadata.push(headers.get('x-start')),
+        headers: { 'x-request-id': protocol, 'x-user-locale': 'en', authorization: 'unlisted' },
+        onHeader(headers) {
+          locale = headers.get('x-user-locale');
+          metadata.push(headers.get('x-start'));
+        },
         onTrailer: (trailers) => metadata.push(trailers.get('x-end')),
       };
       assert.equal((await client.say({ value: 'hello' }, call)).value, protocol);
-      assert.deepEqual(requests.at(-1), { id: protocol, ignored: null, source: 'gateway' });
+      assert.equal(locale, 'en');
+      assert.deepEqual(requests.at(-1), { id: protocol, authorization: null, source: 'gateway' });
       assert.ok(deadlines.at(-1) > 0 && deadlines.at(-1) <= http.defaultTimeoutMs);
       assert.deepEqual(await Array.fromAsync(client.watch({ value: 'echo' }, call), (r) => r.value), ['echo']);
       assert.deepEqual(await Array.fromAsync(client.watch({ value: 'empty' }, call)), []);

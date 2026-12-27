@@ -32,10 +32,14 @@ until added to the list.
 
 ## Mount the handler
 
-Use the HTTP server's authentication and authorization middleware. Only
-allow metadata that callers may supply. Mount `handler` on an HTTP/2
-server for gRPC. The Connect adapter handles HTTP framing, trailers and
-stream completion. The gateway releases the inbox on HTTP cancellation.
+Authenticate callers and authorize requests in the HTTP server's middleware.
+Keep session cookies and bearer tokens at the gateway. Review
+[`allowedHeaders`](../reference/wire.md#metadata) in both directions before
+deploying. Listing `Authorization` or `Cookie` forwards those fields to NATS.
+
+Mount `handler` on an HTTP/2 server for gRPC. The Connect adapter handles
+HTTP framing, trailers and stream completion. The gateway releases the
+inbox on HTTP cancellation.
 
 Set `timeoutMs` to cap the remaining client deadline. Without a configured
 cap, the gateway limits client deadlines to 2,147,483,647 ms, the maximum
