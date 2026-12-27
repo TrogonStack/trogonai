@@ -29,10 +29,10 @@ unknown. To free the space, [archive the run](run-retention.md).
 
 ### Logical origin state
 
-Settled promises and fulfilled tasks stay in the origin state until an operator
-[archives the run](run-retention.md). The engine does not remove them when the
-root work finishes. Each finished parent/child cycle
-adds two promises and two tasks.
+This measurement runs with automatic eviction disabled. Each finished
+parent/child cycle adds two promises and two tasks. Serving commands also
+support [settled run eviction](settled-run-retention.md), which can replace
+eligible families with a receipt on a later write.
 
 In the offline measurement, one finished cycle on one origin leaves 762 bytes
 of serialized state. Four cycles leave 2557 bytes and eight cycles leave 4953

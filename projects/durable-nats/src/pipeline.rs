@@ -658,7 +658,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             cache.remove(origin);
             continue;
         }
-        crate::retention::expire_receipts(&mut entry.state, now, &retention);
+        crate::retention::maintain_receipts(&mut entry.state, now, &retention);
         let protected = (retention.window_ms > 0)
             .then(|| crate::retention::Protected::capture(&entry.state, req.data.get()));
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);

@@ -69,9 +69,12 @@ storage for all keys and receipts before using the full mode.
 ## Qualify a benchmark deployment
 
 1. Record the pinned builds, topology and settings. Use fresh state per run.
-   Keep completed executions for 24 hours, deduplicate IDs for the entire
-   run and delete nothing mid-run. Scoped origins isolate histories without
-   automatically expiring them. Budget for retained data and indexes.
+   Start every engine with [`--settled-run-retention 0s`](../settled-run-retention.md#configuration)
+   before admitting work. This disables both the five-minute default and
+   eviction under payload pressure. Keep complete executions for at least
+   24 hours, deduplicate IDs for the entire run and delete nothing mid-run.
+   Budget for each origin's full history and for total storage and indexes.
+   Scoped origins isolate histories. They do not delete them after 24 hours.
 2. Run W1 through W4 and A1. Check results and duplicate retries after restart.
    Between steps wait for quiet application counters and a successful
    [pending scan](../self-hosting.md) with both `stable` and `idle` true.

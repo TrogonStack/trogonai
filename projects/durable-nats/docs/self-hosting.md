@@ -129,10 +129,12 @@ Measure these events separately from worker failure. See
 For a retention window, measure bytes added per completed run on both
 streams and multiply by accepted runs per second and window seconds.
 Include unfinished runs separately. One origin per workflow bounds each
-root independently. It still retains every finished root. Keep origins,
-children and receipts for the entire retry and result-read period. Do not
-apply a blanket KV expiry to active workflows. There is no automatic
-deletion at the end of the window.
+root independently. By default, engines can evict eligible settled runs
+after five minutes or sooner under payload pressure. To retain complete
+histories, set `--settled-run-retention 0s` on every engine and budget for
+the full retry and result-read period. Avoid a blanket KV expiry on active
+workflows. Follow the [writer upgrade rules](settled-run-retention.md#upgrade-every-writer-before-enabling-eviction)
+before enabling eviction on an existing deployment.
 
 ### Resources the engine bootstraps
 
