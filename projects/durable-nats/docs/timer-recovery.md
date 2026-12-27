@@ -48,8 +48,9 @@ origin's timer. Old deliveries still pass through the existing deadline,
 version, and schedule-token guards. Retire legacy broker registrations only
 after every origin has completed migration and older writers remain stopped.
 
-After the outbox is clear, the periodic recovery sweep examines a bounded set of
-idle scoped origins. It derives the expected promise, task, and cron timer
+After the outbox is clear, the periodic recovery sweep examines idle scoped
+origins. Each pass restores up to 64 missing registrations per origin.
+Later passes skip registrations already restored. It derives the expected promise, task, and cron timer
 records and reads the last retained message for each exact subject. A missing
 record is appended through the origin CAS and existing outbox publisher. A
 retained record with a different subject, schedule target, schedule header, or
