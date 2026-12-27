@@ -225,8 +225,33 @@ the addition on retry. Use a stable provider key and [reconcile external
 effects](../../docs/external-effect-recovery.md) if a crash can interrupt the
 gap between a provider call and its checkpoint.
 
-See the [actor API](docs/api.md#durable_nats_sdkactors) for retries,
-cancellation and invocation identity.
+### Wait for another actor
+
+A handler can release its worker while a child runs on another key. On
+wake-up the handler starts again on the same attempt. Repeat the submission
+with a stable child ID to recover the outcome. This handler keeps instructions
+in its checkpoint so a replacement can finish the reply.
+
+```python
+async def reply(ctx, order):
+    directions = ctx.progress or []
+    for item in await ctx.read_steering():
+        directions.append(item.instruction)
+    if not ctx.checkpoint_index:
+        await ctx.checkpoint(directions)
+    child = await ctx.call_actor(
+        target_name="orders", target_key=ctx.key, method="lookup",
+        input=order, child_invocation_id=ctx.invocation_id,
+    )
+    outcome = await ctx.wait_for_child(child)
+    return {"status": outcome.status, "order": outcome.result, "directions": directions}
+```
+
+For a pending invocation, send an instruction with
+`await actor.steer("alice", "order-7", "Include tax", instruction_id="tax")`.
+Check `(await actor.inspect("alice")).entries` for the current dependency and
+pending count. The [actor API](docs/api.md#durable_nats_sdkactors) covers
+acknowledgments, retries and cancellation.
 
 ## Feature checklist
 
