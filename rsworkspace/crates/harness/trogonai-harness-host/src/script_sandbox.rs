@@ -22,6 +22,9 @@ use trogonai_harness_text::HeadTailBuffer;
 
 use crate::cancel::CancelToken;
 
+mod constants;
+pub use constants::BUILTIN_TOOL_PREFIX;
+
 /// The bounds one program runs under.
 ///
 /// Each one stops a different failure: fuel a tight loop, memory an
@@ -59,7 +62,8 @@ impl ScriptLimits {
     }
 
     /// Wall-clock time for the whole run, including time spent waiting on
-    /// the calls it makes.
+    /// the calls it makes, except what the core says does not count
+    /// ([`PendingRequest::not_counting`], [`WaitingRun::not_counting`]).
     #[must_use]
     pub fn deadline(&self) -> Duration {
         self.deadline
@@ -180,6 +184,34 @@ impl ToolRequest {
     #[must_use]
     pub fn arguments_json(&self) -> &str {
         &self.arguments_json
+    }
+
+    /// Which of the program's objects the call was made through.
+    #[must_use]
+    pub fn target(&self) -> RequestedTool<'_> {
+        match self.name.strip_prefix(BUILTIN_TOOL_PREFIX) {
+            Some(name) => RequestedTool::Builtin(name),
+            None => RequestedTool::Named(&self.name),
+        }
+    }
+}
+
+/// A tool as a program named it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestedTool<'a> {
+    /// `tools.<name>(arguments)`: one of the turn's built-in tools.
+    Builtin(&'a str),
+    /// A name of its own, as `mcp.call` and `lsp` send it.
+    Named(&'a str),
+}
+
+impl<'a> RequestedTool<'a> {
+    /// The tool's own name, without the object it was called through.
+    #[must_use]
+    pub const fn name(self) -> &'a str {
+        match self {
+            Self::Builtin(name) | Self::Named(name) => name,
+        }
     }
 }
 
@@ -484,6 +516,19 @@ impl PendingRequest {
         matches!(self.run, Paused::Deferrable(_))
     }
 
+    /// The same pause, with `waited` not counted against the run's deadline.
+    ///
+    /// For time the program spent on work that has a limit of its own. Said
+    /// before the answer, so the run is never stopped for time already excused.
+    #[must_use]
+    pub fn not_counting(mut self, waited: Duration) -> Self {
+        match &mut self.run {
+            Paused::Blocked(run) => run.extend_deadline(waited),
+            Paused::Deferrable(run) => run.extend_deadline(waited),
+        }
+        self
+    }
+
     /// Resumes the program with `answer` and waits for its next step.
     pub async fn answer(self, answer: ToolAnswer) -> ScriptStep {
         match self.run {
@@ -533,6 +578,14 @@ impl WaitingRun {
         Self { run }
     }
 
+    /// The same wait, with `waited` of it not counted against the run's
+    /// deadline, as [`PendingRequest::not_counting`] does for a pause.
+    #[must_use]
+    pub fn not_counting(mut self, waited: Duration) -> Self {
+        self.run.extend_deadline(waited);
+        self
+    }
+
     /// Answers one deferred request and waits for the program's next step.
     pub async fn answer(self, deferred: Deferred, answer: ToolAnswer) -> ScriptStep {
         self.run.answer(deferred, answer).await
@@ -548,6 +601,14 @@ impl fmt::Debug for WaitingRun {
 /// The paused half of a run, held only by a [`PendingRequest`].
 #[async_trait]
 pub trait PausedRun: Send {
+    /// Moves the run's deadline later by `by`.
+    ///
+    /// A sandbox whose deadline is measured somewhere it cannot reach keeps the
+    /// default, and time the core excuses counts there all the same.
+    fn extend_deadline(&mut self, by: Duration) {
+        let _ = by;
+    }
+
     /// Continues the program with `answer`.
     async fn resume(self: Box<Self>, answer: ToolAnswer) -> ScriptStep;
 }
@@ -563,6 +624,12 @@ pub trait DeferrableRun: PausedRun {
 /// The waiting half of a run, held only by a [`WaitingRun`].
 #[async_trait]
 pub trait WaitingOn: Send {
+    /// Moves the run's deadline later by `by`, as [`PausedRun::extend_deadline`]
+    /// does.
+    fn extend_deadline(&mut self, by: Duration) {
+        let _ = by;
+    }
+
     /// Answers `deferred` and continues the program.
     ///
     /// A request this run never deferred stops it with

@@ -35,11 +35,11 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { workspace = true }
 
 jsonschema = { workspace = true }
 
 reqwest = { workspace = true }
-url = { workspace = true }
 
 trogon-scheduler = { workspace = true }
 trogon-scheduler-domain = { workspace = true }

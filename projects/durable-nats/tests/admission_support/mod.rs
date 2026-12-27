@@ -74,7 +74,7 @@ impl TestBroker {
             let port = published_port(&container, 4222).await;
             (format!("nats://127.0.0.1:{port}"), Some(container))
         };
-        let nc = async_nats::connect(&nats_url).await?;
+        let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)?;
         let js = async_nats::jetstream::new(nc.clone());
         durable_nats::stream::ensure_stream(&js, partitions).await?;
         let kv = durable_nats::stream::ensure_kv(&js).await?;
@@ -396,25 +396,33 @@ impl WorkerHandle {
     }
 }
 
-pub fn spawn_worker(
+async fn confirm_subscribed(nc: &async_nats::Client) -> anyhow::Result<()> {
+    let inbox = nc.new_inbox();
+    let mut echoed = nc.subscribe(inbox.clone()).await?;
+    nc.publish(inbox, Vec::new().into()).await?;
+    tokio::time::timeout(Duration::from_secs(10), echoed.next())
+        .await
+        .map_err(|_| anyhow::anyhow!("the server did not confirm the worker subscription"))?
+        .ok_or_else(|| anyhow::anyhow!("the subscription confirmation closed"))?;
+    Ok(())
+}
+
+pub async fn spawn_worker(
     nc: &async_nats::Client,
     origin: &str,
     role: Role,
     concurrency: usize,
-) -> WorkerHandle {
+) -> anyhow::Result<WorkerHandle> {
+    let mut subscription = nc.subscribe(role.subject()).await?;
+    // The engine publishes execute messages from another connection; wait until the server has registered this
+    // subscription so no message published before the worker is ready is lost.
+    confirm_subscribed(nc).await?;
     let (stop, mut stop_rx) = watch::channel(true);
     let metrics = Arc::new(Mutex::new(WorkerMetrics::default()));
     let worker_metrics = Arc::clone(&metrics);
     let nc = nc.clone();
     let origin = origin.to_owned();
     let task = tokio::spawn(async move {
-        let mut subscription = match nc.subscribe(role.subject()).await {
-            Ok(subscription) => subscription,
-            Err(error) => {
-                eprintln!("worker subscribe failed: {error}");
-                return;
-            }
-        };
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let in_flight = Arc::new(Mutex::new(HashSet::<(String, i32)>::new()));
         loop {
@@ -480,11 +488,11 @@ pub fn spawn_worker(
             }
         }
     });
-    WorkerHandle {
+    Ok(WorkerHandle {
         stop,
         task,
         metrics,
-    }
+    })
 }
 
 async fn run_healthy(

@@ -1244,6 +1244,12 @@ pub fn build_response_data(kind: &str, corr_id: &str, body: &Json) -> Json {
                         other => other.clone(),
                     };
                 }
+                if let Some(complete) = body
+                    .get("journalComplete")
+                    .or_else(|| body.get("journal_complete"))
+                {
+                    data["journalComplete"] = complete.clone();
+                }
             }
             data
         }
@@ -2112,13 +2118,15 @@ mod tests {
         child["createdAt"] = Json::from("123");
         let mut body = serde_json::json!({
             "promise": make_promise_body("root/9"),
-            "journalTail": [child, null]
+            "journalTail": [child, null],
+            "journalComplete": true
         });
         let data = build_response_data("promise.get", "c", &body);
         assert_eq!(data["journalTail"][0], normalize_promise(child));
         assert_eq!(data["journalTail"][0]["createdAt"], 123);
         assert_eq!(data["journalTail"].as_array().unwrap().len(), 2);
         assert!(data["journalTail"][1].is_null());
+        assert_eq!(data["journalComplete"], true);
         body["journalTail"] = Json::from("invalid");
         let data = build_response_data("promise.get", "c", &body);
         assert_eq!(data["journalTail"], "invalid");

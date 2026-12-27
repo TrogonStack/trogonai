@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 trogon-decider = { path = "../../rsworkspace/crates/decider/trogon-decider" }
 trogon-scheduler-domain = { path = "../../rsworkspace/crates/scheduler/trogon-scheduler-domain", default-features = false }
 trogonai-proto = { path = "../../rsworkspace/crates/platform/trogonai-proto", features = ["schedules"] }
-uuid = { version = "=1.24.0", default-features = false }
+uuid = { version = "=1.29.3", default-features = false }
 
 [build-dependencies]
 stageleft_tool = "=0.16.0"

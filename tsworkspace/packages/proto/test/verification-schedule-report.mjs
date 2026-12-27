@@ -39,7 +39,8 @@ try {
   assert.equal(nc.info.server_name, `verification-live-${app}`);
   const prefix = `t3code.scheduler.v1.agent.${app}`;
   const owner = createHash('sha256').update(`agent:${app}`).digest('hex').slice(0, 16);
-  const scheduleId = owner + randomBytes(8).toString('hex');
+  const scheduleKey = owner + randomBytes(8).toString('hex');
+  const scheduleId = `sch_${scheduleKey.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')}`;
   const rpc = async (method, schema, input, response) => {
     const h = headers();
     h.set('Content-Type', 'application/protobuf');
@@ -96,7 +97,7 @@ try {
       const source = await nc.request('$JS.API.STREAM.MSG.GET.SCHEDULER_EVENTS', JSON.stringify({ seq }));
       const recorded = source.json().message;
       assert.equal(recorded.seq, seq);
-      assert.equal(recorded.subject, `scheduler.schedules.events.${scheduleId}`);
+      assert.equal(recorded.subject, `scheduler.schedules.events.${scheduleKey}`);
       const lines = Buffer.from(recorded.hdrs, 'base64').toString().split('\r\n');
       const header = (name) => {
         const prefix = name.toLowerCase() + ': ';
@@ -146,7 +147,7 @@ try {
     );
     if (!schedule?.completed) continue;
     assert.deepEqual(schedule.lastOccurrenceAt, at);
-    const sourceSubject = `scheduler.schedules.events.${scheduleId}`;
+    const sourceSubject = `scheduler.schedules.events.${scheduleKey}`;
     // The scheduler may arm a timer first. Its event shares the occurrence's
     // leading protobuf fields, so verify the envelope type before decoding.
     let position = lastPosition + 1;

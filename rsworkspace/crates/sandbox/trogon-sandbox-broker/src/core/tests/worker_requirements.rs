@@ -970,3 +970,5 @@ async fn guest_metal_requires_an_attached_device_on_named_and_idempotent_reuse()
     }
     Ok(())
 }
+
+mod vault_binding;

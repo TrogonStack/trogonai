@@ -6,8 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 import type { PlanAnswer } from './chatgpt-plan';
 import { runSessionTurn, sessionRequest, validPrompt, type SessionAnswer, type SessionRequest } from './directory';
-import { EventLedger } from './event-ledger';
 import { ManagedPrompt } from './managed-prompt';
+import { EventLedger } from './optional-panels';
 import {
   cancelLocalSignIn,
   defaultSlot,

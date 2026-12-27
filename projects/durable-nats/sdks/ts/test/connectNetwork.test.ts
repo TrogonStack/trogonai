@@ -41,6 +41,22 @@ describe("ConnectNetwork", () => {
   });
 
   describe("endpoint mapping", () => {
+    it("restores empty actor pages and steering batches from protobuf JSON", async () => {
+      const network = makeNetwork();
+      const actor = { name: "assistant", key: "alice" };
+      mockFetchOk({ ...actor, status: "inspected" });
+      expect((await network.send(env("object.invoke", { ...actor, action: "inspect" }))).data)
+        .toEqual({ ...actor, status: "inspected", entries: [] });
+      const address = { ...actor, invocationId: "first" };
+      mockFetchOk({
+        ...address, method: "chat", input: { data: "bnVsbA" }, status: "running",
+        sequence: 1, attempt: 1, maxAttempts: 3, checkpointIndex: 0,
+      });
+      expect((await network.send(env("object.invoke", {
+        ...address, action: "readsteering", turnToken: "lease",
+      }))).data).toMatchObject({ instructions: [] });
+    });
+
     it("submits an actor invocation through InvokeObject", async () => {
       const invocation = {
         name: "counter", key: "a", method: "add",
@@ -142,6 +158,23 @@ describe("ConnectNetwork", () => {
       const body = JSON.parse((init as RequestInit).body as string) as { origin: string; id: string };
       expect(body.origin).toBe(ORIGIN);
       expect(body.id).toBe("p1");
+    });
+
+    it("preserves journal paging fields over Connect", async () => {
+      mockFetchOk({
+        promise: { id: "p1", state: "pending", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 },
+        journalTail: [{ id: "p2", state: "resolved", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 }],
+        journalComplete: true,
+      });
+      const net = makeNetwork();
+      const response = await net.send<{ id: string; journalLimit: number }, { promise: unknown; journalTail: unknown[]; journalComplete: boolean }>(
+        env("promise.get", { id: "p1", journalLimit: 32 }),
+      );
+      const [, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({ id: "p1", journalLimit: 32 });
+      expect(response.data.journalComplete).toBe(true);
+      expect(response.data.journalTail).toHaveLength(1);
+      expect((response.data.journalTail[0] as { id: string }).id).toBe("p2");
     });
 
     it("maps task.create to TaskService/Create and remaps action fields", async () => {
@@ -501,7 +534,7 @@ describe("ConnectNetwork", () => {
   });
 
   it("aborts a stalled HTTP request at the configured deadline", async () => {
-    let requestSignal: AbortSignal | undefined;
+    let requestSignal: RequestInit["signal"];
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init: RequestInit) => {
@@ -527,7 +560,7 @@ describe("ConnectNetwork", () => {
   });
 
   it("aborts a response body read at the configured deadline", async () => {
-    let requestSignal: AbortSignal | undefined;
+    let requestSignal: RequestInit["signal"];
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init: RequestInit) => {

@@ -1,6 +1,10 @@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
+import type { ComposerFiles } from './attachments';
+import { newScheduleId } from './model';
+import { signature } from './tab-state';
+
 export type DeliveryMode = 'now' | 'once' | 'repeat';
 
 export interface DeliveryValues {
@@ -12,30 +16,66 @@ export interface DeliveryValues {
 
 export const sendNow: DeliveryValues = { mode: 'now', sendAt: '', repeatMinutes: '1440', repeatTimes: '2' };
 
-export interface Timing {
+export type ScheduleTarget = { case: 'channel'; value: string } | { case: 'threadId'; value: string };
+
+export interface ScheduleSpec {
+  target: ScheduleTarget;
+  content: { markdown: string; attachmentIds?: string[] };
+  labels: Record<string, string>;
   firstAtMs: bigint;
   everyMs?: bigint;
   times?: number;
 }
 
-// `undefined` means send now. Anything else must be a valid future time with a sound repeat.
-export function deliveryTiming(values: DeliveryValues, now = Date.now()): Timing | undefined {
-  if (values.mode === 'now') return undefined;
-  const first = new Date(values.sendAt).getTime();
-  if (!values.sendAt || Number.isNaN(first)) throw new Error('Choose when to send.');
-  if (first <= now) throw new Error('Choose a time in the future.');
-  if (values.mode === 'once') return { firstAtMs: BigInt(first) };
-  const minutes = Number(values.repeatMinutes);
-  if (!Number.isSafeInteger(minutes) || minutes < 1) throw new Error('Repeat every at least one minute.');
-  const timing: Timing = { firstAtMs: BigInt(first), everyMs: BigInt(minutes) * 60_000n };
-  if (values.repeatTimes.trim() !== '') {
-    const times = Number(values.repeatTimes);
-    if (!Number.isInteger(times) || times < 1 || times > 4294967295) {
-      throw new Error('Total deliveries must be between 1 and 4294967295.');
+// The schedule a composer last sent without an acknowledgement, and the exact request it sent.
+export interface PendingSchedule {
+  signature: string;
+  id: string;
+}
+
+// Builds a schedule from the composer. A send time already past is accepted only to retry the
+// identical request whose acknowledgement was lost, which reuses its schedule ID and the files
+// it already uploaded; anything else needs a future time and gets a new ID.
+export async function prepareSchedule({
+  values,
+  target,
+  markdown,
+  labels,
+  files,
+  pending,
+}: {
+  values: DeliveryValues;
+  target: ScheduleTarget;
+  markdown: string;
+  labels: Record<string, string>;
+  files: Pick<ComposerFiles, 'upload' | 'uploadedIds'>;
+  pending: PendingSchedule | undefined;
+}): Promise<{ pending: PendingSchedule; spec: ScheduleSpec }> {
+  const firstAtMs = values.sendAt ? new Date(values.sendAt).getTime() : Number.NaN;
+  if (!Number.isSafeInteger(firstAtMs)) throw new Error('Choose a future send time.');
+  const past = firstAtMs <= Date.now();
+  const spec: ScheduleSpec = { target, content: { markdown }, labels, firstAtMs: BigInt(firstAtMs) };
+  if (values.mode === 'repeat') {
+    const minutes = Number(values.repeatMinutes);
+    if (!Number.isSafeInteger(minutes) || minutes < 1 || !Number.isSafeInteger(minutes * 60_000)) {
+      throw new Error('Enter a positive whole number of minutes.');
     }
-    timing.times = times;
+    spec.everyMs = BigInt(minutes * 60_000);
+    if (values.repeatTimes) {
+      const times = Number(values.repeatTimes);
+      if (!Number.isInteger(times) || times < 1 || times > 4_294_967_295) {
+        throw new Error('Enter a valid total number of deliveries.');
+      }
+      spec.times = times;
+    }
   }
-  return timing;
+  const attachmentIds = past ? files.uploadedIds() : await files.upload();
+  if (attachmentIds === undefined) throw new Error('Choose a future send time.');
+  if (attachmentIds.length) spec.content.attachmentIds = attachmentIds;
+  const next = signature(spec);
+  if (pending?.signature === next) return { pending, spec };
+  if (firstAtMs <= Date.now()) throw new Error('Choose a future send time.');
+  return { pending: { signature: next, id: newScheduleId() }, spec };
 }
 
 const selectClass =

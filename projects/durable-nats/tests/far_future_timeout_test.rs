@@ -21,7 +21,8 @@ async fn a_year_9999_deadline_does_not_overflow_into_an_immediate_broker_deliver
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     let js = async_nats::jetstream::new(nc);
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let consumer = durable_nats::stream::subscribe(&js, &[0])

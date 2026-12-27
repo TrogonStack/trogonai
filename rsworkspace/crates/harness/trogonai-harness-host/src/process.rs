@@ -109,6 +109,22 @@ pub enum ParentEnvironment {
     Cleared,
 }
 
+/// What becomes of a process a command started that moved to a session of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DetachedProcesses {
+    /// It is left running, because leaving the command's session is how a
+    /// program says it means to outlive the command.
+    #[default]
+    Kept,
+    /// It ends with the command, however the command ended.
+    ///
+    /// What a command nobody watches is run with: there is nobody to tell that
+    /// something was left running. A host finds such a process by a variable it
+    /// put in the command's environment and by who started it, so one that
+    /// cleared its environment and lost its parent can still get away.
+    Ended,
+}
+
 /// A command to run.
 #[derive(Debug, Clone)]
 pub struct Command {
@@ -126,6 +142,8 @@ pub struct Command {
     pub timeout: Option<Duration>,
     /// Bytes to write to the child's stdin.
     pub stdin: Option<Vec<u8>>,
+    /// What becomes of what it started and let go of.
+    pub detached: DetachedProcesses,
 }
 
 impl Command {
@@ -140,7 +158,15 @@ impl Command {
             parent_environment: ParentEnvironment::Kept,
             timeout: None,
             stdin: None,
+            detached: DetachedProcesses::Kept,
         }
+    }
+
+    /// The same command, taking everything it started with it when it ends.
+    #[must_use]
+    pub const fn ending_detached(mut self) -> Self {
+        self.detached = DetachedProcesses::Ended;
+        self
     }
 
     /// The same command, seeing only the variables it names.
@@ -333,7 +359,8 @@ pub type PipelineEvents = Pin<Box<dyn Stream<Item = Result<PipelineEvent, Proces
 ///
 /// [`Command::timeout`] and [`Command::stdin`] are ignored on a stage: a
 /// pipeline is given one deadline for the whole chain, and a stage's input is
-/// the stage before it.
+/// the stage before it. [`Command::detached`] is the chain's: one stage that
+/// ends what it started ends it for all of them.
 #[derive(Debug, Clone)]
 pub struct Pipeline {
     /// The stages, in order. A chain with no stages is not a pipeline.
@@ -399,6 +426,29 @@ impl Pipeline {
     pub fn killed_by(mut self, force: CancelToken) -> Self {
         self.force = force;
         self
+    }
+
+    /// The same pipeline, taking everything its stages started with it.
+    #[must_use]
+    pub fn ending_detached(mut self) -> Self {
+        for stage in &mut self.stages {
+            stage.detached = DetachedProcesses::Ended;
+        }
+        self
+    }
+
+    /// What becomes of what a stage started and let go of.
+    #[must_use]
+    pub fn detached(&self) -> DetachedProcesses {
+        if self
+            .stages
+            .iter()
+            .any(|stage| stage.detached == DetachedProcesses::Ended)
+        {
+            DetachedProcesses::Ended
+        } else {
+            DetachedProcesses::Kept
+        }
     }
 }
 

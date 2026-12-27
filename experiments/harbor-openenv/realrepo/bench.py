@@ -26,7 +26,11 @@ Usage (the upstream key comes from ``OPENENV_LLM_API_KEY``)::
     python realrepo/bench.py --suite terminal-bench/terminal-bench@5 --limit 3 ...
 
 ``--only`` and ``--limit`` pick a subset: ``--only`` names tasks, then
-``--limit`` keeps the first N in name order.
+``--limit`` keeps the first N in name order. ``--keep-sessions`` saves the
+native agent's session events under each trial's logs, including on timeout.
+
+``--harness trogonai-agent trogonai-agent-scripts`` compares the native agent
+with itself, offered ``run_script`` in the second arm only.
 
 The ``oracle`` and ``nop`` harnesses are Harbor's own reference agents. They
 make no model call, so a run of only those needs no endpoint, key or
@@ -268,20 +272,23 @@ def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
     rollout.build_trial_config = sealed
 
 
-def native_limits(timeout: int = AGENT_TIMEOUT) -> None:
+def native_limits(timeout: int = AGENT_TIMEOUT, keep_sessions: bool = False) -> None:
     """Give the native agent the model's limits and the run's own time budget,
-    the same ``--agent-timeout`` Harbor enforces."""
+    the same ``--agent-timeout`` Harbor enforces, and optionally keep its
+    session events under each trial's logs."""
     from openenv.harbor import seams
 
-    from trogonai_harbor.seam import build_seam
+    from trogonai_harbor.seam import ARMS, build_seam
 
-    seam = build_seam()
-    seams.SEAMS[NATIVE] = dataclasses.replace(
-        seam,
-        kwargs=lambda *a: (
-            seam.kwargs(*a) | NATIVE_LIMITS | {"max_duration_seconds": timeout}
-        ),
-    )
+    extra = NATIVE_LIMITS | {"max_duration_seconds": timeout}
+    if keep_sessions:
+        extra["keep_sessions"] = True
+    for arm in ARMS:
+        seam = build_seam(arm)
+        seams.SEAMS[arm] = dataclasses.replace(
+            seam,
+            kwargs=lambda *a, seam=seam: seam.kwargs(*a) | extra,
+        )
 
 
 async def run_model_free(
@@ -361,6 +368,24 @@ def write_settings(path: Path, saved: dict[str, Any]) -> None:
     path.write_text(json.dumps(saved, indent=2) + "\n")
 
 
+def schedule(
+    tasks: list[Path], harnesses: list[str], attempts: int
+) -> list[tuple[str, Path, int]]:
+    """Every trial, in the order they start.
+
+    The arms of one task run next to each other, and the arm that goes first
+    changes from task to task and from attempt to attempt. Otherwise one arm
+    would always meet the model server as the other left it.
+    """
+    jobs = []
+    for attempt in range(1, attempts + 1):
+        for index, task in enumerate(tasks):
+            first = (index + attempt - 1) % len(harnesses)
+            order = harnesses[first:] + harnesses[:first]
+            jobs += [(harness, task, attempt) for harness in order]
+    return jobs
+
+
 async def main(args: argparse.Namespace) -> None:
     suite = suites.resolve(args.suite)
     names = suites.select(suite, args.only, args.limit)
@@ -371,12 +396,15 @@ async def main(args: argparse.Namespace) -> None:
     ignore_cpu = args.ignore_cpu_limit
     if ignore_cpu is None:
         ignore_cpu = suite.ref is None
+    keep_sessions = getattr(args, "keep_sessions", False)
     saved = {
         **suite.manifest(),
         "selected": names,
         "agent_timeout_seconds": args.agent_timeout,
         "cpu_limit_enforced": not ignore_cpu,
     }
+    if keep_sessions:
+        saved["keep_sessions"] = True
     write_settings(out / "suite.json", saved)
     needs_model = [h for h in args.harness if h not in MODEL_FREE]
     results = out / "results.jsonl"
@@ -384,11 +412,9 @@ async def main(args: argparse.Namespace) -> None:
     lines = results.read_text().splitlines() if results.exists() else []
     done = {(r["harness"], r["task"], r["attempt"]) for r in map(json.loads, lines)}
     jobs = [
-        (harness, task, attempt)
-        for attempt in range(1, args.attempts + 1)
-        for task in tasks
-        for harness in args.harness
-        if (harness, task.name, attempt) not in done
+        job
+        for job in schedule(tasks, args.harness, args.attempts)
+        if (job[0], job[1].name, job[2]) not in done
     ]
     gate = asyncio.Semaphore(args.concurrency)
     capture = None
@@ -423,7 +449,7 @@ async def main(args: argparse.Namespace) -> None:
         os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
         os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
         seal_trials(args.host_ip, ignore_cpu)
-        native_limits(args.agent_timeout)
+        native_limits(args.agent_timeout, keep_sessions=keep_sessions)
         http_url = f"http://{args.host_ip}:{args.port}"
         https_url = f"https://{args.host_ip}:{args.port + 1}"
 
@@ -437,13 +463,14 @@ async def main(args: argparse.Namespace) -> None:
                 )
             else:
                 from trogonai_harbor.bootstrap import run_rollout
+                from trogonai_harbor.seam import ARMS
 
                 result = await run_rollout(
                     task_dir=task,
                     harness=harness,
                     sandbox="docker",
                     registry=capture.registry,
-                    intercept_url=https_url if harness == NATIVE else http_url,
+                    intercept_url=https_url if harness in ARMS else http_url,
                     model=args.model,
                     trials_dir=out / harness,
                     session_prefix=f"{task.name}-a{attempt}",
@@ -508,6 +535,12 @@ if __name__ == "__main__":
         default=None,
         help="do not enforce the task's CPU limit (default: not enforced for "
         "realrepo, enforced for a registry suite)",
+    )
+    parser.add_argument(
+        "--keep-sessions",
+        action="store_true",
+        help="save the native agent's session events under each trial's logs, "
+        "including on timeout (default: only the --json output and outcome)",
     )
     parser.add_argument("--out", required=True)
     args = parser.parse_args()

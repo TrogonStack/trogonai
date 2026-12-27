@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
 import { ArtifactsScreen } from '@/features/board/artifacts/artifacts-screen';
+import { IssueLocationGate } from '@/features/board/issues/location';
 
 type ArtifactsSearch = { issue?: string; artifact?: string; version?: string };
 
@@ -21,7 +22,7 @@ function ArtifactsRoute() {
   const { boardId } = Route.useParams();
   const { issue, artifact, version } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  return (
+  const screen = (
     <ArtifactsScreen
       boardId={boardId}
       issueId={issue}
@@ -29,5 +30,23 @@ function ArtifactsRoute() {
       version={version}
       onIssueChange={(next) => void navigate({ search: next ? { issue: next } : {} })}
     />
+  );
+  if (!issue) return screen;
+  return (
+    <IssueLocationGate
+      key={`${boardId}:${issue}`}
+      boardId={boardId}
+      issueId={issue}
+      onMoved={(at) =>
+        void navigate({
+          to: '/boards/$boardId/artifacts',
+          params: { boardId: at.boardId },
+          search: { issue: at.issueId, ...(artifact ? { artifact } : {}), ...(version ? { version } : {}) },
+          replace: true,
+        })
+      }
+    >
+      {screen}
+    </IssueLocationGate>
   );
 }

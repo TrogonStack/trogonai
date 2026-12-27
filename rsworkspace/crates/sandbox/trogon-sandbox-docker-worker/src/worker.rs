@@ -30,16 +30,19 @@ use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
 use crate::adapter::DockerWorkerProvider;
 use crate::terminal::DockerTerminals;
 
+mod command_readiness;
 mod constants;
 mod decode_error_reply;
 mod docker_authority_host;
 mod docker_targeted_host;
 mod encode_within;
+mod ssh;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
 use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
+use ssh::{DockerSshHost, handle_ssh_attach_msg, handle_ssh_detach_msg};
 use workspace::*;
 
 type ActiveLeases = Arc<Mutex<HashMap<LeaseId, CancellationToken>>>;
@@ -113,6 +116,7 @@ pub async fn run(
         grants: Arc::clone(&grants),
     };
     trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
+    command_readiness::serve(&client, Arc::clone(&docker_provider), authority_worker.clone(), &cancel).await?;
     client.flush().await?;
     docker_provider.mark_intake_ready();
 
@@ -1290,112 +1294,6 @@ async fn handle_write_stdin_msg(
             request.eof(),
         )
         .await;
-
-    let body = serde_json::to_vec(&response)?;
-    client.publish(reply, Bytes::from(body)).await?;
-    Ok(())
-}
-
-/// What the SSH stream bridge needs from the docker worker: the leases it
-/// holds and its terminals.
-struct DockerSshHost {
-    provider: Arc<DockerWorkerProvider>,
-    client: Client,
-    terminals: Arc<DockerTerminals>,
-    active: ActiveLeases,
-}
-
-#[async_trait::async_trait]
-impl trogon_sandbox_ssh_gateway::SshTerminalHost for DockerSshHost {
-    async fn holds(&self, lease_id: &LeaseId) -> bool {
-        self.active.lock().await.contains_key(lease_id)
-    }
-
-    async fn terminal(
-        &self,
-        req: &trogon_sandbox_contract::TerminalRequest,
-    ) -> trogon_sandbox_contract::TerminalResponse {
-        match serde_json::to_vec(req) {
-            Ok(body) => self.terminals.handle(&self.provider, &self.client, &body).await,
-            Err(e) => trogon_sandbox_contract::TerminalResponse::Failed(
-                trogon_sandbox_contract::TerminalError::InvalidRequest { reason: e.to_string() },
-            ),
-        }
-    }
-}
-
-/// Handles a broadcast SSH attach request (`sandbox.ssh.attach.>`). Routed
-/// like `run_command`: every docker worker subscribes to the
-/// wildcard subject, but only the worker actually holding `lease_id` acts and
-/// replies.
-///
-/// The session is served over the stream bridge onto the lease's terminals,
-/// which needs no sshd. Installing the session key for an in-container sshd
-/// stays as a best effort for images that ship one.
-async fn handle_ssh_attach_msg(
-    msg: async_nats::Message,
-    client: Client,
-    provider: Arc<DockerWorkerProvider>,
-    bridge: Arc<trogon_sandbox_ssh_gateway::SshStreamBridge>,
-) -> anyhow::Result<()> {
-    let Some(reply) = msg.reply else {
-        return Ok(());
-    };
-
-    let request: SshAttachRequest = match serde_json::from_slice(&msg.payload) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(error = %e, "invalid ssh attach request");
-            return Ok(());
-        }
-    };
-
-    let Some(response) = bridge.attach(&request).await else {
-        return Ok(());
-    };
-    if response.ok
-        && let Err(e) = provider
-            .ssh_attach_for_lease(&request.lease_id, request.session_id.as_str(), &request.public_key)
-            .await
-    {
-        warn!(error = %e, "ssh session key was not installed; the stream bridge still serves the session");
-    }
-
-    let body = serde_json::to_vec(&response)?;
-    client.publish(reply, Bytes::from(body)).await?;
-    Ok(())
-}
-
-/// Handles a broadcast SSH detach request (`sandbox.ssh.detach.>`). Routed
-/// like [`handle_ssh_attach_msg`].
-async fn handle_ssh_detach_msg(
-    msg: async_nats::Message,
-    client: Client,
-    provider: Arc<DockerWorkerProvider>,
-    bridge: Arc<trogon_sandbox_ssh_gateway::SshStreamBridge>,
-) -> anyhow::Result<()> {
-    let Some(reply) = msg.reply else {
-        return Ok(());
-    };
-
-    let request: SshDetachRequest = match serde_json::from_slice(&msg.payload) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(error = %e, "invalid ssh detach request");
-            return Ok(());
-        }
-    };
-
-    let Some(response) = bridge.detach(&request).await else {
-        return Ok(());
-    };
-    if response.ok
-        && let Err(e) = provider
-            .ssh_detach_for_lease(&request.lease_id, request.session_id.as_str())
-            .await
-    {
-        warn!(error = %e, "ssh session key was not removed");
-    }
 
     let body = serde_json::to_vec(&response)?;
     client.publish(reply, Bytes::from(body)).await?;

@@ -7,6 +7,7 @@ import { vi, type Mock } from 'vitest';
 
 import type { BoardClient } from '../client';
 import { BoardClientProvider } from '../context';
+import { BoardRestProvider, type BoardRest } from '../rest';
 import { ChannelInspector } from './channel-inspector';
 import type { ChannelsSearch } from './search';
 
@@ -66,11 +67,42 @@ export function fakeClient(methods: Methods = {}) {
   return client as unknown as FakeClient;
 }
 
-export function Providers({ client, children }: { client: BoardClient | FakeClient; children: ReactNode }) {
+export type FakeRest = Mock<BoardRest>;
+
+// Answers the Console's Board REST paths; by default every path fails as Board would for a missing route.
+export function fakeRest(handler?: (path: string, init?: Parameters<BoardRest>[1]) => Response | Promise<Response>) {
+  return vi.fn<BoardRest>(async (path, init) => {
+    if (handler) return handler(path, init);
+    throw new Error('Board request failed (404).');
+  });
+}
+
+export const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+// Board's answer when one live worker process holds the run `held` records.
+export const verifiedRun = (held: { epoch: string; session: string; terminal: string }, instance = 'worker-1') => ({
+  verified: true,
+  ...held,
+  instance,
+  checkedAtMs: '1',
+});
+
+export function Providers({
+  client,
+  rest = fakeRest(),
+  children,
+}: {
+  client: BoardClient | FakeClient;
+  rest?: BoardRest;
+  children: ReactNode;
+}) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={queryClient}>
-      <BoardClientProvider client={client as BoardClient}>{children}</BoardClientProvider>
+      <BoardClientProvider client={client as BoardClient}>
+        <BoardRestProvider rest={rest}>{children}</BoardRestProvider>
+      </BoardClientProvider>
     </QueryClientProvider>
   );
 }
@@ -80,27 +112,28 @@ export function Harness({
   onChange,
 }: {
   initial?: ChannelsSearch;
-  onChange?: (s: ChannelsSearch) => void;
+  onChange?: (s: ChannelsSearch, options?: { replace?: boolean }) => void;
 }) {
   const [search, setSearch] = useState(initial);
   return (
     <ChannelInspector
       boardId={boardId}
       search={search}
-      onSearch={(next) => {
+      onSearch={(next, options) => {
         setSearch(next);
-        onChange?.(next);
+        onChange?.(next, options);
       }}
     />
   );
 }
 
-export function renderInspector(client: BoardClient | FakeClient, initial: ChannelsSearch = {}) {
+export function renderInspector(client: BoardClient | FakeClient, initial: ChannelsSearch = {}, rest?: BoardRest) {
   const changes: ChannelsSearch[] = [];
+  const replaced: ChannelsSearch[] = [];
   const view = render(
-    <Providers client={client}>
-      <Harness initial={initial} onChange={(next) => changes.push(next)} />
+    <Providers client={client} rest={rest}>
+      <Harness initial={initial} onChange={(next, options) => (options?.replace ? replaced : changes).push(next)} />
     </Providers>,
   );
-  return { ...view, changes };
+  return { ...view, changes, replaced };
 }

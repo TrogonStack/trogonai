@@ -18,11 +18,13 @@ pub const TASK_VERSION_ADMISSION_CAPABILITY: &str = "task.version_admission.v1";
 pub const TASK_VERSION_ROUTING_CAPABILITY: &str = "task.version_routing.v1";
 pub const SIGNAL_INBOX_CAPABILITY: &str = "signal.inbox.v1";
 pub const OBJECT_INVOKE_CAPABILITY: &str = "object.invoke.v1";
+pub const ACTOR_COORDINATION_CAPABILITY: &str = "object.coordination.v1";
 pub const OBJECT_TURN_FIFO_CAPABILITY: &str = "object.turn.fifo.v1";
 pub const OBJECT_TURN_CAPABILITY: &str = "object.turn.v1";
 pub const OBJECT_STATE_CAPABILITY: &str = "object.state.v1";
 pub const RUN_CANCELLATION_CAPABILITY: &str = "run.cancellation.v1";
 pub const RUN_COMPENSATION_CAPABILITY: &str = "run.compensation.v1";
+pub const RUN_ARCHIVE_CAPABILITY: &str = "run.archive.v1";
 pub const ENGINE_CAPABILITIES: &[&str] = &[
     ENGINE_INFO_CAPABILITY,
     PROMISE_SETTLEMENT_SEQUENCE_CAPABILITY,
@@ -35,8 +37,10 @@ pub const ENGINE_CAPABILITIES: &[&str] = &[
     OBJECT_TURN_CAPABILITY,
     OBJECT_TURN_FIFO_CAPABILITY,
     OBJECT_INVOKE_CAPABILITY,
+    ACTOR_COORDINATION_CAPABILITY,
     RUN_CANCELLATION_CAPABILITY,
     RUN_COMPENSATION_CAPABILITY,
+    RUN_ARCHIVE_CAPABILITY,
 ];
 pub const ENGINE_INFO_SCOPE: &str = "responding_instance";
 

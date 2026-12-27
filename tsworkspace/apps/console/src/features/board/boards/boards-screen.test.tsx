@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,45 @@ describe('boards index', () => {
     expect(router.state.location.pathname).toBe('/boards/brd-9/issues');
   });
 
+  it('opens My issues before choosing a board, loads every readable issue and reloads on reset', async () => {
+    const discoverIssues = vi.fn(async () =>
+      create(board.DiscoveredIssuePageSchema, {
+        issues: [
+          {
+            boardId: 'ops',
+            boardName: 'Operations',
+            issue: { id: 'iss-1', number: 1n, title: 'Trace the retry' },
+          },
+        ],
+      }),
+    );
+    fake.client = {
+      listBoards: async () => create(board.ListBoardsResponseSchema, {}),
+      listIssueViews: async () => create(board.IssueViewsSchema, {}),
+      discoverIssues,
+    } as unknown as Partial<BoardClient>;
+    const { router } = renderApp('/boards');
+    await userEvent.click(await screen.findByRole('button', { name: 'Open my issues' }));
+    const dialog = await screen.findByRole('dialog', { name: 'My issues' });
+    const result = await within(dialog).findByRole('button', { name: /Operations #1 · Trace the retry/ });
+    expect(discoverIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ query: '', inbox: board.IssueInboxScope.ALL }),
+      expect.anything(),
+    );
+    // The search is already everything, so only the reset itself can load the results again.
+    await waitFor(() => expect(discoverIssues).toHaveBeenCalledTimes(1));
+    discoverIssues.mockClear();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'New view' }));
+    await waitFor(() =>
+      expect(discoverIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ query: '', inbox: board.IssueInboxScope.ALL }),
+        expect.anything(),
+      ),
+    );
+    await userEvent.click(result);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/boards/ops/issues/iss-1'));
+  });
+
   it('shows the slice navigation on a board', async () => {
     fake.client = {
       getBoardWorkflow: async () => create(board.BoardWorkflowSchema, {}),
@@ -54,6 +93,7 @@ describe('boards index', () => {
     expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
     for (const name of [
       'Issues',
+      'Agents',
       'Inbox',
       'Triage',
       'Projects',

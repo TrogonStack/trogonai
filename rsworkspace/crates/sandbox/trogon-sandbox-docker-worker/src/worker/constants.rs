@@ -28,5 +28,8 @@ pub(super) const RESUME_SUBJECT: &str = "sandbox.provider.local_docker.resume.>"
 pub(super) const RESOURCE_USAGE_SUBJECT: &str = "sandbox.provider.local_docker.resource_usage.>";
 pub(super) const NATIVE_HANDLE_SUBJECT: &str = "sandbox.provider.local_docker.native_handle.>";
 
+/// Largest reply a command-readiness probe accepts; a larger body would be refused by its sender anyway.
+pub(super) const MAX_READINESS_REPLY_BYTES: usize = 64 * 1024;
+
 /// Span field recorded once the lease id is known.
 pub(super) const LEASE_ID_FIELD: &str = "lease_id";

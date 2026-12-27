@@ -8,12 +8,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
+import { DashboardDialog } from '../issues/dashboard';
 import { useBoardsQuery } from './queries';
 
 export function BoardsScreen() {
   const query = useBoardsQuery();
   const navigate = useNavigate();
   const [boardId, setBoardId] = useState('');
+  const [dashboard, setDashboard] = useState(false);
   const open = (id: string) => void navigate({ to: '/boards/$boardId/issues', params: { boardId: id } });
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -23,7 +25,23 @@ export function BoardsScreen() {
   const boards = query.data ?? [];
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Board" title="Boards" description="Open a board to work its issues and automation." />
+      <PageHeader
+        eyebrow="Board"
+        title="Boards"
+        description="Open a board to work its issues and automation."
+        actions={
+          <Button type="button" variant="outline" onClick={() => setDashboard(true)}>
+            Open my issues
+          </Button>
+        }
+      />
+      <DashboardDialog
+        open={dashboard}
+        onOpenChange={setDashboard}
+        onOpenIssue={(board, issueId) =>
+          void navigate({ to: '/boards/$boardId/issues/$issueId', params: { boardId: board, issueId } })
+        }
+      />
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="board-id">Board id</Label>

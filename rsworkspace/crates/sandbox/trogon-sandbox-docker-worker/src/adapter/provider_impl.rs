@@ -88,7 +88,8 @@ impl DockerWorkerProvider {
             digest: receipt.digest.clone(),
             artifact_type: receipt.artifact_type,
         };
-        self.request_warm_pool_refill(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu);
+        self.request_warm_pool_refill_if_needed(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu)
+            .await;
 
         Ok(receipt)
     }

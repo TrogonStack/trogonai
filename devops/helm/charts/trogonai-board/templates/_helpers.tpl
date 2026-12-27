@@ -15,6 +15,10 @@ app.kubernetes.io/name: {{ include "trogonai-board.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "trogonai-board.audience" -}}
+{{- default (ternary "public" "private" .Values.ingress.enabled) .Values.service.audience -}}
+{{- end -}}
+
 {{- define "trogonai-board.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
 {{ include "trogonai-board.selectorLabels" . }}
@@ -64,33 +68,16 @@ client-certificate
 
 {{- define "trogonai-board.signIn" -}}
 {{- $signIn := .Values.board.signIn | default dict -}}
-{{- $secret := $signIn.clientSecret | default dict -}}
 {{- if eq $signIn.mode "trusted-proxy" -}}
 {{- $_ := required "trusted-proxy requires board.signIn.publicUrl" $signIn.publicUrl -}}
 {{- if hasSuffix "/" $signIn.publicUrl -}}
 {{- fail "trusted-proxy requires a public origin without a trailing slash" -}}
 {{- end -}}
-{{- if or $signIn.clientId $secret.existingSecret $signIn.tokenAuthMethod (ne (int $signIn.sessionLifetimeSeconds) 28800) -}}
-{{- fail "trusted-proxy cannot use direct OIDC client settings" -}}
-{{- end -}}
 trusted-proxy
 {{- else -}}
-{{- $set := list -}}
-{{- $missing := list -}}
-{{- range $name, $value := dict "board.signIn.publicUrl" $signIn.publicUrl "board.signIn.clientId" $signIn.clientId "board.signIn.clientSecret.existingSecret" $secret.existingSecret -}}
-{{- if $value -}}
-{{- $set = append $set $name -}}
-{{- else -}}
-{{- $missing = append $missing $name -}}
+{{- if $signIn.publicUrl -}}
+{{- fail "board.signIn.publicUrl requires board.signIn.mode=trusted-proxy" -}}
 {{- end -}}
-{{- end -}}
-{{- if and (not $set) (not $signIn.mode) -}}
-disabled
-{{- else if $missing -}}
-{{- fail (printf "browser sign-in needs board.signIn.publicUrl, clientId and clientSecret.existingSecret together; missing %s" (join ", " $missing)) -}}
-{{- else -}}
-{{- $_ := required "board.signIn.clientSecret.key is required" $secret.key -}}
-enabled
-{{- end -}}
+bearer
 {{- end -}}
 {{- end -}}

@@ -184,7 +184,8 @@ fn duration(period: &[StatusTransition], completed: u64) -> (Option<u64>, Result
     )
 }
 
-fn median(mut values: Vec<u64>) -> Option<u64> {
+/// The middle value, or the midpoint of the middle two when the count is even.
+pub fn median(mut values: Vec<u64>) -> Option<u64> {
     if values.is_empty() {
         return None;
     }

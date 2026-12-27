@@ -1,106 +1,75 @@
-import { create, fromJson, toJson, type JsonValue } from '@bufbuild/protobuf';
+import { fromJson, toJson, type JsonValue } from '@bufbuild/protobuf';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FaultAlert } from '@/components/fault-alert';
 import { NativeSelect, TextField } from '@/components/field';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import { useBoardClient } from '../context';
+import {
+  ARTIFACTS_PLACEHOLDER,
+  initialDraft,
+  questionsOf,
+  readAnswers,
+  UPLOAD_HINT,
+  type QuestionDraft,
+} from './form-answers';
 import { messageOf, newId } from './model';
 import { issueKeys, useFormsQuery } from './queries';
 
-export const MAX_FILE_BYTES = 256 * 1024;
-export const MAX_FILES = 8;
-export const MAX_TOTAL_BYTES = 512 * 1024;
+export { MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, uploadProblem } from './form-answers';
 
-/** Returns a message when the selection breaks an upload limit. */
-export function uploadProblem(files: readonly { name: string; size: number }[]): string | undefined {
-  if (files.length > MAX_FILES) return `Attach at most ${MAX_FILES} files.`;
-  const big = files.find((file) => file.size > MAX_FILE_BYTES);
-  if (big) return `${big.name} is larger than 256 KiB.`;
-  if (files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES)
-    return 'Attachments may total at most 512 KiB.';
-  return undefined;
+type Drafts = Record<string, QuestionDraft>;
+
+function Hint({ id, children }: { id: string; children?: string }) {
+  return children ? (
+    <p id={`${id}-hint`} className="text-muted-foreground text-xs">
+      {children}
+    </p>
+  ) : null;
 }
-
-type Answers = Record<string, board.IssueFormAnswer>;
 
 function Question({
   question,
-  answer,
-  onAnswer,
-  onUploadError,
+  draft,
+  onDraft,
 }: {
   question: board.IssueFormQuestion;
-  answer: board.IssueFormAnswer | undefined;
-  onAnswer: (value: board.IssueFormAnswer | undefined) => void;
-  onUploadError: (message: string | undefined) => void;
+  draft: QuestionDraft;
+  onDraft: (change: Partial<QuestionDraft>) => void;
 }) {
   const id = `q-${question.id}`;
   const label = question.required ? `${question.label} (required)` : question.label;
-  const set = (value: board.IssueFormAnswer['value']) => onAnswer(create(board.IssueFormAnswerSchema, { value }));
   const input = question.input;
-  const text = answer?.value.case === 'text' ? answer.value.value : '';
-  if (input.case === 'text')
-    return (
-      <TextField
-        id={id}
-        label={label}
-        hint={question.description || undefined}
-        value={text}
-        onChange={(value) => set({ case: 'text', value })}
-      />
-    );
-  if (input.case === 'textarea') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={id}>{label}</Label>
-        <Textarea
-          id={id}
-          rows={4}
-          value={text}
-          onChange={(event) => set({ case: 'text', value: event.target.value })}
-        />
-      </div>
-    );
-  }
-  if (input.case === 'select') {
-    const choice = answer?.value.case === 'choice' ? answer.value.value : '';
-    return (
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={id}>{label}</Label>
-        <NativeSelect
-          id={id}
-          value={choice}
-          options={[
-            { value: '', label: 'Choose one' },
-            ...input.value.values.map((value) => ({ value, label: value })),
-          ]}
-          onChange={(value) => (value ? set({ case: 'choice', value }) : onAnswer(undefined))}
-        />
-      </div>
-    );
-  }
+  const hint = (input.case === 'upload' ? [question.description, UPLOAD_HINT] : [question.description])
+    .filter(Boolean)
+    .join(' ');
+  const describedBy = hint ? `${id}-hint` : undefined;
   if (input.case === 'multiSelect') {
-    const chosen = answer?.value.case === 'choices' ? answer.value.value.values : [];
     return (
       <fieldset className="flex flex-col gap-1">
         <legend className="text-[13px] font-medium">{label}</legend>
+        {question.description ? <p className="text-muted-foreground text-xs">{question.description}</p> : null}
         {input.value.options.map((option) => (
           <label key={option} className="flex items-center gap-2 text-[13px]">
             <input
               type="checkbox"
-              checked={chosen.includes(option)}
-              onChange={(event) => {
-                const next = event.target.checked ? [...chosen, option] : chosen.filter((item) => item !== option);
-                set({ case: 'choices', value: create(board.IssueFormChoicesSchema, { values: next }) });
-              }}
+              checked={draft.choices.includes(option)}
+              required={input.value.requiredOptions.includes(option)}
+              onChange={(event) =>
+                onDraft({
+                  choices: event.target.checked
+                    ? [...draft.choices, option]
+                    : draft.choices.filter((item) => item !== option),
+                })
+              }
             />
             {option}
             {input.value.requiredOptions.includes(option) ? ' (required)' : ''}
@@ -109,37 +78,72 @@ function Question({
       </fieldset>
     );
   }
-  if (input.case === 'upload') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={id}>{label}</Label>
-        <input
-          id={id}
-          type="file"
-          multiple
-          onChange={async (event) => {
-            const files = [...(event.target.files ?? [])];
-            const problem = uploadProblem(files);
-            onUploadError(problem);
-            if (problem) {
-              onAnswer(undefined);
-              return;
-            }
-            const values = await Promise.all(
-              files.map(async (file) =>
-                create(board.IssueFormUploadSchema, {
-                  name: file.name,
-                  content: new Uint8Array(await file.arrayBuffer()),
-                }),
-              ),
-            );
-            set({ case: 'uploads', value: create(board.IssueFormUploadsSchema, { values }) });
-          }}
-        />
-      </div>
+  let control: ReactNode;
+  if (input.case === 'select') {
+    control = (
+      <NativeSelect
+        id={id}
+        value={draft.choice}
+        options={[
+          { value: '', label: 'Choose an option' },
+          ...input.value.values.map((value) => ({ value, label: value })),
+        ]}
+        onChange={(choice) => onDraft({ choice })}
+      />
+    );
+  } else if (input.case === 'upload') {
+    control = (
+      <input
+        id={id}
+        type="file"
+        multiple
+        required={question.required}
+        aria-describedby={describedBy}
+        onChange={(event) => onDraft({ files: [...(event.target.files ?? [])] })}
+      />
+    );
+  } else if (input.case === 'artifacts') {
+    control = (
+      <Textarea
+        id={id}
+        rows={3}
+        className="font-mono text-xs"
+        placeholder={ARTIFACTS_PLACEHOLDER}
+        required={question.required}
+        aria-describedby={describedBy}
+        value={draft.artifacts}
+        onChange={(event) => onDraft({ artifacts: event.target.value })}
+      />
+    );
+  } else if (input.case === 'textarea') {
+    control = (
+      <Textarea
+        id={id}
+        rows={4}
+        required={question.required}
+        aria-describedby={describedBy}
+        value={draft.text}
+        onChange={(event) => onDraft({ text: event.target.value })}
+      />
+    );
+  } else {
+    control = (
+      <Input
+        id={id}
+        required={question.required}
+        aria-describedby={describedBy}
+        value={draft.text}
+        onChange={(event) => onDraft({ text: event.target.value })}
+      />
     );
   }
-  return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {control}
+      <Hint id={id}>{hint}</Hint>
+    </div>
+  );
 }
 
 function FillForm({
@@ -154,20 +158,24 @@ function FillForm({
   const client = useBoardClient();
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(form.defaultTitle);
-  const [answers, setAnswers] = useState<Answers>({});
-  const [uploadError, setUploadError] = useState<string>();
+  const [drafts, setDrafts] = useState<Drafts>(() =>
+    Object.fromEntries(questionsOf(form).map((question) => [question.id, initialDraft(question)])),
+  );
   // One key per distinct input, so a retry is safe and an edit is a new submission.
   const [key, setKey] = useState(() => newId('form'));
   const submit = useMutation({
-    mutationFn: () =>
-      client.submitIssueForm({
+    mutationFn: async () => {
+      if (!title.trim()) throw new Error('Enter an issue title');
+      const answers = await readAnswers(form, drafts);
+      return client.submitIssueForm({
         boardId,
         id: form.id,
         formRevision: form.revision,
         title,
         answers,
         idempotencyKey: key,
-      }),
+      });
+    },
     onSuccess: (issue) => {
       void queryClient.invalidateQueries({ queryKey: issueKeys.all(boardId) });
       onCreated(issue);
@@ -178,12 +186,20 @@ function FillForm({
     <form
       aria-label={`Submit ${form.name}`}
       className="flex flex-col gap-3"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!uploadError) submit.mutate();
+        if (!submit.isPending) submit.mutate();
       }}
     >
-      <TextField id="form-title" label="Title" value={title} onChange={(value) => (setTitle(value), changed())} />
+      {form.description ? <p className="text-muted-foreground text-[13px]">{form.description}</p> : null}
+      <TextField
+        id="form-title"
+        label="Issue title (required)"
+        value={title}
+        onChange={(value) => (setTitle(value), changed())}
+      />
+      {form.body ? <p className="text-[13px] whitespace-pre-wrap">{form.body}</p> : null}
       {form.elements.map((element, index) =>
         element.element.case === 'instructions' ? (
           <p key={index} className="text-muted-foreground text-[13px]">
@@ -193,39 +209,48 @@ function FillForm({
           <Question
             key={element.element.value.id}
             question={element.element.value}
-            answer={answers[element.element.value.id]}
-            onUploadError={setUploadError}
-            onAnswer={(value) => {
-              const id = (element.element.value as board.IssueFormQuestion).id;
-              setAnswers((current) => {
-                const next = { ...current };
-                if (value) next[id] = value;
-                else delete next[id];
-                return next;
-              });
+            draft={drafts[element.element.value.id] ?? initialDraft(element.element.value)}
+            onDraft={(change) => {
+              const question = element.element.value as board.IssueFormQuestion;
+              setDrafts((current) => ({
+                ...current,
+                [question.id]: { ...(current[question.id] ?? initialDraft(question)), ...change },
+              }));
               changed();
             }}
           />
         ) : null,
       )}
-      {uploadError ? (
-        <p role="alert" className="text-danger-ink text-xs">
-          {uploadError}
-        </p>
-      ) : null}
       {submit.error ? <FaultAlert error={submit.error} /> : null}
-      <Button type="submit" disabled={submit.isPending || Boolean(uploadError)} className="self-end">
-        Submit form
+      <Button type="submit" disabled={submit.isPending} className="self-end">
+        Create issue
       </Button>
     </form>
   );
 }
 
 const TEMPLATE = {
-  id: 'bug-report',
   name: 'Bug report',
-  elements: [{ question: { id: 'summary', label: 'Summary', required: true, text: {} } }],
+  channel: '',
+  description: '',
+  defaultTitle: '',
+  elements: [
+    { question: { id: 'details', label: 'What happened?', required: true, textarea: {} } },
+    { question: { id: 'evidence', label: 'Supporting files', upload: {} } },
+  ],
 };
+
+const FORM_ID = /^[A-Za-z0-9_-]+$/;
+
+/** The form definition a publisher edits: everything but the id and revision, which the dialog owns. */
+function editableSource(form: board.IssueFormDefinition): string {
+  const {
+    id: _id,
+    revision: _revision,
+    ...rest
+  } = toJson(board.IssueFormDefinitionSchema, form) as Record<string, JsonValue>;
+  return JSON.stringify(rest, null, 2);
+}
 
 function Publisher({
   boardId,
@@ -238,9 +263,8 @@ function Publisher({
 }) {
   const client = useBoardClient();
   const queryClient = useQueryClient();
-  const [source, setSource] = useState(() =>
-    JSON.stringify(existing ? toJson(board.IssueFormDefinitionSchema, existing) : TEMPLATE, null, 2),
-  );
+  const [formId, setFormId] = useState(existing?.id ?? '');
+  const [source, setSource] = useState(() => (existing ? editableSource(existing) : JSON.stringify(TEMPLATE, null, 2)));
   const [problem, setProblem] = useState<string>();
   const save = useMutation({
     mutationFn: (form: board.IssueFormDefinition) =>
@@ -252,22 +276,30 @@ function Publisher({
   });
   return (
     <form
-      aria-label="Publish issue form"
+      aria-label={existing ? 'Edit issue form' : 'Publish issue form'}
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         try {
           setProblem(undefined);
-          save.mutate(fromJson(board.IssueFormDefinitionSchema, JSON.parse(source) as JsonValue));
+          const id = formId.trim();
+          if (!FORM_ID.test(id)) throw new Error('Enter a form ID made of letters, digits, dashes or underscores.');
+          const definition = JSON.parse(source) as unknown;
+          if (!definition || typeof definition !== 'object' || Array.isArray(definition))
+            throw new Error('The form definition must be a JSON object.');
+          const form = fromJson(board.IssueFormDefinitionSchema, definition as JsonValue);
+          form.id = id;
+          save.mutate(form);
         } catch (error) {
           setProblem(messageOf(error));
         }
       }}
     >
+      <TextField id="form-id" label="Form ID" value={formId} disabled={Boolean(existing)} mono onChange={setFormId} />
       <Label htmlFor="form-source">Form definition (JSON)</Label>
       <Textarea
         id="form-source"
-        rows={10}
+        rows={15}
         className="font-mono text-xs"
         value={source}
         onChange={(event) => setSource(event.target.value)}
@@ -279,7 +311,7 @@ function Publisher({
       ) : null}
       {save.error ? <FaultAlert error={save.error} /> : null}
       <Button type="submit" className="self-end" disabled={save.isPending}>
-        Publish form
+        {existing ? 'Save changes' : 'Publish form'}
       </Button>
     </form>
   );
@@ -321,7 +353,10 @@ export function FormsDialog({
           <div className="flex flex-col gap-2">
             {(forms.data ?? []).map((form) => (
               <div key={form.id} className="flex items-center gap-2 text-[13px]">
-                <span className="min-w-0 flex-1">{form.name}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span>{form.name}</span>
+                  {form.description ? <span className="text-muted-foreground text-xs">{form.description}</span> : null}
+                </span>
                 <Button type="button" size="sm" onClick={() => setMode({ kind: 'fill', form })}>
                   Use {form.name}
                 </Button>
@@ -333,7 +368,9 @@ export function FormsDialog({
                 </Button>
               </div>
             ))}
-            {forms.data?.length === 0 ? <p className="text-muted-foreground text-sm">No forms published.</p> : null}
+            {forms.data?.length === 0 ? (
+              <p className="text-muted-foreground text-sm">No issue forms are available on this board.</p>
+            ) : null}
             <Button type="button" variant="outline" className="w-fit" onClick={() => setMode({ kind: 'new' })}>
               Publish new form
             </Button>

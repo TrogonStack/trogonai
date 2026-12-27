@@ -56,8 +56,9 @@ pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
 }
 
 /// A Docker engine whose containers go with this test process however it ends: each is labelled with the process
-/// lifeline, so if this process is killed the next test process removes them (`trogon_nats::test_support`). They
-/// keep their own PID namespaces, which restore targets and warm-pool recycling need.
+/// lifeline, so this process's exit cleanup or its watcher removes them, and the next test process reclaims any left
+/// behind (`trogon_nats::test_support`). They keep their own PID namespaces, which restore targets and warm-pool
+/// recycling need.
 pub async fn engine() -> TestResult<BollardEngine> {
     let lifeline = trogon_nats::test_support::process_lifeline().await;
     Ok(BollardEngine::connect()?.with_test_lifeline(lifeline.to_owned(), LifelineTie::LabelOnly))
@@ -126,6 +127,7 @@ fn lease_request_full(tenant: &str, boot_mode: BootMode, image: &str, ports: &[u
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),
@@ -162,8 +164,9 @@ pub struct Rig {
 
 /// Removes every container this rig's provider labelled, so a test that fails or panics before its own cleanup,
 /// or leaves containers in the warm pool, does not leave them running on the shared engine. Kills first: rootless
-/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). A pass that found
-/// containers lists again, because a lease or warm-pool start that was in flight can land after the first listing.
+/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). Every pass lists
+/// again even when the previous one was empty, because a lease or warm-pool start still in flight can land after an
+/// empty listing (#3285).
 impl Drop for Rig {
     fn drop(&mut self) {
         const PASSES: usize = 3;
@@ -172,29 +175,54 @@ impl Drop for Rig {
         };
         let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
         for pass in 0..PASSES {
-            let Ok(listed) = std::process::Command::new("docker")
-                .args(["ps", "-aq", "--filter", &filter])
-                .output()
-            else {
-                return;
-            };
-            let ids = String::from_utf8_lossy(&listed.stdout);
-            if ids.trim().is_empty() {
+            let ids = owned_container_ids(&filter);
+            if ids.is_empty() && pass + 1 == PASSES {
                 return;
             }
-            for verb in [["kill"].as_slice(), &["rm", "-f"]] {
-                let _ = std::process::Command::new("docker")
-                    .args(verb)
-                    .args(ids.split_whitespace())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+            if !ids.is_empty() {
+                for verb in [["kill"].as_slice(), &["rm", "-f"]] {
+                    let _ = std::process::Command::new("docker")
+                        .args(verb)
+                        .args(&ids)
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
             }
             if pass + 1 < PASSES {
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
         }
     }
+}
+
+/// The ids of every container the sweep's `label` filter matches, listed one state at a time: `docker ps -a` is a
+/// compat listing, and rootless Podman fails every compat listing that includes a container stuck in `removing` with
+/// no store entry (#3286, podman-container-tools/podman#30581). A state the engine does not have and refuses as a
+/// filter, as Podman refuses `dead` and Docker `stopping`, is skipped.
+fn owned_container_ids(filter: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for state in trogon_std::docker::LISTED_STATES {
+        let listed = std::process::Command::new("docker")
+            .args(["ps", "-aq", "--filter", filter, "--filter", &format!("status={state}")])
+            .output();
+        let Ok(listed) = listed else {
+            continue;
+        };
+        if !listed.status.success() {
+            let diagnostic = String::from_utf8_lossy(&listed.stderr);
+            if !trogon_std::docker::is_absent_state_refusal_message(state, &diagnostic) {
+                eprintln!("list owned containers in state {state}: {}", diagnostic.trim());
+            }
+            continue;
+        }
+        ids.extend(
+            String::from_utf8_lossy(&listed.stdout)
+                .split_whitespace()
+                .map(str::to_owned),
+        );
+    }
+    ids
 }
 
 impl std::ops::Deref for Rig {

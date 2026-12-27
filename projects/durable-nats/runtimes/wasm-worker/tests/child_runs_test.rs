@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use common::guests::{
-    await_missing_guest, detach_then_await_guest, detached_guest, external_guest, module, rpc_guest,
+    await_missing_guest, cancellation_status_guest, detach_then_await_guest, detached_guest,
+    external_guest, module, rpc_guest, timed_external_guest,
 };
 use durable_nats_sdk::codec;
 use durable_nats_sdk::context::{Context, DependencyMap};
@@ -14,7 +15,7 @@ use durable_nats_sdk::durable::{
 use durable_nats_sdk::error::ClientError;
 use durable_nats_sdk::network::{LocalNetwork, Transport};
 use durable_nats_sdk::promises::{CreateOptions, PromiseClient};
-use durable_nats_sdk::recorded::FLUSH_FUNCTION;
+use durable_nats_sdk::recorded::{EpochMillis, FLUSH_FUNCTION};
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::{process_task, Registry};
 use durable_nats_wasm_worker::{
@@ -584,6 +585,138 @@ async fn an_external_promise_settled_before_the_run_reaches_it_does_not_suspend(
         .unwrap();
 
     assert_eq!(execution.output, 1);
+}
+
+#[tokio::test]
+async fn timed_wait_reply_wins_and_replays_after_worker_replacement() {
+    let h = Harness::new();
+    h.promises
+        .create(CreateOptions::new("timed-reply", i64::MAX).tag("workflow:external", "true"))
+        .await
+        .unwrap();
+    h.promises
+        .resolve("timed-reply", codec::encode(&22i64).unwrap())
+        .await
+        .unwrap();
+    let deadline = EpochMillis::now().as_i64().saturating_add(60_000);
+    let guest = timed_external_guest("timed-reply", deadline);
+    let worker = h.worker(&guest);
+    worker.start("timed-reply-run", "wf", 0).await.unwrap();
+
+    let registry = h.start(&worker, "timed-reply-run").await;
+    h.run_task(&registry, "timed-reply-run").await;
+    let root = h.root("timed-reply-run").await;
+    assert!(root.is_resolved(), "{root:?}");
+    assert_eq!(int(&root.value), 2);
+
+    let replacement = h.worker(&guest);
+    let execution = replacement
+        .execute(h.context("timed-reply-run").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(execution.output, 2);
+    assert_eq!(
+        execution.trace,
+        vec![HostValue::TimedWaitUntil {
+            id: PromiseId::new("timed-reply"),
+            deadline,
+            outcome: Ok("22".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn timed_wait_deadline_wins_and_a_late_reply_cannot_reopen_the_run() {
+    let h = Harness::new();
+    let deadline = EpochMillis::now().as_i64().saturating_sub(1);
+    let guest = timed_external_guest("timed-deadline", deadline);
+    let worker = h.worker(&guest);
+    let registry = h.start(&worker, "timed-deadline-run").await;
+    h.run_task(&registry, "timed-deadline-run").await;
+
+    let root = h.root("timed-deadline-run").await;
+    assert!(root.is_resolved(), "{root:?}");
+    assert!(int(&root.value) < 0);
+    h.promises
+        .resolve("timed-deadline", codec::encode(&99i64).unwrap())
+        .await
+        .unwrap();
+    let unchanged = h.root("timed-deadline-run").await;
+    assert_eq!(unchanged.state, root.state);
+    assert_eq!(unchanged.value.data, root.value.data);
+    assert_eq!(unchanged.value.headers, root.value.headers);
+
+    let replacement = h.worker(&guest);
+    let execution = replacement
+        .execute(h.context("timed-deadline-run").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(execution.output, int(&root.value));
+    assert!(matches!(
+        execution.trace.as_slice(),
+        [HostValue::TimedWaitUntil {
+            id,
+            deadline: recorded,
+            outcome: Err(message),
+        }] if id.as_str() == "timed-deadline"
+            && *recorded == deadline
+            && message.starts_with("promise ")
+            && message.ends_with(" timed out")
+    ));
+}
+
+#[tokio::test]
+async fn timed_wait_cancellation_is_one_durable_outcome_across_replacement() {
+    let h = Harness::new();
+    h.promises
+        .create(CreateOptions::new("timed-canceled", i64::MAX).tag("workflow:external", "true"))
+        .await
+        .unwrap();
+    h.transport
+        .send(
+            "promise.settle",
+            &json!({"id": "timed-canceled", "state": "rejected_canceled", "value": {}}),
+        )
+        .await
+        .unwrap();
+    let deadline = EpochMillis::now().as_i64().saturating_add(60_000);
+    let guest = timed_external_guest("timed-canceled", deadline);
+    let worker = h.worker(&guest);
+    let registry = h.start(&worker, "timed-canceled-run").await;
+    h.run_task(&registry, "timed-canceled-run").await;
+
+    let root = h.root("timed-canceled-run").await;
+    assert!(root.is_resolved(), "{root:?}");
+    assert_eq!(int(&root.value), -("rejected".len() as i64));
+    let replacement = h.worker(&guest);
+    let execution = replacement
+        .execute(h.context("timed-canceled-run").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(execution.output, -("rejected".len() as i64));
+    assert!(matches!(
+        execution.trace.as_slice(),
+        [HostValue::TimedWaitUntil {
+            id,
+            outcome: Err(message),
+            ..
+        }] if id.as_str() == "timed-canceled" && message == "rejected"
+    ));
+}
+
+#[tokio::test]
+async fn cancellation_status_is_nonblocking_and_does_not_change_the_journal() {
+    let h = Harness::new();
+    let worker = h.worker(&cancellation_status_guest());
+    worker.start("cancel-status", "wf", 0).await.unwrap();
+
+    let execution = worker
+        .execute(h.context("cancel-status").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(execution.output, 0);
+    assert!(execution.trace.is_empty());
+    assert!(!h.exists("cancel-status/0").await);
 }
 
 #[tokio::test]

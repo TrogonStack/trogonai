@@ -13,6 +13,9 @@ pub(super) struct CountingEngine {
 
 #[async_trait::async_trait]
 impl DockerEngine for CountingEngine {
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        Ok(Some(image.to_owned()))
+    }
     async fn create_and_start(&self, _: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         self.creates.fetch_add(1, Ordering::SeqCst);
         Err(refused("allocation"))

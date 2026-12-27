@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
+import { readConsoleCapabilities } from '@/components/dashboard-capabilities';
+
 export const PUBLIC_AUTHENTICATION_PATH = '/.well-known/trogonai-authentication';
 
 const metadataSchema = z.object({ name: z.string().min(1) }).strict();
@@ -131,6 +133,7 @@ type ExternalSession = z.infer<typeof externalSession>;
 export type VerifiedSession = {
   kind: 'verified';
   identity: ExternalSession;
+  recheck: () => void;
   logout: (leaveSession: () => void) => void;
   invalidate: () => void;
 };
@@ -192,14 +195,25 @@ export function useExternalSession(issuer: string) {
           window.location.assign('/oauth/logout');
           return;
         }
+        await readConsoleCapabilities(AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]));
+        if (request.signal.aborted) return;
+        if (session.expiresAtMs <= Date.now()) return unavailable();
         current = session;
         window.clearTimeout(expiry);
         scheduleExpiry();
-        setState({ kind: 'verified', identity: session, logout: verify, invalidate: unavailable });
+        setState({
+          kind: 'verified',
+          identity: session,
+          recheck,
+          logout: verify,
+          invalidate: unavailable,
+        });
       } catch {
         if (!request.signal.aborted) unavailable();
       }
     };
+    // Stable for the whole session, so callers can depend on it.
+    const recheck = () => void verify();
     const onVisible = () => {
       if (!document.hidden) void verify();
     };

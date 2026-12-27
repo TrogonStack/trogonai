@@ -40,7 +40,7 @@ impl HttpTelemetry {
 }
 
 async fn observe(State(telemetry): State<HttpTelemetry>, request: Request, next: Next) -> Response {
-    if request.uri().path().starts_with("/-/") {
+    if trogon_std::http::is_operational_path(request.uri().path()) {
         return next.run(request).await;
     }
 

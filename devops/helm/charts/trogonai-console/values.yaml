@@ -1,0 +1,119 @@
+nameOverride: ""
+fullnameOverride: ""
+
+# One image runs both Console processes: the Node web server and the relay.
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogonai-console
+  tag: ""
+  digest: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+console:
+  # The HTTPS origin people open, such as https://console.example.com, without a trailing slash.
+  # The ingress host must match it.
+  publicUrl: ""
+  # Loopback HTTPS port the Console listens on. Only the auth proxy in the same pod reaches it.
+  listenPort: 8443
+  tls:
+    # Existing kubernetes.io/tls Secret for the loopback listener. The proxy connects to
+    # 127.0.0.1 with the public host name, so the certificate may be private to the pod.
+    existingSecret: ""
+  board:
+    # Board gateway origin, such as http://trogonai-board:8080. Empty leaves the Board area off.
+    upstreamUrl: ""
+    # Origin that serves the terminal WebSocket (/v1/ws). Empty uses upstreamUrl.
+    terminalUpstreamUrl: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+relay:
+  # Loopback port of serve-provider-console, separate from console.listenPort.
+  port: 8316
+  tenant: ""
+  oidc:
+    # Must be the issuer the Board trusts (board.oidc.issuer in the trogonai-board chart).
+    issuer: ""
+    # Audience of the bearer token the auth proxy forwards. Add it to the Board's
+    # board.oidc.acceptedAudiences so the Board accepts the same token.
+    proxyAudience: ""
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  # Optional personal provider OAuth policy. The Secret is mounted whole at mountPath, so the
+  # policy can name its callback key files there.
+  providerOAuth:
+    existingSecret: ""
+    key: provider-oauth.toml
+    mountPath: /var/run/console/provider-oauth
+  logFilter: info
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/console/nats-tls
+
+# The Console trusts only a proxy in the same pod: it verifies the person, then forwards to
+# https://127.0.0.1:<console.listenPort> with the public Host and Origin and the person's bearer
+# token. Supply any proxy that can do that, pinned by digest.
+authProxy:
+  image:
+    repository: ""
+    tag: ""
+    digest: ""
+  command: []
+  args: []
+  env: []
+  envFrom: []
+  volumeMounts: []
+  containerPort: 4180
+  # An unauthenticated path on the proxy that answers 200 when it serves.
+  healthPath: /ping
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+podAnnotations: {}
+podLabels: {}
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+extraContainers: []
+
+service:
+  port: 80
+
+terminationGracePeriodSeconds: 30
+
+serviceAccount:
+  create: true
+  name: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  annotations: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

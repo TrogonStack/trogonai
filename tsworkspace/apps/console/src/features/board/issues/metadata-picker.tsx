@@ -17,6 +17,12 @@ type Kind = 'label' | 'milestone';
 const kindOf = (entry: board.IssueMetadata): Kind | undefined =>
   entry.definition.case === 'label' ? 'label' : entry.definition.case === 'milestone' ? 'milestone' : undefined;
 
+/** Entries of this kind that can still be chosen; a closed milestone cannot. */
+const choosable = (entries: readonly board.IssueMetadata[], kind: Kind) =>
+  entries.filter(
+    (entry) => kindOf(entry) === kind && !(entry.definition.case === 'milestone' && entry.definition.value.closed),
+  );
+
 // Board stores a label color as six hex digits with no leading '#'.
 export const defaultLabelColor = '6b7280';
 
@@ -32,7 +38,10 @@ function entryFor(kind: Kind, id: string, name: string): board.IssueMetadata {
   });
 }
 
-/** Choose an existing label or milestone, or create one; a clash on create reuses the existing match. */
+/**
+ * Choose an existing label or milestone, or create one; a clash on create reuses the existing match.
+ * The picker is left out when the catalog cannot be read, and says why unless reading it is denied.
+ */
 export function MetadataPicker({
   boardId,
   kind,
@@ -48,20 +57,31 @@ export function MetadataPicker({
   const [name, setName] = useState('');
   const [existing, setExisting] = useState('');
   const [message, setMessage] = useState<string>();
-  const available = (metadata.data ?? []).filter((entry) => kindOf(entry) === kind);
+  const [saving, setSaving] = useState(false);
+  const available = choosable(metadata.data ?? [], kind);
+
+  if (metadata.isError) {
+    if (ConnectError.from(metadata.error).code === Code.PermissionDenied) return null;
+    return (
+      <p role="alert" className="text-danger-ink text-xs">
+        {messageOf(metadata.error)}
+      </p>
+    );
+  }
 
   const create_ = async () => {
     const wanted = name.trim();
     if (!wanted) return;
     setMessage(undefined);
     const find = (entries: readonly board.IssueMetadata[]) =>
-      entries.find((entry) => kindOf(entry) === kind && entry.name.toLowerCase() === wanted.toLowerCase());
+      choosable(entries, kind).find((entry) => entry.name.toLowerCase() === wanted.toLowerCase());
     const match = find(available);
     if (match) {
       onChoose(match.name);
       setName('');
       return;
     }
+    setSaving(true);
     try {
       const id = newId(kind);
       const saved = await client.saveIssueMetadata({ boardId, id, ifRevision: 0n, entry: entryFor(kind, id, wanted) });
@@ -81,6 +101,8 @@ export function MetadataPicker({
         }
       }
       setMessage(code === Code.PermissionDenied ? `You cannot create a ${kind} here.` : messageOf(error));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -109,7 +131,7 @@ export function MetadataPicker({
           maxLength={256}
           onChange={(event) => setName(event.target.value)}
         />
-        <Button type="button" variant="outline" onClick={() => void create_()}>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => void create_()}>
           Create {kind}
         </Button>
       </div>

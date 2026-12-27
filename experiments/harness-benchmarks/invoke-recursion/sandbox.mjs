@@ -2,7 +2,7 @@
 //
 // The driver writes one request line: the program, and, in the invoke arm,
 // the Session's value store and history. The program runs in a fresh vm
-// context, as each mcp_run_script run starts from a fresh snapshot. A call to
+// context, as each run_script run starts from a fresh snapshot. A call to
 // `invoke` writes a request line and waits for the driver's answer line,
 // which the driver produces by running a child agent. The last line is the
 // outcome: the program's result, what it printed, and the store as it left it.

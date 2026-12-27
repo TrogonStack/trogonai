@@ -677,6 +677,8 @@ fn malformed_queue_requests_never_register_waiters() {
 mod invocations {
     use super::*;
 
+    mod coordination;
+
     fn submit(id: &str) -> Value {
         json!({"name":"accounts","key":"alice","invocationId":id,"method":"add","action":"submit","input":{"data":"Mw"}})
     }
@@ -691,6 +693,7 @@ mod invocations {
 
     fn owner(record: &Value, action: &str) -> Value {
         let mut data = inspect(record["invocationId"].as_str().unwrap(), action);
+        data["key"] = record["key"].clone();
         data["turnToken"] = record["turnToken"].clone();
         match action {
             "checkpoint" | "complete" => {
@@ -704,7 +707,7 @@ mod invocations {
             }
             "renew" => data["leaseMs"] = json!(1000),
             "fail" => data["retryable"] = json!(true),
-            "suspend" => (),
+            "suspend" | "waitchild" | "readsteering" => (),
             _ => unreachable!(),
         }
         data

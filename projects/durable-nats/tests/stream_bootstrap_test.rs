@@ -30,7 +30,8 @@ async fn broker_version(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     Ok((container, nc.clone(), async_nats::jetstream::new(nc)))
 }
 

@@ -1,0 +1,5 @@
+kind = "DashboardFeatures"
+
+[spec]
+# Start with "provider-settings" to enable the Console.
+enabled = []

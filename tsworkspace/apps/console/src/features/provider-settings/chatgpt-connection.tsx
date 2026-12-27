@@ -19,9 +19,7 @@ import {
   type PlanAnswer,
   type PlanStatus,
 } from './chatgpt-plan';
-import { EventLedger } from './event-ledger';
-import { RequestTraces } from './request-traces';
-import { WorkerAccessPanel } from './worker-access';
+import { EventLedger, RequestTraces, WorkerAccessPanel } from './optional-panels';
 
 const defaultPrompt = 'Reply with the word ready.';
 const slots = [
@@ -545,19 +543,17 @@ function PlanAccount({
           </Button>
         )}
       </div>
-      {account?.state === 'active' &&
-        !requiresReconnection &&
-        document.head.querySelector('meta[name="trogonai-worker-access"][content="enabled"]') && (
-          <WorkerAccessPanel
-            key={account.connectionId}
-            slot={slot}
-            connectionId={account.connectionId}
-            models={account.models}
-            busy={busy}
-            onSaving={(saving) => setOperation(saving ? 'workers' : undefined)}
-            onAccessChanged={browserAccessChanged}
-          />
-        )}
+      {account?.state === 'active' && !requiresReconnection && (
+        <WorkerAccessPanel
+          key={account.connectionId}
+          slot={slot}
+          connectionId={account.connectionId}
+          models={account.models}
+          busy={busy}
+          onSaving={(saving) => setOperation(saving ? 'workers' : undefined)}
+          onAccessChanged={browserAccessChanged}
+        />
+      )}
       {!requiresReconnection && account && 'traces' in account && (
         <RequestTraces traces={account.traces} reasons={incompleteReasons} />
       )}

@@ -1,4 +1,3 @@
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
@@ -26,11 +25,13 @@ fn request(owner: &str) -> ContainerRequest<Nats> {
         .with_label(OWNER, owner)
 }
 
-/// Holds a host port for as long as the listener lives, so publishing a container on it collides.
-pub(in crate::test_support) fn taken_port() -> (TcpListener, u16) {
-    let listener = TcpListener::bind(("0.0.0.0", 0)).expect("take a host port");
-    let port = listener.local_addr().expect("taken port").port();
-    (listener, port)
+/// Starts a container that holds a host port for as long as it lives, so publishing another container on that port
+/// collides. A host listener alone is not enough on every engine: some desktop engines let a published port shadow
+/// a process outside Docker, while Docker still refuses a port another container already published.
+pub(in crate::test_support) async fn taken_port() -> (TestServer, u16) {
+    let holder = TestServer::start_retrying(|| image(&NatsServerCmd::default())).await;
+    let port = super::super::published_port(&holder.container, NATS_CLIENT_PORT).await;
+    (holder, port)
 }
 
 async fn containers(docker: &Docker, owner: &str) -> usize {
@@ -52,7 +53,7 @@ pub(in crate::test_support) async fn has_network(docker: &Docker, name: &str) ->
 async fn a_failed_attempt_of_an_unnamed_server_is_removed_before_the_next() {
     let owner = format!("nats-unnamed-{}", Uuid::now_v7().simple());
     let docker = docker_client_instance().await.expect("connect to Docker");
-    let (_listener, port) = taken_port();
+    let (_holder, port) = taken_port().await;
     let attempts = AtomicU32::new(0);
 
     let server = TestServer::start_retrying(|| match attempts.fetch_add(1, Ordering::Relaxed) {
@@ -77,7 +78,7 @@ async fn a_failed_attempt_of_an_unnamed_server_is_removed_before_the_next() {
 async fn an_unnamed_server_that_never_starts_leaves_nothing_behind() {
     let owner = format!("nats-unnamed-{}", Uuid::now_v7().simple());
     let docker = docker_client_instance().await.expect("connect to Docker");
-    let (_listener, port) = taken_port();
+    let (_holder, port) = taken_port().await;
     let failing = tokio::spawn({
         let owner = owner.clone();
         async move {
@@ -138,7 +139,7 @@ async fn a_network_another_start_has_joined_survives_a_failed_start() {
 
 #[tokio::test]
 async fn the_tls_server_retries_a_failed_start() {
-    let (_listener, port) = taken_port();
+    let (_holder, port) = taken_port().await;
     let attempts = AtomicU32::new(0);
 
     let server = TlsTestServer::start_shaped(ClientCertificates::NotRequested, &[], None, |request| {

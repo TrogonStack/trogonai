@@ -2,28 +2,41 @@ import { LogInIcon, LogOutIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
+import { DashboardCapabilities, readConsoleCapabilities } from '@/components/dashboard-capabilities';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { sessionEvents, sessionFetch, signOut } from '@/lib/console-session';
-import { rememberDashboardPath, rememberSettingsView, takeDashboardUrl } from '@/lib/dashboard-return';
+import { dashboardFeature, type DashboardFeature } from '@/lib/dashboard-features';
+import {
+  rememberDashboardPath,
+  rememberSettingsView,
+  takeDashboardPath,
+  takeDashboardUrl,
+} from '@/lib/dashboard-return';
+
+// A hosted Console can enable the Board without Provider Settings.
+const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board'];
 
 type Session =
   | 'checking'
   | 'suspended'
-  | 'active'
+  | { features: ReadonlySet<DashboardFeature> }
   | 'anonymous'
   | 'expired'
   | 'denied'
   | 'unavailable'
   | 'signing-out'
   | 'sign-out-failed'
+  | 'changed'
   | 'signed-out';
 
 function useConsoleSession(hosted: boolean) {
   const [session, setSession] = useState<Session>('checking');
   const channel = useRef<BroadcastChannel | null>(null);
+  // The first session this page showed. Its data belongs to that session until a reload.
+  const shown = useRef<string>(undefined);
 
   useEffect(() => {
     const hide = () => flushSync(() => setSession('suspended'));
@@ -46,7 +59,7 @@ function useConsoleSession(hosted: boolean) {
     };
   }, []);
 
-  const observing = session === 'checking' || session === 'active';
+  const observing = session === 'checking' || typeof session === 'object';
   useEffect(() => {
     if (!observing) return;
     let request: AbortController | undefined;
@@ -65,15 +78,36 @@ function useConsoleSession(hosted: boolean) {
         if (response.status === 403) return setSession('denied');
         if (response.status === 401) {
           const denied = new URLSearchParams(window.location.search).get('signin') === 'denied';
-          return setSession((current) => (current === 'active' ? 'expired' : denied ? 'denied' : 'anonymous'));
+          return setSession((current) => (typeof current === 'object' ? 'expired' : denied ? 'denied' : 'anonymous'));
         }
         const ttl = response.headers.get('x-trogonai-session-seconds');
         if (response.status !== 204 || !ttl || !/^-?\d{1,4}$/.test(ttl) || Number(ttl) > 3600)
           return setSession('unavailable');
-        const remaining = Number(ttl) * 1000 - (performance.now() - started);
+        const tag = response.headers.get('trogonai-session') ?? undefined;
+        if (shown.current && tag !== shown.current) return setSession('changed');
+        shown.current = tag;
+        const expiresAt = started + Number(ttl) * 1000;
+        if (expiresAt <= performance.now()) return setSession('expired');
+        const features = await readConsoleCapabilities(
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          hosted ? hostedModules : undefined,
+        );
+        if (signal.aborted) return;
+        const remaining = expiresAt - performance.now();
         if (remaining <= 0) return setSession('expired');
-        if (expiry === undefined) {
-          const destination = takeDashboardUrl(hosted);
+        if (!hosted && expiry === undefined) {
+          const destination = takeDashboardPath(features);
+          if (destination) {
+            setSession('suspended');
+            // The saved value can supply a route, never the scheme or host.
+            const target = new URL(window.location.origin);
+            target.pathname = destination;
+            window.location.replace(target.href);
+            return;
+          }
+        }
+        if (hosted && expiry === undefined) {
+          const destination = takeDashboardUrl(true);
           if (destination) {
             setSession('suspended');
             window.location.replace(destination);
@@ -82,7 +116,7 @@ function useConsoleSession(hosted: boolean) {
         }
         clearTimeout(expiry);
         expiry = setTimeout(() => setSession('expired'), remaining);
-        setSession('active');
+        setSession({ features });
       } catch {
         if (!signal.aborted) setSession('unavailable');
       }
@@ -106,9 +140,9 @@ function useConsoleSession(hosted: boolean) {
   const logout = async () => {
     setSession('signing-out');
     try {
-      await signOut();
-      channel.current?.postMessage('signed-out');
-      setSession('signed-out');
+      const outcome = await signOut(shown.current);
+      if (outcome === 'signed-out') channel.current?.postMessage('signed-out');
+      setSession(outcome);
     } catch {
       setSession('sign-out-failed');
     }
@@ -135,7 +169,33 @@ export function ConsoleSignOut() {
 
 export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
   const { session, logout, retry } = useConsoleSession(hosted);
-  if (session === 'active') return <SignOutContext value={logout}>{children}</SignOutContext>;
+  if (typeof session === 'object') {
+    const { features } = session;
+    const page = dashboardFeature(window.location.pathname);
+    return (
+      <SignOutContext value={logout}>
+        <DashboardCapabilities value={features} key={[...features].sort().join(',')}>
+          {page && features.has(page) ? (
+            children
+          ) : (
+            <main className="flex items-center justify-center gap-3 p-6">
+              <p role="alert">This page is unavailable.</p>
+              {features.has('provider-settings') ? (
+                <a href="/provider-settings" className="underline">
+                  Provider settings
+                </a>
+              ) : (
+                <a href="/boards" className="underline">
+                  Board
+                </a>
+              )}
+              <ConsoleSignOut />
+            </main>
+          )}
+        </DashboardCapabilities>
+      </SignOutContext>
+    );
+  }
 
   return (
     <ThemeProvider>
@@ -146,7 +206,7 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
           description={
             hosted
               ? 'Sign in to manage provider connections and project credentials.'
-              : 'Manage provider connections, worker access and request history.'
+              : 'Sign in to manage provider connections.'
           }
         />
         {session === 'checking' || session === 'suspended' || session === 'signing-out' ? (
@@ -168,6 +228,13 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                   </p>
                   <Button type="button" variant="outline" onClick={session === 'unavailable' ? retry : logout}>
                     {session === 'unavailable' ? 'Try again' : 'Retry sign-out'}
+                  </Button>
+                </>
+              ) : session === 'changed' ? (
+                <>
+                  <p role="alert">You signed in again in another tab. Reload to continue with that session.</p>
+                  <Button type="button" variant="outline" onClick={() => window.location.reload()}>
+                    Reload
                   </Button>
                 </>
               ) : (

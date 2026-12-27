@@ -27,6 +27,9 @@ pub use trogonai_proto::board::threads::{
 use trogonai_proto::files::imports::v1alpha1::FetchFailureReason;
 use trogonai_proto::files::types_v1alpha1::ClaimCheck;
 
+mod redacted_event;
+pub use redacted_event::RedactedThreadEvent;
+
 /// A Files claim check carried by a Board command. The generated protobuf
 /// type has no `Eq`, which Thread actions require.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1239,19 +1242,11 @@ impl ThreadState {
         self.thread_id.as_deref().and_then(|id| self.message(id))
     }
 
-    pub fn visible_event(&self, event: &ThreadEvent) -> Result<ThreadEvent, ThreadError> {
+    pub fn visible_event(&self, event: &ThreadEvent) -> Result<RedactedThreadEvent, ThreadError> {
         if self.thread_id.as_deref() != Some(event.thread_id.as_str()) {
             return Err(ThreadError::Invalid("event thread"));
         }
         let mut visible = event.clone();
-        visible.receipt = Default::default();
-        if let Some(completion) = visible.completed_mut() {
-            // The issue can have a different audience from the task.
-            completion.outputs = Default::default();
-        }
-        if let Some(task) = visible.task.as_option_mut() {
-            task.redact_claim_token_hash();
-        }
         let event_message = event.message.as_option().ok_or(ThreadError::NoMessage)?;
         let latest = self.message(&event_message.id).ok_or(ThreadError::NoMessage)?;
         if latest.is_deleted() {
@@ -1270,7 +1265,7 @@ impl ThreadState {
         {
             root_labels.clear();
         }
-        Ok(visible)
+        Ok(visible.into())
     }
 
     fn writable(&self, id: &str, expected: Option<u64>) -> Result<Message, ThreadError> {

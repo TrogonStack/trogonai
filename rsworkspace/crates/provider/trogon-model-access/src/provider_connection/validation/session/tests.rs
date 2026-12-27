@@ -2,12 +2,16 @@ mod completions_tests;
 mod history;
 mod managed;
 mod plan;
+mod provider_wire;
+mod rows_tests;
 
 use std::sync::Arc;
 
 use async_nats::jetstream::stream::Config;
+use buffa::{EnumValue, Message, MessageField};
 use nkeys::KeyPair;
 use sha2::{Digest as _, Sha256};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_harness_types::ContentHash;
@@ -17,8 +21,8 @@ use uuid::Uuid;
 use super::super::{
     PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS,
     issuer::{
-        OpenAiResponsesValidator,
-        tests::{BEDROCK_HOST, local_probe, local_tls_fixture, validator_registration},
+        Endpoint, OpenAiResponsesValidator,
+        tests::{fixture_approval, local_probe, local_tls_fixture, validator_registration},
     },
 };
 use super::*;
@@ -27,7 +31,7 @@ use crate::provider_connection::{
     constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS},
     credential_release::{ModelCredentialMapping, credential_digest},
     management::ProviderConnectionManagement,
-    tests::register_command,
+    tests::{activated_event, register_command},
     transport::tests::custody_tests::SessionCustody,
 };
 
@@ -39,12 +43,213 @@ const AUTHORITY_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 #[tokio::test]
 async fn managed_session_requires_signed_ready_and_live_provider_authority() {
-    managed_session(None, "gpt-4.1-2025-04-14").await;
+    managed_session(None, Endpoint::OpenAi).await;
 }
 
 #[tokio::test]
 async fn managed_session_bedrock_converse_uses_validated_custody_and_records_completion() {
-    managed_session(None, bedrock::MODEL).await;
+    managed_session(None, Endpoint::BedrockEast).await;
+}
+
+#[tokio::test]
+async fn managed_session_bedrock_invoke_model_uses_validated_custody_and_records_completion() {
+    managed_session(None, Endpoint::BedrockEastInvokeModel).await;
+}
+
+#[tokio::test]
+async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody_and_records_completion() {
+    managed_session(None, Endpoint::AnthropicMessages).await;
+}
+
+#[tokio::test]
+async fn managed_session_chat_completions_uses_validated_custody_and_records_completion() {
+    managed_session(None, Endpoint::OpenAiChatCompletions).await;
+}
+
+#[tokio::test]
+async fn managed_session_gemini_uses_validated_x_goog_api_key_custody_and_records_completion() {
+    managed_session(None, Endpoint::GoogleGemini).await;
+}
+
+#[tokio::test]
+async fn a_disconnect_during_a_streaming_reply_keeps_it_out_of_the_session() {
+    for endpoint in [
+        Endpoint::OpenAi,
+        Endpoint::OpenAiChatCompletions,
+        Endpoint::AnthropicMessages,
+    ] {
+        Box::pin(run_managed_session(None, endpoint, Check::DisconnectDuringReply)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_disconnect_during_a_finite_reply_keeps_it_out_of_the_session() {
+    for endpoint in [
+        Endpoint::GoogleGemini,
+        Endpoint::BedrockEast,
+        Endpoint::BedrockEastInvokeModel,
+    ] {
+        Box::pin(run_managed_session(None, endpoint, Check::DisconnectDuringReply)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_disconnect_before_confirmation_stops_the_retained_reply_from_being_replayed() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::DisconnectBeforeConfirmation,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_credential_store_outage_keeps_the_finished_reply_for_recovery() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::OutageBeforeConfirmation,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_connection_revoked_during_authority_outage_keeps_the_reply_out_of_the_session() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::RevocationDuringOutage,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_connection_revoked_while_authority_is_unavailable_keeps_the_retained_reply_out() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::AnthropicMessages,
+        Check::RevocationWhileAuthorityUnavailable,
+    ))
+    .await;
+}
+
+#[test]
+fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
+    let public = crate::provider_connection::google::BASE_URL;
+    let vertex =
+        "https://us-central1-aiplatform.googleapis.com/v1/projects/acme-models/locations/us-central1/publishers/google";
+    for (protocol, protocol_name, provider, base_url, admitted) in [
+        (
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "PROVIDER_PROTOCOL_GEMINI_GENERATE_CONTENT",
+            "google-gemini",
+            public,
+            true,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GeminiGenerateContent,
+            "PROVIDER_PROTOCOL_GEMINI_GENERATE_CONTENT",
+            "google-gemini",
+            vertex,
+            false,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
+            "google",
+            public,
+            false,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GoogleGenerateContent,
+            "PROVIDER_PROTOCOL_GOOGLE_GENERATE_CONTENT",
+            "google",
+            vertex,
+            false,
+        ),
+        (
+            v1alpha1::ProviderProtocol::GoogleRawPredict,
+            "PROVIDER_PROTOCOL_GOOGLE_RAW_PREDICT",
+            "google",
+            public,
+            false,
+        ),
+    ] {
+        let mut registration = crate::test_registration::registration();
+        let mut configuration = registration.configuration.take().unwrap();
+        configuration.provider = MessageField::some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::ProviderId {
+                value: provider.to_owned(),
+            },
+        );
+        configuration.endpoint = MessageField::some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::ProviderEndpoint {
+                endpoint: Some(
+                    trogonai_proto::model_access::provider_connections::v1alpha1::provider_endpoint::Endpoint::Network(
+                        Box::new(
+                            trogonai_proto::model_access::provider_connections::v1alpha1::NetworkEndpoint {
+                                base_url: base_url.to_owned(),
+                            },
+                        ),
+                    ),
+                ),
+            },
+        );
+        configuration.allowed_models[0].identifier.get_or_insert_default().value = "gemini-2.5-flash".to_owned();
+        configuration.supported_protocols = vec![EnumValue::from(protocol)];
+        configuration.provider_subject = MessageField::none();
+        registration.configuration_bytes = configuration.encode_to_vec();
+        registration.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+        });
+        registration.configuration = MessageField::some(configuration);
+
+        let mut binding = registration.initial_binding.take().unwrap();
+        let mut binding_configuration = binding.configuration.take().unwrap();
+        let Some(
+            trogonai_proto::model_access::provider_connections::v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(
+                authentication,
+            ),
+        ) = binding_configuration.authentication.as_mut()
+        else {
+            panic!("fixture must use a stored API key");
+        };
+        authentication.authorization = EnumValue::from(
+            trogonai_proto::model_access::provider_connections::v1alpha1::AuthorizationScheme::XGoogApiKey,
+        );
+        binding.configuration_bytes = binding_configuration.encode_to_vec();
+        binding.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
+            algorithm: "sha256".to_owned(),
+            value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+        });
+        binding.configuration = MessageField::some(binding_configuration);
+        registration.initial_binding = MessageField::some(binding);
+
+        let pending = ProviderConnectionState::default()
+            .evolve(&crate::provider_connection::tests::registered_event(&registration))
+            .unwrap();
+        let state = pending.evolve(&activated_event(&registration)).unwrap();
+        let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
+            "providerModel":{"value":"gemini-2.5-flash"},
+            "protocol":protocol_name,
+            "catalogPin":registration.configuration.allowed_models[0].catalog_pin.as_option().unwrap(),
+            "connectionId":registration.id.as_option().unwrap(),
+            "connectionConfigurationDigest":registration.configuration_digest.as_option().unwrap(),
+            "credentialBindingId":registration.initial_binding.as_option().unwrap().id.as_option().unwrap(),
+            "credentialConfigurationDigest":registration.initial_binding.as_option().unwrap().configuration_digest.as_option().unwrap()
+        }))
+        .unwrap();
+        let matched = match_route("node_1", &route, &state);
+        if admitted {
+            assert!(matched.is_ok(), "{protocol_name} {base_url}");
+        } else {
+            assert!(
+                matches!(matched, Err(SessionRouteError::Route)),
+                "{protocol_name} {base_url}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -55,11 +260,27 @@ async fn managed_session_delivers_through_bound_guest() {
     let bytes = std::fs::read(path).unwrap();
     assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());
     let guest = Arc::new(ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap());
-    managed_session(Some(guest.clone()), bedrock::MODEL).await;
-    managed_session(Some(guest), "gpt-4.1-2025-04-14").await;
+    managed_session(Some(guest.clone()), Endpoint::BedrockEast).await;
+    managed_session(Some(guest), Endpoint::OpenAi).await;
 }
 
-async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
+/// What happens in an activated Session before its connection is revoked for good.
+enum Check {
+    Lifecycle,
+    DisconnectDuringReply,
+    DisconnectBeforeConfirmation,
+    OutageBeforeConfirmation,
+    RevocationDuringOutage,
+    RevocationWhileAuthorityUnavailable,
+}
+
+async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint) {
+    Box::pin(run_managed_session(guest, endpoint, Check::Lifecycle)).await;
+}
+
+async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint, check: Check) {
+    let row = provider_wire::ProviderWire(endpoint);
+    let (model, host) = (row.model(), row.host());
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -86,21 +307,8 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     let management = ProviderConnectionManagement::open(js.clone(), stream, prefix)
         .await
         .unwrap();
-    let (host, base_url, protocol) = if model == bedrock::MODEL {
-        (
-            BEDROCK_HOST,
-            bedrock::base_url("us-east-1").unwrap(),
-            "PROVIDER_PROTOCOL_BEDROCK_CONVERSE",
-        )
-    } else {
-        (
-            "api.openai.com",
-            "https://api.openai.com/v1",
-            "PROVIDER_PROTOCOL_OPENAI_RESPONSES",
-        )
-    };
     let reference = "A".repeat(43);
-    let registration = validator_registration(model, &reference);
+    let registration = validator_registration(endpoint, &reference);
     let project = &registration.configuration.parent.value;
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = &registration.initial_binding;
@@ -113,7 +321,7 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     let version = custody.version;
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},
-        "protocol":protocol,
+        "protocol":row.protocol(),
         "catalogPin":registration.configuration.allowed_models[0].catalog_pin.as_option().unwrap(),
         "connectionId":registration.id.as_option().unwrap(),
         "connectionConfigurationDigest":registration.configuration_digest.as_option().unwrap(),
@@ -142,18 +350,11 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
         credential.clone(),
     )
     .unwrap();
-    let digest = Sha256Digest::of(b"catalog definition");
-    let approved = if model == bedrock::MODEL {
-        ApprovedModel::bedrock("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
-    } else {
-        ApprovedModel::new(model.into(), "gpt-4.1".into(), "1".into(), digest)
-    }
-    .unwrap();
     let validator = OpenAiResponsesValidator::new(
         management.clone(),
         routes.stores.receipts.clone(),
         custody.validator(ModelCredentialMappings::new([mapping]).unwrap()),
-        approved,
+        fixture_approval(endpoint),
     );
     let validation = CommandId::new(Uuid::new_v4());
     let receipt = local_probe(
@@ -212,7 +413,7 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     ));
     routes.stores.inventory.publish(serde_json::from_value(serde_json::json!({
         "tenant":tenant.as_str(),"secret_ref":reference,"parent_node_id":project,"provider_id":registration.configuration.provider.value,
-        "base_url":base_url,"credential_owner":project,"credential_id":credential.credential_id().to_string()
+        "base_url":endpoint.base_url(),"credential_owner":project,"credential_id":credential.credential_id().to_string()
     })).unwrap()).await.unwrap();
     session.check_authority(&mut routes).await;
     let routes = Arc::new(routes);
@@ -224,7 +425,7 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
         routes.check_binding("another", &route).await,
         Err(SessionRouteError::Route)
     ));
-    for mutation in 0..9 {
+    for mutation in 0..8 {
         let mut other = route.clone();
         match mutation {
             0 => other.provider_model.get_or_insert_default().value = "gpt-4.1-2025-04-15".into(),
@@ -241,16 +442,6 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
             4 => other.credential_binding_id.get_or_insert_default().value = "other".into(),
             5 => other.protocol = None,
             6 => other.provider_subject.get_or_insert_default().value = "unexpected".into(),
-            7 => {
-                other.protocol = Some(
-                    if model == bedrock::MODEL {
-                        ProviderProtocol::OpenaiResponses
-                    } else {
-                        ProviderProtocol::BedrockConverse
-                    }
-                    .into(),
-                )
-            }
             _ => other.connection_id.get_or_insert_default().value = "other".into(),
         }
         assert!(
@@ -258,21 +449,56 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
             "mutation {mutation}"
         );
     }
-    let name = format!("{}/{model}", registration.configuration.provider.value);
-    session.history.write_turns(&name).await;
-    session
-        .check_grants(&routes, &custody, model, async {
-            management
-                .revoke(
-                    &tenant,
-                    CommandId::new(Uuid::new_v4()),
-                    activated,
-                    RevokeProviderConnection::new(connection),
-                )
-                .await
-                .unwrap();
-        })
-        .await;
+    // Another reviewed API needs its own registration, validation and grant.
+    for other in provider_wire::REVIEWED.into_iter().chain([Endpoint::OpenAi]) {
+        if other != endpoint {
+            let mut route = route.clone();
+            route.protocol = Some(provider_wire::ProviderWire(other).protocol().into());
+            assert!(matches!(
+                routes.check_binding(project, &route).await,
+                Err(SessionRouteError::Route)
+            ));
+        }
+    }
+    session.history.write_turns(&row.model_name()).await;
+    let revoke = Box::pin(async {
+        management
+            .revoke(
+                &tenant,
+                CommandId::new(Uuid::new_v4()),
+                activated,
+                RevokeProviderConnection::new(connection),
+            )
+            .await
+            .unwrap();
+    });
+    match check {
+        Check::Lifecycle => session.check_grants(&routes, &custody, model, revoke).await,
+        Check::DisconnectDuringReply => {
+            session
+                .check_disconnect_during_reply(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::DisconnectBeforeConfirmation => {
+            session
+                .check_disconnect_before_confirmation(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::OutageBeforeConfirmation => {
+            session.check_outage_before_confirmation(&routes, &custody, model).await;
+            revoke.await;
+        }
+        Check::RevocationDuringOutage => {
+            session
+                .check_revocation_during_outage(&routes, &custody, model, revoke)
+                .await;
+        }
+        Check::RevocationWhileAuthorityUnavailable => {
+            session
+                .check_revocation_while_authority_unavailable(&routes, &custody, model, revoke)
+                .await;
+        }
+    }
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     session.check_changed_evidence(&js, &routes).await;
     custody.shutdown().await;

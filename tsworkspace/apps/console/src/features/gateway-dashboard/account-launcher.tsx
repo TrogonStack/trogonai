@@ -2,6 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, LockKeyholeIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { ConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { buttonVariants } from '@/components/ui/button';
@@ -12,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { consoleOrigin, settingsLink } from './settings-destination';
 
 export default function AccountLauncher() {
+  const features = useDashboardCapabilities();
   const configured = consoleOrigin(import.meta.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? '');
   const [address, setAddress] = useState(configured ?? '');
   const origin = consoleOrigin(address.trim());
@@ -20,9 +22,11 @@ export default function AccountLauncher() {
     <ThemeProvider>
       <main className="mx-auto flex max-w-2xl flex-col items-start gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <div className="flex w-full items-center justify-between">
-          <a className={buttonVariants({ variant: 'outline' })} href="/gateway">
-            <ArrowLeftIcon aria-hidden="true" /> Dashboard
-          </a>
+          {features.has('gateway') && (
+            <a className={buttonVariants({ variant: 'outline' })} href="/gateway">
+              <ArrowLeftIcon aria-hidden="true" /> Dashboard
+            </a>
+          )}
           <ConsoleSignOut />
         </div>
         <PageHeader

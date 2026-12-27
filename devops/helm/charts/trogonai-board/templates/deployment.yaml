@@ -1,3 +1,4 @@
+{{- $audience := include "trogonai-board.audience" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -49,30 +50,30 @@ spec:
               drop:
                 - ALL
           ports:
-            - name: http
+            - name: {{ $audience }}
               containerPort: {{ .Values.containerPort }}
               protocol: TCP
           startupProbe:
             httpGet:
-              path: /board
-              port: http
+              path: /-/liveness
+              port: {{ $audience }}
             timeoutSeconds: 3
             periodSeconds: 5
             failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /board
-              port: http
+              path: /-/liveness
+              port: {{ $audience }}
             timeoutSeconds: 5
             periodSeconds: 30
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /board
-              port: http
+              path: /-/readiness
+              port: {{ $audience }}
             timeoutSeconds: 3
             periodSeconds: 10
-            failureThreshold: 3
+            failureThreshold: 2
           envFrom:
             - configMapRef:
                 name: {{ include "trogonai-board.fullname" . }}
@@ -85,10 +86,6 @@ spec:
                 secretKeyRef:
                   name: {{ required "board.spicedb.tokenSecret.name is required" .Values.board.spicedb.tokenSecret.name | quote }}
                   key: {{ required "board.spicedb.tokenSecret.key is required" .Values.board.spicedb.tokenSecret.key | quote }}
-            {{- /* The pasted-token browser path is local development only (ADR#0018). An explicit entry wins over
-            the same name from envFrom, so a ConfigMap or Secret in extraEnvFrom cannot turn it on; empty means off. */}}
-            - name: BOARD_BROWSER_TOKEN_ENTRY
-              value: ""
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -105,11 +102,6 @@ spec:
             {{- if (.Values.board.spicedb.caSecret | default dict).name }}
             - name: spicedb-ca
               mountPath: /var/run/board/spicedb
-              readOnly: true
-            {{- end }}
-            {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
-            - name: oidc-client
-              mountPath: /var/run/board/oidc-client
               readOnly: true
             {{- end }}
             - name: temporary
@@ -147,15 +139,6 @@ spec:
               - key: {{ required "board.spicedb.caSecret.key is required" .key | quote }}
                 path: ca.crt
         {{- end }}
-        {{- end }}
-        {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
-        - name: oidc-client
-          secret:
-            secretName: {{ .Values.board.signIn.clientSecret.existingSecret | quote }}
-            defaultMode: 288
-            items:
-              - key: {{ .Values.board.signIn.clientSecret.key | quote }}
-                path: client-secret
         {{- end }}
         - name: temporary
           emptyDir:

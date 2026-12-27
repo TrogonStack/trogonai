@@ -27,6 +27,12 @@ fn about_to_start() -> Value {
     state
 }
 
+struct FakeNetwork {
+    name: &'static str,
+    owner: &'static str,
+    containers: Vec<&'static str>,
+}
+
 /// An engine with one lifeline and one container in its PID namespace. Like Podman, it refuses to prune the lifeline
 /// while that container is there.
 struct Engine {
@@ -34,6 +40,7 @@ struct Engine {
     older_than_the_prune_age: bool,
     another_prune_runs: bool,
     containers: Vec<&'static str>,
+    networks: Vec<FakeNetwork>,
 }
 
 impl Engine {
@@ -42,15 +49,60 @@ impl Engine {
         let tied = format!("/containers/{TIED_ID}");
         let path = target.split('?').next().unwrap_or(target);
         match method {
+            "GET" if path == "/networks" => {
+                let networks = self
+                    .networks
+                    .iter()
+                    .map(|network| {
+                        json!({
+                            "Id": network.name,
+                            "Name": network.name,
+                            "Labels": {TEST_LIFELINE_LABEL: network.owner},
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                (200, json!(networks))
+            }
             "GET" if path.ends_with("/containers/json") => {
-                let listed = target.contains("exited") && self.containers.contains(&TIED_ID);
-                let tied = json!({"Id": TIED_ID, "Labels": {TEST_LIFELINE_LABEL: LIFELINE_ID}});
-                (200, if listed { json!([tied]) } else { json!([]) })
+                if target.contains("exited") {
+                    let tied = json!({"Id": TIED_ID, "Labels": {TEST_LIFELINE_LABEL: LIFELINE_ID}});
+                    return (
+                        200,
+                        if self.containers.contains(&TIED_ID) {
+                            json!([tied])
+                        } else {
+                            json!([])
+                        },
+                    );
+                }
+                let attached = self
+                    .networks
+                    .iter()
+                    .find(|network| target.contains(network.name))
+                    .map(|network| {
+                        network
+                            .containers
+                            .iter()
+                            .map(|id| json!({"Id": id}))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                (200, json!(attached))
             }
             "GET" if path.ends_with(&lifeline) => (200, json!({"Id": LIFELINE_ID, "State": self.lifeline})),
             "POST" if path.ends_with(&format!("{tied}/kill")) => (409, json!({"message": "not running"})),
             "DELETE" if path.ends_with(&tied) => {
                 self.containers.retain(|id| *id != TIED_ID);
+                (204, Value::Null)
+            }
+            "DELETE" if path.starts_with("/networks/") => {
+                let name = path.trim_start_matches("/networks/");
+                if let Some(index) = self.networks.iter().position(|network| network.name == name) {
+                    if !self.networks[index].containers.is_empty() {
+                        return (403, json!({"message": "network has active endpoints"}));
+                    }
+                    self.networks.remove(index);
+                }
                 (204, Value::Null)
             }
             "POST" if path.ends_with("/containers/prune") => {
@@ -72,21 +124,22 @@ impl Engine {
     }
 }
 
-/// Runs one reclaim against an engine whose lifeline is in `state`, and says which containers are left.
+/// Runs one reclaim against an engine whose lifeline is in `state`, and says which containers and networks are left.
 async fn left_by_a_reclaim(
     state: Value,
     older_than_the_prune_age: bool,
-) -> (Result<(), DockerError>, Vec<&'static str>) {
+) -> (Result<(), DockerError>, Vec<&'static str>, Vec<&'static str>) {
     left_by_a_reclaim_from(Engine {
         lifeline: state,
         older_than_the_prune_age,
         another_prune_runs: false,
         containers: vec![LIFELINE_ID, TIED_ID],
+        networks: Vec::new(),
     })
     .await
 }
 
-async fn left_by_a_reclaim_from(engine: Engine) -> (Result<(), DockerError>, Vec<&'static str>) {
+async fn left_by_a_reclaim_from(engine: Engine) -> (Result<(), DockerError>, Vec<&'static str>, Vec<&'static str>) {
     let engine = Arc::new(Mutex::new(engine));
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -114,33 +167,83 @@ async fn left_by_a_reclaim_from(engine: Engine) -> (Result<(), DockerError>, Vec
     let outcome = reclaim_from(&docker).await;
     assert!(!server.is_finished(), "the engine met a request it does not know");
     server.abort();
-    let left = engine.lock().unwrap().containers.clone();
-    (outcome, left)
+    let engine = engine.lock().unwrap();
+    let left = engine.containers.clone();
+    let networks = engine.networks.iter().map(|network| network.name).collect();
+    (outcome, left, networks)
 }
 
 #[tokio::test]
 async fn a_lifeline_a_reboot_reset_to_created_goes_after_the_containers_tied_to_it() {
-    let (outcome, left) = left_by_a_reclaim(reset_by_a_reboot(), true).await;
-    assert!(left.is_empty(), "left behind: {left:?} ({outcome:?})");
+    let (outcome, left, networks) = left_by_a_reclaim(reset_by_a_reboot(), true).await;
+    assert!(left.is_empty(), "containers left behind: {left:?} ({outcome:?})");
+    assert!(networks.is_empty(), "networks left behind: {networks:?}");
     outcome.expect("reclaim");
 }
 
 #[tokio::test]
 async fn a_lifeline_that_is_about_to_start_is_kept_with_the_containers_tied_to_it() {
-    let (outcome, left) = left_by_a_reclaim(about_to_start(), false).await;
+    let (outcome, left, networks) = left_by_a_reclaim(about_to_start(), false).await;
     outcome.expect("reclaim");
     assert_eq!(left, [LIFELINE_ID, TIED_ID]);
+    assert!(networks.is_empty());
 }
 
 #[tokio::test]
 async fn a_reclaim_leaves_the_lifelines_to_the_next_one_while_another_prune_runs() {
-    let (outcome, left) = left_by_a_reclaim_from(Engine {
+    let (outcome, left, networks) = left_by_a_reclaim_from(Engine {
         lifeline: reset_by_a_reboot(),
         older_than_the_prune_age: true,
         another_prune_runs: true,
         containers: vec![LIFELINE_ID, TIED_ID],
+        networks: Vec::new(),
     })
     .await;
     outcome.expect("reclaim");
     assert_eq!(left, [LIFELINE_ID]);
+    assert!(networks.is_empty());
+}
+
+#[tokio::test]
+async fn a_reclaim_removes_the_networks_of_ended_lifelines_only() {
+    let (outcome, _, networks) = left_by_a_reclaim_from(Engine {
+        lifeline: reset_by_a_reboot(),
+        older_than_the_prune_age: true,
+        another_prune_runs: false,
+        containers: vec![LIFELINE_ID, TIED_ID],
+        networks: vec![
+            FakeNetwork {
+                name: "ended-network",
+                owner: LIFELINE_ID,
+                containers: Vec::new(),
+            },
+            FakeNetwork {
+                name: "attached-network",
+                owner: LIFELINE_ID,
+                containers: vec!["still-attached"],
+            },
+        ],
+    })
+    .await;
+    outcome.expect("reclaim");
+    assert_eq!(networks, ["attached-network"]);
+}
+
+#[tokio::test]
+async fn a_reclaim_keeps_the_network_of_a_live_lifeline() {
+    let (outcome, left, networks) = left_by_a_reclaim_from(Engine {
+        lifeline: about_to_start(),
+        older_than_the_prune_age: false,
+        another_prune_runs: false,
+        containers: vec![LIFELINE_ID, TIED_ID],
+        networks: vec![FakeNetwork {
+            name: "live-network",
+            owner: LIFELINE_ID,
+            containers: Vec::new(),
+        }],
+    })
+    .await;
+    outcome.expect("reclaim");
+    assert_eq!(left, [LIFELINE_ID, TIED_ID]);
+    assert_eq!(networks, ["live-network"]);
 }

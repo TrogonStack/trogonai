@@ -4,10 +4,17 @@ import { z } from 'zod';
 import { boardKeys } from './query-keys';
 
 const statusSchema = z.strictObject({
-  state: z.enum(['ready', 'not-configured', 'credential-unavailable']),
-  credentials: z.enum(['proxy', 'server', 'none']),
+  state: z.enum(['ready', 'not-configured', 'credential-unavailable', 'sign-in-required', 'token-required']),
+  credentials: z.enum(['proxy', 'server', 'session', 'token-entry', 'none']),
   // A server that does not report the terminal capability does not offer it.
   terminal: z.boolean().default(false),
+  // Direct sign-in only: who Board sees, read from the token the Console server attaches.
+  identity: z.strictObject({ issuer: z.string(), subject: z.string(), displayName: z.string().optional() }).optional(),
+  // Direct sign-in only: names this sign-in on every Board call, so the server refuses the call once it is replaced.
+  sessionTag: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
 });
 
 export type BoardStatus = z.infer<typeof statusSchema>;

@@ -13,6 +13,9 @@ struct MarkProbe {
 
 #[async_trait::async_trait]
 impl DockerEngine for MarkProbe {
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        Ok(Some(image.to_owned()))
+    }
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         self.inner.create_and_start(spec).await
     }

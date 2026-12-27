@@ -282,9 +282,10 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<(&plan::ResolvedMo
     }
     shape::contract(&route.contract)?;
     let provider = match route.protocol.and_then(|value| value.as_known()) {
-        Some(ProviderProtocol::OpenaiResponses) => "openai",
+        Some(ProviderProtocol::OpenaiResponses | ProviderProtocol::OpenaiChatCompletions) => "openai",
         Some(ProviderProtocol::AnthropicMessages) => "anthropic",
-        Some(ProviderProtocol::BedrockConverse) => "bedrock",
+        Some(ProviderProtocol::GeminiGenerateContent) => "google-gemini",
+        Some(ProviderProtocol::BedrockConverse | ProviderProtocol::BedrockModelInvoke) => "bedrock",
         _ => return Err(PlanError::UnsupportedRuntime),
     };
     if route.provider_subject.is_set() {

@@ -20,6 +20,8 @@ mod protocol_error;
 mod protocol_version;
 mod release_state;
 mod release_timeout;
+#[cfg(target_os = "linux")]
+mod retirement;
 mod signal_number;
 mod signal_request_id;
 mod timeout_state;

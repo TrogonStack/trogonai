@@ -28,6 +28,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::from_recorded(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 /// A complete-but-event-less projection, used to seed an orphan row.
 fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
@@ -60,7 +68,7 @@ fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
 fn base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
         catchup_window: None,
-        id: command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap(),
+        id: command_domain::ScheduleId::from_recorded(&fixture_schedule_id(id)).unwrap(),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(Duration::from_secs(2)).unwrap(),
         delivery: command_domain::Delivery::NatsEvent {
@@ -109,7 +117,9 @@ async fn projector_folds_event_stream_into_postgres() {
         assert!(
             projection_queries::get_schedule(
                 &pg,
-                GetScheduleCommand::new(ScheduleId::parse(&fixture_schedule_id(id)).unwrap())
+                GetScheduleCommand::new(ScheduleId::from(
+                    command_domain::ScheduleId::from_recorded(&fixture_schedule_id(id)).unwrap()
+                ))
             )
             .await
             .unwrap()
@@ -129,7 +139,7 @@ async fn projector_folds_event_stream_into_postgres() {
     );
 
     let checkpoint = pg.read_checkpoint().await.unwrap();
-    let orders_id = command_domain::ScheduleId::parse(&fixture_schedule_id("orders")).unwrap();
+    let orders_id = command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap();
     CommandExecution::new(&store.event_store, &PauseSchedule::new(orders_id.clone()))
         .execute()
         .await
@@ -140,7 +150,9 @@ async fn projector_folds_event_stream_into_postgres() {
         .expect("resume projection from checkpoint");
     let orders = projection_queries::get_schedule(
         &pg,
-        GetScheduleCommand::new(ScheduleId::parse(&fixture_schedule_id("orders")).unwrap()),
+        GetScheduleCommand::new(ScheduleId::from(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap(),
+        )),
     )
     .await
     .unwrap()
@@ -150,17 +162,19 @@ async fn projector_folds_event_stream_into_postgres() {
 
     CommandExecution::new(
         &store.event_store,
-        &RemoveSchedule::new(command_domain::ScheduleId::parse(&fixture_schedule_id("reports")).unwrap()),
+        &RemoveSchedule::new(command_domain::ScheduleId::from_recorded(&fixture_schedule_id("reports")).unwrap()),
     )
     .execute()
     .await
     .expect("remove reports");
     projector.catch_up(&js).await.expect("project removal");
     assert!(
-        pg.get_projection(&ScheduleId::parse(&fixture_schedule_id("reports")).unwrap())
-            .await
-            .unwrap()
-            .is_none()
+        pg.get_projection(&ScheduleId::from(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("reports")).unwrap()
+        ))
+        .await
+        .unwrap()
+        .is_none()
     );
 
     let mut tail = tokio::task::JoinSet::new();
@@ -192,7 +206,9 @@ async fn projector_folds_event_stream_into_postgres() {
     .expect("live projector reaches the event tail");
     let orders = projection_queries::get_schedule(
         &pg,
-        GetScheduleCommand::new(ScheduleId::parse(&fixture_schedule_id("orders")).unwrap()),
+        GetScheduleCommand::new(ScheduleId::from(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap(),
+        )),
     )
     .await
     .unwrap()
@@ -215,12 +231,12 @@ async fn projector_folds_event_stream_into_postgres() {
         .map(|schedule| schedule.id)
         .collect();
     assert!(
-        !ids.contains(&fixture_schedule_id("ghost")),
+        !ids.contains(&schedule_object_id("ghost")),
         "orphan must be reconciled away: {ids:?}"
     );
     assert_eq!(
         ids,
-        vec![fixture_schedule_id("orders")],
+        vec![schedule_object_id("orders")],
         "removed schedules stay absent after replay"
     );
 }
@@ -266,16 +282,20 @@ async fn malformed_delivery_does_not_block_later_valid_events_or_checkpointing()
             .last_sequence;
         assert_eq!(pg.read_checkpoint().await.unwrap(), target);
         assert!(
-            pg.get_projection(&ScheduleId::parse(&fixture_schedule_id(label)).unwrap())
-                .await
-                .unwrap()
-                .is_some()
+            pg.get_projection(&ScheduleId::from(
+                command_domain::ScheduleId::from_recorded(&fixture_schedule_id(label)).unwrap()
+            ))
+            .await
+            .unwrap()
+            .is_some()
         );
         assert!(
-            pg.get_projection(&ScheduleId::parse(&fixture_schedule_id("ghost")).unwrap())
-                .await
-                .unwrap()
-                .is_none()
+            pg.get_projection(&ScheduleId::from(
+                command_domain::ScheduleId::from_recorded(&fixture_schedule_id("ghost")).unwrap()
+            ))
+            .await
+            .unwrap()
+            .is_none()
         );
     }
     assert_eq!(pg.list_projections().await.unwrap().len(), 2);
@@ -310,7 +330,7 @@ async fn database_failure_leaves_the_event_available_for_retry() {
     let checkpoint = pg.read_checkpoint().await.unwrap();
     CommandExecution::new(
         &store.event_store,
-        &PauseSchedule::new(command_domain::ScheduleId::parse(&fixture_schedule_id("orders")).unwrap()),
+        &PauseSchedule::new(command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap()),
     )
     .execute()
     .await
@@ -334,7 +354,9 @@ async fn database_failure_leaves_the_event_available_for_retry() {
     projector.catch_up(&js).await.expect("retry the uncheckpointed event");
     let orders = projection_queries::get_schedule(
         &pg,
-        GetScheduleCommand::new(ScheduleId::parse(&fixture_schedule_id("orders")).unwrap()),
+        GetScheduleCommand::new(ScheduleId::from(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap(),
+        )),
     )
     .await
     .unwrap()

@@ -8,21 +8,96 @@ import { describe, expect, it, vi } from 'vitest';
 import { MetadataPicker } from './metadata-picker';
 import { renderWithClient } from './test-support';
 
+const label = (name: string) =>
+  create(board.IssueMetadataSchema, {
+    id: `label-${name}`,
+    name,
+    definition: { case: 'label', value: { color: '657a70' } },
+  });
+const milestone = (name: string, closed = false) =>
+  create(board.IssueMetadataSchema, {
+    id: `milestone-${name}`,
+    name,
+    definition: { case: 'milestone', value: { closed } },
+  });
+const catalog = (...entries: board.IssueMetadata[]) =>
+  vi.fn(async () => create(board.IssueMetadataListSchema, { entries }));
+
+const options = (name: string) =>
+  Array.from((screen.getByLabelText(name) as HTMLSelectElement).options, (option) => option.textContent);
+
 describe('MetadataPicker', () => {
-  it('creates a label with a color Board accepts: six hex digits and no leading #', async () => {
-    const saveIssueMetadata = vi.fn(async (request: board.SaveIssueMetadataRequest) => request.entry!);
+  it('offers open milestones only and chooses one', async () => {
+    const onChoose = vi.fn();
+    renderWithClient(<MetadataPicker boardId="brd" kind="milestone" onChoose={onChoose} />, {
+      listIssueMetadata: catalog(label('bug'), milestone('v1'), milestone('v0', true)),
+    });
+    await waitFor(() => expect(options('Existing milestone')).toEqual(['Existing milestone', 'v1']));
+    await userEvent.selectOptions(screen.getByLabelText('Existing milestone'), 'v1');
+    expect(onChoose).toHaveBeenCalledWith('v1');
+  });
+
+  it('creates a label with a color the server accepts and disables Create while saving', async () => {
+    let finish: (value: board.IssueMetadata) => void = () => {};
+    const saveIssueMetadata = vi.fn(
+      () =>
+        new Promise<board.IssueMetadata>((resolve) => {
+          finish = resolve;
+        }),
+    );
     const onChoose = vi.fn();
     renderWithClient(<MetadataPicker boardId="brd" kind="label" onChoose={onChoose} />, {
-      listIssueMetadata: vi.fn(async () => create(board.IssueMetadataListSchema, {})),
+      listIssueMetadata: catalog(),
       saveIssueMetadata,
     });
-    await userEvent.click(screen.getByText('Choose or create labels and milestones'));
-    await userEvent.type(screen.getByLabelText('New label name'), 'triage');
+    await userEvent.type(screen.getByLabelText('New label name'), 'ui');
     await userEvent.click(screen.getByRole('button', { name: 'Create label' }));
-    await waitFor(() => expect(onChoose).toHaveBeenCalledWith('triage'));
-    const definition = saveIssueMetadata.mock.calls[0]![0].entry!.definition;
-    expect(definition.case).toBe('label');
-    expect(definition.case === 'label' ? definition.value.color : undefined).toMatch(/^[0-9a-f]{6}$/i);
+    expect(screen.getByRole('button', { name: 'Create label' })).toBeDisabled();
+    const request = (saveIssueMetadata.mock.calls[0] as unknown[])[0] as board.SaveIssueMetadataRequest;
+    expect(request.ifRevision).toBe(0n);
+    expect(request.entry?.definition).toEqual({ case: 'label', value: expect.objectContaining({ color: '6b7280' }) });
+    expect(request.entry?.definition.value).toHaveProperty('color', expect.stringMatching(/^[0-9a-f]{6}$/));
+    finish(label('ui'));
+    await waitFor(() => expect(onChoose).toHaveBeenCalledWith('ui'));
+    expect(screen.getByRole('button', { name: 'Create label' })).toBeEnabled();
+  });
+
+  it('reuses an open match instead of creating, and does not reuse a closed milestone', async () => {
+    const onChoose = vi.fn();
+    const saveIssueMetadata = vi.fn(async () => milestone('V0'));
+    renderWithClient(<MetadataPicker boardId="brd" kind="milestone" onChoose={onChoose} />, {
+      listIssueMetadata: catalog(milestone('v1'), milestone('v0', true)),
+      saveIssueMetadata,
+    });
+    await waitFor(() => expect(options('Existing milestone')).toContain('v1'));
+    await userEvent.type(screen.getByLabelText('New milestone name'), 'V1');
+    await userEvent.click(screen.getByRole('button', { name: 'Create milestone' }));
+    expect(onChoose).toHaveBeenLastCalledWith('v1');
+    expect(saveIssueMetadata).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText('New milestone name'), 'V0');
+    await userEvent.click(screen.getByRole('button', { name: 'Create milestone' }));
+    await waitFor(() => expect(saveIssueMetadata).toHaveBeenCalled());
+    await waitFor(() => expect(onChoose).toHaveBeenLastCalledWith('V0'));
+  });
+
+  it('leaves the picker out silently when reading the catalog is denied', async () => {
+    const { container } = renderWithClient(<MetadataPicker boardId="brd" kind="label" onChoose={vi.fn()} />, {
+      listIssueMetadata: vi.fn(async () => {
+        throw new ConnectError('denied', Code.PermissionDenied);
+      }),
+    });
+    await waitFor(() => expect(container.querySelector('details')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports any other catalog failure instead of the picker', async () => {
+    renderWithClient(<MetadataPicker boardId="brd" kind="label" onChoose={vi.fn()} />, {
+      listIssueMetadata: vi.fn(async () => {
+        throw new ConnectError('catalog offline', Code.Unavailable);
+      }),
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('catalog offline');
+    expect(screen.queryByText('Choose or create labels and milestones')).toBeNull();
   });
 
   it('sends the same id for the resource and its entry, as Board requires', async () => {

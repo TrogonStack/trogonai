@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+import { MarkdownFallback } from '../markdown/fallback';
 import { markdownClassName } from '../markdown/markdown';
 import { renderMarkdown } from '../markdown/render';
 import { webLink } from '../markdown/web-link';
@@ -58,12 +59,12 @@ function MarkdownBody({ artifact, artifactRef }: { artifact: board.IssueArtifact
     return { nodes, rest: artifact.attachments.filter((file) => !used.has(file.id) && isMedia(file)) };
   }, [artifact, artifactRef]);
   return (
-    <article className={cn(markdownClassName, 'artifact-markdown')}>
+    <>
       {rendered.nodes}
       {rendered.rest.map((file) => (
         <MediaFile key={file.id} artifactRef={artifactRef} revision={artifact.revision} file={file} label={file.name} />
       ))}
-    </article>
+    </>
   );
 }
 
@@ -115,7 +116,13 @@ export function ArtifactPreview({
       return <HtmlBody key={`${artifact.number}-${artifact.revision}`} artifact={artifact} />;
     case board.IssueArtifactKind.GENERIC:
     case board.IssueArtifactKind.PLAN:
-      return <MarkdownBody artifact={artifact} artifactRef={artifactRef} />;
+      return (
+        <article className={cn(markdownClassName, 'artifact-markdown')}>
+          <MarkdownFallback source={artifact.body}>
+            <MarkdownBody artifact={artifact} artifactRef={artifactRef} />
+          </MarkdownFallback>
+        </article>
+      );
     case board.IssueArtifactKind.LINK: {
       const url = webLink(artifact.body);
       if (url) {

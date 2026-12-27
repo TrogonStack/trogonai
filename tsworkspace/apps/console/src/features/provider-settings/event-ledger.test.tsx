@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import type { LedgerEvent } from '../../event-ledger';
 import { ChatGPTConnection } from './chatgpt-connection';
 import { EventLedger } from './event-ledger';
@@ -120,11 +122,11 @@ it.each([403, 409])('clears the ChatGPT view when a ledger refresh loses browser
     .mockResolvedValueOnce(new Response(null, { status }))
     .mockResolvedValueOnce(Response.json(plan));
   vi.stubGlobal('fetch', request);
-  render(<ChatGPTConnection />);
+  render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Test prompt' }), { target: { value: 'draft' } });
   click('Send test prompt');
   await screen.findByText('Previous answer');
-  click('Show events');
+  fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   await screen.findByText('Reply blocked');
   click('Refresh events');
   expect(await screen.findByRole('alert')).toHaveTextContent(/browser access changed/i);
@@ -151,9 +153,9 @@ it('keeps the ChatGPT view on a temporary ledger failure', async () => {
     .mockResolvedValueOnce(Response.json({ events: [first], total: 1 }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   vi.stubGlobal('fetch', request);
-  render(<ChatGPTConnection />);
+  render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Test prompt' }), { target: { value: 'draft' } });
-  click('Show events');
+  fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   await screen.findByText('Reply blocked');
   click('Refresh events');
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load events');
@@ -172,7 +174,7 @@ it('refreshes an open ChatGPT ledger after a prompt and a model check, including
     .mockResolvedValueOnce(Response.json(plan))
     .mockResolvedValueOnce(Response.json({ events: [{ ...first, operation: 'models' }, previous], total: 2 }));
   vi.stubGlobal('fetch', request);
-  render(<ChatGPTConnection />);
+  render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   await screen.findByText(/No events recorded/);
   click('Send test prompt');
@@ -204,7 +206,7 @@ it('cancels in-flight reads and discards late events when switching ChatGPT acco
     .mockResolvedValueOnce(Response.json({ ...plan, connectionId: work }))
     .mockResolvedValueOnce(Response.json(empty));
   vi.stubGlobal('fetch', request);
-  render(<ChatGPTConnection />);
+  render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   const signal = request.mock.calls[1][1]?.signal;
   fireEvent.click(screen.getByText('Work'));
@@ -233,7 +235,7 @@ it('refreshes the expanded local OpenRouter ledger only for the same account', a
     .mockResolvedValueOnce(Response.json({ events: [{ ...first, operation: 'key' }], total: 1 }))
     .mockResolvedValueOnce(Response.json({ ...router, connectionId: 't'.repeat(43) }));
   vi.stubGlobal('fetch', request);
-  render(<PersonalConnection local />);
+  render(withFeatures(<PersonalConnection local />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   await screen.findByText(/No events recorded/);
   click('Check again');

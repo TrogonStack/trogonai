@@ -152,6 +152,8 @@ async fn binary_exports_correlated_signals_and_flushes_on_sigterm() {
             "/-/liveness",
             "/-/readiness",
             "/-/unknown",
+            "/grpc.health.v1.Health/Check",
+            "/grpc.health.v1.Health/Watch",
             "/not-implemented?key=fixture-private-value",
         ] {
             request(address, path).await;
@@ -227,6 +229,10 @@ async fn binary_exports_correlated_signals_and_flushes_on_sigterm() {
                 "sensitive request data exported"
             );
             assert!(!payload.contains("/-/"), "operational request exported");
+            assert!(
+                !payload.contains("/grpc.health.v1.Health/"),
+                "gRPC health request exported"
+            );
         }
     })
     .await

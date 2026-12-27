@@ -12,6 +12,7 @@ mod triage;
 mod work;
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use board_domain::issue::{FieldValue, Issue, IssueChange, IssueStatus, NewIssue};
+use board_domain::tenant_definitions::Assignments;
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +40,22 @@ pub(super) fn status_out(value: &IssueStatus) -> api::IssueStatus {
         IssueStatus::NotPlanned => api::IssueStatus::NotPlanned,
         IssueStatus::Duplicate { .. } => api::IssueStatus::Duplicate,
     }
+}
+
+pub(super) fn tenant_filter(filter: &api::IssueFilter) -> RpcResult<Assignments> {
+    let assignments = Assignments {
+        issue_type: filter.tenant_type_id.clone(),
+        fields: filter
+            .tenant_fields
+            .iter()
+            .map(|(id, v)| Ok((id.clone(), field_in(v.clone())?)))
+            .collect::<RpcResult<_>>()?,
+        ..Default::default()
+    };
+    if !assignments.valid_ids() {
+        return Err(invalid("invalid tenant definition or option ID in filter"));
+    }
+    Ok(assignments)
 }
 
 fn field_in(value: api::IssueField) -> RpcResult<FieldValue> {
@@ -115,7 +132,7 @@ fn issue_out(issue: Issue) -> api::Issue {
         status: status.into(),
         state: state.into(),
         state_reason: reason,
-        duplicate_of,
+        duplicate_of_issue_id: duplicate_of,
         labels: data.labels.into_iter().collect(),
         assignees: data.assignees.into_iter().collect(),
         milestone: data.milestone,
@@ -239,7 +256,7 @@ fn close_changes(status: IssueStatus, step_id: Option<String>) -> RpcResult<Vec<
 }
 fn create_data(p: api::CreateIssueRequest) -> RpcResult<NewIssue> {
     Ok(NewIssue {
-        tenant: board_domain::tenant_definitions::Assignments {
+        tenant: Assignments {
             issue_type: p.tenant_type_id,
             fields: p
                 .tenant_fields
@@ -431,10 +448,10 @@ impl Gateway {
             .into_iter()
             .map(|edge| api::QuarantinedIssueTransferEdge {
                 edge_kind: edge.edge_kind,
-                from_id: edge.from_id,
-                to_id: edge.to_id,
+                from_issue_id: edge.from_issue_id,
+                to_issue_id: edge.to_issue_id,
                 reason: buffa::Enumeration::proto_name(&edge.reason).into(),
-                conflicting_path: edge.conflicting_path,
+                conflicting_path_issue_ids: edge.conflicting_path_issue_ids,
                 ..Default::default()
             })
             .collect();
@@ -468,7 +485,7 @@ impl Gateway {
         input: ServiceRequest<'_, api::CloseIssueRequest>,
     ) -> ServiceResult<api::Issue> {
         let p = input.to_owned_message();
-        let status = match (p.reason.as_known(), p.duplicate_of) {
+        let status = match (p.reason.as_known(), p.duplicate_of_issue_id) {
             (Some(Reason::Unspecified | Reason::Completed), None) => IssueStatus::Done,
             (Some(Reason::NotPlanned), None) => IssueStatus::NotPlanned,
             (Some(Reason::Duplicate), Some(canonical)) if !canonical.is_empty() => IssueStatus::Duplicate { canonical },

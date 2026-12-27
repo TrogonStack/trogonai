@@ -13,6 +13,10 @@ function ChannelsRoute() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   return (
-    <ChannelInspector boardId={boardId} search={search} onSearch={(next) => void navigate({ search: () => next })} />
+    <ChannelInspector
+      boardId={boardId}
+      search={search}
+      onSearch={(next, options) => void navigate({ search: () => next, replace: options?.replace })}
+    />
   );
 }

@@ -130,7 +130,7 @@ class Storage(unittest.TestCase):
             self.collect()
         self.assertEqual(diagnostics.newest(self.store), ({}, False))
 
-    def test_damaged_output_before_publication_leaves_no_index_entry(self):
+    def test_damaged_output_before_publication_leaves_an_incomplete_index(self):
         put = ev.put
 
         def tamper(store, data, **kwargs):
@@ -139,9 +139,13 @@ class Storage(unittest.TestCase):
                 (store / key).write_bytes(b"damaged")
             return key
 
-        with patch.object(ev, "put", side_effect=tamper), self.assertRaises(ValueError):
+        with (
+            patch.object(ev, "put", side_effect=tamper),
+            self.assertRaisesRegex(ValueError, "incomplete evidence index"),
+        ):
             self.collect()
-        self.assertEqual(diagnostics.newest(self.store), ({}, False))
+        self.assertEqual(diagnostics.newest(self.store), ({}, True))
+        self.assertEqual({p.name for p in self.store.iterdir()}, {"inputs", ev.digest(self.output)})
 
     def test_late_input_change_blocks_publication_after_blob_writes(self):
         old = ev.fingerprint(ev.programs()[self.name])

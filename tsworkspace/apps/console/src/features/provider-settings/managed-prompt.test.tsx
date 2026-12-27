@@ -2,6 +2,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import ProviderSettings from './provider-settings';
 import { pending, stubProviderFetch } from './test-support';
 
@@ -32,7 +34,7 @@ function open(status = account) {
   window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(status));
   stubProviderFetch(request);
-  render(<ProviderSettings />);
+  render(withFeatures(<ProviderSettings />, 'request-history'));
   return request;
 }
 
@@ -62,7 +64,7 @@ it('uses the signed-in gateway with the exact checked revision and only the sele
   request.mockResolvedValueOnce(Response.json({ model: account.gatewayModel, text: 'Ready.', trace }));
   await send();
   expect(await screen.findByText('Ready.')).toBeVisible();
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent('HTTP 200');
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent('HTTP 200');
   expect(screen.queryByRole('textbox', { name: 'Session prompt' })).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(2);
   const [url, init] = request.mock.calls[1]!;
@@ -105,7 +107,7 @@ it('shows an explicit quota error alongside its trace without resending', async 
   );
   await send();
   expect(await screen.findByRole('alert')).toHaveTextContent(/quota/i);
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent(/quota/i);
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent(/quota/i);
   expect(screen.queryByText(/ChatGPT/)).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(2);
 });
@@ -171,7 +173,7 @@ it('reloads the managed connection after Console login and only requests consent
   const active = { ...account, ...profiles[0], connectionId: 'account-personal' };
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 401 }));
   stubProviderFetch(request);
-  const signedOut = render(<ProviderSettings />);
+  const signedOut = render(withFeatures(<ProviderSettings />, 'request-history'));
   await screen.findByText(/sign in to view your personal accounts/i);
   const login = screen.getByRole('button', { name: 'Sign in' }).closest('form')!;
   expect(login).toHaveAttribute('action', '/auth/login');
@@ -181,7 +183,7 @@ it('reloads the managed connection after Console login and only requests consent
 
   request.mockResolvedValueOnce(Response.json(active));
   window.history.replaceState(null, '', '/provider-settings');
-  const signedIn = render(<ProviderSettings />);
+  const signedIn = render(withFeatures(<ProviderSettings />, 'request-history'));
   expect(await screen.findByRole('button', { name: 'Send test prompt' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Connect with OAuth' })).not.toBeInTheDocument();
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -192,7 +194,7 @@ it('reloads the managed connection after Console login and only requests consent
 
   request.mockResolvedValueOnce(Response.json(active));
   window.history.replaceState(null, '', '/provider-settings?view=personal');
-  render(<ProviderSettings />);
+  render(withFeatures(<ProviderSettings />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect account' }));
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnection' }));

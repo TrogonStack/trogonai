@@ -184,7 +184,12 @@ fn child(test: &str, mode: &str) -> std::process::Output {
         .env(CHILD_MODE, mode)
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("running 1 test"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     output
 }
 

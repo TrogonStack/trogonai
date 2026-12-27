@@ -1,0 +1,4 @@
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["board"]

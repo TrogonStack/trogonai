@@ -14,6 +14,8 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
+mod durable;
+mod event_reader;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
@@ -53,6 +55,8 @@ pub mod issues;
 mod keyed_streams;
 pub mod lookup;
 mod lookup_index;
+mod presence;
+pub use presence::AvailableAgent;
 pub mod projects;
 pub mod pull_watchers;
 mod reactors;
@@ -270,7 +274,7 @@ impl StreamSubjectResolver<str> for Resolver {
 /// await does not bloat the future or poll frame that holds it.
 #[derive(Clone)]
 pub struct Store {
-    tenant_id: String,
+    parent: String,
     supervision_writes: bool,
     live_run_details: bool,
     #[cfg(feature = "test-support")]
@@ -338,6 +342,7 @@ pub struct StoreHandles {
     attachment_blobs: tokio::sync::OnceCell<jetstream::object_store::ObjectStore>,
     attachment_refs: tokio::sync::OnceCell<kv::Store>,
     pull_watchers: tokio::sync::OnceCell<pull_watchers::PullWatchers>,
+    presence: tokio::sync::OnceCell<kv::Store>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -410,6 +415,7 @@ impl Store {
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
+            presence: Default::default(),
             access_cache,
             requests: keyed_streams::KeyedStreams::new(keyed.clone(), constants::REQUESTS_SCOPE),
             subscriptions: keyed_streams::KeyedStreams::new(keyed.clone(), constants::SUBSCRIPTIONS_SCOPE),
@@ -426,7 +432,7 @@ impl Store {
             snapshots,
         };
         Ok(Self {
-            tenant_id: "default".to_owned(),
+            parent: "default".to_owned(),
             supervision_writes: false,
             live_run_details: false,
             #[cfg(feature = "test-support")]
@@ -446,10 +452,10 @@ impl Store {
         })
     }
 
-    /// Sets the tenant account id used to derive Files import ids. The
+    /// Sets the ownership parent used to derive Files import ids. The
     /// deployment supplies the same account id to the Files service.
-    pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
-        self.tenant_id = tenant_id.into();
+    pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
+        self.parent = parent.into();
         self
     }
 
@@ -470,8 +476,8 @@ impl Store {
         self
     }
 
-    pub fn tenant_id(&self) -> &str {
-        &self.tenant_id
+    pub fn parent(&self) -> &str {
+        &self.parent
     }
 
     pub(crate) fn stream(&self) -> &jetstream::stream::Stream {

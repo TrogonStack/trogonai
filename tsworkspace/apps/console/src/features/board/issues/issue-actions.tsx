@@ -30,12 +30,29 @@ export function CloneSection({
 }) {
   const client = useBoardClient();
   const [destination, setDestination] = useState(boardId);
+  const [channel, setChannel] = useState(issue.channel);
   const [prepared, setPrepared] = useState<{ request: board.CloneIssueRequest; revision: bigint; state: number }>();
   const attempt = useRef<{ fingerprint: string; key: string }>(undefined);
+  const generation = useRef(0);
   const prepare = useMutation({
-    mutationFn: () => client.prepareIssueClone({ boardId, issueId: issue.id, destinationBoardId: destination.trim() }),
-    onSuccess: (request) => setPrepared({ request, revision: issue.revision, state: issue.state }),
+    mutationFn: (_target: number) =>
+      client.prepareIssueClone({
+        boardId,
+        issueId: issue.id,
+        destinationBoardId: destination.trim(),
+        ...(channel.trim() ? { destinationChannel: channel.trim() } : {}),
+      }),
+    onSuccess: (request, target) => {
+      if (target === generation.current) setPrepared({ request, revision: issue.revision, state: issue.state });
+    },
   });
+  // A proposal was made for one destination, so changing where the clone goes drops it, even one still on its way.
+  const retarget = (change: () => void) => {
+    change();
+    generation.current += 1;
+    setPrepared(undefined);
+    prepare.reset();
+  };
   const create = useMutation({
     mutationFn: (draft: IssueDraft) => {
       const fingerprint = JSON.stringify([destination, draft, String(prepared?.request.sourceRevision)]);
@@ -56,13 +73,24 @@ export function CloneSection({
   return (
     <section aria-label="Clone issue" className="flex flex-col gap-2">
       <h2 className="text-sm font-semibold">Clone issue</h2>
-      <TextField id="clone-destination" label="Destination board" value={destination} onChange={setDestination} />
+      <TextField
+        id="clone-destination"
+        label="Destination board"
+        value={destination}
+        onChange={(value) => retarget(() => setDestination(value))}
+      />
+      <TextField
+        id="clone-channel"
+        label="Destination channel"
+        value={channel}
+        onChange={(value) => retarget(() => setChannel(value))}
+      />
       <Button
         type="button"
         variant="outline"
         className="w-fit"
         disabled={prepare.isPending || !destination.trim()}
-        onClick={() => prepare.mutate()}
+        onClick={() => prepare.mutate(generation.current)}
       >
         Prepare clone
       </Button>

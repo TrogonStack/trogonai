@@ -4,9 +4,9 @@ import type { Network } from "./network.js";
 import { decodeObject, encodeObject, objectConflict, validateIdentifier } from "./objects.js";
 import { ObjectTurnLostError, TurnLease } from "./objectTurn.js";
 import { isActorReply, isRecord } from "./reply.js";
-import type { ActorMessage, ActorRecord, ActorRequest, Value } from "./wire.js";
+import type { ActorAddress, ActorInspection, ActorInstruction, ActorMessage, ActorRecord, ActorRequest, Value } from "./wire.js";
 
-export interface ActorInvocation extends Omit<ActorRecord, "input" | "progress" | "result" | "turnToken" | "state" | "steering" | "resumeValue"> {
+export interface ActorInvocation extends Omit<ActorRecord, "input" | "progress" | "result" | "turnToken" | "state" | "steering" | "resumeValue" | "instructions"> {
   input: unknown;
   progress?: unknown;
   result?: unknown;
@@ -57,9 +57,13 @@ export interface ActorContext<S> {
   /** Publish the current state and progress together. Await before continuing. */
   checkpoint(progress: unknown, options?: { messages?: readonly ActorMessageInput[] }): Promise<void>;
   suspend(waitId: string): Promise<never>;
-  steer(instruction: unknown): Promise<void>;
+  steer(instruction: unknown, options?: { instructionId: string }): Promise<void>;
+  /** Read new instructions in order. The next checkpoint or completion acknowledges them. */
+  readSteering(): Promise<readonly ActorInstruction[]>;
   send(options: { messageId: string; targetName: string; targetKey: string; payload: unknown }): Promise<void>;
   callActor(options: { targetName: string; targetKey: string; method: string; input: unknown; childInvocationId: string }): Promise<ActorInvocation>;
+  /** Return the terminal child or yield this turn. Re-enter with the same child ID after wake. */
+  waitForChild(child: ActorAddress): Promise<ActorInvocation>;
   callWorkflow(options: ActorWorkflowStartOptions): Promise<ActorWorkflowHandle>;
 }
 
@@ -71,6 +75,8 @@ export class ActorSuspended extends Error {
   override name = "ActorSuspended";
   constructor(readonly waitId: string) { super(`Actor invocation suspended on ${waitId}`); }
 }
+
+class WaitingForChild extends Error {}
 
 export class ActorConflictError extends Error {
   override name = "ActorConflictError";
@@ -92,6 +98,14 @@ function sortedJson(value: unknown): string {
   return "{" + keys.map(k => JSON.stringify(k) + ":" + sortedJson(value[k])).join(",") + "}";
 }
 
+function stablePayload(codec: Codec, value: unknown): Value {
+  const payload = encodeObject(codec, value);
+  if (Object.getPrototypeOf(codec) === JsonBase64Codec.prototype) {
+    payload.data = Buffer.from(sortedJson(value)).toString("base64url");
+  }
+  return payload;
+}
+
 function invocation(codec: Codec, record: ActorRecord): ActorInvocation {
   const { name, key, invocationId, method, sequence, attempt, maxAttempts, checkpointIndex, status } = record;
   return {
@@ -102,16 +116,20 @@ function invocation(codec: Codec, record: ActorRecord): ActorInvocation {
     ...(record.steering && { steering: decodeObject(codec, record.steering) }),
     ...(record.resumeValue && { resumeValue: decodeObject(codec, record.resumeValue) }),
     ...(record.waitId && { waitId: record.waitId }),
+    ...(record.child && { child: record.child }),
   };
 }
 
 type Claim = Extract<ActorRequest, { action: "claim" }>;
+type Inspect = Extract<ActorRequest, { action: "inspect" }>;
+type Inspected = ActorInspection & { status: "inspected" };
 type Grant = ActorRecord & { turnToken: string };
 
 function request(network: Network, data: Claim, signal?: AbortSignal): Promise<Grant | undefined>;
-function request(network: Network, data: Exclude<ActorRequest, Claim>): Promise<ActorRecord>;
-async function request(network: Network, data: ActorRequest, signal?: AbortSignal): Promise<ActorRecord | undefined> {
-  let record: ActorRecord | { status: "idle" };
+function request(network: Network, data: Inspect): Promise<Inspected>;
+function request(network: Network, data: Exclude<ActorRequest, Claim | Inspect>): Promise<ActorRecord>;
+async function request(network: Network, data: ActorRequest, signal?: AbortSignal): Promise<ActorRecord | Inspected | undefined> {
+  let record: ActorRecord | Inspected | { status: "idle" };
   try {
     const reply = await network.send<ActorRequest, typeof record>({
       kind: "object.invoke", head: { corrId: "", version: "" }, data,
@@ -123,6 +141,13 @@ async function request(network: Network, data: ActorRequest, signal?: AbortSigna
     throw error;
   }
   if (!isActorReply(record)) throw new Error("Invalid actor response");
+  if (data.action === "inspect" || record.status === "inspected") {
+    if (data.action !== "inspect" || record.status !== "inspected" ||
+      record.name !== data.name || record.key !== data.key || record.entries.length > (data.limit ?? 50) ||
+      (record.entries.length && record.entries[0]!.sequence <= (data.afterSequence ?? 0))
+    ) throw new Error("Unexpected actor inspection");
+    return record;
+  }
   if (record.status === "idle" && data.action === "claim") return undefined;
   if (record.status === "idle" || record.name !== data.name ||
     ("method" in data && record.method !== data.method) ||
@@ -132,10 +157,21 @@ async function request(network: Network, data: ActorRequest, signal?: AbortSigna
     (data.action === "cancel" && (record.status === "queued" || record.status === "running")) ||
     (data.action === "checkpoint" && (record.status !== "running" || record.checkpointIndex !== data.checkpointIndex + 1)) ||
     (data.action === "renew" && record.status !== "running") ||
-    (data.action === "complete" && (record.status !== "succeeded" || record.checkpointIndex !== data.checkpointIndex)) ||
+    (data.action === "complete" && (record.checkpointIndex !== data.checkpointIndex ||
+      (record.status !== "succeeded" && !(record.status === "queued" && data.ackSteeringThrough !== undefined)))) ||
+    (data.action === "readsteering" && record.instructions === undefined) ||
+    (data.action === "waitchild" && record.status !== "queued" && (record.status !== "suspended" ||
+      record.child?.name !== data.targetName || record.child.key !== data.targetKey ||
+      record.child.invocationId !== data.childInvocationId)) ||
     (data.action === "fail" && record.status !== "failed" && record.status !== "queued")
   ) throw new Error("Unexpected actor response");
   return record;
+}
+
+function steering(codec: Codec, value: unknown, options?: { instructionId: string }) {
+  if (options === undefined) return { action: "steer", instruction: encodeObject(codec, value) } as const;
+  validateIdentifier(options.instructionId, "instructionId");
+  return { action: "enqueueinstruction", instructionId: options.instructionId, instruction: stablePayload(codec, value) } as const;
 }
 
 export class ActorClient {
@@ -185,17 +221,27 @@ export class ActorClient {
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) {
       throw new RangeError("maxAttempts must be an integer from 1 to 100");
     }
-    const value = encodeObject(this.codec, input);
-    if (Object.getPrototypeOf(this.codec) === JsonBase64Codec.prototype) {
-      value.data = Buffer.from(sortedJson(input)).toString("base64url");
-    }
     return invocation(this.codec, await request(this.network, {
-      ...this.address(invocationId), action: "submit", method, maxAttempts, input: value,
+      ...this.address(invocationId), action: "submit", method, maxAttempts, input: stablePayload(this.codec, input),
     }));
   }
 
   async get(invocationId: string): Promise<ActorInvocation> {
     return invocation(this.codec, await request(this.network, { ...this.address(invocationId), action: "get" }));
+  }
+
+  /** Page through retained invocations in submission order, without payloads or lease tokens. */
+  async inspect({ afterSequence = 0, limit = 50 }: { afterSequence?: number; limit?: number } = {}): Promise<ActorInspection> {
+    if (!Number.isInteger(afterSequence) || afterSequence < 0 || afterSequence > 0xffffffff) {
+      throw new RangeError("afterSequence must be an unsigned 32-bit integer");
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new RangeError("limit must be an integer from 1 to 100");
+    }
+    const { name, key, entries, nextSequence } = await request(this.network, {
+      name: this.name, key: this.key, action: "inspect", afterSequence, limit,
+    });
+    return { name, key, entries, ...(nextSequence !== undefined && { nextSequence }) };
   }
 
   async cancel(invocationId: string): Promise<ActorInvocation> {
@@ -219,9 +265,10 @@ export class ActorClient {
     }));
   }
 
-  async steer(invocationId: string, instruction: unknown): Promise<ActorInvocation> {
+  /** Supply a stable instructionId to enqueue durable steering. Omit it for the legacy claim-time slot. */
+  async steer(invocationId: string, instruction: unknown, options?: { instructionId: string }): Promise<ActorInvocation> {
     return invocation(this.codec, await request(this.network, {
-      ...this.address(invocationId), action: "steer", instruction: encodeObject(this.codec, instruction),
+      ...this.address(invocationId), ...steering(this.codec, instruction, options),
     }));
   }
 
@@ -309,6 +356,8 @@ export class ActorWorker<S> {
       await request(network, { ...owner, action: "renew", leaseMs });
     }, signal);
     let checkpointIndex = grant.checkpointIndex;
+    let readThrough: number | undefined;
+    const acknowledgement = () => readThrough === undefined ? {} : { ackSteeringThrough: readThrough };
     let writing = false;
     let closed = false;
     let uncertain = false;
@@ -342,9 +391,11 @@ export class ActorWorker<S> {
           try {
             const result = await request(network, {
               ...owner, action: "checkpoint", state, progress: value, checkpointIndex,
+              ...acknowledgement(),
               ...(messages === undefined ? {} : { messages }),
             });
             checkpointIndex = result.checkpointIndex;
+            if (readThrough !== undefined) readThrough = 0;
             progress = decodeObject(codec, result.progress!);
           } catch (error) {
             uncertain = true;
@@ -360,9 +411,24 @@ export class ActorWorker<S> {
           closed = true;
           throw new ActorSuspended(waitId);
         },
-        async steer(instruction) {
+        async steer(instruction, options) {
           lease.check();
-          await request(network, { ...owner, action: "steer", instruction: encodeObject(codec, instruction) });
+          await request(network, { ...owner, ...steering(codec, instruction, options) });
+        },
+        async readSteering() {
+          lease.check();
+          if (closed || writing || uncertain) throw new Error("Await the previous actor operation before reading steering");
+          writing = true;
+          try {
+            const { instructions } = await request(network, { ...owner, action: "readsteering" });
+            lease.check();
+            const fresh = instructions!.filter(item => item.sequence > (readThrough ?? 0))
+              .map(item => ({ ...item, instruction: decodeObject(codec, item.instruction) }));
+            readThrough = fresh.at(-1)?.sequence ?? readThrough ?? 0;
+            return fresh;
+          } finally {
+            writing = false;
+          }
         },
         async send(options) {
           for (const [value, field] of [[options.messageId, "messageId"], [options.targetName, "targetName"], [options.targetKey, "targetKey"]] as const) {
@@ -383,6 +449,23 @@ export class ActorWorker<S> {
           return new ActorClient(network, options.targetName, options.targetKey, codec)
             .submit(options.method, options.input, { invocationId: options.childInvocationId });
         },
+        async waitForChild({ name, key, invocationId }) {
+          lease.check();
+          if (closed || writing || uncertain) throw new Error("Await the previous actor operation before waiting for a child");
+          writing = true;
+          try {
+            const child = await new ActorClient(network, name, key, codec).get(invocationId);
+            lease.check();
+            if (child.status === "succeeded" || child.status === "failed" || child.status === "cancelled") return child;
+            await request(network, {
+              ...owner, action: "waitchild", targetName: name, targetKey: key, childInvocationId: invocationId,
+            });
+            closed = true;
+            throw new WaitingForChild();
+          } finally {
+            writing = false;
+          }
+        },
         async callWorkflow(options) {
           return new ActorClient(network, name, key, codec, workflowTarget).startWorkflow(options);
         },
@@ -395,7 +478,7 @@ export class ActorWorker<S> {
         state = encodeObject(codec, ctx.state);
       } catch (error) {
         closed = true;
-        if (error instanceof ActorSuspended) {
+        if (error instanceof ActorSuspended || error instanceof WaitingForChild) {
           const record = await request(network, { name, key, invocationId, action: "get" });
           return invocation(codec, record!);
         }
@@ -411,7 +494,7 @@ export class ActorWorker<S> {
       if (writing || uncertain) throw new Error("Actor checkpoint was not confirmed");
       // A lost completion reply must never be translated into a second mutation.
       return invocation(codec, await request(network, {
-        ...owner, action: "complete", checkpointIndex,
+        ...owner, action: "complete", checkpointIndex, ...acknowledgement(),
         state, result,
       }));
     } finally {

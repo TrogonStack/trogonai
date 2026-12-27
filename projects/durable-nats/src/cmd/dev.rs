@@ -3,13 +3,20 @@
 //! Uses testcontainers to spin up a NATS 2.14.6 container with JetStream enabled,
 //! providing a fresh store without requiring a pre-existing NATS cluster.
 
+use std::time::Duration;
+
 use clap::Args as ClapArgs;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     runners::AsyncRunner,
-    GenericImage, ImageExt,
+    ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+
+/// How long the started container may take to publish its port and accept a client. A healthy start takes about a
+/// second; the budget covers a loaded host whose port forwarder has not reached the server yet.
+const NATS_READY_TIMEOUT: Duration = Duration::from_secs(15);
+const READY_POLL: Duration = Duration::from_millis(50);
 
 #[derive(ClapArgs, Debug)]
 #[command(
@@ -75,17 +82,12 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
-    let host_port = container
-        .get_host_port_ipv4(4222)
-        .await
-        .map_err(|e| anyhow::anyhow!("get host port: {e}"))?;
+    let host_port = published_port(&container, 4222).await?;
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
     tracing::info!(nats_url = %nats_url, "NATS container started");
 
-    let nc = async_nats::connect(&nats_url)
-        .await
-        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    let nc = connect_when_ready(&nats_url).await?;
     durable_nats::server::validate_broker_version(&nc)?;
     let js = async_nats::jetstream::new(nc.clone());
 
@@ -133,6 +135,38 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     drop(container);
 
     result
+}
+
+/// The published host port of a started container, retried while the engine fills in its bindings.
+async fn published_port(
+    container: &ContainerAsync<GenericImage>,
+    port: u16,
+) -> anyhow::Result<u16> {
+    let deadline = tokio::time::Instant::now() + NATS_READY_TIMEOUT;
+    loop {
+        match container.get_host_port_ipv4(port).await {
+            Ok(port) => return Ok(port),
+            Err(error) if tokio::time::Instant::now() >= deadline => {
+                return Err(anyhow::anyhow!("get host port: {error}"));
+            }
+            Err(_) => tokio::time::sleep(READY_POLL).await,
+        }
+    }
+}
+
+/// Connects once the container's published port reaches the NATS server. The server can report ready before the
+/// port forwarder accepts connections, so a client that connects right away can be refused.
+async fn connect_when_ready(nats_url: &str) -> anyhow::Result<async_nats::Client> {
+    let deadline = tokio::time::Instant::now() + NATS_READY_TIMEOUT;
+    loop {
+        match async_nats::connect(nats_url).await {
+            Ok(client) => return Ok(client),
+            Err(error) if tokio::time::Instant::now() >= deadline => {
+                return Err(anyhow::anyhow!("connect: {error}"));
+            }
+            Err(_) => tokio::time::sleep(READY_POLL).await,
+        }
+    }
 }
 
 /// Starts a helper that removes the container once this process is gone, for the ends that skip the drop in

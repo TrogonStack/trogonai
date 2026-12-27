@@ -159,3 +159,28 @@ describe('InboxScreen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('revision moved');
   });
 });
+
+it('refreshes a review request after reassignment, snooze, return and acceptance', async () => {
+  let items = [item()];
+  const readInbox = vi.fn(async () => inbox(items));
+  const clear = async () => {
+    items = [];
+    return inbox(items);
+  };
+  setup({ readInbox, markInboxRead: clear, snoozeInboxItem: clear });
+  const refresh = async (next: board.InboxItem[]) => {
+    items = next;
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  };
+  await userEvent.click(await screen.findByText('Mark read'));
+  await screen.findByText('No unread attention.');
+  await refresh([item({ revision: 8n })]);
+  expect(await screen.findByText('Review requested')).toBeVisible();
+  await userEvent.click(screen.getByText('Snooze 1 hour'));
+  await screen.findByText('No unread attention.');
+  await refresh([item({ revision: 9n })]);
+  expect(await screen.findByText('1 unread item')).toBeVisible();
+  await refresh([]);
+  expect(await screen.findByText('No unread attention.')).toBeVisible();
+  expect(screen.queryByLabelText('1 unread')).not.toBeInTheDocument();
+});

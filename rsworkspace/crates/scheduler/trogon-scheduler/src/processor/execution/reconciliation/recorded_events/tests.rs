@@ -97,7 +97,7 @@ fn message_round_trips_content_type_and_headers() {
 #[test]
 fn created_event_missing_schedule_field_is_rejected() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Scheduled)),
@@ -144,7 +144,7 @@ fn message_without_content_defaults_payload() {
 #[test]
 fn created_event_missing_delivery_field_is_rejected() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Scheduled)),
@@ -169,7 +169,7 @@ fn created_event_missing_delivery_field_is_rejected() {
 #[test]
 fn created_event_missing_message_field_is_rejected() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Scheduled)),
@@ -254,7 +254,7 @@ fn schedule_proto_kinds_decode_successfully() {
 #[test]
 fn definition_from_created_rejects_missing_schedule() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::none(),
@@ -276,7 +276,7 @@ fn definition_from_created_rejects_missing_schedule() {
 #[test]
 fn definition_from_created_rejects_missing_delivery() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::none(),
@@ -298,7 +298,7 @@ fn definition_from_created_rejects_missing_delivery() {
 #[test]
 fn definition_from_created_rejects_missing_message() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::none(),
@@ -317,7 +317,7 @@ fn definition_from_created_rejects_missing_message() {
 #[test]
 fn definition_from_created_decodes_all_fields() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Paused)),
@@ -336,7 +336,7 @@ fn definition_from_created_decodes_all_fields() {
 #[test]
 fn created_event_decodes_into_a_schedule_change() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Paused)),
@@ -360,7 +360,7 @@ fn created_event_decodes_into_a_schedule_change() {
     };
     assert_eq!(
         schedule_id,
-        crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap()
+        crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap()
     );
     assert_eq!(definition.status, ScheduleEventStatus::Paused);
 }
@@ -372,9 +372,11 @@ fn recorded_events_decode_for_pause_resume_remove() {
             v1::ScheduleEvent {
                 event: Some(
                     v1::SchedulePaused {
-                        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c08")
-                            .unwrap()
-                            .to_string(),
+                        schedule_id: crate::commands::domain::ScheduleId::parse(
+                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c08",
+                        )
+                        .unwrap()
+                        .to_string(),
                     }
                     .into(),
                 ),
@@ -385,9 +387,11 @@ fn recorded_events_decode_for_pause_resume_remove() {
             v1::ScheduleEvent {
                 event: Some(
                     v1::ScheduleResumed {
-                        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c09")
-                            .unwrap()
-                            .to_string(),
+                        schedule_id: crate::commands::domain::ScheduleId::parse(
+                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c09",
+                        )
+                        .unwrap()
+                        .to_string(),
                     }
                     .into(),
                 ),
@@ -398,9 +402,11 @@ fn recorded_events_decode_for_pause_resume_remove() {
             v1::ScheduleEvent {
                 event: Some(
                     v1::ScheduleRemoved {
-                        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c0a")
-                            .unwrap()
-                            .to_string(),
+                        schedule_id: crate::commands::domain::ScheduleId::parse(
+                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c0a",
+                        )
+                        .unwrap()
+                        .to_string(),
                     }
                     .into(),
                 ),
@@ -409,7 +415,7 @@ fn recorded_events_decode_for_pause_resume_remove() {
         ),
     ] {
         let change = decode_schedule_change(&event).unwrap();
-        assert_eq!(change.schedule_id(), &ScheduleId::parse(expect_id).unwrap());
+        assert_eq!(change.schedule_id(), &ScheduleId::from_recorded(expect_id).unwrap());
     }
 }
 
@@ -429,7 +435,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
                 expired: None,
-                schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
+                schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06")
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(2),
@@ -448,7 +454,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
             ref schedule_id,
             ref occurrence_sequence,
             occurrence_at: decoded_at,
-        } if schedule_id == &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06").unwrap()
+        } if schedule_id == &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06").unwrap()
             && occurrence_sequence.as_u64() == 2
             && decoded_at == occurrence_at
     ));
@@ -473,7 +479,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceScheduled {
-                schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
+                schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06")
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(3),
@@ -490,7 +496,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
             ref schedule_id,
             ref occurrence_sequence,
             occurrence_at: decoded_at,
-        } if schedule_id == &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06").unwrap()
+        } if schedule_id == &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06").unwrap()
             && occurrence_sequence.as_u64() == 3
             && decoded_at == occurrence_at
     ));
@@ -501,7 +507,7 @@ fn scheduled_occurrence_requires_valid_sequence() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceScheduled {
-                schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
+                schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06")
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: None,
@@ -521,7 +527,7 @@ fn scheduled_occurrence_requires_valid_sequence() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceScheduled {
-                schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
+                schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c06")
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(0),
@@ -554,7 +560,7 @@ fn out_of_range_duration_nanos_is_rejected() {
 #[test]
 fn lane_key_routes_decodable_events_by_payload_schedule_id() {
     let created = v1::ScheduleCreated {
-        schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
+        schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01")
             .unwrap()
             .to_string(),
         status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Scheduled)),
@@ -583,12 +589,7 @@ fn lane_key_routes_decodable_events_by_payload_schedule_id() {
     };
 
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
-    assert_eq!(
-        key.as_str(),
-        crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
-            .unwrap()
-            .to_string()
-    );
+    assert_eq!(key, "0198fa2f6d0a7b1a8cf9f762e73a1c01");
     assert_ne!(key.as_str(), "wrong-stream");
     // The decoded change is threaded so the worker does not decode again.
     let DecodedScheduleEvent::Change(change) = decoded else {
@@ -596,7 +597,7 @@ fn lane_key_routes_decodable_events_by_payload_schedule_id() {
     };
     assert_eq!(
         change.schedule_id(),
-        &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap()
+        &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap()
     );
 }
 
@@ -624,7 +625,7 @@ fn schedule_completed_decodes_into_completed_change() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleCompleted {
-                schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c02")
+                schedule_id: crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02")
                     .unwrap()
                     .to_string(),
                 last_occurrence_sequence: Some(1),
@@ -637,7 +638,7 @@ fn schedule_completed_decodes_into_completed_change() {
         change,
         ScheduleChange::Completed {
             ref schedule_id,
-        } if schedule_id == &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c02").unwrap()
+        } if schedule_id == &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02").unwrap()
     ));
 }
 
@@ -658,4 +659,46 @@ fn lane_route_from_stream_event_routes_undecoded_on_decode_error() {
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
     assert_eq!(key.as_str(), stream_event.stream_id);
     assert!(matches!(decoded, DecodedScheduleEvent::Undecoded));
+}
+
+#[test]
+fn stream_routing_matches_either_form_of_the_payload_id() {
+    let key = "0198fa2f6d0a7b1a8cf9f762e73a1c02";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
+    for payload_id in [key, object_id] {
+        let recorded = v1::ScheduleEvent {
+            event: Some(
+                v1::SchedulePaused {
+                    schedule_id: payload_id.to_string(),
+                }
+                .into(),
+            ),
+        };
+        let mut stream_event = StreamEvent {
+            stream_id: String::new(),
+            event: Event {
+                id: EventId::new(Uuid::from_u128(4)),
+                r#type: recorded.event_type().unwrap().to_string(),
+                content: recorded.encode().unwrap(),
+                headers: Headers::empty(),
+            },
+            stream_position: StreamPosition::try_new(1).expect("position is non-zero"),
+            recorded_at: at_instant(),
+        };
+        let change = decode_schedule_change(&recorded).unwrap();
+        for (stream_id, matches) in [
+            (key, true),
+            (object_id, true),
+            ("0198fa2f6d0a7b1a8cf9f762e73a1c03", false),
+            ("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03", false),
+            ("not-a-schedule", false),
+        ] {
+            stream_event.stream_id = stream_id.to_string();
+            assert_eq!(
+                stream_routing_matches_payload(&stream_event, &change),
+                matches,
+                "{stream_id}"
+            );
+        }
+    }
 }

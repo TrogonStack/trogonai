@@ -30,7 +30,7 @@ pub fn assignment_key(generation: u64, signal: &str, cursor: u64) -> String {
 
 /// Hashes the payload with a canonical encoding. Header order is sorted so a
 /// retry that builds the same map in another order still matches.
-fn payload_hash(payload: &Value) -> String {
+pub(crate) fn payload_hash(payload: &Value) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"signal-payload-v1\0");
     match &payload.headers {

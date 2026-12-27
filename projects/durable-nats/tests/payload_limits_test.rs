@@ -1459,6 +1459,7 @@ impl LiveHarness {
         let nats_url = format!("nats://127.0.0.1:{port}");
         let events = BrokerEvents::new();
         let callback_events = events.clone();
+        trogon_nats::test_support::wait_until_nats_ready(&nats_url).await;
         let nc = async_nats::ConnectOptions::new()
             .event_callback(move |event| {
                 let events = callback_events.clone();

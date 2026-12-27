@@ -1,3 +1,9 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(compile_data = ["src/github_automation/fixtures/*.json"])
+
+# The Console reaction picker test compares its IDs with the Board catalog.
+exports_files(
+    ["src/constants.rs"],
+    visibility = ["//tsworkspace/apps/console:__pkg__"],
+)

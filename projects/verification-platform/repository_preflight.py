@@ -1,5 +1,6 @@
 """Inspect the tools for selected repository checks without launching a producer."""
 
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,10 @@ import diagnostics
 import evidence as ev
 import release
 from repository_inputs import HYDRO, TLC
+
+PROVIDER_IMAGES = json.loads(
+    (ev.ROOT / "projects/verification-platform/integrations/provider-images.json").read_text()
+)
 
 
 def _query(*command):
@@ -42,6 +47,12 @@ def _version(tool, pin, advice, *prefix):
     return _row(tool, pin or "installed", actual or "unavailable", ready, advice)
 
 
+def _cached_image(cli, image):
+    return bool(re.fullmatch(
+        r"sha256:[0-9a-f]{64}", _query(*cli, "image", "inspect", "--format", "{{.Id}}", image)
+    ))
+
+
 def _docker(image):
     yield _version("docker", None, "Install the Docker CLI.")
     # The producer strips Docker overrides. Inspect only the local endpoint of
@@ -61,16 +72,36 @@ def _docker(image):
         ready,
         "Start Docker and select a local Unix socket context.",
     )
-    found = ready and re.fullmatch(
-        r"sha256:[0-9a-f]{64}", _query(*cli, "image", "inspect", "--format", "{{.Id}}", image)
-    )
+    found = ready and _cached_image(cli, image)
     yield _row(
         "java-image",
         image,
         image if found else ("uncached" if ready else "skipped"),
-        bool(found),
+        found,
         "Pull the pinned Java image on the local Docker engine." if ready else "Restore local Docker first.",
     )
+
+
+def _provider_images():
+    # The Scheduler operator retains DOCKER_HOST but strips DOCKER_CONTEXT.
+    host = os.environ.get("DOCKER_HOST", "")
+    cli = ("docker", "--host", host) if host else ("docker",)
+    default = (not host or host.startswith("unix:///")) and _query(*cli, "context", "show") == "default"
+    endpoint = _query("docker", "context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}") if default else ""
+    local = endpoint.startswith("unix:///")
+    yield _row(
+        "docker-context", "default", "default" if local else "unavailable", local,
+        "Select the default Docker context with a local Unix socket.",
+    )
+    if not local:
+        return
+    for name, image in (
+        ("registry-image", PROVIDER_IMAGES["registry"]),
+        ("kind-image", PROVIDER_IMAGES["kind_node"]),
+        ("alpine-image", PROVIDER_IMAGES["alpine"]),
+    ):
+        found = _cached_image(("docker", "--host", host or endpoint), image)
+        yield _row(name, image, image if found else "uncached", found, f"Check the local Docker engine and cache {image}.")
 
 
 def _hydro(pin):
@@ -182,6 +213,8 @@ def scheduler_tools(root, session, project):
         )
     for name in commands:
         yield check(name, "executable", bool(shutil.which(name)), f"Install {name} on the operator PATH.")
+    if providers and shutil.which("docker"):
+        yield from _provider_images()
     target = root / "rsworkspace/target"
     for name in binaries:
         yield check(name, "executable", _executable(target / "debug" / name), prepare)

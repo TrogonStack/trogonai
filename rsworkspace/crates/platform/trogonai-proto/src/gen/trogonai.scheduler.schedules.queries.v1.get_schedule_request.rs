@@ -6,6 +6,8 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct GetScheduleRequest {
+    /// Object id of the schedule, `sch_<uuid>`. The scheduler refuses a bare UUID.
+    ///
     /// Field 1: `schedule_id`
     #[serde(
         rename = "scheduleId",

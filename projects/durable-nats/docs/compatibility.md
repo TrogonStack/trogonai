@@ -56,8 +56,8 @@ worker group for an in-flight run. The observed journal and replay rules are in
 ## Discovery and capability requirements
 
 The engine advertises `engine.info.v1`, `object.state.v1`, `object.turn.v1`,
-`object.turn.fifo.v1`, `object.invoke.v1`, `signal.inbox.v1`,
-`run.cancellation.v1`, `run.compensation.v1`, and the optional record and task capabilities in
+`object.turn.fifo.v1`, `object.invoke.v1`, `object.coordination.v1`, `signal.inbox.v1`,
+`run.cancellation.v1`, `run.compensation.v1`, `run.archive.v1`, and the optional record and task capabilities in
 `ENGINE_CAPABILITIES`. Its discovery response has
 `scope: "responding_instance"`. A response describes the process that
 answered, not every engine process behind a load balancer or broker. The
@@ -97,6 +97,14 @@ actor waits. Upgrade all writers before relying on [indefinite waits](durable-ac
 The new engine ignores old suspension deadlines when loading retained state.
 Callers must send the original wait ID to resume an invocation.
 
+[Actor coordination](durable-actors.md#compose-actor-work-with-other-durable-operations)
+requires `object.coordination.v1` on every writer. Older records start with
+no child dependency, an empty instruction queue and zero recorded lease
+expirations. An older writer can drop these fields when rewriting an origin,
+even if it handles a different operation. Keep it off that origin during
+rollback. Upgrade handlers before sending ordered instructions. The original
+`steer` action still uses the single next-claim slot.
+
 The signal inbox capability covers `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close` over NATS and Connect-RPC.
 It is additive: callers that do not use these operations keep the existing
@@ -120,6 +128,14 @@ Only `compensation.begin` emits `created`. The record retains action
 outcomes and intervention state for the root record lifetime. It does not
 change the promise state set and does not execute application actions. See
 [compensation](compensation.md).
+
+The run archive capability covers `archive.create`, `archive.get` and
+`archive.delete` over NATS. Upgrade every writer first. An older engine keeps the
+archive reference when it rewrites an origin, but it reports archived children
+as missing, accepts new work under an archived run and exposes the reference as
+a `workflow:archive` tag, which SDKs with payload protection reject. Once
+the newer engine is back, reads recover for every child the older one did not
+create again. See [run retention](run-retention.md).
 
 The SDK APIs accept other capability names. Such a name is not an available
 engine capability until an engine actually reports it.
@@ -234,7 +250,8 @@ state. A mixed deployment is safe for read-only inspection only until every
 writer understands the snapshot fields.
 
 This is the minimum compatibility contract for `object.state.v1`,
-`object.turn.v1`, `object.turn.fifo.v1`, and `object.invoke.v1`. Discovery and
+`object.turn.v1`, `object.turn.fifo.v1`, `object.invoke.v1` and
+`object.coordination.v1`. Discovery and
 wire-version checks do not protect a shared origin from an older writer that
 accepts the request kind, so use the writer rollout rule in addition to worker
 capability admission.

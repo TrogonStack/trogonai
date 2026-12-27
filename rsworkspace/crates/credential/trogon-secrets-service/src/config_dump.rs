@@ -140,7 +140,8 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
         ConfigSetting::NatsCreds
         | ConfigSetting::NatsTlsCert
         | ConfigSetting::NatsTlsKey
-        | ConfigSetting::NatsTlsCa => raw.map_or(SettingValue::Unset, path),
+        | ConfigSetting::NatsTlsCa
+        | ConfigSetting::OpenBaoCa => raw.map_or(SettingValue::Unset, path),
         _ => raw.map_or(SettingValue::Unset, SettingValue::Shown),
     }
 }
@@ -205,6 +206,7 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::BrokerRestoreNatsCreds => broker.restore_nats_creds.clone(),
         ConfigSetting::BrokerConnectorAuthoritiesFile => broker.connector_authorities_file.clone(),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
+        ConfigSetting::OpenBaoCa => openbao.ca.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),
         ConfigSetting::OpenBaoRoleId => openbao.role_id.clone(),
         ConfigSetting::OpenBaoSecretIdFile => openbao.secret_id_file.clone(),

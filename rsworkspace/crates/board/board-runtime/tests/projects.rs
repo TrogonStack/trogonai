@@ -83,7 +83,7 @@ async fn grant(store: &Store, owner: &Caller, id: &str, who: &Caller, pattern: &
 #[tokio::test]
 async fn project_progress_is_permission_filtered_durable_and_independent_of_lifecycle() -> anyhow::Result<()> {
     let broker = common::Server::start_restartable().await;
-    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
     let owner = caller("owner");
     let observer = caller("observer");
     let owner_credentials = Credentials(owner.clone());
@@ -337,20 +337,20 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     assert_eq!(after_reopen.project.milestones, completed.project.milestones);
 
     let broker = broker.restart().await;
-    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
     let rebuilt = store.get_project(&owner_credentials, &owner, PROJECT).await?;
     assert_eq!(rebuilt.project, after_reopen.project);
     assert_eq!(rebuilt.progress, after_reopen.progress);
     assert_eq!(rebuilt.members, after_reopen.members);
 
-    let isolated = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-b");
+    let isolated = Store::open(broker.jetstream().await).await?.with_parent("tenant-b");
     assert!(isolated.list_projects(&owner_credentials, &owner).await?.is_empty());
     assert!(isolated.get_project(&owner_credentials, &owner, PROJECT).await.is_err());
 
     let other_broker = common::Server::start_dedicated().await;
     let other = Store::open(other_broker.jetstream().await)
         .await?
-        .with_tenant_id("tenant-b");
+        .with_parent("tenant-b");
     other
         .mutate_board(
             B,

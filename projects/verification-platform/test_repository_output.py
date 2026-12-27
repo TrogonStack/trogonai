@@ -7,6 +7,27 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import repository_cli as cli
+from test_repository_project import RepositoryCase
+
+
+class ReleaseCheckoutTests(RepositoryCase):
+    def test_dirty_checkout_refuses_release_before_calling_service_or_writing_receipts(self):
+        repo = self.example()
+        repo.session.mkdir()
+        (self.root / "verification/Removal.lean").write_text("dirty")
+        output = self.root / "receipt.json"
+        with (
+            patch.object(sys, "argv", ["trogon", str(self.root), "verify", "release", "--output", output.name]),
+            patch.object(cli, "inspect_inputs", return_value={"trusted": True}),
+            patch.object(cli.service, "active", return_value={"trusted": True, "port": 9152}),
+            patch.object(cli.service, "client") as client,
+        ):
+            client.return_value.release.return_value = {"stage": "complete"}
+            with self.assertRaisesRegex(ValueError, "Commit or set aside changes"):
+                cli.dispatch(cli.parse())
+            client.return_value.release.assert_not_called()
+        self.assertFalse((repo.session / "release.json").exists())
+        self.assertFalse(output.exists())
 
 
 class ReleaseOutputTests(unittest.TestCase):

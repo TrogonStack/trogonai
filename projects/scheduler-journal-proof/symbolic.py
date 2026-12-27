@@ -274,7 +274,7 @@ class Interpreter:
                     raise ValueError("Unsupported duplicate-header source predicate")
                 return self.choose("duplicates", iterator.sequence)
             return self.choose("any", iterator.sequence, condition)
-        if path == "alloc::string::to_string":
+        if path == "trogon_scheduler_domain::commands::domain::schedule_id::storage_key":
             return Atom("(renderSchedule " + show(arguments[0]) + ")")
         if path == "serde_json::ser::to_vec":
             return Value(-1, "Ok", (Value(-1, "Serialized", (arguments[0],)),))

@@ -2,6 +2,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import ProviderSettings from './provider-settings';
 
 const deployment = { organization: 'acme', environment: 'development', displayName: 'Acme AI Dev' };
@@ -32,13 +34,13 @@ afterEach(() => {
 function open(initial: unknown) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(initial));
   vi.stubGlobal('fetch', request);
-  render(<ProviderSettings local />);
+  render(withFeatures(<ProviderSettings local />, 'request-history'));
   return request;
 }
 
 const legacy = { ...active, requiresReconnection: true, models: [], traces: [] };
 
-function expectLegacy() {
+async function expectLegacy() {
   expect(screen.getByRole('alert')).toHaveTextContent(
     /disconnect ChatGPT, then reconnect using the saved registration/i,
   );
@@ -54,14 +56,14 @@ function expectLegacy() {
   expect(screen.queryByRole('textbox', { name: 'Test prompt' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'ChatGPT response' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Request traces' })).toBeNull();
-  expect(button('Show events')).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Show events' })).toBeEnabled();
   expect(button('Disconnect ChatGPT')).toBeEnabled();
 }
 
 it('offers history and explicit disconnect for old connections missing service permissions', async () => {
   const request = open(legacy);
   await screen.findByRole('alert');
-  expectLegacy();
+  await expectLegacy();
   expect(request).toHaveBeenCalledTimes(1);
   request
     .mockResolvedValueOnce(Response.json({ total: 0, events: [] }))
@@ -89,7 +91,7 @@ it('removes a previous prompt and response when refreshed status requires reconn
   expect(await screen.findByText('Previous answer')).toBeVisible();
   fireEvent.click(button('Check connection'));
   await screen.findByRole('alert');
-  expectLegacy();
+  await expectLegacy();
   expect(screen.queryByDisplayValue('draft')).toBeNull();
   expect(screen.queryByText('Previous answer')).toBeNull();
   expect(screen.queryByText(/Connection verified/)).toBeNull();
@@ -292,7 +294,7 @@ it('ignores late status responses when switching accounts', async () => {
     )
     .mockResolvedValueOnce(Response.json(available));
   vi.stubGlobal('fetch', request);
-  render(<ProviderSettings local />);
+  render(withFeatures(<ProviderSettings local />, 'request-history'));
   fireEvent.click(screen.getByText('Work'));
   expect(await screen.findByRole('button', { name: 'Reconnect ChatGPT' })).toBeVisible();
   expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
@@ -355,7 +357,7 @@ it.each([
   fireEvent.change(await screen.findByRole('textbox', { name: 'Test prompt' }), { target: { value: 'My draft' } });
   fireEvent.click(button('Send test prompt'));
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent(outcome);
   expect(traces).toHaveTextContent('HTTP 401');
   if (error === 'reconnect') {
@@ -449,7 +451,7 @@ it.each([
   const response = await screen.findByRole('region', { name: 'ChatGPT response' });
   expect(response).toHaveTextContent(text ?? /completed without text/i);
   expect(screen.queryByRole('alert')).toBeNull();
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent('Succeeded');
   expect(traces).toHaveTextContent(label);
   expect(traces).toHaveTextContent('1 input token');
@@ -560,7 +562,7 @@ it.each([
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent(message);
   expect(alert).toHaveTextContent(/may count toward your plan/i);
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent(message);
   expect(traces).toHaveTextContent('HTTP 200');
   expect(request).toHaveBeenCalledTimes(2);
@@ -685,7 +687,7 @@ it('distinguishes a relay rejection from a provider outage while staying connect
   request.mockResolvedValueOnce(Response.json({ error: 'incomplete', reason: 'relay', trace }, { status: 502 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Send test prompt' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/TrogonAI.*response.*may count toward your plan/i);
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent('HTTP 200');
   expect(traces).toHaveTextContent(/TrogonAI/);
   expect(button('Check connection')).toBeEnabled();
@@ -707,7 +709,7 @@ it('shows a quota trace even without text or usage and retains it after editing 
   fireEvent.click(await screen.findByRole('button', { name: 'Send test prompt' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/credits or quota/i);
   fireEvent.change(screen.getByRole('textbox', { name: 'Test prompt' }), { target: { value: 'changed' } });
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent('HTTP 429');
   expect(traces).toHaveTextContent('43 ms');
   expect(traces).toHaveTextContent('Insufficient credits or quota');
@@ -728,7 +730,7 @@ it.each([undefined, 'other'])('withholds the connect form for intent %s until th
 it('keeps the saved registration after a workspace denial and only switches slots on request', async () => {
   const request = open({ ...available, error: 'workspace', traces: [authorization] });
   expect(await screen.findByRole('alert')).toHaveTextContent(/ChatGPT denied access to this workspace/i);
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent('ChatGPT sign-in');
   expect(traces).toHaveTextContent('Workspace access denied');
   expect(traces).toHaveTextContent('731 ms');
@@ -764,7 +766,7 @@ it('waits past the server deadline for a sign-in timeout without claiming a deni
   expect(screen.getByRole('alert')).toHaveTextContent(
     'ChatGPT sign-in did not finish in time. Check the sign-in tab for details.',
   );
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent('Sign-in timed out');
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent('Sign-in timed out');
   expect(screen.queryByText(/denied|declined/i)).toBeNull();
   expect(button('Reconnect ChatGPT')).toBeVisible();
   expect(request.mock.calls.every(([url]) => url === '/auth/chatgpt/status')).toBe(true);
@@ -803,7 +805,7 @@ it('shows a registration read error and its safe trace without offering a new re
     traces: [{ ...authorization, error: 'registration' }],
   });
   expect(await screen.findByRole('alert')).toHaveTextContent(/could not read or save/i);
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent('Registration unavailable');
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent('Registration unavailable');
   expect(document.querySelector('form[action="/auth/chatgpt/connect"]')).toBeNull();
   expect(button('Check connection')).toBeVisible();
   expect(request).toHaveBeenCalledOnce();
@@ -818,7 +820,7 @@ it('keeps the current account and its request history alongside an earlier sign-
     ],
   });
   expect(await screen.findByText(active.email)).toBeVisible();
-  const traces = screen.getByRole('region', { name: 'Request traces' });
+  const traces = await screen.findByRole('region', { name: 'Request traces' });
   expect(traces).toHaveTextContent('Registration changed');
   expect(traces).toHaveTextContent('List models');
   expect(traces).toHaveTextContent('HTTP 200');

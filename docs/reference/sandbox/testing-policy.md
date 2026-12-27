@@ -20,6 +20,10 @@ Without `--write` the same task fails when the tree and the inventory differ in 
 
 The [Wasm fixture test reference](./wasm-fixture-tests.md) maps the ARM64 core, compute and Wasmtime ignored tests to their exact commands, required inputs and acceptance scope.
 
+## Built Wasm components
+
+`trogon-sandbox-wasmcloud-worker`'s `compose_runs_in_wasmtime` tests load the runner, stdio and guest components from `rsworkspace/target/components/sandbox-wasmcloud`. Build them with `mise run sandbox:wasmcloud-runner` before running the worker's tests locally or on the shared bench box. CI builds them in the `Cargo-only Wasm components` job before the tests run.
+
 ## File size ratchet
 
 No Rust file under `rsworkspace/crates/sandbox` may exceed `max(1000, its baseline)` lines. `rsworkspace/crates/sandbox/file-size-baseline.json` records the files that were already over 1000 lines and their size then. Those files may not grow, and no other file may cross 1000. To make room, split the file.

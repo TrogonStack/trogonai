@@ -38,7 +38,7 @@ pub async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, a
         let port = published_port(&container, 4222).await;
         (Some(container), format!("nats://127.0.0.1:{port}"))
     };
-    let client = async_nats::connect(address).await?;
+    let client = trogon_nats::test_support::connect_nats_when_ready!(address)?;
     assert_eq!(client.server_info().max_payload, 32_768);
     eprintln!(
         "catch-up regression broker version {}",

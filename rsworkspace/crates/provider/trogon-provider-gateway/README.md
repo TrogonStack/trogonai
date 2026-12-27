@@ -269,10 +269,163 @@ A changed connection revision or grant requires a fresh approved selection.
 Renewing only the grant expiry lets the next request use the new deadline.
 The gateway never automatically retries an interrupted request.
 
+### Get a signed decision receipt
+
+Use the standalone Responses listener when a reviewer needs to check the
+exact request and final assistant text offline. The gateway witnesses a
+recommendation. Keep the policy evaluation, human authorization and payment
+record separately. For example, a model can recommend a refund that a reviewer
+later declines.
+
+Provision a dedicated Ed25519 signing seed through the same protected file
+mechanism as the confirmation seed. Use a different key for each purpose.
+Set `decision_seed_file` to its absolute path at the top level of the operator
+TOML, before `[account]`. Supply 32 raw bytes in a regular file with owner-only
+permissions on Unix. Restart the gateway. Leaving this setting out disables
+receipt requests. Ordinary streaming requests work either way.
+
+Read the public verification key and connection pin on the operator machine.
+
+```sh
+trogonai-llm-gateway decision-info --settings /etc/trogonai/llm.toml
+```
+
+Give the client `publicKey` and `connectionSha256` through trusted configuration.
+Give reviewers the public key independently of the evidence and keep previous
+keys for older receipts. This command reads local policy and key files. It
+does not contact the provider or check whether the grant is live.
+
+Build the private Node package from the workspace with
+`cd tsworkspace && mise exec -- pnpm --filter @trogonai/decisions build`.
+The following example runs as an ES module from `tsworkspace`. Supply the
+local bearer, public pins and approved model through your environment.
+
+```js
+import { writeFile } from 'node:fs/promises';
+import { createDecision, verifyDecision } from './packages/decisions/dist/index.js';
+
+const gateway = {
+  port: 8319,
+  bearer: process.env.GATEWAY_BEARER,
+  publicKey: process.env.DECISION_PUBLIC_KEY,
+  connectionSha256: process.env.GATEWAY_CONNECTION_SHA256,
+};
+const evidence = await createDecision(gateway, {
+  model: process.env.GATEWAY_MODEL,
+  input: 'Order 42 was charged twice. Recommend approve or decline for a refund.',
+  store: false,
+  stream: true,
+});
+const statement = verifyDecision(evidence, gateway.publicKey);
+await writeFile('refund.json', JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
+```
+
+The SDK verifies the signature, invocation ID, connection pin and request
+before returning. Read the recommendation in `evidence.bundle.output`.
+The bundle contains plaintext, including the complete request. Restrict
+access, encrypt it in storage and apply your retention policy. Never put
+credentials in the request body. The gateway adds no bundle to the audit log.
+
+On a machine with the built package and dependencies, check the saved
+evidence without a gateway or provider connection. The CLI exits with
+zero on success and keeps the content out of its output.
+
+```sh
+node packages/decisions/dist/cli.js verify refund.json "$DECISION_PUBLIC_KEY"
+```
+
+For an application review, compare the verified statement's tenant, person,
+connection, request ID and model with the expected case. A valid signature
+alone cannot establish freshness or prevent reuse of a genuine receipt.
+
+#### Receipt format and limits
+
+On `POST /v1/responses`, the SDK adds `x-trogonai-decision-receipt: v1`,
+a UUID `idempotency-key` and the `x-trogonai-connection-sha256` pin. The
+gateway consumes the stream and returns one JSON document. It accepts up to
+2 MiB of events with one completed assistant message containing one text
+part. An interrupted stream, a refusal, tool output or inconsistent text
+produces no receipt. A failed request may already have reached the provider.
+Check the outcome before retrying.
+
+- `bundle.request` is the original UTF-8 JSON string. `bundle.output` is the
+  final assistant text. Preserve whitespace in both strings.
+- `receipt.statement` is the exact signed UTF-8 JSON string. Its type is
+  `trogonai.decision.gateway.v1`. It binds the authenticated account and
+  person, connection pin, request ID, requested model, response ID and
+  reported model, gateway time in Unix seconds and lowercase hex SHA-256
+  digests of both bundle strings. The provider field identifies the OpenAI
+  Responses protocol. The gateway is the signer.
+- `receipt.signature` and the trusted raw public key use unpadded base64url.
+  Verify Ed25519 over the original statement bytes before interpreting its
+  fields. Re-serializing the statement can change those bytes.
+
+
+### Select dashboard modules
+
+All modules are off by default. Edit
+[`tsworkspace/apps/console/dashboard.toml`](../../../../tsworkspace/apps/console/dashboard.toml)
+to enable the pages you want. For example, to use the local gateway,
+worker controls and request history, save this file.
+
+```toml
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["provider-settings", "gateway", "worker-access", "request-history"]
+```
+
+The Console and Vite read the file once at startup. For a standalone
+Console, `--dashboard-config <path>` on the Node entry point replaces the
+default file in full. Set `enabled = []` to turn off all pages. The
+separate deployment file identifies the installation for OAuth registration,
+so changing the page list leaves existing account registrations intact.
+
+Compose mounts the file read-only. To apply edits to a running demo,
+recreate just the Console from the repository root using the same Compose
+project and settings.
+
+```sh
+docker compose -f devops/docker/compose/provider-demo/compose.yaml up -d --no-deps --force-recreate --wait console
+```
+
+| Module | Available on | Enables |
+| --- | --- | --- |
+| `board` | [Console connected to Board](../../../../docs/how-to/board/deploy-the-console.md) | Issue UI and channel inspector |
+| `provider-settings` | Console | Sign-in, provider connections and model tests |
+| `gateway` | Compose Console | Listener status page and probe |
+| `worker-access` | Compose Console | Worker grants and revocation |
+| `request-history` | Compose Console | Account ledgers, traces and worker activity |
+| `setup` | Compose Console | Setup page |
+| `sample-dashboard` | Compose Console | Sample projects, providers, environments, schedules, sources, keys and secrets |
+
+Console modules require `provider-settings` because that page handles sign-in
+and the return from the identity provider. Listing `board` alone leaves the
+Console off. Unknown names, repeated entries and malformed input stop startup.
+The authenticated `GET /api/capabilities` endpoint lists only the modules
+supported and enabled on that server. The backend checks each operation
+against the caller's permissions. Disabling a page does not revoke grants,
+disconnect accounts or stop workers. Revoke access explicitly before
+removing the controls if you also want a worker to stop.
+
+Check the private Console HTTPS listener directly over HTTP/1.1 or HTTP/2.
+`GET /-/liveness` and `GET /-/readiness` return `200` without a body or
+login, even with every page disabled. Readiness changes to `503` before
+in-flight requests finish during shutdown. Compose checks readiness against
+the configured localhost certificate. These checks make no provider requests
+and do not verify a connected account. If you put a proxy in front of the
+Console, return 404 at the edge for `/-/` and `/grpc.health.v1.Health/`.
+
+The separate `serve-provider-console` relay serves the same HTTP probes on
+its loopback port. Readiness stays at `503` during identity setup. Connect
+clients can also use `grpc.health.v1.Health` on that port. Both `Check` and
+`Watch` accept `liveness`, `readiness` and the empty name (readiness).
+
 ### Check the listener in the local Console
 
-From the repository root, start the Console development server on the
-gateway machine.
+Enable `provider-settings` and `gateway` in [dashboard.toml](#select-dashboard-modules)
+and start the [Compose demo](#run-the-provider-demo-with-docker-compose).
+For development redirects, run the following on the gateway machine.
 
 ```sh
 cd tsworkspace/apps/console
@@ -296,14 +449,14 @@ The LLM Gateway dashboard probes the configured listener through the Console
 server. Set `TROGONAI_LLM_GATEWAY_PORT` before starting the Compose Console
 when the listener uses another port. The probe sends only `HEAD /api/hello`,
 uses no provider credentials and makes no model calls. The **Console demo**
-route uses sample data and remains available only after Console
-authentication.
+route requires `sample-dashboard` and a valid Console session.
 
 ### Run the provider demo with Docker Compose
 
 Start Docker with Compose v2.17 or newer. Install the workspace's Node dependencies
 and set up a trusted `mkcert` development CA. Use a trusted, single-user computer.
-From the repository root, run
+Save the [dashboard configuration](#select-dashboard-modules) above, then
+run the following from the repository root.
 
 ```sh
 mise run provider-demo:up
@@ -633,6 +786,7 @@ A previous Console that held its own grant requires one reconnect.
 
 ### Resume local sign-ins after a restart
 
+Keep the same `dashboard.toml` as the initial deployment.
 From the repository root, run
 
 ```sh
@@ -717,8 +871,9 @@ hyphens up to 48 characters. Use `display_name` for the name you want
 people to see, such as `Acme AI Staging`.
 
 Give each deployment a distinct Compose project name to keep its volumes
-separate. From the repository root, set both variables in the shell you use
-for all demo commands, including shutdown and reset.
+separate. Keep the same project and settings file for all demo commands,
+including shutdown and reset. For Provider Settings alone, set
+`enabled = ["provider-settings"]` in [dashboard.toml](#select-dashboard-modules).
 
 ```sh
 export COMPOSE_PROJECT_NAME=trogonai-provider-demo-acme-staging
@@ -965,7 +1120,8 @@ Console relay. Sign-in still requires a configured issuer, tenant and
 1. In a separate terminal with a trusted local `mkcert` CA, run the managed
    Console from the repository root. It checks the relay origin and that the
    relay loaded a provider policy. Keep `POST /internal/provider-ready` on
-   loopback and exclude it from the public proxy.
+   loopback and exclude it from the public proxy. Enable `provider-settings`
+   in [dashboard.toml](#select-dashboard-modules) for either certificate option.
 
    ```sh
    cd tsworkspace/apps/console
@@ -999,6 +1155,34 @@ WebSocket gateway origin if the terminal is served elsewhere. Both are
 optional, take an origin with no path, and allow plain `http` only for loopback
 and in-cluster service names. Without a Board upstream, the Console server
 serves only Provider Settings.
+
+With direct OIDC, the Console server calls Board with the signed-in person's
+ID token, which the relay holds and the page never sees. Its audience is the
+Console client ID, so add that ID to `BOARD_OIDC_ACCEPTED_AUDIENCES` on Board.
+Board then resolves the person to the same caller as its own sign-in: same
+issuer, subject and tenant. When nobody is signed in, or the token has expired
+or Board refuses it, the Board pages ask the person to sign in to the Console
+again, which returns them to the page they were on.
+
+The Board terminal in this mode is off until you set
+`TROGONAI_SANDBOX_API_KEY_FILE` to the absolute path of a file holding the
+sandbox gateway API key. The Console server then opens a short sandbox session
+for each signed-in person and closes the socket when that session or the
+person's token expires, whichever comes first. Anyone signed in to the Console
+can open it, so set it only where Console sign-in already limits who reaches
+the sandbox.
+
+The Console does not request an access token for Board. The relay session
+lasts at most an hour and ends with the ID token, so a refreshed access token
+would not keep a person signed in for longer, and refreshing needs the
+`offline_access` scope and a stored refresh token. Revisit this if Console
+sessions grow longer than the issuer's token lifetime.
+
+For local development against a Board that verifies tokens itself, set
+`TROGONAI_BOARD_TOKEN_ENTRY=local-development` instead of
+`TROGONAI_BOARD_DEV_TOKEN`. The Board pages then ask for an access token, which
+the local server keeps in memory behind an HttpOnly cookie until the person
+forgets it or Board refuses it.
 
 ## Route Claude CLI through Model Access
 
@@ -1155,10 +1339,12 @@ Settings. Keep the key in custody throughout this workflow.
 
 ### Set up Amazon Bedrock in Provider Settings
 
-The managed Session route accepts one text prompt for Amazon Nova Micro
-(`amazon.nova-micro-v1:0`) through Converse in `us-east-1`. The
-[AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html)
-distinguishes in-region inference from geographic inference. This route
+The managed Session route accepts one text prompt for Amazon Nova Micro, Nova
+Lite or Nova Pro (`amazon.nova-micro-v1:0`, `amazon.nova-lite-v1:0` or
+`amazon.nova-pro-v1:0`) through Converse in `us-east-1`. The [Nova Micro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html),
+[Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html)
+and [Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html)
+model cards distinguish in-region inference from geographic inference. This route
 does not send requests to a cross-region inference profile.
 
 1. If the project already has an enrolled Bedrock key for this endpoint,
@@ -1220,6 +1406,32 @@ does not send requests to a cross-region inference profile.
    `bedrock/amazon.nova-micro-v1:0`. Verify a caller without a grant cannot
    dispatch. The operator's streaming `model-request` command only accepts
    OpenAI Responses.
+
+#### Use InvokeModel instead of Converse
+
+The same Nova Micro model is also reachable through
+[InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html).
+It is a separate connection with its own validation, activation and Session
+grant. A Converse approval, receipt or grant does not admit it.
+
+- Set `endpoint = "bedrock-us-east-1-invoke-model"` in the `[[registrations]]`
+  and `[[validations]]` rows.
+- Enroll the key with `--endpoint bedrock-us-east-1`. Both APIs use the same
+  host and the same
+  [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html)
+  bearer authorization.
+- Pin the InvokeModel driver in the plan.
+- Replace the Converse `[[registrations]]` row, or enroll a second key under its
+  own `secret_ref`. The registration file fails to load when one person and
+  project repeat a reference.
+- The role or user behind the key needs `bedrock:InvokeModel`.
+
+The request body is the Nova
+[`messages-v1` schema](https://docs.aws.amazon.com/nova/latest/userguide/using-invoke-api.html).
+InvokeModel bodies differ between model families, so no other model is admitted.
+AWS access keys, SigV4 signing and workload identity are not implemented for
+either API. The operator's streaming `model-request` command refuses both,
+because they reply with one finite JSON document.
 
 ### Enroll a new OpenAI key
 
@@ -1692,6 +1904,7 @@ trogon-provider-gateway serve-provider-console \
    for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
    keep the provider policy and workers from the
    [direct setup](#serve-signed-in-provider-settings-locally).
+   Enable `provider-settings` in [dashboard.toml](#select-dashboard-modules).
    Start the web listener with `pnpm run serve:settings` using the certificate
    and key file settings from that guide.
 3. Preserve the public Host and the original Origin. Strip incoming credentials
@@ -2238,8 +2451,9 @@ still apply.
    the live route after policy lookup.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
    Convert the request once. For Bedrock, the host uses the canonical
-   Converse request with a single user text block and
-   `inferenceConfig.maxTokens` set to 4096. The proof includes the exact
+   request of the pinned API with a single user text block and
+   `inferenceConfig.maxTokens` set to 4096. InvokeModel adds
+   `schemaVersion: "messages-v1"`. The proof names the API and includes the exact
    regional URI, including the model path. For Responses, use exactly
    the pinned `model`, nonempty string `input`, `stream: true`, `store: false`
    and `max_output_tokens: 4096`. The decoded `input` must match the exact
@@ -2257,7 +2471,7 @@ still apply.
    `admit`. Calling it separately consumes the invocation ID. Reuse the
    original ID across redeliveries. Never restart an earlier turn on a
    replacement attempt when the outcome is uncertain.
-1. Pass `PrimaryStream::chunk()` to the approved driver. Converse buffers up
+1. Pass `PrimaryStream::chunk()` to the approved driver. Both Bedrock APIs buffer up
    to 512 KiB and requires one complete assistant text block, `end_turn`
    and consistent token usage. Responses requires a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
@@ -2272,14 +2486,14 @@ or a new grant cannot reuse the ID. An unconfirmed claim stops dispatch.
 An existing claim cannot tell you whether the provider received the request.
 
 Dispatch checks the current Session, provider and leases, pins public DNS
-results for the approved regional Converse or Responses URL, then resolves the active
+results for the approved regional Bedrock or Responses URL, then resolves the active
 binding again. Custody must release the exact validated key and version with
 the invocation UUID as the audit correlation ID. After release the service
 rechecks the Session and provider before sending the signed bytes. These
 history reads cannot make a network write atomic with revocation. The
 transport checks the credential hold and both leases on outbound writes.
 It rejects redirects. HTTP 200 must carry one content type matching the route,
-`application/json` for Converse or `text/event-stream` for Responses.
+`application/json` for Bedrock or `text/event-stream` for Responses.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
 The service can revoke it earlier with `revoke()`. Expiry and withdrawal
@@ -2391,10 +2605,14 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    stream cancels local reads. Never retry uncertain delivery automatically.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
-   and output token counts. A failed write yields `OutcomeUnknown`.
+   and output token counts. It first rechecks the Session and the provider
+   connection. A disconnect during the reply yields `OutcomeUnknown` and
+   nothing is sealed. If that check is unavailable, a stored-key reply is not
+   sent to the Session and is sealed for recovery only when the journal write
+   succeeds. A failed write yields `OutcomeUnknown`.
    Call `reconcile_completion()` on the retained backend to retry
    persistence of its original command. This can also retry an interrupted
-   journal write.
+   journal write. It rechecks access and refuses after a disconnect.
 1. After a restart, check the authenticated Session outcome first. If the
    same generation is still pending, issue a fresh grant for the original
    attempt, reader and audience. Bind the same turn and writer, then call
@@ -2518,9 +2736,9 @@ completion, body failures and cancellation. Completion logs carry the request's
 trace and span identifiers. Raw paths, query strings, request bodies,
 authorization and arbitrary headers are excluded.
 
-Every path under `/-/` bypasses request spans, completion logs and duration
-metrics, including unknown operational paths. The existing endpoint responses
-are unchanged. SIGTERM drains requests before the shared providers flush.
+Every path under `/-/` or `/grpc.health.v1.Health/` bypasses request spans,
+completion logs and duration metrics, including unknown operational paths.
+SIGTERM drains requests before the shared providers flush.
 
 
 ## Container image

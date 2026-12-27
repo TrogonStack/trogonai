@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::{EgressRulesError, ProxyUidWorkloadError, VolumeCacheError};
+use crate::{EgressRulesError, ProxyUidWorkloadError, VaultBindingError, VolumeCacheError};
 
 /// Failures of the Docker engine adapter and the local Docker provider.
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +110,10 @@ pub enum DockerError {
         #[source]
         source: std::io::Error,
     },
+    #[error("image {image} is named by its local content identity and is not on this daemon; no registry can serve it")]
+    LocalImageAbsent { image: String },
+    #[error("the daemon reported no image identity for {image}")]
+    ImageIdentityMissing { image: String },
     /// A multi-step operation failed; `source` is the underlying cause.
     #[error("{operation}")]
     Stage {
@@ -119,6 +123,8 @@ pub enum DockerError {
     },
     #[error(transparent)]
     ProxyUidWorkload(#[from] ProxyUidWorkloadError),
+    #[error(transparent)]
+    VaultBinding(#[from] VaultBindingError),
     #[error(transparent)]
     VolumeCache(#[from] VolumeCacheError),
 }

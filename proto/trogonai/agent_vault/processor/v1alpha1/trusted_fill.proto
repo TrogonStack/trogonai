@@ -1,0 +1,135 @@
+edition = "2024";
+
+package trogonai.agent_vault.processor.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/contact_address.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_failure_reason.proto";
+
+// Asks a trusted-fill worker to sign in to a website with a stored login. The
+// worker resolves `secret_ref` against the Secret Store itself, so the request
+// holds no password. `username` is the login identifier from the item profile;
+// it is not a secret.
+message TrustedFillSignInRequest {
+  string secret_ref = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string username = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 512
+    }
+  ];
+  string website = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 2048
+    }
+  ];
+  // Names the agent's browser session. The worker maps it to the page it may
+  // drive; a session it does not know is refused before anything is typed.
+  string session_id = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Names this sign-in. A repeat of the same sign-in, after a crash between
+  // the claim and the outcome, carries the same key; the worker types once per
+  // key and answers a repeat with the recorded outcome.
+  string idempotency_key = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The version of the item's secret to sign in with. The reference carries
+  // none, and the Secret Store reads an exact version.
+  uint32 secret_version = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {gte: 1}
+  ];
+  // The origin (scheme, host and port, such as `https://login.example.com`)
+  // the page must be on before anything is typed. Empty means
+  // `https://<website>`. When set, its host must be `website`.
+  string allowed_origin = 7 [(buf.validate.field).string = {max_len: 2048}];
+}
+
+// Asks a trusted-fill worker to fill a contact form with the item profile's
+// contact fields. Contact fields are personal data but not secrets. The
+// request names the fields to fill by carrying them: a field that is absent or
+// empty is left alone, and at least one must be present. The worker types each
+// value only after the page is on `allowed_origin`, into the fields the page
+// marks with the standard autocomplete tokens (`name`, `email`, `tel`,
+// `address-line1` to `address-line3`, `address-level2`, `address-level1`,
+// `postal-code`, `country` or `country-name`), and presses Enter only when
+// `submit` is true.
+message TrustedFillContactRequest {
+  string full_name = 1;
+  string email = 2;
+  string phone = 3;
+  reserved 4;
+  reserved address;
+  // Names the agent's browser session, as in the sign-in request.
+  string session_id = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Names this fill. The worker types once per key and answers a repeat with
+  // the recorded outcome.
+  string idempotency_key = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The origin (scheme, host and port, such as `https://shop.example.com`) the
+  // page must be on before anything is typed. A contact item names no website,
+  // so there is no default: a request without one is refused.
+  string allowed_origin = 7 [(buf.validate.field).string = {max_len: 2048}];
+  // Presses Enter in the last field after filling. Absent or false leaves the
+  // form unsubmitted.
+  bool submit = 8;
+  // The postal address parts to fill; an empty part is left alone.
+  trogonai.agent_vault.types.v1alpha1.ContactAddress postal_address = 9;
+}
+
+// One request to the trusted-fill worker subject. It never carries a password,
+// a card number or an environment value.
+message TrustedFillRequest {
+  oneof action {
+    TrustedFillSignInRequest sign_in = 1;
+    TrustedFillContactRequest fill_contact = 2;
+  }
+}
+
+message TrustedFillDone {}
+
+message TrustedFillFailed {
+  trogonai.agent_vault.types.v1alpha1.VaultUseFailureReason reason = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+message TrustedFillReply {
+  oneof outcome {
+    TrustedFillDone done = 1;
+    TrustedFillFailed failed = 2;
+  }
+}

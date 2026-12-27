@@ -98,6 +98,7 @@ async fn nats_queries_show_the_owners_projected_times_and_hide_other_schedules()
     refused(foreign, Code::NOT_FOUND);
     refused(missing, Code::NOT_FOUND);
     refused(get(&client, "invalid".into()).await, Code::INVALID_ARGUMENT);
+    refused(get(&client, alice.storage_key()).await, Code::INVALID_ARGUMENT);
     refused(
         client.request(LIST, vec![0xff].into()).await.unwrap(),
         Code::INVALID_ARGUMENT,

@@ -44,7 +44,7 @@ use uuid::Uuid;
 use super::client::{
     ConnectionResolver, FileImportClient, FilesStatusError, NatsFileImportClient, is_terminal_failure,
 };
-use super::constants::{BOARD_TRIGGER_CONSUMER, FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
+use super::constants::{BOARD_TRIGGER_CONSUMER, EVENT_POLL, FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
 use super::index::{FloorWrite, IndexKey};
 use super::{AttachmentImports, AttachmentSettle, is_decisive, provider_source};
 use crate::Store;
@@ -373,7 +373,7 @@ async fn harness() -> (Server, Store, Caller, AttachmentImports, FakeFiles) {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let who = caller();
     for board in [BOARD, OTHER_BOARD] {
         store
@@ -436,7 +436,7 @@ fn availability(attachment: &Attachment) -> AttachmentAvailability {
 }
 
 async fn drain_triggers(imports: &AttachmentImports) {
-    imports.drain_board_events().await.unwrap();
+    imports.drain_board_events(EVENT_POLL).await.unwrap();
     for board in [BOARD, OTHER_BOARD] {
         imports.gc_board(board).await.unwrap();
     }
@@ -909,15 +909,15 @@ async fn a_routed_board_store_keeps_the_tenant_identity() {
     let tenant = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let routed = tenant
         .with_board_routes([(OTHER_BOARD.to_owned(), server.jetstream().await)])
         .unwrap();
 
     let scoped = routed.scoped_to_board(OTHER_BOARD).await.unwrap();
 
-    assert_eq!(scoped.tenant_id(), "tenant-a");
-    assert_eq!(scoped.tenant_store().tenant_id(), "tenant-a");
+    assert_eq!(scoped.parent(), "tenant-a");
+    assert_eq!(scoped.tenant_store().parent(), "tenant-a");
 }
 
 #[tokio::test]
@@ -926,7 +926,7 @@ async fn a_peer_routed_board_does_not_start_import_processing() {
     let tenant = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let routed = tenant
         .with_board_routes([(OTHER_BOARD.to_owned(), server.jetstream().await)])
         .unwrap();
@@ -1203,7 +1203,7 @@ async fn a_files_outcome_event_wakes_the_process_manager_without_supplying_the_o
         &requester(BOARD, ATTACHMENT),
         response(&import_id, 1, stored_status()),
     );
-    imports.wake().await.unwrap();
+    imports.wake(EVENT_POLL).await.unwrap();
     assert_eq!(
         availability(&attachment_of(
             &store.thread_state(BOARD, THREAD).await.unwrap(),
@@ -1379,7 +1379,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
     let files_server = FilesServer::bind(js.client().clone(), host).await.unwrap();
     tokio::spawn(files_server.run(std::future::pending::<()>()));
 
-    let store = Store::open(js.clone()).await.unwrap().with_tenant_id("tenant-a");
+    let store = Store::open(js.clone()).await.unwrap().with_parent("tenant-a");
     let who = caller();
     store
         .mutate_board(BOARD, &who, BoardAction::Create { name: "Files".into() })

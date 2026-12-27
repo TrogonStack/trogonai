@@ -5,8 +5,8 @@
 1. Enable `BOARD_SUPERVISION_WRITES=true` and `BOARD_LIVE_RUN_DETAILS=true`
    on Board. The latter retains detailed worker metadata in task history.
    Check the channel audience before opting in.
-1. Serve the inspector over HTTPS. Route same-origin `/v1/ws` through your
-   authenticated edge proxy to the sandbox WebSocket gateway that owns the
+1. Serve the Console, whose **Channels** view holds the inspector, over HTTPS.
+   Route same-origin `/v1/ws` through your authenticated edge proxy to the sandbox WebSocket gateway that owns the
    terminal. With multiple replicas, route both devices to that instance.
    If it stops, follow the [gateway recovery procedure](../../../../docs/how-to/sandbox/open-an-interactive-terminal.md#recover-after-a-gateway-restart)
    before resuming on another replica.

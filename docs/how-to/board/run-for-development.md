@@ -79,6 +79,8 @@ Board uses these ID prefixes. For example, a board ID looks like
 | Workflow step | `wfs_` |
 | Triage entry | `tre_` |
 | Issue suggestion | `sug_` |
+| Tenant issue type or field | `def_` |
+| Tenant select option | `opt_` |
 | Message attachment | `att_` |
 
 A thread's first message has the thread ID. You can look up a thread by a
@@ -93,3 +95,9 @@ The ULID uses lowercase Crockford base32
 character is `0` to `7`. The CLI generates a board ID when you create a board
 without supplying one. Use the `threadId` field on a task or issue to
 open its discussion. Use the task ID to change a task or declare a dependency.
+
+Use `board issues definitions create <FILE>` with a protobuf JSON
+`TenantIssueDefinition`. The CLI generates IDs for the definition and any
+select options that omit them. Keep the returned IDs when renaming a type,
+field or option. Use `board issues definitions save <ID> <FILE> --if-revision <REVISION>`
+for edits. Supply a new `opt_` ID for each new option on an edit.

@@ -8,14 +8,15 @@ use bollard::container::{CreateCheckpointOptions, ListCheckpointsOptions};
 use bollard::models::{ContainerConfig, ContainerCreateBody, ContainerStateStatusEnum, HostConfig, PortBinding};
 use bollard::query_parameters::{
     CommitContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectContainerOptions,
-    KillContainerOptions, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
-    WaitContainerOptions,
+    KillContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions, WaitContainerOptions,
 };
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
 use trogon_sandbox_contract::GuestRuntime;
-use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, is_removal_in_progress};
+use trogon_std::docker::{
+    TEST_LIFELINE_LABEL, is_missing_container, is_removal_in_progress, list_by_state, list_by_state_until,
+};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::BoundedDocker;
@@ -46,6 +47,25 @@ where
     T: Clone,
 {
     if items.is_empty() { None } else { Some(items.to_vec()) }
+}
+
+fn label_filters(labels: &[(&str, &str)]) -> HashMap<String, Vec<String>> {
+    let wanted = labels.iter().map(|(key, value)| format!("{key}={value}")).collect();
+    HashMap::from([("label".to_string(), wanted)])
+}
+
+fn matching_container_ids(labels: &[(&str, &str)], listed: Vec<bollard::models::ContainerSummary>) -> Vec<String> {
+    listed
+        .into_iter()
+        .filter(|c| {
+            c.labels.as_ref().is_some_and(|carried| {
+                labels
+                    .iter()
+                    .all(|(key, value)| carried.get(*key).is_some_and(|v| v == value))
+            })
+        })
+        .filter_map(|c| c.id)
+        .collect()
 }
 
 /// Collects a streamed response body, failing once `idle` passes without a chunk.
@@ -357,19 +377,34 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        if self.image_identity(image).await?.is_some() {
+            return Ok(());
+        }
+        if crate::image_ref::is_content_identity(image) {
+            // A local content identity names no repository, so asking a registry to
+            // pull it could only ever fetch a name that does not exist. Fail instead:
+            // the caller that pinned the image by identity must provide it locally.
+            return Err(DockerError::LocalImageAbsent {
+                image: image.to_owned(),
+            });
+        }
+        // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
+        // its own registry mirror and credentials.
+        let options = CreateImageOptionsBuilder::default().from_image(image).build();
+        let mut stream = std::pin::pin!(self.client.create_image(Some(options), None, None));
+        let idle = self.client.timeout();
+        while let Some(progress) = next_within_idle(&mut stream, "create_image pull", idle).await? {
+            progress.map_err(DockerError::api("create_image pull"))?;
+        }
+        Ok(())
+    }
+
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
         match self.client.bounded_inspect_image(image).await {
-            Ok(_) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
-                // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
-                // its own registry mirror and credentials.
-                let options = CreateImageOptionsBuilder::default().from_image(image).build();
-                let mut stream = std::pin::pin!(self.client.create_image(Some(options), None, None));
-                let idle = self.client.timeout();
-                while let Some(progress) = next_within_idle(&mut stream, "create_image pull", idle).await? {
-                    progress.map_err(DockerError::api("create_image pull"))?;
-                }
-                Ok(())
-            }
+            Ok(inspect) => inspect.id.map(Some).ok_or_else(|| DockerError::ImageIdentityMissing {
+                image: image.to_owned(),
+            }),
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(None),
             Err(error) => Err(DockerError::api("inspect_image")(error)),
         }
     }
@@ -419,28 +454,26 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
-        let wanted = labels.iter().map(|(key, value)| format!("{key}={value}")).collect();
-        let filters = HashMap::from([("label".to_string(), wanted)]);
-        let options = ListContainersOptionsBuilder::default()
-            .all(true)
-            .filters(&filters)
-            .build();
-        let listed = self
-            .client
-            .bounded_list_containers(Some(options))
+        let filters = label_filters(labels);
+        // One state at a time, so a container stuck in `removing` cannot fail the listing; see [`list_by_state`].
+        let listed = list_by_state(&filters, |options| self.client.bounded_list_containers(options))
             .await
             .map_err(DockerError::api("list_containers"))?;
-        Ok(listed
-            .into_iter()
-            .filter(|c| {
-                c.labels.as_ref().is_some_and(|carried| {
-                    labels
-                        .iter()
-                        .all(|(key, value)| carried.get(*key).is_some_and(|v| v == value))
-                })
-            })
-            .filter_map(|c| c.id)
-            .collect())
+        Ok(matching_container_ids(labels, listed))
+    }
+
+    async fn list_by_labels_until(
+        &self,
+        labels: &[(&str, &str)],
+        deadline: tokio::time::Instant,
+    ) -> Result<Vec<String>, DockerError> {
+        let filters = label_filters(labels);
+        let listed = list_by_state_until(deadline, &filters, |options| {
+            self.client.bounded_list_containers(options)
+        })
+        .await
+        .map_err(DockerError::api("list_containers"))?;
+        Ok(matching_container_ids(labels, listed))
     }
 
     async fn remove(&self, container_id: &str) -> Result<(), DockerError> {

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import { ChatGPTConnection } from './chatgpt-connection';
 import { testPlan } from './chatgpt-plan';
 
@@ -54,7 +56,7 @@ async function start() {
     .mockResolvedValueOnce(Response.json(active))
     .mockResolvedValueOnce(new Response(stream, { headers }));
   vi.stubGlobal('fetch', fetch);
-  const view = render(<ChatGPTConnection />);
+  const view = render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Send test prompt' }));
   const push = async (frame: string) => act(async () => source.enqueue(encode(frame)));
   const close = async () => act(async () => source.close());
@@ -82,7 +84,7 @@ it('shows provisional text as plain text, then replaces it with the final answer
   await close();
   expect(screen.getByText(answer.text)).toBeVisible();
   expect(screen.queryByText(/Hello/)).toBeNull();
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent('2 output tokens');
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent('2 output tokens');
   expect(screen.getByRole('button', { name: 'Send test prompt' })).toBeEnabled();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
@@ -95,7 +97,7 @@ it('shows a terminal quota failure and discards provisional text without replayi
   await close();
   expect(screen.queryByText('Provisional')).toBeNull();
   expect(screen.getByRole('alert')).toHaveTextContent(/quota/i);
-  expect(screen.getByRole('region', { name: 'Request traces' })).toHaveTextContent('HTTP 200');
+  expect(await screen.findByRole('region', { name: 'Request traces' })).toHaveTextContent('HTTP 200');
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
@@ -142,7 +144,7 @@ it('ignores a late reply after stopping before the stream opens and sending anot
     .mockReturnValueOnce(first)
     .mockResolvedValueOnce(new Response(completed, { headers }));
   vi.stubGlobal('fetch', fetch);
-  render(<ChatGPTConnection />);
+  render(withFeatures(<ChatGPTConnection />, 'request-history'));
   fireEvent.click(await screen.findByRole('button', { name: 'Send test prompt' }));
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   fireEvent.click(screen.getByRole('button', { name: 'Send test prompt' }));

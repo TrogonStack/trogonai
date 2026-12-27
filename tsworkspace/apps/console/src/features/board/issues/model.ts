@@ -107,6 +107,15 @@ export function textField(value: string): board.IssueField {
 export function numberField(value: number): board.IssueField {
   return create(board.IssueFieldSchema, { value: { case: 'number', value } });
 }
+// A field date is a real calendar day written YYYY-MM-DD, the same rule the Board service applies.
+export function validDate(text: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day;
+}
 export function dateField(value: string): board.IssueField {
   return create(board.IssueFieldSchema, { value: { case: 'date', value } });
 }
@@ -161,6 +170,8 @@ export interface Lane {
 }
 
 export interface LaneContext {
+  // Issues hold board field values under the field name, while the swimlane names the field by its id.
+  readonly boardFieldName?: string;
   readonly boardFieldOrder?: readonly string[];
   readonly tenantFieldOrder?: readonly string[];
   readonly tenantOptionNames?: ReadonlyMap<string, string>;
@@ -168,7 +179,7 @@ export interface LaneContext {
 
 const EMPTY = '\u0000';
 
-function laneKeys(issue: Issue, swimlane: Swimlane): string[] {
+function laneKeys(issue: Issue, swimlane: Swimlane, context: LaneContext): string[] {
   switch (swimlane.kind) {
     case 'none':
       return [''];
@@ -180,8 +191,15 @@ function laneKeys(issue: Issue, swimlane: Swimlane): string[] {
       return [issue.channel || EMPTY];
     case 'boardField':
     case 'tenantField': {
+      const key = swimlane.kind === 'boardField' ? context.boardFieldName : swimlane.id;
       const source = swimlane.kind === 'boardField' ? issue.fields : issue.tenantFields;
-      const selected = fieldValue(source[swimlane.id]);
+      // The server projects the shared options this reader may see; prefer them over the raw value.
+      const projected = swimlane.kind === 'tenantField' ? issue.tenantSelectedOptions[swimlane.id]?.options : undefined;
+      const selected = projected?.length
+        ? projected.map((option) => option.id)
+        : key === undefined
+          ? undefined
+          : fieldValue(source[key]);
       return Array.isArray(selected) && selected.length > 0 ? selected : [EMPTY];
     }
   }
@@ -200,7 +218,7 @@ export function groupLanes(issues: readonly Issue[], swimlane: Swimlane, context
   if (swimlane.kind === 'none') return [{ key: '', title: '', issues }];
   const groups = new Map<string, Issue[]>();
   for (const issue of issues) {
-    for (const key of laneKeys(issue, swimlane)) {
+    for (const key of laneKeys(issue, swimlane, context)) {
       const bucket = groups.get(key) ?? [];
       bucket.push(issue);
       groups.set(key, bucket);

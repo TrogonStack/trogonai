@@ -1,11 +1,12 @@
 use super::*;
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::CreateContainerOptionsBuilder;
 use futures::TryStreamExt;
 use serde_json::json;
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
+use trogon_nats::test_support::kill_then_remove;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchTarget, LeaseEpoch, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderKind,
     ProviderLease, SandboxId, SandboxSpec,
@@ -165,10 +166,7 @@ async fn docker_reconciles_slots_only_after_exact_containers_are_removed() -> cr
         let slots = Arc::new(WorkspaceSlots::open(
             &config_file, &state_dir, request.tenant.clone(), owner.clone(), ledger.worker_id().clone(), &docker,
         ).await?);
-        docker.remove_container(
-            &earlier.id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).build()),
-        ).await?;
+        kill_then_remove(&docker, &earlier.id).await?;
         slots.reconcile(&docker, &engine, &ledger, true).await?;
         ensure!(pool.status()?[0].status == SlotStatus::Free, "recovered attempt did not return the slot after confirmed Docker removal");
         ensure!(slots.journal.records()?.is_empty(), "retired reservation remained in the journal");

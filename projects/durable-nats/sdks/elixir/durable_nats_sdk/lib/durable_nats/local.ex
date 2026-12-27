@@ -76,6 +76,8 @@ defmodule DurableNats.Local do
   @default_max_callbacks 1_000
   @default_max_operation_log 1_000
   @default_max_runs 1_000
+  @journal_limit 32
+  @journal_reply_bytes 128 * 1024
 
   @operation_capabilities %{
     "object.get" => :object_state,
@@ -542,7 +544,7 @@ defmodule DurableNats.Local do
   defp dispatch(state, "promise.get", data) do
     with {:ok, id} <- required_id(data, "promise.get") do
       case Map.fetch(state.promises, id) do
-        {:ok, promise} -> {:ok, %{promise: promise}, state}
+        {:ok, promise} -> journal_reply(state, id, promise, value(data, "journalLimit") || 0)
         :error -> {:error, {404, "promise.get", "not found"}, state}
       end
     else
@@ -1545,6 +1547,42 @@ defmodule DurableNats.Local do
 
   defp clamp_limit(value) when is_integer(value) and value > 0, do: min(value, 1_000)
   defp clamp_limit(_value), do: 100
+
+  defp journal_reply(state, id, promise, limit)
+       when is_integer(limit) and limit >= 0 and limit <= @journal_limit do
+    reply = %{promise: promise}
+
+    case journal_tail(state, id, limit, reply) do
+      [] -> {:ok, reply, state}
+      tail -> {:ok, Map.put(reply, :journal_tail, tail), state}
+    end
+  end
+
+  defp journal_reply(state, _id, _promise, _limit),
+    do: {:error, {400, "promise.get", "invalid journal limit"}, state}
+
+  defp journal_tail(state, id, limit, reply) do
+    with [_, parent, suffix] <- Regex.run(~r/\A(.+)\/(0|[1-9][0-9]*)\z/s, id),
+         true <- limit > 1 do
+      start = String.to_integer(suffix)
+
+      wrapper_bytes = byte_size(Jason.encode!(%{journal_tail: []})) + 1
+      (start + 1)..(start + limit - 1)
+      |> Enum.reduce_while({[], byte_size(Jason.encode!(reply)) + wrapper_bytes}, fn seq, {tail, size} ->
+        with {:ok, child} <- Map.fetch(state.promises, "#{parent}/#{seq}"),
+             size = size + byte_size(Jason.encode!(child)) + 1,
+             true <- size <= @journal_reply_bytes do
+          {:cont, {[child | tail], size}}
+        else
+          _ -> {:halt, {tail, size}}
+        end
+      end)
+      |> elem(0)
+      |> Enum.reverse()
+    else
+      _ -> []
+    end
+  end
 
   defp value(map, key) when is_map(map) do
     Map.get(map, key, Map.get(map, String.to_atom(key), nil))

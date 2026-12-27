@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { SpanExporter } from '@opentelemetry/sdk-trace';
 import { z } from 'zod';
 
 import { deploymentKey, deploymentSchema, type PlanDeployment } from '../plan-deployment.ts';
+import type { ConsoleRequest, ConsoleResponse } from './console-http.ts';
 import { sessionCookie } from './console-sign-in.ts';
 import type { ManagedLocal } from './managed-local.ts';
 import { planModels, PlanRequestError, planTurn, readJson } from './plan-responses.ts';
@@ -71,11 +71,11 @@ type History = {
   connection?: Connection;
 };
 
-function json(res: ServerResponse, code: number, data: object) {
+function json(res: ConsoleResponse, code: number, data: object) {
   res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
 }
 
-function event(res: ServerResponse, name: 'delta' | 'completed' | 'error', data: object) {
+function event(res: ConsoleResponse, name: 'delta' | 'completed' | 'error', data: object) {
   if (!res.headersSent)
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -198,7 +198,7 @@ export function planConsole(
     connection.catalog = { models: [], modelError: kind === 'incomplete' ? 'unavailable' : kind };
   }
 
-  async function control(path: string, body: string, cookie: string, key: string, res: ServerResponse) {
+  async function control(path: string, body: string, cookie: string, key: string, res: ConsoleResponse) {
     // Disconnect answers once its cleanup is done. That can wait 5 seconds for the broker to stop and
     // 10 seconds for each of two credential store calls. Cleanup goes on after this deadline.
     const deadline = AbortSignal.timeout(path === '/auth/chatgpt/disconnect' ? 45_000 : 12_000);
@@ -250,7 +250,7 @@ export function planConsole(
     body: string,
     cookie: string,
     model: string,
-    res: ServerResponse,
+    res: ConsoleResponse,
     streaming: boolean,
   ) {
     if (connection.busy) return json(res, 409, { error: 'busy' });
@@ -305,7 +305,7 @@ export function planConsole(
     }
   }
 
-  async function route(req: IncomingMessage, res: ServerResponse, body: string) {
+  async function route(req: ConsoleRequest, res: ConsoleResponse, body: string, showHistory: boolean) {
     const path = req.url ?? '';
     if (req.method !== 'POST' || !Object.hasOwn(fields, path)) return res.writeHead(404).end();
     const params = new URLSearchParams(body);
@@ -374,7 +374,7 @@ export function planConsole(
           history.failures.failed(state.error, history.startedAt ?? Date.now());
         history.lastError = state.error;
         history.startedAt = undefined;
-        return json(res, 200, { ...state, deployment, traces: history.failures.recent });
+        return json(res, 200, { ...state, deployment, traces: showHistory ? history.failures.recent : [] });
       }
       if (!checking && state.connectionId !== connectionId) return json(res, 409, { error: 'reconnect' });
       if (history.connection?.id !== state.connectionId) {
@@ -415,7 +415,7 @@ export function planConsole(
           intent: 'reconnect',
           error: 'expired',
           deployment,
-          traces: connection.traces.recent,
+          traces: showHistory ? connection.traces.recent : [],
         });
       }
     }
@@ -426,7 +426,7 @@ export function planConsole(
         deployment,
         connectionId: connection.id,
         ...connection.catalog,
-        traces: connection.traces.recent,
+        traces: showHistory ? connection.traces.recent : [],
       });
     // Discovery can outlive the initiating tab on a cold Console.
     if (res.destroyed || shutdown.signal.aborted) return;
@@ -437,9 +437,9 @@ export function planConsole(
 
   return {
     forget,
-    async handle(req: IncomingMessage, res: ServerResponse, body: string) {
+    async handle(req: ConsoleRequest, res: ConsoleResponse, body: string, showHistory: boolean) {
       try {
-        await route(req, res, body);
+        await route(req, res, body, showHistory);
       } catch (error) {
         if (res.destroyed) return;
         if (res.headersSent) return res.destroy();

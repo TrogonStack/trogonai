@@ -374,7 +374,7 @@ pub fn stream_event_with_headers(
     let content = event.encode().expect("schedule event encodes");
     let r#type = event.event_type().expect("schedule event has a type").to_string();
     StreamEvent {
-        stream_id: ScheduleId::parse(schedule_id).unwrap().to_string(),
+        stream_id: ScheduleId::from_recorded(schedule_id).unwrap().storage_key(),
         event: Event {
             id: EventId::new(UuidV7Generator.now_v7()),
             r#type,
@@ -418,7 +418,7 @@ pub fn malformed_stream_event(position: u64) -> StreamEvent {
 }
 
 pub fn schedule_id(raw: &str) -> ScheduleId {
-    ScheduleId::parse(raw).unwrap()
+    ScheduleId::from_recorded(raw).unwrap()
 }
 
 pub fn recorded_at() -> DateTime<Utc> {
@@ -446,7 +446,7 @@ pub struct MemoryEventStore {
 
 impl MemoryEventStore {
     pub fn events(&self, stream_id: &str) -> Vec<StreamEvent> {
-        let stream_id = ScheduleId::parse(stream_id).unwrap();
+        let stream_id = ScheduleId::from_recorded(stream_id).unwrap();
         futures::executor::block_on(self.read_stream(ReadStreamRequest {
             stream_id: &stream_id,
             from: ReadFrom::Beginning,
@@ -476,7 +476,10 @@ impl StreamRead<ScheduleId> for MemoryEventStore {
 
     async fn read_stream(&self, request: ReadStreamRequest<'_, ScheduleId>) -> Result<ReadStreamResponse, Self::Error> {
         let streams = self.streams.lock().unwrap();
-        let events = streams.get(&request.stream_id.to_string()).cloned().unwrap_or_default();
+        let events = streams
+            .get(&request.stream_id.storage_key())
+            .cloned()
+            .unwrap_or_default();
         let current_position = Self::position_for_len(events.len());
         let from = match request.from {
             ReadFrom::Beginning => 1,
@@ -511,7 +514,7 @@ impl StreamAppend<ScheduleId> for MemoryEventStore {
         request: AppendStreamRequest<'_, ScheduleId>,
     ) -> Result<AppendStreamResponse, Self::Error> {
         let mut streams = self.streams.lock().unwrap();
-        let events = streams.entry(request.stream_id.to_string()).or_default();
+        let events = streams.entry(request.stream_id.storage_key()).or_default();
         let current_position = Self::position_for_len(events.len());
         let precondition_matches = match request.stream_write_precondition {
             StreamWritePrecondition::Any => true,

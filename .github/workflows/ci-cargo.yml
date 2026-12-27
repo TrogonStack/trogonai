@@ -308,7 +308,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust node pnpm
+          install-args: rust node pnpm buf
 
       - name: Require Docker
         run: mise run --skip-tools github:workflows:ci-cargo:docker-require
@@ -334,3 +334,8 @@ jobs:
       # or runs these.
       - name: Run the local Console example tests
         run: mise run --skip-tools github:workflows:ci-cargo:provider-console-tests
+
+      # The Board server, SpiceDB, NATS, both Console sign-in modes and the
+      # sandbox terminal, all real. Bazel only compiles this test.
+      - name: Run the Console Board check
+        run: mise run --skip-tools github:workflows:ci-cargo:console-board-tests

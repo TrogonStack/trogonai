@@ -111,7 +111,7 @@ async fn compensation_round_trip_over_connect_and_nats() -> anyhow::Result<()> {
     .await?;
     let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
-    let nc = async_nats::connect(&nats_url).await?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;
@@ -356,7 +356,7 @@ async fn compensation_begin_requires_original_failure_on_both_transports() -> an
     .await?;
     let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
-    let nc = async_nats::connect(&nats_url).await?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;

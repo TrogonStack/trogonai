@@ -75,6 +75,7 @@ async fn vercel_profiles_preserve_a_verified_principal_and_fixed_handles() -> Re
         .store
         .handles
         .issue(
+            gateway.store.parent(),
             &board,
             Owner {
                 github: None,

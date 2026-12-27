@@ -97,10 +97,27 @@ class Diagnostics(unittest.TestCase):
                 statuses = {row["status"] for row in report["producers"]}
                 self.assertEqual(statuses, {"unknown"})
 
-    def test_complete_short_outputs_do_not_hide_receipts(self):
+    def test_overwritten_receipt_cannot_expose_an_older_pass_or_start_a_run(self):
+        first, packet = self.receipt()
+        os.utime(self.store / first, ns=(1, 1))
+        packet["duration_ns"] += 1
+        latest = ev.put(self.store, ev.encode(packet))
+        self.assertEqual(self.row()["receipt"], latest)
+        for replacement in (b"unrelated output", b"{}", b"\xff" * diag.MAX_PACKET):
+            with self.subTest(size=len(replacement)):
+                (self.store / latest).write_bytes(replacement)
+                row = self.row()
+                self.assertEqual((row["status"], row["receipt"]), ("unknown", None))
+                with patch.object(ev, "capture") as capture:
+                    with self.assertRaisesRegex(ValueError, "incomplete evidence index"):
+                        ev.collect(self.store, "journal-lean", 1)
+                    capture.assert_not_called()
+        self.assertEqual(ev.inspect(self.store, first)["changed"], [])
+
+    def test_complete_outputs_do_not_hide_receipts(self):
         key, _ = self.receipt()
-        ev.put(self.store, b"")
-        ev.put(self.store, b'{"art')
+        for data in (b"", b'{"art', b"unrelated output", b"{}", b"\xff" * diag.MAX_PACKET):
+            ev.put(self.store, data)
         row = self.row()
         self.assertEqual((row["receipt"], row["status"]), (key, "current"))
 
@@ -127,7 +144,7 @@ class Diagnostics(unittest.TestCase):
             self.assertEqual(self.row()["status"], "invalid")
             self.assertEqual(self.row()["changed"], [])
         (self.store / packet["output"]).write_text("replacement")
-        self.assertEqual(self.row()["status"], "invalid")
+        self.assertEqual(self.row()["status"], "unknown")
 
     def test_incomplete_scan_does_not_report_freshness(self):
         self.receipt()

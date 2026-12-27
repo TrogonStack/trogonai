@@ -287,7 +287,11 @@ async fn competing_task_output_completions_bind_the_winning_contents() -> Result
         .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.{BOARD}.thread.{THREAD}"))
         .await?;
     let event = <board_domain::thread::ThreadEvent as buffa::Message>::decode_from_slice(&raw.payload)?;
-    let mut visible = store.thread_state(BOARD, THREAD).await?.visible_event(&event)?;
+    let mut visible = store
+        .thread_state(BOARD, THREAD)
+        .await?
+        .visible_event(&event)?
+        .into_inner();
     assert!(visible.completed_mut().unwrap().outputs.is_unset());
     let (saved, _) = store.list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10).await?;
     assert_eq!(

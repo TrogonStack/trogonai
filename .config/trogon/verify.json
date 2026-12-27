@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "project": "trogonai-consumer",
+  "profile": "checks",
+  "checks": [
+    {
+      "id": "removal",
+      "method": "lean",
+      "objective": "A deleted schedule cannot resume",
+      "file": "verification/Removal.lean",
+      "theorems": [
+        "removalPreventsResume",
+        "pausedAllowsResume"
+      ],
+      "statements": {
+        "removalPreventsResume": "canResume Schedule.deleted = false",
+        "pausedAllowsResume": "\u2200 (s : Schedule), s = Schedule.paused \u2192 canResume s = true"
+      },
+      "control": "verification/BrokenRemoval.lean"
+    }
+  ]
+}

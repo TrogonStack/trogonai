@@ -189,6 +189,7 @@ impl SimEngine {
                 ExecuteError::CasExhausted => "error=cas_exhausted",
                 ExecuteError::StateTooLarge { .. } => "error=size",
                 ExecuteError::ClockUnavailable => "error=clock",
+                ExecuteError::ArchiveUnavailable => "error=archive",
             }
             .to_owned(),
         };

@@ -1,0 +1,31 @@
+serviceImage:
+  tag: "0000000000000000000000000000000000000000"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+console:
+  publicUrl: https://console.example.invalid
+  tls:
+    existingSecret: existing-console-loopback-tls
+  board:
+    upstreamUrl: http://trogonai-board:8080
+relay:
+  tenant: render-only-tenant
+  oidc:
+    issuer: https://id.example.invalid
+    proxyAudience: console-render
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: existing-console-nats
+      key: service.creds
+authProxy:
+  image:
+    repository: registry.example.invalid/auth-proxy
+    tag: v1.0.0
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  args:
+    - --config=/etc/auth-proxy/config.yaml
+ingress:
+  enabled: true
+  className: render-only
+  host: console.example.invalid
+  tlsSecretName: existing-console-ingress-tls

@@ -22,7 +22,8 @@ async fn broker() -> anyhow::Result<(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     let kv = durable_nats::stream::ensure_kv(&async_nats::jetstream::new(nc)).await?;
     Ok((container, kv))
 }

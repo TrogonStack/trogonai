@@ -3,14 +3,19 @@ import { createRouter as createTanStackRouter, type RouterHistory } from '@tanst
 
 import { routeTree } from './routeTree.gen';
 
-export function getRouter(queryClient: QueryClient, history?: RouterHistory) {
+export interface RouterOptions {
+  // Serve only the Board routes, for a Console that has no backend for the other areas.
+  readonly boardOnly?: boolean;
+}
+
+export function getRouter(queryClient: QueryClient, history?: RouterHistory, options: RouterOptions = {}) {
   const router = createTanStackRouter({
     routeTree,
     history,
     scrollRestoration: true,
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
-    context: { queryClient },
+    context: { queryClient, boardOnly: options.boardOnly ?? false },
   });
 
   return router;

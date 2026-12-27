@@ -5,37 +5,95 @@ use crate::checkpoint::format::CheckpointFormat;
 /// `DockerWorkerProvider::restore_snapshot_image` imports under. Recomputing
 /// it here (rather than only inside that method) lets the warm-pool reset
 /// path label a reused container's [`WarmContainer::image_ref`] without an
-/// extra OCI pull for a digest it already knows is resident.
+/// extra OCI pull for a digest this worker restored. The tag is mutable -- a
+/// host prune can remove it -- so a lease launches on the daemon's immutable
+/// image identity, which `restore_snapshot_image` returns; this tag only
+/// names the import.
 pub(super) fn restored_image_tag(digest: &Digest) -> String {
     format!("trogon-sandbox-restore:restored-{}", digest.as_str().replace(':', "-"))
 }
 
+pub(super) enum LiveCheckpointRestore {
+    Restored(ProviderLease),
+    NotCheckpoint(SnapshotLayerManifest),
+}
+
 impl DockerWorkerProvider {
-    pub(super) async fn restore_snapshot_image(&self, reference: &OciArtifactRef) -> anyhow::Result<String> {
+    pub(super) async fn restore_snapshot_image(
+        &self,
+        reference: &OciArtifactRef,
+        manifest: Option<SnapshotLayerManifest>,
+    ) -> anyhow::Result<String> {
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
         // The manifest says whether this is a checkpoint and the digest cache says whether the
         // image is already imported; the layer is downloaded only for a digest that is neither.
-        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
-        if layer_is_checkpoint(&annotations) {
+        let manifest = match manifest {
+            Some(manifest) => manifest,
+            None => read_snapshot_manifest(&self.oci_client, reference).await?,
+        };
+        if manifest.target() != reference {
+            anyhow::bail!("snapshot manifest belongs to another reference");
+        }
+        if layer_is_checkpoint(manifest.annotations()) {
             anyhow::bail!("checkpoint artifact requires SandboxImage::Snapshot.parent and live restore path");
         }
 
+        // The launch is pinned to the daemon's immutable identity of the imported image,
+        // never to the tag: [`BollardEngine::ensure_image`] answers a missing content
+        // identity by failing (`DockerError::LocalImageAbsent`) rather than by sending it
+        // to a registry, so a host prune between this check and the launch's pull decision
+        // can never turn a restored snapshot into a registry pull (#3651).
+        let tag = restored_image_tag(&reference.digest);
         if self.digest_cache.contains(&reference.digest) {
-            info!(digest = %reference.digest, "snapshot digest cache hit");
-            self.digest_cache.touch(reference.digest.clone());
-            return Ok(restored_image_tag(&reference.digest));
+            // A cache hit says this worker imported the layer once, not that the daemon
+            // still has it: a host-side image prune can remove the image while the cache
+            // entry lives. The tag is local-only (no registry serves the
+            // `trogon-sandbox-restore` repository), so identity is resolved without a
+            // registry fallback and a gone image is imported from its layer again instead
+            // of handing the launch a tag `ensure_image` would try to pull.
+            //
+            // The tag names the artifact digest, so an image under it is the one this
+            // worker imported for that digest: two imports of the same layer hold the same
+            // content, whichever wins the daemon's rename race (`DockerEngine::import_rootfs`
+            // resolves it). An engine that cannot answer fails the lease here rather than
+            // downloading a layer the daemon may already have, and the cache entry is kept:
+            // a later lease retries the import once the engine answers again.
+            match self.inner.engine().image_identity(&tag).await {
+                Ok(Some(identity)) => {
+                    info!(digest = %reference.digest, image = %identity, "snapshot digest cache hit");
+                    self.digest_cache.touch(reference.digest.clone());
+                    return Ok(identity);
+                }
+                Ok(None) => {
+                    warn!(
+                        digest = %reference.digest,
+                        image = %tag,
+                        "cached snapshot image is gone on the daemon; importing its layer again"
+                    );
+                }
+                Err(error) => {
+                    return Err(
+                        anyhow::Error::new(error).context("check the cached snapshot image before reusing its tag")
+                    );
+                }
+            }
         }
 
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
+        let pulled = manifest.pull_layer(&self.oci_client).await?;
         let raw_tar = gunzip_tar(&pulled.data)?;
-        let image_ref = self
+        self.inner.import_rootfs_image(&raw_tar, &tag).await?;
+        let identity = self
             .inner
-            .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
-            .await?;
+            .engine()
+            .image_identity(&tag)
+            .await
+            .map_err(anyhow::Error::new)
+            .with_context(|| format!("resolve the identity of the imported snapshot image {tag}"))?
+            .ok_or_else(|| anyhow::anyhow!("the imported snapshot image {tag} is not on the daemon"))?;
         self.digest_cache.touch(reference.digest.clone());
-        Ok(image_ref)
+        Ok(identity)
     }
 
     pub(super) async fn try_restore_live_checkpoint(
@@ -45,19 +103,21 @@ impl DockerWorkerProvider {
         req: &LeaseRequest,
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
-    ) -> anyhow::Result<Option<ProviderLease>> {
+    ) -> anyhow::Result<LiveCheckpointRestore> {
         // Only a checkpoint downloads its layer here. A rootfs snapshot is left to
-        // `restore_snapshot_image`, which pulls it at most once and not at all for a cached digest.
-        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
-        if !layer_is_checkpoint(&annotations) {
-            return Ok(None);
+        // `restore_snapshot_image`, which downloads its layer at most once per digest
+        // while the imported image stays on the daemon, and again only when a cache hit
+        // finds that image gone.
+        let manifest = read_snapshot_manifest(&self.oci_client, reference).await?;
+        if !layer_is_checkpoint(manifest.annotations()) {
+            return Ok(LiveCheckpointRestore::NotCheckpoint(manifest));
         }
 
         self.require_live_checkpoint()?;
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
+        let pulled = manifest.pull_layer(&self.oci_client).await?;
         let checkpoint_name = checkpoint_name_from_annotations(&pulled.annotations)
             .ok_or_else(|| anyhow::anyhow!("checkpoint artifact missing trogon.docker.checkpoint.name annotation"))?;
         let parent = parent.ok_or_else(|| {
@@ -182,7 +242,7 @@ impl DockerWorkerProvider {
 
         self.rollback_state.remember(lease_id, req).await;
         self.record_start_baseline(lease_id, &container_id).await;
-        Ok(Some(receipt))
+        Ok(LiveCheckpointRestore::Restored(receipt))
     }
 }
 

@@ -150,12 +150,7 @@ impl IssueQuery {
                 Err(error())
             })
             .transpose()?;
-        let tenant_fields = self
-            .filter
-            .tenant_fields
-            .iter()
-            .map(|(id, v)| Ok((id, field_in(v.clone())?)))
-            .collect::<RpcResult<Vec<_>>>()?;
+        let tenant = tenant_filter(&self.filter)?;
         let step_filter = self
             .filter
             .workflow_step_ids
@@ -214,15 +209,14 @@ impl IssueQuery {
                         .is_some_and(|actual| actual.matches_filter(value))
                 })
                 && query.matches(issue)
-                && self
-                    .filter
-                    .tenant_type_id
+                && tenant
+                    .issue_type
                     .as_ref()
                     .is_none_or(|id| data.tenant.issue_type.as_ref() == Some(id))
-                && tenant_fields.iter().all(|(id, v)| {
+                && tenant.fields.iter().all(|(id, v)| {
                     data.tenant
                         .fields
-                        .get(*id)
+                        .get(id)
                         .is_some_and(|actual| actual.matches_filter(v))
                 })
         });

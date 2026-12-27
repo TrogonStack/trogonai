@@ -46,7 +46,7 @@ impl Store {
         let Some(peer) = routes.peers.get(board) else {
             return Ok(&routes.local);
         };
-        let tenant_id = self.tenant_id.clone();
+        let parent = self.parent.clone();
         let supervision_writes = self.supervision_writes;
         let live_run_details = self.live_run_details;
         peer.store
@@ -54,7 +54,7 @@ impl Store {
                 Box::pin(async move {
                     Ok(Self::open(peer.context.clone())
                         .await?
-                        .with_tenant_id(tenant_id)
+                        .with_parent(parent)
                         .with_supervision_writes(supervision_writes)
                         .with_live_run_details(live_run_details))
                 })

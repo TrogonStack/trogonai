@@ -66,6 +66,7 @@ pub(super) struct NativeTurnRuntime {
     pub(super) session_persistence: Arc<std::sync::Mutex<SessionPersistence>>,
     pub(super) session_store: trogonai_harness_session::store::SessionStore,
     pub(super) writable: Arc<Mutex<Option<trogonai_harness_session::NativeWritableSession>>>,
+    pub(super) change_tracker: Arc<futures_util::lock::Mutex<trogonai_harness_workspace::ChangeTracker>>,
     pub(super) transcript: Arc<std::sync::Mutex<TranscriptRuntime>>,
     pub(super) mcp: Arc<Mutex<Option<McpRuntime>>>,
     pub(super) mcp_availability: Arc<Mutex<trogonai_harness_mcp::model_catalog::AvailabilityBaseline>>,
@@ -241,6 +242,11 @@ impl NativeTurnRuntime {
             store: self.session_store.clone(),
             writable: Arc::clone(&self.writable),
             session: Arc::clone(&self.session),
+            change_tracker: trogonai_harness_cli::ask::run::TurnChangeTracker::new(
+                Arc::clone(&self.change_tracker),
+                Arc::clone(&self.publication_generation),
+                generation,
+            ),
             mcp: Arc::clone(&self.mcp),
             mcp_leases: Arc::clone(&self.mcp_leases),
             mcp_availability: Arc::clone(&self.mcp_availability),
@@ -327,13 +333,27 @@ impl NativeTurnRuntime {
         }
     }
 
+    /// Takes a direct command's registration as soon as the worker owns its
+    /// prompt, so a prompt the worker takes off the queue is never left
+    /// registered when it stops before running it.
+    fn take_direct_command(
+        &self,
+        turn_id: trogonai_harness_types::TurnId,
+    ) -> Option<trogonai_harness_terminal::text::CommandText> {
+        self.direct_commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&turn_id)
+    }
+
     pub(super) fn process_queued_prompt_sync(&self, prompt: QueuedPrompt) -> Result<(), String> {
+        let direct = self.take_direct_command(prompt.turn_id);
         let generation = self.take_admitted_prompt_epoch(prompt.turn_id)?;
         let authority = NativePromptAuthority {
             generation,
             turn: Some(prompt.turn_id),
         };
-        self.process_queued_prompt_with_authority(prompt, authority)
+        self.process_queued_prompt_with_authority(prompt, authority, direct)
     }
 
     /// Writes down the model, provider, effort and fast mode a turn runs
@@ -395,6 +415,7 @@ impl NativeTurnRuntime {
         &self,
         prompt: QueuedPrompt,
         authority: NativePromptAuthority,
+        direct: Option<trogonai_harness_terminal::text::CommandText>,
     ) -> Result<(), String> {
         let generation = authority.generation;
         {
@@ -420,11 +441,6 @@ impl NativeTurnRuntime {
         let (completion, publish) = WorkerCompletionCapture::wrap(live.publish_finished_prompt);
         live.publish_finished_prompt = publish;
         let completed_cancel = live.cancel.clone();
-        let direct = self
-            .direct_commands
-            .lock()
-            .map_err(|_| "direct command lock poisoned")?
-            .remove(&prompt.turn_id);
         let direct_command = direct.is_some();
         let result = match direct {
             Some(command) => block_on(owned_direct_command::run_direct_command(self, command, &live.cancel)),
@@ -595,6 +611,7 @@ impl NativeTurnRuntime {
             };
 
             let completed_turn = prompt.turn_id;
+            let direct_command = self.take_direct_command(completed_turn);
             let original_epoch = self.take_admitted_prompt_epoch(completed_turn);
             let completed_epoch = original_epoch.as_ref().copied().unwrap_or(u64::MAX);
             self.accept_pending_presented_prompt(prompt.turn_id, completed_epoch);
@@ -609,6 +626,7 @@ impl NativeTurnRuntime {
                         generation,
                         turn: Some(completed_turn),
                     },
+                    direct_command,
                 )
             });
             if let Err(error) = result {
@@ -791,7 +809,7 @@ impl NativeTurnRuntime {
         drop(persistence);
         if let (Some(session), Some(turn)) = (session_id, finished.queued_turn_id) {
             self.finish_confirmed_history(&session, turn)
-                .map_err(|error| SettleFailure::Failed(error))?;
+                .map_err(SettleFailure::Failed)?;
         }
         Ok(())
     }

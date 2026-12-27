@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { withFeatures } from '@/test/dashboard-capabilities';
 
 import type { WorkerAccess, WorkerPage } from '../../worker-access';
 import { ChatGPTConnection } from './chatgpt-connection';
 
-const marker = document.createElement('meta');
 const plan = {
   state: 'active',
   deployment: { organization: 'example', environment: 'dev', displayName: 'Example' },
@@ -36,10 +37,10 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
-function open(initial: unknown = plan) {
+function open(initial: unknown = plan, enabled = true) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(initial));
   vi.stubGlobal('fetch', request);
-  render(<ChatGPTConnection />);
+  render(enabled ? withFeatures(<ChatGPTConnection />, 'worker-access', 'request-history') : <ChatGPTConnection />);
   return request;
 }
 
@@ -52,14 +53,7 @@ async function manage(first: WorkerAccess = off, activity: WorkerPage['activity'
   return request;
 }
 
-beforeEach(() => {
-  marker.name = 'trogonai-worker-access';
-  marker.content = 'enabled';
-  document.head.append(marker);
-});
-
 afterEach(() => {
-  marker.remove();
   vi.unstubAllGlobals();
 });
 
@@ -67,8 +61,7 @@ it.each([
   [plan, false, 'Disconnect ChatGPT'],
   [{ ...plan, requiresReconnection: true }, true, 'Disconnect ChatGPT'],
 ])('only offers management for a current Compose connection', async (status, compose, visible) => {
-  if (!compose) marker.remove();
-  const request = open(status);
+  const request = open(status, compose);
   await screen.findByRole('button', { name: visible });
   expect(screen.queryByRole('region', { name: 'Worker access' })).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
@@ -276,4 +269,18 @@ it('discards an older refresh after collapse and clears visible grants on lost a
   expect(await screen.findByRole('alert')).toHaveTextContent('Browser access changed');
   expect(screen.queryByRole('region', { name: 'Worker access' })).toBeNull();
   expect(request).toHaveBeenCalledTimes(5);
+});
+
+it('offers worker controls without exposing activity when history is disabled', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(plan))
+    .mockResolvedValueOnce(workers(granted, null));
+  vi.stubGlobal('fetch', request);
+  render(withFeatures(<ChatGPTConnection />, 'worker-access'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage workers' }));
+  expect(await screen.findByRole('button', { name: 'Revoke for worker-a' })).toBeEnabled();
+  expect(screen.queryByRole('region', { name: 'Recent authorization decisions' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show events' })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
 });

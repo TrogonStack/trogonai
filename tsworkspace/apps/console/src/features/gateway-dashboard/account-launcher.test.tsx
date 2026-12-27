@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import AccountLauncher from './account-launcher';
 import { consoleOrigin } from './settings-destination';
 
@@ -12,7 +14,7 @@ afterEach(() => {
 it('keeps the signed-in session on the current Console and ignores query destinations', () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   window.history.replaceState(null, '', '/setup?view=personal&origin=https://other.test');
-  render(<AccountLauncher />);
+  render(withFeatures(<AccountLauncher />, 'gateway'));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Callback URL')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/gateway');
@@ -25,7 +27,7 @@ it('keeps the signed-in session on the current Console and ignores query destina
 
 it('links to personal OAuth and project settings on the entered HTTPS origin', () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  render(<AccountLauncher />);
+  render(withFeatures(<AccountLauncher />, 'gateway'));
   fireEvent.click(screen.getByText('Use an existing Console'));
   const input = screen.getByRole('textbox', { name: 'TrogonAI Console address' });
   fireEvent.change(input, { target: { value: 'https://console.example.com/' } });

@@ -2,6 +2,7 @@ import { BotIcon, ChevronDownIcon, ChevronUpIcon, RefreshCwIcon } from 'lucide-r
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -195,6 +196,7 @@ type State =
   | { phase: 'ready'; page: WorkerPage; notice?: string; warning?: string };
 
 export function WorkerAccessPanel({ slot, connectionId, models, busy, onAccessChanged, onSaving }: Props) {
+  const features = useDashboardCapabilities();
   const id = useId();
   const [state, setState] = useState<State>({ phase: 'closed' });
   const current = useRef<AbortController | null>(null);
@@ -326,7 +328,7 @@ export function WorkerAccessPanel({ slot, connectionId, models, busy, onAccessCh
                 />
               ))}
             </ul>
-            <WorkerActivityList activity={state.page.activity} />
+            {features.has('request-history') && <WorkerActivityList activity={state.page.activity} />}
           </div>
         )}
       </div>

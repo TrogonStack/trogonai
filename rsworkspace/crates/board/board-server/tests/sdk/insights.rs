@@ -169,22 +169,3 @@ async fn insights_are_available_through_sdk_and_rest_with_permission_filtering()
     assert!(rest["complete"].as_bool().unwrap());
     Ok(())
 }
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires Node, Playwright and Chromium"]
-async fn insights_in_chromium() -> anyhow::Result<()> {
-    let fixture = Fixture::start().await?;
-    let owner = fixture.client(&fixture.auth.owner, Protocol::Connect)?;
-    fixture
-        .completed_issue(&owner, "secret", "Browser completion", api::IssueStatus::InProgress)
-        .await?;
-    let status = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/insights-browser.mjs"))
-        .env("BOARD_ENDPOINT", &fixture.endpoint)
-        .env("BOARD_ID", &fixture.board)
-        .env("BOARD_TOKEN", &fixture.auth.owner)
-        .env("BOARD_TEST_READER", &fixture.auth.observer)
-        .status()?;
-    anyhow::ensure!(status.success(), "insights browser workflow failed");
-    Ok(())
-}

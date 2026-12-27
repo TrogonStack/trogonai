@@ -1,6 +1,8 @@
 //! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
 mod authentication;
 mod constants;
+#[cfg(test)]
+mod listener_tests;
 mod oauth;
 #[cfg(test)]
 #[path = "console/oidc/tests.rs"]
@@ -261,6 +263,47 @@ pub(crate) async fn run(
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats).map_err(|_| ConsoleError::Connection)?;
     let relay = Relay { tenant, nats };
+    let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+    serve_console(
+        socket,
+        initialize(origin, issuer, client_id, proxy_audience, provider_oauth, public, relay),
+        trogon_std::signal::shutdown_signal(),
+    )
+    .await
+}
+
+async fn serve_console(
+    socket: tokio::net::TcpListener,
+    routes: impl Future<Output = Result<Router, ConsoleError>>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), ConsoleError> {
+    let address = socket.local_addr().map_err(server::ServerError::LocalAddress)?;
+    tracing::info!(%address, "provider Console relay listening");
+    let listener = trogon_std::http::RpcListener::default();
+    let serving = listener.clone().serve(socket, shutdown);
+    tokio::pin!(serving);
+    let result = tokio::select! {
+        biased;
+        result = &mut serving => result,
+        routes = routes => {
+            let telemetry = crate::telemetry::HttpTelemetry::new(trogon_telemetry::meter("trogon-provider-gateway"));
+            listener.publish(telemetry.instrument(routes?));
+            serving.await
+        }
+    };
+    result.map_err(server::ServerError::Serve)?;
+    Ok(())
+}
+
+async fn initialize(
+    origin: &str,
+    issuer: &str,
+    client_id: Option<&str>,
+    proxy_audience: Option<&str>,
+    provider_oauth: Option<&std::path::Path>,
+    public: HeaderValue,
+    relay: Relay,
+) -> Result<Router, ConsoleError> {
     let load_oauth = async || match provider_oauth {
         Some(path) => oauth::Personal::load(path, origin, &relay.tenant, &relay.nats)
             .await
@@ -294,13 +337,5 @@ pub(crate) async fn run(
         }
         _ => return Err(ConsoleError::Configuration),
     };
-    let listener = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
-    server::serve(
-        listener,
-        routes,
-        trogon_provider_gateway::Health::default(),
-        trogon_std::signal::shutdown_signal(),
-    )
-    .await?;
-    Ok(())
+    Ok(routes)
 }

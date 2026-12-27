@@ -36,6 +36,7 @@ class EvidenceTests(RepositoryCase):
         self.assertEqual(output["source"], "check")
         self.assertEqual(output["commit"], self.repo.commit)
         (fact,) = output["observations"]
+        self.assertIn("Only the named theorems in the checked Lean model.", fact["scope"])
         self.assertEqual(fact["observation"], self.observed)
         self.assertEqual(fact["digest"], report["checks"][0]["digest"])
         self.assertTrue((self.state.parent / fact["artifact"]).is_file())
@@ -64,6 +65,7 @@ class EvidenceTests(RepositoryCase):
         self.runner.reset_mock()
         output = repository_explain.explain(self.repo, None, True)
         self.assertEqual(output["source"], "submit")
+        self.assertIn("Only the named theorems in the checked Lean model.", output["observations"][0]["scope"])
         self.assertIn("/submission/", output["observations"][0]["artifact"])
         (folder / "evidence" / report["checks"][0]["digest"]).write_bytes(b"{}")
         with self.assertRaisesRegex(ValueError, "changed"):

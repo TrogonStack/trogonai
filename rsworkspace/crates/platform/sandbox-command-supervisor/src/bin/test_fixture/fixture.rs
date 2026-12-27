@@ -191,6 +191,34 @@ fn churn_after_fork(child: i32, attempted: &SyncSender<()>) {
     }
 }
 
+/// Ends the main thread alone and records the process once the kernel reports that thread dead.
+fn leader_exits(path: &Path) -> i32 {
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !leader_ended() {
+            assert!(Instant::now() < until, "the main thread must end");
+            unsafe {
+                libc::usleep(1_000);
+            }
+        }
+        record(&path);
+        linger();
+        unsafe { fixture_exit(0) }
+    });
+    unsafe {
+        libc::syscall(libc::SYS_exit, 0);
+    }
+    0
+}
+
+fn leader_ended() -> bool {
+    std::fs::read_to_string("/proc/self/stat").is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .is_some_and(|(_, fields)| fields.starts_with(" Z"))
+    })
+}
+
 fn wait_file(path: &Path) {
     let until = Instant::now() + Duration::from_secs(5);
     while !path.exists() {
@@ -291,6 +319,7 @@ pub fn run() -> i32 {
         "term-tree" => escaped(path, false, true),
         "clone" => clone_without_notification(path),
         "churn" => churn(path),
+        "leader-exits" => leader_exits(path),
         "signal-threads" => signal_threads::run(path),
         "overflow" => overflow(path),
         "flood" => {

@@ -216,7 +216,7 @@ fn generated_v1_wire_mapping() {
             .guard
             .map_or(json!("NoStream"), |position| json!({"At": position}));
         let expected = json!({
-            "version": 1, "command_id": input.command_id(), "schedule_id": input.schedule_id().to_string(),
+            "version": 1, "command_id": input.command_id(), "schedule_id": input.schedule_id().storage_key(),
             "guard": guard, "events": events, "confirmed": input.confirmed,
         });
         prop_assert_eq!(&actual, &expected, "codec.wire");

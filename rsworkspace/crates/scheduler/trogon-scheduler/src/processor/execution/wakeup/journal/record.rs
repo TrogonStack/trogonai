@@ -116,7 +116,7 @@ impl WakeupJournalEntry {
         serde_json::to_vec(&StoredWakeup {
             version: 1,
             command_id: self.prepared.command_id,
-            schedule_id: self.prepared.schedule_id.to_string(),
+            schedule_id: self.prepared.schedule_id.storage_key(),
             guard,
             events,
             confirmed: self.confirmed,
@@ -131,7 +131,7 @@ impl WakeupJournalEntry {
         schedule_id: &ScheduleId,
     ) -> Result<Self, WakeupJournalError> {
         let record: StoredWakeup = serde_json::from_slice(value).map_err(|_| WakeupJournalError::InvalidRecord)?;
-        if record.version != 1 || record.command_id != command_id || record.schedule_id != schedule_id.to_string() {
+        if record.version != 1 || record.command_id != command_id || record.schedule_id != schedule_id.storage_key() {
             return Err(WakeupJournalError::InvalidRecord);
         }
         let guard = match record.guard {

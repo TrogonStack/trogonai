@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { board } from '@trogonai/proto';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -9,32 +9,83 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import { Markdown } from '../markdown/markdown';
-import { reactionCatalog, reactionGlyph } from './model';
+import { MessageAttachments } from './attachments';
+import { MessageDelivery, type ExternalMessage } from './external';
+import { reactionGlyph, reactionIds, reactionName } from './model';
 import { failure, useNotify } from './notice';
 import { useChangeReaction, useWriteMessage } from './queries';
+import { dropWriteKey, writeKey } from './tab-state';
 
 type Editing = 'none' | 'content' | 'delete' | 'label';
+
+type WriteAction = Parameters<ReturnType<typeof useWriteMessage>['mutateAsync']>[0]['action'];
+
+// What the viewer saw when an editor opened. Live refreshes leave it alone, so a write still names
+// the revision and labels it was based on and Board refuses it if they have since changed.
+interface Snapshot {
+  revision: bigint;
+  content: board.Message['content'];
+  labels: Record<string, string>;
+}
+
+const snapshotOf = (message: board.Message): Snapshot => ({
+  revision: message.revision,
+  content: message.content,
+  labels: { ...message.labels },
+});
 
 export function MessageItem({
   boardId,
   threadId,
   message,
   highlighted,
+  delivery,
 }: {
   boardId: string;
   threadId: string;
   message: board.Message;
   highlighted: boolean;
+  // Set once the thread links to a Slack thread: this message's record, which may be absent.
+  delivery?: { record: ExternalMessage | undefined };
 }) {
   const [editing, setEditing] = useState<Editing>('none');
   const [draft, setDraft] = useState(message.content?.markdown ?? '');
   const [labelKey, setLabelKey] = useState('');
   const [labelValue, setLabelValue] = useState('');
+  const [base, setBase] = useState(() => snapshotOf(message));
+  // One write key per editor, reused until Board acknowledges the same write.
+  const [owners] = useState(() => ({ content: {}, delete: {}, label: {} }));
   const write = useWriteMessage(boardId);
   const react = useChangeReaction(boardId);
   const notify = useNotify();
   const deleted = !message.content;
   const labels = Object.entries(message.labels);
+  const element = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (highlighted) element.current?.focus();
+  }, [highlighted]);
+
+  // An update can remove the count the viewer has focused. The picker takes the focus then, so the
+  // keyboard stays on this message.
+  const picker = useRef<HTMLElement>(null);
+  const focusedCount = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!focusedCount.current || focusedCount.current.isConnected) return;
+    focusedCount.current = null;
+    if (document.activeElement === document.body) picker.current?.focus();
+  }, [message.reactions]);
+
+  const openEditor = (next: Editing) => {
+    setBase(snapshotOf(message));
+    setEditing(next);
+  };
+
+  const send = async (owner: object, action: WriteAction) => {
+    const request = { boardId, threadId, action };
+    const receipt = await write.mutateAsync({ ...request, idempotencyKey: writeKey(owner, request) });
+    dropWriteKey(owner);
+    return receipt;
+  };
 
   const run = async (action: () => Promise<unknown>, saved: string) => {
     try {
@@ -48,19 +99,15 @@ export function MessageItem({
 
   const saveEdit = (event: FormEvent) => {
     event.preventDefault();
-    if (draft === (message.content?.markdown ?? '')) return setEditing('none');
+    if (draft === (base.content?.markdown ?? '')) return setEditing('none');
     void run(
       () =>
-        write.mutateAsync({
-          boardId,
-          threadId,
-          action: {
-            case: 'edit',
-            value: {
-              messageId: message.id,
-              ifRevision: message.revision,
-              content: { markdown: draft, blocks: message.content?.blocks ?? [] },
-            },
+        send(owners.content, {
+          case: 'edit',
+          value: {
+            messageId: message.id,
+            ifRevision: base.revision,
+            content: { markdown: draft, blocks: base.content?.blocks ?? [] },
           },
         }),
       'Message edited.',
@@ -70,19 +117,14 @@ export function MessageItem({
   const changeLabel = (remove: boolean) => {
     const key = labelKey.trim();
     if (!key) return notify('Enter a label key.', true);
-    const current = message.labels[key];
+    const current = base.labels[key];
     const change = create(board.LabelChangeSchema, {
       key,
       condition: current === undefined ? { case: 'absent', value: {} } : { case: 'equals', value: current },
       ...(remove ? {} : { value: labelValue }),
     });
     void run(
-      () =>
-        write.mutateAsync({
-          boardId,
-          threadId,
-          action: { case: 'labels', value: { messageId: message.id, changes: [change] } },
-        }),
+      () => send(owners.label, { case: 'labels', value: { messageId: message.id, changes: [change] } }),
       remove ? 'Label removed.' : 'Label saved.',
     );
   };
@@ -95,6 +137,8 @@ export function MessageItem({
 
   return (
     <article
+      ref={element}
+      tabIndex={highlighted ? -1 : undefined}
       aria-label={`Message from ${message.author}`}
       data-message={message.id}
       data-highlight={highlighted}
@@ -129,13 +173,7 @@ export function MessageItem({
         <>
           <Markdown source={message.content!.markdown} />
           {message.content!.attachments.length > 0 ? (
-            <ul aria-label="Attachments" className="text-muted-foreground text-xs">
-              {message.content!.attachments.map((file) => (
-                <li key={file.id}>
-                  {file.name} ({file.mediaType}, {String(file.size)} bytes)
-                </li>
-              ))}
-            </ul>
+            <MessageAttachments boardId={boardId} attachments={message.content!.attachments} />
           ) : null}
         </>
       )}
@@ -143,14 +181,14 @@ export function MessageItem({
         <ul aria-label="Labels" className="flex flex-wrap gap-1">
           {labels.map(([key, value]) => (
             <li key={key}>
-              {message.canLabel ? (
+              {message.canLabel && !key.startsWith('board.') ? (
                 <button
                   type="button"
                   aria-label={`Edit label ${key}`}
                   onClick={() => {
                     setLabelKey(key);
                     setLabelValue(value);
-                    setEditing('label');
+                    openEditor('label');
                   }}
                 >
                   <Badge variant="outline">{`${key}=${value}`}</Badge>
@@ -170,35 +208,40 @@ export function MessageItem({
               size="xs"
               variant={reaction.viewerReacted ? 'default' : 'outline'}
               aria-pressed={reaction.viewerReacted}
-              aria-label={`${reaction.emoji} ${reaction.count}`}
+              aria-label={`${reactionName(reaction.emoji)}, ${reaction.count} ${reaction.count === 1 ? 'reaction' : 'reactions'}`}
+              onFocus={(event) => (focusedCount.current = event.currentTarget)}
+              onBlur={() => (focusedCount.current = null)}
               onClick={() => toggleReaction(reaction.emoji, reaction.viewerReacted)}
             >
               {reactionGlyph(reaction.emoji)} {reaction.count}
             </Button>
           ))}
           <details className="relative">
-            <summary className="cursor-pointer text-xs">Add reaction</summary>
+            <summary ref={picker} className="cursor-pointer text-xs">
+              Add reaction
+            </summary>
             <div className="bg-popover border-border absolute z-10 flex flex-wrap gap-1 rounded-md border p-1">
-              {reactionCatalog.map((entry) => (
-                <Button
-                  key={entry.id}
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`React with ${entry.label}`}
-                  onClick={() =>
-                    toggleReaction(
-                      entry.id,
-                      message.reactions.some((reaction) => reaction.emoji === entry.id && reaction.viewerReacted),
-                    )
-                  }
-                >
-                  {entry.glyph}
-                </Button>
-              ))}
+              {reactionIds.map((id) => {
+                const selected = message.reactions.some((reaction) => reaction.emoji === id && reaction.viewerReacted);
+                return (
+                  <Button
+                    key={id}
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={reactionName(id)}
+                    aria-pressed={selected}
+                    title={reactionName(id)}
+                    onClick={() => toggleReaction(id, selected)}
+                  >
+                    {reactionGlyph(id)}
+                  </Button>
+                );
+              })}
             </div>
           </details>
         </div>
       ) : null}
+      {delivery && !deleted ? <MessageDelivery record={delivery.record} /> : null}
       {editing === 'label' ? (
         <form
           aria-label="Label editor"
@@ -224,7 +267,7 @@ export function MessageItem({
             <Button type="submit" size="sm">
               Save label
             </Button>
-            {labelKey.trim() in message.labels ? (
+            {labelKey.trim() in base.labels ? (
               <Button type="button" size="sm" variant="outline" onClick={() => changeLabel(true)}>
                 Remove label
               </Button>
@@ -244,10 +287,9 @@ export function MessageItem({
             onClick={() =>
               void run(
                 () =>
-                  write.mutateAsync({
-                    boardId,
-                    threadId,
-                    action: { case: 'delete', value: { messageId: message.id, ifRevision: message.revision } },
+                  send(owners.delete, {
+                    case: 'delete',
+                    value: { messageId: message.id, ifRevision: base.revision },
                   }),
                 'Message deleted.',
               )
@@ -269,12 +311,12 @@ export function MessageItem({
                 variant="ghost"
                 onClick={() => {
                   setDraft(message.content?.markdown ?? '');
-                  setEditing('content');
+                  openEditor('content');
                 }}
               >
                 Edit message
               </Button>
-              <Button size="xs" variant="ghost" onClick={() => setEditing('delete')}>
+              <Button size="xs" variant="ghost" onClick={() => openEditor('delete')}>
                 Delete message
               </Button>
             </>
@@ -286,7 +328,7 @@ export function MessageItem({
               onClick={() => {
                 setLabelKey('');
                 setLabelValue('');
-                setEditing('label');
+                openEditor('label');
               }}
             >
               Edit labels

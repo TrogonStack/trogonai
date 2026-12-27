@@ -14,7 +14,13 @@ export interface FieldOption {
   readonly description?: string;
   readonly color?: string;
   readonly retired?: boolean;
+  /** Missing from the reader's catalog, kept so a saved choice stays visible. */
+  readonly unavailable?: boolean;
 }
+
+/** Names an option the way the Board page did: retired by the server, or missing from the catalog. */
+const optionLabel = (option: FieldOption) =>
+  option.unavailable ? `${option.name} (unavailable)` : option.retired ? `${option.name} (retired)` : option.name;
 
 export interface FieldDef {
   readonly id: string;
@@ -63,6 +69,7 @@ export function tenantDefinitions(entries: readonly board.TenantIssueDefinition[
   return { types, fields };
 }
 
+/** Board field definitions; an issue holds each value under the field name, not the definition id. */
 export function boardFieldDefinitions(entries: readonly board.IssueMetadata[]): FieldDef[] {
   const fields: FieldDef[] = [];
   for (const entry of entries) {
@@ -110,9 +117,11 @@ interface ControlProps {
   readonly value: board.IssueField | undefined;
   readonly onChange: (value: board.IssueField | undefined) => void;
   readonly disabled?: boolean;
+  /** Name the issue stored for a selected option the definition no longer lists. */
+  readonly missingName?: string;
 }
 
-export function FieldControl({ def, value, onChange, disabled }: ControlProps) {
+export function FieldControl({ def, value, onChange, disabled, missingName }: ControlProps) {
   const id = useId();
   const current = fieldValue(value);
   if (def.kind === 'text' || def.kind === 'number' || def.kind === 'date') {
@@ -151,8 +160,11 @@ export function FieldControl({ def, value, onChange, disabled }: ControlProps) {
             { value: '', label: 'No selection' },
             ...options.map((option) => ({
               value: option.id,
-              label: option.retired ? `${option.name} (retired)` : option.name,
+              label: optionLabel(option),
             })),
+            ...(selected && !options.some((option) => option.id === selected)
+              ? [{ value: selected, label: `${missingName || selected} (unavailable)` }]
+              : []),
           ]}
           onChange={(next) => onChange(next === '' ? undefined : singleField(next))}
         />
@@ -183,7 +195,7 @@ export function FieldControl({ def, value, onChange, disabled }: ControlProps) {
                 onChange(next.length === 0 ? undefined : multiField(next));
               }}
             />
-            {option.retired ? `${option.name} (retired)` : option.name}
+            {optionLabel(option)}
           </label>
         ))}
       </div>
@@ -214,13 +226,42 @@ interface TenantFieldsProps {
   readonly values: FieldValues;
   readonly onField: (id: string, value: board.IssueField | undefined) => void;
   readonly disabled?: boolean;
+  /** The saved issue being edited, whose stored type, pins and option names the form starts from. */
+  readonly issue?: board.Issue;
+}
+
+/** Adds the multi-select options the issue holds but the catalog no longer lists, under the names projected for the reader. */
+function withProjectedOptions(field: FieldDef, issue: board.Issue | undefined, value: board.IssueField | undefined) {
+  if (!issue || field.kind !== 'multiSelect') return field;
+  const known = new Set(field.options.map((option) => option.id));
+  const projected = new Map((issue.tenantSelectedOptions[field.id]?.options ?? []).map((o) => [o.id, o]));
+  // Neither kind can be chosen again once cleared; only the server's retired flag earns the retired label.
+  const extra: FieldOption[] = selectedIds(fieldValue(value))
+    .filter((selected) => !known.has(selected))
+    .map((selected) => {
+      const option = projected.get(selected);
+      return { id: selected, name: option?.name || selected, retired: true, unavailable: !option?.retired };
+    });
+  return extra.length > 0 ? { ...field, options: [...field.options, ...extra] } : field;
 }
 
 /** Shared issue type plus the shared fields, with the fields pinned to the chosen type shown first. */
-export function TenantFields({ types, fields, typeId, onType, values, onField, disabled }: TenantFieldsProps) {
+export function TenantFields({ types, fields, typeId, onType, values, onField, disabled, issue }: TenantFieldsProps) {
   const id = useId();
-  const usable = fields.filter((field) => !field.retired || values[field.id]);
-  const pinned = usable.filter((field) => (typeId ? field.pinnedTypeIds.includes(typeId) : field.pinUntyped));
+  const usable = fields
+    .filter((field) => !field.retired || values[field.id])
+    .map((field) => withProjectedOptions(field, issue, values[field.id]));
+  const savedType = issue ? (issue.tenantTypeId ?? '') : undefined;
+  // A saved issue keeps the server's pins while its type is unchanged, and a field it already holds stays in view.
+  const pinnedField = (field: FieldDef) =>
+    issue?.tenantFields[field.id] !== undefined ||
+    (typeId === savedType
+      ? (issue?.pinnedTenantFieldIds.includes(field.id) ?? false)
+      : typeId
+        ? field.pinnedTypeIds.includes(typeId)
+        : field.pinUntyped);
+  const pinned = usable.filter(pinnedField);
+  const known = types.some((type) => type.id === typeId);
   const rest = usable.filter((field) => !pinned.includes(field));
   const render = (field: FieldDef) => (
     <FieldControl
@@ -229,6 +270,7 @@ export function TenantFields({ types, fields, typeId, onType, values, onField, d
       value={values[field.id]}
       disabled={disabled}
       onChange={(value) => onField(field.id, value)}
+      missingName={issue?.tenantOptionNames[field.id]}
     />
   );
   return (
@@ -247,6 +289,9 @@ export function TenantFields({ types, fields, typeId, onType, values, onField, d
               ...types
                 .filter((type) => !type.retired || type.id === typeId)
                 .map((type) => ({ value: type.id, label: type.name })),
+              ...(typeId && !known
+                ? [{ value: typeId, label: `${issue?.tenantTypeName || typeId} (unavailable)` }]
+                : []),
             ]}
             onChange={onType}
           />

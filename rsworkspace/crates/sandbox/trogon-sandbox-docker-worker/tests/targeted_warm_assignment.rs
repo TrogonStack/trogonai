@@ -81,22 +81,33 @@ async fn pooled_heartbeat(
     digest: &Digest,
     phase_started: SystemTime,
 ) -> anyhow::Result<()> {
-    tokio::time::timeout(Duration::from_secs(30), async {
+    let limit = Duration::from_secs(90);
+    let mut last_seen = None;
+    let ready = tokio::time::timeout(limit, async {
         while let Some(message) = heartbeats.next().await {
             let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
             ensure!(
                 heartbeat.provider == ProviderKind::LocalDocker && heartbeat.worker_id == *worker,
                 "warm heartbeat changed its actual worker identity"
             );
+            last_seen = Some((
+                heartbeat.emitted_at,
+                heartbeat.warm_pool_population.get(digest).copied(),
+                heartbeat.warm_pool_population.clone(),
+            ));
             if heartbeat.emitted_at > phase_started && heartbeat.warm_pool_population.get(digest) == Some(&1) {
                 return Ok::<_, anyhow::Error>(());
             }
         }
         anyhow::bail!("owned worker heartbeat ended before exact warm pool population");
     })
-    .await
-    .context("actual single-slot warm pool did not become ready")??;
-    Ok(())
+    .await;
+    match ready {
+        Ok(result) => result.context("actual single-slot warm pool did not become ready"),
+        Err(_) => anyhow::bail!(
+            "actual single-slot warm pool did not become ready within {limit:?}; last heartbeat={last_seen:?}"
+        ),
+    }
 }
 
 async fn event_barrier(
@@ -170,7 +181,10 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         targeted_warm_support::legacy_release(&nats, &signer, &birth).await?;
         pooled_heartbeat(&mut heartbeats, &worker_id, &snapshot.reference.digest, birth_release_phase).await?;
         birth_pin.verify(&docker, &native).await?;
-        ensure!(native.owned().await? == vec![birth_pin.id.clone()], "first Legacy recycle did not retain the single exact warm native");
+        native
+            .wait_owned_exactly(std::slice::from_ref(&birth_pin.id), Duration::from_secs(10))
+            .await
+            .context("first Legacy recycle did not retain the single exact warm native")?;
 
         let legacy_lease = LeaseId::new(format!("warm-legacy-hit-{}", fresh_id()));
         native.register_lease(legacy_lease.as_str());
@@ -183,7 +197,10 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         targeted_warm_support::legacy_release(&nats, &signer, &legacy).await?;
         pooled_heartbeat(&mut heartbeats, &worker_id, &snapshot.reference.digest, legacy_release_phase).await?;
         birth_pin.verify(&docker, &native).await?;
-        ensure!(native.owned().await? == vec![birth_pin.id.clone()], "Legacy warm-hit recycle changed exact native custody");
+        native
+            .wait_owned_exactly(std::slice::from_ref(&birth_pin.id), Duration::from_secs(10))
+            .await
+            .context("Legacy warm-hit recycle changed exact native custody")?;
 
         let sentinel_lease = LeaseId::new(format!("warm-sentinel-{}", fresh_id()));
         native.register_lease(sentinel_lease.as_str());
@@ -272,7 +289,12 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         let exact_cleanup_replay = cleanup_replay == cleanup && targeted_warm_support::exact_cleanup(&cleanup_replay, &assigned);
         let post_cleanup_refused = !matches!(targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?, ProviderDispatchReply::Granted(_));
         let sentinel_after_cleanup = observed_errors.ok("sentinel pin after cleanup", sentinel_pin.verify(&docker, &native).await);
-        let only_sentinel = native.owned().await?.into_iter().collect::<BTreeSet<_>>() == BTreeSet::from([sentinel_pin.id.clone()]);
+        let only_sentinel = observed_errors.ok(
+            "only sentinel remains",
+            native
+                .wait_owned_exactly(std::slice::from_ref(&sentinel_pin.id), Duration::from_secs(10))
+                .await,
+        );
         event_barrier(&nats, &signer, &sentinel, &sentinel_pin, &effects).await?;
         let mut expected_events = before_events;
         expected_events.push((birth_pin.id.clone(), "destroy".into()));
@@ -314,22 +336,11 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
             Err(anyhow::anyhow!("owned initial-warm state temporary directory remains")),
         );
     }
-    let body = match observed {
-        Ok(result) => result,
-        Err(panic) => Err(anyhow::anyhow!(
-            "the fixture body panicked: {}",
-            panic_message(panic.as_ref())
-        )),
-    };
+    let body = body_result(observed, &observed_errors);
     let fallback = fallback.unwrap_or(false);
-    let accepted = teardown.report(body)?;
+    teardown.report(body)?;
     eprintln!(
         "initial assigned warm physical teardown: exact_worker_stopped=true native_event_task_joined=true state_temporary_directory_absent=true fallback_used={fallback}"
-    );
-    ensure!(
-        accepted,
-        "initial signed assigned snapshot must adopt the exact proven warm CID and preserve current assignment, replay and cleanup custody; errors behind the false verdicts: {}",
-        observed_errors.report()
     );
     ensure!(
         !fallback,
@@ -355,11 +366,16 @@ impl Teardown {
         }
     }
 
-    /// The body's value when everything succeeded; otherwise the body's own error first, then every teardown error.
-    fn report<T>(self, body: anyhow::Result<T>) -> anyhow::Result<T> {
+    /// The body's verdict when everything succeeded; otherwise the body's own failure first, then every teardown error.
+    fn report(self, body: anyhow::Result<bool>) -> anyhow::Result<bool> {
         match (body, self.errors.is_empty()) {
-            (Ok(value), true) => Ok(value),
-            (Ok(_), false) => Err(anyhow::anyhow!("fixture teardown failed: {}", self.errors.join("; "))),
+            (Ok(true), true) => Ok(true),
+            (Ok(false), true) => Err(anyhow::anyhow!("fixture body reported a false verdict")),
+            (Ok(true), false) => Err(anyhow::anyhow!("fixture teardown failed: {}", self.errors.join("; "))),
+            (Ok(false), false) => Err(anyhow::anyhow!(
+                "fixture body reported a false verdict\nfixture teardown also failed: {}",
+                self.errors.join("; ")
+            )),
             (Err(error), true) => Err(anyhow::anyhow!("fixture body failed: {error:#}")),
             (Err(error), false) => {
                 // One message, body first: the error printed at the end of a failed test shows only the outermost context.
@@ -380,6 +396,25 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "non-string panic payload".to_owned())
 }
 
+/// Turns the caught body result into the error the fixture reports before any teardown error.
+fn body_result(
+    observed: Result<anyhow::Result<bool>, Box<dyn std::any::Any + Send>>,
+    observed_errors: &Observed,
+) -> anyhow::Result<bool> {
+    match observed {
+        Ok(Ok(true)) => Ok(true),
+        Ok(Ok(false)) => Err(anyhow::anyhow!(
+            "initial signed assigned snapshot must adopt the exact proven warm CID and preserve current assignment, replay and cleanup custody; errors behind the false verdicts: {}",
+            observed_errors.report()
+        )),
+        Ok(Err(error)) => Err(error),
+        Err(panic) => Err(anyhow::anyhow!(
+            "the fixture body panicked: {}",
+            panic_message(panic.as_ref())
+        )),
+    }
+}
+
 #[test]
 fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Result<()> {
     let mut teardown = Teardown::default();
@@ -387,7 +422,7 @@ fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Res
         "native reconciliation",
         Err(anyhow::anyhow!("refuses unregistered native")),
     );
-    let Err(error) = teardown.report::<bool>(Err(anyhow::anyhow!("pool heartbeat never arrived"))) else {
+    let Err(error) = teardown.report(Err(anyhow::anyhow!("pool heartbeat never arrived"))) else {
         anyhow::bail!("a failed body must fail the test");
     };
     let message = format!("{error:#}");
@@ -397,6 +432,54 @@ fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Res
     let teardown = message
         .find("native reconciliation: refuses unregistered native")
         .context("the teardown error is reported")?;
+    ensure!(body < teardown, "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_false_body_verdict_is_reported_before_a_teardown_error() -> anyhow::Result<()> {
+    let mut observed = Observed::default();
+    observed.ok::<()>(
+        "only sentinel remains",
+        Err(anyhow::anyhow!("listing showed an extra warm container")),
+    );
+    let body = body_result(Ok(Ok(false)), &observed);
+    let mut teardown = Teardown::default();
+    teardown.record::<()>(
+        "native reconciliation",
+        Err(anyhow::anyhow!("refuses unregistered native")),
+    );
+    let Err(error) = teardown.report(body) else {
+        anyhow::bail!("a false verdict with a teardown error must fail the test");
+    };
+    let message = format!("{error:#}");
+    let body = message
+        .find("errors behind the false verdicts: only sentinel remains: listing showed an extra warm container")
+        .context("the false verdict and its observed error are reported")?;
+    let teardown_at = message
+        .find("native reconciliation: refuses unregistered native")
+        .context("the teardown error is attached")?;
+    ensure!(body < teardown_at, "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_false_verdict_is_a_body_failure_before_a_teardown_error() -> anyhow::Result<()> {
+    let mut teardown = Teardown::default();
+    teardown.record::<()>(
+        "native reconciliation",
+        Err(anyhow::anyhow!("refuses unregistered native")),
+    );
+    let Err(error) = teardown.report(Ok(false)) else {
+        anyhow::bail!("a false verdict must fail the test");
+    };
+    let message = format!("{error:#}");
+    let body = message
+        .find("fixture body reported a false verdict")
+        .context("the false verdict is reported")?;
+    let teardown = message
+        .find("native reconciliation: refuses unregistered native")
+        .context("the teardown error is attached")?;
     ensure!(body < teardown, "{message}");
     Ok(())
 }

@@ -14,7 +14,14 @@ export const sessionFetch: typeof fetch = async (url, init) => {
   return response;
 };
 
-export async function signOut(): Promise<void> {
-  const response = await sessionFetch('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(15_000) });
+// Naming the session the page shows keeps a stale page from ending a newer one.
+export async function signOut(session?: string): Promise<'signed-out' | 'changed'> {
+  const response = await sessionFetch('/auth/logout', {
+    method: 'POST',
+    headers: session ? { 'TrogonAI-Session': session } : undefined,
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') return 'changed';
   if (response.status !== 204) throw new Error('Sign-out could not be confirmed.');
+  return 'signed-out';
 }

@@ -4,6 +4,7 @@ import {
   CalendarClockIcon,
   FolderKanbanIcon,
   KeyRoundIcon,
+  VaultIcon,
   KeySquareIcon,
   KanbanIcon,
   LayersIcon,
@@ -20,6 +21,7 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { ConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
@@ -58,7 +60,7 @@ const themeOptions: readonly SegmentedOption<ThemePreference>[] = [
 const nextTheme: Record<ThemePreference, ThemePreference> = { light: 'dark', dark: 'system', system: 'light' };
 const themeIcons: Record<ThemePreference, LucideIcon> = { light: SunIcon, dark: MoonIcon, system: MonitorIcon };
 
-function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function ThemeToggle({ collapsed }: { collapsed: boolean }) {
   const { preference, setPreference } = useTheme();
   const CurrentIcon = themeIcons[preference];
   return (
@@ -209,6 +211,18 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
             <KeyRoundIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className={label}>Secrets</span>
             <NavCount collapsed={collapsed} count={credentials.data?.length} />
+          </Link>
+          <Link
+            to="/agent-vault"
+            title="Agent Vault"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <span
+              aria-hidden="true"
+              className="bg-primary absolute top-1.5 bottom-1.5 -left-2 w-[3px] rounded-r-full opacity-0 shadow-[0_0_10px_1px_var(--primary)] transition-opacity group-data-[status=active]/nav:opacity-100"
+            />
+            <VaultIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Agent Vault</span>
           </Link>
         </div>
         <div className="flex flex-col gap-1">
@@ -538,6 +552,16 @@ function RouteBreadcrumbs() {
     if (segments.length === 1) return <Breadcrumbs crumbs={[{ label: 'Board' }]} />;
     return <Breadcrumbs crumbs={[{ label: 'Board', to: '/boards' }, { label: decodeURIComponent(segments[1]!) }]} />;
   }
+  if (segments[0] === 'agent-vault') {
+    if (segments[1] === 'items' && segments[2]) {
+      return (
+        <ScopedCrumbs
+          crumbs={[{ label: 'Agent Vault', to: '/agent-vault' }, { label: decodeURIComponent(segments[2]) }]}
+        />
+      );
+    }
+    return <ScopedCrumbs crumbs={[{ label: 'Agent Vault' }]} />;
+  }
   if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {
     return (
@@ -573,6 +597,7 @@ function RouteBreadcrumbs() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const features = useDashboardCapabilities();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
   useEffect(() => {
@@ -612,9 +637,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
               Sample data
             </span>
-            <a href="/gateway" className="text-xs underline underline-offset-4">
-              Gateway dashboard
-            </a>
+            {features.has('gateway') && (
+              <a href="/gateway" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
             <a href="/provider-settings?view=personal" className="text-xs underline underline-offset-4">
               Provider settings
             </a>

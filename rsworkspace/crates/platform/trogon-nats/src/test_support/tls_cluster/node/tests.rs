@@ -36,7 +36,10 @@ async fn assert_no_container(docker: &Docker, name: &str) {
 async fn start_past_taken_ports(taken: usize) -> u32 {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
     let name = format!("{network}-0");
-    let held: Vec<_> = (0..taken).map(|_| taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..taken {
+        held.push(taken_port().await);
+    }
     let attempts = AtomicU32::new(0);
 
     let node = start_node(|| {
@@ -83,7 +86,7 @@ async fn every_taken_port_costs_an_attempt_and_leaves_nothing_behind() {
 async fn a_node_that_never_gets_a_port_gives_up_and_leaves_only_its_peers() {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
     let docker = docker_client_instance().await.expect("connect to Docker");
-    let (_listener, port) = taken_port();
+    let (_holder, port) = taken_port().await;
     // No retries: every attempt would meet the same taken port, and each takes seconds on a busy host.
     let failing = |name: String| {
         let network = network.clone();

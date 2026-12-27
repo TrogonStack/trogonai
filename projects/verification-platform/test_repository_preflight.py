@@ -213,6 +213,50 @@ class RepositoryPreflightTest(unittest.TestCase):
             scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
         self.launch.assert_not_called()
 
+    def test_provider_preflight_checks_cached_images_on_the_operator_socket(self):
+        self.scheduler_inputs()
+        (self.cache / "bin/docker").symlink_to("git")
+        os.environ.update(VERIFY_DASHBOARD_PROVIDERS="1", DOCKER_HOST="unix:///private/engine")
+        images = {"registry:2", "kindest/node:v1.37.0", "alpine:3.22"}
+        cached = set(images)
+
+        def probe(args, timeout, env):
+            self.assertNotIn("DOCKER_HOST", env)
+            if args == ("docker", "--host", "unix:///private/engine", "context", "show"):
+                return b"default"
+            if args == ("docker", "context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"):
+                return b"unix:///private/default"
+            self.assertEqual(args[:-1], ("docker", "--host", "unix:///private/engine", "image", "inspect", "--format", "{{.Id}}"))
+            self.assertIn(args[-1], images)
+            return b"sha256:" + b"1" * 64 if args[-1] in cached else b""
+
+        self.launch.side_effect = probe
+        rows = self.inspect()
+        self.assertTrue(rows["docker-context"]["ready"])
+        self.assertEqual({row["required"] for row in rows.values() if row["ready"] and row["name"].endswith("-image")}, images)
+        cached.remove("registry:2")
+        rows = self.inspect()
+        self.assertEqual(rows["registry-image"]["actual"], "uncached")
+        self.assertFalse(rows["registry-image"]["ready"])
+
+    def test_provider_images_are_loaded_from_the_integration_manifest(self):
+        self.assertEqual(
+            preflight.PROVIDER_IMAGES,
+            {"registry": "registry:2", "kind_node": "kindest/node:v1.37.0", "alpine": "alpine:3.22"},
+        )
+
+    def test_provider_preflight_never_probes_a_remote_engine(self):
+        self.scheduler_inputs()
+        (self.cache / "bin/docker").symlink_to("git")
+        os.environ.update(VERIFY_DASHBOARD_PROVIDERS="1", DOCKER_HOST="tcp://private")
+        self.assertFalse(self.inspect()["docker-context"]["ready"])
+        self.launch.assert_not_called()
+        del os.environ["DOCKER_HOST"]
+        for replies in ([b"other"], [b"default", b"ssh://private"]):
+            with self.subTest(replies=replies):
+                self.launch.side_effect = replies
+                self.assertFalse(self.inspect()["docker-context"]["ready"])
+
     def test_new_submission_requires_the_newest_current_design_before_writing_state(self):
         self.scheduler_inputs()
         ev = preflight.ev

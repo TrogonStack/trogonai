@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Recreate the provider demo with isolated volumes and simulated accounts"
+#MISE tools={"aqua:FiloSottile/mkcert"="1.4.4"}
 set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"

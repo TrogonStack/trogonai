@@ -314,14 +314,14 @@ fn admitted_grant_requires_the_grant_and_recipient_role() {
     missing_role.credential_role = Default::default();
     assert_eq!(
         AdmittedMcpGrant::new(missing_role).unwrap_err(),
-        AdmissionError::AnonymousBinding
+        AdmissionError::MissingCredentialRole
     );
 
     let mut empty_role = mcp_grant(GRANT, "");
     empty_role.credential_role = CredentialRoleName::default().into();
     assert_eq!(
         AdmittedMcpGrant::new(empty_role).unwrap_err(),
-        AdmissionError::AnonymousBinding
+        AdmissionError::MissingCredentialRole
     );
 }
 

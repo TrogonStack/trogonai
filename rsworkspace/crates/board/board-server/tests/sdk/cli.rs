@@ -1,6 +1,10 @@
 use super::{Gateway, Store, TestAuthority, common};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use board_domain::tenant_definitions::{
+    constants::{BUG_ID, EFFORT_ID},
+    valid_definition_id, valid_option_id,
+};
+use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use tokio::process::Command;
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -392,47 +396,41 @@ async fn compiled_cli_drives_issue_workflow() -> Result<()> {
         br#"{"name":"Effort","field":{"number":{},"pinUntyped":true}}"#,
     )?;
     let file = definition.path().to_str().context("definition path")?;
-    cli.run(&["issues", "definitions", "save", "effort", file]).await?;
-    let assigned = cli
-        .run(&["issues", "update", "1", "--tenant-field", r#"effort={"number":3}"#])
-        .await?;
-    assert_eq!(assigned["tenantFieldNames"]["effort"], "Effort");
-    let hits = cli
-        .run(&["issues", "discover", "--tenant-field", r#"effort={"number":3}"#])
-        .await?;
+    let effort = format!(r#"{EFFORT_ID}={{"number":3}}"#);
+    cli.run(&["issues", "definitions", "save", EFFORT_ID, file]).await?;
+    let assigned = cli.run(&["issues", "update", "1", "--tenant-field", &effort]).await?;
+    assert_eq!(assigned["tenantFieldNames"][EFFORT_ID], "Effort");
+    let hits = cli.run(&["issues", "discover", "--tenant-field", &effort]).await?;
     assert_eq!(hits["issues"][0]["boardId"], cli.board);
-    cli.run(&["issues", "definitions", "delete", "effort", "--if-revision", "1"])
+    cli.run(&["issues", "definitions", "delete", EFFORT_ID, "--if-revision", "1"])
         .await?;
     let cleared = cli.run(&["issues", "get", "1"]).await?;
-    assert!(cleared["tenantFields"].get("effort").is_none());
-    std::fs::write(definition.path(), br#"{"name":"Platforms","field":{"multiSelect":{"options":[{"id":"mac","name":"macOS","color":"aaaaaa"},{"id":"lin","name":"Linux","color":"bbbbbb"}]}}}"#)?;
-    cli.run(&["issues", "definitions", "save", "platforms", file]).await?;
+    assert!(cleared["tenantFields"].get(EFFORT_ID).is_none());
+    std::fs::write(definition.path(), br#"{"name":"Platforms","field":{"multiSelect":{"options":[{"name":"macOS","color":"aaaaaa"},{"name":"Linux","color":"bbbbbb"}]}}}"#)?;
+    let platforms = cli.run(&["issues", "definitions", "create", file]).await?;
+    let platforms_id = platforms["id"].as_str().context("created definition ID")?;
+    assert!(valid_definition_id(platforms_id));
+    let options = &platforms["field"]["multiSelect"]["options"];
+    let mac = options[0]["id"].as_str().context("macOS option ID")?;
+    let linux = options[1]["id"].as_str().context("Linux option ID")?;
+    assert!(valid_option_id(mac) && valid_option_id(linux));
+    assert_ne!(mac, linux);
+    let select = |values: &[&str]| format!("{platforms_id}={}", json!({"multiSelect":{"values":values}}));
     let multi = cli
-        .run(&[
-            "issues",
-            "update",
-            "1",
-            "--tenant-field",
-            r#"platforms={"multiSelect":{"values":["mac","lin"]}}"#,
-        ])
+        .run(&["issues", "update", "1", "--tenant-field", &select(&[mac, linux])])
         .await?;
     assert_eq!(
-        multi["tenantSelectedOptions"]["platforms"]["options"][0]["name"],
+        multi["tenantSelectedOptions"][platforms_id]["options"][0]["name"],
         "macOS"
     );
     let hits = cli
-        .run(&[
-            "issues",
-            "discover",
-            "--tenant-field",
-            r#"platforms={"multiSelect":{"values":["mac"]}}"#,
-        ])
+        .run(&["issues", "discover", "--tenant-field", &select(&[mac])])
         .await?;
     assert_eq!(hits["issues"][0]["boardId"], cli.board);
     let empty = cli
-        .run(&["issues", "update", "1", "--clear-tenant-field", "platforms"])
+        .run(&["issues", "update", "1", "--clear-tenant-field", platforms_id])
         .await?;
-    assert!(empty["tenantFields"].get("platforms").is_none());
+    assert!(empty["tenantFields"].get(platforms_id).is_none());
     cli.run(&[
         "issues",
         "metadata",
@@ -631,8 +629,8 @@ async fn compiled_cli_drives_issue_workflow() -> Result<()> {
     let entries = starter["entries"]
         .as_array()
         .context("initialized tenant definitions")?;
-    assert!(entries.iter().any(|d| d["id"] == "bug" && d["name"] == "Bug"));
-    assert!(entries.iter().all(|d| d["id"] != "effort"));
+    assert!(entries.iter().any(|d| d["id"] == BUG_ID && d["name"] == "Bug"));
+    assert!(entries.iter().all(|d| d["id"] != EFFORT_ID));
     assert_eq!(cli.run(&["issues", "definitions", "initialize"]).await?, starter);
     server.abort();
     Ok(())

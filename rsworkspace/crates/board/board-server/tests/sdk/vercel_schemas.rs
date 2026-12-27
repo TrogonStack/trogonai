@@ -98,7 +98,9 @@ impl Fixture {
         let store = gateway.store.clone();
         let team = team.or_else(|| (!bindings.projects.is_empty()).then_some("team_mountedconformance"));
         let router = gateway.router_with_vercel_config(&board, mount.parse()?, "test-audience", team, bindings)?;
-        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let serving = trogon_std::http::RpcListener::default();
+        serving.publish(router);
+        let server = tokio::spawn(serving.serve(listener, std::future::pending()));
         let fixture = Self {
             _broker: broker,
             server: server.abort_handle(),

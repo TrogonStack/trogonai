@@ -5,6 +5,8 @@ Durable-execution server (promises, tasks, schedules) on
 Connect-RPC HTTP transport (Connect + gRPC + gRPC-Web) sharing state with the
 NATS path. Four first-party SDKs (Rust, TypeScript, Python, Elixir).
 
+See the [roadmap](ROADMAP.md) for SDK coverage, open work and acceptance criteria.
+
 [Durable objects](docs/durable-objects.md) keep application state under a
 stable key across workflow runs. All four SDKs can read and update the same
 object over NATS or Connect. Supply a command ID to recover the original
@@ -45,9 +47,10 @@ setup from `sdks/ts` with Docker running.
 
 | Run | What to watch |
 | --- | --- |
+| [`pnpm run demo:refund`](sdks/ts/examples/pi/refund.md) | Steer Pi while it works. Bob gets an answer while Alice waits for approval. Authorize the refund offline, kill the payment worker and watch the receipt wake Alice. Requires a model gateway. |
 | [`pnpm run demo:approval`](sdks/ts/docs/offline-approval.md) | Approve or deny a refund after the worker exits. A replacement finishes the review before the next message. |
 | [`pnpm run demo:pi`](sdks/ts/examples/pi/README.md) | Ask a model for a tracking code. Kill Pi after a tool call and recover the answer without repeating the lookup. Requires a model gateway and the example dependencies. |
-| [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Dispatch two jobs to isolated containers. Kill one, let its peer report and recover the missing result in an empty workspace. |
+| [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Replace an isolated container with an empty workspace, then repeat with a private Docker volume. Check which results came from JetStream and which files survived. |
 
 ## Recover an order on a replacement worker
 
@@ -417,7 +420,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `dev` | Start with a containerized NATS server and a fresh state KV |
 | `serve` | Connect to an existing NATS server (NATS-only transport) |
 | `connect-serve` | Run NATS server AND Connect-RPC HTTP server side-by-side, sharing state |
-| `promises` | Create, get, settle, register-callback, register-listener, journal, runs |
+| `promises` | Create, get, settle, register-callback, register-listener, journal, runs, retention-report, archive, delete-archive |
 | `tasks` | Create, acquire, release, heartbeat, fulfill, suspend, fence, halt, continue |
 | `schedules` | Create, get, delete |
 | `invoke` | Invoke a target with a promise (convenience for function-style calls) |
@@ -426,6 +429,13 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `status` | Read-only readiness and retained-origin progress status, with bounded `--all` aggregation |
 
 Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
+
+Finished runs stay in their origin until you [archive the journal](docs/run-retention.md).
+Archiving moves child history out of the origin. A later delete-archive command
+irreversibly removes that archive while the settled root remains as a retry
+tombstone. `promises retention-report` lists which runs are ready without
+archiving or deleting records, although normal engine processing may settle
+overdue work while the search runs.
 
 ## License
 

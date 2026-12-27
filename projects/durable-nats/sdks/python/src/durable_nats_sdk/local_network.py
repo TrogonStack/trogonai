@@ -82,6 +82,8 @@ _WORKER_DECLARATION_ADAPTER = TypeAdapter(WorkerDeclaration)
 DEFAULT_PAYLOAD_LIMIT = 1_048_320
 DEFAULT_MAX_PENDING_TIMERS = 1024
 _WAITER_TTL_MS = 5000
+_JOURNAL_LIMIT = 32
+_JOURNAL_REPLY_BYTES = 128 * 1024
 
 
 class LocalCapability(StrEnum):
@@ -1378,9 +1380,43 @@ class LocalNetwork(Network):
         p = self._promise_raw(pid)
         if p is None:
             return _error("promise.get", corr_id, 404, f"promise not found: {pid}")
-        return _make_response(
-            "promise.get", corr_id, 200, {"promise": self._promise_to_wire(p)}
+        limit = data.get("journalLimit", 0)
+        if type(limit) is not int or not 0 <= limit <= _JOURNAL_LIMIT:
+            return _error("promise.get", corr_id, 400, "invalid journal limit")
+        body: dict[str, Any] = {"promise": self._promise_to_wire(p)}
+        tail = self._journal_tail(pid, limit, body)
+        if tail:
+            body["journalTail"] = tail
+        return _make_response("promise.get", corr_id, 200, body)
+
+    def _journal_tail(
+        self, promise_id: str, limit: int, body: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        if limit <= 1:
+            return []
+        parent, _, suffix = promise_id.rpartition("/")
+        if not parent or re.fullmatch(r"0|[1-9][0-9]*", suffix) is None:
+            return []
+        try:
+            start = int(suffix)
+        except ValueError:
+            return []
+        size = (
+            len(json.dumps(body, separators=(",", ":")))
+            + len(json.dumps({"journalTail": []}, separators=(",", ":")))
+            + 1
         )
+        tail: list[dict[str, Any]] = []
+        for seq in range(start + 1, start + limit):
+            child = self._promise_raw(f"{parent}/{seq}")
+            if child is None:
+                break
+            entry = self._promise_to_wire(child)
+            size += len(json.dumps(entry, separators=(",", ":"))) + 1
+            if size > _JOURNAL_REPLY_BYTES:
+                break
+            tail.append(entry)
+        return tail
 
     async def _handle_promise_search(
         self, corr_id: str, data: dict[str, Any]

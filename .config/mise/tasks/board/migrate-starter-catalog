@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+#MISE description="Check or back up and remove the original, unused Board starter batch before reprovisioning"
+import argparse
+import base64
+from email.parser import BytesHeaderParser
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+SUBJECT = "trogonai.board.v1.events.tenant.issue_definitions.catalog"
+# SHA-256 of the original starter protobuf bodies in order, base64 encoded
+# and separated by newlines. Excludes per-installation message IDs and times.
+STARTER = "47f5ab1d20a3ce3952d1a17fafcf76d7e7df88870d4df7665245625e7360f498"
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit(reason)
+
+
+def inspect(request):
+    offset = 0
+    streams = {}
+    while True:
+        page = request("LIST", {"offset": offset})
+        require(not page.get("missing") and page["streams"], "Incomplete stream inventory")
+        for item in page["streams"]:
+            name = item["config"]["name"]
+            streams[name] = item
+            if name != "BOARD_EVENTS" and name.lower().startswith(("board_", "kv_board-", "obj_board-")):
+                require(item["state"]["last_seq"] == 0, f"Related stream has history: {name}")
+        offset += len(page["streams"])
+        if offset >= page["total"]:
+            break
+    require(len(streams) == page["total"] and "BOARD_EVENTS" in streams, "Missing or inconsistent inventory")
+    stream = streams["BOARD_EVENTS"]
+    state = stream["state"]
+    require((state["first_seq"], state["last_seq"], state["messages"]) == (1, 8, 8),
+            "Expected only the original eight events")
+    bodies = []
+    for seq in range(1, 9):
+        msg = request("MSG.GET.BOARD_EVENTS", {"seq": seq})["message"]
+        require(msg["seq"] == seq and msg["subject"] == SUBJECT, "Unexpected event")
+        headers = BytesHeaderParser().parsebytes(base64.b64decode(msg["hdrs"]).split(b"\r\n", 1)[1])
+        event = "DefinitionChanged" if seq < 8 else "StarterInitialized"
+        require(headers.get_all("Trogon-Event-Type") == ["trogonai.board.tenants.v1." + event]
+                and headers.get_all("Trogon-Header-actor") == ["board-service"], "Unexpected event headers")
+        bodies.append(msg.get("data", ""))
+    require(hashlib.sha256("\n".join(bodies).encode()).hexdigest() == STARTER,
+            "Payloads differ from the original starter catalog")
+    return stream["created"]
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--context", required=True)
+    parser.add_argument("--apply", metavar="CREATED")
+    parser.add_argument("--backup", type=Path)
+    parser.add_argument("--offline-single-store", action="store_true")
+    args = parser.parse_args()
+    require(args.context.strip(), "Select an explicit NATS context")
+    require(not any(k in os.environ for k in ("NATS_URL", "NATS_CONTEXT", "NATS_CREDS", "NATS_USER", "NATS_PASSWORD", "NATS_TOKEN")),
+            "Unset NATS connection overrides before using the named context")
+    os.umask(0o077)
+    nats = ["nats", "--context", args.context]
+
+    def request(operation, body):
+        reply = json.loads(subprocess.check_output(
+            [*nats, "request", "--raw", "$JS.API.STREAM." + operation, json.dumps(body)]))
+        require("error" not in reply, f"JetStream rejected {operation}")
+        return reply
+
+    created = inspect(request)
+    print(f"Verified the original starter catalog. BOARD_EVENTS created {created}")
+    if args.apply is None:
+        return
+    require(args.apply == created and args.offline_single_store and args.backup and not args.backup.exists(),
+            "Confirm the creation timestamp, stopped writers, single store and a new backup directory")
+    subprocess.run([*nats, "backup", "stream", "--check", "--no-progress", "BOARD_EVENTS", str(args.backup)],
+                   check=True)
+    require(inspect(request) == created, "Stream changed during backup")
+    # seq is exclusive. Never remove a later write, even if a writer was restarted.
+    result = request("PURGE.BOARD_EVENTS", {"filter": SUBJECT, "seq": 9})
+    require(result.get("success") and result["purged"] == 8, "Unexpected purge result. Keep writers stopped")
+    require(request("INFO.BOARD_EVENTS", {})["state"]["messages"] == 0,
+            "Concurrent writes detected. Keep writers stopped")
+    print("Starter batch removed. Start the upgraded server and verify the new catalog.")
+
+
+if __name__ == "__main__":
+    main()

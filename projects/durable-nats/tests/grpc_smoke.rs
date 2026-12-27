@@ -49,8 +49,7 @@ async fn grpc_promise_create_round_trip() -> anyhow::Result<()> {
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
-    let nc = async_nats::connect(&nats_url)
-        .await
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)
         .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     let js = async_nats::jetstream::new(nc.clone());
 

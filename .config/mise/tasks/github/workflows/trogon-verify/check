@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run the committed consumer verification checks"
+set -euo pipefail
+root="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+if ! "$root/tools/projects/verification-platform/bin/trogon" verify --repo "$root/project" check --markdown >> "${GITHUB_STEP_SUMMARY:?}"; then
+  echo 'Verification failed. Run trogon verify check on this commit to diagnose the failure.' >> "$GITHUB_STEP_SUMMARY"
+  exit 1
+fi

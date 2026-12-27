@@ -282,9 +282,13 @@ pub const __ISSUE_GRAPH_SNAPSHOT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ParentEntry {
-    /// Field 1: `child`
-    #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
-    pub child: ::buffa::alloc::string::String,
+    /// Field 1: `child_issue_id`
+    #[serde(
+        rename = "childIssueId",
+        alias = "child_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub child_issue_id: ::buffa::alloc::string::String,
     /// Field 2: `parent_issue_id`
     #[serde(
         rename = "parentIssueId",
@@ -296,7 +300,7 @@ pub struct ParentEntry {
 impl ::core::fmt::Debug for ParentEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ParentEntry")
-            .field("child", &self.child)
+            .field("child_issue_id", &self.child_issue_id)
             .field("parent_issue_id", &self.parent_issue_id)
             .finish()
     }
@@ -328,7 +332,7 @@ impl ::buffa::Message for ParentEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.child_issue_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
@@ -339,7 +343,7 @@ impl ::buffa::Message for ParentEntry {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.child, buf);
+        ::buffa::types::put_string_field(1u32, &self.child_issue_id, buf);
         ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
     }
     fn merge_field(
@@ -358,7 +362,7 @@ impl ::buffa::Message for ParentEntry {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.child, buf)?;
+                ::buffa::types::merge_string(&mut self.child_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -374,7 +378,7 @@ impl ::buffa::Message for ParentEntry {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.child.clear();
+        self.child_issue_id.clear();
         self.parent_issue_id.clear();
     }
 }
@@ -410,19 +414,20 @@ pub struct ChildrenEntry {
         with = "::buffa::json_helpers::proto_string"
     )]
     pub parent_issue_id: ::buffa::alloc::string::String,
-    /// Field 2: `children`
+    /// Field 2: `child_issue_ids`
     #[serde(
-        rename = "children",
+        rename = "childIssueIds",
+        alias = "child_issue_ids",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub children: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    pub child_issue_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ChildrenEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildrenEntry")
             .field("parent_issue_id", &self.parent_issue_id)
-            .field("children", &self.children)
+            .field("child_issue_ids", &self.child_issue_ids)
             .finish()
     }
 }
@@ -454,7 +459,7 @@ impl ::buffa::Message for ChildrenEntry {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
-        for v in &self.children {
+        for v in &self.child_issue_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
@@ -467,7 +472,7 @@ impl ::buffa::Message for ChildrenEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.parent_issue_id, buf);
-        for v in &self.children {
+        for v in &self.child_issue_ids {
             ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
@@ -498,7 +503,7 @@ impl ::buffa::Message for ChildrenEntry {
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
-                self.children.push(__elem);
+                self.child_issue_ids.push(__elem);
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -508,7 +513,7 @@ impl ::buffa::Message for ChildrenEntry {
     }
     fn clear(&mut self) {
         self.parent_issue_id.clear();
-        self.children.clear();
+        self.child_issue_ids.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ChildrenEntry {
@@ -536,22 +541,27 @@ pub const __CHILDREN_ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct BlockerEntry {
-    /// Field 1: `blocked`
-    #[serde(rename = "blocked", with = "::buffa::json_helpers::proto_string")]
-    pub blocked: ::buffa::alloc::string::String,
-    /// Field 2: `blockers`
+    /// Field 1: `blocked_issue_id`
     #[serde(
-        rename = "blockers",
+        rename = "blockedIssueId",
+        alias = "blocked_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub blocked_issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `blocker_issue_ids`
+    #[serde(
+        rename = "blockerIssueIds",
+        alias = "blocker_issue_ids",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub blockers: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    pub blocker_issue_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for BlockerEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("BlockerEntry")
-            .field("blocked", &self.blocked)
-            .field("blockers", &self.blockers)
+            .field("blocked_issue_id", &self.blocked_issue_id)
+            .field("blocker_issue_ids", &self.blocker_issue_ids)
             .finish()
     }
 }
@@ -582,8 +592,8 @@ impl ::buffa::Message for BlockerEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked) as u64;
-        for v in &self.blockers {
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked_issue_id) as u64;
+        for v in &self.blocker_issue_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
@@ -595,8 +605,8 @@ impl ::buffa::Message for BlockerEntry {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.blocked, buf);
-        for v in &self.blockers {
+        ::buffa::types::put_string_field(1u32, &self.blocked_issue_id, buf);
+        for v in &self.blocker_issue_ids {
             ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
@@ -616,7 +626,7 @@ impl ::buffa::Message for BlockerEntry {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.blocked, buf)?;
+                ::buffa::types::merge_string(&mut self.blocked_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -627,7 +637,7 @@ impl ::buffa::Message for BlockerEntry {
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
-                self.blockers.push(__elem);
+                self.blocker_issue_ids.push(__elem);
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -636,8 +646,8 @@ impl ::buffa::Message for BlockerEntry {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.blocked.clear();
-        self.blockers.clear();
+        self.blocked_issue_id.clear();
+        self.blocker_issue_ids.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for BlockerEntry {
@@ -665,18 +675,26 @@ pub const __BLOCKER_ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct RelatedEntry {
-    /// Field 1: `issue`
-    #[serde(rename = "issue", with = "::buffa::json_helpers::proto_string")]
-    pub issue: ::buffa::alloc::string::String,
-    /// Field 2: `other`
-    #[serde(rename = "other", with = "::buffa::json_helpers::proto_string")]
-    pub other: ::buffa::alloc::string::String,
+    /// Field 1: `issue_id`
+    #[serde(
+        rename = "issueId",
+        alias = "issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `other_issue_id`
+    #[serde(
+        rename = "otherIssueId",
+        alias = "other_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub other_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for RelatedEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RelatedEntry")
-            .field("issue", &self.issue)
-            .field("other", &self.other)
+            .field("issue_id", &self.issue_id)
+            .field("other_issue_id", &self.other_issue_id)
             .finish()
     }
 }
@@ -707,8 +725,8 @@ impl ::buffa::Message for RelatedEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.other) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.other_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -718,8 +736,8 @@ impl ::buffa::Message for RelatedEntry {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.issue, buf);
-        ::buffa::types::put_string_field(2u32, &self.other, buf);
+        ::buffa::types::put_string_field(1u32, &self.issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.other_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -737,14 +755,14 @@ impl ::buffa::Message for RelatedEntry {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.issue, buf)?;
+                ::buffa::types::merge_string(&mut self.issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.other, buf)?;
+                ::buffa::types::merge_string(&mut self.other_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -753,8 +771,8 @@ impl ::buffa::Message for RelatedEntry {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.issue.clear();
-        self.other.clear();
+        self.issue_id.clear();
+        self.other_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RelatedEntry {

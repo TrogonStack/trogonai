@@ -89,3 +89,11 @@ def test_the_default_archive_comes_from_the_component_tagged_release(tmp_path) -
         "https://github.com/TrogonStack/trogonai/releases/download/"
         "trogonai-agent%40v1.2.3/trogonai-linux-x86_64.tar.gz"
     )
+
+
+def test_keep_sessions_is_off_by_default_and_opt_in_from_the_env(
+    tmp_path, monkeypatch
+) -> None:
+    assert make_agent(tmp_path).options.keep_sessions is False
+    monkeypatch.setenv("TROGONAI_AGENT_KEEP_SESSIONS", "1")
+    assert make_agent(tmp_path).options.keep_sessions is True

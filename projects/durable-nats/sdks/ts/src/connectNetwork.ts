@@ -580,7 +580,11 @@ export function buildHttpBody(origin: string, kind: string, data: unknown): unkn
       };
 
     case "promise.get":
-      return { origin, id: d["id"] };
+      return {
+        origin,
+        id: d["id"],
+        ...(d["journalLimit"] !== undefined ? { journalLimit: d["journalLimit"] } : {}),
+      };
 
     case "promise.create":
       return {
@@ -929,6 +933,10 @@ export function buildResponseData(
 ): unknown {
   switch (kind) {
     case "object.invoke":
+      // Protobuf JSON omits empty repeated fields.
+      if (body["status"] === "inspected") return { entries: [], ...body };
+      if (requestActionKind === "readsteering") return { instructions: [], ...body };
+      return body;
     case "object.turn":
       return body;
     case "object.get":
@@ -944,7 +952,19 @@ export function buildResponseData(
       };
     }
 
-    case "promise.get":
+    case "promise.get": {
+      const data = { promise: normalizePromise(body["promise"]) };
+      const journalTail = body["journalTail"];
+      return {
+        ...data,
+        ...(Array.isArray(journalTail)
+          ? { journalTail: journalTail.map(normalizePromise).filter((p): p is DurablePromise => p !== undefined) }
+          : {}),
+        ...(typeof body["journalComplete"] === "boolean"
+          ? { journalComplete: body["journalComplete"] }
+          : {}),
+      };
+    }
     case "promise.create":
     case "promise.settle":
     case "promise.register_callback":
@@ -1260,8 +1280,9 @@ export class ConnectNetwork implements Network {
       });
     }
 
-    const requestActionKind =
-      stamped.kind === "task.fence"
+    const requestActionKind = stamped.kind === "object.invoke"
+      ? (stamped.data as { action: string }).action
+      : stamped.kind === "task.fence"
         ? (
             (stamped.data as Record<string, unknown>)["action"] as Record<string, unknown>
           )["kind"] as string | undefined

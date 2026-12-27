@@ -2,6 +2,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withFeatures } from '@/test/dashboard-capabilities';
+
 import ProviderSettings from './provider-settings';
 import { stubProviderFetch } from './test-support';
 
@@ -39,7 +41,7 @@ function open(reply: Response) {
         )
       : request(url, options),
   );
-  render(<ProviderSettings local />);
+  render(withFeatures(<ProviderSettings local />, 'request-history'));
   const expand = screen.queryByRole('button', { name: 'Check OpenRouter access' });
   if (expand) fireEvent.click(expand);
   return request;
@@ -93,7 +95,7 @@ it('keeps the local legacy account ledger and disconnect action without offering
   request
     .mockResolvedValueOnce(Response.json({ total: 0, events: [] }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
-  fireEvent.click(button('Show events'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show events' }));
   expect(await screen.findByText(/No events recorded/)).toBeVisible();
   fireEvent.click(button('Disconnect account'));
   fireEvent.click(button('Confirm disconnection'));

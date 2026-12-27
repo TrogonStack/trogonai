@@ -1,5 +1,6 @@
 use crate::assignments::Assignments;
 use crate::board::{ChannelPath, Principal};
+use crate::definition_id::valid_definition_id;
 pub use crate::field_value::FieldValue;
 use crate::field_value::valid_date;
 use crate::workflow_step::WorkflowStepId;
@@ -153,6 +154,9 @@ pub enum IssueError {
 
 impl NewIssue {
     pub fn validate(&self) -> Result<(), IssueError> {
+        if !self.tenant.valid_ids() {
+            return Err(IssueError::Invalid("tenant assignment ID"));
+        }
         if self.issue_type.is_some() && self.tenant.issue_type.is_some() {
             return Err(IssueError::Invalid(
                 "issue has both a board-local and tenant issue type",
@@ -275,6 +279,9 @@ impl Issue {
                     "issue_type"
                 }
                 IssueChange::TenantField { id, value } => {
+                    if !valid_definition_id(id) {
+                        return Err(IssueError::Invalid("tenant field ID"));
+                    }
                     if !fields.insert(format!("tenant_field:{id}")) {
                         return Err(IssueError::Invalid("repeated tenant field"));
                     }
