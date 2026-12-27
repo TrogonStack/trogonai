@@ -45,6 +45,84 @@ identifies the OAuth audience. A caller cannot substitute one for the other.
 The decoded context limit applies only to the control message. The request
 body and HTTP header section have separate budgets.
 
+## Proposed upstream transport behavior
+
+These rules apply between the trusted executor and the provider. An inbound
+gateway session can survive several provider exchanges. Its identifier,
+caller credential and supervisor proof stay local. The executor selects the
+outbound protocol from the grant before opening the connection. A version
+mismatch stops the exchange without trying another profile.
+
+Both profiles send POST requests with `Accept` advertising `application/json`
+and `text/event-stream`. Accept a bounded JSON reply or a server-sent event
+stream tied to that request. The local tools-only scope excludes standalone
+GET streams, event resumption, subscriptions and new work requested by the
+server. Account for progress messages within the same response budget.
+
+### Streamable HTTP 2025-11-25
+
+Follow the [initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
+Send `initialize` with the bound version, require the same version and tool
+capability in the result, then send `notifications/initialized`. The managed
+profile declines alternate versions even when a general client could
+negotiate one. Send `MCP-Protocol-Version` on subsequent requests.
+
+Under the [2025 HTTP transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
+the provider may assign an `Mcp-Session-Id` at initialization. If assigned,
+keep it in trusted memory and attach it to subsequent requests for that
+session. Bind it to the tenant, principal, connection, authorization generation,
+grant, binding and profile. A change to any of these invalidates reuse.
+
+A 404 on a request with that header requires fresh initialization without
+the old ID before further use. Keep the previous invocation consumed. For
+a pending tool request, send a bounded `notifications/cancelled` with the
+original request ID when cancelling. A disconnected stream alone does not
+signal cancellation in this revision.
+
+### HTTP 2026-07-28
+
+The [versioning rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+allow an inline first request. This profile requires
+[`server/discover`](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+before exposing tools. Require `2026-07-28` in `supportedVersions` and the
+tools capability. Refuse legacy initialization, session headers and fallback.
+Discovery supplies compatibility evidence only.
+
+Every request carries `io.modelcontextprotocol/protocolVersion`,
+`io.modelcontextprotocol/clientInfo` and `io.modelcontextprotocol/clientCapabilities`
+under `params._meta`. The executor supplies its own identity and only the
+capabilities it implements. Derive `MCP-Protocol-Version` and `Mcp-Method`
+from the verified body. For `tools/call`, derive `Mcp-Name` from `params.name`.
+Reject duplicate or conflicting routing fields before acquiring credentials.
+
+Under the [2026 HTTP transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+closing the request's SSE response signals cancellation. Do not send a
+`notifications/cancelled` POST. In either profile, cancellation can race
+with a completed effect. Recover the journal outcome without resending.
+
+### Projecting tool arguments into modern HTTP headers
+
+The [tool definition rules](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+let a server mark an input property with `x-mcp-header`. The adapter must
+support the reviewed mapping before admitting that tool. Exclude invalid or
+unsupported tools from discovery and direct calls. A changed mapping needs
+a new review and admission.
+
+- Follow only nested `properties` from the schema root. Reject annotations
+  behind array items, composition, conditionals or references. Require a
+  nonempty HTTP token for each suffix and uniqueness ignoring case.
+- Read the exact argument path. Omit an absent optional property. Preserve
+  false, zero and empty strings. Require a string, boolean or integer in
+  the range −9,007,199,254,740,991 through 9,007,199,254,740,991.
+- Build `Mcp-Param-{suffix}` using decimal integers and lowercase booleans.
+  Encode unsafe text, surrounding whitespace and literal sentinel-shaped
+  strings as `=?base64?{standard Base64 of UTF-8 bytes}?=`. Apply the same
+  encoding to `Mcp-Name`. Compare decoded values with the verified body.
+- Count the encoded fields against the complete header budget. Refuse
+  overflow without truncation. Keep projected values out of telemetry and
+  audit. A header mismatch can trigger a catalog review, never an automatic
+  retry or a silent replacement of the pinned schema.
+
 ## Proposed V1 resource ceilings
 
 These proposed platform limits apply to both tools-only profiles. They need
