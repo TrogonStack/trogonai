@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::process::{Command, Stdio};
 
-use crate::journal::{Dispatch, DispatchError};
+use crate::journal::{Dispatch, DispatchError, Start};
 use crate::recipe::Node;
 use crate::runtime::Request;
 use anyhow::{Context, Result, ensure};
@@ -48,9 +48,24 @@ impl Host {
     }
 }
 
-impl Dispatch for Host {
+pub(crate) struct AgentDispatch<'a> {
+    host: &'a Host,
+    use_local_context: bool,
+}
+
+impl<'a> AgentDispatch<'a> {
+    pub(crate) fn for_start(host: &'a Host, start: &Start<'_>) -> Self {
+        Self {
+            host,
+            use_local_context: matches!(start, Start::Manual { .. }),
+        }
+    }
+}
+
+impl Dispatch for AgentDispatch<'_> {
     fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError> {
         let (profile, model) = self
+            .host
             .select(&request.agent, request.model.as_deref())
             .map_err(DispatchError::NotStarted)?;
         let sink = stdout
@@ -72,6 +87,9 @@ impl Dispatch for Host {
             "--model",
             model,
         ]);
+        if !self.use_local_context {
+            cmd.arg("--config=context=false");
+        }
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
         }

@@ -81,6 +81,9 @@ Adapter-specific values go under `on.context`. The default envelope reader
 does not supply external context. The combined mappings must cover exactly
 the declared inputs.
 
+For event-triggered runs, including resumed approvals, the worker disables
+automatic collection of local agent instructions.
+
 ## Approve a delivery
 
 To require approval, add an envelope field such as
@@ -102,11 +105,12 @@ workflow. Reusing a delivery identity with changed evidence, compiled recipe
 or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
-The listener terminates redelivery for invalid message IDs and payloads
-rejected by the connector. JetStream emits a termination advisory. Unmatched
-events are acknowledged without starting a run. Claim retrieval, context
-lookup and execution errors leave the delivery unacknowledged and stop the
-listener. Correct the cause and restart it.
+The listener terminates redelivery for invalid message IDs, payloads rejected
+by the connector and required context the connector permanently rejects.
+JetStream emits a termination advisory. Unmatched events are acknowledged
+without starting a run. Claim retrieval, retryable context lookup and
+execution errors leave the delivery unacknowledged and stop the listener.
+Correct the cause and restart it.
 
 If the agent cannot start, the worker releases the reservation automatically.
 Retry with the same delivery or the same manual run ID and inputs. After

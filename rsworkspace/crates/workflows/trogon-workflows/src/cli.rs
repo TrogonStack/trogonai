@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::activation::{Connector, Event};
-use crate::host::Host;
+use crate::host::{AgentDispatch, Host};
 use crate::journal::{Journal, QueueDecision, Start};
 use crate::{recipe, stream};
 use anyhow::{Context, Result, ensure};
@@ -152,9 +152,10 @@ impl Worker<'_> {
     }
 
     fn handle(&self, start: Start<'_>, print_result: bool) -> Result<()> {
+        let runner = AgentDispatch::for_start(&self.host, &start);
         let outcome = self
             .journal
-            .start(&self.recipe, start, &self.revision, &self.host, self.connector)?;
+            .start(&self.recipe, start, &self.revision, &runner, self.connector)?;
         if print_result {
             writeln!(std::io::stdout(), "{}", serde_json::to_string(&outcome)?)?;
         } else if let Some(outcome) = outcome {

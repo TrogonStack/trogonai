@@ -1,9 +1,10 @@
 #![cfg(unix)]
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tempfile::tempdir;
 
 #[test]
@@ -56,6 +57,63 @@ printf 'review complete'
     assert_eq!(command.output()?.stdout, result.stdout);
     fs::write(&agents, r#"{"editor":{"system":"Reviewer","model":"example/default"}}"#)?;
     assert!(!command.output()?.status.success());
+    Ok(())
+}
+
+#[test]
+fn cli_disables_ambient_instruction_context_for_event_runs() -> Result<()> {
+    let dir = tempdir()?;
+    let bin = dir.path().join("trogonai-agent");
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+set -eu
+case " $* " in
+  *" --config=context=false "*) ;;
+  *) exit 1 ;;
+esac
+test "$(/bin/cat)" = 'review new issue'
+printf 'review complete'
+"#,
+    )?;
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700))?;
+    let agents = dir.path().join("profiles.json");
+    fs::write(&agents, r#"{"editor":{"system":"Reviewer","model":"example/default"}}"#)?;
+    let recipe = dir.path().join("review.workflow.yaml");
+    fs::write(
+        &recipe,
+        r#"
+name: review
+inputs: {title: prompt}
+on:
+  source: tracker.issue
+  inputs: {title: title}
+steps:
+  - {type: step, id: draft, agent: editor, prompt: "review {{title}}"}
+"#,
+    )?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_trogon-workflows"))
+        .env("PATH", dir.path())
+        .arg("event")
+        .arg(recipe)
+        .arg("--agents")
+        .arg(agents)
+        .arg("--journal")
+        .arg(dir.path().join("runs"))
+        .args(["--id", "delivery"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .context("missing prompt pipe")?
+        .write_all(br#"{"source":"tracker.issue","id":"delivery","payload":{"title":"new issue"},"approval":null}"#)?;
+    let result = child.wait_with_output()?;
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let outcome: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(outcome["output"], "review complete");
     Ok(())
 }
 

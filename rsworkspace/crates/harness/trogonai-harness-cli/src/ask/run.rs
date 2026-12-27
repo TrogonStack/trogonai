@@ -22,11 +22,11 @@ mod run_deadline;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -2331,7 +2331,7 @@ pub(crate) fn run_prompt_capture(
 pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
     args: &[String],
     cfg: Config<'_, T>,
-    deps: RunDeps<T>,
+    mut deps: RunDeps<T>,
 ) -> io::Result<u8> {
     let interrupt_scope = headless_interrupt::Scope::install(deps.install_headless_interrupt)
         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -2395,6 +2395,18 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         );
     }
 
+    let raw_stdout_failed = Arc::new(AtomicBool::new(false));
+    if output_mode == OutputMode::Raw {
+        let failed = Arc::clone(&raw_stdout_failed);
+        let write = Arc::clone(&write_stdout);
+        deps.write_stdout = Arc::new(move |text| {
+            let result = write(text);
+            if result.is_err() {
+                failed.store(true, Ordering::Relaxed);
+            }
+            result
+        });
+    }
     let run_options = RunOptions {
         offered_tools: parsed.offered_tools,
         provider_override: parsed.provider_override,
@@ -2448,6 +2460,9 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
             }
             if interrupt_scope.requested() {
                 return Ok(interrupt_scope.exit_code());
+            }
+            if result.exit_code == 0 && raw_stdout_failed.load(Ordering::Relaxed) {
+                return Err(io::Error::other("failed to write complete stdout"));
             }
             Ok(result.exit_code)
         }
@@ -2788,7 +2803,11 @@ fn build_native_run_deps(
         Box::pin(async move { real_read_permission_approval(input.as_ref()).await })
     });
     Ok(RunDeps {
-        write_stdout: Arc::new(crate::surface::run::write_real_stdout),
+        write_stdout: Arc::new(|text| {
+            let mut out = io::stdout().lock();
+            out.write_all(text.as_bytes())?;
+            out.flush()
+        }),
         write_stderr: Arc::new(crate::surface::run::write_real_stderr),
         write_permission_prompt: Rc::new(real_write_permission_prompt),
         read_permission_approval,

@@ -9,7 +9,7 @@ use trogon_nats::jetstream::{
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_workflows::{
-    activation::{Approval, Connector, Envelope, Event},
+    activation::{Approval, Connector, ContextRejected, Envelope, Event},
     journal::{Journal, QueueDecision, Start},
     recipe,
     runtime::{Request, Runner},
@@ -321,7 +321,8 @@ fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -
 }
 
 #[tokio::test]
-async fn invalid_delivery_is_terminal_but_handler_failure_remains_pending() -> Result<()> {
+async fn invalid_delivery_and_permanent_context_failure_are_terminal_but_retryable_failure_remains_pending()
+-> Result<()> {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let subject = "verified.tracker.events";
@@ -341,7 +342,15 @@ async fn invalid_delivery_is_terminal_but_handler_failure_remains_pending() -> R
         })
         .await?;
     let event = delivery();
-    for (id, body) in [("bad", b"{".to_vec()), (event.id.as_str(), serde_json::to_vec(&event)?)] {
+    let rejected = Event {
+        id: "rejected".into(),
+        ..event.clone()
+    };
+    for (id, body) in [
+        ("bad", b"{".to_vec()),
+        (rejected.id.as_str(), serde_json::to_vec(&rejected)?),
+        (event.id.as_str(), serde_json::to_vec(&event)?),
+    ] {
         let mut headers = async_nats::HeaderMap::new();
         headers.insert(async_nats::header::NATS_MESSAGE_ID, id);
         js.publish_with_headers(subject, headers, body.into()).await?.await?;
@@ -359,14 +368,19 @@ async fn invalid_delivery_is_terminal_but_handler_failure_remains_pending() -> R
             },
             &Envelope,
             |event| {
+                let permanent = event.id == rejected.id;
                 handled.push(event);
+                if permanent {
+                    return Err(anyhow::Error::msg(ContextRejected("fixture context unavailable")))
+                        .context("resolve context");
+                }
                 anyhow::bail!("temporary handler failure")
             },
             false,
         ),
     )
     .await?;
-    assert_eq!(handled, [event]);
+    assert_eq!(handled, [rejected, event]);
     assert_eq!(
         result.err().context("expected handler failure")?.to_string(),
         "temporary handler failure"

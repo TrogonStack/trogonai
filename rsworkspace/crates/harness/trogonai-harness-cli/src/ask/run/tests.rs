@@ -2847,6 +2847,41 @@ fn a_store_that_will_not_open_warns_a_fresh_run_and_refuses_a_resume() {
 }
 
 #[test]
+fn a_raw_stdout_write_failure_makes_a_completed_ask_unsuccessful() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> = Rc::new(|ctx, _, _, _, _| {
+        Box::pin(async move {
+            ctx.write_raw_assistant_bytes("valid prefix");
+            ctx.write_raw_assistant_bytes("lost suffix");
+            ctx.write_raw_assistant_bytes("later output");
+            Ok(())
+        })
+    });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    let (write, captured) = capturing_write();
+    deps.stdout_is_tty = Rc::new(|| false);
+    deps.write_stdout = Arc::new(move |text| match text {
+        "lost suffix" => Err(io::Error::other("stdout unavailable")),
+        _ => write(text),
+    });
+    let error = run_with_deps(
+        &["--no-save".to_owned(), "review".to_owned()],
+        config_deps.config(&resolver),
+        deps,
+    )
+    .expect_err("a successful turn with partial stdout must fail the invocation");
+    assert_eq!(error.to_string(), "failed to write complete stdout");
+    assert_eq!(
+        captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_str(),
+        "valid prefixlater output"
+    );
+}
+
+#[test]
 fn the_final_source_keeps_only_the_completed_response_with_its_markdown() {
     let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
     let resolver = config_deps.credential_resolver();

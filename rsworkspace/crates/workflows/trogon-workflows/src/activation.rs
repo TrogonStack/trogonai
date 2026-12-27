@@ -39,9 +39,20 @@ pub trait Connector {
     /// Stable, non-secret configuration included in the run fingerprint.
     fn identity(&self) -> Value;
     /// Validate the supplied bytes locally. Errors are permanent delivery rejections.
-    /// Perform fallible external lookups in `resolve` so they can be retried.
+    /// Defer external lookups to `resolve`.
     fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>>;
+    /// Return a [`ContextRejected`] error when no retry can supply the requested context.
     fn resolve(&self, event: &Event, key: &str) -> Result<Value>;
+}
+
+/// A permanent failure to supply required event context.
+#[derive(Debug)]
+pub struct ContextRejected(pub &'static str);
+
+impl std::fmt::Display for ContextRejected {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
 }
 
 /// Reads already normalized events from an authenticated producer.

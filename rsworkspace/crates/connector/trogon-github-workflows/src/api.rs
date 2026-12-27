@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
+use trogon_workflows::activation::ContextRejected;
 use ureq::Body;
 use ureq::http::{HeaderValue, Request, Response, StatusCode, header};
 
@@ -95,7 +96,10 @@ pub(super) fn diff(transport: &impl Transport, repository: &str, base: &str, hea
         .with_config()
         .limit(1_048_576)
         .read_to_vec()
-        .map_err(|_| anyhow!("failed to read GitHub diff within 1 MiB"))?;
+        .map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(_) => anyhow::Error::msg(ContextRejected("GitHub diff exceeds 1 MiB")),
+            _ => anyhow!("failed to read GitHub diff"),
+        })?;
     ensure!(
         bytes.is_empty() || bytes.starts_with(b"diff --git "),
         "unexpected GitHub compare format"

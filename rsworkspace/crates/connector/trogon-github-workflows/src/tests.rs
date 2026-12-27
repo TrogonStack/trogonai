@@ -98,13 +98,21 @@ fn redirects_bad_content_and_oversized_diffs_fail_closed() -> Result<()> {
     let mut client = connector()?;
     let event = decode(&client, &delivery())?.context("expected a match")?;
     client.transport.status = 302;
-    assert!(client.resolve(&event, "diff").is_err());
+    let redirect = client
+        .resolve(&event, "diff")
+        .err()
+        .context("expected unexpected status")?;
+    assert!(!redirect.is::<trogon_workflows::activation::ContextRejected>());
     client.transport.status = 200;
     client.transport.body = b"{}".to_vec();
     assert!(client.resolve(&event, "diff").is_err());
     client.transport.body = b"diff --git a/x b/x\n".to_vec();
     client.transport.body.resize(1_048_577, b'X');
-    assert!(client.resolve(&event, "diff").is_err());
+    let oversized = client
+        .resolve(&event, "diff")
+        .err()
+        .context("expected oversized diff")?;
+    assert!(oversized.is::<trogon_workflows::activation::ContextRejected>());
     Ok(())
 }
 

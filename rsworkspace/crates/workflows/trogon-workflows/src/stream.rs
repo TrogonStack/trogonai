@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use std::io::Write;
 use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, NatsObjectStore, is_claim};
 
-use crate::activation::{Connector, Event};
+use crate::activation::{Connector, ContextRejected, Event};
 
 #[cfg(test)]
 mod tests;
@@ -105,8 +105,14 @@ fn decode_delivery(
     match connector.decode(id, headers, body) {
         Ok(Some(event)) => {
             ensure!(event.id == id, "connector changed the delivery ID");
-            handle(event)?;
-            Ok(AckKind::Ack)
+            match handle(event) {
+                Ok(()) => Ok(AckKind::Ack),
+                Err(error) if error.is::<ContextRejected>() => {
+                    report_rejection(&mut std::io::stderr(), id, "required context unavailable");
+                    Ok(AckKind::Term)
+                }
+                Err(error) => Err(error),
+            }
         }
         Ok(None) => Ok(AckKind::Ack),
         Err(_) => Ok(terminal_decode_error(&mut std::io::stderr(), id)),
