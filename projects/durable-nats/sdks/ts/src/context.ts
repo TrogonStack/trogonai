@@ -12,7 +12,7 @@
  *   the tag avoids the cross-field check (matching the Rust SDK's behavior).
  */
 
-import { workerSubject, type Network } from "./network.js";
+import { deliverySubject, type Network } from "./network.js";
 import { deferredValue, type Codec } from "./codec.js";
 import type { RetryAttemptScope } from "./retry.js";
 import type { PromiseCreateData, Value } from "./wire.js";
@@ -485,7 +485,7 @@ export class Context {
     const { id, seq } = this.claimChild();
     this.lastChildIdValue = id;
     const resolvedName = fnName === undefined ? id : fnName;
-    const target = `nats://${workerSubject(this.group)}`;
+    const target = `nats://${deliverySubject(this.group, this.network)}`;
     const timeoutAt = this.parentTimeout;
     const param = this.encodeArgs(args, id);
 
@@ -837,7 +837,7 @@ export class Context {
       tags: {
         ...this.argsTag(args),
         "workflow:scope": "global",
-        "workflow:target": `nats://${workerSubject(this.group)}`,
+        "workflow:target": `nats://${deliverySubject(this.group, this.network)}`,
         "workflow:branch": id,
         "workflow:parent": this.corrId,
         "workflow:fn": resolvedName,
