@@ -178,6 +178,67 @@ adapter build, applied limits and observed outcomes. The
 [execution binding fixture](https://github.com/TrogonStack/trogonai/blob/7804049e9e058f09652ee045dbfb527dc9ec8d9d/tests/proto/connector_mcp/fixtures/execution-binding.json)
 exercises contract data. It cannot establish runtime enforcement.
 
+## Managed MCP transport acceptance
+
+Exercise the [proposed upstream transport behavior](./connector-mcp-execution.md#proposed-upstream-transport-behavior)
+against a disposable HTTP server that records method order and counts
+`tools/call` separately from control traffic. Compare requests in memory.
+Retain only the profile, case, counts, pass or fail and journal outcome.
+Run the success case first for each profile with the same approved lookup.
+
+### Lifecycle and cancellation
+
+| Profile | Server behavior | Expected adapter behavior |
+| --- | --- | --- |
+| 2025-11-25 | Accept initialization with tools and assign a session | Observe `initialize`, `notifications/initialized`, `tools/list`, then `tools/call`. Only subsequent requests carry the assigned ID and agreed version. |
+| 2025-11-25 | Accept initialization without assigning a session | The listing and call succeed without a fabricated session header. |
+| 2025-11-25 | Offer a different version | Stop before the initialized notification. No tool traffic follows. |
+| 2025-11-25 | Return 404 on a call carrying the assigned ID | Retire the ID. Any new initialization omits it. The consumed call reaches the server exactly once. |
+| 2026-07-28 | Advertise the bound version and tools capability | Observe `server/discover`, `tools/list`, then `tools/call`. Every POST carries matching version and method metadata. Only the call carries `Mcp-Name`. |
+| 2026-07-28 | Omit the bound version or tools capability | Stop after discovery. No legacy negotiation or tool traffic follows. |
+| 2026-07-28 | Return a legacy session header | Refuse the exchange. No session ID appears on a later request. |
+
+For each profile, pause a call after the server records its effect and opens
+an SSE response. Cancel from the caller while the response is still open.
+For 2025, observe a cancellation notification naming the pending JSON-RPC
+request. For 2026, observe the response stream close and zero cancellation
+POSTs. Retry the consumed invocation against another replica. The server's
+effect count must stay at one. A cancellation receipt cannot justify a
+journal outcome of no send.
+
+### Modern parameter headers
+
+Use a reviewed schema with `x-mcp-header` set to `Region` on the optional
+property at `arguments.target.region`. Keep a different unannotated
+`arguments.region` in the same call to catch extraction by leaf name.
+Use the matching primitive schema for each case. Compare the actual HTTP
+field value with the expected value before any decoding, then decode once
+and compare with the original argument.
+
+| JSON value at the annotated path | Expected `Mcp-Param-Region` |
+| --- | --- |
+| Property omitted | Header absent |
+| `""` | Header present with an empty value |
+| `false` | `false` |
+| `0` | `0` |
+| `-9007199254740991` | `-9007199254740991` |
+| `" west "` | `=?base64?IHdlc3Qg?=` |
+| `"café"` | `=?base64?Y2Fmw6k=?=` |
+| `"=?base64?QQ==?="` | `=?base64?PT9iYXNlNjQ/UVE9PT89?=` |
+
+For a tool named `東京`, expect `Mcp-Name` to carry
+`=?base64?5p2x5Lqs?=`. Confirm that the JSON name remains unchanged.
+
+- Reject a schema with both `Region` and `region` suffixes, an annotation
+  under `items` or a projected `number`. Check that a valid sibling tool
+  remains discoverable and the rejected tool cannot be called directly.
+- With an admitted integer property, pass `9007199254740992`. With an
+  admitted string property, pass a value whose encoded header exceeds the
+  header budget. Neither request may acquire credentials or reach the provider.
+- Change the projection after admission or supply a conflicting routing
+  header. Require refusal before dispatch. If the provider reports a header
+  mismatch after dispatch, require zero automatic retries.
+
 ## Provider enablement receipt
 
 The first provider needs the real app registration, exact callback, release and
