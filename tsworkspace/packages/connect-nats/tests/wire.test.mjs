@@ -39,6 +39,10 @@ test('only explicitly allowed application metadata crosses in either direction',
     'Cookie',
     'Set-Cookie',
     'X-Api-Key',
+    'X-ApiKey',
+    'X_API.Key',
+    'X.Api_Key',
+    'X.Auth_Id',
     'X-User-Id',
     'Nats-Request-Info',
     'Content-Type',
@@ -50,15 +54,15 @@ test('only explicitly allowed application metadata crosses in either direction',
     'X-Subject',
     codeHeader,
     messageHeader,
-    'Trailer-X-Trace',
+    'Trailer-X-Author',
     'Location',
     'Host',
   ];
-  const options = { allowedHeaders: [...blocked, 'X-Trace'] };
-  const source = new Headers({ 'x-trace': '123', unlisted: 'ignored' });
+  const options = { allowedHeaders: [...blocked, 'X-Author'] };
+  const source = new Headers({ 'x-author': '123', unlisted: 'ignored' });
   const incoming = headers();
-  incoming.append('X-Trace', '123');
-  incoming.append('x-trace', '456');
+  incoming.append('X-Author', '123');
+  incoming.append('x-author', '456');
   incoming.set('Unlisted', 'ignored');
   for (const name of blocked) {
     source.set(name, 'ignored');
@@ -66,9 +70,9 @@ test('only explicitly allowed application metadata crosses in either direction',
   }
   assert.equal(toNatsHeaders(source, {}).size(), 0);
   assert.deepEqual([...fromNatsHeaders(incoming, {})], []);
-  assert.deepEqual([...filterHeaders(source, options)], [['x-trace', '123']]);
-  assert.deepEqual([...toNatsHeaders(source, options)], [['x-trace', ['123']]]);
-  assert.deepEqual([...fromNatsHeaders(incoming, options)], [['x-trace', '123, 456']]);
+  assert.deepEqual([...filterHeaders(source, options)], [['x-author', '123']]);
+  assert.deepEqual([...toNatsHeaders(source, options)], [['x-author', ['123']]]);
+  assert.deepEqual([...fromNatsHeaders(incoming, options)], [['x-author', '123, 456']]);
 });
 
 for (const encoding of [protobuf, json]) {

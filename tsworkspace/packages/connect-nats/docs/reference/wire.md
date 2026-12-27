@@ -17,9 +17,15 @@ A protobuf `registry` resolves `google.protobuf.Any` in JSON messages and error 
 
 ## Metadata
 
-`WireOptions.allowedHeaders` is a case-insensitive list of application header names.
-The default allows none. Only printable ASCII values can cross the boundary.
-Credential, identity, routing and protocol fields stay reserved even if listed.
+`WireOptions.allowedHeaders` selects application metadata in both directions.
+By default, no application headers cross the boundary. Names match exactly,
+ignoring case. Values must contain only printable ASCII characters.
+
+For example, `allowedHeaders: ['X-Request-Id']` forwards `x-request-id`.
+The binding drops reserved protocol, routing, credential and identity names
+such as `grpc-status` and `Authorization` even when listed. It cannot detect
+secrets in a custom field, so allow only values safe to share with the other
+endpoint.
 
 | Function                           | Result                             |
 | ---------------------------------- | ---------------------------------- |

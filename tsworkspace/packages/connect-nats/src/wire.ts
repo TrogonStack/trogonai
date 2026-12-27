@@ -12,7 +12,9 @@ import {
 } from '@bufbuild/protobuf';
 import { anyPack, AnySchema } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { headers, Match, type MsgHdrs } from '@nats-io/nats-core';
+import { Match, type MsgHdrs } from '@nats-io/nats-core';
+
+import { Metadata } from './metadata.js';
 
 export type Encoding = 'application/protobuf' | 'application/json';
 
@@ -48,45 +50,16 @@ export function decode<D extends DescMessage>(
     : fromJsonString(schema, strictUtf8.decode(bytes), { registry });
 }
 
-const protocolHeader = /^(?:nats|grpc|connect|content|trailer|proxy|sec|access-control|x-forwarded)-/;
-const httpHeader =
-  /^(?:host|connection|keep-alive|te|trailer|transfer-encoding|upgrade|location|forwarded|date|accept-encoding)$/;
-const sensitive =
-  /(?:^|[-_.])(?:authorization|auth|cookie|token|api[-_.]?key|principal|identity|user|reply|subject)(?:[-_.]|$)/;
-
-function permitted(name: string, options: WireOptions): boolean {
-  return (
-    /^[a-z0-9_.-]+$/.test(name) &&
-    !protocolHeader.test(name) &&
-    !httpHeader.test(name) &&
-    !sensitive.test(name) &&
-    options.allowedHeaders?.some((key) => key.toLowerCase() === name) === true
-  );
-}
-
 export function filterHeaders(source: Headers, options: WireOptions): Headers {
-  const target = new Headers();
-  source.forEach((value, name) => {
-    if (permitted(name, options) && /^[ -~]*$/.test(value)) target.set(name, value);
-  });
-  return target;
+  return new Metadata(options.allowedHeaders).filter(source);
 }
 
 export function toNatsHeaders(source: Headers, options: WireOptions): MsgHdrs {
-  const target = headers();
-  filterHeaders(source, options).forEach((value, name) => target.set(name, value));
-  return target;
+  return new Metadata(options.allowedHeaders).toNats(source);
 }
 
 export function fromNatsHeaders(source: MsgHdrs | undefined, options: WireOptions): Headers {
-  const target = new Headers();
-  for (const [name, values] of source ?? []) {
-    if (!permitted(name.toLowerCase(), options)) continue;
-    for (const value of values) {
-      if (/^[ -~]*$/.test(value)) target.append(name, value);
-    }
-  }
-  return target;
+  return new Metadata(options.allowedHeaders).fromNats(source);
 }
 
 const errorCode = 'Nats-Service-Error-Code';
