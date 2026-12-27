@@ -90,11 +90,12 @@ describe('probe', () => {
           '-addext',
           'subjectAltName=DNS:console.example.com',
           '-keyout',
-          '-',
+          // macOS LibreSSL treats "-" as a filename. Keep the key in the stdout pipe.
+          process.platform === 'darwin' ? '/dev/stdout' : '-',
           '-out',
           certFile,
         ],
-        { stdio: ['ignore', 'pipe', 'ignore'] },
+        { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] },
       );
       return { key, certFile };
     }

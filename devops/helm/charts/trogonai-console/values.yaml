@@ -74,6 +74,14 @@ authProxy:
     repository: ""
     tag: ""
     digest: ""
+  # Use oauth2-proxy with the relay's Keycloak issuer and client ID. Leave command,
+  # args, env and envFrom empty in this mode.
+  keycloak:
+    enabled: false
+    # Secret keys OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET.
+    existingSecret: ""
+    # Require this client role on the Keycloak client named by relay.oidc.proxyAudience.
+    clientRole: console-user
   command: []
   args: []
   env: []
