@@ -14,6 +14,10 @@ The [publication proposal](./tool-publication.md) covers who can expose a
 reviewed tool. [Catalog drift](./catalog-drift.md) covers what happens when
 a provider changes it after admission.
 
+The [invocation policy](./invocation-policy.md) proposes how permissions
+combine. [Authorized discovery](./authorized-discovery.md) applies those
+checks to listings, search and pagination.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
