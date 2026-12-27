@@ -4,7 +4,17 @@ defmodule DurableNats.ActorPayload do
   alias DurableNats.Object.Wire
   alias DurableNats.Protection.Canonical
 
-  def state_id(actor), do: "actor/#{actor.name}/#{actor.key}"
+  def state_id(%{name: name, key: key}) do
+    if String.contains?(name, "/") or String.contains?(key, "/") do
+      "actor-v2/#{state_component(name)}/#{state_component(key)}"
+    else
+      "actor/#{name}/#{key}"
+    end
+  end
+
+  defp state_component(part) do
+    part |> String.replace("%", "%25") |> String.replace("/", "%2F")
+  end
 
   def encode(actor, value, id, field \\ :value, order \\ :default) do
     Wire.validate_json!(value)

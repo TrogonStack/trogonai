@@ -3,6 +3,7 @@ defmodule DurableNats.Object.Inbox do
 
   alias DurableNats.Object.Inbox.Steering
   alias DurableNats.Object.Wire
+  alias DurableNats.Protection.Envelope
 
   @kind "object.invoke"
   @max_u32 4_294_967_295
@@ -48,8 +49,8 @@ defmodule DurableNats.Object.Inbox do
       request["action"] == "claim" ->
         claim(state, origin, request)
 
-      recipient_conflict?(state.actor_inboxes, origin, request) ->
-        error(state, 409, "recipient_conflict")
+      code = recipient_conflict(state, origin, request) ->
+        error(state, 409, code)
 
       true ->
         key = Jason.encode!([origin, request["name"], request["key"]])
@@ -147,22 +148,52 @@ defmodule DurableNats.Object.Inbox do
 
   defp valid_message?(_), do: false
 
-  defp recipient_conflict?(inboxes, origin, %{"action" => "send"} = message),
-    do: recipient_conflict?(inboxes, origin, %{"messages" => [message]})
+  def protected?(%{"headers" => headers}) when is_map(headers),
+    do: Map.has_key?(headers, Envelope.alias_header())
 
-  defp recipient_conflict?(inboxes, origin, %{"messages" => messages}) do
-    Enum.any?(messages, fn message ->
-      key = Jason.encode!([origin, message["targetName"], message["targetKey"]])
+  def protected?(_), do: false
 
-      case inboxes[key][:records][message["messageId"]] do
-        nil -> false
-        %{"method" => "message", "input" => input} -> not same_payload?(input, message["payload"])
-        _ -> true
-      end
-    end)
+  # The queue head reserves the state format before the first checkpoint.
+  # Local.advance/2 removes expired ordinary turns and waiter tickets.
+  def incompatible?(state, key, sealed) do
+    stored = state.objects[key][:state]
+    pending = head(state.actor_inboxes[key])["input"]
+
+    (stored != nil and protected?(stored) != sealed) or
+      (pending != nil and protected?(pending) != sealed) or
+      (sealed and (state.object_turns[key] != nil or state.object_waiters[key] != nil))
   end
 
-  defp recipient_conflict?(_, _, _), do: false
+  defp recipient_conflict(state, origin, %{"action" => "send"} = message),
+    do: recipient_conflict(state, origin, [message], %{})
+
+  defp recipient_conflict(state, origin, %{"messages" => messages}),
+    do: recipient_conflict(state, origin, messages, %{})
+
+  defp recipient_conflict(_, _, _), do: nil
+  defp recipient_conflict(_, _, [], _), do: nil
+
+  defp recipient_conflict(state, origin, [message | rest], modes) do
+    key = Jason.encode!([origin, message["targetName"], message["targetKey"]])
+    payload = message["payload"]
+    sealed = protected?(payload)
+    existing = state.actor_inboxes[key][:records][message["messageId"]]
+
+    cond do
+      existing &&
+          (existing["method"] != "message" or not same_payload?(existing["input"], payload)) ->
+        "recipient_conflict"
+
+      existing ->
+        recipient_conflict(state, origin, rest, modes)
+
+      incompatible?(state, key, sealed) or Map.get(modes, key, sealed) != sealed ->
+        "state_protection_conflict"
+
+      true ->
+        recipient_conflict(state, origin, rest, Map.put(modes, key, sealed))
+    end
+  end
 
   defp same_payload?(left, right) do
     left["data"] == right["data"] and
@@ -290,6 +321,9 @@ defmodule DurableNats.Object.Inbox do
       record ->
         {:ok, record, state}
 
+      incompatible?(state, key, protected?(intent["input"])) ->
+        error(state, 409, "state_protection_conflict")
+
       inbox.last == @max_u32 ->
         error(state, 409, "sequence_exhausted")
 
@@ -401,6 +435,10 @@ defmodule DurableNats.Object.Inbox do
 
       request["checkpointIndex"] != record["checkpointIndex"] ->
         error(state, 409, "turn_lost")
+
+      protected?(request["state"]) != protected?(record["input"]) or
+          incompatible?(state, key, protected?(request["state"])) ->
+        error(state, 409, "state_protection_conflict")
 
       true ->
         case Steering.prepare(inbox, record, request) do
@@ -667,7 +705,8 @@ defmodule DurableNats.Object.Inbox do
           same_payload?(existing["input"], intent["payload"]) ->
         put_in(state.actor_messages[message_key]["delivered"], true)
 
-      is_nil(existing) and inbox.last < @max_u32 ->
+      is_nil(existing) and inbox.last < @max_u32 and
+          not incompatible?(state, key, protected?(intent["payload"])) ->
         sequence = inbox.last + 1
 
         record = %{

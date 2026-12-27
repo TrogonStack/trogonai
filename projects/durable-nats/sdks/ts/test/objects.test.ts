@@ -66,6 +66,100 @@ class AlwaysStale extends LocalNetwork {
   }
 }
 
+describe("object and actor state protection", () => {
+  const clear = { data: "MA" };
+  const sealed = { data: "MQ", headers: { "durable-nats:key-alias": "old" } };
+  const rotated = { data: "Mg", headers: { "durable-nats:key-alias": "new" } };
+  const conflict = { status: 409, message: expect.stringMatching(/state_protection_conflict$/) };
+  const actor = { name: "account", key: "a", invocationId: "job" };
+  const submit = { ...actor, action: "submit", method: "run", input: sealed };
+  const claim = { name: "account", action: "claim", method: "run", leaseMs: 30000 };
+  const address = { name: "account", key: "a" };
+
+  function requests(network: LocalNetwork) {
+    return async (data: Record<string, unknown>, kind = "object.invoke") =>
+      (await network.send<unknown, Record<string, unknown>>({
+        kind, head: { corrId: "", version: "" }, data,
+      })).data;
+  }
+
+  it("fences ordinary access from acceptance through protected state rotation", async ({ onTestFinished }) => {
+    const network = new LocalNetwork();
+    onTestFinished(() => network.close());
+    const send = requests(network);
+    const checkFence = async () => {
+      await expect(send(address, "object.get")).rejects.toMatchObject(conflict);
+      await expect(send({ ...address, action: "acquire", leaseMs: 1000 }, "object.turn"))
+        .rejects.toMatchObject(conflict);
+      await expect(send({ ...address, expectedVersion: 0, state: clear }, "object.commit"))
+        .rejects.toMatchObject(conflict);
+      await expect(send({ ...submit, input: clear, invocationId: "clear" })).rejects.toMatchObject(conflict);
+    };
+    await send(submit);
+    await checkFence();
+    const { turnToken } = await send(claim);
+    const owner = { ...actor, turnToken, checkpointIndex: 0 };
+    await expect(send({ ...owner, action: "checkpoint", state: clear, progress: sealed }))
+      .rejects.toMatchObject(conflict);
+    await send({ ...owner, action: "checkpoint", state: sealed, progress: sealed });
+    const complete = { ...owner, action: "complete", checkpointIndex: 1, result: rotated };
+    await expect(send({ ...complete, state: clear })).rejects.toMatchObject(conflict);
+    await send({ ...complete, state: rotated });
+    await checkFence();
+    await expect(send({ ...submit, input: rotated, invocationId: "next" })).resolves.toMatchObject({ sequence: 2 });
+    await expect(send(claim)).resolves.toMatchObject({ state: rotated });
+  });
+
+  it("reserves clear state for ordinary turns, waiters and commits while preserving retries", async ({ onTestFinished }) => {
+    const network = new LocalNetwork();
+    onTestFinished(() => network.close());
+    const send = requests(network);
+    await send(submit);
+    await send({ ...actor, action: "cancel" });
+    const attempt = { ...submit, invocationId: "new" };
+    const { turnToken } = await send({ ...address, action: "acquire", leaseMs: 30000 }, "object.turn");
+    await expect(send(attempt)).rejects.toMatchObject(conflict);
+    await expect(send({ ...address, state: sealed, expectedVersion: 0, turnToken }, "object.turn.commit"))
+      .rejects.toMatchObject(conflict);
+    const waiter = { ...address, waiterId: "next", leaseMs: 30000 };
+    await expect(send({ ...waiter, action: "enqueue" }, "object.turn")).resolves.toMatchObject({ position: 1 });
+    await send({ ...address, action: "release", turnToken }, "object.turn");
+    await expect(send(attempt)).rejects.toMatchObject(conflict);
+    await send({ ...address, action: "withdraw", waiterId: "next" }, "object.turn");
+    await expect(send({ ...address, expectedVersion: 0, state: sealed }, "object.commit"))
+      .rejects.toMatchObject(conflict);
+    await send({ ...address, expectedVersion: 0, state: clear }, "object.commit");
+    await expect(send(attempt)).rejects.toMatchObject(conflict);
+    await expect(send(submit)).resolves.toMatchObject({ status: "cancelled" });
+    await expect(send({ ...attempt, input: clear })).resolves.toMatchObject({ sequence: 2 });
+    await expect(send(claim)).resolves.toMatchObject({ state: clear });
+  });
+
+  it("validates all message recipients before changing the queue or checkpoint", async ({ onTestFinished }) => {
+    const network = new LocalNetwork();
+    onTestFinished(() => network.close());
+    const send = requests(network);
+    await send({ ...submit, input: clear });
+    const { turnToken } = await send(claim);
+    await send({ ...submit, key: "protected" });
+    const message = { messageId: "one", targetName: "account", targetKey: "free", payload: clear };
+    const blocked = { ...message, messageId: "two", targetKey: "protected" };
+    await expect(send({ ...actor, action: "send", ...blocked })).rejects.toMatchObject(conflict);
+    const checkpoint = { ...actor, turnToken, action: "checkpoint", checkpointIndex: 0, state: clear, progress: clear };
+    for (const second of [blocked, { ...message, messageId: "two", payload: sealed }]) {
+      await expect(send({ ...checkpoint, messages: [message, second] })).rejects.toMatchObject(conflict);
+      await expect(send({ ...address, key: "free", action: "inspect" })).resolves.toMatchObject({ entries: [] });
+      await expect(send(address, "object.get")).resolves.toEqual({ version: 0 });
+    }
+    await send({ ...checkpoint, messages: [message] });
+    await send({ ...actor, action: "cancel", key: "protected" });
+    await send({ ...actor, action: "cancel", key: "free", invocationId: "one" });
+    await send({ ...submit, key: "free" });
+    await send({ ...actor, action: "send", ...message });
+    await expect(send({ ...actor, action: "send", ...message, messageId: "new" })).rejects.toMatchObject(conflict);
+  });
+});
+
 describe("durable objects", () => {
   it("commits the shared cross-SDK command fingerprints", async () => {
     const vectors: Array<{

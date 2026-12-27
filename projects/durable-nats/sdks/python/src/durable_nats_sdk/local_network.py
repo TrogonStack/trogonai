@@ -48,7 +48,7 @@ from durable_nats_sdk.errors import (
     ServerError,
     payload_too_large_from_state_reply,
 )
-from durable_nats_sdk.local_actors import LiveWaiter, LocalActors
+from durable_nats_sdk.local_actors import LiveWaiter, LocalActors, is_protected, state_accepts
 from durable_nats_sdk.network import Network, versioned_worker_subject
 from durable_nats_sdk.wire import (
     ENGINE_INFO_CAPABILITY,
@@ -1123,6 +1123,9 @@ class LocalNetwork(Network):
             current = self._object_record(data)
         except ValueError as exc:
             return _error("object.get", corr_id, 400, str(exc))
+        address = (data["name"], data["key"])
+        if not state_accepts(current, self._actors.pending_head(address), False):
+            return _make_response("object.get", corr_id, 409, {"code": "state_protection_conflict"})
         snapshot = {"version": current.get("version", 0)}
         if current:
             snapshot["state"] = copy.deepcopy(current["state"])
@@ -1147,11 +1150,18 @@ class LocalNetwork(Network):
     ) -> ResponseEnvelope:
         now = self._clock.now_ms()
         self._expire_object_turns(now)
-        self._actors.dispatch_messages(now)
+
+        def can_admit(target: tuple[str, str], protected: bool) -> bool:
+            if protected and (target in self._object_turns or target in self._object_waiters):
+                return False
+            current = self._objects.get(target[0], {}).get(target[1], {})
+            return state_accepts(current, self._actors.head(target, now), protected)
+
+        self._actors.dispatch_messages(now, can_admit)
         status, payload = self._actors.handle(
-            data, now, self._objects, self._object_turns, self._object_waiters
+            data, now, self._objects, self._object_turns, self._object_waiters, can_admit
         )
-        self._actors.dispatch_messages(now)
+        self._actors.dispatch_messages(now, can_admit)
         return _make_response("object.invoke", corr_id, status, payload)
 
     async def _handle_object_turn(
@@ -1159,7 +1169,7 @@ class LocalNetwork(Network):
     ) -> ResponseEnvelope:
         kind = "object.turn"
         try:
-            self._object_record(data)
+            current = self._object_record(data)
         except ValueError as exc:
             return _error(kind, corr_id, 400, str(exc))
         action = data.get("action")
@@ -1190,8 +1200,11 @@ class LocalNetwork(Network):
         ):
             return _error(kind, corr_id, 400, "invalid object turn")
         now = self._clock.now_ms()
-        self._expire_object_turns(now)
         address = (data["name"], data["key"])
+        head = self._actors.head(address, now)
+        if action not in ("release", "withdraw") and not state_accepts(current, head, False):
+            return _make_response(kind, corr_id, 409, {"code": "state_protection_conflict"})
+        self._expire_object_turns(now)
         turn = self._object_turns.get(address)
         queue = self._object_waiters.get(address, {})
         if action == "withdraw":
@@ -1211,7 +1224,6 @@ class LocalNetwork(Network):
         else:
             if action == "poll" and waiter not in queue:
                 return _make_response(kind, corr_id, 200, {"granted": False})
-            head = self._actors.head(address, now)
             entry = queue.get(waiter)
             after = (
                 entry.after_sequence if entry else len(self._actors.records.get(address, {}))
@@ -1256,7 +1268,7 @@ class LocalNetwork(Network):
     ) -> ResponseEnvelope:
         try:
             current = self._object_record(data)
-            state = Value.model_validate(data.get("state"), strict=True)
+            state = Value.model_validate(data.get("state"), strict=True).model_dump_wire()
             result = (
                 Value.model_validate(data["result"], strict=True)
                 if data.get("result") is not None
@@ -1286,6 +1298,11 @@ class LocalNetwork(Network):
             )
         ):
             return _error(kind, corr_id, 400, "invalid object commit")
+        address = (data["name"], data["key"])
+        now = self._clock.now_ms()
+        pending = self._actors.head(address, now)
+        if is_protected(state) or not state_accepts(current, pending, False):
+            return _make_response(kind, corr_id, 409, {"code": "state_protection_conflict"})
         version = current.get("version", 0)
         receipts = current.get("receipts", {})
         if command_id in receipts:
@@ -1303,8 +1320,6 @@ class LocalNetwork(Network):
                     "receipt": copy.deepcopy(prior),
                 },
             )
-        address = (data["name"], data["key"])
-        now = self._clock.now_ms()
         self._expire_object_turns(now)
         turn = self._object_turns.get(address)
         if kind == "object.turn.commit" and (turn is None or turn["token"] != token):
@@ -1312,7 +1327,7 @@ class LocalNetwork(Network):
         if kind == "object.commit" and (
             turn is not None
             or address in self._object_waiters
-            or self._actors.head(address, now) is not None
+            or pending is not None
         ):
             return _make_response(kind, corr_id, 409, {"code": "turn_busy"})
         reply = {"committed": False, "duplicate": False, "version": version}
@@ -1330,7 +1345,7 @@ class LocalNetwork(Network):
         self._object_turns.pop(address, None)
         self._objects.setdefault(data["name"], {})[data["key"]] = {
             "version": version + 1,
-            "state": state.model_dump_wire(),
+            "state": state,
             "receipts": receipts,
         }
         return _make_response(kind, corr_id, 200, reply)

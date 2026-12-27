@@ -2,7 +2,12 @@ defmodule DurableNats.ActorProtectionTest do
   use ExUnit.Case, async: true
 
   alias DurableNats.{ActorClient, ActorInvocation, ActorWorker, Client, Codec, Local}
+  alias DurableNats.{ActorPayload, AuthenticationFailed}
   alias DurableNats.Object.Wire
+
+  @state_vectors Path.expand("../../../../../conformance/actor_state_ids.json", __DIR__)
+                 |> File.read!()
+                 |> Jason.decode!()
 
   defp client(local, mode) do
     key = fn byte -> {:binary, :binary.copy(<<byte>>, 32)} end
@@ -46,6 +51,35 @@ defmodule DurableNats.ActorProtectionTest do
     do: ActorWorker.new(client, name: "sender", initial_state: 0, handlers: %{"run" => handler})
 
   defp submit(actor, value), do: ActorClient.submit(actor, "run", value, invocation_id: "job")
+
+  test "protected state binds distinct actor names and keys across SDKs", %{
+    old: old,
+    rotated: rotated
+  } do
+    opts = Codec.context_opts(rotated)
+
+    for %{"name" => name, "key" => key, "stateId" => id, "wrongId" => wrong} <- @state_vectors do
+      actor = Client.actor(old, name, key)
+
+      worker =
+        ActorWorker.new(old,
+          name: name,
+          initial_state: 0,
+          handlers: %{"run" => fn _ctx, _ -> {2, nil} end}
+        )
+
+      assert {:ok, _} = submit(actor, nil)
+      assert {:ok, %{status: :succeeded}} = ActorWorker.run_once(worker)
+      assert {:ok, _} = ActorClient.submit(actor, "run", nil, invocation_id: "next")
+      request = %{"action" => "claim", "name" => name, "method" => "run", "leaseMs" => 1000}
+
+      assert {:ok, %{data: %{"state" => state}}} =
+               Client.raw_request(old, "object.invoke", request)
+
+      assert {:ok, 2.0} = ActorPayload.decode(state, id, :value, opts)
+      assert {:error, %AuthenticationFailed{}} = ActorPayload.decode(state, wrong, :value, opts)
+    end
+  end
 
   test "protected retries authenticate retained input and keep null values across rotation", %{
     old: old,

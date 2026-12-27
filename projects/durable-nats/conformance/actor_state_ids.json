@@ -1,0 +1,7 @@
+[
+  { "name": "a/b", "key": "c", "stateId": "actor-v2/a%2Fb/c", "wrongId": "actor-v2/a/b%2Fc" },
+  { "name": "a", "key": "b/c", "stateId": "actor-v2/a/b%2Fc", "wrongId": "actor/a/b/c" },
+  { "name": "a%2Fb", "key": "c", "stateId": "actor/a%2Fb/c", "wrongId": "actor-v2/a%2Fb/c" },
+  { "name": "a%2Fb", "key": "c/d", "stateId": "actor-v2/a%252Fb/c%2Fd", "wrongId": "actor-v2/a%2Fb/c%2Fd" },
+  { "name": "a/b", "key": "c%2Fd", "stateId": "actor-v2/a%2Fb/c%252Fd", "wrongId": "actor-v2/a%2Fb/c%2Fd" }
+]

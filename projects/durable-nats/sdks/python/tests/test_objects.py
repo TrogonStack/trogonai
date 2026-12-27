@@ -75,6 +75,110 @@ def test_shared_object_fingerprint(vector: dict[str, Any]) -> None:
     )
 
 
+_CLEAR = {"data": "MA"}
+_SEALED = {"data": "MQ", "headers": {"durable-nats:key-alias": "old"}}
+_ROTATED = {"data": "Mg", "headers": {"durable-nats:key-alias": "new"}}
+_ADDRESS = {"name": "account", "key": "a"}
+_ACTOR = {**_ADDRESS, "invocationId": "job"}
+_SUBMIT = {**_ACTOR, "action": "submit", "method": "run", "input": _SEALED}
+_CLAIM = {"name": "account", "action": "claim", "method": "run", "leaseMs": 30000}
+
+
+@pytest.fixture
+def send_object():
+    network = LocalNetwork()
+
+    async def send(data, kind="object.invoke"):
+        return (await network.send(Envelope(kind=kind, head=Head(corrId=""), data=data))).data
+
+    return send
+
+
+async def _assert_protection_conflict(request) -> None:
+    with pytest.raises(ServerError, match="state_protection_conflict") as conflict:
+        await request
+    assert conflict.value.status == 409
+
+
+async def test_protection_fences_ordinary_access_through_rotation(send_object) -> None:
+    async def check_fence():
+        await _assert_protection_conflict(send_object(_ADDRESS, "object.get"))
+        await _assert_protection_conflict(send_object(
+            {**_ADDRESS, "action": "acquire", "leaseMs": 1000}, "object.turn"
+        ))
+        await _assert_protection_conflict(send_object(
+            {**_ADDRESS, "expectedVersion": 0, "state": _CLEAR}, "object.commit"
+        ))
+        await _assert_protection_conflict(send_object(
+            {**_SUBMIT, "input": _CLEAR, "invocationId": "clear"}
+        ))
+
+    await send_object(_SUBMIT)
+    await check_fence()
+    claim = await send_object(_CLAIM)
+    owner = {**_ACTOR, "turnToken": claim["turnToken"], "checkpointIndex": 0}
+    checkpoint = {**owner, "action": "checkpoint", "progress": _SEALED}
+    await _assert_protection_conflict(send_object({**checkpoint, "state": _CLEAR}))
+    await send_object({**checkpoint, "state": _SEALED})
+    complete = {**owner, "action": "complete", "checkpointIndex": 1, "result": _ROTATED}
+    await _assert_protection_conflict(send_object({**complete, "state": _CLEAR}))
+    await send_object({**complete, "state": _ROTATED})
+    await check_fence()
+    next_job = {**_SUBMIT, "input": _ROTATED, "invocationId": "next"}
+    assert (await send_object(next_job))["sequence"] == 2
+    assert (await send_object(_CLAIM))["state"] == _ROTATED
+
+
+async def test_protection_respects_clear_turns_waiters_commits_and_retries(send_object) -> None:
+    await send_object(_SUBMIT)
+    await send_object({**_ACTOR, "action": "cancel"})
+    attempt = {**_SUBMIT, "invocationId": "new"}
+    turn = await send_object({**_ADDRESS, "action": "acquire", "leaseMs": 30000}, "object.turn")
+    owner = {**_ADDRESS, "turnToken": turn["turnToken"]}
+    await _assert_protection_conflict(send_object(attempt))
+    await _assert_protection_conflict(send_object(
+        {**owner, "state": _SEALED, "expectedVersion": 0}, "object.turn.commit"
+    ))
+    waiter = {**_ADDRESS, "waiterId": "next"}
+    queued = await send_object({**waiter, "action": "enqueue", "leaseMs": 30000}, "object.turn")
+    assert queued["position"] == 1
+    await send_object({**owner, "action": "release"}, "object.turn")
+    await _assert_protection_conflict(send_object(attempt))
+    await send_object({**waiter, "action": "withdraw"}, "object.turn")
+    commit = {**_ADDRESS, "expectedVersion": 0}
+    await _assert_protection_conflict(send_object({**commit, "state": _SEALED}, "object.commit"))
+    await send_object({**commit, "state": _CLEAR}, "object.commit")
+    await _assert_protection_conflict(send_object(attempt))
+    assert (await send_object(_SUBMIT))["status"] == "cancelled"
+    assert (await send_object({**attempt, "input": _CLEAR}))["sequence"] == 2
+    assert (await send_object(_CLAIM))["state"] == _CLEAR
+
+
+async def test_protection_checks_message_batches_before_checkpoint(send_object) -> None:
+    await send_object({**_SUBMIT, "input": _CLEAR})
+    claim = await send_object(_CLAIM)
+    await send_object({**_SUBMIT, "key": "protected"})
+    message = {"messageId": "one", "targetName": "account", "targetKey": "free", "payload": _CLEAR}
+    blocked = {**message, "messageId": "two", "targetKey": "protected"}
+    await _assert_protection_conflict(send_object({**_ACTOR, "action": "send", **blocked}))
+    checkpoint = {
+        **_ACTOR, "turnToken": claim["turnToken"], "action": "checkpoint",
+        "checkpointIndex": 0, "state": _CLEAR, "progress": _CLEAR,
+    }
+    for second in [blocked, {**message, "messageId": "two", "payload": _SEALED}]:
+        await _assert_protection_conflict(send_object({**checkpoint, "messages": [message, second]}))
+        inspection = await send_object({**_ADDRESS, "key": "free", "action": "inspect"})
+        assert inspection["entries"] == []
+        assert await send_object(_ADDRESS, "object.get") == {"version": 0}
+    await send_object({**checkpoint, "messages": [message]})
+    await send_object({**_ACTOR, "action": "cancel", "key": "protected"})
+    await send_object({**_ACTOR, "action": "cancel", "key": "free", "invocationId": "one"})
+    await send_object({**_SUBMIT, "key": "free"})
+    retry = {**_ACTOR, "action": "send", **message}
+    await send_object(retry)
+    await _assert_protection_conflict(send_object({**retry, "messageId": "new"}))
+
+
 async def test_views_are_detached_and_never_create_keys() -> None:
     network = LocalNetwork()
     definition = _account()

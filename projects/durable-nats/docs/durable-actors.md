@@ -11,7 +11,9 @@ with the address can retrieve the outcome with `get`.
 | Durable actor invocation | In a worker registered for the method | Input, FIFO position, attempt count, committed state, latest progress and final outcome. |
 | [Workflow](replay-semantics.md) | In a workflow worker | The journal lets replay reuse settled steps and resume durable waits. |
 
-Objects and actors share the same state for a key. Actor workers start each
+On clear origins, objects and actors share the same state for a key.
+Use a separate origin for [protected actors](payload-protection.md#protected-origin-rules).
+Ordinary object handles cannot read or update their state. Actor workers start each
 attempt at handler entry. **The handler uses its checkpoint to decide what
 to skip.** A workflow journal is unnecessary for this recovery path.
 
@@ -102,9 +104,12 @@ still uses the workflow promise API.
 
 ### Apply instructions during a turn
 
-Send instructions separately from chat. A stable ID retries an instruction
-without appending another copy. Changing the encoded payload under that
-ID returns `instruction_conflict`. The limit is 100 pending instructions
+Send instructions separately from chat. The same ID and encoded payload
+retry an instruction without appending another copy. A protected steering
+call creates a fresh envelope, so repeating it can return
+`instruction_conflict` even for the same input. See
+[protected retries](payload-protection.md#protected-origin-rules).
+The limit is 100 pending instructions
 per invocation. At capacity a new ID returns `instruction_limit`.
 
 | SDK | Send one ordered instruction |
@@ -206,7 +211,7 @@ Live [FIFO waiters](durable-objects.md#which-caller-goes-first) and accepted
 calls run in engine registration order per key. A live waiter keeps its
 place while refreshing its registration. A durable invocation keeps its
 place across attempts. A new optimistic commit cannot bypass either queue.
-A view always reads the latest committed object version.
+On clear origins a view reads the latest committed object version.
 
 ## Failures and cancellation
 
@@ -275,9 +280,16 @@ already has a pending decision, supplying a second value returns 409
 `resume_pending`. Resume without another value to keep the original decision.
 
 The default SDKs encode values as unpadded base64url UTF-8 JSON. They sort
-input object keys. Deduplication compares the encoded bytes and headers.
-Preserve number representations across SDKs, since `1` and `1.0` can differ.
-Use JSON null for an empty input or result. Protected codecs are unsupported.
+object keys in submissions. Deduplication compares encoded bytes and headers.
+Preserve key order when retrying clear messages from TypeScript or Python,
+and preserve number representations across SDKs, since `1` and `1.0` can
+differ. Use JSON null for an empty input or result.
+
+TypeScript, Python and Elixir support protected actor payloads. The engine
+returns 409 `state_protection_conflict` if a new invocation or message
+would mix clear and protected state on a key. A conflicting message in a
+checkpoint or completion rejects the entire update. See the
+[deployment limits](durable-objects.md#deployment-limits).
 
 The engine retains records, including inputs, progress and terminal results,
 without an expiry or pruning API. Budget for [origin payload limits](payload-limits.md).

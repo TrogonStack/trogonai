@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   ActorClient, ActorConflictError, ActorTerminalError, ActorWorker, Client, LocalClock, LocalNetwork,
   ActorSuspended, ObjectHandle, ObjectTurnBusyError, ObjectTurnLostError, PayloadTooLargeError, object,
-  PayloadProtection, ProtectedCodec,
+  AuthenticationFailed, PayloadProtection, ProtectedCodec,
   type ActorContext, type ActorRecord, type ObjectTurnResponseData,
 } from "../src/index.js";
 
@@ -31,6 +32,30 @@ function actorCodecs() {
 }
 
 describe("durable actor inbox", () => {
+  it("binds protected state to distinct actor names and keys across SDKs", async () => {
+    const vectors: Array<{ name: string; key: string; stateId: string; wrongId: string }> = JSON.parse(
+      readFileSync(new URL("../../../conformance/actor_state_ids.json", import.meta.url), "utf8"),
+    );
+    const { oldCodec, rotatedCodec } = actorCodecs();
+    for (const { name, key, stateId, wrongId } of vectors) {
+      const network = new LocalNetwork();
+      const actor = new ActorClient(network, name, key, oldCodec);
+      const worker = new ActorWorker(network, name, 0, {}, oldCodec)
+        .register("add", (ctx, input: number) => ctx.state += input);
+      await actor.submit("add", 2, { invocationId: "one" });
+      expect(await worker.runOnce()).toMatchObject({ result: 2 });
+      await actor.submit("add", 3, { invocationId: "two" });
+      const { data } = await network.send<unknown, ActorRecord>({
+        kind: "object.invoke", head: { version: "", corrId: "" },
+        data: { name, action: "claim", method: "add", leaseMs: 1000 },
+      });
+      expect(await rotatedCodec.decodeAsync(data.state!, { promiseId: stateId, field: "value" })).toBe(2);
+      await expect(rotatedCodec.decodeAsync(data.state!, { promiseId: wrongId, field: "value" }))
+        .rejects.toThrow(AuthenticationFailed);
+      await network.close();
+    }
+  });
+
   it("protects actor payloads and reads retained state after key rotation", async () => {
     const network = new LocalNetwork();
     const { oldCodec, rotatedCodec } = actorCodecs();
@@ -46,6 +71,9 @@ describe("durable actor inbox", () => {
     expect(await worker.runOnce()).toMatchObject({ result: 2, progress: { progress: 2 } });
 
     expect(writes).toHaveBeenCalledWith(2, { promiseId: "actor/counter/a", field: "value" });
+    const ordinary = new ObjectHandle(network, counter, "a");
+    await expect(ordinary.view("read")).rejects.toMatchObject({ status: 409 });
+    await expect(ordinary.callExclusive("add", 10)).rejects.toMatchObject({ status: 409 });
     const rotated = new ActorClient(network, "counter", "a", rotatedCodec);
     expect(await rotated.get("one")).toMatchObject({ result: 2, progress: { progress: 2 } });
     await rotated.submit("add", 3, { invocationId: "two" });
@@ -413,6 +441,39 @@ describe("durable actor inbox", () => {
     expect(afterCheckpoint).toMatchObject({ attempt: 3, checkpointIndex: 1 });
     expect(afterCheckpoint).not.toHaveProperty("resumeValue");
     await network.close();
+  });
+
+  it("preserves legacy JSON key order on clear message retries", async () => {
+    const network = new LocalNetwork();
+    try {
+      const sender = new ActorClient(network, "counter", "a");
+      await sender.submit("run", null, { invocationId: "job" });
+      const target = { messageId: "m1", targetName: "receiver", targetKey: "b" };
+      // The earlier SDK persisted {"z":1,"a":2} in insertion order.
+      await network.send({
+        kind: "object.invoke", head: { corrId: "", version: "" },
+        data: {
+          name: "counter", key: "a", invocationId: "job", action: "send",
+          ...target, payload: { data: "eyJ6IjoxLCJhIjoyfQ" },
+        },
+      });
+      const message = { ...target, payload: { z: 1, a: 2 } };
+      await sender.send("job", message);
+      await expect(sender.send("job", { ...target, payload: { z: 1, a: 3 } }))
+        .rejects.toMatchObject({ status: 409 });
+
+      const worker = new ActorWorker(network, "counter", 0).register("run", async ctx => {
+        await ctx.send(message);
+        await ctx.checkpoint("sent", { messages: [message] });
+        return null;
+      });
+      expect(await worker.runOnce()).toMatchObject({ status: "succeeded" });
+      const receiver = new ActorWorker(network, "receiver", 0).register("message", (_, value) => value);
+      expect(await receiver.runOnce()).toMatchObject({ result: message.payload });
+      expect(await receiver.runOnce()).toBeUndefined();
+    } finally {
+      await network.close();
+    }
   });
 
   it("dispatches local actor messages to recipient workers and deduplicates retries", async () => {

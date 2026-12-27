@@ -194,6 +194,10 @@ def _conflict_code(error: ServerError) -> str | None:
     return None
 
 
+def _state_component(part: str) -> str:
+    return part.replace("%", "%25").replace("/", "%2F")
+
+
 class _ActorTransport(_ObjectCodec):
     def __init__(self, network: Network, name: str, codec: Codec | None) -> None:
         _identifier(name, "name")
@@ -202,6 +206,8 @@ class _ActorTransport(_ObjectCodec):
         self.name = name
 
     def _state_id(self, key: str) -> str:
+        if "/" in self.name or "/" in key:
+            return f"actor-v2/{_state_component(self.name)}/{_state_component(key)}"
         return f"actor/{self.name}/{key}"
 
     def _actor_encode(self, value: Any, promise_id: str, field: str = "value") -> Value:
@@ -212,6 +218,12 @@ class _ActorTransport(_ObjectCodec):
             return encoded
         raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         return Value(data=base64.urlsafe_b64encode(raw.encode()).rstrip(b"=").decode())
+
+    def _encode_message(self, payload: Any, message_id: str) -> Value:
+        # Clear message retries must match the bytes persisted before protection.
+        if self._codec.protected:
+            return self._actor_encode(payload, message_id, "param")
+        return self._encode(payload)
 
     def _actor_decode(self, payload: Value, promise_id: str, field: str = "value") -> Any:
         if self._codec.protected:
@@ -506,7 +518,7 @@ class ActorClient:
         """Persist an outgoing message intent with the actor invocation."""
         for value, field in ((message_id, "message ID"), (target_name, "target name"), (target_key, "target key")):
             _identifier(value, field)
-        encoded = self._transport._actor_encode(payload, message_id, "param")
+        encoded = self._transport._encode_message(payload, message_id)
         return await self._transport_snapshot(
             "send", key, invocation_id, messageId=message_id,
             targetName=target_name, targetKey=target_key, payload=encoded.model_dump_wire(),
@@ -622,7 +634,7 @@ class ActorContext(Generic[S]):
             _identifier(value, field)
         if not self._active:
             raise ObjectTurnLostError()
-        encoded = self._transport._actor_encode(payload, message_id, "param")
+        encoded = self._transport._encode_message(payload, message_id)
         await self._transport.mutate(
             "send", **self._owner, messageId=message_id, targetName=target_name,
             targetKey=target_key, payload=encoded.model_dump_wire(),
@@ -708,7 +720,9 @@ class ActorContext(Generic[S]):
                         "messageId": message["messageId"],
                         "targetName": message["targetName"],
                         "targetKey": message["targetKey"],
-                        "payload": self._transport._actor_encode(message["payload"], message["messageId"], "param").model_dump_wire(),
+                        "payload": self._transport._encode_message(
+                            message["payload"], message["messageId"]
+                        ).model_dump_wire(),
                     })
             record = await self._transport.mutate(
                 "checkpoint",

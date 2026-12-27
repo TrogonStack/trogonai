@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { KEY_ALIAS_HEADER } from "./protection.js";
 import type {
   ActorAddress, ActorInspection, ActorInspectionEntry, ActorInstruction, ActorMessage, ActorRecord,
   ActorRequest, ObjectReceipt, Value,
@@ -40,6 +41,10 @@ export interface ActorMessageIntent {
 
 function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
+}
+
+export function isProtectedValue(value: Value | undefined): boolean {
+  return Object.hasOwn(value?.headers ?? {}, KEY_ALIAS_HEADER);
 }
 
 function endAttempt(entry: Entry, retryable: boolean): void {
@@ -123,15 +128,20 @@ function enqueueInstruction(entry: Entry, request: Extract<ActorRequest, { actio
   instructions.push({ sequence, instructionId, instruction: structuredClone(instruction) });
 }
 
+type CanAdmit = (address: string, protectedInput: boolean) => boolean;
+
 function prepareMessages(
   inboxes: Map<string, ActorInbox>,
   messages: Map<string, ActorMessageIntent>,
   source: ActorAddress,
   batch: readonly ActorMessage[],
+  canAdmit: CanAdmit,
 ): Map<string, ActorMessageIntent> {
   const intents = new Map<string, ActorMessageIntent>();
+  const modes = new Map<string, boolean>();
   for (const { messageId, targetName, targetKey, payload } of batch) {
-    const target = inboxes.get(JSON.stringify([targetName, targetKey]))?.records.get(messageId)?.record;
+    const address = JSON.stringify([targetName, targetKey]);
+    const target = inboxes.get(address)?.records.get(messageId)?.record;
     if (target && (target.method !== "message" || !isDeepStrictEqual(target.input, payload))) {
       fail(409, "recipient_conflict");
     }
@@ -141,6 +151,14 @@ function prepareMessages(
         old.targetName !== targetName || old.targetKey !== targetKey ||
         !isDeepStrictEqual(old.payload, payload)) fail(409, "message_conflict");
     } else {
+      if (!target) {
+        // A batch can create the first two entries for the same recipient.
+        const mode = isProtectedValue(payload);
+        if ((modes.has(address) && modes.get(address) !== mode) || !canAdmit(address, mode)) {
+          fail(409, "state_protection_conflict");
+        }
+        modes.set(address, mode);
+      }
       intents.set(messageId, {
         messageId, targetName, targetKey, payload: structuredClone(payload), delivered: false,
         sourceName: source.name, sourceKey: source.key,
@@ -168,14 +186,16 @@ function inspect(inbox: ActorInbox, request: Extract<ActorRequest, { action: "in
   return { status: "inspected", name, key, entries };
 }
 
-export function actorBarrier(inbox: ActorInbox | undefined, now: number) {
-  return { last: inbox?.records.size ?? 0, first: inbox && head(inbox, now)?.record.sequence };
+export function actorBarrier(inbox: ActorInbox | undefined, now?: number) {
+  const record = inbox && (now === undefined ? inbox.pending[0] : head(inbox, now))?.record;
+  return { last: inbox?.records.size ?? 0, first: record?.sequence, protectedInput: isProtectedValue(record?.input) };
 }
 
 export function dispatchActorMessages(
   inboxes: Map<string, ActorInbox>,
   messages: Map<string, ActorMessageIntent>,
   now: number,
+  canAdmit: CanAdmit,
 ): number {
   let delivered = 0;
   const pending = [...messages.values()]
@@ -196,7 +216,7 @@ export function dispatchActorMessages(
       }
       continue;
     }
-    if (inbox.records.size >= 0xffffffff) continue;
+    if (inbox.records.size >= 0xffffffff || !canAdmit(address, isProtectedValue(intent.payload))) continue;
     const record: ActorRecord = {
       name: intent.targetName,
       key: intent.targetKey,
@@ -293,6 +313,7 @@ export function localActor(
   now: number,
   request: ActorRequest,
   blocked: (address: string, sequence: number) => boolean,
+  canAdmit: CanAdmit,
 ): ActorRecord | Inspected | { status: "idle" } {
   if (!valid(request)) fail(400, "invalid actor invocation");
   const { name } = request;
@@ -341,6 +362,7 @@ export function localActor(
       }
       return structuredClone(old);
     }
+    if (!canAdmit(address, isProtectedValue(input))) fail(409, "state_protection_conflict");
     if (inbox.records.size >= 0xffffffff) fail(409, "sequence_exhausted");
     const record: ActorRecord = {
       name, key, invocationId, method, input, maxAttempts,
@@ -390,7 +412,8 @@ export function localActor(
     delete entry.lease;
   } else if (request.action === "send") {
     if (request.turnToken !== undefined && (!entry.lease || entry.lease.token !== request.turnToken)) fail(409, "turn_lost");
-    for (const [id, intent] of prepareMessages(inboxes, messages, record, [request])) messages.set(id, intent);
+    const intents = prepareMessages(inboxes, messages, record, [request], canAdmit);
+    for (const [id, intent] of intents) messages.set(id, intent);
   } else if ("turnToken" in request) {
     if (!entry.lease || entry.lease.token !== request.turnToken) fail(409, "turn_lost");
     if (request.action === "waitchild") {
@@ -407,6 +430,11 @@ export function localActor(
       endAttempt(entry, request.retryable);
     } else {
       if (!("checkpointIndex" in request) || record.checkpointIndex !== request.checkpointIndex) fail(409, "turn_lost");
+      const current = objects.get(address);
+      const mode = isProtectedValue(request.state);
+      if (mode !== isProtectedValue(record.input) || (current && mode !== isProtectedValue(current.state))) {
+        fail(409, "state_protection_conflict");
+      }
       const ack = request.ackSteeringThrough;
       if (ack && (ack > (entry.lease.readThrough ?? 0) || ack < (entry.acknowledged ?? 0))) fail(409, "invalid_ack");
       const prefix = ack ? ack - (entry.acknowledged ?? 0) : 0;
@@ -417,10 +445,9 @@ export function localActor(
         delete entry.lease;
         return structuredClone(record);
       }
-      const current = objects.get(address);
       const version = (current?.version ?? 0) + 1;
       if (!Number.isSafeInteger(version)) fail(409, "version_exhausted");
-      const intents = prepareMessages(inboxes, messages, record, request.messages ?? []);
+      const intents = prepareMessages(inboxes, messages, record, request.messages ?? [], canAdmit);
       if (request.action === "checkpoint" && record.checkpointIndex === 0xffffffff) fail(409, "checkpoint_exhausted");
       for (const [id, intent] of intents) messages.set(id, intent);
       if (ack) {

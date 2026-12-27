@@ -103,6 +103,12 @@ function sortedJson(value: unknown): string {
   return "{" + keys.map(k => JSON.stringify(k) + ":" + sortedJson(value[k])).join(",") + "}";
 }
 
+function actorStateId(name: string, key: string): string {
+  if (!name.includes("/") && !key.includes("/")) return `actor/${name}/${key}`;
+  const escape = (part: string) => part.replaceAll("%", "%25").replaceAll("/", "%2F");
+  return `actor-v2/${escape(name)}/${escape(key)}`;
+}
+
 async function stablePayload(codec: Codec, value: unknown, context: CodecContext): Promise<Value> {
   const payload = isProtectedCodec(codec)
     ? await encodeWithCodec(codec, value, context)
@@ -147,7 +153,10 @@ async function encodeMessage(codec: Codec, message: ActorMessageInput): Promise<
   validateIdentifier(targetKey, "targetKey");
   return {
     messageId, targetName, targetKey,
-    payload: await stablePayload(codec, payload, { promiseId: messageId, field: "param" }),
+    // Clear message retries must match the bytes persisted before protection.
+    payload: isProtectedCodec(codec)
+      ? await encodeWithCodec(codec, payload, { promiseId: messageId, field: "param" })
+      : encodeObject(codec, payload),
   };
 }
 
@@ -437,7 +446,7 @@ export class ActorWorker<S> {
   private async execute(grant: Grant, handler: Handler<S, unknown>, start: number, signal?: AbortSignal) {
     const { name, key, invocationId, turnToken, attempt } = grant;
     const owner = { name, key, invocationId, turnToken };
-    const stateId = `actor/${name}/${key}`;
+    const stateId = actorStateId(name, key);
     const { network, codec, leaseMs, workflowTarget } = this;
     const lease = new TurnLease(leaseMs, start + leaseMs, async () => {
       await request(network, codec, { ...owner, action: "renew", leaseMs });
