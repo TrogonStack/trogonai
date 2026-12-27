@@ -28,6 +28,8 @@ callout can establish the principal and issue a broker grant. The edge checks
 a supplied proof and its binding to the caller. The grant must expire no
 later than the credential. Host and Origin checks remain independent of
 these decisions. An admitted caller still needs permission for each tool.
+[Managed MCP tool execution](../../reference/connector-mcp-execution.md)
+describes how the relay checks a grant before a provider call.
 
 ## When the broker grant expires
 
