@@ -729,6 +729,30 @@ struct Initialization {
     root_token: SecretString,
 }
 
+/// The server starts in `directory` without the caller's environment. A version manager shim needs that
+/// environment to choose a version, so it exits at once: skip it and use the first program that can run.
+async fn openbao_program(search_path: &std::ffi::OsStr, directory: &std::path::Path) -> Option<std::path::PathBuf> {
+    for dir in std::env::split_paths(search_path).filter(|dir| dir.is_absolute()) {
+        let program = dir.join("bao");
+        let version = Command::new(&program)
+            .arg("version")
+            .current_dir(directory)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status();
+        if tokio::time::timeout(Duration::from_secs(10), version)
+            .await
+            .is_ok_and(|status| status.is_ok_and(|status| status.success()))
+        {
+            return Some(program);
+        }
+    }
+    None
+}
+
 pub(crate) async fn local_openbao() -> (Child, TempDir, OpenBaoFixture) {
     // OpenBaoSecretStore uses the environment's HTTP proxy settings.
     for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
@@ -769,11 +793,10 @@ listener "tcp" {{
     )
     .unwrap();
     drop((socket, cluster_socket));
-    let bao = std::env::split_paths(&SystemEnv.var_os("PATH").expect("executable search path"))
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("bao"))
-        .find(|path| path.is_file())
-        .expect("install the OpenBao CLI for local custody");
+    let search_path = SystemEnv.var_os("PATH").expect("executable search path");
+    let bao = openbao_program(&search_path, storage.path())
+        .await
+        .expect("install the OpenBao CLI for local custody; a version manager shim alone is not enough");
     let mut child = Command::new(bao)
         .current_dir(storage.path())
         .arg("server")
