@@ -332,6 +332,18 @@ impl EndpointHandler for MicroCall<'_> {
     }
 }
 
+#[cfg(test)]
+mod stream_tests;
+
+fn mark_stream_end(method: &str, headers: &mut async_nats::HeaderMap) {
+    if method == "Tail" {
+        headers.insert("Board-Stream-End", "true");
+        if headers.get(grpc_nats_micro::constants::HEADER_ERROR_CODE).is_none() {
+            headers.insert("grpc-status", "0");
+        }
+    }
+}
+
 impl Gateway {
     pub async fn micro(&self, client: &async_nats::Client) -> anyhow::Result<async_nats::service::Service> {
         let service = client
@@ -376,9 +388,7 @@ impl Gateway {
                             .await
                             {
                                 Ok(mut reply) => {
-                                    if method == "Tail" {
-                                        reply.headers.insert("Board-Stream-End", "true");
-                                    }
+                                    mark_stream_end(method, &mut reply.headers);
                                     if let Err(error) =
                                         request.respond_with_headers(Ok(reply.body), reply.headers).await
                                     {
