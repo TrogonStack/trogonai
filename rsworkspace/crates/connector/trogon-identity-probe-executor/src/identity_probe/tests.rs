@@ -97,7 +97,12 @@ fn linear_profile() -> &'static profile::ReviewedProfile {
     profile::profiles()
         .unwrap()
         .iter()
-        .find(|p| p.query == REVIEWED_LINEAR_IDENTITY_QUERY)
+        .find(|p| {
+            matches!(
+                p.request,
+                profile::ReviewedRequest::Graphql(query) if query == REVIEWED_LINEAR_IDENTITY_QUERY
+            )
+        })
         .unwrap()
 }
 
@@ -1284,7 +1289,7 @@ fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together
         "scope_separator":"space",
         "required_scopes":["profile"],
         "authorization_parameters":[],
-        "query":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"},
+        "request":{"graphql":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"}},
         "account_pointer":"/data/me/key",
         "organization_pointer":"/data/me/team"
     }]"#).unwrap();
@@ -1326,7 +1331,7 @@ fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together
     assert!(profile::validate_release(profile::profiles().unwrap(), &release, &pin, &probe, &issuer).is_err());
     let selected = profile::validate_release(&profiles, &release, &pin, &probe, &issuer).unwrap();
     assert_eq!(
-        selected.query.url().unwrap().as_str(),
+        selected.request.url().unwrap().as_str(),
         "https://api.example.org:8443/v2/graphql"
     );
     let body = response(br#"{"data":{"me":{"key":"user","team":"org"}}}"#);
