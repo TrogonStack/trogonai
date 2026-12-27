@@ -3,10 +3,8 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
-use trogon_oidc::{AuthConfig, TokenHeader};
-use trogon_provider_gateway::console_identity::{
-    RequiredClaim, SignInRequirements, direct_oidc_config_with_requirements,
-};
+use trogon_oidc::{AuthConfig, ClaimPolicy, RequiredClaim, TokenHeader};
+use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
 
 use crate::console::ConsoleError;
 
@@ -52,8 +50,8 @@ pub(crate) struct ConsoleAuthArgs {
 }
 
 impl ConsoleAuthArgs {
-    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, SignInRequirements), ConsoleError> {
-        let requirements = SignInRequirements {
+    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, ClaimPolicy), ConsoleError> {
+        let claim_policy = ClaimPolicy {
             required_claim: self.require_claim,
             require_verified_email: self.require_verified_email,
         };
@@ -64,7 +62,7 @@ impl ConsoleAuthArgs {
             self.proxy_audience.as_deref(),
         ) {
             (ConsoleAuthMode::DirectOidc, Some(client), None) => {
-                direct_oidc_config_with_requirements(issuer, client, origin, &requirements)
+                direct_oidc_config_with_policy(issuer, client, origin, &claim_policy)
                     .map(AuthConfig::from)
                     .map_err(|_| ConsoleError::Configuration)
             }
@@ -77,7 +75,7 @@ impl ConsoleAuthArgs {
             }
             _ => Err(ConsoleError::Configuration),
         }?;
-        Ok((auth, requirements))
+        Ok((auth, claim_policy))
     }
 }
 

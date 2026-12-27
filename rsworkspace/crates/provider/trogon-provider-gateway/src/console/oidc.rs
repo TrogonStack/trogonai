@@ -8,7 +8,7 @@ use secrecy::ExposeSecret;
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_oidc::{
-    AuthorizationAttempt, ClientAuthentication, DirectOidcConfig, IdTokenClaims, OidcClient,
+    AuthorizationAttempt, ClaimPolicy, ClientAuthentication, DirectOidcConfig, IdTokenClaims, OidcClient,
     OidcError as SharedOidcError,
 };
 use trogon_secrets_client::TenantAccount;
@@ -21,7 +21,7 @@ use url::Url;
 #[path = "oidc/constants.rs"]
 mod constants;
 
-use super::{SignInPolicy, SignInRequirements, sessions::Credential};
+use super::{SignInPolicy, sessions::Credential};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
@@ -46,17 +46,17 @@ pub(super) struct Oidc {
 
 /// Build the public-client settings used by the hosted and single-owner Consoles.
 pub fn direct_oidc_config(issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
-    direct_oidc_config_with_requirements(issuer, client_id, origin, &SignInRequirements::default())
+    direct_oidc_config_with_policy(issuer, client_id, origin, &ClaimPolicy::default())
 }
 
-/// Request only the scopes needed for the configured sign-in requirements.
-pub fn direct_oidc_config_with_requirements(
+/// Request only the scopes needed for the configured claim policy.
+pub fn direct_oidc_config_with_policy(
     issuer: &str,
     client_id: &str,
     origin: &str,
-    requirements: &SignInRequirements,
+    claim_policy: &ClaimPolicy,
 ) -> Result<DirectOidcConfig, OidcError> {
-    let scopes: &[&str] = if requirements.require_verified_email {
+    let scopes: &[&str] = if claim_policy.require_verified_email {
         &constants::EMAIL_SCOPES
     } else {
         &constants::SCOPES
@@ -190,13 +190,13 @@ impl Oidc {
             .map_err(map_login_error)?;
         let token = response.id_token.ok_or(OidcError::Rejected)?;
         let token = token.expose_secret();
-        let requirements = match &self.policy {
-            SignInPolicy::Tenant(requirements) => requirements,
-            SignInPolicy::Owner(_) => &SignInRequirements::default(),
+        let claim_policy = match &self.policy {
+            SignInPolicy::Tenant(claim_policy) => claim_policy,
+            SignInPolicy::Owner(_) => &ClaimPolicy::default(),
         };
         let verified_token = self
             .client
-            .verify_id_token_with_requirements(token, &attempt, requirements)
+            .verify_id_token_with_policy(token, &attempt, claim_policy)
             .await
             .map_err(map_login_error)?;
         let claims = verified_token.claims();

@@ -24,7 +24,7 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-trogon_oidc = { git = "https://github.com/TrogonStack/rusty-monorepo", rev = "b7093cdf22925c00065bd610db97cd778ca018d0" }
+trogon_oidc = { git = "https://github.com/TrogonStack/rusty-monorepo", rev = "e51b9864ce3dcd1b470c8041ce2febdcde27cf9d" }
 trogon-model-access = { path = "../trogon-model-access" }
 a2a-auth-callout = { workspace = true }
 async-nats = { workspace = true }

@@ -11,18 +11,17 @@ use std::{sync::Arc, time::Duration};
 use a2a_auth_callout::jwt::ExternalSubject;
 use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
-pub use oidc::{OidcError, direct_oidc_config, direct_oidc_config_with_requirements};
+pub use oidc::{OidcError, direct_oidc_config, direct_oidc_config_with_policy};
 pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_oidc::DirectOidcConfig;
-pub use trogon_oidc::{IdTokenRequirements as SignInRequirements, RequiredClaim};
+use trogon_oidc::{ClaimPolicy, DirectOidcConfig};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
 enum SignInPolicy {
-    Tenant(SignInRequirements),
+    Tenant(ClaimPolicy),
     Owner(ExternalSubject),
 }
 
@@ -60,7 +59,7 @@ impl ConsoleIdentity {
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let config = direct_oidc_config(issuer, client_id, origin)?;
-        Self::discover_with_config(&config, origin, tenant, SignInRequirements::default(), ca_pem).await
+        Self::discover_with_config(&config, origin, tenant, ClaimPolicy::default(), ca_pem).await
     }
 
     /// Start a tenant's public-client sign-in with its configured Console callback.
@@ -68,10 +67,10 @@ impl ConsoleIdentity {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        requirements: SignInRequirements,
+        claim_policy: ClaimPolicy,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        Self::open(config, origin, tenant, SignInPolicy::Tenant(requirements), ca_pem).await
+        Self::open(config, origin, tenant, SignInPolicy::Tenant(claim_policy), ca_pem).await
     }
 
     async fn open(

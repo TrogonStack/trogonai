@@ -151,7 +151,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         };
         auth.config(&origin)
     };
-    let (scoped, requirements) = config(
+    let (scoped, claim_policy) = config(
         direct,
         &[
             "--require-claim=https://identity.example/groups=Console users",
@@ -160,14 +160,14 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     )
     .unwrap();
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
-    assert!(requirements.require_verified_email);
+    assert!(claim_policy.require_verified_email);
     assert_eq!(
-        requirements.required_claim,
+        claim_policy.required_claim,
         Some("https://identity.example/groups=Console users".parse().unwrap())
     );
     let config = |flags| {
-        config(flags, &[]).map(|(auth, requirements)| {
-            assert_eq!(requirements, Default::default());
+        config(flags, &[]).map(|(auth, claim_policy)| {
+            assert_eq!(claim_policy, Default::default());
             auth
         })
     };
