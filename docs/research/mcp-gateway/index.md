@@ -10,6 +10,10 @@ ADR is authoritative.
 Read the [TrogonAI gateway gap assessment](./gaps.md) for implementation
 priorities and acceptance tests for the first managed route.
 
+The [publication proposal](./tool-publication.md) covers who can expose a
+reviewed tool. [Catalog drift](./catalog-drift.md) covers what happens when
+a provider changes it after admission.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
