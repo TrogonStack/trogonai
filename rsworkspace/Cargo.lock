@@ -13304,7 +13304,12 @@ dependencies = [
  "anyhow",
  "async-nats",
  "clap",
+ "hex",
+ "rusqlite",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
  "tokio",
  "trogon-workflows",
  "ureq",
@@ -16119,6 +16124,40 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "uuid",
+]
+
+[[package]]
+name = "trogon-workflow-server"
+version = "0.1.0"
+dependencies = [
+ "a2a-auth-callout",
+ "anyhow",
+ "async-nats",
+ "axum",
+ "base64 0.23.1",
+ "buffa",
+ "chrono",
+ "clap",
+ "connectrpc",
+ "connectrpc-build",
+ "hex",
+ "http",
+ "jsonwebtoken",
+ "rand_core 0.6.4",
+ "rsa",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tower",
+ "trogon-dashboard-auth",
+ "trogon-github-workflows",
+ "trogon-nats",
+ "trogon-std",
+ "trogon-workflows",
+ "ulid",
 ]
 
 [[package]]

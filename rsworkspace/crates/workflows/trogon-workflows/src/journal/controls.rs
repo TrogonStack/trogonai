@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::{Journal, digest};
 use crate::activation::Event;
 use crate::constants::MAX_BYTES;
-use crate::runtime::{Reply, Suspended};
+use crate::runtime::{InteractionKind, Reply, Suspended};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RunState {
@@ -33,24 +33,11 @@ pub struct Interaction {
     pub kind: InteractionKind,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum InteractionKind {
-    Approval {
-        prompt: String,
-    },
-    Delivery {
-        subject: String,
-    },
-    Watch {
-        handler: String,
-        config: Value,
-        idle_timeout_sec: Option<u64>,
-    },
-    Completion {
-        output: String,
-    },
-    RepeatLimit,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Timeout {
+    outcome: &'static str,
+    idle_timeout_sec: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +157,19 @@ fn respond(db: &Connection, id: &str, key: &str, reply: Reply) -> Result<()> {
 }
 
 impl Journal {
+    /// Runs whose next replay can settle a watch without contacting an agent.
+    pub fn expired_watches(&self) -> Result<Vec<String>> {
+        let db = self.lock()?;
+        let mut query = db.prepare(
+            "SELECT DISTINCT run FROM interactions JOIN runs ON run=runs.id
+          WHERE deadline<=unixepoch() AND response IS NULL AND runs.output IS NULL
+            AND NOT EXISTS(SELECT 1 FROM rejected WHERE rejected.run=runs.id)",
+        )?;
+        Ok(query
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn inspect(&self, run_id: &str) -> Result<RunState> {
         let mut connection = self.lock()?;
         let db = connection.transaction()?;
@@ -305,7 +305,10 @@ pub(super) fn interact(journal: &Journal, id: &str, key: &str, kind: Interaction
         params![id, key, revision, serde_json::to_string(&kind)?, timeout],
     )?;
     if let Some(seconds) = timeout {
-        let output = serde_json::json!({"outcome":"idle-timeout","idleTimeoutSec":seconds}).to_string();
+        let output = serde_json::to_string(&Timeout {
+            outcome: "idle-timeout",
+            idle_timeout_sec: seconds,
+        })?;
         db.execute(
             "UPDATE interactions SET response=?3 WHERE run=?1 AND occurrence=?2
              AND response IS NULL AND deadline<=unixepoch()",

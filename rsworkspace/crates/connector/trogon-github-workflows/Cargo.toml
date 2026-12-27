@@ -11,7 +11,14 @@ workspace = true
 anyhow.workspace = true
 async-nats.workspace = true
 clap.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 trogon-workflows = { path = "../../workflows/trogon-workflows" }
 ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

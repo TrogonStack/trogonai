@@ -11,10 +11,10 @@ use ureq::Body;
 use ureq::http::{HeaderValue, Request, Response, StatusCode, header};
 
 pub(super) trait Transport {
-    fn send(&self, request: Request<()>) -> Result<Response<Body>>;
+    fn send(&self, request: Request<Vec<u8>>) -> Result<Response<Body>>;
 }
 
-pub(super) struct GitHubApi {
+pub struct GitHubApi {
     agent: ureq::Agent,
     token_file: PathBuf,
 }
@@ -58,13 +58,16 @@ impl GitHubApi {
 }
 
 impl Transport for GitHubApi {
-    fn send(&self, mut request: Request<()>) -> Result<Response<Body>> {
+    fn send(&self, mut request: Request<Vec<u8>>) -> Result<Response<Body>> {
         request
             .headers_mut()
             .insert(header::AUTHORIZATION, self.authorization()?);
-        self.agent
-            .run(request)
-            .map_err(|_| anyhow!("GitHub compare transport failed"))
+        if request.method() == "GET" {
+            self.agent.run(request.map(|_| ()))
+        } else {
+            self.agent.run(request)
+        }
+        .map_err(|_| anyhow!("GitHub transport failed"))
     }
 }
 
@@ -74,7 +77,7 @@ pub(super) fn diff(transport: &impl Transport, repository: &str, base: &str, hea
     ))
     .header(header::ACCEPT, "application/vnd.github.diff")
     .header(header::USER_AGENT, "trogon-github-workflows")
-    .body(())?;
+    .body(Vec::new())?;
     let mut response = transport.send(request)?;
     let status = response.status();
     if status != StatusCode::OK {
@@ -105,4 +108,74 @@ pub(super) fn diff(transport: &impl Transport, repository: &str, base: &str, hea
         "unexpected GitHub compare format"
     );
     String::from_utf8(bytes).map_err(|_| anyhow!("expected a UTF-8 GitHub diff"))
+}
+
+fn github_json(transport: &impl Transport, request: Request<Vec<u8>>) -> Result<serde_json::Value> {
+    let mut response = transport.send(request)?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "GitHub review HTTP {}",
+        response.status().as_u16()
+    );
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(1_048_576)
+        .read_to_vec()
+        .map_err(|_| anyhow!("could not read GitHub review response"))?;
+    serde_json::from_slice(&body).map_err(|_| anyhow!("invalid GitHub review response"))
+}
+
+pub(super) fn verify_head(
+    transport: &impl Transport,
+    url: &str,
+    repository_id: std::num::NonZeroU64,
+    number: std::num::NonZeroU64,
+    review: crate::Review<'_>,
+) -> Result<()> {
+    let request = Request::get(url)
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header(header::USER_AGENT, "trogon-github-workflows")
+        .body(Vec::new())?;
+    let current = github_json(transport, request)?;
+    ensure!(
+        crate::positive(&current["number"])? == number
+            && crate::positive(&current["base"]["repo"]["id"])? == repository_id
+            && crate::positive(&current["head"]["repo"]["id"])?
+                == crate::positive(&review.event.payload["pull_request"]["head"]["repo"]["id"])?
+            && current["state"] == "open"
+            && current["draft"] == false
+            && crate::commit(&current["head"]["sha"])? == review.head_sha,
+        "pull request closed, draft, moved or head changed"
+    );
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct Comment<'a> {
+    commit_id: &'a str,
+    event: &'static str,
+    body: &'a str,
+}
+
+pub(super) fn post_review(
+    transport: &impl Transport,
+    url: &str,
+    review: crate::Review<'_>,
+) -> Result<std::num::NonZeroU64> {
+    let request = Request::post(format!("{url}/reviews"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header(header::USER_AGENT, "trogon-github-workflows")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(&Comment {
+            commit_id: review.head_sha,
+            event: "COMMENT",
+            body: review.draft,
+        })?)?;
+    let receipt = github_json(transport, request)?;
+    ensure!(
+        receipt["commit_id"] == review.head_sha && receipt["state"] == "COMMENTED" && receipt["body"] == review.draft,
+        "unexpected GitHub review receipt"
+    );
+    crate::positive(&receipt["id"])
 }

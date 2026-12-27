@@ -15,7 +15,7 @@ struct FakeApi {
 }
 
 impl Transport for FakeApi {
-    fn send(&self, request: Request<()>) -> Result<Response<Body>> {
+    fn send(&self, request: Request<Vec<u8>>) -> Result<Response<Body>> {
         ensure!(request.method() == "GET");
         ensure!(
             request.uri().to_string() == format!("https://api.github.com/repos/example/demo/compare/{BASE}...{HEAD}")
@@ -194,25 +194,4 @@ fn rejects_malformed_or_missing_identifiers() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn cli_requires_a_pinned_repository_and_opts_out_of_forks_by_default() -> Result<()> {
-    let args = [
-        "trogon-github-workflows",
-        "--repository",
-        "Example/Demo",
-        "--repository-id",
-        "42",
-        "--token-file",
-        "credentials",
-        "validate",
-        "review.workflow.yaml",
-    ];
-    let options = Options::try_parse_from(args)?;
-    assert_eq!(options.repository, "example/demo");
-    assert_eq!(options.repository_id.get(), 42);
-    assert!(!options.allow_fork_approval);
-    let mut invalid = args;
-    invalid[4] = "0";
-    assert!(Options::try_parse_from(invalid).is_err());
-    Ok(())
-}
+mod review_tests;

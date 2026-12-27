@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::constants::MAX_BYTES;
-use crate::journal::InteractionKind;
+
 use crate::recipe::{Bindings, JoinPolicy, Node, OnMaxIterations, Recipe, Step};
 
 pub use crate::recipe::validate;
@@ -21,6 +21,26 @@ pub struct Request {
     pub prompt: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InteractionKind {
+    Approval {
+        prompt: String,
+    },
+    Delivery {
+        subject: String,
+    },
+    Watch {
+        handler: String,
+        config: Value,
+        idle_timeout_sec: Option<u64>,
+    },
+    Completion {
+        output: String,
+    },
+    RepeatLimit,
 }
 
 pub trait Runner: Sync {

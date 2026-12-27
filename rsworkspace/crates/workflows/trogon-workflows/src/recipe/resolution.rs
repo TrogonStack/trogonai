@@ -3,21 +3,11 @@ use cap_std::fs::Dir;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::{Recipe, compiler, validate};
-
 /// Explicit trusted directories, ordered workspace, user, synchronized.
 #[derive(Default, Debug, Clone)]
 pub struct RecipePaths {
     pub search: Vec<PathBuf>,
     pub bundled: Option<PathBuf>,
-}
-
-impl RecipePaths {
-    pub fn load(&self, path: &Path) -> Result<Recipe> {
-        let recipe = compiler::compile(path, self)?;
-        validate(&recipe)?;
-        Ok(recipe)
-    }
 }
 
 pub(super) struct Location {

@@ -1,0 +1,43 @@
+[package]
+name = "trogon-workflow-server"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-nats = { workspace = true, features = ["jetstream"] }
+axum.workspace = true
+buffa.workspace = true
+chrono.workspace = true
+clap = { workspace = true, features = ["derive"] }
+connectrpc = { workspace = true, features = ["server", "axum"] }
+hex.workspace = true
+http.workspace = true
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+trogon-dashboard-auth.workspace = true
+trogon-github-workflows = { path = "../../connector/trogon-github-workflows" }
+trogon-nats.workspace = true
+trogon-std.workspace = true
+trogon-workflows = { path = "../trogon-workflows" }
+ulid.workspace = true
+
+[build-dependencies]
+connectrpc-build.workspace = true
+
+[dev-dependencies]
+a2a-auth-callout.workspace = true
+base64.workspace = true
+jsonwebtoken.workspace = true
+rand_core.workspace = true
+rsa.workspace = true
+tower = { workspace = true, features = ["util"] }

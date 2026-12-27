@@ -112,3 +112,11 @@ pub enum OnMaxIterations {
 pub fn load(path: &Path) -> Result<Recipe> {
     RecipePaths::default().load(path)
 }
+
+impl RecipePaths {
+    pub fn load(&self, path: &Path) -> Result<Recipe> {
+        let recipe = compiler::compile(path, self)?;
+        validate(&recipe)?;
+        Ok(recipe)
+    }
+}

@@ -1,0 +1,136 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod catalog;
+mod engine;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        reason = "The generated service declares method specifications next to the RPC handlers."
+    )
+)]
+mod generated;
+mod rpc;
+
+use anyhow::{Result, ensure};
+use api::WorkflowManagementServiceExt;
+use clap::Parser;
+use generated::trogonai::workflow_management::v1alpha1 as api;
+use serde::Deserialize;
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
+use trogon_nats::{NatsConfig, connect, jetstream::ClaimBucket};
+use trogon_std::env::SystemEnv;
+use trogon_workflows::{host::Host, stream};
+
+#[derive(Parser)]
+struct Options {
+    #[arg(long)]
+    config: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    tenant: String,
+    state: PathBuf,
+    agent_binary: PathBuf,
+    agents: Host,
+    listen: SocketAddr,
+    issuer: String,
+    audience: String,
+    origin: String,
+    members: BTreeMap<String, rpc::Role>,
+    subscription: Option<Subscription>,
+    github: Option<engine::GitHubSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Subscription {
+    stream: String,
+    consumer: String,
+    subject: String,
+    claim_bucket: Option<String>,
+}
+
+async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Subscription>) -> Result<()> {
+    let Some(s) = subscription else {
+        return std::future::pending().await;
+    };
+    let client = connect(&NatsConfig::from_env(&SystemEnv), Duration::from_secs(10)).await?;
+    let js = async_nats::jetstream::new(client);
+    let subscription = stream::Subscription {
+        stream: &s.stream,
+        consumer: &s.consumer,
+        subject: &s.subject,
+        claim_bucket: s.claim_bucket.map(|name| ClaimBucket::new(&name)).transpose()?,
+    };
+    stream::consume(
+        &js,
+        subscription,
+        engine.connector.as_ref(),
+        |event| engine.deliver(event),
+        false,
+    )
+    .await
+}
+
+async fn worker(engine: Arc<engine::Engine>) -> Result<()> {
+    loop {
+        let worker = engine.clone();
+        if !tokio::task::spawn_blocking(move || worker.tick()).await?? {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let config: Settings = serde_json::from_slice(&std::fs::read(Options::parse().config)?)
+        .map_err(|_| anyhow::anyhow!("invalid workflow server configuration"))?;
+    ensure!(
+        config.listen.ip().is_loopback() && !config.members.is_empty(),
+        "bind to loopback and configure tenant members"
+    );
+    ensure!(
+        config.agent_binary.is_absolute() && config.agent_binary.is_file(),
+        "provide an absolute agent binary path"
+    );
+    let auth = DashboardAuthentication::trusted_proxy(
+        "workflows",
+        "trusted-proxy",
+        config.issuer,
+        config.audience,
+        config.origin.clone(),
+    )?;
+    let proxy = TrustedProxy::discover(&auth, &config.tenant).await?;
+    let engine = Arc::new(engine::Engine::open(
+        &config.state,
+        &config.tenant,
+        config.agents,
+        config.agent_binary,
+        config.github,
+    )?);
+    let gateway = Arc::new(rpc::Gateway {
+        engine: engine.clone(),
+        proxy,
+        origin: config.origin,
+        members: config.members,
+    });
+    let app = router(gateway);
+    let listener = tokio::net::TcpListener::bind(config.listen).await?;
+    tokio::select! {
+        result=axum::serve(listener,app)=>Ok(result?),
+        result=worker(engine.clone())=>result,
+        result=ingress(engine,config.subscription)=>result,
+    }
+}
+
+fn router(gateway: Arc<rpc::Gateway>) -> axum::Router {
+    let rpc = gateway.register(connectrpc::Router::new());
+    axum::Router::new().route_service(
+        &format!("/{}/{{method}}", api::WORKFLOW_MANAGEMENT_SERVICE_SERVICE_NAME),
+        rpc.into_axum_service(),
+    )
+}

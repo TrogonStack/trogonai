@@ -1,0 +1,193 @@
+use crate::catalog::Catalog;
+use anyhow::{Result, ensure};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use trogon_workflows::{
+    activation::{Connector, Envelope},
+    host::Host,
+    journal::Journal,
+};
+mod reviews;
+pub use reviews::GitHubSettings;
+
+pub struct Engine {
+    pub catalog: Catalog,
+    pub connector: Arc<dyn Connector + Send + Sync>,
+    reviews: Option<reviews::Reviews>,
+    journal: Journal,
+    binary: PathBuf,
+}
+
+impl Engine {
+    pub fn open(
+        root: &Path,
+        tenant: &str,
+        host: Host,
+        binary: PathBuf,
+        github: Option<GitHubSettings>,
+    ) -> Result<Self> {
+        let (connector, reviews) = match github {
+            Some(settings) => settings.connect()?,
+            None => (Arc::new(Envelope) as Arc<dyn Connector + Send + Sync>, None),
+        };
+        let catalog = Catalog::open(root, tenant, host, connector.identity())?;
+        std::fs::create_dir_all(catalog.home.join("agent"))?;
+        let journal = Journal::open(&catalog.home.join("runs.sqlite"))?;
+        Ok(Self {
+            catalog,
+            connector,
+            reviews,
+            journal,
+            binary,
+        })
+    }
+}
+
+mod controls;
+mod deliveries;
+mod sessions;
+use crate::catalog::{self, Answer, Job, Trigger, Work};
+use anyhow::Context;
+use rusqlite::params;
+use trogon_workflows::journal::{Decision, InteractionKind, QueueDecision, RunState, RunStatus, Start};
+
+impl Engine {
+    pub fn tick(&self) -> Result<bool> {
+        for id in self.journal.expired_watches()? {
+            self.catalog.lock()?.execute(
+                "UPDATE jobs SET status='queued' WHERE id=?1 AND status IN ('waiting','approval')",
+                [id],
+            )?;
+        }
+        let Some(job) = self.catalog.claim()? else {
+            return Ok(false);
+        };
+        if self.execute(&job).is_err() {
+            self.catalog.lock()?.execute("UPDATE jobs SET status='failed',decision=?2,error='Execution failed. Check the worker profile and reconcile uncertain sessions before resuming.' WHERE id=?1",params![job.id,catalog::revision()])?;
+        }
+        Ok(true)
+    }
+
+    fn execute(&self, job: &Job) -> Result<()> {
+        ensure!(self.catalog.profile == job.profile, "execution profile changed");
+        self.catalog.host.admit(&job.plan.nodes)?;
+        let sessions = sessions::Sessions {
+            engine: self,
+            run: &job.id,
+        };
+        let state = match &job.work {
+            Work::Start | Work::Approved(_) => {
+                let start = match &job.trigger {
+                    Trigger::Manual { id, inputs } => Start::Manual {
+                        id,
+                        inputs: inputs.clone(),
+                    },
+                    Trigger::Delivery(event) => {
+                        let approved_revision = if let Work::Approved(revision) = &job.work {
+                            Some(revision.as_str())
+                        } else {
+                            if let QueueDecision::Pending { .. } =
+                                self.journal.queue_if_needed(&job.plan, event, &job.profile)?
+                            {
+                                return self.project(job, self.journal.inspect(&job.id)?);
+                            }
+                            None
+                        };
+                        Start::Delivery {
+                            event,
+                            approved_revision,
+                        }
+                    }
+                };
+                self.journal
+                    .handle(&job.plan, start, &job.profile, &sessions, self.connector.as_ref())?
+                    .context("unmatched event")?
+            }
+            Work::Publish(accepted) => return self.publish(job, *accepted),
+            other => {
+                match other {
+                    Work::Decide {
+                        occurrence,
+                        revision,
+                        answer,
+                    } => {
+                        let current = self.journal.inspect(&job.id)?;
+                        if current
+                            .pending
+                            .iter()
+                            .any(|i| i.occurrence == *occurrence && i.revision == *revision)
+                        {
+                            let decision = match answer {
+                                Answer::Accept => Decision::Approve,
+                                Answer::Decline => Decision::Reject,
+                                Answer::Text(value) => Decision::Input(value.clone()),
+                            };
+                            self.journal.decide(&job.id, occurrence, revision, decision)?;
+                        }
+                        if matches!(answer, Answer::Decline) {
+                            return self.project(job, self.journal.inspect(&job.id)?);
+                        }
+                    }
+                    Work::Signal {
+                        occurrence,
+                        revision,
+                        event,
+                    } => self.journal.signal(&job.id, occurrence, revision, event)?,
+                    _ => {}
+                }
+                self.journal.rerun(&job.id, &job.plan, &job.profile, &sessions)?
+            }
+        };
+        self.project(job, state)
+    }
+
+    fn project(&self, job: &Job, state: RunState) -> Result<()> {
+        ensure!(state.run_id == job.id, "unexpected journal identity");
+        let output = state.output.unwrap_or_default();
+        let mut revision = catalog::revision();
+        let (status, subject) = match state.status {
+            RunStatus::Running => anyhow::bail!("run did not settle"),
+            RunStatus::Completed => self.completion(job, &output)?,
+            RunStatus::Paused => ("paused", String::new()),
+            RunStatus::Rejected => ("rejected", String::new()),
+            RunStatus::Waiting => {
+                let item = controls::targeted(&state.pending)?;
+                match &item.kind {
+                    InteractionKind::Approval { prompt } => ("approval", prompt.clone()),
+                    InteractionKind::Delivery { subject } => ("approval", format!("{subject} at {}", item.revision)),
+                    InteractionKind::Completion { output } => ("waiting", output.clone()),
+                    InteractionKind::RepeatLimit => ("approval", "Continue after reaching the repeat limit?".into()),
+                    InteractionKind::Watch { handler, .. } => {
+                        revision.clear();
+                        (
+                            "waiting",
+                            format!(
+                                "Waiting for watch.{handler} at {} revision {}",
+                                item.occurrence, item.revision
+                            ),
+                        )
+                    }
+                }
+            }
+        };
+        let mut db = self.catalog.lock()?;
+        let tx = db.transaction()?;
+        tx.execute(
+            "UPDATE jobs SET status=?2,subject=?3,decision=?4,output=?5,work=?6 WHERE id=?1",
+            params![
+                job.id,
+                status,
+                subject,
+                revision,
+                output,
+                serde_json::to_string(&Work::Continue)?
+            ],
+        )?;
+        catalog::audit(&tx, "worker", status, &job.id, &revision)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests;

@@ -25,8 +25,8 @@ Configure `trogonai-agent` and put it on PATH. Copy
 the example model IDs. Use a private regular file containing a repository
 token with read access to contents. Set `token_file` to its path. On Unix
 the file must have no permissions for group or others. Keep it outside the
-agent workspace. The connector reads the file only for a context request.
-The token is never a workflow input.
+agent workspace. The connector reads the file only for GitHub API requests. The token is
+never a workflow input. Keep publication credentials out of the listener.
 
 Use a [dedicated JetStream consumer](../../workflows/trogon-workflows/README.md#listen-to-events)
 of verified GitHub deliveries. Set the repository name, numeric ID and
@@ -84,3 +84,104 @@ original PR webhook body to stdin. This path relies on caller authentication.
 Pre-refactor recipes used a provider-specific event block. Replace it with
 the example's source, filters, inputs and context. Finish any pending runs
 with their original binary and configuration before switching journals.
+
+## Inspect and decide a private review
+
+Keep the same private journal, repository settings and fork policy. Use the
+run ID from the listener or the event result. Only completed GitHub deliveries
+with a recorded event and a nonempty final output qualify. The CLI reads both
+from the journal. Never accept a replacement body or target from a client.
+
+Run this in a private terminal. The response contains the exact draft,
+repository, PR number, head SHA, SHA-256 of the draft bytes and any saved
+decision. Keep it out of build logs.
+
+```sh
+review() {
+  trogon-github-workflows --repository example/demo --repository-id 42 \
+    --allow-fork-approval --token-file "$token_file" \
+    review --journal "$state/reviews.sqlite" --run-id "$run_id" "$@"
+}
+review
+```
+
+Check the target and read the entire draft, including links, mentions and
+sensitive content. Set `sha` and `digest` to the inspected `head_sha` and
+`draft_sha256`. Choose one decision. To reject permanently, run
+
+```sh
+review --decision reject --head-sha "$sha" --draft-sha256 "$digest"
+```
+
+To approve the exact draft and keep it private, run
+
+```sh
+review --decision approve --head-sha "$sha" --draft-sha256 "$digest"
+```
+
+Approval for processing a fork never authorizes publication. You can reject
+an approved draft until publication is reserved. Neither decision contacts
+GitHub.
+
+### Publish an approved review
+
+Only an authorized operator should run this command. Set `write_token_file`
+to a separate private token file with pull request write permission for the
+pinned repository.
+
+```sh
+token_file="$write_token_file" review --decision publish \
+  --head-sha "$sha" --draft-sha256 "$digest"
+```
+
+The connector checks the open, non-draft PR, base and head repository IDs
+and current head on GitHub. It submits a [COMMENT review](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
+with that explicit commit ID and the unchanged draft. GitHub exposes separate
+read and create operations. If the head moves between them, the review stays
+attached to the inspected commit and may appear outdated.
+
+Use the same journal for every retry. A failed preflight leaves approval
+intact. Once the journal records `publishing`, the connector never repeats
+the POST, even after a crash or an unreadable receipt. Check GitHub manually
+for an unresolved attempt. A replay of a confirmed publication returns
+`published` with the saved review ID. Never reset or copy the journal to
+force another attempt.
+
+## Verify a real delivery without publishing
+
+1. Use an authorized, already verified `pull_request` delivery from the
+   configured gateway. Obtain the original JSON and stable `Nats-Msg-Id`
+   from the trusted archive or a read-only stream export. Check the event
+   header, exact subject and gateway provenance. Resolve claim checks through
+   the trusted bucket before using stdin. Do not consume a production worker's
+   pending messages. Use a non-fork, non-draft `opened` or `ready_for_review` PR.
+1. Confirm that the configured `trogonai-agent` and model are authorized to
+   process this repository's title and diff. Use the read-only token, private
+   profiles and an isolated, empty state directory. Disable shell tracing.
+   Set `delivery_file` to the private body file, `delivery_id` to the gateway
+   message ID and replace the example repository pins below.
+1. Run the delivery twice with identical inputs. The first pass runs the
+   bundled analysis and draft steps. The replay returns the saved result.
+   Keep the output in private files.
+
+```sh
+umask 077
+verify_dir=$(mktemp -d "$state/verification.XXXXXXXX")
+verify_delivery() {
+  trogon-github-workflows --repository example/demo --repository-id 42 \
+    --token-file "$token_file" event "$recipes/review.workflow.yaml" \
+    --agents "$state/agents.json" --journal "$verify_dir/reviews.sqlite" \
+    --id "$delivery_id" < "$delivery_file"
+}
+verify_delivery > "$verify_dir/first.json" &&
+  verify_delivery > "$verify_dir/replay.json" &&
+  cmp "$verify_dir/first.json" "$verify_dir/replay.json" &&
+  jq -e '(.run_id | length > 0) and (.output | length > 0)' \
+    "$verify_dir/first.json" > /dev/null
+```
+
+Set `run_id` from the result. Inspect the private draft with `review` using
+`--journal "$verify_dir/reviews.sqlite"` and the same repository pins, omitting
+`--allow-fork-approval`. Compare the SHA to GitHub and the draft to the saved
+output. Expect a null decision. Stop here. Record only the verification result
+and any failed stage. Keep the delivery, credentials and draft private.

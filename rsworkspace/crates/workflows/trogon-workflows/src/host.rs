@@ -72,8 +72,11 @@ impl<'a> AgentDispatch<'a> {
 
 impl Dispatch for AgentDispatch<'_> {
     fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError> {
-        let mut cmd = self.host.command(request).map_err(DispatchError::NotStarted)?;
-        cmd.arg("--no-save");
+        let mut cmd = Command::new("trogonai-agent");
+        cmd.args(["ask", "--no-save"]);
+        self.host
+            .configure(&mut cmd, request)
+            .map_err(DispatchError::NotStarted)?;
         if !self.use_local_context {
             cmd.args(["--config=context=false", "--no-skills"]);
         }
@@ -96,13 +99,15 @@ impl Host {
         home: &std::path::Path,
         binary: &std::path::Path,
     ) -> Result<SessionResult, DispatchError> {
-        let cmd = self.command(request).map_err(DispatchError::NotStarted)?;
         let mut isolated = Command::new(binary);
+        isolated.arg("ask");
+        self.configure(&mut isolated, request)
+            .map_err(DispatchError::NotStarted)?;
         isolated
-            .args(cmd.get_args())
             .args(["--json", "--config=context=false", "--no-skills"])
             .env_clear()
             .env("HOME", home)
+            .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
             .env("TROGONAI_AGENT_HOME", home.join(".trogonai-agent"))
             .current_dir(home);
         let result = launch(isolated, request, stdout)?;
@@ -115,11 +120,9 @@ impl Host {
         Ok(session)
     }
 
-    fn command(&self, request: &Request) -> Result<Command> {
+    fn configure(&self, cmd: &mut Command, request: &Request) -> Result<()> {
         let (profile, model) = self.select(&request.agent, request.model.as_deref())?;
-        let mut cmd = Command::new("trogonai-agent");
         cmd.args([
-            "ask",
             "--no-color",
             "--max-duration=600",
             "--permission-mode=ask",
@@ -134,7 +137,7 @@ impl Host {
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
         }
-        Ok(cmd)
+        Ok(())
     }
 }
 

@@ -14,7 +14,8 @@ use crate::activation::{Connector, Event};
 use crate::recipe::Recipe;
 use crate::runtime::{self, Reply, Request, Runner, Suspended};
 mod controls;
-pub use controls::{Decision, Interaction, InteractionKind, RunState, RunStatus};
+pub use crate::runtime::InteractionKind;
+pub use controls::{Decision, Interaction, RunState, RunStatus};
 
 pub enum QueueDecision {
     Dispatch,
