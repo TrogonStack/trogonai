@@ -151,6 +151,30 @@ async def test_child_cancellation_or_final_lease_loss_wakes_the_parent(outcome):
     assert (await parent.run_once()).result == outcome
 
 
+async def test_cancelled_child_no_longer_forms_a_cycle_before_its_parent_is_polled():
+    network = LocalNetwork(clock=ManualClock())
+    alpha = ActorClient(network, "alpha")
+    beta = ActorClient(network, "beta")
+    await alpha.submit("k", "run", None, invocation_id="a1")
+    await alpha.submit("k", "run", None, invocation_id="a2")
+    await beta.submit("k", "run", None, invocation_id="b1")
+
+    async def wait(name, invocation_id, target, child_id):
+        grant = await _send(network, "claim", name=name, method="run", leaseMs=1000)
+        assert grant["invocationId"] == invocation_id
+        return await _send(
+            network, "waitchild", name=name, key="k", invocationId=invocation_id,
+            turnToken=grant["turnToken"], targetName=target, targetKey="k",
+            childInvocationId=child_id,
+        )
+
+    assert (await wait("beta", "b1", "alpha", "a1"))["status"] == "suspended"
+    await alpha.cancel("k", "a1")
+    assert (await wait("alpha", "a2", "beta", "b1"))["status"] == "suspended"
+    resumed = await _send(network, "claim", name="beta", method="run", leaseMs=1000)
+    assert (resumed["invocationId"], resumed["attempt"]) == ("b1", 1)
+
+
 async def test_wait_cycles_through_the_head_of_another_key_are_rejected():
     async with Client.local() as client:
         actor = client.actor("assistant")

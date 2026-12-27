@@ -229,6 +229,12 @@ still running, the parent releases its lease and keeps its place in line.
 Repeat the submission and wait on re-entry, then check the returned
 `ActorStatus` before using the result.
 
+Before sending ordered instructions, deploy handlers that call
+`ctx.read_steering()` on every worker that can claim the method. The engine
+can accept an instruction even if a legacy handler takes the next turn.
+That handler gets `steering_pending` on completion and blocks the queue
+until the lease expires.
+
 Send `actor.enqueue_instruction("payment-1", "currency", "USD").await?`
 with a unique ID per instruction. Apply `ctx.read_steering().await?` in
 order and checkpoint the resulting state. A replacement receives any

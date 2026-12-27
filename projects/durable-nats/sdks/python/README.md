@@ -229,8 +229,11 @@ gap between a provider call and its checkpoint.
 
 A handler can release its worker while a child runs on another key. On
 wake-up the handler starts again on the same attempt. Repeat the submission
-with a stable child ID to recover the outcome. This handler keeps instructions
-in its checkpoint so a replacement can finish the reply.
+with a stable child ID to recover the outcome. This handler runs on the
+`support` actor and keeps instructions in its checkpoint so a replacement
+can finish the reply. It reuses the parent key and reserves the `support/`
+prefix for this actor's lookups. Other parent actors need their own prefix
+because they can use the same key and invocation ID.
 
 ```python
 async def reply(ctx, order):
@@ -241,7 +244,7 @@ async def reply(ctx, order):
         await ctx.checkpoint(directions)
     child = await ctx.call_actor(
         target_name="orders", target_key=ctx.key, method="lookup",
-        input=order, child_invocation_id=ctx.invocation_id,
+        input=order, child_invocation_id=f"support/{ctx.invocation_id}",
     )
     outcome = await ctx.wait_for_child(child)
     return {"status": outcome.status, "order": outcome.result, "directions": directions}

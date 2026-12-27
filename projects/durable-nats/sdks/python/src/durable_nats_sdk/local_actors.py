@@ -314,7 +314,7 @@ class LocalActors:
                 if cursor in seen:
                     return _conflict("child_cycle")
                 seen.add(cursor)
-                head = self._expire(cursor, now)
+                head = self.head(cursor, now)
                 if not head or "child" not in head:
                     break
                 cursor = (head["child"]["name"], head["child"]["key"])

@@ -70,14 +70,15 @@ uses the same JSON shape for state, progress and results.
 
 ### Wait for a child actor
 
-Submit a child under a stable address in the same origin. Use the parent key
-and invocation ID to avoid collisions. Repeat the same call at handler entry
-when recovering. For example, inside a refund handler after checkpointing
-the authorization, use the following TypeScript.
+Submit a child under a stable address in the same origin. The example
+reuses the parent key and reserves the `refunds/` prefix for calls from
+the `refunds` actor. This keeps calls from different parent actors distinct
+even if they share a key and invocation ID. Repeat the same call on recovery
+after loading the checkpointed authorization.
 
 ```ts
 const child = await ctx.callActor({
-  targetName: "payments", targetKey: ctx.key, childInvocationId: ctx.invocationId,
+  targetName: "payments", targetKey: ctx.key, childInvocationId: `refunds/${ctx.invocationId}`,
   method: "refund", input: authorizedOrder,
 });
 const outcome = await ctx.waitForChild(child);
