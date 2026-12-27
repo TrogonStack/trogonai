@@ -334,6 +334,46 @@ material_file = "/test/oauth-state.key"
 }
 
 #[test]
+fn onboarding_preflight_requires_callback_configuration() {
+    let result = read_config(config_file(
+        "nats://history.example:4222",
+        "nats://restore.example:4222",
+    ))
+    .unwrap()
+    .require_onboarding_configuration();
+    assert!(matches!(result, Err(ConnectorAuthoritiesError::MissingOAuthCallbacks)));
+}
+
+#[test]
+fn onboarding_preflight_requires_a_probe_worker_registration() {
+    let tenant = KeyPair::new_account().public_key();
+    let callback_sender = XKey::new().public_key();
+    let broker_recipient = XKey::new().public_key();
+    let document = format!(
+        r#"{}
+[oauth_callbacks]
+environment = "development"
+[[oauth_callbacks.apps]]
+scope = "platform"
+app_id = "provider-app"
+callback_uri = "https://console.example.invalid/oauth/callback"
+[[oauth_callbacks.services]]
+tenant = "{tenant}"
+connections_service = "connector-control"
+callback_sender_xkey = "{callback_sender}"
+broker_service = "secrets-broker"
+broker_recipient_xkey = "{broker_recipient}"
+"#,
+        config_file("nats://history.example:4222", "nats://restore.example:4222")
+    );
+    let result = read_config(document).unwrap().require_onboarding_configuration();
+    assert!(matches!(
+        result,
+        Err(ConnectorAuthoritiesError::InvalidIdentityProbeWorker)
+    ));
+}
+
+#[test]
 fn opens_stage_authority_only_for_a_registered_tenant_and_provisioned_histories() {
     let fixture = "broker::startup::connector_authorities::tests::configured_native_custody_fixture";
     let result = std::process::Command::new(std::env::current_exe().unwrap())
