@@ -4,6 +4,7 @@ RUN npm install --global --ignore-scripts pnpm@11.5.1
 COPY tsworkspace/package.json tsworkspace/pnpm-lock.yaml tsworkspace/pnpm-workspace.yaml ./
 COPY tsworkspace/apps/console/package.json apps/console/
 COPY tsworkspace/packages/proto/package.json packages/proto/
+COPY tsworkspace/packages/connect-nats/package.json packages/connect-nats/
 RUN --mount=type=cache,id=provider-demo-pnpm-v1,target=/pnpm/store \
     printf '%s\n' '@buf:registry=https://buf.build/gen/npm/v1/' > .npmrc \
     && pnpm --store-dir=/pnpm/store --filter @trogonai/console... install --frozen-lockfile --ignore-scripts

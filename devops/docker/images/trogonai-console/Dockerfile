@@ -12,6 +12,7 @@ RUN npm install --global --ignore-scripts pnpm@11.5.1
 COPY tsworkspace/package.json tsworkspace/pnpm-lock.yaml tsworkspace/pnpm-workspace.yaml tsworkspace/.npmrc ./
 COPY tsworkspace/apps/console/package.json apps/console/
 COPY tsworkspace/packages/proto/package.json packages/proto/
+COPY tsworkspace/packages/connect-nats/package.json packages/connect-nats/
 RUN --mount=type=cache,id=trogonai-pnpm-store,target=/pnpm/store,sharing=locked \
     pnpm --store-dir=/pnpm/store --filter @trogonai/console... install --frozen-lockfile --ignore-scripts
 COPY tsworkspace/apps/console apps/console
