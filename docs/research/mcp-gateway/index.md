@@ -7,6 +7,9 @@ this repository has already decided or still owes. Where a conclusion here
 differs from an accepted record in the [ADR index](../../adr/index.md), the
 ADR is authoritative.
 
+Read the [TrogonAI gateway gap assessment](./gaps.md) for implementation
+priorities and acceptance tests for the first managed route.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
@@ -16,6 +19,7 @@ already captured in other corpora is linked rather than restated.
 
 ## Product dossiers
 
+- [PayPal MCP Gateway](./products/paypal-mcp-gateway.md)
 - [Uber MCP Gateway](./products/uber-mcp-gateway.md)
 - [LiteLLM MCP Gateway](./products/litellm-mcp-gateway.md)
 - [MCPFS](./products/mcpfs.md), shell discovery and invocation of MCP tools,
