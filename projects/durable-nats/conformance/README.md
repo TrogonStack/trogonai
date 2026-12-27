@@ -14,6 +14,13 @@ calls, checkpoint recovery and FIFO across worker replacement. It also
 checks child wake-up, steering and queue inspection using both transports
 and all four SDKs. Run it separately with `--actors-only`.
 
+### [actor_state_ids.json](actor_state_ids.json)
+
+The TypeScript, Python and Elixir SDKs authenticate retained actor state
+with each vector's `stateId` and reject its `wrongId`. The vectors cover
+slashes in both parts of an actor address and literal percent escapes.
+See [payload protection](../docs/payload-protection.md).
+
 ### [object_fingerprints.json](object_fingerprints.json)
 
 Each vector gives a name, key, method, optional input and expected command

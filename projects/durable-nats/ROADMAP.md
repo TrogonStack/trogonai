@@ -22,8 +22,11 @@ API name does not guarantee identical branch types or failure handling.
 | Wait with a deadline | `timed_wait_until` | `waitFor` | `wait_for` | `wait_for` |
 | [Actor checkpoints](docs/durable-actors.md) | Yes | Yes | Yes | Yes |
 | [Application checkpoints for workflow loops](docs/wasm-runtime.md#application-checkpoints) | Opt-in | Missing | Missing | Missing |
-| [Batched workflow journal reads](sdks/rust/durable-nats-sdk/tests/journal_batch_test.rs) | Up to 32 | Single reads | Single reads | Single reads |
+| [Batched workflow journal reads](sdks/rust/durable-nats-sdk/tests/journal_batch_test.rs) | Up to 32 | Up to 32 | Up to 32 | Up to 32 |
 | [Durable compensation plans](docs/compensation.md) | [Manual example](sdks/rust/durable-nats-sdk/tests/booking_compensation_test.rs) | `compensate` | `compensate` | `compensate` |
+
+TypeScript, Python and Elixir fall back to individual reads when an older
+server rejects the journal page limit.
 
 An actor checkpoint saves a turn's state and progress. An application
 checkpoint saves enough state for a workflow to resume a loop. The Wasm
@@ -49,19 +52,19 @@ reference an archive remain in the origin.
 - [ ] Define the retention window for the records an archive does not cover:
   tombstones, actor invocations, signal deduplication keys and object receipts.
   Extend the dry run to explain why a pending actor still needs a record.
-- [x] Bound what a tombstone keeps. Verify that a retry still finds the
-  recorded result after its input is dropped.
+- [x] Keep small results in eviction receipts so retries can recover them
+  after the engine drops the original input.
 - [ ] Collect archive objects left by interrupted attempts. Verify that the
   sweep yields to live requests.
 
 ### Protected actor payloads
 
-[Actor invocations](docs/durable-actors.md) currently require trusted
-clients and do not support protected codecs.
+[Actor invocations](docs/durable-actors.md) in TypeScript, Python and Elixir
+support [protected codecs](docs/payload-protection.md). The engine still
+needs visible routing metadata to dispatch a turn.
 
-- [ ] Apply the [payload protection contract](docs/payload-protection.md)
-  to inputs, checkpoints, outgoing messages and results. Document which
-  routing fields remain visible.
+- [ ] Verify the payload protection contract for inputs, checkpoints,
+  outgoing messages and results across all four SDKs.
 - [ ] Replace the worker and rotate keys during a suspended turn. Verify
   recovery across SDKs on NATS and Connect. Reject tampering and missing
   keys without exposing cleartext or committing a new turn.

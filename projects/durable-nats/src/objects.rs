@@ -1,6 +1,6 @@
 use crate::protocol::{
     response, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
-    ObjectReceipt, ObjectTurnData, ObjectTurnResponse, TurnAction, MAX_OBJECT_VERSION,
+    ObjectReceipt, ObjectTurnData, ObjectTurnResponse, TurnAction, Value, MAX_OBJECT_VERSION,
 };
 use crate::store::{
     CompletedObjectWaiter, ObjectTurn, ObjectTurns, ObjectWaiter, OriginState, StoredObject,
@@ -10,7 +10,58 @@ fn lookup<'a>(origin: &'a OriginState, name: &str, key: &str) -> Option<&'a Stor
     origin.objects.get(name)?.get(key)
 }
 
+// The engine can distinguish envelope formats, but only SDKs authenticate
+// the payload. Key rotation changes the alias without changing the format.
+pub(crate) fn protected(value: &Value) -> bool {
+    value
+        .headers
+        .as_ref()
+        .is_some_and(|h| h.contains_key("durable-nats:key-alias"))
+}
+
+pub(crate) fn protection_conflict(kind: &str, corr_id: &str) -> Vec<u8> {
+    let code = "state_protection_conflict";
+    response(
+        kind,
+        corr_id,
+        409,
+        serde_json::json!({"code": code, "message": code}),
+    )
+}
+
+// The FIFO head reserves the format before its first checkpoint. An ordinary
+// turn can already own the key even when there is no state or receipt yet.
+fn incompatible(origin: &OriginState, name: &str, key: &str, sealed: bool) -> bool {
+    lookup(origin, name, key).is_some_and(|o| protected(&o.state) != sealed)
+        || origin
+            .actor_inboxes
+            .get(name)
+            .and_then(|keys| keys.get(key))
+            .and_then(|inbox| inbox.pending_protection())
+            .is_some_and(|mode| mode != sealed)
+}
+
+pub(crate) fn incompatible_actor(
+    origin: &OriginState,
+    name: &str,
+    key: &str,
+    sealed: bool,
+    now: i64,
+) -> bool {
+    incompatible(origin, name, key, sealed)
+        || (sealed
+            && (origin.object_turns.active(name, key, now).is_some()
+                || origin
+                    .object_turns
+                    .queue(name, key)
+                    .iter()
+                    .any(|w| w.expires_at > now)))
+}
+
 pub(crate) fn get(origin: &OriginState, corr_id: &str, data: &ObjectGetData) -> Vec<u8> {
+    if incompatible(origin, &data.name, &data.key, false) {
+        return protection_conflict("object.get", corr_id);
+    }
     let object = lookup(origin, &data.name, &data.key);
     let snapshot = ObjectGetResponse {
         version: object.map_or(0, |o| o.version),
@@ -117,6 +168,11 @@ pub(crate) fn turn(
     now: i64,
 ) -> Vec<u8> {
     let (last_sequence, pending) = crate::invocations::barrier(origin, &data.name, &data.key, now);
+    if !matches!(data.action, TurnAction::Release | TurnAction::Withdraw)
+        && incompatible(origin, &data.name, &data.key, false)
+    {
+        return protection_conflict("object.turn", corr_id);
+    }
     let turns = &mut origin.object_turns;
     let reply = |granted, turn_token, position| {
         response(
@@ -267,6 +323,9 @@ pub(crate) fn commit(
         )
     };
     let (_, pending) = crate::invocations::barrier(origin, &data.name, &data.key, now);
+    if protected(&data.state) || incompatible(origin, &data.name, &data.key, false) {
+        return protection_conflict(kind, corr_id);
+    }
     let current = lookup(origin, &data.name, &data.key);
 
     // A lost reply may be retried after later commands have advanced the version.
