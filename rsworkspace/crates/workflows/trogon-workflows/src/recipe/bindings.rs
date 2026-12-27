@@ -45,6 +45,9 @@ impl Bindings {
     }
 
     pub(crate) fn stop(&self, condition: &str) -> Result<bool> {
+        if condition.ends_with(".terminal") && !condition.contains(" contains ") {
+            return Ok(self.resolve(condition)? == "true");
+        }
         let (reference, needle) = condition.split_once(" contains ").context("unsupported stopWhen")?;
         let name = reference
             .strip_prefix("{{")
@@ -55,6 +58,14 @@ impl Bindings {
             "invalid stopWhen"
         );
         Ok(self.resolve(name)?.contains(needle))
+    }
+
+    pub(crate) fn output(&mut self, id: &str, value: String) -> Result<()> {
+        ensure!(value.len() <= MAX_BYTES, "output too large");
+        let value: Arc<str> = value.into();
+        self.previous = Some(value.clone());
+        self.values.insert(format!("{id}.output"), value);
+        Ok(())
     }
 
     pub(crate) fn capture(&mut self, step: &Step, output: String) -> Result<()> {
