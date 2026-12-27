@@ -36,6 +36,27 @@ are safe to share in both directions.
 | `toNatsHeaders(source, options)`   | NATS `MsgHdrs` from Web `Headers`. |
 | `fromNatsHeaders(source, options)` | Web `Headers` from NATS `MsgHdrs`. |
 
+## Native RPC replies
+
+A request carries one input message and a reply inbox. NATS carries the
+serialized messages directly, without HTTP framing. A missing `Content-Type`
+on a request or data reply means binary protobuf. Data replies must match
+the request encoding.
+
+| Reply                             | Protocol headers                                   | Body                                    |
+| --------------------------------- | -------------------------------------------------- | --------------------------------------- |
+| Unary success or stream item      | No service error code or `grpc-status`             | One output message, possibly zero bytes |
+| Successful end of a server stream | `grpc-status: 0`                                   | Empty                                   |
+| Unary or stream failure           | `Nats-Service-Error-Code` and `Nats-Service-Error` | Complete `google.rpc.Status`            |
+
+An empty payload alone never ends a stream. A missing terminal reply,
+invalid status, timeout or disconnect fails the call. The service error
+code takes precedence over a conflicting success status.
+
+Unary and zero-item stream replies carry initial metadata and prefix
+trailing fields with `Trailer-`. For nonempty streams, the first item
+carries initial metadata and the terminal reply carries trailers.
+
 ## Service errors
 
 `writeError(error, encoding, options)` returns `{ headers, data }`.
