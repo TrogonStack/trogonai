@@ -16269,7 +16269,7 @@ dependencies = [
 [[package]]
 name = "trogon_claims"
 version = "0.0.0"
-source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e51b9864ce3dcd1b470c8041ce2febdcde27cf9d#e51b9864ce3dcd1b470c8041ce2febdcde27cf9d"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e2766a4b733720119fe211adda62c130a82c7981#e2766a4b733720119fe211adda62c130a82c7981"
 dependencies = [
  "fluent-uri",
  "serde_json",
@@ -16281,7 +16281,7 @@ dependencies = [
 [[package]]
 name = "trogon_claims_syntax"
 version = "0.0.0"
-source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e51b9864ce3dcd1b470c8041ce2febdcde27cf9d#e51b9864ce3dcd1b470c8041ce2febdcde27cf9d"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e2766a4b733720119fe211adda62c130a82c7981#e2766a4b733720119fe211adda62c130a82c7981"
 
 [[package]]
 name = "trogon_object_id"
@@ -16308,7 +16308,7 @@ dependencies = [
 [[package]]
 name = "trogon_oidc"
 version = "0.0.0"
-source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e51b9864ce3dcd1b470c8041ce2febdcde27cf9d#e51b9864ce3dcd1b470c8041ce2febdcde27cf9d"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e2766a4b733720119fe211adda62c130a82c7981#e2766a4b733720119fe211adda62c130a82c7981"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
