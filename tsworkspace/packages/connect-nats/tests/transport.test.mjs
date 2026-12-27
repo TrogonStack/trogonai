@@ -125,6 +125,7 @@ test('repeat unary and streaming calls reuse prepared methods with fresh request
 test('transports bind the same method independently and snapshot routing and metadata policy', async (t) => {
   const connection = await startNats(t);
   const descriptor = fixture({ annotated: false });
+  const defaultClient = createClient(descriptor, createNatsTransport({ connection }));
   const options = { connection, subjectPrefix: 'one', subjectLimits: { maxTokens: 3 }, allowedHeaders: ['x-one'] };
   const first = createClient(descriptor, createNatsTransport(options));
   options.subjectPrefix = 'two';
@@ -132,17 +133,18 @@ test('transports bind the same method independently and snapshot routing and met
   const second = createClient(descriptor, createNatsTransport(options));
   options.subjectLimits.maxTokens = 1;
   const requests = [];
-  for (const subject of ['one.EchoService.Say', 'two.EchoService.Say']) {
+  for (const subject of ['one.EchoService.Say', 'two.EchoService.Say', 'example.echo.v1.EchoService.Say']) {
     respond(connection, subject, (msg) => {
       requests.push([msg.subject, msg.headers.get('x-one'), msg.headers.get('x-two')]);
       msg.respond(msg.data);
     });
   }
   const headers = { 'x-one': 'first', 'x-two': 'second' };
-  for (const client of [first, second, first]) await client.say({}, { headers });
+  for (const client of [first, second, defaultClient, first]) await client.say({}, { headers });
   assert.deepEqual(requests, [
     ['one.EchoService.Say', 'first', ''],
     ['two.EchoService.Say', '', 'second'],
+    ['example.echo.v1.EchoService.Say', '', ''],
     ['one.EchoService.Say', 'first', ''],
   ]);
 });

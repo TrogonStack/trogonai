@@ -16,18 +16,22 @@ credentials out of RPC headers. Grant the client permission to publish to
 its RPC subjects and subscribe to its own reply namespace. If the broker
 scopes that namespace, set `inboxPrefix` to match.
 
-Use the responder's prefix. If the application loads several services,
-pass all their descriptors to `validateRoutes` to detect collisions at startup.
+The transport uses the protobuf package (`example.echo.v1`) as the default
+subject prefix. Set `subjectPrefix` only if the responder uses a different
+namespace or the service has no package.
 
 ```ts
 import { createClient } from '@connectrpc/connect';
-import { createNatsTransport, validateRoutes } from '@trogonstack/connect-nats';
+import { createNatsTransport } from '@trogonstack/connect-nats';
 
-const routing = { subjectPrefix: 'example.echo.v1' };
-validateRoutes([EchoService], routing);
-const transport = createNatsTransport({ connection, ...routing, allowedHeaders: ['x-request-id'] });
+const transport = createNatsTransport({ connection });
 const client = createClient(EchoService, transport);
 ```
+
+To forward request IDs and read them back in trailers, add
+`allowedHeaders: ['x-request-id']` to the transport options. For multiple
+services, pass their descriptors and the same routing options to
+[`validateRoutes`](../reference/routing.md) to detect collisions at startup.
 
 ## Make calls
 
