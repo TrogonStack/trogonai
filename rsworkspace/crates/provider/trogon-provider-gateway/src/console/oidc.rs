@@ -2,8 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use a2a_auth_callout::AudienceAccount;
 use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier};
-use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
 use secrecy::ExposeSecret;
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
@@ -21,7 +21,7 @@ use url::Url;
 #[path = "oidc/constants.rs"]
 mod constants;
 
-use super::sessions::Credential;
+use super::{SignInPolicy, SignInRequirements, sessions::Credential};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
@@ -40,20 +40,25 @@ pub(super) struct Oidc {
     pub(super) config: DirectOidcConfig,
     issuer_url: OidcIssuerUrl,
     account: AudienceAccount,
-    owner: Option<ExternalSubject>,
+    policy: SignInPolicy,
     pub(super) authentication: PublicDashboardAuthentication,
 }
 
 /// Build the public-client settings used by the hosted and single-owner Consoles.
 pub fn direct_oidc_config(issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
-    DirectOidcConfig::try_new(
-        issuer,
-        client_id,
-        callback_url(origin)?.as_str(),
-        None,
-        constants::SCOPES,
-    )
-    .map_err(|_| OidcError::Configuration)
+    SignInRequirements::default().oidc_config(issuer, client_id, origin)
+}
+
+impl SignInRequirements {
+    pub fn oidc_config(&self, issuer: &str, client_id: &str, origin: &str) -> Result<DirectOidcConfig, OidcError> {
+        let scopes: &[&str] = if self.require_verified_email {
+            &constants::EMAIL_SCOPES
+        } else {
+            &constants::SCOPES
+        };
+        DirectOidcConfig::try_new(issuer, client_id, callback_url(origin)?.as_str(), None, scopes)
+            .map_err(|_| OidcError::Configuration)
+    }
 }
 
 fn transport() -> otlp_reqwest::ClientBuilder {
@@ -69,7 +74,7 @@ fn transport() -> otlp_reqwest::ClientBuilder {
 impl Oidc {
     fn authentication_contract(config: &DirectOidcConfig, origin: &str) -> Result<DashboardAuthentication, OidcError> {
         if config.client_secret_file.is_some()
-            || config.scopes.as_slice() != constants::SCOPES
+            || (config.scopes.as_slice() != constants::SCOPES && config.scopes.as_slice() != constants::EMAIL_SCOPES)
             || config.redirect_uri.as_str() != callback_url(origin)?.as_str()
         {
             return Err(OidcError::Configuration);
@@ -97,7 +102,7 @@ impl Oidc {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        owner: Option<ExternalSubject>,
+        policy: SignInPolicy,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let authentication = Self::authentication_contract(config, origin)?.public_view();
@@ -138,7 +143,7 @@ impl Oidc {
             config: config.clone(),
             issuer_url,
             account,
-            owner,
+            policy,
             authentication,
         })
     }
@@ -160,7 +165,7 @@ impl Oidc {
     pub(super) fn authorize_url(&self, state: &str, nonce: &str, verifier: &str) -> Result<Url, OidcError> {
         let mut url = self.attempt(state, nonce, verifier)?.url().clone();
         // The single-owner Console lets the issuer reuse its existing SSO session.
-        if self.owner.is_none() {
+        if !matches!(self.policy, SignInPolicy::Owner(_)) {
             url.query_pairs_mut().append_pair("prompt", "select_account");
         }
         Ok(url)
@@ -210,7 +215,12 @@ impl Oidc {
             || verified.aud != self.account
             || verified.sub.as_str() != claims.subject
             || i64::try_from(claims.expires_at).ok() != Some(credential.expires_at().unix_seconds())
-            || self.owner.as_ref().is_some_and(|owner| owner != &verified.sub)
+            || matches!(&self.policy, SignInPolicy::Owner(owner) if owner != &verified.sub)
+        {
+            return Err(OidcError::Rejected);
+        }
+        if let SignInPolicy::Tenant(requirements) = &self.policy
+            && !requirements.allows(&claims)
         {
             return Err(OidcError::Rejected);
         }

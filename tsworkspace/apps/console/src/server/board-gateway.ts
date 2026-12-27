@@ -480,7 +480,7 @@ export type BoardGatewayOptions = {
   verifySession?: (req: IncomingMessage, tag: string) => Promise<SessionCheck>;
   // Direct sign-in only: the tag of the request's own session, which the status hands to the page.
   sessionTag?: (req: IncomingMessage) => string | undefined;
-  // Direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
+  // Local direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
   // freshly minted sandbox session attached server side. Without it the terminal answers 503.
   sandboxApiKey?: string;
   // The caller proves the request came from the Console page. Board calls are POST only.
@@ -817,8 +817,7 @@ export function isBoardRequest(target: string) {
 
 // A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming
 // the Console, and no Sec-Fetch-Site other than same-origin, so a cross-site page and a same-site page on
-// another origin are both refused. The Console server also checks the loopback peer and Host before a request
-// reaches the gateway; this guard repeats the Host check so it holds on its own.
+// another origin are both refused. The gateway checks Host independently of the Console listener.
 export function consolePageRequest(origin: string) {
   const { host } = new URL(origin);
   return (req: IncomingMessage) => {
