@@ -78,6 +78,9 @@ authProxy:
   # args, env and envFrom empty in this mode.
   keycloak:
     enabled: false
+    # Only the logout guard listens on containerPort. oauth2-proxy stays on loopback.
+    loopbackPort: 4181
+    guardImage: docker.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     # Secret keys OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET.
     existingSecret: ""
     # Require this client role on the Keycloak client named by relay.oidc.proxyAudience.

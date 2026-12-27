@@ -40,6 +40,11 @@ headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
 `jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
 expiry and tenant binding before a request reaches the relay.
 
+For `direct-oidc`, the verifier caches signing keys for five minutes and
+refreshes on an unfamiliar key ID (`kid`). It rate-limits these on-demand
+refreshes to one per ten seconds. Publish a new key with a distinct ID
+before using it and keep the old key available until its tokens expire.
+
 Examples:
 
 ```sh

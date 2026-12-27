@@ -307,6 +307,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "loopbackPort": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            },
+            "guardImage": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$"
+            },
             "enabled": {
               "type": "boolean"
             },
@@ -321,6 +330,8 @@
             }
           },
           "required": [
+            "loopbackPort",
+            "guardImage",
             "enabled",
             "existingSecret",
             "clientRole"

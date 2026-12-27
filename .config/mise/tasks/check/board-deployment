@@ -31,6 +31,27 @@ yq eval -e 'select(.kind == "ConfigMap") | .data | (
   .BOARD_OIDC_ACCEPTED_AUDIENCES == "console" and (has("BOARD_AUTH_MODE") == false))
 ' "${work}/keycloak.yaml" >/dev/null
 board_values="${work}/board-values.yaml"
+for name in BOARD_OIDC_ACCEPTED_AUDIENCES BOARD_OIDC_ISSUER BOARD_OIDC_AUDIENCE; do
+  NAME="${name}" yq '.extraEnv = [{"name": strenv(NAME), "value": "different"}]' "${values}" >"${board_values}"
+  reject_oidc "${console_values}" "${board_values}" "Board extraEnv conflicts with board.oidc"
+done
+yq '.extraEnv = [{"name": "BOARD_OIDC_ISSUER", "valueFrom": {"configMapKeyRef": {"name": "external", "key": "issuer"}}}]' \
+  "${values}" >"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Board extraEnv conflicts with board.oidc"
+for source in '{"secretRef": {"name": "external"}}' '{"configMapRef": {"name": "external"}, "prefix": "BOARD_OIDC_"}'; do
+  yq ".extraEnvFrom = [${source}]" "${values}" >"${board_values}"
+  reject_oidc "${console_values}" "${board_values}" "Board extraEnvFrom may override board.oidc"
+done
+yq '.extraEnv = [{"name": "RUST_LOG", "value": "info"}, {"name": "BOARD_OIDC_ISSUER", "value": .board.oidc.issuer}] |
+    .extraEnvFrom = [{"secretRef": {"name": "external"}, "prefix": "OTEL_"}]' "${values}" >"${board_values}"
+verify_oidc "${console_values}" "${board_values}"
+yq -i 'del(.extraEnvFrom[].prefix)' "${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Board extraEnvFrom may override board.oidc"
+yq -i '.extraEnv += [
+  {"name": "BOARD_OIDC_AUDIENCE", "value": .board.oidc.audience},
+  {"name": "BOARD_OIDC_ACCEPTED_AUDIENCES", "value": (.board.oidc.acceptedAudiences | join(","))}
+]' "${board_values}"
+verify_oidc "${console_values}" "${board_values}"
 yq '.board.oidc.audience = "console-render" | del(.board.oidc.acceptedAudiences)' "${values}" >"${board_values}"
 verify_oidc "${console_values}" "${board_values}"
 yq '.board.oidc.issuer += "/realms/another"' "${values}" >"${board_values}"

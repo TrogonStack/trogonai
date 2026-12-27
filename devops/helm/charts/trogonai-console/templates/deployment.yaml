@@ -40,7 +40,6 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        # The authenticating proxy is the pod's only listener on a pod address.
         - name: auth-proxy
           image: {{ include "trogonai-console.authProxyImage" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
@@ -67,21 +66,23 @@ spec:
           {{- end }}
           securityContext:
             {{- toYaml $securityContext | nindent 12 }}
+          {{- if not .Values.authProxy.keycloak.enabled }}
           ports:
             - name: http
               containerPort: {{ .Values.authProxy.containerPort }}
               protocol: TCP
+          {{- end }}
           readinessProbe:
             httpGet:
               path: {{ .Values.authProxy.healthPath | quote }}
-              port: http
+              port: {{ .Values.authProxy.containerPort }}
             timeoutSeconds: 3
             periodSeconds: 10
             failureThreshold: 3
           livenessProbe:
             httpGet:
               path: {{ .Values.authProxy.healthPath | quote }}
-              port: http
+              port: {{ .Values.authProxy.containerPort }}
             timeoutSeconds: 5
             periodSeconds: 30
             failureThreshold: 3
@@ -222,6 +223,35 @@ spec:
               subPath: relay
           resources:
             {{- toYaml .Values.relay.resources | nindent 12 }}
+        {{- if .Values.authProxy.keycloak.enabled }}
+        - name: logout-guard
+          image: {{ .Values.authProxy.keycloak.guardImage | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["nginx", "-g", "daemon off;"]
+          securityContext:
+            {{- toYaml $securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.authProxy.containerPort }}
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+          volumeMounts:
+            - name: dashboard
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: temporary
+              mountPath: /tmp
+              subPath: logout-guard
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+        {{- end }}
         {{- with .Values.extraContainers }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -232,6 +262,10 @@ spec:
             items:
               - key: DASHBOARD_TOML
                 path: dashboard.toml
+              {{- if .Values.authProxy.keycloak.enabled }}
+              - key: LOGOUT_GUARD
+                path: nginx.conf
+              {{- end }}
         - name: console-tls
           secret:
             secretName: {{ required "console.tls.existingSecret is required: the loopback listener serves HTTPS only" .Values.console.tls.existingSecret | quote }}

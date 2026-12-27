@@ -23,11 +23,13 @@ starts with all modules disabled.
 
 ## How the pod fits together
 
-The chart runs one pod with three containers from two images:
+With Keycloak enabled, the chart runs four containers in one pod.
+Only the logout guard listens on the pod address.
 
 | Container | Image | Listens on | Role |
 | --- | --- | --- | --- |
-| `auth-proxy` | The proxy you choose | Pod address, `authProxy.containerPort` (4180) | Signs people in and forwards to the Console |
+| `logout-guard` | nginx | Pod address, `authProxy.containerPort` (4180) | Checks logout requests and forwards traffic to the proxy |
+| `auth-proxy` | oauth2-proxy | `http://127.0.0.1:4181` | Signs people in with Keycloak and forwards to the Console |
 | `console` | `trogonai-console` | `https://127.0.0.1:8443` | Serves the web app and forwards Board requests |
 | `relay` | `trogonai-console` | `http://127.0.0.1:8316` | Serves provider settings over the tenant's NATS account |
 
@@ -62,18 +64,25 @@ must all reach this URL over HTTPS and trust the issuing CA.
 
 The role grants entry to the Console. Grant Board access and project
 permissions separately. Keep Board behind its private Service and restrict
-access to trusted workloads. At the ingress, restrict `/oauth2/sign_out` to
-same-origin navigation. The proxy handles that path directly, so the
-Console's same-origin check on `/oauth/logout` cannot protect it.
+access to trusted workloads.
+
+Preserve the browser's `Sec-Fetch-Site` and `Origin` headers at the ingress.
+The Console checks `/oauth/logout` before redirecting the browser. The guard
+also checks direct requests to `/oauth2/sign_out` before the proxy can clear
+the cookie. It only allows a GET with no query string and
+`Sec-Fetch-Site: same-origin`. If present, `Origin` must match
+`console.publicUrl`. Browsers that omit Fetch Metadata receive `403` on logout.
 
 ### Use a custom proxy
 
 Leave `authProxy.keycloak.enabled` off to supply your own pinned image,
-arguments and environment. The proxy must verify the user, replace incoming
-credentials with one signed bearer token, preserve the public Host and Origin,
-and forward HTTP and WebSocket traffic to `https://127.0.0.1:8443`. It must
-handle `GET /oauth/logout` and expose an unauthenticated health endpoint
-(`/ping` by default). The loopback certificate can use a private CA.
+arguments and environment. A custom proxy listens on `authProxy.containerPort`
+directly. The chart omits the logout guard in this mode. The proxy must
+verify the user, replace incoming credentials with one signed bearer token,
+preserve the public Host and Origin, and forward HTTP and WebSocket traffic
+to `https://127.0.0.1:8443`. Restrict `GET /oauth/logout` and any other
+logout route to same-origin requests. Expose an unauthenticated health
+endpoint (`/ping` by default). The loopback certificate can use a private CA.
 
 ## Let Board accept the Console token
 
@@ -198,7 +207,10 @@ relay:
 
 From the repository root, check the final Helm values before upgrading
 either release. Pass one merged values file per release. The command checks
-the exact issuer and accepted audience. It does not contact Keycloak.
+the exact issuer and accepted audience without contacting Keycloak or the
+cluster. It rejects Board `extraEnv` entries that conflict with `board.oidc`
+or read those settings from external sources. Give unrelated `extraEnvFrom`
+imports a prefix such as `OTEL_` so they cannot override `BOARD_OIDC_*`.
 
 ```sh
 mise run console:verify-board-oidc --console-values console-values.yaml --board-values board-values.yaml
@@ -232,10 +244,12 @@ policies must allow the pod to reach the issuer, NATS and the Board Service.
 1. Open an authorized board and a worker terminal. A Board `401` calls for
    checking the issuer, audience and authorized party. Verify the same
    account cannot read a board or project without a grant.
-1. Sign out and check that `/auth/session` returns `401` again. The Console
-   sends the browser to `/oauth2/sign_out` to clear the proxy cookie. The
-   Keycloak SSO session remains active. Sign out of Keycloak separately
-   before leaving a shared computer.
+1. Open `https://console.example.com/oauth2/sign_out` directly from the
+   address bar. Expect `403` and confirm the session still works.
+1. Sign out from the Console and check that `/auth/session` returns `401`
+   again. The Console sends the browser to `/oauth2/sign_out` to clear the
+   proxy cookie. The Keycloak SSO session remains active. Sign out of
+   Keycloak separately before leaving a shared computer.
 
 ## Operate and upgrade
 
@@ -249,3 +263,8 @@ kubectl --namespace console rollout restart deployment/console-trogonai-console
 
 Upgrade Board and the Console from the same published commit when a release
 changes the Board API the Console forwards.
+
+For a planned Keycloak rotation, publish each new signing key under a unique
+key ID (`kid`) before signing tokens with it. Keep the previous public key
+available until all tokens signed with it have expired. Reusing a key ID
+can cause verifiers with a cached public key to reject new tokens.

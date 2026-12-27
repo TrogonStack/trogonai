@@ -40,6 +40,11 @@ pub(super) struct Issuer {
     pub(super) ca: String,
     pub(super) issuer: String,
     pub(super) signing_key: LazyLock<RsaPrivateKey>,
+    pub(super) key_id: &'static str,
+}
+
+pub(super) fn new_signing_key() -> LazyLock<RsaPrivateKey> {
+    LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap())
 }
 
 impl Issuer {
@@ -58,7 +63,8 @@ impl Issuer {
             acceptor: TlsAcceptor::from(Arc::new(tls)),
             ca: certified.cert.pem(),
             issuer: format!("https://{PROVIDER}:{}/oidc", addr.port()),
-            signing_key: LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap()),
+            signing_key: new_signing_key(),
+            key_id: "test",
         }
     }
 
@@ -125,7 +131,7 @@ impl Issuer {
             async {
                 let tokens = json!({"access_token": "unused", "token_type": "Bearer", "id_token": id_token});
                 let body = self.respond("POST /oidc/token", "200 OK", tokens).await;
-                // The Console asks for the keys only when it has none cached.
+                // A login can finish with cached keys or fetch a new set after rotation.
                 tokio::select! {
                     _ = self.respond("GET /oidc/jwks", "200 OK", jwks) => {}
                     _ = completed => {}
@@ -197,7 +203,7 @@ pub(super) async fn exchange(
 pub(super) fn signing_keys(issuer: &Issuer) -> Value {
     let key = &issuer.signing_key;
     json!({"keys": [{
-        "kid": "test", "kty": "RSA", "alg": "RS256", "use": "sig",
+        "kid": issuer.key_id, "kty": "RSA", "alg": "RS256", "use": "sig",
         "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
         "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
     }]})
@@ -206,7 +212,7 @@ pub(super) fn signing_keys(issuer: &Issuer) -> Value {
 pub(super) fn sign(issuer: &Issuer, body: &Value) -> String {
     let encoding = EncodingKey::from_rsa_der(issuer.signing_key.to_pkcs1_der().unwrap().as_bytes());
     let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some("test".into());
+    header.kid = Some(issuer.key_id.into());
     encode(&header, body, &encoding).unwrap()
 }
 

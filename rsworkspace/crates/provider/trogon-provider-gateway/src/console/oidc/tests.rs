@@ -184,6 +184,20 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
 }
 
 #[tokio::test]
+async fn first_login_with_a_new_signing_key_id_refreshes_cached_issuer_keys() {
+    let mut service = Issuer::new().await;
+    let (console, headers) = service.operator(&tenant(), "owner.example").await;
+    let owner = console.authenticate(&headers).unwrap();
+
+    service.signing_key = issuer::new_signing_key();
+    service.key_id = "rotated";
+    let active = complete(&service, &console, "owner.example", Proof::Signed, None)
+        .await
+        .unwrap();
+    assert_eq!(console.authenticate(&cookie_headers(&active)), Some(owner));
+}
+
+#[tokio::test]
 async fn local_sign_in_allows_issuer_sso_and_requires_the_configured_subject() {
     let service = Issuer::new().await;
     let tenant = tenant();
