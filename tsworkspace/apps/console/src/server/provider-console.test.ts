@@ -961,23 +961,15 @@ it('requires both workflow opt-ins for the route, protected bundle and service',
   }
 });
 
-it('checks the proxy session, strips ambient credentials and forwards only exact workflow calls', async () => {
-  const received = vi.fn();
-  const workflowUpstream =
-    'http://127.0.0.1:' +
-    (await listen((req, res) => {
-      received(req.url, req.headers);
-      res
-        .writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignore=1', location: '/other' })
-        .end('reply');
-    }));
+async function workflowProxy(upstream: RequestListener) {
+  const workflowUpstream = 'http://127.0.0.1:' + (await listen(upstream));
   const relayPort = await listen((req, res) => {
     if (req.url !== '/auth/session' || req.headers.authorization !== authorization) return res.writeHead(401).end();
     if (req.headers['trogonai-session'] === 'stale')
       return res.writeHead(409, { 'trogonai-session': 'mismatch' }).end();
     res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
   });
-  const call = client(
+  return client(
     await listen(
       providerConsole({
         features: new Set(['workflows']),
@@ -990,6 +982,33 @@ it('checks the proxy session, strips ambient credentials and forwards only exact
     ),
     origin,
   );
+}
+
+it.each([
+  { type: 'application/json; charset=utf-8', upstream: 400, expected: 'application/json', status: 400 },
+  { type: 'application/proto', upstream: 200, expected: 'application/proto', status: 200 },
+  { type: 'text/html', upstream: 200, expected: undefined, status: 502 },
+  { type: ['application/proto', 'text/html'], upstream: 200, expected: undefined, status: 502 },
+])('limits workflow response headers for $type', async ({ type, upstream, expected, status }) => {
+  const call = await workflowProxy((_, res) => {
+    res.setHeader('content-type', type);
+    res.writeHead(upstream, { 'x-upstream': 'private' }).end('reply');
+  });
+  const reply = await call('POST', workflowRpc, { ...workflowHeaders, authorization });
+  expect(reply.status).toBe(status);
+  expect(reply.headers['content-type']).toBe(expected);
+  expect(reply.headers['x-upstream']).toBeUndefined();
+  expect(reply.text).toBe(expected ? 'reply' : '');
+});
+
+it('checks the proxy session, strips ambient credentials and forwards only exact workflow calls', async () => {
+  const received = vi.fn();
+  const call = await workflowProxy((req, res) => {
+    received(req.url, req.headers);
+    res
+      .writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignore=1', location: '/other' })
+      .end('reply');
+  });
   const headers = { ...workflowHeaders, authorization, cookie: 'ignored=1', 'x-tenant': 'untrusted' };
   expect((await call('GET', '/')).headers.location).toBe('/workflows');
   expect((await call('GET', '/workflows')).text).toContain('content="workflows"');
