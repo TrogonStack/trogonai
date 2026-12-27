@@ -955,18 +955,22 @@ result type come from the definition.
 
 ### `*ctx.beginStep(fn, ...args): Generator<BeginRunEffect, Future<T>, unknown>`
 
-Non-blocking fan-out. Returns a `Future<T>` immediately. Use with `yield*`.
+Starts a local child and returns a `Future<T>`. On replay, a stored
+rejection throws at `yield* ctx.beginStep(...)`.
 
 ### `*ctx.beginRpc(fn, ...args): Generator<BeginRpcEffect, Future<T>, unknown>`
 
 Dispatches a remote child and returns its future. Accepts a name, function
 or typed definition with its input. A definition preserves the output type.
+On replay, a stored rejection throws at `yield* ctx.beginRpc(...)`, even
+when the parent never joins the future.
 
 ### `*ctx.awaitFuture(future: Future<T>): Generator<AwaitFutureEffect, T, unknown>`
 
 Joins a local or remote future created in the current generator attempt.
-Throws a rejected child's outcome into the generator. A pending durable child
-suspends the task for replay. See [remote fan-out](workflows.md#dispatch-remote-children-before-joining).
+If a local child fails during this attempt, the join throws its error.
+A pending durable child suspends the task for replay.
+See [remote fan-out](workflows.md#dispatch-remote-children-before-joining).
 
 ### `*ctx.rpc(fn, ...args): Generator<RpcEffect, T, unknown>`
 

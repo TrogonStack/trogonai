@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  Future, FunctionRegistry, defaultCodec, isNotFound, replay, workerSubject, type Context,
+  Future, FunctionRegistry, defaultCodec, isNotFound, replay, workerSubject, type Context, type RequestEnvelope,
 } from "../src/index.js";
 import { attempt, getPromise, settlePromise, SpyNetwork, type Workflow } from "./helpers/replayHarness.js";
 
-function setup(workflow: Workflow) {
-  const network = new SpyNetwork();
+function setup(workflow: Workflow, network = new SpyNetwork()) {
   const registry = new FunctionRegistry();
   registry.register("parent", workflow as (...args: unknown[]) => unknown);
   return { network, registry, run: () => attempt(network, registry, "parent", "parent") };
@@ -100,6 +99,27 @@ describe("durable futures", () => {
     expect(await run()).toEqual({ type: "suspended", awaiting: ["parent.0"] });
     await settlePromise(network, "parent.0", "resolved", defaultCodec.encode(1));
     expect(await run()).toEqual({ type: "done", value: "done" });
+  });
+
+  it("propagates an unjoined rejection that arrives before the parent returns", async () => {
+    class RejectBeforeDispatchReturns extends SpyNetwork {
+      override async send<D, R>(env: RequestEnvelope<D>) {
+        const reply = await super.send<D, R>(env);
+        if (env.kind === "task.create") {
+          await settlePromise(this, "parent.0", "rejected", defaultCodec.encode("denied"));
+        }
+        return reply;
+      }
+    }
+
+    const { network, run } = setup(function* (ctx) {
+      yield* ctx.beginRpc("compute");
+      return "done";
+    }, new RejectBeforeDispatchReturns());
+    expect(await run()).toEqual({ type: "suspended", awaiting: ["parent.0"] });
+    expect((await getPromise(network, "parent.0"))?.state).toBe("rejected");
+    expect(await run()).toEqual({ type: "error", error: "denied" });
+    expect(network.kinds.filter((kind) => kind === "task.create")).toHaveLength(1);
   });
 
   it("rejects a fabricated future even with the right child ID", async () => {
