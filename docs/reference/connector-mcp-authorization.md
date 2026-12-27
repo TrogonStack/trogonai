@@ -7,6 +7,9 @@ session, tool or extension protocols, and it does not claim whole-protocol
 conformance. A release and its discovery snapshots record this authorization
 revision through `McpSpecificationRevision`.
 
+See [managed MCP tool execution](./connector-mcp-execution.md) for the
+transport profile, grant binding and provider send requirements.
+
 ## Discovery and authorization-server binding
 
 Use the discovery order and network protections in
