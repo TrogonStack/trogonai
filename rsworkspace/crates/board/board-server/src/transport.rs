@@ -301,21 +301,26 @@ impl EndpointHandler for MicroCall<'_> {
     ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, ServiceFault>> + Send + 'a>> {
         Box::pin(async move {
             let mut metadata = HeaderMap::new();
-            for name in ["authorization", "board-profile", "board-watcher", "idempotency-key"] {
-                if let Some(v) = self
+            for name in [
+                "authorization",
+                crate::trusted_proxy::SESSION_TAG_HEADER,
+                "board-profile",
+                "board-watcher",
+                "idempotency-key",
+            ] {
+                // Preserve duplicate values so the trusted proxy can reject ambiguous session tags.
+                for value in self
                     .request
                     .message
                     .headers
-                    .as_ref()
-                    .and_then(|h| {
-                        h.iter()
-                            .find(|(k, _)| AsRef::<str>::as_ref(k).eq_ignore_ascii_case(name))
-                    })
-                    .and_then(|(_, values)| values.first())
+                    .iter()
+                    .flat_map(|headers| headers.iter())
+                    .filter(|(key, _)| AsRef::<str>::as_ref(key).eq_ignore_ascii_case(name))
+                    .flat_map(|(_, values)| values)
                 {
-                    metadata.insert(
+                    metadata.append(
                         name,
-                        http::HeaderValue::from_str(v.as_str())
+                        http::HeaderValue::from_str(value.as_str())
                             .map_err(|_| ServiceFault::invalid_argument("invalid credential metadata"))?,
                     );
                 }

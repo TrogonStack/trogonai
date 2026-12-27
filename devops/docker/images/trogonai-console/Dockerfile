@@ -62,6 +62,7 @@ COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-to
 COPY --from=web /build/apps/console/dist dist
 COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
 COPY --from=web /build/apps/console/src/server src/server
+COPY --from=web /build/apps/console/server/dist server/dist
 
 ENV NODE_ENV=production
 USER 65532:65532
