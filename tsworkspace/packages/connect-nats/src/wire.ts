@@ -116,7 +116,8 @@ export function readError(
   const [message] = source.values(errorMessage, Match.IgnoreCase);
   try {
     const status = decode(StatusSchema, data, encoding, options.registry);
-    const error = new ConnectError(message ?? status.message, code, metadata);
+    const conflict = message !== undefined && message !== headerMessage(status.message);
+    const error = new ConnectError(conflict ? message : status.message, code, metadata);
     error.details = status.details.map(({ typeUrl, value }) => ({
       type: typeUrl.slice(typeUrl.lastIndexOf('/') + 1),
       value,
@@ -128,6 +129,10 @@ export function readError(
   }
 }
 
+function headerMessage(message: string): string {
+  return message.replace(/[\r\n]+/g, ' ').trim();
+}
+
 export function writeError(
   error: ConnectError,
   encoding: Encoding,
@@ -135,12 +140,11 @@ export function writeError(
 ): { headers: MsgHdrs; data: Uint8Array } {
   const target = toNatsHeaders(error.metadata, options);
   const code = Number.isInteger(error.code) && error.code >= 1 && error.code <= 16 ? error.code : Code.Unknown;
-  const message = error.rawMessage.replace(/[\r\n]+/g, ' ').trim();
   target.set('Content-Type', encoding);
   target.set(errorCode, String(code));
-  target.set(errorMessage, message);
+  target.set(errorMessage, headerMessage(error.rawMessage));
 
-  const status = create(StatusSchema, { code, message });
+  const status = create(StatusSchema, { code, message: error.rawMessage });
   try {
     status.details = error.details.map((detail) =>
       'desc' in detail
@@ -155,9 +159,7 @@ export function writeError(
           )
         : options.registry;
     return { headers: target, data: encode(StatusSchema, status, encoding, registry) };
-  } catch {
-    // A malformed detail must still produce a complete, decodable terminal status.
-    status.details = [];
-    return { headers: target, data: encode(StatusSchema, status, encoding) };
+  } catch (cause) {
+    throw new ConnectError('Failed to encode NATS service error', Code.Internal, undefined, undefined, cause);
   }
 }

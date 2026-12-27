@@ -26,6 +26,14 @@ test('original RPC case survives either convention and literal remapping', () =>
   assert.throws(() => resolveSubject(fixture({ pkg: '' }).method.watch), invalid);
 });
 
+test('the grpc-nats-micro Echo prefix applies only to prefix-based routes', () => {
+  const options = { subjectPrefix: 'echo.v1' };
+  const derived = fixture({ layouts: [], subjects: [] });
+  assert.equal(resolveSubject(derived.method.say, options), 'echo.v1.EchoService.Say');
+  assert.equal(resolveSubject(echo.method.say, options), 'echo.say');
+  assert.equal(resolveSubject(echo.method.watch, options), 'example.echo.v1.Watch');
+});
+
 test('refuses ambiguous, unknown, and nonliteral routes even without lint', () => {
   for (const layouts of [[99], [1, 2], [0, 0]]) {
     assert.throws(() => resolveSubject(fixture({ layouts }).method.say), invalid);

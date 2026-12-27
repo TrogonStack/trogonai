@@ -90,6 +90,18 @@ for (const encoding of [protobuf, json]) {
     assert.deepEqual(parsed.findDetails(ErrorInfoSchema), [detail]);
   });
 
+  test(`only the header mirror flattens a multiline ${encoding} error`, () => {
+    const message = ' denied\r\ngrpc-status: 0 ';
+    const { headers: reply, data } = writeError(new ConnectError(message, Code.PermissionDenied), encoding, {});
+    assert.equal(reply.get(messageHeader), 'denied grpc-status: 0');
+    assert.equal(reply.has('grpc-status'), false);
+    assert.equal(decode(StatusSchema, data, encoding).message, message);
+    assert.equal(readError(reply, data, encoding, {}).rawMessage, message);
+
+    reply.set(messageHeader, 'access revoked');
+    assert.equal(readError(reply, data, encoding, {}).rawMessage, 'access revoked');
+  });
+
   test(`service error headers, Status and Connect details round-trip over ${encoding}`, () => {
     const options = { registry: createRegistry(ErrorInfoSchema), allowedHeaders: ['x-trace'] };
     const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
@@ -153,14 +165,6 @@ test('a service error depends on the code header, including when the Status is a
   }
 });
 
-test('error messages are single-line header mirrors and cannot inject extra headers', () => {
-  const failure = new ConnectError(' denied\r\ngrpc-status: 0 ', Code.PermissionDenied);
-  const { headers: reply, data } = writeError(failure, protobuf, {});
-  assert.equal(reply.get(messageHeader), 'denied grpc-status: 0');
-  assert.equal(reply.has('grpc-status'), false);
-  assert.equal(decode(StatusSchema, data, protobuf).message, reply.get(messageHeader));
-});
-
 test('a JSON peer without the detail schema still receives an explicit error', () => {
   const failure = new ConnectError('expired', Code.Unauthenticated, undefined, [
     { desc: ErrorInfoSchema, value: { reason: 'EXPIRED' } },
@@ -170,8 +174,24 @@ test('a JSON peer without the detail schema still receives an explicit error', (
   assert.equal(parsed.code, Code.Unauthenticated);
   assert.equal(parsed.rawMessage, 'expired');
   assert.deepEqual(parsed.details, []);
-  const incoming = readError(reply, data, json, { registry: createRegistry(ErrorInfoSchema) });
-  assert.equal(incoming.findDetails(ErrorInfoSchema)[0].reason, 'EXPIRED');
-  const forwarded = writeError(incoming, json, {});
-  assert.equal(decode(StatusSchema, forwarded.data, json).code, Code.Unauthenticated);
+});
+
+test('forwarding raw error details requires their schema only for JSON', () => {
+  const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
+  const failure = new ConnectError('expired', Code.Unauthenticated, undefined, [
+    { desc: ErrorInfoSchema, value: detail },
+  ]);
+  const { headers: reply, data } = writeError(failure, json, {});
+  const options = { registry: createRegistry(ErrorInfoSchema) };
+  const incoming = readError(reply, data, json, options);
+  assert.deepEqual(incoming.findDetails(ErrorInfoSchema), [detail]);
+
+  const binary = writeError(incoming, protobuf, {});
+  assert.deepEqual(readError(binary.headers, binary.data, protobuf, {}).findDetails(ErrorInfoSchema), [detail]);
+  const forwarded = writeError(incoming, json, options);
+  assert.deepEqual(readError(forwarded.headers, forwarded.data, json, options).findDetails(ErrorInfoSchema), [detail]);
+  assert.throws(
+    () => writeError(incoming, json, {}),
+    (error) => error instanceof ConnectError && error.code === Code.Internal,
+  );
 });

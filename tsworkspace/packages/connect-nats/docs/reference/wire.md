@@ -30,14 +30,21 @@ Credential, identity, routing and protocol fields stay reserved even if listed.
 ## Service errors
 
 `writeError(error, encoding, options)` returns `{ headers, data }`.
-The body contains a complete `google.rpc.Status`. The NATS micro headers
-`Nats-Service-Error-Code` and `Nats-Service-Error` carry its code and message.
+The body contains a complete `google.rpc.Status` with the original message.
+`Nats-Service-Error-Code` mirrors the code. `Nats-Service-Error` carries a
+trimmed, single-line copy of the message.
+
+When forwarding received details as JSON, supply their schemas in
+`WireOptions.registry`. Binary forwarding preserves the raw details without
+a registry. If encoding fails, `writeError` throws a `ConnectError` with
+`Code.Internal` and the original cause.
 
 `readError(headers, data, fallbackEncoding, options)` checks the service error
 code before the caller decodes a data message. It returns `undefined` when the
 code header is absent. Otherwise it returns a `ConnectError`.
 
 - A single code from `1` through `16` takes precedence over conflicting body fields.
+- The original message survives a matching single-line copy. A conflicting header takes precedence.
 - The error reply's `Content-Type` selects the decoder. Only a missing header uses the fallback encoding.
 - Unknown or repeated content types and invalid or repeated codes yield `Code.DataLoss`.
 - An unreadable status preserves the service error code and header message when present.
