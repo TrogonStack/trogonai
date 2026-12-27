@@ -42,6 +42,8 @@ assert_manifest '
   .template.spec.containers[0].ports[0].containerPort == 4180 and
   .template.spec.containers[0].image ==
     "registry.example.invalid/auth-proxy:v1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" and
+  (.template.spec.containers[0].args | join(" ")) == "--config=/etc/auth-proxy/config.yaml" and
+  ([.template.spec.containers[1].env[] | select(.name == "TROGONAI_CONSOLE_LOGOUT_PATH")] | length) == 0 and
   .template.spec.containers[0].readinessProbe.httpGet.path == "/ping")
 ' "${work}/default.yaml"
 
@@ -51,6 +53,8 @@ assert_manifest '
   (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   (.livenessProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   .envFrom[0].configMapRef.name == "ci-trogonai-console" and
+  (.volumeMounts[] | select(.name == "dashboard") |
+    (.mountPath == "/app/dashboard.toml" and .subPath == "dashboard.toml" and .readOnly == true)) and
   (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)))
 ' "${work}/default.yaml"
 
@@ -75,6 +79,9 @@ assert_manifest '
 
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
+  (.volumes[] | select(.name == "dashboard") |
+    (.configMap.name == "ci-trogonai-console" and .configMap.items[0].key == "DASHBOARD_TOML" and
+    .configMap.items[0].path == "dashboard.toml")) and
   (.volumes[] | select(.name == "console-tls") |
     (.secret.secretName == "existing-console-loopback-tls" and .secret.defaultMode == 288 and
     ([.secret.items[].key] | join(",")) == "tls.crt,tls.key")) and
@@ -97,6 +104,43 @@ assert_manifest '
   (has("TROGONAI_BOARD_TERMINAL_UPSTREAM_URL") or has("TROGONAI_CONSOLE_AUTH_MODE") or
    has("NATS_CERT") or has("NATS_KEY") or has("NATS_CA")) == false)
 ' "${work}/default.yaml"
+
+assert_dashboard() {
+  yq eval 'select(.kind == "ConfigMap") | .data.DASHBOARD_TOML' "$1" |
+    EXPECTED_MODULES="$2" yq eval -p toml --exit-status '
+      .kind == "DashboardFeatures" and (.spec.enabled | join(",")) == strenv(EXPECTED_MODULES)
+    ' - >/dev/null
+}
+assert_dashboard "${work}/default.yaml" provider-settings,board
+helm template ci "${chart}" -f "${values}" --set-string console.board.upstreamUrl= > "${work}/without-board.yaml"
+assert_dashboard "${work}/without-board.yaml" provider-settings
+
+# Exercise the published Keycloak example with a different issuer, client, role and port pair.
+yq eval '{"serviceImage": .serviceImage}' "${values}" > "${work}/image.yaml"
+helm template ci "${chart}" -f "${chart}/values.example.yaml" -f "${work}/image.yaml" \
+  --set-string relay.oidc.issuer=https://id.example.invalid/realms/test \
+  --set-string relay.oidc.proxyAudience=console-ci --set-string authProxy.keycloak.clientRole=console-member \
+  --set authProxy.containerPort=4418 --set console.listenPort=8843 > "${work}/keycloak.yaml"
+kubeconform -strict -summary "${work}/keycloak.yaml"
+assert_trusted_proxy "${work}/keycloak.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers | (
+  (.[2].args | join(" ") | contains("--issuer https://id.example.invalid/realms/test --auth-mode trusted-proxy --proxy-audience console-ci ")) and
+  (.[1].env[] | select(.name == "TROGONAI_CONSOLE_LOGOUT_PATH") | .value == "/oauth2/sign_out") and
+  (.[0] | has("envFrom") == false) and
+  ([.[0].env[].name] | join(",")) == "OAUTH2_PROXY_CLIENT_SECRET,OAUTH2_PROXY_COOKIE_SECRET" and
+  ([.[0].env[] | select(.valueFrom.secretKeyRef.name == "console-auth-proxy" and .valueFrom.secretKeyRef.key == .name)] | length) == 2)
+' "${work}/keycloak.yaml"
+yq eval 'select(.kind == "Deployment") | .spec.template.spec.containers[0].args[]' "${work}/keycloak.yaml" > "${work}/proxy-args"
+for flag in --provider=keycloak-oidc --http-address=0.0.0.0:4418 --upstream=https://127.0.0.1:8843/ \
+  --oidc-issuer-url=https://id.example.invalid/realms/test --client-id=console-ci --allowed-role=console-ci:console-member \
+  --redirect-url=https://console.example.com/oauth2/callback --code-challenge-method=S256 --insecure-oidc-skip-nonce=false \
+  --insecure-oidc-allow-unverified-email=false --cookie-secure=true --cookie-httponly=true --cookie-samesite=lax \
+  --cookie-name=__Host-trogon_console_proxy --pass-host-header=true --proxy-websockets=true --request-logging=false \
+  '--skip-auth-route=GET=^/[.]well-known/trogonai-authentication$' \
+  --skip-auth-strip-headers=true --pass-basic-auth=false --pass-authorization-header=true --skip-provider-button=false; do
+  grep -Fxq -- "${flag}" "${work}/proxy-args" || { echo "Missing Keycloak flag ${flag}" >&2; exit 1; }
+done
 
 helm template ci "${chart}" -f "${values}" \
   --set-string relay.nats.credentialsSecret.name= \
@@ -226,6 +270,19 @@ reject_values --set-string relay.nats.credentialsSecret.name= --set-string natsT
   --set-string natsTLS.mountPath=relative/nats-tls
 reject_values --set-string relay.providerOAuth.existingSecret=existing --set-string relay.providerOAuth.mountPath=relative
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string 'extraEnv[0].value=oidc'
+reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_LOGOUT_PATH' --set-string 'extraEnv[0].value=/'
+keycloak=(-f "${chart}/values.example.yaml" --set-json 'authProxy.args=[]')
+helm template ci "${chart}" -f "${values}" "${keycloak[@]}" > /dev/null
+reject_values "${keycloak[@]}" --set-string authProxy.keycloak.existingSecret=
+reject_values "${keycloak[@]}" --set-string authProxy.keycloak.clientRole=
+reject_values "${keycloak[@]}" --set-string authProxy.keycloak.clientRole=other:role
+reject_values "${keycloak[@]}" --set-string relay.oidc.issuer=https://id.example.invalid
+reject_values "${keycloak[@]}" --set-string relay.oidc.proxyAudience=other:client
+reject_values "${keycloak[@]}" --set-string 'authProxy.command[0]=alternate'
+reject_values "${keycloak[@]}" --set-string 'authProxy.args[0]=--skip-jwt-bearer-tokens=true'
+reject_values "${keycloak[@]}" --set-string 'authProxy.env[0].name=OAUTH2_PROXY_SKIP_AUTH_ROUTE'
+reject_values "${keycloak[@]}" --set-string 'authProxy.envFrom[0].configMapRef.name=untrusted'
+reject_values "${keycloak[@]}" --set-string authProxy.healthPath=/auth/session
 reject_values --set-string console.clientSecret=inline-value
 reject_values --set replicaCount=2
 reject_values --set ingress.enabled=true --set-string ingress.className=

@@ -57,14 +57,26 @@ RUN apt-get update \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-# The server imports only Node built-ins, so it needs no node_modules.
-COPY --from=web /build/apps/console/package.json ./
+COPY --from=web /build/apps/console/package.json /build/apps/console/dashboard.toml ./
+COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-toml/
 COPY --from=web /build/apps/console/dist dist
+COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
 COPY --from=web /build/apps/console/src/server src/server
 
 ENV NODE_ENV=production
 USER 65532:65532
 STOPSIGNAL SIGTERM
+
+RUN node --input-type=module <<'JS'
+import { strictEqual } from 'node:assert';
+import { loadDashboardFeatures } from './src/server/dashboard-features.ts';
+import { providerConsole } from './src/server/provider-console.ts';
+strictEqual(loadDashboardFeatures().size, 0);
+providerConsole({
+    dist: 'dist', origin: 'https://console.example.invalid', authMode: 'trusted-proxy',
+    relayPort: 8316, features: new Set(['board', 'provider-settings']),
+});
+JS
 
 # Set TROGONAI_HEALTHCHECK_TARGET=relay in the container that runs the relay.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

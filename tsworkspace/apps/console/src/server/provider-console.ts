@@ -305,6 +305,7 @@ type Backend =
   | {
       relayPort: number;
       authMode?: ConsoleAuthMode;
+      logoutPath?: string;
       boardUpstream?: URL;
       boardTerminalUpstream?: URL;
       sandboxApiKey?: string;
@@ -335,6 +336,9 @@ export function providerConsole(
     throw new Error('Expected a canonical HTTPS origin, restricted to loopback for direct sign-in');
   }
   if ('relayPort' in options) {
+    if (options.logoutPath !== undefined && (!proxy || options.logoutPath !== '/oauth2/sign_out')) {
+      throw new Error('Unexpected proxy logout path');
+    }
     const { relayPort } = options;
     if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535 || relayPort === Number(url.port || 443)) {
       throw new Error('Expected a separate loopback relay port');
@@ -432,6 +436,15 @@ export function providerConsole(
       if (board.handle(req as IncomingMessage, res as ServerResponse)) return;
     }
     if (!files) return res.writeHead(404).end();
+    if (proxy && options.logoutPath && target === '/oauth/logout' && req.method === 'GET') {
+      if (
+        (req.headers.origin !== undefined && req.headers.origin !== origin) ||
+        req.headers['sec-fetch-site'] !== 'same-origin'
+      ) {
+        return res.writeHead(403).end();
+      }
+      return res.writeHead(303, { Location: options.logoutPath, 'Cache-Control': 'no-store' }).end();
+    }
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }

@@ -8,6 +8,55 @@ values="${chart}/ci/render-values.yaml"
 work="$(mktemp -d "${TMPDIR:-/tmp}/board-deployment.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
+console_values="devops/helm/charts/trogonai-console/ci/render-values.yaml"
+verify_oidc() {
+  .config/mise/tasks/console/verify-board-oidc --console-values "$1" --board-values "$2"
+}
+reject_oidc() {
+  if verify_oidc "$1" "$2" >"${work}/oidc.log" 2>&1; then
+    echo "Unexpectedly accepted incompatible Console and Board OIDC settings" >&2
+    exit 1
+  fi
+  if [[ "$(<"${work}/oidc.log")" != "$3" ]]; then
+    echo "Expected the OIDC check to report only the configuration error '$3'" >&2
+    exit 1
+  fi
+}
+
+verify_oidc "${console_values}" "${values}"
+verify_oidc devops/helm/charts/trogonai-console/values.example.yaml "${chart}/values.console-keycloak.example.yaml"
+helm template ci "${chart}" -f "${values}" -f "${chart}/values.console-keycloak.example.yaml" >"${work}/keycloak.yaml"
+yq eval -e 'select(.kind == "ConfigMap") | .data | (
+  .BOARD_OIDC_ISSUER == "https://identity.example.com/realms/trogonai" and
+  .BOARD_OIDC_ACCEPTED_AUDIENCES == "console" and (has("BOARD_AUTH_MODE") == false))
+' "${work}/keycloak.yaml" >/dev/null
+board_values="${work}/board-values.yaml"
+yq '.board.oidc.audience = "console-render" | del(.board.oidc.acceptedAudiences)' "${values}" >"${board_values}"
+verify_oidc "${console_values}" "${board_values}"
+yq '.board.oidc.issuer += "/realms/another"' "${values}" >"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Console and Board OIDC issuers must match exactly"
+for audiences in '[]' '["other-console-render"]' '["*"]'; do
+  yq ".board.oidc.acceptedAudiences = ${audiences}" "${values}" >"${board_values}"
+  reject_oidc "${console_values}" "${board_values}" "Board must accept the Console proxy audience"
+done
+yq '.board.oidc.acceptedAudiences = "console-render"' "${values}" >"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Invalid board.oidc.acceptedAudiences"
+for issuer in 'http://id.example.invalid' 'https://user@localhost' 'https://id.example.invalid?query' \
+  'https://id.example.invalid:65536' 'https://*.example.invalid'; do
+  ISSUER="${issuer}" yq '.relay.oidc.issuer = strenv(ISSUER)' "${console_values}" >"${work}/console-values.yaml"
+  reject_oidc "${work}/console-values.yaml" "${values}" "Invalid relay.oidc.issuer"
+done
+yq '.relay.oidc.proxyAudience = ""' "${console_values}" >"${work}/console-values.yaml"
+reject_oidc "${work}/console-values.yaml" "${values}" "Invalid relay.oidc.proxyAudience"
+printf 'board: [\n' >"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Cannot read a single board.oidc configuration"
+printf 'board: {}\n' >"${board_values}"
+cat "${values}" >>"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Cannot read a single board.oidc configuration"
+printf 'board: {}\n---\n' >"${board_values}"
+cat "${values}" >>"${board_values}"
+reject_oidc "${console_values}" "${board_values}" "Cannot read a single board.oidc configuration"
+
 helm lint --strict "${chart}" -f "${values}"
 helm template ci "${chart}" -f "${values}" > "${work}/default.yaml"
 kubeconform -strict -summary "${work}/default.yaml"

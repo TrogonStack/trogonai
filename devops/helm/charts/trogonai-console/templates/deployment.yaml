@@ -44,6 +44,18 @@ spec:
         - name: auth-proxy
           image: {{ include "trogonai-console.authProxyImage" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
+          {{- if .Values.authProxy.keycloak.enabled }}
+          args:
+            {{- include "trogonai-console.keycloakArgs" . | nindent 12 }}
+          env:
+            {{- range $key := list "OAUTH2_PROXY_CLIENT_SECRET" "OAUTH2_PROXY_COOKIE_SECRET" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "authProxy.keycloak.existingSecret is required" $.Values.authProxy.keycloak.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+          {{- else }}
           {{- with .Values.authProxy.command }}
           command:
             {{- toYaml . | nindent 12 }}
@@ -51,6 +63,7 @@ spec:
           {{- with .Values.authProxy.args }}
           args:
             {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- end }}
           securityContext:
             {{- toYaml $securityContext | nindent 12 }}
@@ -121,10 +134,18 @@ spec:
             # extraEnvFrom cannot change it.
             - name: TROGONAI_CONSOLE_AUTH_MODE
               value: trusted-proxy
+            {{- if .Values.authProxy.keycloak.enabled }}
+            - name: TROGONAI_CONSOLE_LOGOUT_PATH
+              value: /oauth2/sign_out
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
+            - name: dashboard
+              mountPath: /app/dashboard.toml
+              subPath: dashboard.toml
+              readOnly: true
             - name: console-tls
               mountPath: /var/run/console/tls
               readOnly: true
@@ -205,6 +226,12 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       volumes:
+        - name: dashboard
+          configMap:
+            name: {{ include "trogonai-console.fullname" . }}
+            items:
+              - key: DASHBOARD_TOML
+                path: dashboard.toml
         - name: console-tls
           secret:
             secretName: {{ required "console.tls.existingSecret is required: the loopback listener serves HTTPS only" .Values.console.tls.existingSecret | quote }}

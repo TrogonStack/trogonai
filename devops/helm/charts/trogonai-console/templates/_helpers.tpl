@@ -56,6 +56,51 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s:%s@%s" $repository $tag $digest -}}
 {{- end -}}
 
+{{- define "trogonai-console.keycloakArgs" -}}
+{{- $proxy := .Values.authProxy -}}
+{{- $oidc := .Values.relay.oidc -}}
+{{- if or $proxy.command $proxy.args $proxy.env $proxy.envFrom -}}
+{{- fail "authProxy.keycloak manages the oauth2-proxy command, args, env and envFrom" -}}
+{{- end -}}
+{{- if ne $proxy.healthPath "/ping" -}}
+{{- fail "authProxy.keycloak requires authProxy.healthPath=/ping" -}}
+{{- end -}}
+{{- if not (regexMatch "^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*/realms/[A-Za-z0-9_-][A-Za-z0-9_.-]*$" $oidc.issuer) -}}
+{{- fail "relay.oidc.issuer must name an HTTPS Keycloak realm, such as https://identity.example.com/realms/trogonai" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" $oidc.proxyAudience) -}}
+{{- fail "relay.oidc.proxyAudience must be a Keycloak client ID usable in a client role" -}}
+{{- end -}}
+- --http-address=0.0.0.0:{{ $proxy.containerPort }}
+- --provider=keycloak-oidc
+- --oidc-issuer-url={{ $oidc.issuer }}
+- --client-id={{ $oidc.proxyAudience }}
+- --allowed-role={{ $oidc.proxyAudience }}:{{ $proxy.keycloak.clientRole }}
+- --redirect-url={{ include "trogonai-console.publicUrl" . }}/oauth2/callback
+- --code-challenge-method=S256
+- --insecure-oidc-skip-nonce=false
+- --insecure-oidc-allow-unverified-email=false
+- --email-domain=*
+- --cookie-name=__Host-trogon_console_proxy
+- --cookie-secure=true
+- --cookie-httponly=true
+- --cookie-samesite=lax
+- --cookie-expire=1h
+- --cookie-refresh=3m
+- --skip-provider-button=false
+- --request-logging=false
+- --upstream=https://127.0.0.1:{{ .Values.console.listenPort }}/
+- --ssl-upstream-insecure-skip-verify=true
+- --proxy-websockets=true
+- --pass-host-header=true
+- --pass-basic-auth=false
+- --pass-user-headers=false
+- --skip-auth-strip-headers=true
+- --pass-authorization-header=true
+- --skip-auth-route=GET=^/[.]well-known/trogonai-authentication$
+- --api-route=^/(auth|api|board|assets|v1|trogonai[.][^/]+)(/|$)
+{{- end -}}
+
 {{- /* The public origin both processes and the ingress agree on. */ -}}
 {{- define "trogonai-console.publicUrl" -}}
 {{- $url := required "console.publicUrl is required" .Values.console.publicUrl -}}

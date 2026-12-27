@@ -7,9 +7,9 @@ the terminal WebSocket to a Board gateway deployed with the `trogonai-board`
 chart, as [ADR#0117](../../adr/0117-board-ui-is-a-console-feature-area.md)
 describes.
 
-A deployed Console shows only the areas a real service backs: Board and
-Provider settings. The other Console areas run on sample data and appear only
-in local development and the local provider demo.
+The chart mounts `/app/dashboard.toml` with Provider settings enabled. It
+enables Board when you supply `console.board.upstreamUrl`. The image alone
+starts with all modules disabled.
 
 ## Before you start
 
@@ -18,8 +18,8 @@ in local development and the local provider demo.
   its own ingress.
 - Prepare the OIDC issuer Board trusts. The Console must use the same issuer.
 - Choose the public origin, such as `https://console.example.com`.
-- Choose an authenticating proxy image, such as oauth2-proxy, and register an
-  OIDC client for it at the issuer.
+- Use the pinned oauth2-proxy image in the Console example for Keycloak, or
+  configure a custom authenticating proxy for another issuer.
 
 ## How the pod fits together
 
@@ -33,46 +33,68 @@ The chart runs one pod with three containers from two images:
 
 The Console server accepts only loopback requests whose `Host` matches the
 public origin, so the proxy is the only way in. The Console runs in
-`trusted-proxy` mode: it trusts the bearer token the proxy forwards and sends
-that same token to Board. The chart sets this mode on the container and
-refuses to change it through `extraEnv`. Direct sign-in in the Console server
-works only for loopback origins and is not a deployment option.
+`trusted-proxy` mode. The relay and Board independently verify the signed
+token that the proxy forwards. The chart sets this mode on both Console
+processes. Direct sign-in in the Console server works only for loopback origins.
 
-## Prepare the proxy
+## Register the Console in Keycloak
 
-Any proxy works when it:
+Use the realm's exact issuer from OIDC discovery. The examples use
+`https://identity.example.com/realms/trogonai`. The proxy, relay and Board
+must all reach this URL over HTTPS and trust the issuing CA.
 
-- verifies the person with the shared issuer,
-- forwards every path to `https://127.0.0.1:8443`, keeping the public `Host`
-  and `Origin` headers,
-- sends the person's token as `Authorization: Bearer <token>`,
-- forwards WebSocket upgrades, so the Board terminal at `/v1/ws` works,
-- answers an unauthenticated health path, `/ping` by default.
+1. Create an OpenID Connect client named `console` with client authentication
+   and standard flow enabled. Require S256 PKCE. Disable implicit flow, direct
+   access grants and service accounts.
+1. Register only `https://console.example.com/oauth2/callback` as a valid
+   redirect URI, substituting your public origin. The proxy owns the callback.
+1. Create the client role `console-user`. Grant it to the people or groups
+   allowed to sign in. Require a verified email address. Make sure the
+   `email`, `profile` and `roles` client scopes are available.
+1. Include the client roles under `resource_access.console.roles` in the
+   access token. Use an audience mapper to include `console` in the access
+   and ID tokens. The ID token must also name `console` in `azp`. The
+   proxy checks the client role and forwards the ID token to the
+   Console. Board checks `azp` when it accepts an additional audience.
+1. Store the client secret and a separate random 32-byte cookie key in the
+   Secret named by `authProxy.keycloak.existingSecret`. Use the keys listed
+   under [Provision Secrets](#provision-secrets).
 
-The loopback certificate may come from a private CA, so the proxy may skip
-verifying it. Traffic never leaves the pod.
+The role grants entry to the Console. Grant Board access and project
+permissions separately. Keep Board behind its private Service and restrict
+access to trusted workloads. At the ingress, restrict `/oauth2/sign_out` to
+same-origin navigation. The proxy handles that path directly, so the
+Console's same-origin check on `/oauth/logout` cannot protect it.
 
-Note the audience of the token the proxy forwards. With oauth2-proxy and
-`--pass-authorization-header`, that is the proxy's OIDC client id.
+### Use a custom proxy
+
+Leave `authProxy.keycloak.enabled` off to supply your own pinned image,
+arguments and environment. The proxy must verify the user, replace incoming
+credentials with one signed bearer token, preserve the public Host and Origin,
+and forward HTTP and WebSocket traffic to `https://127.0.0.1:8443`. It must
+handle `GET /oauth/logout` and expose an unauthenticated health endpoint
+(`/ping` by default). The loopback certificate can use a private CA.
 
 ## Let Board accept the Console token
 
-Board must accept the token the proxy forwards. In the Board release values,
-add the proxy audience to `board.oidc.acceptedAudiences`, keeping Board's
-issuer the same as the Console's:
+For a new deployment, merge the settings in
+`devops/helm/charts/trogonai-board/values.console-keycloak.example.yaml` into
+your Board values. Keep the primary Board audience and any existing grants
+when adding the Console client. The Console handles browser login, so leave
+`board.signIn.mode` empty on the private Board service.
 
 ```yaml
 board:
   oidc:
-    issuer: https://identity.example.com
+    issuer: https://identity.example.com/realms/trogonai
     audience: board
     acceptedAudiences:
       - console
 ```
 
-Upgrade the Board release before installing the Console. Neither chart checks
-that the two issuers match, so compare `board.oidc.issuer` with
-`relay.oidc.issuer` yourself.
+Board derives caller IDs from the tenant, issuer and subject. Switching an
+existing Board to a new issuer changes those IDs. Migrate memberships and
+permissions before switching, or validate against an isolated Board first.
 
 ## Provision Secrets
 
@@ -84,7 +106,7 @@ references them and creates no credentials.
 | `console-loopback-tls` | `tls.crt`, `tls.key` | Certificate for the public host name, served on loopback only |
 | `console-nats-credentials` | `credentials.creds` | Tenant NATS credentials for the relay, when NATS authenticates with credentials |
 | `console-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS client certificate, when NATS authenticates with mutual TLS |
-| `console-auth-proxy` | Proxy specific | The proxy's client secret and cookie secret |
+| `console-auth-proxy` | `OAUTH2_PROXY_CLIENT_SECRET`, `OAUTH2_PROXY_COOKIE_SECRET` | Confidential client secret and cookie encryption key |
 | `console-provider-oauth` | `provider-oauth.toml` and its key files | Optional personal provider OAuth policy |
 | `console-tls` | `tls.crt`, `tls.key` | Ingress certificate, when ingress is enabled |
 
@@ -112,61 +134,29 @@ for the same commit. When rendering a source checkout, supply
 
 ## Configure
 
-Copy `devops/helm/charts/trogonai-console/values.example.yaml` into an operator
-values file, such as `console-values.yaml`, and replace the example values:
+Copy `devops/helm/charts/trogonai-console/values.example.yaml` to
+`console-values.yaml`. Replace the tenant, origins, Service addresses and
+Secret names. Keep the pinned proxy image from the example. For Keycloak,
+the chart generates the proxy options from the following values.
 
 ```yaml
 console:
   publicUrl: https://console.example.com
-  tls:
-    existingSecret: console-loopback-tls
-  board:
-    upstreamUrl: http://board-trogonai-board.board.svc:8080
 relay:
-  tenant: TENANT_ACCOUNT
   oidc:
-    issuer: https://identity.example.com
+    issuer: https://identity.example.com/realms/trogonai
     proxyAudience: console
-  nats:
-    url: tls://nats.example.com:4222
-    credentialsSecret:
-      name: console-nats-credentials
-      key: credentials.creds
 authProxy:
-  image:
-    repository: quay.io/oauth2-proxy/oauth2-proxy
-    tag: v7.12.0
-    digest: sha256:<published digest>
-  args:
-    - --http-address=0.0.0.0:4180
-    - --provider=oidc
-    - --oidc-issuer-url=https://identity.example.com
-    - --client-id=console
-    - --redirect-url=https://console.example.com/oauth2/callback
-    - --upstream=https://127.0.0.1:8443/
-    - --ssl-upstream-insecure-skip-verify
-    - --pass-host-header=true
-    - --pass-authorization-header=true
-    - --email-domain=*
-  envFrom:
-    - secretRef:
-        name: console-auth-proxy
-ingress:
-  enabled: true
-  className: nginx
-  host: console.example.com
-  tlsSecretName: console-tls
+  keycloak:
+    enabled: true
+    existingSecret: console-auth-proxy
+    clientRole: console-user
 ```
 
-The chart enforces these rules and refuses to render otherwise:
-
-- `console.publicUrl` is an `https` origin with no path or trailing slash, and
-  `ingress.host` is its host.
-- `authProxy.image` is pinned by digest.
-- `console.listenPort`, `relay.port` and `authProxy.containerPort` differ.
-- Exactly one NATS identity is set: `relay.nats.credentialsSecret.name` or
-  `natsTLS.existingSecret`.
-- `relay.oidc.issuer` is an `https` URL.
+Keep `authProxy.command`, `args`, `env` and `envFrom` empty in this mode.
+The chart derives the callback from the HTTPS origin, which must match
+`ingress.host`. Use a distinct port for each listener and configure exactly
+one NATS identity through a credentials file or client certificate.
 
 ### Point the Console at Board
 
@@ -206,6 +196,16 @@ relay:
 
 ## Install
 
+From the repository root, check the final Helm values before upgrading
+either release. Pass one merged values file per release. The command checks
+the exact issuer and accepted audience. It does not contact Keycloak.
+
+```sh
+mise run console:verify-board-oidc --console-values console-values.yaml --board-values board-values.yaml
+```
+
+Upgrade Board first, then install the Console.
+
 ```sh
 helm template console "${CONSOLE_CHART_REF}" --namespace console \
   --values console-values.yaml
@@ -223,15 +223,19 @@ policies must allow the pod to reach the issuer, NATS and the Board Service.
 
 ## Verify
 
-1. Open `https://console.example.com`. The proxy asks you to sign in, then the
-   Console opens Board at `/boards`.
-2. Open a board and an issue. A `401` from Board means Board does not accept
-   the proxy audience; check `board.oidc.acceptedAudiences` and the issuer.
-3. Open a worker terminal. It connects through `/v1/ws`.
-4. Open Provider settings from the header. It loads through the relay.
-
-If the Console shows "Board is not configured for this Console", set
-`console.board.upstreamUrl`.
+1. In a new browser session, open `https://console.example.com`. Expect
+   the proxy sign-in screen. An anonymous request to `/auth/session`
+   must return `401`.
+1. Sign in with a verified account lacking the client role. Expect the proxy
+   to deny access. Repeat with a role holder and verify `/auth/session`
+   reports the expected issuer and `external: true`.
+1. Open an authorized board and a worker terminal. A Board `401` calls for
+   checking the issuer, audience and authorized party. Verify the same
+   account cannot read a board or project without a grant.
+1. Sign out and check that `/auth/session` returns `401` again. The Console
+   sends the browser to `/oauth2/sign_out` to clear the proxy cookie. The
+   Keycloak SSO session remains active. Sign out of Keycloak separately
+   before leaving a shared computer.
 
 ## Operate and upgrade
 
