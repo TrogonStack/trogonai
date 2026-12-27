@@ -274,7 +274,12 @@ impl DeciderHost {
             return CommandReply::internal(&error);
         };
 
+        let headers = match crate::event_actor::actor_headers(&routed.principal) {
+            Ok(headers) => headers,
+            Err(error) => return CommandReply::internal(&error),
+        };
         let execution = WasmCommandExecution::new(&routed.module, store, routed.request.command())
+            .with_headers(headers)
             .with_snapshot_store(store, &self.snapshots)
             .with_expected_revision(routed.request.expected_revision())
             .with_replay_limit(self.replay_limit)

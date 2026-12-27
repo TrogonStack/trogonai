@@ -9,7 +9,7 @@ helpers are in [signals](signals.md). See [durable objects](objects.md) for
 ## Durable actor invocations
 
 See the [actor example](objects.md#submit-a-durable-actor-invocation) for
-a checkpoint and retry. The actor client returns `{:ok, %ActorInvocation{}}`
+a checkpoint and retry. Invocation calls return `{:ok, %ActorInvocation{}}`
 or `{:error, reason}`. The statuses are `:queued`, `:running`, `:suspended`,
 `:succeeded`, `:failed` and `:cancelled`. Read `result` only after success.
 
@@ -21,12 +21,16 @@ or `{:error, reason}`. The statuses are `:queued`, `:running`, `:suspended`,
 | `ActorClient.cancel(actor, id)` | Cancel running, queued or suspended work. Retain terminal records. |
 | `ActorClient.suspend(actor, id, wait_id)` | Suspend queued work. A running handler returns `{:suspend, wait_id}` to release its lease. Choose a distinct ID for each wait. |
 | `ActorClient.resume(actor, id, value, wait_id: wait_id)` | Resume the wait named in the original approval request on the same attempt. The next worker receives `ctx.resume_value`. A stale or repeated ID returns a 409 conflict. Omit the value with `ActorClient.resume(actor, id, wait_id: wait_id)`. |
-| `ActorClient.steer(actor, id, instruction)` | Retain an instruction for the next actor attempt. |
+| `ActorClient.steer(actor, id, instruction)` | Replace the instruction for the next claim. Pass `instruction_id: id` to enqueue an ordered instruction instead. An invocation accepts up to 100 pending instructions. |
+| `ActorClient.inspect(actor, limit: 50, after_sequence: 0)` | Return `{:ok, page}` containing metadata entries in submission order. The page limit is 1 to 100. Pass `page.next_sequence` as `:after_sequence` until it is `nil`. |
 | `ActorClient.call_actor(actor, target_name, target_key, method, input, invocation_id: ...)` | Submit a child actor call with a required stable invocation ID. |
 | `ActorClient.start_workflow(actor, workflow_id, function, opts)` | Start a workflow with a stable workflow ID through the existing client workflow API. |
 | `ActorWorker.new(client, opts)` | Supply `:name`, `:initial_state` and `:handlers` keyed by method. Optional settings are `:transport`, `:lease_ms` (1,000 to 300,000, default 30,000) and `:poll_ms` (default 50). |
 | `ActorWorker.run_once(worker)` | Return the updated record, `{:ok, :idle}` when no compatible head is ready, or an error. |
 | `ActorWorker.start_link(worker)` and `ActorWorker.stop(pid)` | Start or stop continuous polling. |
+| `ActorWorker.wait_for_child(ctx, child)` | Return the terminal child or suspend the parent until the child settles. [Re-enter the handler](objects.md#wait-for-a-child-without-holding-a-worker) with the same child ID. |
+| `ActorWorker.steer(ctx, instruction, instruction_id: id)` | Enqueue a durable instruction under the current lease. Omit the ID for next-claim steering. |
+| `ActorWorker.read_steering(ctx)` | Return `{:ok, instructions}` with new items since the last read on this lease. Checkpoint or complete to acknowledge them. |
 | `ActorWorker.checkpoint(ctx, state, progress, messages: [...])` | Save state, progress and optional outgoing intents synchronously from the running handler. Return `:ok` on acknowledgement. A handler may return `{state, result, messages}` for atomic completion. |
 
 ## `DurableNats.Context.race/2`

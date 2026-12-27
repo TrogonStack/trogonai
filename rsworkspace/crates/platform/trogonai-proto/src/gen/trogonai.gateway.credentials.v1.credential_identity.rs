@@ -23,6 +23,7 @@ pub enum CredentialSource {
     CREDENTIAL_SOURCE_PLAID = 15i32,
     CREDENTIAL_SOURCE_WEBHOOK = 16i32,
     CREDENTIAL_SOURCE_LIVEKIT = 17i32,
+    CREDENTIAL_SOURCE_AGENT_VAULT = 18i32,
 }
 impl CredentialSource {
     ///Idiomatic alias for [`Self::CREDENTIAL_SOURCE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -79,6 +80,9 @@ impl CredentialSource {
     ///Idiomatic alias for [`Self::CREDENTIAL_SOURCE_LIVEKIT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Livekit: Self = Self::CREDENTIAL_SOURCE_LIVEKIT;
+    ///Idiomatic alias for [`Self::CREDENTIAL_SOURCE_AGENT_VAULT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const AgentVault: Self = Self::CREDENTIAL_SOURCE_AGENT_VAULT;
 }
 impl ::core::default::Default for CredentialSource {
     fn default() -> Self {
@@ -194,6 +198,7 @@ impl ::buffa::Enumeration for CredentialSource {
             15i32 => ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_PLAID),
             16i32 => ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_WEBHOOK),
             17i32 => ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_LIVEKIT),
+            18i32 => ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_AGENT_VAULT),
             _ => ::core::option::Option::None,
         }
     }
@@ -222,6 +227,7 @@ impl ::buffa::Enumeration for CredentialSource {
             Self::CREDENTIAL_SOURCE_PLAID => "CREDENTIAL_SOURCE_PLAID",
             Self::CREDENTIAL_SOURCE_WEBHOOK => "CREDENTIAL_SOURCE_WEBHOOK",
             Self::CREDENTIAL_SOURCE_LIVEKIT => "CREDENTIAL_SOURCE_LIVEKIT",
+            Self::CREDENTIAL_SOURCE_AGENT_VAULT => "CREDENTIAL_SOURCE_AGENT_VAULT",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -280,6 +286,9 @@ impl ::buffa::Enumeration for CredentialSource {
             "CREDENTIAL_SOURCE_LIVEKIT" => {
                 ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_LIVEKIT)
             }
+            "CREDENTIAL_SOURCE_AGENT_VAULT" => {
+                ::core::option::Option::Some(Self::CREDENTIAL_SOURCE_AGENT_VAULT)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -303,6 +312,7 @@ impl ::buffa::Enumeration for CredentialSource {
             Self::CREDENTIAL_SOURCE_PLAID,
             Self::CREDENTIAL_SOURCE_WEBHOOK,
             Self::CREDENTIAL_SOURCE_LIVEKIT,
+            Self::CREDENTIAL_SOURCE_AGENT_VAULT,
         ]
     }
 }

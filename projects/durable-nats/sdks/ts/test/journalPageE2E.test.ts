@@ -4,7 +4,7 @@ import { loadJournal } from "../src/coroutine.js";
 import { withLiveEngine } from "./helpers/liveHarness.ts";
 
 describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("journal pages", () => {
-  it("loads 34 dot-delimited children with two pages and two end probes on both transports", async (context) => {
+  it("loads 34 dot-delimited children with two complete page reads on both transports", async (context) => {
     await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
       const group = "journal-readers";
       const client = await Client.connect({ natsUrl, httpUrl, group });
@@ -28,8 +28,6 @@ describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("journal pages", () => 
             expect(reads.mock.calls.map(([env]) => env.data)).toEqual([
               { id: "invoice.v1.0", journalLimit: 32 },
               { id: "invoice.v1.32", journalLimit: 32 },
-              { id: "invoice.v1.34", journalLimit: 32 },
-              { id: "invoice.v1.d34" },
             ]);
           }
         } finally {

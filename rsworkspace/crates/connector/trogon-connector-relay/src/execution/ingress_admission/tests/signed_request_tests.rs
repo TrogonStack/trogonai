@@ -33,7 +33,7 @@ impl RelayTransport for SignOnly {
     }
 }
 
-fn sign(fetch: &RelayFetch, seed: u8) -> SignedRelayRequest {
+pub(super) fn sign(fetch: &RelayFetch, seed: u8) -> SignedRelayRequest {
     let key = RelayConfirmationKey::from_seed([seed; 32]).expect("confirmation key");
     RelayFetchClient::new(proxy_binding().relay_origin, key, SignOnly)
         .expect("client")
@@ -41,7 +41,7 @@ fn sign(fetch: &RelayFetch, seed: u8) -> SignedRelayRequest {
         .expect("signed request")
 }
 
-fn request(signed: &SignedRelayRequest) -> HttpAdmissionRequest<'_> {
+pub(super) fn request(signed: &SignedRelayRequest) -> HttpAdmissionRequest<'_> {
     HttpAdmissionRequest::new(signed.method(), signed.url(), signed.headers(), signed.body())
 }
 

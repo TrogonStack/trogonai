@@ -1,0 +1,10 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// The owner disabled the item. Use requests are refused until it is enabled.
+message VaultItemDisabled {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}

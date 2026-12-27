@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{SandboxSpec, WorkspaceSource};
 
-use super::SubstrateError;
+use super::{SubstrateError, substrate_error::refuse_env};
 
 /// The worker's own copy of the broker's pre-dispatch checks.
 ///
@@ -15,11 +15,7 @@ pub(super) fn validate_spec(spec: &SandboxSpec) -> Result<(), SubstrateError> {
                 .into(),
         ));
     }
-    if !spec.env().is_empty() {
-        return Err(SubstrateError::InvalidSpec(
-            "spec.env is not supported on the substrate provider".to_string(),
-        ));
-    }
+    refuse_env(spec)?;
     if !spec.mounts().is_empty() {
         return Err(SubstrateError::InvalidSpec(
             "remote mounts are not supported on the substrate provider: the actor sandbox has no FUSE".to_string(),

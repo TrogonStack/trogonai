@@ -22,16 +22,23 @@ export const order = z.strictObject({ orderId: z.literal("A17") });
 const text = z.object({ type: z.literal("text"), text: z.string() });
 const counts = z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() });
 const timestamp = z.number();
+const user = z.object({ role: z.literal("user"), content: z.union([z.string(), z.array(text)]), timestamp });
+const assistant = z.object({
+  role: z.literal("assistant"), api: z.literal(model.api), provider: z.literal(model.provider),
+  model: z.literal(model.id), timestamp,
+  usage: counts.extend({ totalTokens: z.number(), cost: counts.extend({ total: z.number() }) }),
+});
+export const chatTurn = z.tuple([
+  user, assistant.extend({ stopReason: z.literal("stop"), content: z.array(text).min(1) }),
+]);
 
 // Only keep the fields Pi needs to continue the saved tool exchange.
 export function toolExchange(name: string, result: z.ZodType<string>) {
   const toolName = z.literal(name);
   return z.tuple([
-    z.object({ role: z.literal("user"), content: z.union([z.string(), z.array(text)]), timestamp }),
-    z.object({
-      role: z.literal("assistant"), api: z.literal(model.api), provider: z.literal(model.provider),
-      model: z.literal(model.id), stopReason: z.literal("toolUse"), timestamp,
-      usage: counts.extend({ totalTokens: z.number(), cost: counts.extend({ total: z.number() }) }),
+    user,
+    assistant.extend({
+      stopReason: z.literal("toolUse"),
       content: z.tuple([z.object({
         type: z.literal("toolCall"), name: toolName, id: z.string().min(1), arguments: order,
       })]),

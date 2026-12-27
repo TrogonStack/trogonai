@@ -8,12 +8,6 @@ serviceImage:
 imagePullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Set spec.enabled to [board] to serve the issue UI and inspector.
-dashboardFeatures:
-  kind: DashboardFeatures
-  spec:
-    enabled: []
-
 board:
   tenant: ""
   nats:
@@ -27,17 +21,10 @@ board:
     # Further audiences a bearer token may carry, such as the Console's OIDC client id.
     acceptedAudiences: []
   signIn:
-    # Empty preserves automatic direct OIDC when all client settings are present.
-    # Use trusted-proxy with publicUrl and the issuer and audience above.
+    # Empty accepts bearer tokens only.
+    # Use trusted-proxy with publicUrl when an ingress signs people in and forwards their identity.
     mode: ""
     publicUrl: ""
-    clientId: ""
-    clientSecret:
-      existingSecret: ""
-      key: client-secret
-    sessionLifetimeSeconds: 28800
-    # Optional: client_secret_basic or client_secret_post, to match how the client is registered.
-    tokenAuthMethod: ""
   spicedb:
     endpoint: ""
     tokenSecret:

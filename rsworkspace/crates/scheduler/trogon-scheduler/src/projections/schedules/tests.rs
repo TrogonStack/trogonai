@@ -398,7 +398,7 @@ fn round_trips_through_the_kv_codec() {
 
 #[test]
 fn schedule_id_from_event_subject_extracts_last_segment() {
-    let id = crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c07").unwrap();
+    let id = crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c07").unwrap();
     let subject = "scheduler.schedules.events.0198fa2f6d0a7b1a8cf9f762e73a1c07";
     assert_eq!(schedule_id_from_event_subject(subject).unwrap(), id);
 }

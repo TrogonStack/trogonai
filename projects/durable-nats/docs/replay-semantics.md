@@ -18,6 +18,12 @@ The layout above uses `/` as written by the Rust, Python, and Elixir SDKs. An SD
 
 On every attempt the worker loads the journal by probing `<parent>/0`, `<parent>/1`, ... until the first 404. Both settled and pending children are kept. The number of children found is the journal length.
 
+A batched `promise.get` can include later children in `journalTail`. If the
+reply exceeds the NATS payload limit, the server drops both that tail and
+`journalComplete`. The TypeScript worker also ignores a completion flag
+without a nonempty tail from older servers. It checks the next position so
+an interrupted, non-idempotent step cannot look like a new call.
+
 ## Call identity
 
 Every child records which call created it, using tags it already carries:

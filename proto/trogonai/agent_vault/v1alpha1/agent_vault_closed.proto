@@ -1,0 +1,10 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+
+// The vault closed with no admitted item remaining.
+message AgentVaultClosed {
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}

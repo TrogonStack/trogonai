@@ -40,8 +40,7 @@ impl<T> LockExt<T> for Mutex<T> {
     }
 }
 
-/// The mock cluster's fixed apiserver clock. Fixed, not `now()`: the point
-/// of these paths is that they never read the host's clock.
+/// The mock apiserver uses a fixed time so these tests never read the host clock.
 fn mock_clock() -> ApiServerClock {
     Timestamp::from_second(1_704_067_200).unwrap_or(Timestamp::UNIX_EPOCH)
 }
@@ -124,6 +123,7 @@ fn sample_spec(egress: EgressPolicy) -> FixtureResult<SandboxSpec> {
         artifact_sink: Arc::new(NoopSink),
         egress_policy: egress,
         network_policy: None,
+        vault_binding: None,
         clone: None,
         host_mount: None,
         extra_binds: vec![],

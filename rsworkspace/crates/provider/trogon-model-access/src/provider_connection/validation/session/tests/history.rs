@@ -27,8 +27,8 @@ use zeroize::Zeroizing;
 
 use super::{TenantAccount, plan::Owners};
 
-type Store = JetStreamStore<SessionSubjectResolver>;
-type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
+pub(super) type Store = JetStreamStore<SessionSubjectResolver>;
+pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 
 pub(super) struct History {
@@ -235,6 +235,7 @@ impl History {
             "wrong-media",
             "interrupted",
             "revoked",
+            "unauthorized",
             "rotated",
             "connection-revocation",
             "no-input",

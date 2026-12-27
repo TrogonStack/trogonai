@@ -93,6 +93,10 @@ impl Tool for FileInfoTool {
         true
     }
 
+    fn script_callable(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }

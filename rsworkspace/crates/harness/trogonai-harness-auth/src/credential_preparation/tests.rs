@@ -1,4 +1,5 @@
 use super::*;
+use crate::credential_types::LoadFailure;
 use crate::oauth::OAuthError;
 use crate::transport::TransportError;
 use trogonai_harness_types::Credential;

@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+
+// An item left the vault after its destruction. Frees its variable name.
+message VaultItemReleased {
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}

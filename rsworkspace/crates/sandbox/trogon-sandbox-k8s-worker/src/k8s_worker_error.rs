@@ -32,6 +32,8 @@ pub enum K8sWorkerError {
     #[error(transparent)]
     GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     Spec(#[from] SandboxSpecError),
     #[error(transparent)]
     SandboxId(#[from] SandboxIdError),

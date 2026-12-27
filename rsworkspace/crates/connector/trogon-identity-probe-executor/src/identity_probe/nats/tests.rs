@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{NatsConfig, NatsTls};
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 
@@ -101,7 +101,7 @@ where
     Resp: buffa::Message + Send + 'static,
 {
     let mut subscription = client.subscribe(subject).await.expect("subscribe");
-    client.flush().await.expect("flush subscription");
+    confirm_subscribed(&client).await.expect("confirm subscription");
     tokio::spawn(async move {
         let message = subscription.next().await.expect("request");
         let request = Req::decode_from_slice(&message.payload).expect("decode request");

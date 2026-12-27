@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use russh::server::{Auth, Handler, Msg, Session};
+use russh::server::{Auth, ChannelOpenHandle, Handler, Msg, Session};
 use russh::{Channel, ChannelId};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -17,6 +17,7 @@ use crate::{
 };
 
 type ChannelMap = Arc<Mutex<HashMap<u32, ChannelId>>>;
+type AttachedState = Arc<Mutex<Option<AttachedSession>>>;
 
 struct PtyRequest {
     term: String,
@@ -35,7 +36,7 @@ struct AttachedSession {
 /// One SSH connection: authenticates the client, attaches a session on the worker and relays channel bytes.
 pub(crate) struct SshGatewayHandler {
     state: Arc<GatewayState>,
-    attached: Option<AttachedSession>,
+    attached: AttachedState,
     /// Open SSH channels by wire id; the worker's frames name channels by number and russh cannot build a
     /// `ChannelId` from one.
     channels: ChannelMap,
@@ -49,7 +50,7 @@ impl SshGatewayHandler {
     pub(crate) fn new(state: Arc<GatewayState>) -> Self {
         Self {
             state,
-            attached: None,
+            attached: Arc::new(Mutex::new(None)),
             channels: Arc::new(Mutex::new(HashMap::new())),
             ptys: HashMap::new(),
             pump_stop: CancellationToken::new(),
@@ -57,10 +58,12 @@ impl SshGatewayHandler {
         }
     }
 
-    fn session_id(&self) -> Result<&SshSessionId, GatewayError> {
+    fn session_id(&self) -> Result<SshSessionId, GatewayError> {
         self.attached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .map(|session| &session.id)
+            .map(|session| session.id.clone())
             .ok_or(GatewayError::NotAttached)
     }
 
@@ -71,7 +74,7 @@ impl SshGatewayHandler {
         kind: SshChannelKind,
         session: &mut Session,
     ) -> Result<(), GatewayError> {
-        let session_id = self.session_id()?.clone();
+        let session_id = self.session_id()?;
         let tunnel = Arc::clone(&self.state.config.tunnel);
 
         // Subscribe before opening so the worker's first bytes are not lost.
@@ -81,6 +84,8 @@ impl SshGatewayHandler {
             tokio::spawn(relay_frames(
                 frames,
                 session.handle(),
+                Arc::clone(&self.state),
+                Arc::clone(&self.attached),
                 Arc::clone(&self.channels),
                 self.pump_stop.clone(),
             ));
@@ -101,9 +106,26 @@ impl SshGatewayHandler {
     }
 
     async fn end_session(&mut self, reason: &str) {
-        let Some(attached) = self.attached.take() else { return };
+        let attached = self
+            .attached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let Some(attached) = attached else { return };
         self.pump_stop.cancel();
         end_session(&self.state, attached, reason).await;
+    }
+
+    async fn forget_channel(&mut self, channel: u32) {
+        let last = {
+            let mut channels = self.channels.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            channels.remove(&channel);
+            channels.is_empty()
+        };
+        self.ptys.remove(&channel);
+        if last {
+            self.end_session("channel_close").await;
+        }
     }
 }
 
@@ -129,6 +151,8 @@ async fn end_session(state: &GatewayState, attached: AttachedSession, reason: &s
 async fn relay_frames(
     mut frames: tokio::sync::mpsc::Receiver<SshStreamFrame>,
     handle: russh::server::Handle,
+    state: Arc<GatewayState>,
+    attached: AttachedState,
     channels: ChannelMap,
     stop: CancellationToken,
 ) {
@@ -165,6 +189,19 @@ async fn relay_frames(
         if frame.eof {
             let _ = handle.eof(id).await;
             let _ = handle.close(id).await;
+            let last = {
+                let mut open = channels.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                open.remove(&frame.channel_id);
+                open.is_empty()
+            };
+            if last {
+                stop.cancel();
+                let attached = attached.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+                if let Some(attached) = attached {
+                    end_session(&state, attached, "channel_close").await;
+                }
+                return;
+            }
         }
     }
 }
@@ -184,7 +221,12 @@ fn dimension(value: u32, default: u16) -> Result<TerminalDimension, TerminalDime
 impl Drop for SshGatewayHandler {
     fn drop(&mut self) {
         self.pump_stop.cancel();
-        if let Some(attached) = self.attached.take() {
+        let attached = self
+            .attached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(attached) = attached {
             let state = Arc::clone(&self.state);
             tokio::spawn(async move { end_session(&state, attached, "connection_drop").await });
         }
@@ -224,7 +266,7 @@ impl Handler for SshGatewayHandler {
             .await
             .map_err(GatewayError::Attach)?;
 
-        self.attached = Some(AttachedSession {
+        *self.attached.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(AttachedSession {
             id: session_id,
             lease_id,
             tenant,
@@ -236,13 +278,15 @@ impl Handler for SshGatewayHandler {
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.channels
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(u32::from(channel.id()), channel.id());
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
 
     async fn pty_request(
@@ -277,7 +321,7 @@ impl Handler for SshGatewayHandler {
         _pix_height: u32,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let session_id = self.session_id()?.clone();
+        let session_id = self.session_id()?;
         let cols = dimension(col_width, DEFAULT_COLS)?;
         let rows = dimension(row_height, DEFAULT_ROWS)?;
         if let Some(pty) = self.ptys.get_mut(&u32::from(channel)) {
@@ -304,6 +348,7 @@ impl Handler for SshGatewayHandler {
             session.channel_success(channel)?;
             session.exit_status_request(channel, 0)?;
             session.close(channel)?;
+            self.forget_channel(u32::from(channel)).await;
             return Ok(());
         }
         self.open_channel(channel, SshChannelKind::Exec { command }, session)
@@ -313,28 +358,21 @@ impl Handler for SshGatewayHandler {
     async fn data(&mut self, channel: ChannelId, data: &[u8], _session: &mut Session) -> Result<(), Self::Error> {
         let session_id = self.session_id()?;
         for chunk in data.chunks(MAX_FRAME_BYTES) {
-            let frame = SshStreamFrame::data(session_id, u32::from(channel), chunk.to_vec());
+            let frame = SshStreamFrame::data(&session_id, u32::from(channel), chunk.to_vec());
             self.state.config.tunnel.publish_frame(&frame).await?;
         }
         Ok(())
     }
 
     async fn channel_eof(&mut self, channel: ChannelId, _session: &mut Session) -> Result<(), Self::Error> {
-        let frame = SshStreamFrame::eof(self.session_id()?, u32::from(channel));
+        let session_id = self.session_id()?;
+        let frame = SshStreamFrame::eof(&session_id, u32::from(channel));
         self.state.config.tunnel.publish_frame(&frame).await?;
         Ok(())
     }
 
     async fn channel_close(&mut self, channel: ChannelId, _session: &mut Session) -> Result<(), Self::Error> {
-        let last = {
-            let mut channels = self.channels.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            channels.remove(&u32::from(channel));
-            channels.is_empty()
-        };
-        self.ptys.remove(&u32::from(channel));
-        if last {
-            self.end_session("channel_close").await;
-        }
+        self.forget_channel(u32::from(channel)).await;
         Ok(())
     }
 }

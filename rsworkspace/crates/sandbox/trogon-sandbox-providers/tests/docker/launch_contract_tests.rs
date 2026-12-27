@@ -73,7 +73,7 @@ async fn the_egress_sidecar_is_created_with_a_minimal_capability_and_resource_sp
 
         let creates = daemon.create_requests();
         assert_eq!(creates.len(), 2);
-        let host = &creates[1].1["HostConfig"];
+        let host = &creates[0].1["HostConfig"];
         assert_eq!(strings(&host["CapDrop"]), vec!["ALL"]);
         let mut added = strings(&host["CapAdd"]);
         added.sort();

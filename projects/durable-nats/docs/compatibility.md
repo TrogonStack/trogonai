@@ -57,7 +57,7 @@ worker group for an in-flight run. The observed journal and replay rules are in
 
 The engine advertises `engine.info.v1`, `object.state.v1`, `object.turn.v1`,
 `object.turn.fifo.v1`, `object.invoke.v1`, `object.coordination.v1`, `signal.inbox.v1`,
-`run.cancellation.v1`, `run.compensation.v1`, and the optional record and task capabilities in
+`run.cancellation.v1`, `run.compensation.v1`, `run.archive.v1`, and the optional record and task capabilities in
 `ENGINE_CAPABILITIES`. Its discovery response has
 `scope: "responding_instance"`. A response describes the process that
 answered, not every engine process behind a load balancer or broker. The
@@ -128,6 +128,14 @@ Only `compensation.begin` emits `created`. The record retains action
 outcomes and intervention state for the root record lifetime. It does not
 change the promise state set and does not execute application actions. See
 [compensation](compensation.md).
+
+The run archive capability covers `archive.create`, `archive.get` and
+`archive.delete` over NATS. Upgrade every writer first. An older engine keeps the
+archive reference when it rewrites an origin, but it reports archived children
+as missing, accepts new work under an archived run and exposes the reference as
+a `workflow:archive` tag, which SDKs with payload protection reject. Once
+the newer engine is back, reads recover for every child the older one did not
+create again. See [run retention](run-retention.md).
 
 The SDK APIs accept other capability names. Such a name is not an available
 engine capability until an engine actually reports it.

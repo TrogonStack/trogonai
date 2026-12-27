@@ -138,6 +138,7 @@ from durable_nats_sdk.journal import (
     args_digest,
 )
 from durable_nats_sdk.network import (
+    MalformedReplyError,
     Network,
     ServerError,
     UnknownReplyError,
@@ -189,6 +190,7 @@ from durable_nats_sdk.wire import (
 
 logger = logging.getLogger(__name__)
 
+_JOURNAL_LIMIT = 32
 _DEFAULT_TIMEOUT_MS = 24 * 60 * 60 * 1000
 NEVER_EXPIRES = 2**63 - 1
 
@@ -254,24 +256,73 @@ async def _promise_get(network: Network, promise_id: str) -> DurablePromise | No
         raise
 
 
+async def _journal_page(
+    network: Network, child_id: str, batch: bool
+) -> list[DurablePromise]:
+    """Read the child at ``child_id`` and any consecutive children sent with it."""
+    request: dict[str, Any] = {"id": child_id}
+    if batch:
+        request["journalLimit"] = _JOURNAL_LIMIT
+    resp = await network.send(_make_envelope("promise.get", request))
+    try:
+        tail = resp.data.get("journalTail", [])
+        if not isinstance(tail, list):
+            raise ValueError("journalTail is not a list")
+        if len(tail) >= (_JOURNAL_LIMIT if batch else 1):
+            raise ValueError("journal response exceeds requested limit")
+        return [
+            DurablePromise.model_validate(entry)
+            for entry in [resp.data["promise"], *tail]
+        ]
+    except (AttributeError, KeyError, ValueError) as e:
+        raise MalformedReplyError(
+            f"invalid journal response at {child_id}: {e}", retryable=False
+        ) from e
+
+
 async def load_journal(network: Network, parent_id: str) -> Journal:
-    """Probe ``<parent>/0``, ``<parent>/1``, ... until the first 404."""
+    """Read ``<parent>/0``, ``<parent>/1``, ... in bounded pages until a 404.
+
+    Only a 404 ends the journal: byte limits and older engines can return short
+    pages before the end.
+    """
     children: dict[str, DurablePromise] = {}
     seq = 0
+    batch = True
     while True:
         child_id = f"{parent_id}/{seq}"
         try:
-            child = await _promise_get(network, child_id)
+            try:
+                page = await _journal_page(network, child_id, batch)
+            except ServerError as e:
+                # Older Connect servers may reject the unknown request field.
+                if not batch or e.status != 400 or isinstance(e, UnknownReplyError):
+                    raise
+                batch = False
+                page = await _journal_page(network, child_id, batch)
+            for child in page:
+                expected = f"{parent_id}/{seq}"
+                if child.id != expected:
+                    raise MalformedReplyError(
+                        f"nonconsecutive journal response: expected {expected}",
+                        retryable=False,
+                    )
+                children[expected] = child
+                seq += 1
+        except ServerError as e:
+            if e.status == 404 and not isinstance(e, UnknownReplyError):
+                return Journal(children)
+            if is_ambiguous_reply(e):
+                raise
+            raise StoreUnavailableError(
+                f"journal load failed at {child_id}: {e}"
+            ) from e
         except Exception as e:
             if is_ambiguous_reply(e):
                 raise
             raise StoreUnavailableError(
                 f"journal load failed at {child_id}: {e}"
             ) from e
-        if child is None:
-            return Journal(children)
-        children[child_id] = child
-        seq += 1
 
 
 def interrupted_value(codec: Codec, promise_id: str | None = None) -> Value:

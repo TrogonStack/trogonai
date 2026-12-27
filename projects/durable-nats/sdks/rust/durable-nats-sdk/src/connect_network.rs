@@ -165,7 +165,7 @@ impl ConnectNetwork {
         }
 
         let timeout = self.request_timeout;
-        let (http_status, resp_body) = tokio::time::timeout(timeout, async {
+        let (http_status, mut resp_body) = tokio::time::timeout(timeout, async {
             let mut headers = reqwest::header::HeaderMap::new();
             inject(|name, value| {
                 if let Ok(value) = reqwest::header::HeaderValue::from_str(value) {
@@ -240,6 +240,20 @@ impl ConnectNetwork {
             validate_connect_error(&resp_body, http_status)?;
         }
 
+        // Protobuf JSON omits empty repeated fields. Only restore the
+        // collection promised by the requested actor operation.
+        if http_status == 200 && kind == "object.invoke" {
+            let collection = match body["action"].as_str() {
+                Some("inspect") => Some("entries"),
+                Some("readsteering") => Some("instructions"),
+                _ => None,
+            };
+            if let (Some(field), Some(object)) = (collection, resp_body.as_object_mut()) {
+                object
+                    .entry(field)
+                    .or_insert_with(|| Json::Array(Vec::new()));
+            }
+        }
         let envelope = reconstruct_response(&kind, &corr_id, http_status, resp_body);
         Ok(serde_json::to_string(&envelope)?)
     }
@@ -1244,6 +1258,12 @@ pub fn build_response_data(kind: &str, corr_id: &str, body: &Json) -> Json {
                         other => other.clone(),
                     };
                 }
+                if let Some(complete) = body
+                    .get("journalComplete")
+                    .or_else(|| body.get("journal_complete"))
+                {
+                    data["journalComplete"] = complete.clone();
+                }
             }
             data
         }
@@ -2112,13 +2132,15 @@ mod tests {
         child["createdAt"] = Json::from("123");
         let mut body = serde_json::json!({
             "promise": make_promise_body("root/9"),
-            "journalTail": [child, null]
+            "journalTail": [child, null],
+            "journalComplete": true
         });
         let data = build_response_data("promise.get", "c", &body);
         assert_eq!(data["journalTail"][0], normalize_promise(child));
         assert_eq!(data["journalTail"][0]["createdAt"], 123);
         assert_eq!(data["journalTail"].as_array().unwrap().len(), 2);
         assert!(data["journalTail"][1].is_null());
+        assert_eq!(data["journalComplete"], true);
         body["journalTail"] = Json::from("invalid");
         let data = build_response_data("promise.get", "c", &body);
         assert_eq!(data["journalTail"], "invalid");
