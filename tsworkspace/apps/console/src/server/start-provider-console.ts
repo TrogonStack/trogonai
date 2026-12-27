@@ -41,6 +41,7 @@ async function start() {
     relayPort,
     authMode,
     boardUpstream: board,
+    workflowUpstream: process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     sandboxApiKey: sandboxApiKey(),
   });
@@ -54,9 +55,11 @@ async function start() {
     process.exitCode = 1;
   });
   server.listen(port, '127.0.0.1', () => {
-    if (!features.has('provider-settings')) return console.log('Console disabled in dashboard configuration.');
-    console.log('Open Provider Settings at %s/provider-settings?view=personal', origin);
-    if (board) console.log('Open Board at %s/boards', origin);
+    if (features.has('workflows') && process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL)
+      console.log('Open Workflows at %s/workflows', origin);
+    if (features.has('provider-settings'))
+      console.log('Open Provider Settings at %s/provider-settings?view=personal', origin);
+    if (features.has('board') && board) console.log('Open Board at %s/boards', origin);
   });
 }
 

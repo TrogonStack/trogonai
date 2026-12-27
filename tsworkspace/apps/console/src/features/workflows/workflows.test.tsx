@@ -1,0 +1,183 @@
+import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError, createClient, createRouterTransport, type ServiceImpl } from '@connectrpc/connect';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { workflowManagement as api } from '@trogonai/proto';
+import { expect, it, vi } from 'vitest';
+
+import { starter } from './recipes';
+import { Workflows } from './workflows';
+
+const service = api.WorkflowManagementService;
+const workflow = create(api.WorkflowSchema, {
+  name: 'summarize',
+  recipe: starter('issue'),
+  revision: 'v1',
+  enabled: true,
+});
+const run = create(api.RunSchema, {
+  id: 'run-1',
+  workflow: workflow.name,
+  revision: 'v1',
+  decisionRevision: 'decision-1',
+  createdAt: '2026-01-02T15:20:00Z',
+  status: 'publication',
+  subject: 'owner/repository · change 10',
+  output: 'Private draft',
+  steps: [{ key: 'analyze', status: 'completed', output: 'Step output', sessionId: 'session-1' }],
+});
+
+function open(methods: Partial<ServiceImpl<typeof service>> = {}) {
+  const client = createClient(
+    service,
+    createRouterTransport((router) =>
+      router.service(service, {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRuns: () => ({ runs: [] }),
+        ...methods,
+      }),
+    ),
+  );
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queries}>
+      <Workflows client={client} />
+    </QueryClientProvider>,
+  );
+  return queries;
+}
+const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+const dialogButton = async (name: string) =>
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+
+it('creates a disabled GitHub recipe and keeps the draft on conflict', async () => {
+  const save = vi.fn((_req: api.SaveWorkflowRequest) => {
+    throw new ConnectError('already exists', Code.AlreadyExists);
+  });
+  open({ saveWorkflow: save });
+  await click('New workflow');
+  fireEvent.click(await screen.findByText('GitHub review'));
+  const recipe = await screen.findByLabelText('Recipe');
+  expect(recipe).toHaveValue(starter('review'));
+  await dialogButton('Save workflow');
+  expect(await screen.findByRole('alert')).toHaveTextContent(/name is taken/);
+  expect(save.mock.calls[0][0]).toMatchObject({
+    name: 'private-review',
+    expectedRevision: '',
+    enabled: false,
+    recipe: starter('review'),
+  });
+  expect(recipe).toHaveValue(starter('review'));
+});
+
+it('checks the saved name and sends the JSON edit, enablement and deletion against the displayed revision', async () => {
+  const save = vi.fn((_req: api.SaveWorkflowRequest) => ({ workflow }));
+  const remove = vi.fn((_req: api.DeleteWorkflowRequest) => ({}));
+  open({ saveWorkflow: save, deleteWorkflow: remove });
+  await click('Edit summarize');
+  const recipe = await screen.findByLabelText('Recipe');
+  fireEvent.change(recipe, { target: { value: starter('review') } });
+  await dialogButton('Save workflow');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Keep the saved name');
+  expect(save).not.toHaveBeenCalled();
+  const source = JSON.stringify({
+    name: 'summarize',
+    steps: [{ type: 'step', id: 'summary', agent: 'reviewer', prompt: 'Summarize.' }],
+  });
+  fireEvent.change(recipe, { target: { value: source } });
+  await dialogButton('Save workflow');
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ recipe: source, name: 'summarize', expectedRevision: 'v1' });
+  await click('Disable');
+  await dialogButton('Disable trigger');
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1][0]).toMatchObject({ enabled: false, recipe: workflow.recipe, expectedRevision: 'v1' });
+  await click('Delete summarize');
+  expect(remove).not.toHaveBeenCalled();
+  await dialogButton('Delete workflow');
+  await waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  expect(remove.mock.calls[0][0]).toMatchObject({ name: 'summarize', expectedRevision: 'v1' });
+});
+
+it('checks inputs, retries a manual start with one request ID and opens run details', async () => {
+  const start = vi
+    .fn((_req: api.StartRunRequest) => ({ run }))
+    .mockImplementationOnce(() => {
+      throw new ConnectError('Unavailable', Code.Unavailable);
+    });
+  const get = vi.fn((_req: api.GetRunRequest) => ({ run }));
+  open({ startRun: start, getRun: get });
+  await click('Run');
+  const inputs = await screen.findByLabelText('Inputs (JSON)');
+  fireEvent.change(inputs, { target: { value: '{}' } });
+  await dialogButton('Start run');
+  expect(await screen.findByRole('alert')).toHaveTextContent(/exactly these keys/);
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(inputs, { target: { value: '{"title":"Test"}' } });
+  await dialogButton('Start run');
+  await screen.findByText('Unavailable');
+  await dialogButton('Start run');
+  expect(await screen.findByText('Private draft')).toBeVisible();
+  expect(start.mock.calls[0][0]).toMatchObject({
+    name: 'summarize',
+    revision: 'v1',
+    inputsJson: '{"title":"Test"}',
+    requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+  });
+  expect(start.mock.calls[1][0]).toEqual(start.mock.calls[0][0]);
+  expect(get.mock.calls[0][0].id).toBe('run-1');
+  fireEvent.click(screen.getByText(/analyze/));
+  expect(screen.getByText('Session session-1')).toBeVisible();
+  expect(screen.getByText('Step output')).toBeVisible();
+});
+
+it.each([
+  ['running', 'Pause', 'pause'],
+  ['paused', 'Resume', 'resume'],
+  ['approval', 'Approve', 'approve'],
+  ['approval', 'Reject', 'reject'],
+  ['publication', 'Approve and publish', 'publish'],
+  ['publication', 'Reject', 'reject'],
+  ['waiting', 'Respond', 'respond'],
+])('requires a confirmed %s decision for %s', async (status, label, action) => {
+  const current = { ...run, status };
+  const control = vi.fn((_req: api.ControlRunRequest) => ({ run: { ...current, status: 'completed' } }));
+  open({ listRuns: () => ({ runs: [current] }), getRun: () => ({ run: current }), controlRun: control });
+  await click(label);
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('decision-1')).toBeVisible();
+  if (action === 'publish') {
+    expect(dialog.getByText('Private draft')).toBeVisible();
+    expect(dialog.getByText(run.subject)).toBeVisible();
+    await dialogButton('Cancel');
+    await click(label);
+  }
+  if (action === 'respond') fireEvent.change(dialog.getByLabelText('Response'), { target: { value: 'Done' } });
+  expect(control).not.toHaveBeenCalled();
+  await dialogButton('Confirm ' + label.toLowerCase());
+  await waitFor(() => expect(control).toHaveBeenCalledOnce());
+  expect(control.mock.calls[0][0]).toMatchObject({
+    id: run.id,
+    action,
+    revision: 'decision-1',
+    value: action === 'respond' ? 'Done' : '',
+  });
+});
+
+it('never offers a response for an external watch or keeps a stale publication confirmation', async () => {
+  let current = run;
+  const control = vi.fn(() => ({ run }));
+  const queries = open({
+    listRuns: () => ({ runs: [current] }),
+    getRun: () => ({ run: current }),
+    controlRun: control,
+  });
+  await click('Approve and publish');
+  await screen.findByRole('dialog');
+  current = { ...run, status: 'waiting', decisionRevision: '' };
+  await queries.invalidateQueries();
+  expect(await screen.findByText('Waiting for an external signal.')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Respond' })).toBeNull();
+  expect(control).not.toHaveBeenCalled();
+});

@@ -1,0 +1,77 @@
+import { request } from 'node:http';
+
+import { headerValues, type ConsoleRequest, type ConsoleResponse } from './console-http.ts';
+import { RelayStartupError } from './provider-relay.ts';
+
+export const workflowService = 'trogonai.workflow_management.v1alpha1.WorkflowManagementService';
+export const workflowPaths: ReadonlySet<string> = new Set(
+  ['ListWorkflows', 'SaveWorkflow', 'DeleteWorkflow', 'StartRun', 'ListRuns', 'GetRun', 'ControlRun'].map(
+    (method) => '/' + workflowService + '/' + method,
+  ),
+);
+
+export function workflowPort(value?: string) {
+  if (!value) return undefined;
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/?$/.exec(value);
+  if (!match || Number(match[1]) > 65535)
+    throw new RelayStartupError('Set TROGONAI_WORKFLOWS_UPSTREAM_URL to http://127.0.0.1:<port>.');
+  return Number(match[1]);
+}
+
+export async function forwardWorkflow(
+  req: ConsoleRequest,
+  res: ConsoleResponse,
+  port: number,
+  authorize: (tag: string) => Promise<string | 'changed' | undefined>,
+) {
+  if (req.method !== 'POST' || !workflowPaths.has(req.url ?? '')) return res.writeHead(404).end();
+  const tags = headerValues(req, 'trogonai-session');
+  if (tags?.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(tags[0])) return res.writeHead(401).end();
+  const headers: Record<string, string> = {};
+  for (const name of [
+    'origin',
+    'content-type',
+    'content-length',
+    'connect-protocol-version',
+    'connect-timeout-ms',
+    'traceparent',
+  ]) {
+    const values = headerValues(req, name);
+    if (!values) continue;
+    if (values.length !== 1) return res.writeHead(400).end();
+    headers[name] = values[0];
+  }
+  if (headers['content-type'] !== 'application/proto' || headers['connect-protocol-version'] !== '1')
+    return res.writeHead(415).end();
+  const authorization = await authorize(tags[0]);
+  if (res.destroyed) return;
+  if (authorization === 'changed') return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
+  if (!authorization) return res.writeHead(401).end();
+  const call = request({
+    host: '127.0.0.1',
+    port,
+    path: req.url,
+    method: 'POST',
+    headers: { ...headers, authorization },
+    agent: false,
+    signal: AbortSignal.timeout(75_000),
+  });
+  const fail = () => {
+    if (res.headersSent) res.destroy();
+    else res.writeHead(502).end();
+  };
+  req.once('error', () => call.destroy());
+  res.once('close', () => call.destroy());
+  call.once('error', fail);
+  call.once('response', (reply) => {
+    reply.once('error', fail);
+    const type = reply.headers['content-type']?.split(';')[0];
+    if (type !== 'application/proto' && type !== 'application/json') {
+      reply.resume();
+      return fail();
+    }
+    res.writeHead(reply.statusCode ?? 502, { 'Content-Type': type });
+    reply.pipe(res);
+  });
+  req.pipe(call);
+}
