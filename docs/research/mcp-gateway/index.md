@@ -7,6 +7,25 @@ this repository has already decided or still owes. Where a conclusion here
 differs from an accepted record in the [ADR index](../../adr/index.md), the
 ADR is authoritative.
 
+Read the [TrogonAI gateway gap assessment](./gaps.md) for implementation
+priorities and acceptance tests for the first managed route.
+
+The [publication proposal](./tool-publication.md) covers who can expose a
+reviewed tool. [Catalog drift](./catalog-drift.md) covers what happens when
+a provider changes it after admission.
+
+The [invocation policy](./invocation-policy.md) proposes how permissions
+combine. [Authorized discovery](./authorized-discovery.md) applies those
+checks to listings, search and pagination.
+
+[Runtime guardrails](./runtime-guardrails.md) cover which provider results
+may reach an agent. [Invocation audit](./invocation-audit.md) explains how
+to investigate a missing result without repeating an action.
+
+[Session recovery](./session-recovery.md) separates a lost transport from
+an interrupted provider action. The [failover cases](./failover-cases.md)
+describe evidence required across replicas.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
@@ -16,6 +35,7 @@ already captured in other corpora is linked rather than restated.
 
 ## Product dossiers
 
+- [PayPal MCP Gateway](./products/paypal-mcp-gateway.md)
 - [Uber MCP Gateway](./products/uber-mcp-gateway.md)
 - [LiteLLM MCP Gateway](./products/litellm-mcp-gateway.md)
 - [MCPFS](./products/mcpfs.md), shell discovery and invocation of MCP tools,
