@@ -265,6 +265,7 @@ fn execute_msg_field_names_match_go_json_tags() {
             task: ExecuteMsgTaskRef {
                 id: "t1".to_owned(),
                 version: 3,
+                origin: String::new(),
             },
         },
     };
@@ -275,6 +276,7 @@ fn execute_msg_field_names_match_go_json_tags() {
     assert!(v["data"].get("task").is_some());
     assert!(v["data"]["task"].get("id").is_some());
     assert!(v["data"]["task"].get("version").is_some());
+    assert!(v["data"]["task"].get("origin").is_none());
     // serverUrl is omitted when empty (omitempty).
     assert!(
         v["head"].get("serverUrl").is_none(),
@@ -283,7 +285,19 @@ fn execute_msg_field_names_match_go_json_tags() {
 }
 
 #[test]
-fn execute_msg_server_url_present_when_non_empty() {
+fn execute_msg_defaults_missing_server_url_and_task_origin_to_empty() {
+    let msg: ExecuteMsg = serde_json::from_value(json!({
+        "kind": "execute",
+        "head": {},
+        "data": { "task": { "id": "t1", "version": 1 } }
+    }))
+    .expect("legacy execute message with an empty head must decode");
+    assert!(msg.head.server_url.is_empty());
+    assert!(msg.data.task.origin.is_empty());
+}
+
+#[test]
+fn execute_msg_server_url_and_task_origin_present_when_non_empty() {
     let msg = ExecuteMsg {
         kind: "execute".to_owned(),
         head: ExecuteMsgHead {
@@ -293,11 +307,13 @@ fn execute_msg_server_url_present_when_non_empty() {
             task: ExecuteMsgTaskRef {
                 id: "t1".to_owned(),
                 version: 1,
+                origin: "my-origin".to_owned(),
             },
         },
     };
     let v: JsonValue = serde_json::to_value(&msg).unwrap();
     assert_eq!(v["head"]["serverUrl"], "http://localhost:8080");
+    assert_eq!(v["data"]["task"]["origin"], "my-origin");
 }
 
 // ---- 9. UnblockMsg field names ----

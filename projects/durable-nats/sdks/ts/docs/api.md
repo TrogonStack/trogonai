@@ -805,7 +805,7 @@ never starts a request. The result is one of `startup`, `healthy`,
 `active`, or `closed` with `reason`. See
 [docs/readiness.md](readiness.md).
 
-### `worker.retryAttempt(taskId: string): number`
+### `worker.retryAttempt(taskId: string, origin?: string): number`
 
 Application failures charged to `taskId`. It is `0` on the first execution and
 increments only when an application failure is charged. Transport failures,
@@ -814,6 +814,11 @@ engine advertises `task.retry_accounting.v1`, the value is the retained
 run-wide count from the latest acquire reply; otherwise it is the worker-local
 count and a replacement worker starts at `0`. Read
 `worker.retryAccountingMode()` for the accounting mode.
+
+With [workflow origins](worker.md#workflow-origins), the worker uses the
+active delivery's origin inside a handler. Outside a handler it derives the
+origin from the root ID. For a scheduled task, pass the owning scoped
+client's origin explicitly, as in `worker.retryAttempt(taskId, scoped.origin)`.
 
 ### `worker.retryAccountingMode(): "run-wide" | "worker-local"`
 
