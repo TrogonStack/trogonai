@@ -161,8 +161,10 @@ for lease limits and cancellation behavior.
 [Durable actor invocations](../README.md#submit-a-durable-actor-invocation)
 require `object.invoke.v1`. For a native NATS network use
 `ActorClient(network, name)` and `ActorWorker(network, name, initial_state)`.
-Child waits, ordered steering and inspection also require
-`object.coordination.v1`. Protected payloads are unsupported.
+Child waits, ordered steering and inspection also require `object.coordination.v1`.
+Protected payloads use the configured origin keyring for actor inputs, state,
+checkpoints, messages and results. Retained actor values remain readable after
+key rotation when the prior key is kept read-only.
 
 | Operation | Behavior |
 | --- | --- |
@@ -184,12 +186,13 @@ Child waits, ordered steering and inspection also require
 | `await ctx.checkpoint(progress)` | Save current state and progress in one commit. Await each checkpoint before issuing another. |
 
 An invocation ID is scoped to the origin, object name and key. Repeat a
-submission with the same ID, method, encoded input and attempt limit to
+submission with the same ID, method, input and attempt limit to
 recover after a lost reply. Changing those parameters raises
 `ActorInvocationConflictError`. The default input codec writes compact
 UTF-8 JSON with sorted keys and unpadded base64url. Retries from another
 language must preserve the encoded bytes, including numeric forms such as
-`1` and `1.0`.
+`1` and `1.0`. Protected submissions and messages compare authenticated
+logical inputs on conflict, including after key rotation.
 
 An `ActorInvocation` includes `name`, `key`, `invocation_id`, `method`, `input`,
 `sequence`, `attempt`, `max_attempts`, `checkpoint_index`, `progress`, `status`
