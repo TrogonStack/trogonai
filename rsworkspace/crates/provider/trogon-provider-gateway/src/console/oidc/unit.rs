@@ -1,59 +1,29 @@
 use super::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const CLIENT: &str = "console";
 
-fn claims(issuer: &str, now: u64) -> Value {
-    json!({
-        "iss": issuer,
-        "aud": CLIENT,
-        "sub": "person.example",
-        "nonce": "browser-nonce",
-        "iat": now,
-        "exp": now + 600
-    })
-}
-
 #[test]
-fn signed_claims_must_bind_the_login_to_the_expected_client_and_time_window() {
-    let issuer = "https://login.example";
+fn a_login_is_admitted_only_from_a_current_id_token() {
     let now = 1_000;
-    let issued_at = UNIX_EPOCH + Duration::from_secs(now);
-    let admits = |value: Value| {
-        serde_json::from_value::<LoginClaims>(value)
-            .is_ok_and(|claims| claims.deadline(issuer, CLIENT, "browser-nonce", issued_at).is_ok())
+    let admits = |issued_at: u64, expires_at: u64| {
+        let claims: IdTokenClaims = serde_json::from_value(json!({
+            "iss": "https://login.example",
+            "aud": CLIENT,
+            "sub": "person.example",
+            "nonce": "browser-nonce",
+            "iat": issued_at,
+            "exp": expires_at
+        }))
+        .unwrap();
+        login_deadline(&claims, UNIX_EPOCH + Duration::from_secs(now)).is_ok()
     };
-    let valid = claims(issuer, now);
-    assert!(admits(valid.clone()));
-    let mut multi = valid.clone();
-    multi["aud"] = json!([CLIENT, "other"]);
-    assert!(!admits(multi.clone()));
-    multi["azp"] = json!(CLIENT);
-    assert!(admits(multi.clone()));
-    multi["azp"] = json!("other");
-    assert!(!admits(multi));
-    for (field, value) in [
-        ("iss", json!("https://different.example")),
-        ("nonce", json!("another-login")),
-        ("aud", json!("other")),
-        ("aud", json!([])),
-        ("azp", json!("other")),
-        ("azp", Value::Null),
-        ("iat", json!(now + 1)),
-        ("iat", json!(now - 301)),
-        ("iat", json!(1.5)),
-        ("exp", json!(now)),
-        ("exp", json!(u64::MAX)),
-    ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
-        assert!(!admits(invalid), "{field}");
-    }
-    for field in ["iss", "aud", "sub", "nonce", "exp", "iat"] {
-        let mut invalid = valid.clone();
-        invalid.as_object_mut().unwrap().remove(field);
-        assert!(!admits(invalid), "{field}");
-    }
+    assert!(admits(now, now + 600));
+    assert!(admits(now - 300, now + 600));
+    assert!(!admits(now - 301, now + 600));
+    assert!(!admits(now + 1, now + 600));
+    assert!(!admits(now, now));
+    assert!(!admits(now, u64::MAX));
 }
 
 #[test]
@@ -74,13 +44,37 @@ fn oidc_urls_reject_credentials_queries_fragments_and_ambiguous_authorities() {
 
 #[test]
 fn console_oidc_configuration_projects_to_the_shared_dashboard_contract() {
-    let authentication =
-        Oidc::authentication_contract("https://login.example", CLIENT, "https://console.example").unwrap();
-    let json = serde_json::to_value(authentication).unwrap();
+    let origin = "https://console.example";
+    let config = direct_oidc_config("https://login.example/realms/team", "tenant-console", origin).unwrap();
+    let authentication = Oidc::authentication_contract(&config, origin).unwrap();
+    let json = serde_json::to_value(authentication.public_view()).unwrap();
     assert_eq!(json["kind"], "DashboardAuthentication");
     assert_eq!(json["spec"]["publicOrigin"], "https://console.example");
     assert_eq!(json["spec"]["session"]["kind"], "gateway");
     assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
-    assert!(json["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
-    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
+    let spec = &json["spec"]["methods"][0]["spec"];
+    assert_eq!(spec["issuer"], "https://login.example/realms/team");
+    assert_eq!(spec["clientId"], "tenant-console");
+    assert_eq!(spec["callbackPath"], "/auth/callback");
+    assert_eq!(spec["scopes"], json!(["openid"]));
+    assert!(spec.get("clientSecretRef").is_none());
+}
+
+#[test]
+fn console_rejects_incompatible_direct_oidc_settings_before_discovery() {
+    let origin = "https://console.example";
+    let callback = "https://console.example/auth/callback";
+    for (redirect, secret_file, scopes) in [
+        ("https://other.example/auth/callback", None, vec!["openid"]),
+        ("https://console.example/other", None, vec!["openid"]),
+        ("https://console.example/auth/callback?rd=/", None, vec!["openid"]),
+        (callback, Some("/client-secret".to_owned()), vec!["openid"]),
+        (callback, None, vec!["openid", "profile"]),
+    ] {
+        let config = DirectOidcConfig::try_new("https://login.example", CLIENT, redirect, secret_file, scopes).unwrap();
+        assert!(matches!(
+            Oidc::authentication_contract(&config, origin),
+            Err(OidcError::Configuration)
+        ));
+    }
 }

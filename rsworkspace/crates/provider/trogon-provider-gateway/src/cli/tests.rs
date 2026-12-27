@@ -114,19 +114,48 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         "--tenant",
         "account",
     ];
-    let direct = ["--client-id", "console"];
-    let proxy = ["--proxy-audience", "console-api"];
+    let direct = ["--auth-mode", "direct-oidc", "--client-id", "console"];
+    let proxy = ["--auth-mode", "trusted-proxy", "--proxy-audience", "console-api"];
+    let jwt = ["--auth-mode", "jwt-only", "--proxy-audience", "console-api"];
     assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
     assert!(Cli::try_parse_from(args).is_err());
     assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
-    assert!(matches!(
-        Cli::try_parse_from(args.into_iter().chain(direct)).unwrap().command,
-        Some(super::Command::ServeProviderConsole { port: 8081, client_id: Some(id), proxy_audience: None, .. }) if id == "console"
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(args.into_iter().chain(proxy)).unwrap().command,
-        Some(super::Command::ServeProviderConsole { client_id: None, proxy_audience: Some(aud), .. }) if aud == "console-api"
-    ));
+    let config = |flags: [&str; 4]| {
+        let cli = Cli::try_parse_from(args.into_iter().chain(flags)).unwrap();
+        let Some(super::Command::ServeProviderConsole {
+            origin,
+            issuer,
+            auth_mode,
+            client_id,
+            proxy_audience,
+            port: 8081,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected a Console command");
+        };
+        auth_mode.config(&origin, &issuer, client_id.as_deref(), proxy_audience.as_deref())
+    };
+    let direct = config(direct).unwrap();
+    assert!(direct.bearer().is_none());
+    let client = direct.as_direct_oidc().unwrap();
+    assert_eq!(client.client_id.as_str(), "console");
+    assert_eq!(client.redirect_uri.as_str(), "https://console.example/auth/callback");
+
+    let proxy = config(proxy).unwrap();
+    assert!(proxy.bearer().is_none());
+    assert_eq!(proxy.as_trusted_proxy().unwrap().audience.as_str(), "console-api");
+    assert_eq!(proxy.proxy_token_header(), Some("Authorization"));
+    assert!(proxy.trusts_proxy_peer("127.0.0.1".parse().unwrap()));
+    assert!(!proxy.trusts_proxy_peer("127.0.0.2".parse().unwrap()));
+
+    assert_eq!(
+        config(jwt).unwrap(),
+        trogon_oidc::AuthConfig::jwt_only("https://login.example", ["console-api"]).unwrap()
+    );
+    assert!(config(["--auth-mode", "jwt-only", "--proxy-audience", " "]).is_err());
+    assert!(config(["--auth-mode", "trusted-proxy", "--proxy-audience", " "]).is_err());
+    assert!(config(["--auth-mode", "direct-oidc", "--client-id", " "]).is_err());
 }
 
 #[test]
