@@ -86,6 +86,15 @@ transcript are separate reads. Changes between observations can be missed.
 Worker exit labels come from the demo supervisor. Lease expiry alone cannot
 identify which worker took over.
 
+## Inspect an agent team
+
+Use the [software factory](../sdks/ts/docs/software-factory.md) to watch
+assignments, checkpoints, publication receipts and worker loss across
+actors. Pause at an event, select a task and press **k** to arm a crash.
+Use **←** to reconstruct the board before the crash and **End** to return
+to live execution. The factory records each application boundary and checks
+its history against the final engine inboxes.
+
 ## Explain the wait
 
 `promises inspect` turns the same retained records into an actionable reason. It
