@@ -1,4 +1,4 @@
-import type { PublicAuthConfig } from '../features/provider-settings/auth-config.ts';
+import type { PublicAuthConfig } from '../lib/auth-config.ts';
 
 function validPort(port: string | undefined) {
   return Number(port) >= 1024 && Number(port) <= 65535;

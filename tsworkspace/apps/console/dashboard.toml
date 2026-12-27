@@ -1,5 +1,6 @@
 kind = "DashboardFeatures"
 
 [spec]
-# Start with "provider-settings" to enable the Console.
+# Enable "provider-settings", "board" or "workflows" on the hosted Console.
+# Workflows also requires TROGONAI_WORKFLOWS_UPSTREAM_URL on the server.
 enabled = []

@@ -334,6 +334,7 @@ function AuthenticationStatus({ state }: { state: 'loading' | 'error' | 'unavail
 }
 
 function DirectorySettings({ config, session }: { config: PublicAuthConfig; session?: VerifiedSession }) {
+  const features = useDashboardCapabilities();
   const identity = session?.identity;
   const directory = useDirectory(identity?.sessionTag);
   const sessionLogout = useConsoleSignOut();
@@ -354,6 +355,11 @@ function DirectorySettings({ config, session }: { config: PublicAuthConfig; sess
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
+          {features.has('workflows') && (
+            <a href="/workflows" className={buttonVariants({ variant: 'ghost' })}>
+              Workflows
+            </a>
+          )}
           {session ? (
             <>
               <bdi className="min-w-0 truncate text-sm">

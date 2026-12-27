@@ -33,6 +33,7 @@ import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
+import { forwardWorkflow, workflowPaths, workflowPort } from './workflow-gateway.ts';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
 const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
@@ -91,6 +92,7 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 // Route chunks are lazy, including settings, setup and the sample backend.
 const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
   board: ['src/board-console.tsx'],
+  workflows: ['src/board-console.tsx'],
   'provider-settings': ['src/features/provider-settings/provider-settings.tsx'],
   gateway: ['src/features/gateway-dashboard/gateway-dashboard.tsx'],
   setup: ['src/features/gateway-dashboard/account-launcher.tsx'],
@@ -122,12 +124,15 @@ function consoleScripts(dist: string, features: ReadonlySet<DashboardFeature>) {
   // The sample router splits each page into its own lazy chunk.
   if (features.has('sample-dashboard')) {
     for (const key of manifest['src/demo.tsx'].dynamicImports ?? []) {
-      if (key.startsWith('src/routes/')) visit(key);
+      if (key.startsWith('src/routes/') && !key.startsWith('src/routes/workflows')) visit(key);
     }
   }
   // Board routes are lazy and are only exposed when the Board feature is enabled.
   if (features.has('board')) {
     for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) visit(key);
+  }
+  if (features.has('workflows')) {
+    for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/workflows')) visit(key);
   }
   return { bootstrap, scripts };
 }
@@ -153,7 +158,10 @@ function settingsFiles(
     '<head>',
     '<head>' +
       (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
-      (compose ? signInMarker : ''),
+      (compose ? signInMarker : '') +
+      (proxy && features.has('workflows')
+        ? '<meta name="trogonai-modules" content="' + [...features].join(',') + '">'
+        : ''),
   );
   const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
@@ -225,6 +233,27 @@ async function proxySession(req: ConsoleRequest, port: number, tag: string): Pro
   if (reply.status === 200 && reply.headers.get('content-type')?.split(';', 1)[0] === 'application/json')
     return 'current';
   throw new Error('The relay did not check the session.');
+}
+
+async function relayCredential(req: ConsoleRequest, relayPort: number, origin: string) {
+  const cookie = requestCookie(req);
+  if (!cookie) return undefined;
+  const reply = await fetch('http://127.0.0.1:' + relayPort + '/internal/board-credential', {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: cookie },
+    signal: AbortSignal.timeout(5_000),
+    redirect: 'manual',
+  });
+  if (reply.status !== 200) {
+    await reply.body?.cancel();
+    if (reply.status === 401 || reply.status === 403) return undefined;
+    throw new Error('The relay did not release a credential.');
+  }
+  const body = await reply.text();
+  if (body.length > 16 * 1024) throw new Error('The relay credential is too large.');
+  const { token } = JSON.parse(body) as { token?: unknown };
+  if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return token;
+  throw new Error('The relay returned an unusable credential.');
 }
 
 function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
@@ -306,6 +335,7 @@ type Backend =
       relayPort: number;
       authMode?: ConsoleAuthMode;
       boardUpstream?: URL;
+      workflowUpstream?: string;
       boardTerminalUpstream?: URL;
       sandboxApiKey?: string;
     }
@@ -346,10 +376,12 @@ export function providerConsole(
   const boardConfigured = local
     ? compose && ('boardConfigured' in options ? options.boardConfigured === true : options.board !== undefined)
     : options.boardUpstream !== undefined || options.boardTerminalUpstream !== undefined;
+  const workflow = local ? undefined : workflowPort(options.workflowUpstream);
   const features = consoleFeatures(
     options.features ?? new Set<DashboardFeature>(),
     compose ? 'compose' : local ? 'local' : 'relay',
     boardConfigured,
+    workflow !== undefined,
   );
   const publishedFeatures = boardConfigured
     ? features
@@ -357,6 +389,8 @@ export function providerConsole(
   const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...publishedFeatures] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
   const boardPages = features.has('board');
+  const entry =
+    features.has('workflows') && !publishedFeatures.has('board') ? '/workflows' : boardPages ? '/boards' : undefined;
   const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
@@ -369,6 +403,7 @@ export function providerConsole(
             redirect: 'manual',
           }),
         );
+  const sameOrigin = consolePageRequest(origin);
   const board = local
     ? compose
       ? options.board
@@ -379,36 +414,14 @@ export function providerConsole(
           terminalUpstream: options.boardTerminalUpstream,
           credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
           sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
-          sessionToken: proxy
-            ? undefined
-            : async (req) => {
-                const cookie = requestCookie(req as ConsoleRequest);
-                if (!cookie) return undefined;
-                const reply = await fetch('http://127.0.0.1:' + options.relayPort + '/internal/board-credential', {
-                  method: 'POST',
-                  headers: { Origin: origin, Cookie: cookie },
-                  signal: AbortSignal.timeout(5_000),
-                  redirect: 'manual',
-                });
-                if (reply.status !== 200) {
-                  await reply.body?.cancel();
-                  if (reply.status === 401 || reply.status === 403) return undefined;
-                  throw new Error('The relay did not release a Board credential.');
-                }
-                const body = await reply.text();
-                if (body.length > 16 * 1024) throw new Error('The relay credential is too large.');
-                const { token } = JSON.parse(body) as { token?: unknown };
-                if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))
-                  return token;
-                throw new Error('The relay returned an unusable Board credential.');
-              },
+          sessionToken: proxy ? undefined : (req) => relayCredential(req, options.relayPort, origin),
           sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
           verifySession: async (req, tag) => {
             if (proxy) return proxySession(req as ConsoleRequest, options.relayPort, tag);
             const current = sessionTag(req as ConsoleRequest);
             return current === undefined ? 'signed-out' : current === tag ? 'current' : 'changed';
           },
-          sameOrigin: consolePageRequest(origin),
+          sameOrigin,
         })
       : undefined;
   const listener: ConsoleHandler = async (req, res) => {
@@ -423,6 +436,19 @@ export function providerConsole(
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
+    if (!local && workflow && features.has('workflows') && workflowPaths.has(target)) {
+      if (!sameOrigin(req as IncomingMessage)) return res.writeHead(403).end();
+      return forwardWorkflow(req, res, workflow, async (tag) => {
+        if (proxy) {
+          const state = await proxySession(req, options.relayPort, tag);
+          return state === 'current' ? proxyAuthorization(req) : state === 'changed' ? 'changed' : undefined;
+        }
+        if (!requestCookie(req)) return undefined;
+        if (sessionTag(req) !== tag) return 'changed';
+        const token = await relayCredential(req, options.relayPort, origin);
+        return token ? 'Bearer ' + token : undefined;
+      });
+    }
     if (board && isBoardRequest(target)) {
       if (local) {
         const status = (await session(req as ConsoleRequest)).status;
@@ -437,18 +463,19 @@ export function providerConsole(
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
     // Keep the local entry point on the same authenticated Console. Never forward a return URL.
-    if (read && path === '/' && (compose || boardPages)) {
-      return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : '/boards' }).end();
+    if (read && path === '/' && (compose || entry)) {
+      return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : entry }).end();
     }
     const feature = dashboardFeature(path) ?? (isBoardPath(path) ? 'board' : undefined);
-    // The relay always returns sign-in to Provider Settings, even when only Board is enabled.
-    if (read && boardPages && feature === 'provider-settings' && !features.has(feature)) {
-      return res.writeHead(303, { Location: '/boards' }).end();
+    // The relay returns sign-in to Provider Settings even when that page is disabled.
+    if (read && entry && feature === 'provider-settings' && !features.has(feature)) {
+      return res.writeHead(303, { Location: entry }).end();
     }
     if (feature && !features.has(feature)) return res.writeHead(404).end();
-    const dashboard = read && feature && feature !== 'provider-settings' && feature !== 'board';
-    const boardPage = boardPages && read && isBoardPath(path);
-    const file = read ? files.get(dashboard || boardPage ? '/provider-settings' : path) : undefined;
+    const dashboard =
+      read && feature && feature !== 'provider-settings' && feature !== 'board' && feature !== 'workflows';
+    const hostedPage = read && (feature === 'workflows' || (boardPages && isBoardPath(path)));
+    const file = read ? files.get(dashboard || hostedPage ? '/provider-settings' : path) : undefined;
     const listener = features.has('gateway') && path === gatewayPath;
     const capabilitiesRequest = path === capabilitiesPath;
     if (listener || capabilitiesRequest) {
