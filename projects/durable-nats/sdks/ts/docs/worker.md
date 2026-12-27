@@ -46,11 +46,18 @@ permissions. Append `.<version>` for a versioned registration. Reserve worker
 groups starting with `wg1-` and origins starting with `wf1-` for generated
 routes. Subject separation does not replace broker authorization.
 
-An execute message carries the task ID. The worker uses the part before
-the first dot as the root ID and routes acquisition, heartbeats, children
-and settlement to its origin. Use this mode for TypeScript roots and their
-dot-delimited descendants. The base origin still handles worker discovery
-and announcements. Versioned tasks in scoped origins can rely on the
+The worker uses `data.task.origin` from the execute message for acquisition,
+heartbeats, children and settlement. It tracks tasks separately by origin,
+so schedules in different origins can use the same promise ID.
+
+If an older engine omits the origin, the worker derives it from the part of
+the task ID before the first dot. This fallback works for TypeScript roots
+and their dot-delimited descendants. A schedule can generate an unrelated
+ID such as `report/1767225600000`. Use an engine that sends the origin
+before routing scheduled work through a shared worker.
+
+The base origin handles worker discovery and announcements.
+Versioned tasks in scoped origins can rely on the
 engine's periodic redispatch when a compatible worker comes online.
 Protected codecs are rejected because they bind to a fixed origin.
 

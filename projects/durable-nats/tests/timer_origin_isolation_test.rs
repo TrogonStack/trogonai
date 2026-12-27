@@ -85,6 +85,43 @@ fn task_timeout_registration_and_release_stay_inside_their_origin() {
 }
 
 #[test]
+fn scheduled_tasks_with_the_same_slash_id_carry_their_own_origin() {
+    for origin in ["first.origin", "second.origin"] {
+        let mut state = OriginState::new(origin);
+        request(
+            &mut state,
+            "schedule.create",
+            json!({
+                "id": "job", "cron": "* * * * *", "promiseId": "job/{{.timestamp}}",
+                "promiseTimeout": 60_000, "promiseTags": {"workflow:target": "nats://worker"}
+            }),
+        );
+
+        let timer = state.timeouts.pop().unwrap().message.unwrap();
+        let timeout: RawRequest = serde_json::from_str(timer.get()).unwrap();
+        assert_eq!(timeout.head.origin, origin);
+        assert!(dispatch(&mut state, &timeout, None, None, 60_000, false).is_none());
+
+        let occurrence = state.messages.pop().unwrap();
+        let create: RawRequest = serde_json::from_str(occurrence.message.get()).unwrap();
+        assert_eq!(create.kind, "promise.create");
+        assert_eq!(create.head.origin, origin);
+        let reply = dispatch(&mut state, &create, None, None, 60_000, false).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply).unwrap()["head"]["status"],
+            200
+        );
+
+        let delivery = state.messages.pop().unwrap();
+        assert_eq!(delivery.address, "nats://worker");
+        let execute: Value = serde_json::from_str(delivery.message.get()).unwrap();
+        assert_eq!(execute["kind"], "execute");
+        assert_eq!(execute["data"]["task"]["id"], "job/60000");
+        assert_eq!(execute["data"]["task"]["origin"], origin);
+    }
+}
+
+#[test]
 fn deleting_a_schedule_cannot_purge_another_origins_cron() {
     let mut first = OriginState::new("first.origin");
     let mut second = OriginState::new("second.origin");
