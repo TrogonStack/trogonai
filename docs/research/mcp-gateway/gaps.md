@@ -58,7 +58,9 @@ reviewable revision. See [draft ADR 0025](../../adr/0025-agent-definition-data-o
 
 ### Authorize the selected action again
 
-For an agent session, intersect current owner exposure, the admitted tool
+The [invocation policy proposal](./invocation-policy.md) explains how server
+access and connection permits combine. For an agent session, intersect
+current owner exposure, the admitted tool
 pins and live caller policy before returning names or schemas. Apply the
 same constraints to direct calls. Treat server restrictions as a ceiling
 that tool rules can narrow. Require the responder to enforce its own business
