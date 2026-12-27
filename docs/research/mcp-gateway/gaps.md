@@ -32,8 +32,8 @@ Expose the managed route only after the following checks pass together.
 ### Bind the caller before discovery
 
 Resolve [draft ADR 0087](../../adr/0087-mcp-acp-caller-identity-from-subject-and-edge-credential.md)
-for the HTTP listener and NATS responders. Decide how a long session renews
-caller credentials or closes on expiry. Carry the verified principal through
+for the HTTP listener and NATS responders. The [caller admission proposal](./caller-admission.md)
+spells out renewal, expiry and broker isolation. Carry the verified principal through
 broker permissions and the responder's authorization decision. Keep browser
 Origin validation separate from caller verification.
 
