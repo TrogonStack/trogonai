@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -94,44 +94,49 @@ it('uses direct sign-in by default and only allows a separate proxy listener wit
 
 it('launches the relay with exactly the selected login mode and public origin', () => {
   const bin = mkdtempSync(join(tmpdir(), 'console-relay-'));
+  const received = join(bin, 'arguments');
   try {
-    writeFileSync(join(bin, 'trogon-provider-gateway'), '#!/bin/sh\n[ "$*" = "$EXPECTED_ARGUMENTS" ]\n', {
-      mode: 0o700,
-    });
-    const run = (publicOrigin: string, modeArgs: string, options: Record<string, string>) =>
-      spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
+    writeFileSync(join(bin, 'trogon-provider-gateway'), `#!/bin/sh\nprintf %s "$*" > '${received}'\n`, { mode: 0o700 });
+    const launch = (options: NodeJS.ProcessEnv) => {
+      rmSync(received, { force: true });
+      const { status } = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
         env: {
           PATH: bin,
           OIDC_ISSUER: 'https://identity.example',
           TENANT_ACCOUNT: 'project',
           PROVIDER_OAUTH_POLICY: '/provider-policy',
           TROGONAI_PROVIDER_RELAY_PORT: '8316',
-          EXPECTED_ARGUMENTS:
-            'serve-provider-console --origin ' +
-            publicOrigin +
-            ' --issuer https://identity.example ' +
-            modeArgs +
-            ' --tenant project --provider-oauth /provider-policy --port 8316',
           ...options,
         },
-      }).status;
-    expect(run(origin, '--client-id console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
+      });
+      return { started: status === 0, args: existsSync(received) ? readFileSync(received, 'utf8') : undefined };
+    };
+    const launched = (publicOrigin: string, mode: string) => ({
+      started: true,
+      args:
+        `serve-provider-console --origin ${publicOrigin} --issuer https://identity.example ${mode}` +
+        ' --tenant project --provider-oauth /provider-policy --port 8316',
+    });
     const proxy = {
       TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
       VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
     };
-    expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, OIDC_PROXY_AUDIENCE: 'api' }),
-    ).toBe(0);
-    expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--client-id console', { ...proxy, OIDC_CLIENT_ID: 'console' }),
-    ).not.toBe(0);
+    expect(launch({ OIDC_CLIENT_ID: 'console' })).toEqual(
+      launched(origin, '--auth-mode direct-oidc --client-id console'),
+    );
+    expect(launch({ ...proxy, OIDC_PROXY_AUDIENCE: 'api' })).toEqual(
+      launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience api'),
+    );
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
-    expect(run(origin, '--client-id console', mixed)).not.toBe(0);
-    expect(run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, ...mixed })).not.toBe(0);
-    expect(
-      run(origin, '--client-id console', { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' }),
-    ).not.toBe(0);
+    for (const rejected of [
+      { ...proxy, OIDC_CLIENT_ID: 'console' },
+      mixed,
+      { ...proxy, ...mixed },
+      { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' },
+      { TROGONAI_CONSOLE_AUTH_MODE: 'jwt-only', OIDC_PROXY_AUDIENCE: 'api' },
+    ]) {
+      expect(launch(rejected)).toEqual({ started: false, args: undefined });
+    }
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }

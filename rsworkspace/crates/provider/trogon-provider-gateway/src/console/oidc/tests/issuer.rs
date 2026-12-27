@@ -8,6 +8,7 @@ use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 
@@ -39,6 +40,11 @@ pub(super) struct Issuer {
     pub(super) ca: String,
     pub(super) issuer: String,
     pub(super) signing_key: LazyLock<RsaPrivateKey>,
+    pub(super) key_id: &'static str,
+}
+
+pub(super) fn new_signing_key() -> LazyLock<RsaPrivateKey> {
+    LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap())
 }
 
 impl Issuer {
@@ -57,7 +63,8 @@ impl Issuer {
             acceptor: TlsAcceptor::from(Arc::new(tls)),
             ca: certified.cert.pem(),
             issuer: format!("https://{PROVIDER}:{}/oidc", addr.port()),
-            signing_key: LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap()),
+            signing_key: new_signing_key(),
+            key_id: "test",
         }
     }
 
@@ -107,6 +114,33 @@ impl Issuer {
         body
     }
 
+    /// Answers the requests of one login until it completes, and returns its token request.
+    pub(super) async fn answer_login<T>(
+        &self,
+        login: impl Future<Output = T>,
+        id_token: &str,
+        jwks: Value,
+    ) -> (T, Vec<u8>) {
+        let (pending, completed) = oneshot::channel::<()>();
+        tokio::join!(
+            async {
+                let result = login.await;
+                drop(pending);
+                result
+            },
+            async {
+                let tokens = json!({"access_token": "unused", "token_type": "Bearer", "id_token": id_token});
+                let body = self.respond("POST /oidc/token", "200 OK", tokens).await;
+                // A login can finish with cached keys or fetch a new set after rotation.
+                tokio::select! {
+                    _ = self.respond("GET /oidc/jwks", "200 OK", jwks) => {}
+                    _ = completed => {}
+                }
+                body
+            }
+        )
+    }
+
     pub(super) async fn operator(
         &self,
         tenant: &TenantAccount,
@@ -151,13 +185,9 @@ pub(super) async fn exchange(
     assert_eq!(params["code_challenge_method"], "S256");
     let (token, jwks, _) = issue(&params["nonce"]);
     let code = KeyPair::new_user().public_key();
-    let (result, body) = tokio::join!(console.finish(&headers, &code, &params["state"]), async {
-        let body = issuer
-            .respond("POST /oidc/token", "200 OK", json!({"id_token":token}))
-            .await;
-        issuer.respond("GET /oidc/jwks", "200 OK", jwks).await;
-        body
-    });
+    let (result, body) = issuer
+        .answer_login(console.finish(&headers, &code, &params["state"]), &token, jwks)
+        .await;
     let form: std::collections::BTreeMap<_, _> = url::form_urlencoded::parse(&body).collect();
     assert_eq!(form.len(), 5);
     assert_eq!(form["client_id"], CLIENT);
@@ -173,7 +203,7 @@ pub(super) async fn exchange(
 pub(super) fn signing_keys(issuer: &Issuer) -> Value {
     let key = &issuer.signing_key;
     json!({"keys": [{
-        "kid": "test", "kty": "RSA", "alg": "RS256", "use": "sig",
+        "kid": issuer.key_id, "kty": "RSA", "alg": "RS256", "use": "sig",
         "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
         "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
     }]})
@@ -182,7 +212,7 @@ pub(super) fn signing_keys(issuer: &Issuer) -> Value {
 pub(super) fn sign(issuer: &Issuer, body: &Value) -> String {
     let encoding = EncodingKey::from_rsa_der(issuer.signing_key.to_pkcs1_der().unwrap().as_bytes());
     let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some("test".into());
+    header.kid = Some(issuer.key_id.into());
     encode(&header, body, &encoding).unwrap()
 }
 

@@ -3,6 +3,14 @@
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+# Both release targets share this stage. Mount only the test so imports resolve inside the image.
+image="$(docker build --quiet --target base -f devops/docker/images/trogonai-console/Dockerfile .)"
+check=src/server/testing/verify-dashboard-build.ts
+docker run --rm --network=none --read-only \
+  --mount "type=bind,src=$PWD/tsworkspace/apps/console/$check,dst=/app/$check,readonly" \
+  --env TROGONAI_CONSOLE_TEST_DIST=/app/dist "$image" node "$check"
+
 pnpm --dir tsworkspace install --frozen-lockfile --ignore-scripts
 # The job turns task auto-install off, and turning it on would install every tool
 # in the repository config. Install only the ones the check pins on itself.

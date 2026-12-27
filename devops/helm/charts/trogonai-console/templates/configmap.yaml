@@ -6,6 +6,10 @@ metadata:
   labels:
     {{- include "trogonai-console.labels" . | nindent 4 }}
 data:
+  DASHBOARD_TOML: |
+    kind = "DashboardFeatures"
+    [spec]
+    enabled = ["provider-settings"{{ if .Values.console.board.upstreamUrl }}, "board"{{ end }}]
   VITE_PROVIDER_CONSOLE_ORIGIN: {{ include "trogonai-console.publicUrl" . | quote }}
   TROGONAI_CONSOLE_LISTEN_PORT: {{ .Values.console.listenPort | quote }}
   TROGONAI_PROVIDER_RELAY_PORT: {{ .Values.relay.port | quote }}
