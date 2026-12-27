@@ -12,7 +12,6 @@ mod support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use restart_disk::Disk;
@@ -166,7 +165,7 @@ async fn write_all(mode: PermissionMode, rules: &[PermissionRule]) -> anyhow::Re
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let exit = tokio::time::timeout(
-        Duration::from_secs(180),
+        support::HANG_GUARD,
         run_headless(
             support::required_component("trogonai-embed.wasm"),
             state,

@@ -15,6 +15,7 @@ pub mod command;
 pub mod context;
 pub mod execution_policy;
 pub mod failure;
+mod file_change;
 pub mod gateway;
 pub mod hook;
 pub mod host_tool_policy;
@@ -32,6 +33,7 @@ pub mod response_language;
 pub mod review;
 mod rule_decision;
 pub mod schema;
+mod script_command;
 pub mod session;
 pub mod tool;
 mod tool_spec;
@@ -52,6 +54,7 @@ pub use failure::{
     denial_reason, execution_error_message, execution_error_suggestion, is_access_denied, is_execution_failure,
     is_failure, is_permission_denied, is_review_held, permission_denial_reason,
 };
+pub use file_change::{ChangedPaths, FileChangeKind};
 pub use gateway::{ProviderReplayError, reasoning_wire_value, select_replay_parts};
 pub use hook::{
     AttentionKind, AttentionRequiredHandler, AttentionRequiredInput, CONTINUATION_PREFIX, DuplicateHandlerName,
@@ -104,11 +107,14 @@ pub use schema::{
     DESCRIPTION_MAX_BYTES, Fields, JsonType, Nullability, ObjectSchema, Property, PropertyValue, TRUNCATION_MARKER,
     capped_description, capped_schema_descriptions, is_single_required_object_union_field,
 };
+pub use script_command::{
+    CommandEnding, CommandRun, DEFAULT_SCRIPT_COMMAND_TIMEOUT, MAX_SCRIPT_COMMAND_TIMEOUT, ScriptCommand,
+};
 pub use session::{SessionRecord, SessionStore, SessionStoreError};
 pub use tool::{
     AdmittedToolInvocation, ApprovalPolicy, CommandCompatibility, FileMutationTool, FileRead, ModelContentKind,
-    ObservedEntry, PermissionTarget, RetainedContents, RetainedFileMutation, RetainedMutation, SelectedDynamicTool,
-    TargetEntries, TargetEntryKind, Tool, ToolContext, ToolDeadline, ToolError, ToolObservations, ToolOutcome,
-    ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding,
+    ObservedEntry, PermissionTarget, RetainedContents, RetainedFileMutation, RetainedMutation, ScriptCommands,
+    SelectedDynamicTool, TargetEntries, TargetEntryKind, Tool, ToolContext, ToolDeadline, ToolError, ToolObservations,
+    ToolOutcome, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding,
 };
 pub use trogonai_harness_types::ReadCoverage;

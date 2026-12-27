@@ -186,8 +186,8 @@ impl OutboxRecovery {
                     // A repair can fill only one bounded batch. Retry
                     // immediately after flushing so the next batch does not
                     // wait for the periodic sweep.
-                    let _ = flush_outbox(io, &mut cache, &origin, clock).await;
-                    retries.insert(origin, Retry::first(Instant::now()));
+                    let status = flush_outbox(io, &mut cache, &origin, clock).await;
+                    schedule_timer_repair_retry(&mut retries, origin, Instant::now(), status);
                     continue;
                 }
                 if flush_outbox(io, &mut cache, &origin, clock).await == OutboxStatus::Empty {
@@ -261,6 +261,28 @@ fn backoff(attempt: u32) -> Duration {
     OUTBOX_RETRY_BASE
         .saturating_mul(1u32 << attempt.min(16))
         .min(OUTBOX_RETRY_MAX)
+}
+
+fn schedule_timer_repair_retry(
+    retries: &mut HashMap<String, Retry>,
+    origin: String,
+    now: Instant,
+    status: OutboxStatus,
+) {
+    if status == OutboxStatus::Empty {
+        retries.insert(origin, Retry::first(now));
+        return;
+    }
+
+    match retries.get(&origin).and_then(|retry| retry.next(now)) {
+        Some(next) => {
+            retries.insert(origin, next);
+        }
+        None => {
+            tracing::warn!(origin = %origin, "timer repair outbox flush gave up; leaving it to the sweep");
+            retries.remove(&origin);
+        }
+    }
 }
 
 /// When the server holding the cluster's outbox sweep gives it up, in
@@ -642,6 +664,19 @@ mod tests {
             attempts += 1;
         }
         assert_eq!(attempts, OUTBOX_RETRY_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_stalled_timer_repair_flush_uses_backoff() {
+        let now = Instant::now();
+        let origin = "timer-repair".to_owned();
+        let mut retries = HashMap::from([(origin.clone(), Retry::first(now))]);
+
+        schedule_timer_repair_retry(&mut retries, origin.clone(), now, OutboxStatus::Stalled);
+
+        let retry = retries.get(&origin).unwrap();
+        assert_eq!(retry.attempt, 1);
+        assert_eq!(retry.due, now + OUTBOX_RETRY_BASE * 2);
     }
 
     #[test]

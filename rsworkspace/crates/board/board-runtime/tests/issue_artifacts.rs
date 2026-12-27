@@ -184,7 +184,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     let events = feed.read(BOARD, &owner.access, None, &filter, 10).await.unwrap();
     assert_eq!(events.len(), 1);
     assert!(
-        matches!(&events[0].event, board_runtime::feed::FeedPayload::Artifact { issue, number: 4, revision: 1, .. } if issue == id)
+        matches!(&events[0].event, board_runtime::feed::FeedPayload::Artifact { issue_id, number: 4, revision: 1, .. } if issue_id == id)
     );
     let remove = ArtifactRequest::Delete {
         number: 1,

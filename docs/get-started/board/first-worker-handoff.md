@@ -24,9 +24,9 @@ board() {
 
 ## Give the worker a question
 
-1. Open `/board` on your gateway, enter the board ID and your access token,
-   and select **Connect**.
-1. Select **New issue**. Set **Initial status** to **Todo**, **Title** to
+1. Open `/boards` in the [Console connected to your gateway](/how-to/board/deploy-the-console),
+   sign in, and open your board.
+1. Select **New issue**. Set **Status** to **Todo**, **Title** to
    `Verify the upgrade guide`, and **Channel** to `release/docs`. In
    **Description**, enter `Check that the guide includes a Rollback heading.`
 1. Select **Create issue**. Open the card in **Todo** and note its issue

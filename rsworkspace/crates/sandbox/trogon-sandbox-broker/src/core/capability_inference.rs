@@ -97,6 +97,15 @@ fn with_secret_bindings(
     requirements
 }
 
+/// A lease that opts into Agent Vault runtime bindings needs a worker whose egress proxy substitutes a sentinel for the
+/// real secret on the lease's behalf. A worker that advertises no secret substitution is not eligible, so the lease is
+/// refused with `NoWorkerSatisfiesCapabilities` instead of running without the binding.
+fn with_vault_binding(mut requirements: CapabilityRequirements) -> CapabilityRequirements {
+    requirements.needs_tls_intercept = CapabilityNeed::Required;
+    requirements.needs_secret_substitution = CapabilityNeed::Required;
+    requirements
+}
+
 fn with_fs_policy(mut requirements: CapabilityRequirements, policy: &FsPolicy) -> CapabilityRequirements {
     requirements.needs_fs_policy = need(requirements.needs_fs_policy.is_required() || !policy.is_empty());
     requirements
@@ -152,6 +161,7 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
         && !wants_persistent_runtime(spec)
         && !spec.no_ttl().is_unbounded()
         && !wants_named_tags(req)
+        && spec.vault_binding().is_none()
     {
         return req
             .required_capabilities
@@ -187,6 +197,9 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
         effective = with_fs_policy(effective, policy);
     }
     effective = with_secret_bindings(effective, secret_bindings);
+    if spec.vault_binding().is_some() {
+        effective = with_vault_binding(effective);
+    }
     effective = with_machine_size(effective, spec);
     effective = with_lease_lifetime(effective, req.ttl_seconds, spec.no_ttl());
     Some(effective)

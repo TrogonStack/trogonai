@@ -332,6 +332,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::Celesto, "celesto"),
         (ProviderKind::Virtax, "virtax"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
+        (ProviderKind::Wasmkernel, "wasmkernel"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {
@@ -510,4 +511,12 @@ fn lease_scoped_misc_subjects() {
     assert!(lease_released(&l).starts_with(LEASE_RELEASED_FILTER.trim_end_matches('>')));
     assert_eq!(snapshot_result_evidence(&l), "sandbox.evidence.01JTEST.snapshot-result");
     assert!(snapshot_result_evidence_filter().ends_with("snapshot-result"));
+}
+
+#[test]
+fn egress_runtime_environment_embeds_the_lease_id() {
+    assert_eq!(
+        egress_runtime_environment(&lease()),
+        "sandbox.egress.runtime_env.01JTEST"
+    );
 }

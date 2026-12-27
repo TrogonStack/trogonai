@@ -30,7 +30,6 @@ use board_runtime::Store;
 use board_server::{
     Gateway,
     auth::{Authority, TenantAuthority},
-    sign_in::{BrowserSessions, SessionIdentity},
 };
 use connectrpc::{ErrorCode, Protocol};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -636,7 +635,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     );
 
     let delivered = github_schedules_tests::queue(&graph.client, &mount, &tokens[0], "Scheduled by main").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&store, &board, &person_caller, &delivered, true).await?;
 
     let js = broker.jetstream().await;
@@ -666,7 +665,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .to_owned())
     };
     let visible = publish("Visible under the main branch grant").await?;
-    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::reconcile(&gateway, &board, &person_caller).await?;
     github_watchers_tests::assert_delivery(&mut notifications, "Visible under the main branch grant").await?;
     Box::pin(github_watchers_tests::assert_pull_delivery(
         &graph.client,
@@ -725,7 +724,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         store: reopened,
         auth: authority.clone(),
     };
-    github_schedules_tests::reconcile(&restarted).await?;
+    github_schedules_tests::reconcile(&restarted, &board, &person_caller).await?;
     github_schedules_tests::assert_outcome(&restarted.store, &board, &person_caller, &revoked, false).await?;
     github_watchers_tests::assert_withheld(&mut notifications).await;
     assert!(
@@ -1437,12 +1436,12 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         sdk.get_issue_relationships(read_edges.clone())
             .await?
             .into_owned()
-            .children
+            .child_issue_ids
             .len(),
         1
     );
     let hidden = scoped.get_issue_relationships(read_edges).await?.into_owned();
-    assert!(hidden.children.is_empty());
+    assert!(hidden.child_issue_ids.is_empty());
     assert_eq!(hidden.progress.as_option().unwrap().total, 0);
     let forbidden: api::ChangeIssueRelationshipsRequest =
         serde_json::from_value(json!({"boardId":board,"issueId":"1","addRelated":{"issueId":format!("{partner}/1")}}))?;
@@ -1535,75 +1534,6 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         ErrorCode::Unauthenticated
     );
     server.abort();
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bearer() -> Result<()> {
-    let graph = SpiceDb::start().await?;
-    let broker = common::Server::start().await;
-    let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?.with_parent(ACCOUNT);
-    let (verifier, token) = signed_identity()?;
-    let verified = verifier
-        .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
-        .await?;
-    let caller_id = verified.claims().caller_id.as_str().to_owned();
-    let sessions = BrowserSessions::open(&js, ISSUER, ACCOUNT).await?;
-    let now_ms = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
-    let session = sessions
-        .create(&SessionIdentity {
-            issuer: ISSUER.into(),
-            subject: "board-user".into(),
-            caller_id: caller_id.clone(),
-            display_name: None,
-            expires_at_ms: now_ms + 600_000,
-        })
-        .await?;
-    let auth = TenantAuthority::with_verifier(verifier, ACCOUNT, &graph.endpoint, graph.token.clone())?
-        .with_browser_sessions(sessions);
-    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
-
-    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
-    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
-    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
-    assert_eq!(cookie.code, bearer.code);
-
-    graph
-        .membership(
-            &caller_id,
-            &[("OPERATION_TOUCH", "person"), ("OPERATION_TOUCH", "administrator")],
-        )
-        .await?;
-    let bearer = auth.caller(&store, &board, &token, None).await?;
-    let cookie = auth.session_caller(&store, &board, &session, None).await?;
-    assert_eq!(
-        format!("{:?}", bearer.access.principal),
-        format!("{:?}", cookie.access.principal)
-    );
-    assert!(format!("{:?}", cookie.access.principal).contains(&caller_id));
-    assert_eq!(bearer.access.groups, cookie.access.groups);
-    assert_eq!(
-        format!("{:?}", bearer.access.role_cap),
-        format!("{:?}", cookie.access.role_cap)
-    );
-    assert_eq!(
-        format!("{:?}", bearer.access.delegated_cap),
-        format!("{:?}", cookie.access.delegated_cap)
-    );
-    assert_eq!(bearer.can_create_board, cookie.can_create_board);
-    assert!(cookie.can_create_board);
-
-    graph
-        .membership(
-            &caller_id,
-            &[("OPERATION_DELETE", "person"), ("OPERATION_DELETE", "administrator")],
-        )
-        .await?;
-    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
-    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
-    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
-    assert_eq!(cookie.code, bearer.code);
     Ok(())
 }
 

@@ -120,6 +120,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),

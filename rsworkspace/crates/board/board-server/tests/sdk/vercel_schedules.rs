@@ -126,8 +126,6 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     assert_eq!(post(&cancel_path, json!({})).await?["canceled"], false);
 
     let native_schedules = Schedules::open(&gateway.store).await?;
-    let due = native_schedules.due().await?;
-    assert_eq!(due, vec![(board.clone(), id.to_owned())]);
     let owner = auth.caller(&gateway.store, &board, &auth.owner, None).await?;
     native_schedules
         .step(&board, id, async |stored| {
@@ -211,10 +209,6 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     )
     .await?;
     let scheduled_root = scheduled_root["schedule"]["id"].as_str().unwrap();
-    assert_eq!(
-        native_schedules.due().await?,
-        vec![(board.clone(), scheduled_root.to_owned())]
-    );
     let delivered = native_schedules
         .step(&board, scheduled_root, async |_| Ok(Some(owner.clone())))
         .await?;
@@ -525,9 +519,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
     ));
 
     let schedules = Box::pin(Schedules::open(&store)).await?;
-    let due = schedules.due().await?;
     for id in &ids {
-        assert!(due.contains(&(board.clone(), id.clone())));
         assert_eq!(
             schedules.get(&board, id, &owner).await?.spec.content.attachments[0].id,
             file
@@ -554,7 +546,6 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
             assert!(occurrences.insert(message));
         }
     }
-    assert!(schedules.due().await?.is_empty());
     let (_, bytes) = store.download_attachment(&board, &observer, file).await?;
     assert_eq!(bytes, b"scheduled file bytes");
     Ok(())

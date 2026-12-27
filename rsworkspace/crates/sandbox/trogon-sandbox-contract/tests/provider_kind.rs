@@ -29,6 +29,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::Celesto, "celesto"),
         (ProviderKind::Virtax, "virtax"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
+        (ProviderKind::Wasmkernel, "wasmkernel"),
         (ProviderKind::Mock, "mock"),
     ];
     let mut unique = HashSet::new();
@@ -48,6 +49,9 @@ fn unsupported_provider_kinds_and_json_shapes_are_rejected() {
         ("\"k8s_Kicro_vm\"", Data),
         ("\"k8s_microvm\"", Data),
         ("\"kubevirt\"", Data),
+        ("\"wasm_kernel\"", Data),
+        ("\"wasm-kernel\"", Data),
+        ("\"WasmKernel\"", Data),
         ("\"unknown\"", Data),
         ("null", Syntax),
         ("true", Syntax),
@@ -166,19 +170,24 @@ fn virtax_is_available_only_as_an_explicit_full_vm_provider() {
 }
 
 #[test]
-fn wasmcloud_advertises_no_isolation_tier_for_placement() {
-    assert!(ProviderKind::Wasmcloud.isolation_tiers().is_empty());
-    for tier in [
-        IsolationTier::EmulatedVm,
-        IsolationTier::Container,
-        IsolationTier::Bwrap,
-        IsolationTier::UserSpaceKernel,
-        IsolationTier::MicroVm,
-        IsolationTier::FullVm,
-        IsolationTier::WasmMicroVm,
-    ] {
-        assert!(!tier.providers_supporting().contains(&ProviderKind::Wasmcloud));
-        assert!(!ProviderKind::Wasmcloud.supports_tier(tier));
+fn wasmcloud_and_wasmkernel_advertise_no_isolation_tier_for_placement() {
+    for provider in [ProviderKind::Wasmcloud, ProviderKind::Wasmkernel] {
+        assert!(provider.isolation_tiers().is_empty(), "{provider:?}");
+        for tier in [
+            IsolationTier::EmulatedVm,
+            IsolationTier::Container,
+            IsolationTier::Bwrap,
+            IsolationTier::UserSpaceKernel,
+            IsolationTier::MicroVm,
+            IsolationTier::FullVm,
+            IsolationTier::WasmMicroVm,
+        ] {
+            assert!(
+                !tier.providers_supporting().contains(&provider),
+                "{provider:?} {tier:?}"
+            );
+            assert!(!provider.supports_tier(tier), "{provider:?} {tier:?}");
+        }
     }
 }
 

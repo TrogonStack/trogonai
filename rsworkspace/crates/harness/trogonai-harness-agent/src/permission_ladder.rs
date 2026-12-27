@@ -207,10 +207,7 @@ impl CallPermission for TurnCallPermission<'_> {
         existence: &dyn trogonai_harness_tooling::call_target::DynamicToolCatalog,
         authority: Option<&ResolvedLiveToolAuthority>,
     ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
-        let judgement = self.judgement.judging_by(existence);
-        // A program's call has no assistant message of its own for a
-        // reviewer to be shown, so only a person can be asked about it.
-        self.decide_judged(&judgement, call, change, authority, None, None, None)
+        self.decide_nested_asking(call, change, existence, authority, None)
             .await
     }
 }
@@ -227,6 +224,24 @@ impl TurnCallPermission<'_> {
         prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
     ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
         self.decide_judged(self.judgement, call, change, authority, revalidation, review, prompt)
+            .await
+    }
+
+    /// Decides a call a running tool makes in turn, putting a change to a file
+    /// that needs a person to `prompt` with its difference, as
+    /// [`Self::decide_asking`] does for a direct one.
+    pub async fn decide_nested_asking<'grant>(
+        &'grant self,
+        call: &ToolCall,
+        change: &'grant CallChange,
+        existence: &dyn trogonai_harness_tooling::call_target::DynamicToolCatalog,
+        authority: Option<&ResolvedLiveToolAuthority>,
+        prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        let judgement = self.judgement.judging_by(existence);
+        // A program's call has no assistant message of its own for a
+        // reviewer to be shown, so only a person can be asked about it.
+        self.decide_judged(&judgement, call, change, authority, None, None, prompt)
             .await
     }
 

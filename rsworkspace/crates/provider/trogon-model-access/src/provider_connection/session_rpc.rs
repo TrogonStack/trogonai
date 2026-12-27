@@ -2,7 +2,7 @@
 //! selects the Session, driver and Wasm release. No request can name them.
 
 mod client;
-pub use client::{MessagesEndpoint, native_responses_model};
+pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
 mod storage;
 pub use storage::SessionStorage;
 
@@ -102,9 +102,10 @@ pub fn matches(request: &Request, response: &Response) -> bool {
         .model
         .split_once('/')
         .is_some_and(|(provider, model)| match provider {
-            "bedrock" => model == super::bedrock::MODEL,
+            "bedrock" => super::bedrock::is_supported_model(model),
             "anthropic" => super::messages::valid_model(model),
             "openai" => super::validator::is_dated_model(model),
+            "google-gemini" => super::google::valid_model(model),
             _ => false,
         });
     supported

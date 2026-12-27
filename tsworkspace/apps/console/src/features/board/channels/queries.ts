@@ -1,11 +1,12 @@
 import { clone, create, equals } from '@bufbuild/protobuf';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 
 import { useBoardClient } from '../context';
 import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { boardRestPath, useBoardRest } from '../rest';
+import { useTail } from '../tail';
 import type { ScheduleSpec } from './delivery';
 import { readExternalDelivery, type ExternalDelivery } from './external';
 import { activityKinds, workspaceKinds, type TaskStateFilter } from './model';
@@ -244,47 +245,24 @@ export function useCancelSchedule(boardId: string) {
   });
 }
 
-const maxDeadline = 2_147_483_647;
-
 // One Tail subscription refreshes every channels query and hands events to `onEvents`.
 // A dropped stream reconnects after a second and refreshes once, to catch up on missed changes.
 export function useBoardTail(
   boardId: string,
   options: { enabled: boolean; onEvents?: (events: board.Event[]) => void; retryMs?: number },
 ) {
-  const client = useBoardClient();
-  const queryClient = useQueryClient();
-  const onEvents = useRef(options.onEvents);
-  onEvents.current = options.onEvents;
-  const retryMs = options.retryMs ?? 1000;
-  useEffect(() => {
-    if (!options.enabled) return;
-    const controller = new AbortController();
-    const refresh = () => queryClient.invalidateQueries({ queryKey: boardKeys.slice(boardId, 'channels') });
-    void (async () => {
-      while (!controller.signal.aborted) {
-        try {
-          const stream = client.tail(
-            { boardId, filter: { kinds: workspaceKinds, includeBookkeeping: true } },
-            { signal: controller.signal, timeoutMs: maxDeadline },
-          );
-          let opened = false;
-          for await (const event of stream) {
-            if (!opened) {
-              opened = true;
-              void refresh();
-            }
-            onEvents.current?.([event]);
-            void refresh();
-          }
-        } catch {
-          // Reopening the tail also refreshes changes missed while disconnected.
-        }
-        if (controller.signal.aborted) return;
-        await new Promise((resolve) => setTimeout(resolve, retryMs));
-        if (!controller.signal.aborted) void refresh();
-      }
-    })();
-    return () => controller.abort();
-  }, [boardId, client, queryClient, options.enabled, retryMs]);
+  const invalidate = useChannelsInvalidation(boardId);
+  const refresh = () => void invalidate();
+  useTail(boardId, {
+    enabled: options.enabled,
+    kinds: workspaceKinds,
+    includeBookkeeping: true,
+    retryMs: options.retryMs,
+    onOpen: refresh,
+    onEvent: (event) => {
+      options.onEvents?.([event]);
+      refresh();
+    },
+    onReconnect: refresh,
+  });
 }

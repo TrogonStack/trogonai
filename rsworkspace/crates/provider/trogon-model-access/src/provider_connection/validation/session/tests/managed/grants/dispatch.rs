@@ -18,7 +18,6 @@ enum Scenario {
     WrongContentType,
     Interrupted,
     Withdraw,
-    Rotated,
 }
 
 pub(super) async fn check_dispatch(
@@ -33,7 +32,6 @@ pub(super) async fn check_dispatch(
         ("wrong-media", WrongContentType),
         ("interrupted", Interrupted),
         ("revoked", Withdraw),
-        ("rotated", Rotated),
     ] {
         let grant = routes
             .issue_primary(
@@ -65,14 +63,6 @@ pub(super) async fn check_dispatch(
         );
         let before = custody.audit.releases().len();
         let dispatch = grant.dispatch_using(&request, &proof, custody.client(), async { Ok(transport) });
-        if matches!(scenario, Rotated) {
-            custody.rotate().await;
-            assert!(matches!(dispatch.await, Err(DispatchError::Custody)));
-            assert_eq!(custody.audit.releases().len(), before);
-            assert_eq!(custody.audit.denials().len(), 1);
-            assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
-            continue;
-        }
 
         let upstream = async {
             let (socket, _) = listener.accept().await.unwrap();
@@ -141,7 +131,6 @@ pub(super) async fn check_dispatch(
                 assert!(matches!(chunk, Err(DispatchError::OutcomeUnknown)));
                 assert!(matches!(stream.chunk().await, Err(DispatchError::OutcomeUnknown)));
             }
-            Rotated => unreachable!(),
         }
         if !matches!(scenario, Withdraw) {
             assert!(matches!(

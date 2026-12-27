@@ -133,6 +133,9 @@ impl Assignments {
                 .is_some_and(|target| target.matches(self.runtime.guest())),
             "guest target does not match this worker"
         );
+        // Refused before the attempt is recorded or anything is launched, so a lease that asks for a runtime binding
+        // never runs without it.
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&dispatch.request.spec, &self.heartbeat().profile)?;
         self.ledger
             .dispatch(&identity, &dispatch.request.tenant, || async {
                 if self.signer.is_some() && identity.target.epoch.is_some() {
@@ -335,3 +338,5 @@ impl Assignments {
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod cpu_tests;
+#[cfg(test)]
+mod vault_binding_tests;

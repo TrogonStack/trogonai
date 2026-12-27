@@ -1,6 +1,5 @@
 //! An idle observation for a deployment with admission paused.
 use anyhow::{ensure, Context};
-use async_nats::jetstream::{kv::Store, stream::LastRawMessageErrorKind};
 use durable_nats::constants::{KV_BUCKET, STREAM_NAME, SUBJECT_PREFIX};
 use durable_nats::store::OriginState;
 use serde::Serialize;
@@ -79,19 +78,20 @@ impl Counts {
     }
 }
 
-// Clock probes, blob chunks and the sweep lease change even on a quiet server.
-// Only origin heads (one token, or origin.<digest>) can commit application work.
-async fn boundary(kv: &Store) -> anyhow::Result<[u64; 2]> {
-    let mut result = [0; 2];
-    for (slot, filter) in result.iter_mut().zip(["*", "origin.*"]) {
-        let subject = format!("{}{filter}", kv.prefix);
-        *slot = match kv.stream.get_last_raw_message_by_subject(&subject).await {
-            Ok(m) => m.sequence,
-            Err(e) if e.kind() == LastRawMessageErrorKind::NoMessageFound => 0,
-            Err(e) => return Err(e.into()),
-        };
-    }
-    Ok(result)
+fn observation_is_stable(
+    workflow_created_unchanged: bool,
+    workflow_sequence_unchanged: bool,
+    kv_created_unchanged: bool,
+    kv_sequence_unchanged: bool,
+) -> bool {
+    [
+        workflow_created_unchanged,
+        workflow_sequence_unchanged,
+        kv_created_unchanged,
+        kv_sequence_unchanged,
+    ]
+    .into_iter()
+    .all(|unchanged| unchanged)
 }
 
 pub async fn run(args: Args) -> anyhow::Result<()> {
@@ -111,7 +111,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 == format!("{SUBJECT_PREFIX}.{{{{partition({},1)}}}}", args.partitions),
         "partition count differs from workflow stream"
     );
-    let start = boundary(&kv).await?;
+    let kv_before = kv.stream.get_info().await?;
     let mut counts = Counts::default();
     durable_nats::inventory::scan(&kv, |state| counts.observe(state)).await?;
     for i in 0..args.partitions {
@@ -126,9 +126,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         counts.unacknowledged_requests += consumer.num_ack_pending;
     }
     let after = stream.get_info().await?;
-    let stable = before.created == after.created
-        && before.state.last_sequence == after.state.last_sequence
-        && start == boundary(&kv).await?;
+    let kv_after = kv.stream.get_info().await?;
+    let stable = observation_is_stable(
+        before.created == after.created,
+        before.state.last_sequence == after.state.last_sequence,
+        kv_before.created == kv_after.created,
+        kv_before.state.last_sequence == kv_after.state.last_sequence,
+    );
     println!(
         "{}",
         serde_json::json!({
@@ -136,4 +140,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         })
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::observation_is_stable;
+
+    #[test]
+    fn kv_write_between_reads_is_unstable() {
+        assert!(!observation_is_stable(true, true, true, false));
+        assert!(observation_is_stable(true, true, true, true));
+    }
 }

@@ -610,6 +610,44 @@ it('redirects the trusted proxy root only when Board is enabled', async () => {
   expect(relay).not.toHaveBeenCalled();
 });
 
+it.each(['oidc', 'trusted-proxy'] as const)(
+  'returns %s sign-in to the Board when Provider Settings is disabled',
+  async (authMode) => {
+    writeFileSync(
+      join(dist, '.vite', 'manifest.json'),
+      JSON.stringify({
+        'index.html': { file: 'assets/index-test.js' },
+        'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+        'src/board-console.tsx': { file: 'assets/board-console-test.js' },
+        'src/demo.tsx': { file: 'assets/demo-test.js' },
+      }),
+    );
+    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+    const call = client(
+      await listen(
+        providerConsole({
+          features: new Set(['board']),
+          dist,
+          origin,
+          relayPort: await listen(relay),
+          authMode,
+          boardUpstream: new URL('http://127.0.0.1:1'),
+        }),
+      ),
+      origin,
+    );
+    for (const method of ['GET', 'HEAD']) {
+      for (const path of ['/provider-settings', '/provider-settings/', '/provider-settings?return_to=//other.test']) {
+        expect(await call(method, path)).toMatchObject({ status: 303, headers: { location: '/boards' }, text: '' });
+      }
+      expect((await call(method, '/boards')).status).toBe(200);
+    }
+    expect((await call('POST', '/provider-settings', { origin })).status).toBe(404);
+    expect((await call('GET', '/assets/settings-test.js')).status).toBe(404);
+    expect(relay).not.toHaveBeenCalled();
+  },
+);
+
 it('checks proxy sessions at the Rust relay before serving private settings code', async () => {
   const seen = vi.fn();
   let status = 200;

@@ -47,7 +47,7 @@ async fn dropping_a_public_mcp_call_disposes_abandoned_guest_work() -> anyhow::R
     abandoned.list_tools().await?;
 
     let mut call = Box::pin(abandoned.call_tool(call("elicit")));
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::select! {
             () = callbacks.entered.notified() => Ok(()),
             result = &mut call => anyhow::bail!("call must reach the paused callback: {result:?}"),
@@ -111,10 +111,10 @@ async fn dropping_a_canonical_hook_dispatch_retires_its_parked_guest() -> anyhow
     let waker = std::task::Waker::from(wake.clone());
     let mut context = std::task::Context::from_waker(&waker);
     assert!(std::future::Future::poll(parked.as_mut(), &mut context).is_pending());
-    tokio::time::timeout(Duration::from_secs(5), wake.0.notified()).await?;
+    tokio::time::timeout(crate::support::HANG_GUARD, wake.0.notified()).await?;
     assert!(std::future::Future::poll(parked.as_mut(), &mut context).is_pending());
     drop(parked);
-    match tokio::time::timeout(Duration::from_secs(5), runtime.run_pre_tool_use(guard("probe"))).await? {
+    match tokio::time::timeout(crate::support::HANG_GUARD, runtime.run_pre_tool_use(guard("probe"))).await? {
         Err(native_hook::MutationDispatchError::HandlerFailed { message, .. }) => {
             assert_eq!(message, "hook instance failed previously");
         }
@@ -150,7 +150,7 @@ async fn initial_provider_cancellation(trigger: &str) -> anyhow::Result<()> {
     )?;
     let started = std::time::Instant::now();
     let mut stream = component.stream_request(request(trigger))?;
-    let terminal = tokio::time::timeout(Duration::from_secs(5), stream.next()).await?;
+    let terminal = tokio::time::timeout(crate::support::HANG_GUARD, stream.next()).await?;
     assert!(
         matches!(
             &terminal,

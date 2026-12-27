@@ -6,9 +6,13 @@ fn rejects_empty_schedule_id() {
 }
 
 #[test]
-fn accepts_the_object_id_and_the_bare_uuid() {
+fn only_a_recorded_id_may_be_a_bare_uuid() {
+    let bare = "0198fa2f6d0a7b1a8cf9f762e73a1c13";
     let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c13").unwrap();
-    assert_eq!(ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c13").unwrap(), id);
+    assert_eq!(ScheduleId::from_recorded(bare).unwrap(), id);
+    assert!(ScheduleId::parse(bare).is_err());
+    assert!(bare.parse::<ScheduleId>().is_err());
+    assert!(serde_json::from_str::<ScheduleId>(&format!("\"{bare}\"")).is_err());
 }
 
 #[test]

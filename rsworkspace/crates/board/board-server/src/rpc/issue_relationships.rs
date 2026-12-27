@@ -62,13 +62,13 @@ fn output(result: IssueRelationships) -> api::IssueRelationships {
             })
             .collect(),
         issue_id: result.issue_id,
-        related: result.related,
+        related_issue_ids: result.related,
         parent_issue_id: result.parent,
-        children: result.children,
-        blocks: result.blocks,
-        blocked_by: result.blocked_by,
-        duplicate_of: result.duplicate_of,
-        duplicates: result.duplicates,
+        child_issue_ids: result.children,
+        blocks_issue_ids: result.blocks,
+        blocked_by_issue_ids: result.blocked_by,
+        duplicate_of_issue_id: result.duplicate_of,
+        duplicate_issue_ids: result.duplicates,
         progress: Some(api::IssueProgress {
             total: result.progress.total,
             completed: result.progress.completed,
@@ -106,20 +106,30 @@ impl Gateway {
         let action = match req.action.ok_or_else(|| invalid("relationship action is required"))? {
             Action::SetParent(v) => RelationshipAction::SetParent {
                 parent: v.parent_issue_id,
-                before: v.before,
+                before: v.before_issue_id,
             },
             Action::RemoveParent(_) => RelationshipAction::RemoveParent,
             Action::AddRelated(v) => RelationshipAction::AddRelated { issue_id: v.issue_id },
             Action::RemoveRelated(v) => RelationshipAction::RemoveRelated { issue_id: v.issue_id },
             Action::ReorderChild(v) => RelationshipAction::ReorderChild {
-                child: v.child,
-                before: v.before,
+                child: v.child_issue_id,
+                before: v.before_issue_id,
             },
-            Action::AddBlockedBy(v) => RelationshipAction::AddBlockedBy { blocker: v.blocker },
-            Action::RemoveBlockedBy(v) => RelationshipAction::RemoveBlockedBy { blocker: v.blocker },
-            Action::AddBlocks(v) => RelationshipAction::AddBlocks { blocked: v.blocked },
-            Action::RemoveBlocks(v) => RelationshipAction::RemoveBlocks { blocked: v.blocked },
-            Action::MarkDuplicate(v) => RelationshipAction::MarkDuplicate { canonical: v.canonical },
+            Action::AddBlockedBy(v) => RelationshipAction::AddBlockedBy {
+                blocker: v.blocker_issue_id,
+            },
+            Action::RemoveBlockedBy(v) => RelationshipAction::RemoveBlockedBy {
+                blocker: v.blocker_issue_id,
+            },
+            Action::AddBlocks(v) => RelationshipAction::AddBlocks {
+                blocked: v.blocked_issue_id,
+            },
+            Action::RemoveBlocks(v) => RelationshipAction::RemoveBlocks {
+                blocked: v.blocked_issue_id,
+            },
+            Action::MarkDuplicate(v) => RelationshipAction::MarkDuplicate {
+                canonical: v.canonical_issue_id,
+            },
             Action::UnmarkDuplicate(_) => RelationshipAction::UnmarkDuplicate,
         };
         let relationships = self

@@ -28,6 +28,8 @@ pub enum Agent37ProviderError {
     SandboxId(#[from] SandboxIdError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
     #[error("the guest capture wrapper exited with code {0}")]
     GuestCaptureFailed(i32),
     #[error("lease already active or worker full")]

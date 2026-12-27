@@ -240,7 +240,7 @@ async fn interrupted_prompt(disk: &Disk) -> anyhow::Result<(String, RecoveryChec
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         guest.run_concurrent(async |_| pending.notified().await),
     )
     .await??;
@@ -450,7 +450,7 @@ fn frames(output: &MemoryOutputPipe) -> anyhow::Result<Vec<serde_json::Value>> {
 }
 
 async fn response(input: &Input, output: &MemoryOutputPipe, id: &str) -> anyhow::Result<serde_json::Value> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             let frames = frames(output)?;
             if let Some(frame) = frames.iter().find(|frame| frame["id"] == id) {
@@ -538,6 +538,6 @@ async fn continue_core(
         input.close();
         Ok::<_, anyhow::Error>(())
     };
-    tokio::time::timeout(Duration::from_secs(30), async { tokio::try_join!(run, client) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, client) }).await??;
     frames(&output)
 }

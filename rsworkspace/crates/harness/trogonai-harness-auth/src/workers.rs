@@ -105,44 +105,6 @@ pub enum InventoryRefreshResult {
     Failed(InventoryRefreshAction),
 }
 
-/// Whether prompt-credential refresh should run or could start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromptCredentialRefreshStart {
-    /// Nothing refreshable is selected.
-    NotNeeded,
-    /// A worker is running the refresh now.
-    Started,
-    /// Another refresh is already in flight.
-    Pending,
-    /// Spawning the worker failed.
-    Failed,
-}
-
-/// What a prompt-credential refresh poll finds.
-#[derive(Debug)]
-pub enum PromptCredentialRefreshPoll {
-    /// No refresh was started or the last result was taken.
-    Idle,
-    /// The worker has not finished yet.
-    Pending,
-    /// A renewed credential is ready to adopt.
-    Ready(SelectedCredential),
-    /// Renewal failed or nothing usable came back.
-    Failed {
-        /// The source that was being refreshed.
-        source: CredentialSource,
-        /// Why renewal did not produce a credential.
-        error: CredentialError,
-    },
-}
-
-impl PromptCredentialRefreshPoll {
-    /// Drops a ready credential when the poll value is discarded.
-    pub fn clear(&mut self) {
-        *self = Self::Idle;
-    }
-}
-
 /// Why provider preparation is running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderPreparationIntent {
@@ -264,7 +226,6 @@ pub async fn detect_source_inventory(
 #[derive(Default)]
 pub struct AuthWorkers {
     provider_preparation: Option<ProviderPreparationHandle>,
-    prompt_credential_refresh: Option<PromptCredentialRefreshHandle>,
     inventory_refresh: Option<InventoryRefreshHandle>,
 }
 
@@ -273,10 +234,6 @@ impl std::fmt::Debug for AuthWorkers {
         formatter
             .debug_struct("AuthWorkers")
             .field("provider_preparation_pending", &self.provider_preparation.is_some())
-            .field(
-                "prompt_credential_refresh_pending",
-                &self.prompt_credential_refresh.is_some(),
-            )
             .field("inventory_refresh_pending", &self.inventory_refresh.is_some())
             .finish()
     }
@@ -303,7 +260,6 @@ impl AuthWorkers {
         if self.provider_preparation.is_some() {
             return ProviderPreparationStart::InProgress;
         }
-        self.cancel_prompt_credential_refresh();
         match BackgroundTask::spawn(work) {
             Ok(task) => {
                 self.provider_preparation = Some(ProviderPreparationHandle { task });
@@ -384,65 +340,10 @@ impl AuthWorkers {
             handle.task.join().unwrap_or(Err(CredentialError::StorageUnavailable)),
         ))
     }
-
-    /// Starts renewing the credential in use before a prompt, when needed.
-    pub fn begin_prompt_credential_refresh<F>(&mut self, work: F) -> PromptCredentialRefreshStart
-    where
-        F: FnOnce(CancelToken) -> Result<Option<SelectedCredential>, CredentialError> + Send + 'static,
-    {
-        if cfg!(target_arch = "wasm32") {
-            return PromptCredentialRefreshStart::NotNeeded;
-        }
-        if self.prompt_credential_refresh.is_some() {
-            return PromptCredentialRefreshStart::Pending;
-        }
-        match BackgroundTask::spawn(work) {
-            Ok(task) => {
-                self.prompt_credential_refresh = Some(PromptCredentialRefreshHandle { task });
-                PromptCredentialRefreshStart::Started
-            }
-            Err(_) => PromptCredentialRefreshStart::Failed,
-        }
-    }
-
-    /// Polls the prompt-credential refresh worker.
-    pub fn poll_prompt_credential_refresh(&mut self, source: CredentialSource) -> PromptCredentialRefreshPoll {
-        let Some(handle) = self.prompt_credential_refresh.as_ref() else {
-            return PromptCredentialRefreshPoll::Idle;
-        };
-        if !handle.task.is_done() {
-            return PromptCredentialRefreshPoll::Pending;
-        }
-        let handle = self.prompt_credential_refresh.take().expect("still present");
-        match handle.task.join() {
-            Ok(Ok(Some(credential))) => PromptCredentialRefreshPoll::Ready(credential),
-            Ok(Ok(None)) => PromptCredentialRefreshPoll::Failed {
-                source,
-                error: CredentialError::StorageUnavailable,
-            },
-            Ok(Err(error)) => PromptCredentialRefreshPoll::Failed { source, error },
-            Err(_) => PromptCredentialRefreshPoll::Failed {
-                source,
-                error: CredentialError::StorageUnavailable,
-            },
-        }
-    }
-
-    /// Cancels and joins an in-flight prompt-credential refresh.
-    pub fn cancel_prompt_credential_refresh(&mut self) {
-        if let Some(handle) = self.prompt_credential_refresh.take() {
-            handle.task.cancel();
-            let _ = handle.task.join();
-        }
-    }
 }
 
 struct ProviderPreparationHandle {
     task: BackgroundTask<ProviderPreparationResult>,
-}
-
-struct PromptCredentialRefreshHandle {
-    task: BackgroundTask<Result<Option<SelectedCredential>, CredentialError>>,
 }
 
 struct InventoryRefreshHandle {

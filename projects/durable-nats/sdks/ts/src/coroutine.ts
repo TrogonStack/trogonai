@@ -122,6 +122,7 @@ import {
 } from "./compensation.js";
 import { validateWorkflowInput } from "./definition.js";
 import type { ReplayCall, ReplayCallKind, StoredOutcome } from "./replay.js";
+import { isPromiseRecord } from "./reply.js";
 
 // ---------------------------------------------------------------------------
 // Effect discriminated union: what the Context methods yield.
@@ -450,76 +451,102 @@ export async function loadJournal(
 ): Promise<Journal> {
   const ids = new Set<string>();
   let batch = true;
-  for (let seq = 0; ; seq++) {
-    const ordinary = `${parentId}.${seq}`;
-    let hit = false;
-    for (const id of [ordinary, `${parentId}.d${seq}`]) {
+  let complete = false;
+  for (let seq = 0; ; ) {
+    let hit: string | undefined;
+    let pageLength = 0;
+    for (const id of [`${parentId}.${seq}`, `${parentId}.d${seq}`]) {
+      let page: PromisePage | undefined;
       try {
-        if (!cache.has(id)) {
-          let page: DurablePromise[] | undefined;
-          if (batch && id === ordinary) {
-            try {
-              page = await fetchJournalPage(network, parentId, seq);
-            } catch (err) {
-              // Older Connect servers reject the unknown journalLimit field.
-              if (statusOf(err) !== 400) throw err;
-              batch = false;
-            }
+        const cached = cache.get(id);
+        if (cached) {
+          page = { promise: cached };
+        } else if (batch) {
+          try {
+            page = await fetchPromisePageStrict(id, network, JOURNAL_LIMIT);
+          } catch (err) {
+            // Older Connect servers reject the unknown journalLimit field.
+            if (statusOf(err) !== 400) throw err;
+            batch = false;
+            page = await fetchPromisePageStrict(id, network);
           }
-          if (!page) {
-            const child = await fetchPromiseStrict(id, network);
-            if (!child) continue;
-            if (child.id !== id) throw new Error("unexpected journal child ID");
-            page = [child];
-          }
-          for (const child of page) codec?.validateTags?.(child.tags);
-          for (const child of page) cache.set(child.id, child);
+        } else {
+          page = await fetchPromisePageStrict(id, network);
         }
-        ids.add(id);
-        hit = true;
-        break;
       } catch (err) {
-        if (isNotFound(err)) continue;
         if (isUnrecognizedReply(err) || isProtectionError(err)) throw err;
         if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
         throw new JournalLoadError(id, err);
       }
+      if (page) {
+        const { promise, journalTail: tail = [] } = page;
+        if (!promise || !isPromiseRecord(promise) || promise.id !== id ||
+            !Array.isArray(tail) || tail.length >= JOURNAL_LIMIT) {
+          throw new JournalLoadError(id, new Error("invalid journal page"));
+        }
+        for (const [offset, child] of tail.entries()) {
+          const expected = seq + offset + 1;
+          if (!isPromiseRecord(child) ||
+              (child.id !== `${parentId}.${expected}` && child.id !== `${parentId}.d${expected}`)) {
+            throw new JournalLoadError(id, new Error(`invalid journal child at position ${expected}`));
+          }
+        }
+        // Validate the entire page before exposing any of it to replay.
+        const children = [promise, ...tail];
+        try {
+          for (const child of children) codec?.validateTags?.(child.tags);
+        } catch (err) {
+          if (isProtectionError(err)) throw err;
+          throw new JournalLoadError(id, err);
+        }
+        // Older servers can trim the tail to fit a broker limit but leave the flag set.
+        complete = page.journalComplete === true && tail.length > 0;
+        pageLength = tail.length;
+        for (const child of children) {
+          cache.set(child.id, child);
+          ids.add(child.id);
+        }
+        hit = id;
+        break;
+      }
     }
-    if (!hit) return { length: ids.size, ids };
+    if (!hit) break;
+    if (complete) break;
+    seq += 1 + pageLength;
   }
+  return { length: ids.size, ids };
 }
 
-async function fetchJournalPage(network: Network, parentId: string, seq: number): Promise<DurablePromise[]> {
-  const data = { id: `${parentId}.${seq}`, journalLimit: JOURNAL_LIMIT };
-  const reply = await network.send<typeof data, { promise: DurablePromise; journalTail?: DurablePromise[] }>({
-    kind: "promise.get",
-    head: { corrId: "", version: "" },
-    data,
-  });
-  const { promise, journalTail = [] } = reply.data;
-  if (!Array.isArray(journalTail) || journalTail.length >= JOURNAL_LIMIT) {
-    throw new Error("invalid journal page length");
-  }
-  const page = [promise, ...journalTail];
-  if (!page.every((child, offset) => child?.id === `${parentId}.${seq + offset}`)) {
-    throw new Error("nonconsecutive journal response");
-  }
-  return page;
+interface PromisePage {
+  promise?: DurablePromise;
+  journalTail?: DurablePromise[];
+  journalComplete?: boolean;
 }
 
-async function fetchPromiseStrict(id: string, network: Network): Promise<DurablePromise | undefined> {
-  const getEnv: RequestEnvelope<{ id: string }> = {
+async function fetchPromisePageStrict(
+  id: string,
+  network: Network,
+  journalLimit?: number,
+): Promise<PromisePage | undefined> {
+  const getEnv: RequestEnvelope<{ id: string; journalLimit?: number }> = {
     kind: "promise.get",
     head: { corrId: "", version: "" },
-    data: { id },
+    data: journalLimit === undefined ? { id } : { id, journalLimit },
   };
   try {
-    const resp = await network.send<{ id: string }, { promise: DurablePromise }>(getEnv);
-    return resp.data.promise;
+    const resp = await network.send<
+      { id: string; journalLimit?: number },
+      { promise: DurablePromise; journalTail?: DurablePromise[]; journalComplete?: boolean }
+    >(getEnv);
+    return resp.data;
   } catch (err) {
     if (isNotFound(err)) return undefined;
     throw err;
   }
+}
+
+async function fetchPromiseStrict(id: string, network: Network): Promise<DurablePromise | undefined> {
+  return (await fetchPromisePageStrict(id, network))?.promise;
 }
 
 async function createMarker(

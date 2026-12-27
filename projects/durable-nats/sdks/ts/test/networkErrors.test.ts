@@ -38,6 +38,19 @@ async function sendError(net: { send: NatsNetwork["send"] }): Promise<unknown> {
 }
 
 describe("NatsNetwork error classification", () => {
+  it("classifies malformed journal tails as unrecognized replies", async () => {
+    const promise = { id: "p1", state: "pending" };
+    for (const journalTail of [null, {}, [null], [promise, null], [{ id: "p2" }]]) {
+      const net = natsNetwork(replyingWith(JSON.stringify({
+        kind: "promise.get", head: { corrId: "c", status: 200, version: "" },
+        data: { promise, journalTail, journalComplete: true },
+      })));
+      await expect(net.send(env("promise.get"))).rejects.toMatchObject({
+        name: "UnrecognizedReplyError", transport: "nats", reason: "malformed_body",
+      });
+    }
+  });
+
   it("accepts the empty debug.tick result only for a tick", async () => {
     const send = (kind: string, data: unknown) => {
       const net = natsNetwork(replyingWith(JSON.stringify({

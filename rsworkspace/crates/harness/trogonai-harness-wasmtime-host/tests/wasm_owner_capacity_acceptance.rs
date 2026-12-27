@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+mod support;
+
 #[path = "support/owner_context.rs"]
 mod owner_context_tests;
 

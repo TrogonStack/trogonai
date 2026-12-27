@@ -1,11 +1,14 @@
 //! Local implementation of the actor inbox, ordered with live object turns.
 use super::{err, ok, LocalState};
 use crate::canonical::MAX_SAFE_INTEGER;
-use crate::objects::ActorStatus;
+use crate::objects::{ActorAddress, ActorStatus};
 use crate::wire::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::collections::HashMap;
+
+mod coordination;
+use coordination::Steering;
 
 const KIND: &str = "object.invoke";
 
@@ -33,6 +36,24 @@ enum Action {
         max_attempts: Option<u32>,
     },
     Get {},
+    Inspect {
+        after_sequence: Option<u32>,
+        limit: Option<u32>,
+    },
+    WaitChild {
+        turn_token: String,
+        target_name: String,
+        target_key: String,
+        child_invocation_id: String,
+    },
+    EnqueueInstruction {
+        turn_token: Option<String>,
+        instruction_id: String,
+        instruction: Value,
+    },
+    ReadSteering {
+        turn_token: String,
+    },
     Cancel {},
     Suspend {
         turn_token: Option<String>,
@@ -65,6 +86,7 @@ enum Action {
     Checkpoint {
         turn_token: String,
         checkpoint_index: u32,
+        ack_steering_through: Option<u32>,
         state: Value,
         progress: Value,
         #[serde(default)]
@@ -73,6 +95,7 @@ enum Action {
     Complete {
         turn_token: String,
         checkpoint_index: u32,
+        ack_steering_through: Option<u32>,
         state: Value,
         result: Value,
         #[serde(default)]
@@ -108,6 +131,63 @@ fn message_valid(message: &ActorMessage) -> bool {
         && payload(&message.payload)
 }
 
+fn message_key(origin: &str, id: &str) -> String {
+    json!([origin, id]).to_string()
+}
+
+impl ActorMessage {
+    fn intent(&self, name: &str, key: &str) -> Json {
+        let mut payload = self.payload.clone();
+        payload.headers = payload.headers.filter(|headers| !headers.is_empty());
+        json!({
+            "messageId": self.message_id,
+            "sourceName": name,
+            "sourceKey": key,
+            "targetName": self.target_name,
+            "targetKey": self.target_key,
+            "payload": payload,
+        })
+    }
+}
+
+impl Action {
+    fn recipient_conflict(&self, local: &LocalState, origin: &str) -> bool {
+        let conflicts = |name: &str, key: &str, id: &str, payload: &Value| {
+            let address = json!([origin, name, key]).to_string();
+            local
+                .actors
+                .get(&address)
+                .and_then(|inbox| inbox.entries.iter().find(|e| e.record.invocation_id == id))
+                .is_some_and(|entry| {
+                    entry.record.method != "message"
+                        || entry.record.input.data != payload.data
+                        || entry.record.input.headers.as_ref()
+                            != payload.headers.as_ref().filter(|h| !h.is_empty())
+                })
+        };
+        match self {
+            Self::Send {
+                target_name,
+                target_key,
+                message_id,
+                payload,
+                ..
+            } => conflicts(target_name, target_key, message_id, payload),
+            Self::Checkpoint { messages, .. } | Self::Complete { messages, .. } => {
+                messages.iter().any(|message| {
+                    conflicts(
+                        &message.target_name,
+                        &message.target_key,
+                        &message.message_id,
+                        &message.payload,
+                    )
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Request {
     fn valid(&self) -> bool {
         if !identifier(&self.name) {
@@ -118,6 +198,11 @@ impl Request {
                 && self.invocation_id.is_none()
                 && identifier(method)
                 && (1000..=300_000).contains(lease_ms);
+        }
+        if let Action::Inspect { limit, .. } = &self.action {
+            return self.key.as_deref().is_some_and(identifier)
+                && self.invocation_id.is_none()
+                && (1..=100).contains(&limit.unwrap_or(50));
         }
         if !self.key.as_deref().is_some_and(identifier)
             || !self.invocation_id.as_deref().is_some_and(identifier)
@@ -135,6 +220,27 @@ impl Request {
                     && (1..=100).contains(&max_attempts.unwrap_or(3))
             }
             Action::Get {} | Action::Cancel {} => true,
+            Action::WaitChild {
+                turn_token,
+                target_name,
+                target_key,
+                child_invocation_id,
+            } => {
+                identifier(turn_token)
+                    && identifier(target_name)
+                    && identifier(target_key)
+                    && identifier(child_invocation_id)
+            }
+            Action::ReadSteering { turn_token } => identifier(turn_token),
+            Action::EnqueueInstruction {
+                turn_token,
+                instruction_id,
+                instruction,
+            } => {
+                turn_token.as_deref().is_none_or(identifier)
+                    && identifier(instruction_id)
+                    && payload(instruction)
+            }
             Action::Suspend {
                 turn_token,
                 wait_id,
@@ -188,7 +294,7 @@ impl Request {
                     && messages.iter().all(message_valid)
             }
             Action::Fail { turn_token, .. } => identifier(turn_token),
-            Action::Claim { .. } => unreachable!(),
+            Action::Claim { .. } | Action::Inspect { .. } => unreachable!(),
         }
     }
 }
@@ -214,12 +320,16 @@ struct Record {
     wait_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     steering: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child: Option<ActorAddress>,
 }
 
 #[derive(Clone, Serialize)]
 struct Lease {
     token: String,
     expires_at: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    read_through: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -230,6 +340,14 @@ struct Entry {
     attempt_ended: bool,
     // Only a claim exposes the value. Keep it until the worker commits progress.
     resume_value: Option<Value>,
+    #[serde(skip_serializing_if = "Steering::unused")]
+    instructions: Steering,
+    #[serde(skip_serializing_if = "is_zero")]
+    lease_expirations: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Entry {
@@ -272,6 +390,7 @@ impl Inbox {
                 .as_ref()
                 .is_some_and(|lease| lease.expires_at <= now)
             {
+                entry.lease_expirations += 1;
                 entry.fail(true);
             }
         }
@@ -340,6 +459,7 @@ fn claim(
     entry.attempt_ended = false;
     entry.lease = Some(Lease {
         token: token.clone(),
+        read_through: 0,
         expires_at: now.saturating_add(lease_ms.into()),
     });
     let mut reply = json!(entry.record);
@@ -371,12 +491,48 @@ pub(super) fn invoke(
         invocation_id,
         action,
     } = request;
+    coordination::wake_ready(local);
     if let Action::Claim { method, lease_ms } = action {
         return claim(local, origin, corr_id, &name, &method, lease_ms, now);
     }
     let key = key.expect("validated key");
-    let id = invocation_id.expect("validated invocation id");
     let address = json!([origin, name, key]).to_string();
+    if let Action::Inspect {
+        after_sequence,
+        limit,
+    } = action
+    {
+        return coordination::inspect(
+            local.actors.get(&address),
+            corr_id,
+            &name,
+            &key,
+            after_sequence.unwrap_or(0),
+            limit.unwrap_or(50),
+        );
+    }
+    let id = invocation_id.expect("validated invocation id");
+    if let Action::WaitChild {
+        turn_token,
+        target_name,
+        target_key,
+        child_invocation_id,
+    } = action
+    {
+        return coordination::wait(
+            local,
+            corr_id,
+            origin,
+            &address,
+            &id,
+            &turn_token,
+            ActorAddress {
+                name: target_name,
+                key: target_key,
+                invocation_id: child_invocation_id,
+            },
+        );
+    }
     let conflict = |code: &str| err(KIND, corr_id, 409, code);
     if let Action::Submit {
         method,
@@ -384,12 +540,21 @@ pub(super) fn invoke(
         max_attempts,
     } = action
     {
+        input.headers = input.headers.filter(|headers| !headers.is_empty());
+        if let Some(intent) = local.actor_messages.get(&message_key(origin, &id)) {
+            if method != "message"
+                || intent["targetName"] != name
+                || intent["targetKey"] != key
+                || intent["payload"] != json!(input)
+            {
+                return conflict("recipient_conflict");
+            }
+        }
         let inbox = local.actors.entry(address).or_insert_with(|| Inbox {
             origin: origin.to_owned(),
             entries: vec![],
         });
         let max_attempts = max_attempts.unwrap_or(3);
-        input.headers = input.headers.filter(|headers| !headers.is_empty());
         if let Some(old) = inbox.entries.iter().find(|e| e.record.invocation_id == id) {
             if old.record.method != method
                 || old.record.input.data != input.data
@@ -418,6 +583,7 @@ pub(super) fn invoke(
             result: None,
             wait_id: None,
             steering: None,
+            child: None,
         };
         let reply = ok(KIND, corr_id, json!(record));
         inbox.entries.push(Entry {
@@ -426,8 +592,13 @@ pub(super) fn invoke(
             lease: None,
             attempt_ended: false,
             resume_value: None,
+            instructions: Steering::default(),
+            lease_expirations: 0,
         });
         return reply;
+    }
+    if action.recipient_conflict(local, origin) {
+        return conflict("recipient_conflict");
     }
     let Some(entry) = local.actors.get_mut(&address).and_then(|inbox| {
         inbox
@@ -442,6 +613,7 @@ pub(super) fn invoke(
         Action::Cancel {} => {
             if !entry.record.status.is_terminal() {
                 entry.record.status = ActorStatus::Cancelled;
+                entry.record.child = None;
                 entry.record.wait_id = None;
                 entry.resume_value = None;
                 entry.lease = None;
@@ -481,6 +653,37 @@ pub(super) fn invoke(
                 entry.resume_value = value;
             }
         }
+        Action::EnqueueInstruction {
+            turn_token,
+            instruction_id,
+            instruction,
+        } => {
+            if turn_token
+                .as_deref()
+                .is_some_and(|token| !entry.owns(token))
+            {
+                return conflict("turn_lost");
+            }
+            if let Err(code) = entry.instructions.enqueue(
+                instruction_id,
+                instruction,
+                entry.record.status.is_terminal(),
+            ) {
+                return conflict(code);
+            }
+        }
+        Action::ReadSteering { turn_token } => {
+            let Some(lease) = entry
+                .lease
+                .as_mut()
+                .filter(|lease| lease.token == turn_token)
+            else {
+                return conflict("turn_lost");
+            };
+            let mut record = json!(entry.record);
+            record["instructions"] = entry.instructions.read(&mut lease.read_through);
+            return ok(KIND, corr_id, record);
+        }
         Action::Steer {
             turn_token,
             instruction,
@@ -509,23 +712,20 @@ pub(super) fn invoke(
             {
                 return conflict("turn_lost");
             }
-            let intent = json!({
-                "messageId": message_id,
-                "sourceName": name,
-                "sourceKey": key,
-                "targetName": target_name,
-                "targetKey": target_key,
-                "payload": payload,
-            });
-            if let Some(existing) = local.actor_messages.get(&message_id) {
-                if existing["targetName"] != intent["targetName"]
-                    || existing["targetKey"] != intent["targetKey"]
-                    || existing["payload"] != intent["payload"]
-                {
+            let id = message_key(origin, &message_id);
+            let intent = ActorMessage {
+                message_id,
+                target_name,
+                target_key,
+                payload,
+            }
+            .intent(&name, &key);
+            if let Some(existing) = local.actor_messages.get(&id) {
+                if existing != &intent {
                     return conflict("message_conflict");
                 }
             } else {
-                local.actor_messages.insert(message_id, intent);
+                local.actor_messages.insert(id, intent);
             }
         }
         Action::Renew {
@@ -554,6 +754,7 @@ pub(super) fn invoke(
         Action::Checkpoint {
             ref turn_token,
             checkpoint_index,
+            ack_steering_through,
             ref state,
             ref messages,
             ..
@@ -561,12 +762,27 @@ pub(super) fn invoke(
         | Action::Complete {
             ref turn_token,
             checkpoint_index,
+            ack_steering_through,
             ref state,
             ref messages,
             ..
         } => {
             if !entry.owns(turn_token) || entry.record.checkpoint_index != checkpoint_index {
                 return conflict("turn_lost");
+            }
+            let read = entry.lease.as_ref().expect("current lease").read_through;
+            let Some(prefix) = entry.instructions.prefix(ack_steering_through, read) else {
+                return conflict("invalid_ack");
+            };
+            if matches!(action, Action::Complete { .. })
+                && entry.instructions.unacknowledged(prefix)
+            {
+                if ack_steering_through.is_none() {
+                    return conflict("steering_pending");
+                }
+                entry.record.status = ActorStatus::Queued;
+                entry.lease = None;
+                return ok(KIND, corr_id, json!(entry.record));
             }
             if local
                 .objects
@@ -580,33 +796,21 @@ pub(super) fn invoke(
             }
             let mut intents = HashMap::new();
             for message in messages {
-                let intent = json!({
-                    "messageId": message.message_id,
-                    "sourceName": name,
-                    "sourceKey": key,
-                    "targetName": message.target_name,
-                    "targetKey": message.target_key,
-                    "payload": message.payload,
-                });
-                if let Some(existing) = local
-                    .actor_messages
-                    .get(&message.message_id)
-                    .or_else(|| intents.get(&message.message_id))
-                {
-                    if existing["targetName"] != intent["targetName"]
-                        || existing["targetKey"] != intent["targetKey"]
-                        || existing["payload"] != intent["payload"]
-                    {
+                let id = message_key(origin, &message.message_id);
+                let intent = message.intent(&name, &key);
+                if let Some(existing) = local.actor_messages.get(&id).or_else(|| intents.get(&id)) {
+                    if existing != &intent {
                         return conflict("message_conflict");
                     }
                 } else {
-                    intents.insert(message.message_id.clone(), intent);
+                    intents.insert(id, intent);
                 }
             }
             let is_checkpoint = matches!(&action, Action::Checkpoint { .. });
             if is_checkpoint && checkpoint_index == u32::MAX {
                 return conflict("checkpoint_exhausted");
             }
+            entry.instructions.acknowledge(prefix);
             for (message_id, intent) in intents {
                 local.actor_messages.entry(message_id).or_insert(intent);
             }
@@ -630,7 +834,10 @@ pub(super) fn invoke(
             object.version += 1;
             object.state = state.clone();
         }
-        Action::Submit { .. } | Action::Claim { .. } => unreachable!(),
+        Action::Submit { .. }
+        | Action::Claim { .. }
+        | Action::Inspect { .. }
+        | Action::WaitChild { .. } => unreachable!(),
     }
     ok(KIND, corr_id, json!(entry.record))
 }

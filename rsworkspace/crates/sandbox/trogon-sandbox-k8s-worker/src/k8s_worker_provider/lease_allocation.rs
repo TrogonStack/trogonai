@@ -86,6 +86,7 @@ impl K8sWorkerProvider {
     ) -> Result<ProviderLease, K8sWorkerError> {
         reject_unsupported_privileged(&req.spec, &profile())?;
         reject_unsupported_guest(&req.spec, inner.guest())?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&req.spec, &profile())?;
         ensure_policy_enforceable(req.spec.network_policy())?;
         let policy = effective_policy(req.spec.network_policy());
         if let SandboxImage::Snapshot { reference, .. } = &req.spec.image()

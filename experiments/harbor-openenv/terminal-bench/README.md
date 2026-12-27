@@ -101,7 +101,8 @@ reads the suite from each `run.json` and downloads it if the cache lacks it.
 The trial name keeps the task name cut to 28 characters, as OpenEnv writes it.
 
 `summarize.py results/<name>` works on these rows as it does on the real-repo
-ones. The real-repo exclusion list does not apply to Terminal-Bench tasks.
+ones, including the old-pass/new-fail regression list for every arm pair. The
+real-repo exclusion list does not apply to Terminal-Bench tasks.
 
 ## Compare runs
 

@@ -47,6 +47,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_c
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 mod signed_request_tests;
+mod storage_redirect_tests;
 mod workload_revalidation_tests;
 
 use super::*;
@@ -533,9 +534,9 @@ fn live_connection() -> LiveConnection {
         configuration_digest: digest(),
         lifecycle: ConnectionLifecycle::Active,
         authorization_generation: 1,
-        credential_roles: vec![CredentialRoleName {
+        authentication: LiveHttpAuthentication::Credentialed(vec![CredentialRoleName {
             value: "access".to_owned(),
-        }],
+        }]),
         granted_scopes: vec![ProviderScope {
             value: "read".to_owned(),
         }],
@@ -1222,13 +1223,7 @@ async fn revalidation_rechecks_live_permit_and_generation() {
     let invocation = InvocationId {
         value: "invocation-1".to_owned(),
     };
-    let request = RevalidationRequest::for_test(
-        TENANT.to_owned(),
-        grant_ref(),
-        invocation.clone(),
-        binding.binding_id().clone(),
-        1,
-    );
+    let request = RevalidationRequest::new(TENANT.to_owned(), invocation.clone(), &binding);
     let valid = valid_adapter();
     let authority = valid.revalidate(request.clone()).await.expect("revalidate");
     assert_eq!(authority.authorization_generation(), 1);
@@ -1268,33 +1263,17 @@ async fn revalidation_enforces_request_restrictions_when_facts_are_available() {
         FakeConnections(Ok(Some(live_connection()))),
         FakeAudit::default(),
     );
-    let request = RevalidationRequest::for_test(
-        TENANT.to_owned(),
-        grant_ref(),
-        invocation.clone(),
-        binding.binding_id().clone(),
-        1,
-    )
-    .with_request_facts(Some(HttpRequestFacts::new(
-        "POST",
-        "https://relay.example.invalid/v1/connection-proxy/issues",
-    )));
+    let request = RevalidationRequest::new(TENANT.to_owned(), invocation.clone(), &binding).with_request_facts(Some(
+        HttpRequestFacts::new("POST", "https://relay.example.invalid/v1/connection-proxy/issues"),
+    ));
     assert_eq!(
         adapter.revalidate(request).await.unwrap_err(),
         IngressAdmissionError::NotPermitted
     );
 
-    let request = RevalidationRequest::for_test(
-        TENANT.to_owned(),
-        grant_ref(),
-        invocation,
-        binding.binding_id().clone(),
-        1,
-    )
-    .with_request_facts(Some(HttpRequestFacts::new(
-        "GET",
-        "https://relay.example.invalid/v1/connection-proxy/issues",
-    )));
+    let request = RevalidationRequest::new(TENANT.to_owned(), invocation, &binding).with_request_facts(Some(
+        HttpRequestFacts::new("GET", "https://relay.example.invalid/v1/connection-proxy/issues"),
+    ));
     assert_eq!(
         adapter
             .revalidate(request)
@@ -1580,7 +1559,7 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
         FakeConnections(Ok(Some(live_connection()))),
         audit.clone(),
     );
-    let binding = AdmittedHttpBinding::new(proxy_binding(), grant.clone(), 1)
+    let binding = AdmittedHttpBinding::new_file_import(proxy_binding(), grant.clone(), 1)
         .expect("binding")
         .with_grant_expiry(2_000);
     let invocation = InvocationId {
@@ -1671,7 +1650,7 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
                 FakeConnections(Ok(Some(connection))),
                 FakeAudit::default(),
             );
-            let binding = AdmittedHttpBinding::new(proxy_binding(), grant.clone(), 1)
+            let binding = AdmittedHttpBinding::new_file_import(proxy_binding(), grant.clone(), 1)
                 .expect("binding")
                 .with_grant_expiry(2_000);
             let invocation = InvocationId {
@@ -1772,7 +1751,7 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
         FakeConnections(Ok(Some(person_owned_connection(Some("person-1"))))),
         FakeAudit::default(),
     );
-    let binding = AdmittedHttpBinding::new(proxy_binding(), grant.clone(), 1)
+    let binding = AdmittedHttpBinding::new_file_import(proxy_binding(), grant.clone(), 1)
         .expect("binding")
         .with_grant_expiry(2_000);
     let invocation = InvocationId {

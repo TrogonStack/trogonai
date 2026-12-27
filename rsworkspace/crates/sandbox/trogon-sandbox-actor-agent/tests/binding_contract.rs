@@ -41,3 +41,14 @@ fn a_bind_request_omits_defaulted_fields_on_the_wire() -> Result<(), Box<dyn Err
     assert_eq!(serde_json::from_value::<BindLeaseRequest>(wire)?, request);
     Ok(())
 }
+
+#[test]
+fn a_bind_request_naming_a_vault_key_is_recognised_by_key_only() -> Result<(), Box<dyn Error>> {
+    let plain: BindLeaseRequest = serde_json::from_value(json!({"lease_id": "01J0", "env": {"PATH": "/bin"}}))?;
+    assert_eq!(plain.requested_vault_binding_key(), None);
+    for key in ["TROGON_VAULT_SESSION_ID", "TROGON_VAULT_INJECT_HOSTS"] {
+        let request: BindLeaseRequest = serde_json::from_value(json!({"lease_id": "01J0", "env": {key: ""}}))?;
+        assert_eq!(request.requested_vault_binding_key(), Some(key));
+    }
+    Ok(())
+}

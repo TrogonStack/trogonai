@@ -20,6 +20,14 @@ pub fn validate_nats_request_head(origin: &str, corr_id: &str, version: &str) ->
     Ok(())
 }
 
+/// Custom validator: the archive reference is written only by the engine.
+pub fn no_archive_reference(tags: &crate::protocol::Tags) -> Result<(), ValidationError> {
+    if tags.contains_key(crate::constants::TAG_ARCHIVE) {
+        return Err(ValidationError::new("no_archive_reference"));
+    }
+    Ok(())
+}
+
 /// Custom validator: rejects strings containing null bytes.
 pub fn no_null_bytes_str(value: &str) -> Result<(), ValidationError> {
     if value.contains('\x00') {
