@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin};
+use std::{future::Future, net::SocketAddr, pin::Pin};
 
 use axum::{Router, extract::Request, http::StatusCode, response::IntoResponse, routing::get};
 use futures_util::Stream;
@@ -106,7 +106,8 @@ impl RpcListener {
             self.drain();
             return Ok(());
         }
-        axum::serve(socket, self.router())
+        let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
+        axum::serve(socket, app)
             .with_graceful_shutdown(async move {
                 shutdown.await;
                 self.drain();

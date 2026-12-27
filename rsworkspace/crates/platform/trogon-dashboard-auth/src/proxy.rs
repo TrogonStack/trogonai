@@ -86,11 +86,14 @@ fn settings(config: &DashboardAuthentication) -> Result<&OidcJwtSpec, ProxyError
     let [method] = config.spec.methods.as_slice() else {
         return Err(ProxyError::Configuration);
     };
-    let AuthenticationMechanism::TrustedProxy(proxy) = &method.mechanism else {
-        return Err(ProxyError::Configuration);
-    };
-    let ProxyProof::OidcJwt(jwt) = &proxy.token.proof;
-    Ok(jwt)
+    match &method.mechanism {
+        AuthenticationMechanism::TrustedProxy(proxy) => {
+            let ProxyProof::OidcJwt(jwt) = &proxy.token.proof;
+            Ok(jwt)
+        }
+        AuthenticationMechanism::JwtOnly(jwt) => Ok(jwt),
+        AuthenticationMechanism::Oidc(_) => Err(ProxyError::Configuration),
+    }
 }
 
 impl TrustedProxy {

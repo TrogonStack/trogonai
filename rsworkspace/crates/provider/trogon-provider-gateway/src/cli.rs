@@ -3,6 +3,44 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
+use trogon_oidc::{AuthConfig, TokenHeader};
+use trogon_provider_gateway::console_identity::direct_oidc_config;
+
+use crate::console::ConsoleError;
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
+pub(crate) enum ConsoleAuthMode {
+    /// The Console owns the browser authorization-code session.
+    DirectOidc,
+    /// An ingress owns the browser session and forwards a bearer JWT.
+    TrustedProxy,
+    /// The Console accepts a bearer JWT on every request and creates no session.
+    JwtOnly,
+}
+
+impl ConsoleAuthMode {
+    pub(crate) fn config(
+        self,
+        origin: &str,
+        issuer: &str,
+        client_id: Option<&str>,
+        proxy_audience: Option<&str>,
+    ) -> Result<AuthConfig, ConsoleError> {
+        match (self, client_id, proxy_audience) {
+            (Self::DirectOidc, Some(client), None) => direct_oidc_config(issuer, client, origin)
+                .map(AuthConfig::from)
+                .map_err(|_| ConsoleError::Configuration),
+            (Self::TrustedProxy, None, Some(audience)) => {
+                AuthConfig::trusted_proxy(issuer, audience, TokenHeader::Authorization.as_str(), ["127.0.0.1/32"])
+                    .map_err(|_| ConsoleError::Configuration)
+            }
+            (Self::JwtOnly, None, Some(audience)) => {
+                AuthConfig::jwt_only(issuer, [audience]).map_err(|_| ConsoleError::Configuration)
+            }
+            _ => Err(ConsoleError::Configuration),
+        }
+    }
+}
 
 #[derive(clap::Parser, Debug)]
 #[command(
@@ -46,11 +84,18 @@ pub(crate) enum Command {
         origin: String,
         #[arg(long)]
         issuer: String,
+        /// Authentication boundary for the Console.
+        #[arg(long, value_enum)]
+        auth_mode: ConsoleAuthMode,
         /// Public OIDC client for login managed by the Console.
-        #[arg(long, required_unless_present = "proxy_audience", conflicts_with = "proxy_audience")]
+        #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
         client_id: Option<String>,
         /// Audience required on signed bearer tokens forwarded by the OIDC proxy.
-        #[arg(long)]
+        #[arg(
+            long,
+            required_if_eq("auth_mode", "trusted-proxy"),
+            required_if_eq("auth_mode", "jwt-only")
+        )]
         proxy_audience: Option<String>,
         /// Tenant pinned by this relay's NATS grant.
         #[arg(long)]
