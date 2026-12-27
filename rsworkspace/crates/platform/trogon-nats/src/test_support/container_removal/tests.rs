@@ -1,10 +1,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;
-use testcontainers_modules::testcontainers::bollard::API_DEFAULT_VERSION;
+use testcontainers_modules::testcontainers::{bollard::API_DEFAULT_VERSION, core::client::docker_client_instance};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use super::super::TlsTestServer;
 use super::*;
 
 /// Answers a kill or an inspect with `engine_status` and a remove with 204, recording each method and target.
@@ -113,4 +114,16 @@ async fn a_container_exists_until_the_engine_says_it_is_missing() {
     container_exists(&docker, "c1")
         .await
         .expect_err("a failed inspect says nothing about the container");
+}
+
+#[tokio::test]
+async fn a_dropped_server_leaves_no_container() {
+    let docker = docker_client_instance().await.expect("connect to the container engine");
+    let server = TlsTestServer::start().await;
+    let id = server.container_id().to_owned();
+    assert!(container_exists(&docker, &id).await.expect("inspect a running server"));
+
+    drop(server);
+
+    assert!(!container_exists(&docker, &id).await.expect("inspect a dropped server"));
 }
