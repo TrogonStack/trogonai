@@ -6,7 +6,8 @@ use async_nats::jetstream::{
 use futures_util::StreamExt;
 use std::io::Write;
 use trogon_nats::jetstream::{
-    ClaimBucket, ClaimResolveError, ClaimResolver, HEADER_CLAIM_CHECK, HEADER_CLAIM_KEY, NatsObjectStore, is_claim,
+    ClaimBucket, ClaimBucketHeader, ClaimResolveError, ClaimResolver, HEADER_CLAIM_BUCKET, HEADER_CLAIM_CHECK,
+    HEADER_CLAIM_KEY, NatsObjectStore, is_claim,
 };
 
 use crate::activation::{Connector, ContextRejected, Event};
@@ -76,7 +77,15 @@ pub async fn consume(
             Some((id, headers)) => {
                 let body = message.payload.clone();
                 if headers.get(HEADER_CLAIM_CHECK).is_some() {
-                    if !is_claim(headers) || !body.is_empty() || headers.get(HEADER_CLAIM_KEY).is_none() {
+                    let invalid_bucket = resolver.is_none()
+                        && headers
+                            .get(HEADER_CLAIM_BUCKET)
+                            .is_some_and(|name| ClaimBucketHeader::new(name.as_str()).parse().is_err());
+                    if !is_claim(headers)
+                        || !body.is_empty()
+                        || headers.get(HEADER_CLAIM_KEY).is_none()
+                        || invalid_bucket
+                    {
                         terminal_claim_error(&mut std::io::stderr(), id)
                     } else {
                         let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;

@@ -342,7 +342,7 @@ fn bucket_claim_headers(id: &str, bucket: &str) -> async_nats::HeaderMap {
     headers
 }
 
-async fn consume_claim(js: &jetstream::Context, subject: &str, bucket: ClaimBucket) -> Result<()> {
+async fn consume_claim(js: &jetstream::Context, subject: &str, claim_bucket: Option<ClaimBucket>) -> Result<()> {
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
         stream::consume(
@@ -351,7 +351,7 @@ async fn consume_claim(js: &jetstream::Context, subject: &str, bucket: ClaimBuck
                 stream: "TRACKER",
                 consumer: "reviews",
                 subject,
-                claim_bucket: Some(bucket),
+                claim_bucket,
             },
             &Envelope,
             |_| anyhow::bail!("unexpected delivery"),
@@ -373,7 +373,7 @@ async fn claim_bucket_failures_leave_mismatches_and_fetch_errors_pending() -> Re
         js.publish_with_headers(subject, bucket_claim_headers("valid-bucket", named), Default::default())
             .await?
             .await?;
-        let error = consume_claim(&js, subject, bucket)
+        let error = consume_claim(&js, subject, Some(bucket))
             .await
             .err()
             .context("claim was acknowledged")?;
@@ -385,6 +385,49 @@ async fn claim_bucket_failures_leave_mismatches_and_fetch_errors_pending() -> Re
         }
         assert_eq!(consumer.info().await?.num_ack_pending, 1);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unconfigured_listener_terminates_invalid_bucket_names_but_keeps_valid_claims_pending() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let subject = "verified.tracker.events";
+    let mut consumer = delivery_consumer(&js, subject).await?;
+    let client = server.client().await;
+    let mut terminations = client
+        .subscribe("$JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.TRACKER.reviews")
+        .await?;
+    client.flush().await?;
+    let invalid = js
+        .publish_with_headers(
+            subject,
+            bucket_claim_headers("invalid", "bad bucket"),
+            Default::default(),
+        )
+        .await?
+        .await?;
+    consume_claim(&js, subject, None).await?;
+    let termination = tokio::time::timeout(std::time::Duration::from_secs(10), terminations.next())
+        .await?
+        .context("missing termination advisory")?;
+    let advisory: serde_json::Value = serde_json::from_slice(&termination.payload)?;
+    assert_eq!(advisory["stream_seq"], invalid.sequence);
+    assert_eq!(consumer.info().await?.num_ack_pending, 0);
+
+    js.publish_with_headers(
+        subject,
+        bucket_claim_headers("valid", "workflow-claims"),
+        Default::default(),
+    )
+    .await?
+    .await?;
+    let error = consume_claim(&js, subject, None)
+        .await
+        .err()
+        .context("valid claim was acknowledged")?;
+    assert_eq!(error.to_string(), "claim check requires --claim-bucket");
+    assert_eq!(consumer.info().await?.num_ack_pending, 1);
     Ok(())
 }
 

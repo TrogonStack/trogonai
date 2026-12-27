@@ -194,16 +194,19 @@ workflow. Reusing a delivery identity with changed evidence, compiled recipe
 or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
-The listener terminates redelivery for invalid message IDs, malformed claim
-checks (including invalid bucket names), rejected payloads and permanent
-context errors. Missing mapped fields and non-scalar input or context values
-also terminate redelivery. JetStream emits a termination advisory. The listener
-acknowledges unmatched events without starting a run.
+The listener acknowledges unmatched events without starting a run. It
+terminates redelivery for invalid message IDs, rejected payloads and malformed
+claim checks. An invalid bucket name is malformed even if you omitted
+`--claim-bucket`. JetStream emits an advisory when redelivery terminates.
 
-A valid bucket name that differs from the configured bucket can indicate a
-configuration error. This mismatch, claim retrieval failures, retryable context
-lookup failures and execution errors leave the delivery unacknowledged and
-stop the listener. Correct the cause and restart it.
+If a mapped field is missing, an input or context value is non-scalar, or the
+connector permanently rejects required context, the listener records the run
+as rejected before terminating redelivery. If the journal cannot save that
+decision, the delivery stays pending.
+
+A valid claim with a missing or mismatched bucket configuration, a failed
+object read, a retryable context lookup error or an execution error leaves the
+delivery unacknowledged and stops the listener. Correct the cause and restart it.
 
 If the agent cannot start, the worker releases the reservation automatically.
 Retry with the same delivery or the same manual run ID and inputs. After
