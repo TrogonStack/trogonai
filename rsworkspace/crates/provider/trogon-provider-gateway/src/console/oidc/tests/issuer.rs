@@ -151,9 +151,11 @@ impl Issuer {
             self.respond("GET /oidc/.well-known/openid-configuration", "200 OK", self.metadata()),
         );
         let console = result.unwrap();
-        let cookie = exchange(&console, self, None, |nonce| signed_login(self, nonce, subject))
-            .await
-            .unwrap();
+        let cookie = exchange(&console, self, None, "openid", |nonce| {
+            signed_login(self, nonce, subject)
+        })
+        .await
+        .unwrap();
         (console, cookie_headers(&cookie))
     }
 }
@@ -169,6 +171,7 @@ pub(super) async fn exchange(
     console: &ConsoleIdentity,
     issuer: &Issuer,
     prompt: Option<&str>,
+    scope: &str,
     issue: impl FnOnce(&str) -> (String, Value, u64),
 ) -> Result<axum::http::HeaderValue, OidcError> {
     let (login, url) = console.begin(&axum::http::HeaderMap::new()).unwrap();
@@ -181,7 +184,7 @@ pub(super) async fn exchange(
     assert!(!params.contains_key("max_age"));
     assert_eq!(params["response_type"], "code");
     assert_eq!(params["client_id"], CLIENT);
-    assert_eq!(params["scope"], "openid");
+    assert_eq!(params["scope"], scope);
     assert_eq!(params["code_challenge_method"], "S256");
     let (token, jwks, _) = issue(&params["nonce"]);
     let code = KeyPair::new_user().public_key();

@@ -20,48 +20,72 @@ use trogon_oidc::{DirectOidcConfig, IdTokenClaims};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-#[derive(Clone, Debug)]
-pub struct KeycloakClientRole(String);
+/// A top-level ID-token claim that must equal or contain one exact string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequiredClaim {
+    name: String,
+    value: String,
+}
 
-impl std::str::FromStr for KeycloakClientRole {
+impl std::str::FromStr for RequiredClaim {
     type Err = &'static str;
 
-    fn from_str(role: &str) -> Result<Self, Self::Err> {
-        if role.is_empty()
-            || !role
-                .bytes()
-                .enumerate()
-                .all(|(i, c)| c.is_ascii_alphanumeric() || c == b'_' || (i > 0 && matches!(c, b'.' | b'-')))
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (name, value) = input.split_once('=').ok_or("expected NAME=VALUE")?;
+        if name.is_empty()
+            || name.chars().any(char::is_whitespace)
+            || value.is_empty()
+            || value.trim() != value
+            || input.chars().any(char::is_control)
         {
-            return Err("expected a Keycloak client role name");
+            return Err("expected a claim name and a nonblank value");
         }
-        Ok(Self(role.to_owned()))
+        Ok(Self {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        })
     }
 }
 
-impl KeycloakClientRole {
-    fn allows(&self, claims: &IdTokenClaims, client_id: &str) -> bool {
+impl RequiredClaim {
+    fn matches(&self, claims: &IdTokenClaims) -> bool {
         use serde_json::Value;
 
-        claims.azp.as_deref() == Some(client_id)
-            && claims.extra.get("email_verified") == Some(&Value::Bool(true))
-            && claims
-                .extra
-                .get("email")
-                .and_then(Value::as_str)
-                .is_some_and(|email| !email.trim().is_empty())
-            && claims
-                .extra
-                .get("resource_access")
-                .and_then(|access| access.get(client_id)?.get("roles")?.as_array())
-                .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some(&self.0)))
+        match claims.extra.get(&self.name) {
+            Some(Value::String(value)) => value == &self.value,
+            Some(Value::Array(values)) => {
+                values.iter().all(Value::is_string)
+                    && values.iter().any(|value| value.as_str() == Some(self.value.as_str()))
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignInRequirements {
+    pub required_claim: Option<RequiredClaim>,
+    pub require_verified_email: bool,
+}
+
+impl SignInRequirements {
+    fn allows(&self, claims: &IdTokenClaims) -> bool {
+        use serde_json::Value;
+
+        self.required_claim.as_ref().is_none_or(|claim| claim.matches(claims))
+            && (!self.require_verified_email
+                || (claims.extra.get("email_verified") == Some(&Value::Bool(true))
+                    && claims
+                        .extra
+                        .get("email")
+                        .and_then(Value::as_str)
+                        .is_some_and(|email| !email.trim().is_empty())))
     }
 }
 
 enum SignInPolicy {
-    Tenant,
+    Tenant(SignInRequirements),
     Owner(ExternalSubject),
-    Keycloak(KeycloakClientRole),
 }
 
 #[derive(Clone)]
@@ -98,7 +122,7 @@ impl ConsoleIdentity {
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let config = direct_oidc_config(issuer, client_id, origin)?;
-        Self::discover_with_config(&config, origin, tenant, None, ca_pem).await
+        Self::discover_with_config(&config, origin, tenant, SignInRequirements::default(), ca_pem).await
     }
 
     /// Start a tenant's public-client sign-in with its configured Console callback.
@@ -106,11 +130,10 @@ impl ConsoleIdentity {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        keycloak_client_role: Option<KeycloakClientRole>,
+        requirements: SignInRequirements,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let policy = keycloak_client_role.map_or(SignInPolicy::Tenant, SignInPolicy::Keycloak);
-        Self::open(config, origin, tenant, policy, ca_pem).await
+        Self::open(config, origin, tenant, SignInPolicy::Tenant(requirements), ca_pem).await
     }
 
     async fn open(

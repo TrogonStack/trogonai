@@ -47,24 +47,16 @@ async fn main() -> Result<(), error::Error> {
             cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
             cli::Command::ServeProviderConsole {
                 origin,
-                issuer,
-                auth_mode,
-                client_id,
-                keycloak_client_role,
-                proxy_audience,
+                auth,
                 tenant,
                 port,
                 provider_oauth,
-            } => console::run(
-                &origin,
-                auth_mode.config(&origin, &issuer, client_id.as_deref(), proxy_audience.as_deref())?,
-                keycloak_client_role,
-                &tenant,
-                port,
-                provider_oauth.as_deref(),
-            )
-            .await
-            .map_err(Into::into),
+            } => {
+                let (auth, requirements) = auth.config(&origin)?;
+                console::run(&origin, auth, requirements, &tenant, port, provider_oauth.as_deref())
+                    .await
+                    .map_err(Into::into)
+            }
             cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
                 .await
                 .map_err(Into::into),

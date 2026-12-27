@@ -1,4 +1,4 @@
-# Direct Keycloak sign-in. Register https://console.example.com/auth/callback.
+# Direct OIDC sign-in. Register https://console.example.com/auth/callback.
 # Source charts also require the published serviceImage.tag and serviceImage.digest.
 console:
   publicUrl: https://console.example.com
@@ -9,8 +9,8 @@ console:
 relay:
   tenant: TENANT_ACCOUNT
   oidc:
-    issuer: https://identity.example.com/realms/trogonai
-    # Add this public client to board.oidc.acceptedAudiences.
+    issuer: https://identity.example.com
+    # Match board.oidc.audience on a new Board dedicated to the Console.
     clientId: console
   nats:
     url: tls://nats.example.com:4222

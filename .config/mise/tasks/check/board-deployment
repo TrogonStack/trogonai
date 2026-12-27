@@ -25,16 +25,22 @@ reject_oidc() {
 
 verify_oidc "${console_values}" "${values}"
 direct_values="devops/helm/charts/trogonai-console/values.example.yaml"
-verify_oidc "${direct_values}" "${chart}/values.console-keycloak.example.yaml"
-yq '.relay.oidc.clientId = "different"' "${direct_values}" >"${work}/direct.yaml"
-reject_oidc "${work}/direct.yaml" "${chart}/values.console-keycloak.example.yaml" "Board must accept the Console audience"
-yq '.relay.oidc.clientId = "wrong,client"' "${direct_values}" >"${work}/direct.yaml"
-reject_oidc "${work}/direct.yaml" "${chart}/values.console-keycloak.example.yaml" "Invalid relay.oidc.clientId"
-helm template ci "${chart}" -f "${values}" -f "${chart}/values.console-keycloak.example.yaml" >"${work}/keycloak.yaml"
+direct_board="${chart}/values.console-oidc.example.yaml"
+verify_oidc "${direct_values}" "${direct_board}"
+yq '.relay.oidc.clientId = "https://apps.example.com/console@v2"' "${direct_values}" >"${work}/direct.yaml"
+reject_oidc "${work}/direct.yaml" "${direct_board}" "Board must accept the Console audience"
+yq '.board.oidc.acceptedAudiences = ["https://apps.example.com/console@v2"]' "${direct_board}" >"${work}/direct-board.yaml"
+verify_oidc "${work}/direct.yaml" "${work}/direct-board.yaml"
+for client in 'wrong,client' 'wrong client'; do
+  CLIENT="${client}" yq '.relay.oidc.clientId = strenv(CLIENT)' "${direct_values}" >"${work}/direct.yaml"
+  reject_oidc "${work}/direct.yaml" "${direct_board}" "Invalid relay.oidc.clientId"
+done
+helm template ci "${chart}" -f "${values}" -f "${direct_board}" >"${work}/oidc.yaml"
 yq eval -e 'select(.kind == "ConfigMap") | .data | (
-  .BOARD_OIDC_ISSUER == "https://identity.example.com/realms/trogonai" and
-  .BOARD_OIDC_ACCEPTED_AUDIENCES == "console" and (has("BOARD_AUTH_MODE") == false))
-' "${work}/keycloak.yaml" >/dev/null
+  .BOARD_OIDC_ISSUER == "https://identity.example.com" and
+  .BOARD_OIDC_AUDIENCE == "console" and (has("BOARD_OIDC_ACCEPTED_AUDIENCES") == false) and
+  (has("BOARD_AUTH_MODE") == false))
+' "${work}/oidc.yaml" >/dev/null
 board_values="${work}/board-values.yaml"
 for name in BOARD_OIDC_ACCEPTED_AUDIENCES BOARD_OIDC_ISSUER BOARD_OIDC_AUDIENCE; do
   NAME="${name}" yq '.extraEnv = [{"name": strenv(NAME), "value": "different"}]' "${values}" >"${board_values}"
@@ -59,7 +65,7 @@ yq -i '.extraEnv += [
 verify_oidc "${console_values}" "${board_values}"
 yq '.board.oidc.audience = "console-render" | del(.board.oidc.acceptedAudiences)' "${values}" >"${board_values}"
 verify_oidc "${console_values}" "${board_values}"
-yq '.board.oidc.issuer += "/realms/another"' "${values}" >"${board_values}"
+yq '.board.oidc.issuer += "/another"' "${values}" >"${board_values}"
 reject_oidc "${console_values}" "${board_values}" "Console and Board OIDC issuers must match exactly"
 for audiences in '[]' '["other-console-render"]' '["*"]'; do
   yq ".board.oidc.acceptedAudiences = ${audiences}" "${values}" >"${board_values}"

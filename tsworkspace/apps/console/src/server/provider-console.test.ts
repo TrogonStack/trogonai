@@ -643,6 +643,8 @@ it('serves direct OIDC on the public host with only the Console and callback coo
     undefined,
     undefined,
   );
+  await call('GET', '/auth/provider/callback', { ...browser, cookie: 'unrelated=ignored; ' + callbackCookie });
+  expect(seen).toHaveBeenLastCalledWith('/auth/provider/callback', callbackCookie, undefined, undefined);
   expect((await call('POST', '/auth/logout', signedIn)).status).toBe(204);
   expect(seen).toHaveBeenLastCalledWith('/auth/logout', session, undefined, undefined);
 });

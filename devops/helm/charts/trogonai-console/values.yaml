@@ -38,12 +38,14 @@ relay:
   oidc:
     # Must be the issuer the Board trusts (board.oidc.issuer in the trogonai-board chart).
     issuer: ""
-    # Set clientId for direct Keycloak sign-in or proxyAudience for a separately deployed proxy.
+    # Set clientId for direct OIDC sign-in or proxyAudience for a separately deployed proxy.
     # Board must accept the selected audience.
     clientId: ""
-    # Required client role in the verified ID token for direct sign-in.
-    clientRole: console-user
     proxyAudience: ""
+    # Optional direct sign-in checks on the verified ID token.
+    # Use NAME=VALUE (e.g. groups=console-users) for a string or an entry in a string array.
+    requiredClaim: ""
+    requireVerifiedEmail: false
   nats:
     url: ""
     credentialsSecret:

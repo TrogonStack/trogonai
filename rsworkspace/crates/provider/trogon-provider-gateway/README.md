@@ -40,18 +40,21 @@ headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
 `jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
 expiry and tenant binding before a request reaches the relay.
 
-For a hosted Keycloak client, add `--keycloak-client-role console-user` to
-`direct-oidc`. The relay requires a verified email, the client ID in `azp`
-and the exact role in the ID token's `resource_access.<client-id>.roles`.
+In `direct-oidc` mode, restrict client access at the identity provider.
+By default the relay requests only `openid`. To require an additional
+ID-token claim, use `--require-claim groups=console-users`. The value must
+match a string or an entry in a string array exactly. To request the
+`email` scope and require a verified email, use `--require-verified-email`.
 The [Console deployment guide](../../../../docs/how-to/board/deploy-the-console.md)
-covers the public client import and the required claims.
+covers client registration and Board audience checks.
 
 Outside Helm, set `TROGONAI_CONSOLE_AUTH_MODE=direct-oidc` for the web
 server and `pnpm run serve:relay`. Set `VITE_PROVIDER_CONSOLE_ORIGIN` to
 the public HTTPS origin and `TROGONAI_CONSOLE_LISTEN_PORT` to the web
 server's port, such as `8443`. The web server listens on all IPv4 interfaces.
-The relay stays on loopback. The wrapper uses `OIDC_CLIENT_ID` and defaults
-`KEYCLOAK_CLIENT_ROLE` to `console-user`. Hosted deployments need
+The relay stays on loopback. Set `OIDC_ISSUER` and `OIDC_CLIENT_ID` for the
+wrapper. Use `OIDC_REQUIRED_CLAIM` and `OIDC_REQUIRE_VERIFIED_EMAIL=true`
+for the optional checks above. Hosted deployments need
 `PROVIDER_OAUTH_POLICY` only for personal provider connections.
 
 In `trusted-proxy` mode, the relay accepts application requests only from
@@ -504,7 +507,7 @@ mise exec -- pnpm exec vite dev --host 127.0.0.1 --port 3017 --strictPort
 ```
 
 Open the [local Console](https://localhost:8444/) over HTTPS and choose
-**Continue with Keycloak**. The Console checks the backend session before
+**Sign in**. The Console checks the backend session before
 serving provider settings, the LLM Gateway dashboard, sample-data routes,
 route chunks or gateway status. Anonymous deep links redirect to Provider
 Settings and retain only the validated pathname in the current tab.
@@ -534,7 +537,7 @@ mise run provider-demo:up
 ```
 
 Open the [LLM Gateway dashboard](https://localhost:8444/) and choose
-**Continue with Keycloak**. Keycloak reuses an active session in the same
+**Sign in**. Keycloak reuses an active session in the same
 browser profile. The dashboard checks your access before loading accounts,
 worker permissions or request history.
 
@@ -886,8 +889,8 @@ ends the Console session only. Anyone with access to the same browser
 profile can sign back in while the Keycloak session is active. Sign out
 of Keycloak too before leaving a shared computer.
 
-Choose **Continue with Keycloak** to start a new Console session. After a
-denial or sign-out, **Use a different Keycloak account** requests a fresh
+Choose **Sign in** to start a new Console session. After a
+denial or sign-out, **Use a different account** requests a fresh
 login. Both paths verify the issuer, subject and tenant membership. Neither
 requires new ChatGPT consent. Authorized workers can continue using the
 saved account while you are signed out.
@@ -1229,9 +1232,10 @@ serves only Provider Settings.
 
 With direct OIDC, the Console server calls Board with the signed-in person's
 ID token, which the relay holds and the page never sees. Its audience is the
-Console client ID, so add that ID to `BOARD_OIDC_ACCEPTED_AUDIENCES` on Board.
-Board then resolves the person to the same caller as its own sign-in: same
-issuer, subject and tenant. When nobody is signed in, or the token has expired
+Console client ID. Use it as `BOARD_OIDC_AUDIENCE` for a new Board dedicated
+to the Console. For a shared Board, add it to `BOARD_OIDC_ACCEPTED_AUDIENCES`
+and ensure the issuer sets `azp` to that client ID. Board identifies each
+caller by issuer, subject and tenant. When nobody is signed in, or the token has expired
 or Board refuses it, the Board pages ask the person to sign in to the Console
 again, which returns them to the page they were on.
 
@@ -1953,7 +1957,7 @@ trogon-provider-gateway serve-provider-console \
 #### Let the ingress handle Console login
 
 Use this mode when an ingress such as Envoy already signs users in with
-Keycloak. Keep the tenant and NATS permissions above. Run the relay with
+OIDC. Keep the tenant and NATS permissions above. Run the relay with
 one expected access token audience in place of the direct client ID.
 
 ```sh
@@ -1964,7 +1968,7 @@ trogon-provider-gateway serve-provider-console \
 
 1. Register the ingress callback with the issuer. Use authorization code
    flow with PKCE and a Secure, HttpOnly, SameSite session cookie.
-   In Keycloak, include the relay's audience in the signed access token.
+   Configure the issuer to include the relay's audience in the signed access token.
    In Envoy's OAuth2 filter,
    enable `forward_bearer_token` and handle `GET /oauth/logout` at the edge.
    The ingress owns login, refresh and logout.

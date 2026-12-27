@@ -20,7 +20,7 @@
       "protocolMapper": "oidc-usermodel-client-role-mapper",
       "config": {
         "usermodel.clientRoleMapping.clientId": "console",
-        "claim.name": "resource_access.${client_id}.roles",
+        "claim.name": "console_roles",
         "jsonType.label": "String",
         "multivalued": "true",
         "id.token.claim": "true",

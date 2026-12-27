@@ -15,8 +15,8 @@ const plan = {
   models: ['model-one'],
 };
 const button = (name: string) => screen.getByRole('button', { name });
-const login = 'Continue with Keycloak';
-const switchAccount = 'Use a different Keycloak account';
+const login = 'Sign in';
+const switchAccount = 'Use a different account';
 const auth = (ttl = '3600', tag = 'shown-tag') =>
   new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl, 'trogonai-session': tag } });
 const expired = () => new Response(null, { status: 401 });
@@ -44,7 +44,7 @@ async function active() {
   return request;
 }
 
-function expectKeycloakSignIn({ allowSwitch = false } = {}) {
+function expectLocalSignIn({ allowSwitch = false } = {}) {
   expect(screen.getByRole('heading', { name: 'LLM Gateway' })).toBeVisible();
   const primary = button(login);
   const form = primary.closest('form')!;
@@ -53,7 +53,7 @@ function expectKeycloakSignIn({ allowSwitch = false } = {}) {
   expect(form).not.toHaveAttribute('target');
   expect([...new FormData(form)]).toEqual([]);
   expect(primary).not.toHaveAttribute('name');
-  expect(screen.getByText(/active Keycloak session/i)).toBeVisible();
+  expect(screen.getByText(/identity provider may sign you in automatically/i)).toBeVisible();
   expect(screen.queryByText(/password|copy-password|username/i)).toBeNull();
   expect(form.querySelector('input')).toBeNull();
   if (allowSwitch) {
@@ -89,7 +89,7 @@ it('checks Console sign-in before accessing providers and uses same-tab login wi
   expectHidden();
   expect(screen.getByRole('status')).toHaveTextContent(/checking your console session/i);
   await act(async () => resolve(expired()));
-  expectKeycloakSignIn();
+  expectLocalSignIn();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith(
@@ -108,7 +108,7 @@ it('shows a safe denial without rendering callback details or offering provider 
   window.history.replaceState(null, '', '/provider-settings?view=personal&signin=denied&error=private');
   const request = open(expired());
   expect(await screen.findByRole('alert')).toHaveTextContent(/sign-in failed/i);
-  expectKeycloakSignIn({ allowSwitch: true });
+  expectLocalSignIn({ allowSwitch: true });
   expect(screen.queryByText(/private/)).toBeNull();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
@@ -117,7 +117,7 @@ it('shows a safe denial without rendering callback details or offering provider 
 it('offers an explicit switch when the current identity cannot access the Console', async () => {
   const request = open(new Response(null, { status: 403 }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/sign-in failed/i);
-  expectKeycloakSignIn({ allowSwitch: true });
+  expectLocalSignIn({ allowSwitch: true });
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
 });
@@ -153,8 +153,8 @@ it('hides accounts immediately on sign-out and only confirms after the Console a
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Retry sign-out'));
   expect(await screen.findByRole('button', { name: login })).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent(/signed out of the Console.*Keycloak/i);
-  expectKeycloakSignIn({ allowSwitch: true });
+  expect(screen.getByRole('status')).toHaveTextContent(/signed out of the Console.*identity provider/i);
+  expectLocalSignIn({ allowSwitch: true });
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/auth/session',
     '/auth/chatgpt/status',
@@ -242,7 +242,7 @@ it('removes account controls at the session deadline without polling the provide
   expect(button('Manage workers')).toBeVisible();
   expect(screen.queryByRole('button', { name: login })).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expectKeycloakSignIn();
+  expectLocalSignIn();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(2);
 });
@@ -394,7 +394,8 @@ it.each([
   const form = signIn.closest('form')!;
   expect(form).toHaveAttribute('method', 'post');
   expect(form).toHaveAttribute('action', '/auth/login');
-  expect([...new FormData(form, signIn)]).toEqual([]);
+  expect(signIn).not.toHaveAttribute('name');
+  expect([...new FormData(form)]).toEqual([]);
   expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
   expect(screen.queryByText('Hosted page')).toBeNull();
 });

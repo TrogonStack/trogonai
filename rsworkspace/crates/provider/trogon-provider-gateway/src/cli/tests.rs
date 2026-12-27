@@ -120,41 +120,62 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
     assert!(Cli::try_parse_from(args).is_err());
     assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
-    let with_role = |mode: [&str; 4], role: &str| {
-        Cli::try_parse_from(args.into_iter().chain(mode).chain(["--keycloak-client-role", role]))
+    let parse = |mode: [&str; 4], extra: &[&str]| {
+        Cli::try_parse_from(args.into_iter().chain(mode).chain(extra.iter().copied()))
     };
-    assert!(matches!(
-        with_role(direct, "console-user").unwrap().command,
-        Some(super::Command::ServeProviderConsole {
-            keycloak_client_role: Some(_),
-            ..
-        })
-    ));
-    for role in ["", " ", "other:role", "user admin", ".role", "role\n"] {
-        assert!(with_role(direct, role).is_err());
+    for requirement in ["--require-claim=groups=console-users", "--require-verified-email"] {
+        assert!(parse(proxy, &[requirement]).is_err());
+        assert!(parse(jwt, &[requirement]).is_err());
     }
-    assert!(with_role(proxy, "console-user").is_err());
-    assert!(with_role(jwt, "console-user").is_err());
-    let config = |flags: [&str; 4]| {
-        let cli = Cli::try_parse_from(args.into_iter().chain(flags)).unwrap();
+    for claim in [
+        "",
+        "groups",
+        "=member",
+        "groups=",
+        "bad name=member",
+        "groups= member",
+        "groups=member\n",
+    ] {
+        assert!(parse(direct, &["--require-claim", claim]).is_err());
+    }
+    let config = |flags: [&str; 4], extra: &[&str]| {
+        let cli = parse(flags, extra).unwrap();
         let Some(super::Command::ServeProviderConsole {
             origin,
-            issuer,
-            auth_mode,
-            client_id,
-            proxy_audience,
+            auth,
             port: 8081,
             ..
         }) = cli.command
         else {
             panic!("expected a Console command");
         };
-        auth_mode.config(&origin, &issuer, client_id.as_deref(), proxy_audience.as_deref())
+        auth.config(&origin)
+    };
+    let (scoped, requirements) = config(
+        direct,
+        &[
+            "--require-claim=https://identity.example/groups=Console users",
+            "--require-verified-email",
+        ],
+    )
+    .unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
+    assert!(requirements.require_verified_email);
+    assert_eq!(
+        requirements.required_claim,
+        Some("https://identity.example/groups=Console users".parse().unwrap())
+    );
+    let config = |flags| {
+        config(flags, &[]).map(|(auth, requirements)| {
+            assert_eq!(requirements, Default::default());
+            auth
+        })
     };
     let direct = config(direct).unwrap();
     assert!(direct.bearer().is_none());
     let client = direct.as_direct_oidc().unwrap();
     assert_eq!(client.client_id.as_str(), "console");
+    assert_eq!(client.scopes.as_slice(), ["openid"]);
     assert_eq!(client.redirect_uri.as_str(), "https://console.example/auth/callback");
 
     let proxy = config(proxy).unwrap();

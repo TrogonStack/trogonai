@@ -160,7 +160,9 @@ it('launches the relay with exactly the selected login mode and public origin', 
   const bin = mkdtempSync(join(tmpdir(), 'console-relay-'));
   const received = join(bin, 'arguments');
   try {
-    writeFileSync(join(bin, 'trogon-provider-gateway'), `#!/bin/sh\nprintf %s "$*" > '${received}'\n`, { mode: 0o700 });
+    writeFileSync(join(bin, 'trogon-provider-gateway'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${received}'\n`, {
+      mode: 0o700,
+    });
     const launch = (options: NodeJS.ProcessEnv) => {
       rmSync(received, { force: true });
       const { status } = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
@@ -173,44 +175,64 @@ it('launches the relay with exactly the selected login mode and public origin', 
           ...options,
         },
       });
-      return { started: status === 0, args: existsSync(received) ? readFileSync(received, 'utf8') : undefined };
+      return {
+        started: status === 0,
+        args: existsSync(received) ? readFileSync(received, 'utf8').trimEnd().split('\n') : undefined,
+      };
     };
-    const launched = (publicOrigin: string, mode: string) => ({
+    const launched = (publicOrigin: string, ...args: string[]) => ({
       started: true,
-      args:
-        `serve-provider-console --origin ${publicOrigin} --issuer https://identity.example ${mode}` +
-        ' --tenant project --provider-oauth /provider-policy --port 8316',
+      args: [
+        'serve-provider-console',
+        '--origin',
+        publicOrigin,
+        '--issuer',
+        'https://identity.example',
+        '--auth-mode',
+        ...args,
+        '--tenant',
+        'project',
+        '--provider-oauth',
+        '/provider-policy',
+        '--port',
+        '8316',
+      ],
     });
     const proxy = {
       TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
       VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
+      OIDC_PROXY_AUDIENCE: 'api',
     };
-    expect(launch({ OIDC_CLIENT_ID: 'console' })).toEqual(
-      launched(origin, '--auth-mode direct-oidc --client-id console'),
+    const hosted = {
+      TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc',
+      VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
+      OIDC_CLIENT_ID: 'console',
+    };
+    const direct = ['direct-oidc', '--client-id=console'];
+    expect(launch({ OIDC_CLIENT_ID: 'console' })).toEqual(launched(origin, ...direct));
+    expect(launch(hosted)).toEqual(launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct));
+    expect(launch({ ...hosted, PROVIDER_OAUTH_POLICY: undefined }).args).toEqual(
+      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct).args.filter(
+        (argument) => !['--provider-oauth', '/provider-policy'].includes(argument),
+      ),
     );
-    const hosted = { ...proxy, TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc', OIDC_CLIENT_ID: 'console' };
-    expect(launch({ ...hosted, PROVIDER_OAUTH_POLICY: undefined })).toEqual({
-      started: true,
-      args:
-        'serve-provider-console --origin https://console.example --issuer https://identity.example ' +
-        '--auth-mode direct-oidc --client-id console --keycloak-client-role console-user --tenant project --port 8316',
-    });
-    for (const role of [undefined, 'console-member']) {
-      expect(launch({ ...hosted, KEYCLOAK_CLIENT_ROLE: role })).toEqual(
-        launched(
-          hosted.VITE_PROVIDER_CONSOLE_ORIGIN,
-          '--auth-mode direct-oidc --client-id console --keycloak-client-role ' + (role ?? 'console-user'),
-        ),
-      );
-    }
-    expect(launch({ ...proxy, OIDC_PROXY_AUDIENCE: 'api' })).toEqual(
-      launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience api'),
+    const claim = 'https://identity.example/groups=Console users=admin';
+    expect(launch({ ...hosted, OIDC_REQUIRED_CLAIM: claim, OIDC_REQUIRE_VERIFIED_EMAIL: 'true' })).toEqual(
+      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct, '--require-claim=' + claim, '--require-verified-email'),
+    );
+    expect(launch(proxy)).toEqual(
+      launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, 'trusted-proxy', '--proxy-audience=api'),
     );
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
     for (const rejected of [
       { OIDC_CLIENT_ID: 'console', PROVIDER_OAUTH_POLICY: undefined },
       { ...hosted, PROVIDER_OAUTH_POLICY: 'relative' },
-      { ...hosted, KEYCLOAK_CLIENT_ROLE: '' },
+      { ...hosted, OIDC_REQUIRED_CLAIM: '' },
+      { ...hosted, OIDC_REQUIRE_VERIFIED_EMAIL: '' },
+      { ...hosted, OIDC_REQUIRE_VERIFIED_EMAIL: 'yes' },
+      { ...proxy, OIDC_REQUIRED_CLAIM: claim },
+      { ...proxy, OIDC_REQUIRE_VERIFIED_EMAIL: 'true' },
+      { ...proxy, OIDC_PROXY_AUDIENCE: undefined },
       { ...proxy, OIDC_CLIENT_ID: 'console' },
       mixed,
       { ...proxy, ...mixed },

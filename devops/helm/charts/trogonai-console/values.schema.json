@@ -176,22 +176,29 @@
             },
             "clientId": {
               "type": "string",
-              "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
-            },
-            "clientRole": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+              "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
             },
             "proxyAudience": {
               "type": "string",
-              "pattern": "^[^\\s,]*$"
+              "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
+            },
+            "requiredClaim": {
+              "type": "string",
+              "pattern": "^$|^[^=\\s]+=\\S(.*\\S)?$",
+              "not": {
+                "pattern": "[\\x00-\\x1f\\x7f-\\x9f]"
+              }
+            },
+            "requireVerifiedEmail": {
+              "type": "boolean"
             }
           },
           "required": [
             "issuer",
             "clientId",
-            "clientRole",
-            "proxyAudience"
+            "proxyAudience",
+            "requiredClaim",
+            "requireVerifiedEmail"
           ]
         },
         "nats": {

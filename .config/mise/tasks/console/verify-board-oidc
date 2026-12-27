@@ -79,7 +79,7 @@ def valid_issuer(issuer):
 
 
 def valid_audience(value):
-    return isinstance(value, str) and re.fullmatch(r"[^\s,\x00-\x1f\x7f]+", value) is not None
+    return isinstance(value, str) and re.fullmatch(r"[^\s,\x00-\x1f\x7f-\x9f]+", value) is not None
 
 
 def main():
@@ -95,7 +95,7 @@ def main():
     proxy = relay.get("proxyAudience", "")
     if not isinstance(client, str) or not isinstance(proxy, str) or bool(client) == bool(proxy):
         raise SystemExit("Set exactly one of relay.oidc.clientId or relay.oidc.proxyAudience")
-    if client and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", client):
+    if client and not valid_audience(client):
         raise SystemExit("Invalid relay.oidc.clientId")
     if proxy and not valid_audience(proxy):
         raise SystemExit("Invalid relay.oidc.proxyAudience")

@@ -8,13 +8,21 @@ if [ -n "${OIDC_CLIENT_ID:-}" ] && [ -n "${OIDC_PROXY_AUDIENCE:-}" ]; then
 fi
 case "${TROGONAI_CONSOLE_AUTH_MODE-oidc}" in
   oidc|direct-oidc)
-    set -- --auth-mode direct-oidc --client-id "${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID for Console sign-in}"
-    if [ "${TROGONAI_CONSOLE_AUTH_MODE-oidc}" = direct-oidc ]; then
-      role="${KEYCLOAK_CLIENT_ROLE-console-user}"
-      set -- "$@" --keycloak-client-role "${role:?Set KEYCLOAK_CLIENT_ROLE to a non-empty client role}"
-    fi ;;
+    set -- --auth-mode direct-oidc "--client-id=${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID for Console sign-in}"
+    if [ "${OIDC_REQUIRED_CLAIM+x}" ]; then
+      set -- "$@" "--require-claim=${OIDC_REQUIRED_CLAIM:?Set OIDC_REQUIRED_CLAIM to NAME=VALUE}"
+    fi
+    case "${OIDC_REQUIRE_VERIFIED_EMAIL-false}" in
+      true) set -- "$@" --require-verified-email ;;
+      false) ;;
+      *) echo 'Set OIDC_REQUIRE_VERIFIED_EMAIL to true or false.' >&2; exit 1 ;;
+    esac ;;
   trusted-proxy)
-    set -- --auth-mode trusted-proxy --proxy-audience "${OIDC_PROXY_AUDIENCE:?Set OIDC_PROXY_AUDIENCE for proxy sign-in}" ;;
+    if [ "${OIDC_REQUIRED_CLAIM+x}" ] || [ "${OIDC_REQUIRE_VERIFIED_EMAIL-false}" != false ]; then
+      echo 'Configure sign-in requirements at the trusted proxy.' >&2
+      exit 1
+    fi
+    set -- --auth-mode trusted-proxy "--proxy-audience=${OIDC_PROXY_AUDIENCE:?Set OIDC_PROXY_AUDIENCE for proxy sign-in}" ;;
   *) echo 'Set TROGONAI_CONSOLE_AUTH_MODE to oidc, direct-oidc or trusted-proxy.' >&2; exit 1 ;;
 esac
 : "${TENANT_ACCOUNT:?Set TENANT_ACCOUNT for the relay workload}"

@@ -86,7 +86,7 @@ assert_trusted_proxy "${work}/default.yaml"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[1] | (
   (.command | join(" ")) == "/usr/local/bin/trogon-provider-gateway" and
-  (.args | join(" ")) == "serve-provider-console --origin https://console.example.invalid --issuer https://id.example.invalid --auth-mode trusted-proxy --proxy-audience console-render --tenant render-only-tenant --port 8316" and
+  (.args | join(" ")) == "serve-provider-console --origin https://console.example.invalid --issuer https://id.example.invalid --auth-mode trusted-proxy --proxy-audience=console-render --tenant render-only-tenant --port 8316" and
   (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts relay" and
   (.env[] | select(.name == "TROGONAI_HEALTHCHECK_TARGET") | .value == "relay") and
   (.volumeMounts[] | select(.name == "nats-credentials") | (.mountPath == "/var/run/console/nats" and .readOnly == true)))
@@ -133,30 +133,18 @@ assert_dashboard "${work}/without-board.yaml" provider-settings
 # The published example needs only the Console image. Its relay owns sign-in.
 yq eval '{"serviceImage": .serviceImage}' "${values}" > "${work}/image.yaml"
 direct=(-f "${chart}/values.example.yaml" -f "${work}/image.yaml")
-EXAMPLE="${chart}/values.example.yaml" yq eval --exit-status '
-  load(strenv(EXAMPLE)) as $example | (
-  .clientId == $example.relay.oidc.clientId and
-  (.redirectUris | length) == 1 and .redirectUris[0] == ($example.console.publicUrl + "/auth/callback") and
-  .publicClient and .standardFlowEnabled and .implicitFlowEnabled == false and
-  .directAccessGrantsEnabled == false and .attributes."pkce.code.challenge.method" == "S256" and
-  (.defaultClientScopes | contains(["email"])) and
-  ([.protocolMappers[] | select(
-    .protocolMapper == "oidc-usermodel-client-role-mapper" and
-    .config."usermodel.clientRoleMapping.clientId" == $example.relay.oidc.clientId and
-    .config."claim.name" == "resource_access.${client_id}.roles" and
-    .config."multivalued" == "true" and .config."id.token.claim" == "true"
-  )] | length) == 1)
-' "${chart}/keycloak-client.example.json" >/dev/null
 check_console "${work}/direct.yaml" "${direct[@]}"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   ([.volumes[] | select(.name == "proxy-ca")] | length) == 0 and
   ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_PROXY_CA_FILE")] | length) == 0 and
   (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
-  (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com/realms/trogonai --auth-mode direct-oidc --client-id console --keycloak-client-role console-user --tenant TENANT_ACCOUNT --port 8316")
+  (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com --auth-mode direct-oidc --client-id=console --tenant TENANT_ACCOUNT --port 8316")
 ' "${work}/direct.yaml"
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
-  --set relay.oidc.clientId=custom --set relay.oidc.clientRole=member > "${work}/direct-ingress.yaml"
+  --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
+  --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
+  --set relay.oidc.requireVerifiedEmail=true > "${work}/direct-ingress.yaml"
 kubeconform -strict -summary "${work}/direct-ingress.yaml"
 assert_manifest '
   select(.kind == "Ingress") | .spec | (
@@ -164,9 +152,24 @@ assert_manifest '
     .rules[0].host == "console.example.com" and .rules[0].http.paths[0].backend.service.port.name == "https")
 ' "${work}/direct-ingress.yaml"
 assert_manifest '
-  select(.kind == "Deployment") | (.spec.template.spec.containers[1].args | join(" ") |
-    contains("--client-id custom --keycloak-client-role member"))
+  select(.kind == "Deployment") | .spec.template.spec.containers[1].args | (
+    .[7] == "--client-id=https://apps.example.com/console@v2" and
+    .[8] == "--require-claim=https://claims.example.com/groups=Console Operators" and
+    .[9] == "--require-verified-email")
 ' "${work}/direct-ingress.yaml"
+
+# Opaque OIDC strings must reach the relay as literal arguments, even with Kubernetes expansion syntax.
+helm template ci "${chart}" "${direct[@]}" \
+  --set-string "relay.oidc.issuer=https://identity.example.com/\$(HOSTNAME)" \
+  --set-string "relay.oidc.clientId=-console-\$(HOSTNAME)" \
+  --set-string 'relay.oidc.requiredClaim=groups=role=$$' > "${work}/literal.yaml"
+# shellcheck disable=SC2016 # Compare the literal Kubernetes placeholders.
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[1].args | (
+    .[4] == "https://identity.example.com/$$(HOSTNAME)" and
+    .[7] == "--client-id=-console-$$(HOSTNAME)" and
+    .[8] == "--require-claim=groups=role=$$$$" and .[9] == "--tenant")
+' "${work}/literal.yaml"
 
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only \
   --set ingress.host=console.example.com --set ingress.tlsSecretName=existing-console-ingress-tls > "${work}/tls.yaml"
@@ -251,8 +254,12 @@ reject_values() {
 }
 
 reject_render "${direct[@]}" --set relay.oidc.clientId=
-reject_render "${direct[@]}" --set relay.oidc.clientRole=
-reject_render "${direct[@]}" --set relay.oidc.clientRole=other:role
+reject_render "${direct[@]}" --set relay.oidc.clientRole=member
+reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong\,client'
+reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong client'
+for claim in 'groups' '=member' 'groups=' 'group name=member' 'groups= member' 'groups=member ' $'groups=one\ntwo'; do
+  reject_render "${direct[@]}" --set-string "relay.oidc.requiredClaim=${claim}"
+done
 reject_render "${direct[@]}" --set relay.oidc.proxyAudience=console
 reject_render "${direct[@]}" --set console.tls.proxyCASecret=unexpected
 reject_render "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only --set ingress.host=other.example.com
@@ -268,7 +275,9 @@ reject_values --set-string serviceImage.tag=
 reject_values --set-string serviceImage.digest=sha256:invalid
 reject_values --set-string console.tls.proxyCASecret=
 reject_values --set ingress.enabled=true --set ingress.className=render-only
-reject_values --set authProxy.keycloak.enabled=true
+reject_values --set authProxy.image.repository=proxy
+reject_values --set-string relay.oidc.requiredClaim=groups=member
+reject_values --set relay.oidc.requireVerifiedEmail=true
 reject_values --set 'extraContainers[0].name=auth-proxy'
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_PROXY_CA_FILE' --set-string 'extraEnv[0].value=/tmp/other.crt'
 reject_values --set-string console.publicUrl=
@@ -300,11 +309,6 @@ preview_tag="pr-1234-${commit}"
 preview_version="0.0.0-${preview_tag}"
 helm package "${chart}" --version "${preview_version}" --destination "${work}" >/dev/null
 archive="${work}/trogonai-console-${preview_version}.tgz"
-tar -tzf "${archive}" > "${work}/files"
-if grep -Fq 'keycloak-client.example.json' "${work}/files"; then
-  echo "Keep the operator's Keycloak import outside the Console chart" >&2
-  exit 1
-fi
 helm template ci "${archive}" -f "${values}" \
   --set-string "serviceImage.tag=${preview_tag}" > "${work}/preview.yaml"
 assert_manifest '

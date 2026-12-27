@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
 use trogon_oidc::{AuthConfig, TokenHeader};
-use trogon_provider_gateway::console_identity::{KeycloakClientRole, direct_oidc_config};
+use trogon_provider_gateway::console_identity::{RequiredClaim, SignInRequirements};
 
 use crate::console::ConsoleError;
 
@@ -18,27 +18,63 @@ pub(crate) enum ConsoleAuthMode {
     JwtOnly,
 }
 
-impl ConsoleAuthMode {
-    pub(crate) fn config(
-        self,
-        origin: &str,
-        issuer: &str,
-        client_id: Option<&str>,
-        proxy_audience: Option<&str>,
-    ) -> Result<AuthConfig, ConsoleError> {
-        match (self, client_id, proxy_audience) {
-            (Self::DirectOidc, Some(client), None) => direct_oidc_config(issuer, client, origin)
+#[derive(clap::Args, Debug)]
+pub(crate) struct ConsoleAuthArgs {
+    /// OIDC issuer URL used for discovery and token verification.
+    #[arg(long)]
+    issuer: String,
+    /// Authentication boundary for the Console.
+    #[arg(long, value_enum)]
+    auth_mode: ConsoleAuthMode,
+    /// Public OIDC client for login managed by the Console.
+    #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
+    client_id: Option<String>,
+    /// Match an additional ID-token claim by exact string or string array membership.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        requires = "client_id",
+        conflicts_with = "proxy_audience"
+    )]
+    require_claim: Option<RequiredClaim>,
+    /// Request the email scope and require a verified email in the ID token.
+    #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
+    require_verified_email: bool,
+    /// Expected bearer token audience for trusted-proxy or jwt-only.
+    #[arg(
+        long,
+        required_if_eq("auth_mode", "trusted-proxy"),
+        required_if_eq("auth_mode", "jwt-only")
+    )]
+    proxy_audience: Option<String>,
+}
+
+impl ConsoleAuthArgs {
+    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, SignInRequirements), ConsoleError> {
+        let requirements = SignInRequirements {
+            required_claim: self.require_claim,
+            require_verified_email: self.require_verified_email,
+        };
+        let issuer = &self.issuer;
+        let auth = match (
+            self.auth_mode,
+            self.client_id.as_deref(),
+            self.proxy_audience.as_deref(),
+        ) {
+            (ConsoleAuthMode::DirectOidc, Some(client), None) => requirements
+                .oidc_config(issuer, client, origin)
                 .map(AuthConfig::from)
                 .map_err(|_| ConsoleError::Configuration),
-            (Self::TrustedProxy, None, Some(audience)) => {
+            (ConsoleAuthMode::TrustedProxy, None, Some(audience)) => {
                 AuthConfig::trusted_proxy(issuer, audience, TokenHeader::Authorization.as_str(), ["127.0.0.1/32"])
                     .map_err(|_| ConsoleError::Configuration)
             }
-            (Self::JwtOnly, None, Some(audience)) => {
+            (ConsoleAuthMode::JwtOnly, None, Some(audience)) => {
                 AuthConfig::jwt_only(issuer, [audience]).map_err(|_| ConsoleError::Configuration)
             }
             _ => Err(ConsoleError::Configuration),
-        }
+        }?;
+        Ok((auth, requirements))
     }
 }
 
@@ -77,36 +113,20 @@ pub(crate) enum Command {
         #[arg(long, default_value = "8318")]
         port: std::num::NonZeroU16,
     },
-    /// Serve signed-in Provider Settings behind a same-origin HTTPS proxy.
+    /// Run the Console relay for direct OIDC, trusted proxy or JWT authentication.
     ServeProviderConsole {
         /// Canonical public HTTPS origin, without a trailing slash.
         #[arg(long)]
         origin: String,
-        #[arg(long)]
-        issuer: String,
-        /// Authentication boundary for the Console.
-        #[arg(long, value_enum)]
-        auth_mode: ConsoleAuthMode,
-        /// Public OIDC client for login managed by the Console.
-        #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
-        client_id: Option<String>,
-        /// Require a verified email and this Keycloak client role in the direct sign-in ID token.
-        #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
-        keycloak_client_role: Option<KeycloakClientRole>,
-        /// Audience required on signed bearer tokens forwarded by the OIDC proxy.
-        #[arg(
-            long,
-            required_if_eq("auth_mode", "trusted-proxy"),
-            required_if_eq("auth_mode", "jwt-only")
-        )]
-        proxy_audience: Option<String>,
+        #[command(flatten)]
+        auth: ConsoleAuthArgs,
         /// Tenant pinned by this relay's NATS grant.
         #[arg(long)]
         tenant: String,
         /// Optional personal account policy and callback key file references.
         #[arg(long)]
         provider_oauth: Option<PathBuf>,
-        /// Loopback port for the HTTPS proxy.
+        /// Loopback port the Console web server connects to.
         #[arg(long)]
         port: u16,
     },

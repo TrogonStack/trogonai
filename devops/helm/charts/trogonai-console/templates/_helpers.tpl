@@ -56,6 +56,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 direct-oidc
 {{- else -}}
+{{- if or $oidc.requiredClaim $oidc.requireVerifiedEmail -}}
+{{- fail "relay.oidc.requiredClaim and relay.oidc.requireVerifiedEmail require direct sign-in with relay.oidc.clientId" -}}
+{{- end -}}
 {{- if .Values.ingress.enabled -}}
 {{- fail "route public traffic to the external proxy and disable the Console ingress" -}}
 {{- end -}}

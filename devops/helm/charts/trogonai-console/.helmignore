@@ -1,3 +1,2 @@
 ci/
 .helmignore
-keycloak-client.example.json

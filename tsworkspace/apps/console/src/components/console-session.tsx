@@ -246,23 +246,16 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                 <>
                   {session === 'denied' && (
                     <p role="alert" className="text-danger-ink">
-                      Sign-in failed. Try again or use {hosted ? 'an' : 'a Keycloak'} account with access to this
-                      Console.
+                      Sign-in failed. Try again or use an account with access to this Console.
                     </p>
                   )}
                   {session === 'expired' && <p role="status">Your Console session expired.</p>}
                   {session === 'signed-out' && (
                     <p role="status">
-                      You’re signed out of the Console. This leaves your {hosted ? 'identity provider' : 'Keycloak'}{' '}
-                      session open.
+                      You’re signed out of the Console. You may still be signed in with your identity provider.
                     </p>
                   )}
-                  {!hosted && (
-                    <p>
-                      If you have an active Keycloak session, you can continue without signing in again. Otherwise,
-                      Keycloak will ask you to sign in.
-                    </p>
-                  )}
+                  {!hosted && <p>Your identity provider may sign you in automatically.</p>}
                   <form
                     className="flex flex-wrap gap-2"
                     method="post"
@@ -277,11 +270,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                     }
                   >
                     <Button type="submit">
-                      <LogInIcon aria-hidden="true" /> {hosted ? 'Sign in' : 'Continue with Keycloak'}
+                      <LogInIcon aria-hidden="true" /> Sign in
                     </Button>
                     {!hosted && (session === 'denied' || session === 'signed-out') && (
                       <Button type="submit" variant="outline" name="prompt" value="login">
-                        Use a different Keycloak account
+                        Use a different account
                       </Button>
                     )}
                   </form>
