@@ -51,6 +51,20 @@ test('native micro clients discover the service, call a remapped endpoint and se
   assert.equal(say.num_errors, 1);
 });
 
+test('an unannotated responder and client share the package prefix by default', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture({ annotated: false });
+  const service = await registerNatsService({ connection }, descriptor, implementation);
+  t.after(() => service.stop());
+  assert.deepEqual(
+    service.info().endpoints.map((endpoint) => endpoint.subject),
+    ['example.echo.v1.EchoService.Say', 'example.echo.v1.EchoService.Watch'],
+  );
+  const client = createClient(descriptor, createNatsTransport({ connection }));
+  assert.equal((await client.say({ value: 'hello' })).value, 'hello');
+  assert.deepEqual(await Array.fromAsync(client.watch({ value: 'hello' }), (item) => item.value), ['hello']);
+});
+
 test('registration prepares the encoding policy while each request selects its encoding', async (t) => {
   const connection = await startNats(t);
   const descriptor = fixture();

@@ -2,8 +2,9 @@
 
 Use `registerNatsService` with a caller-owned NATS.js `connection` and a
 generated protobuf-es service. This example pairs with the
-[direct client](call-a-service.md). It uses the same unannotated `EchoService`
-and subject prefix.
+[direct client](call-a-service.md). Both use the protobuf package of the
+unannotated `EchoService` as the subject prefix. For a custom namespace,
+set the same `subjectPrefix` on the responder and client.
 
 ## Configure permissions
 
@@ -21,7 +22,7 @@ broker. A matching reply prefix alone does not authenticate a caller.
 import { registerNatsService } from '@trogonstack/connect-nats';
 
 const service = await registerNatsService(
-  { connection, subjectPrefix: 'example.echo.v1', version: '1.0.0', allowedHeaders: ['x-request-id'] },
+  { connection, version: '1.0.0', allowedHeaders: ['x-request-id'] },
   EchoService,
   {
     say(request, context) {
