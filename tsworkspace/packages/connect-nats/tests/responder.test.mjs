@@ -105,9 +105,9 @@ test('an unencodable JSON detail produces a terminal internal error for unary an
   );
 });
 
-test('oversized data and errors still return one compact canonical status', async (t) => {
-  const connection = await startNats(t, 'max_payload: 1024\n');
-  const large = 'x'.repeat(1024);
+test('oversized data and errors still return one canonical status when only a minimal reply fits', async (t) => {
+  const connection = await startNats(t, 'max_payload: 128\n');
+  const large = 'x'.repeat(128);
   const service = await registerNatsService({ connection }, echo, {
     ...implementation,
     say(request) {
@@ -116,15 +116,44 @@ test('oversized data and errors still return one compact canonical status', asyn
     },
   });
   t.after(() => service.stop());
-  for (const [value, code] of [
-    ['data', Code.ResourceExhausted],
-    ['fail', Code.PermissionDenied],
+  for (const [value, code, errors] of [
+    ['fail', Code.PermissionDenied, 1],
+    ['data', Code.ResourceExhausted, 2],
   ]) {
     const reply = await connection.request('echo.say', message(value));
     assert.equal(reply.headers.get('Nats-Service-Error-Code'), String(code));
+    assert.equal(reply.headers.get('Content-Type'), 'application/protobuf');
     assert.equal(fromBinary(StatusSchema, reply.data).code, code);
+    assert.equal((await service.stats()).endpoints[0].num_errors, errors);
   }
-  assert.equal((await service.stats()).endpoints[0].num_errors, 2);
+  const json = headers();
+  json.set('Content-Type', 'application/json');
+  const reply = await connection.request('echo.say', '"fail"', { headers: json });
+  assert.equal(reply.headers.get('Content-Type'), 'application/json');
+  assert.equal(reply.headers.get('Nats-Service-Error-Code'), String(Code.PermissionDenied));
+  assert.equal(reply.headers.has('grpc-status'), false);
+  assert.equal(reply.json().code, Code.PermissionDenied);
+  assert.equal((await service.stats()).endpoints[0].num_errors, 3);
+});
+
+test('a minimal error that cannot fit leaves the service healthy', { timeout: 5000 }, async (t) => {
+  const connection = await startNats(t, 'max_payload: 64\n');
+  const logged = t.mock.method(console, 'error', () => {});
+  const finished = Promise.withResolvers();
+  const service = await registerNatsService({ connection }, echo, {
+    ...implementation,
+    say(request, context) {
+      if (request.value === 'ok') return request;
+      context.signal.addEventListener('abort', finished.resolve, { once: true });
+      throw new ConnectError('denied', Code.PermissionDenied);
+    },
+  });
+  t.after(() => service.stop());
+  connection.publish('echo.say', message('fail'), { reply: '_INBOX.test' });
+  await finished.promise;
+  const reply = await connection.request('echo.say', message('ok'));
+  assert.equal(fromBinary(StringValueSchema, reply.data).value, 'ok');
+  assert.equal(logged.mock.callCount(), 0);
 });
 
 test('a native stream preserves zero-byte messages and terminates with one success or service error', async (t) => {
@@ -314,4 +343,20 @@ test('unary trailers survive without letting a handler forge a stream terminator
   );
   assert.equal(reply.value, 'hello');
   assert.deepEqual([...trailers], [['x-revision', '42']]);
+});
+
+test('a handler failure during connection drain does not publish an error', { timeout: 5000 }, async (t) => {
+  const connection = await startNats(t);
+  const drained = Promise.withResolvers();
+  await registerNatsService({ connection }, echo, {
+    ...implementation,
+    say() {
+      drained.resolve(connection.drain());
+      throw new ConnectError('denied', Code.PermissionDenied);
+    },
+  });
+  const before = connection.stats().outMsgs;
+  connection.publish('echo.say', message('hello'), { reply: '_INBOX.test' });
+  await drained.promise;
+  assert.equal(connection.stats().outMsgs, before + 1);
 });

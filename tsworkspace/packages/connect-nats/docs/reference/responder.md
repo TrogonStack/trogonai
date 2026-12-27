@@ -25,6 +25,11 @@ If the responder cannot encode a handler's error details, it ends the call
 with `Code.Internal` in the requested encoding. This also applies after a
 stream has sent data. The reply omits the original message and details.
 
+If an error exceeds `max_payload`, the responder retries once with only the
+status code and protocol headers in the same encoding. If that reply also
+exceeds the limit or the connection is draining or closed, the caller may
+receive no terminal reply. Set a deadline to bound the wait.
+
 ## Native discovery
 
 The service name is the protobuf service's short name. Service options

@@ -173,7 +173,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     });
     await Promise.race([invoke(call, spec, options), aborted]);
   } catch (reason) {
-    if (options.connection.isClosed()) return;
+    if (options.connection.isClosed() || options.connection.isDraining()) return;
     const { headers, data } = encodeServiceError(reason, encoding, options);
     if (call) {
       const { responseHeader, responseTrailer } = call.context;
@@ -182,18 +182,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
         for (const value of values) headers.append(name, value);
       }
     }
-    try {
-      sendError(msg, headers, data);
-    } catch (cause) {
-      if (!(cause instanceof InvalidArgumentError)) throw cause;
-      // NATS rejected the oversized error locally. Keep its code and omit the details.
-      const compact = writeError(
-        new ConnectError('Service error exceeds NATS payload limit', Number(headers.get(ServiceErrorCodeHeader))),
-        encoding,
-        options,
-      );
-      sendError(msg, compact.headers, compact.data);
-    }
+    sendError(msg, headers, data, encoding);
   } finally {
     call?.context.abort();
   }
@@ -210,9 +199,21 @@ function encodeServiceError(reason: unknown, encoding: Encoding, options: WireOp
   return writeError(new ConnectError('Internal service error', Code.Internal), encoding, {});
 }
 
-function sendError(msg: ServiceMsg, headers: MsgHdrs, data: Uint8Array) {
-  // respondError also increments the endpoint's native num_errors counter.
-  msg.respondError(Number(headers.get(ServiceErrorCodeHeader)), headers.get(ServiceErrorHeader), data, { headers });
+function sendError(msg: ServiceMsg, headers: MsgHdrs, data: Uint8Array, encoding: Encoding) {
+  const code = Number(headers.get(ServiceErrorCodeHeader));
+  try {
+    msg.respondError(code, headers.get(ServiceErrorHeader), data, { headers });
+    return;
+  } catch (cause) {
+    // Only a local payload rejection is safe to retry.
+    if (!(cause instanceof InvalidArgumentError)) return;
+  }
+  try {
+    const minimal = writeError(new ConnectError('', code), encoding, {});
+    msg.respondError(code, '', minimal.data, { headers: minimal.headers });
+  } catch {
+    // If even the code and required headers cannot be sent, the caller's deadline ends the call.
+  }
 }
 
 function send(msg: ServiceMsg, headers: MsgHdrs, data?: Uint8Array) {
