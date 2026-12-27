@@ -1,17 +1,22 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{consumer::pull, stream::Config};
+use async_nats::jetstream::{
+    self,
+    consumer::{PullConsumer, pull},
+    object_store::GetError,
+    stream::Config,
+};
 use futures_util::StreamExt;
 use serde_json::json;
 use tempfile::tempdir;
 use trogon_nats::jetstream::{
-    ClaimBucket, ClaimCheckPublisher, ClaimRetention, HEADER_CLAIM_CHECK, MaxPayload, NatsJetStreamClient,
-    NatsObjectStore,
+    ClaimBucket, ClaimCheckPublisher, ClaimResolveError, ClaimRetention, HEADER_CLAIM_BUCKET, HEADER_CLAIM_CHECK,
+    HEADER_CLAIM_KEY, MaxPayload, NatsJetStreamClient, NatsObjectStore,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_workflows::{
-    activation::{Approval, Connector, ContextRejected, Envelope, Event},
+    activation::{Approval, Connector, Envelope, Event, On},
     journal::{Journal, QueueDecision, Start},
     recipe,
     runtime::{Request, Runner},
@@ -133,20 +138,7 @@ async fn check_delivery(claim_bucket: Option<ClaimBucket>) -> Result<()> {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let subject = "verified.tracker.events";
-    let source = js
-        .create_stream(Config {
-            name: "TRACKER".into(),
-            subjects: vec![subject.into()],
-            ..Default::default()
-        })
-        .await?;
-    let mut consumer = source
-        .create_consumer(pull::Config {
-            durable_name: Some("reviews".into()),
-            filter_subject: subject.into(),
-            ..Default::default()
-        })
-        .await?;
+    let mut consumer = delivery_consumer(&js, subject).await?;
     let event = delivery();
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(async_nats::header::NATS_MESSAGE_ID, event.id.as_str());
@@ -322,11 +314,7 @@ fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -
     Ok(())
 }
 
-#[tokio::test]
-async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending() -> Result<()> {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let subject = "verified.tracker.events";
+async fn delivery_consumer(js: &jetstream::Context, subject: &str) -> Result<PullConsumer> {
     let source = js
         .create_stream(Config {
             name: "TRACKER".into(),
@@ -334,7 +322,7 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
             ..Default::default()
         })
         .await?;
-    let mut consumer = source
+    let consumer = source
         .create_consumer(pull::Config {
             durable_name: Some("reviews".into()),
             filter_subject: subject.into(),
@@ -342,9 +330,77 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
             ..Default::default()
         })
         .await?;
+    Ok(consumer)
+}
+
+fn bucket_claim_headers(id: &str, bucket: &str) -> async_nats::HeaderMap {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, id);
+    headers.insert(HEADER_CLAIM_CHECK, "v1");
+    headers.insert(HEADER_CLAIM_KEY, "missing");
+    headers.insert(HEADER_CLAIM_BUCKET, bucket);
+    headers
+}
+
+async fn consume_claim(js: &jetstream::Context, subject: &str, bucket: ClaimBucket) -> Result<()> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream::consume(
+            js,
+            stream::Subscription {
+                stream: "TRACKER",
+                consumer: "reviews",
+                subject,
+                claim_bucket: Some(bucket),
+            },
+            &Envelope,
+            |_| anyhow::bail!("unexpected delivery"),
+            true,
+        ),
+    )
+    .await?
+}
+
+#[tokio::test]
+async fn claim_bucket_failures_leave_mismatches_and_fetch_errors_pending() -> Result<()> {
+    for named in ["another-bucket", "workflow-claims"] {
+        let server = JetStreamTestServer::start().await;
+        let js = server.jetstream().await;
+        let subject = "verified.tracker.events";
+        let mut consumer = delivery_consumer(&js, subject).await?;
+        let bucket = ClaimBucket::new("workflow-claims")?;
+        NatsObjectStore::provision_claim_bucket(&js, bucket.clone(), ClaimRetention::EventSourced).await?;
+        js.publish_with_headers(subject, bucket_claim_headers("valid-bucket", named), Default::default())
+            .await?
+            .await?;
+        let error = consume_claim(&js, subject, bucket)
+            .await
+            .err()
+            .context("claim was acknowledged")?;
+        let error = error.downcast::<ClaimResolveError<GetError>>()?;
+        if named == "another-bucket" {
+            assert!(matches!(error, ClaimResolveError::BucketMismatch { .. }));
+        } else {
+            assert!(matches!(error, ClaimResolveError::StoreFailed(_)));
+        }
+        assert_eq!(consumer.info().await?.num_ack_pending, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let subject = "verified.tracker.events";
+    let mut consumer = delivery_consumer(&js, subject).await?;
+    let on: On = serde_json::from_value(json!({
+        "source": "tracker.issue", "inputs": {"title": "issue.title"}
+    }))?;
     let event = delivery();
     let rejected = Event {
         id: "rejected".into(),
+        payload: json!({"issue": {}}),
         ..event.clone()
     };
     let client = server.client().await;
@@ -372,6 +428,15 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
         .publish_with_headers(subject, missing_key_headers, Default::default())
         .await?
         .await?;
+    let invalid_bucket_ack = js
+        .publish_with_headers(
+            subject,
+            bucket_claim_headers("bad-bucket", "invalid bucket"),
+            Default::default(),
+        )
+        .await?
+        .await?;
+    let mut terminal = vec![malformed_ack, missing_key_ack, invalid_bucket_ack];
     for (id, body) in [
         ("bad", b"{".to_vec()),
         (rejected.id.as_str(), serde_json::to_vec(&rejected)?),
@@ -379,7 +444,10 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
     ] {
         let mut headers = async_nats::HeaderMap::new();
         headers.insert(async_nats::header::NATS_MESSAGE_ID, id);
-        js.publish_with_headers(subject, headers, body.into()).await?.await?;
+        let ack = js.publish_with_headers(subject, headers, body.into()).await?.await?;
+        if id != event.id {
+            terminal.push(ack);
+        }
     }
     let mut handled = Vec::new();
     let result = tokio::time::timeout(
@@ -394,12 +462,9 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
             },
             &Envelope,
             |event| {
-                let permanent = event.id == rejected.id;
+                let inputs = on.inputs(&event, &Envelope);
                 handled.push(event);
-                if permanent {
-                    return Err(anyhow::Error::msg(ContextRejected("fixture context unavailable")))
-                        .context("resolve context");
-                }
+                inputs.context("resolve context")?;
                 anyhow::bail!("temporary handler failure")
             },
             false,
@@ -412,7 +477,7 @@ async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending()
         "temporary handler failure"
     );
     assert_eq!(consumer.info().await?.num_ack_pending, 1);
-    for ack in [malformed_ack, missing_key_ack] {
+    for ack in terminal {
         let termination = tokio::time::timeout(std::time::Duration::from_secs(10), terminations.next())
             .await?
             .context("missing termination advisory")?;

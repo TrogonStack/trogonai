@@ -6,7 +6,7 @@ use async_nats::jetstream::{
 use futures_util::StreamExt;
 use std::io::Write;
 use trogon_nats::jetstream::{
-    ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, HEADER_CLAIM_KEY, NatsObjectStore, is_claim,
+    ClaimBucket, ClaimResolveError, ClaimResolver, HEADER_CLAIM_CHECK, HEADER_CLAIM_KEY, NatsObjectStore, is_claim,
 };
 
 use crate::activation::{Connector, ContextRejected, Event};
@@ -74,14 +74,21 @@ pub async fn consume(
         ensure!(message.subject.as_str() == subject, "delivery on unexpected subject");
         let outcome = match delivery_headers(message.headers.as_ref()) {
             Some((id, headers)) => {
-                let mut body = message.payload.clone();
+                let body = message.payload.clone();
                 if headers.get(HEADER_CLAIM_CHECK).is_some() {
                     if !is_claim(headers) || !body.is_empty() || headers.get(HEADER_CLAIM_KEY).is_none() {
                         terminal_claim_error(&mut std::io::stderr(), id)
                     } else {
                         let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
-                        body = resolver.resolve(Some(headers), body).await?;
-                        decode_delivery(connector, id, headers, &body, &mut handle, &mut std::io::stderr())?
+                        match resolver.resolve(Some(headers), body).await {
+                            Ok(body) => {
+                                decode_delivery(connector, id, headers, &body, &mut handle, &mut std::io::stderr())?
+                            }
+                            Err(ClaimResolveError::UnnamableBucket { .. }) => {
+                                terminal_claim_error(&mut std::io::stderr(), id)
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                 } else {
                     decode_delivery(connector, id, headers, &body, &mut handle, &mut std::io::stderr())?

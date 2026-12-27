@@ -195,12 +195,15 @@ or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
 The listener terminates redelivery for invalid message IDs, malformed claim
-checks, payloads rejected by the connector and required context the connector
-permanently rejects.
-JetStream emits a termination advisory. Unmatched events are acknowledged
-without starting a run. Claim retrieval, retryable context lookup and
-execution errors leave the delivery unacknowledged and stop the listener.
-Correct the cause and restart it.
+checks (including invalid bucket names), rejected payloads and permanent
+context errors. Missing mapped fields and non-scalar input or context values
+also terminate redelivery. JetStream emits a termination advisory. The listener
+acknowledges unmatched events without starting a run.
+
+A valid bucket name that differs from the configured bucket can indicate a
+configuration error. This mismatch, claim retrieval failures, retryable context
+lookup failures and execution errors leave the delivery unacknowledged and
+stop the listener. Correct the cause and restart it.
 
 If the agent cannot start, the worker releases the reservation automatically.
 Retry with the same delivery or the same manual run ID and inputs. After
