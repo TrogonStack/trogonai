@@ -540,6 +540,20 @@ async fn process_message_with_limit(
             }
             return;
         }
+        Err(e @ crate::pipeline::ExecuteError::ArchiveUnavailable) => {
+            durable_nats_tracing::error();
+            tracing::error!(err = %e, origin = %origin, "request needs an unreadable run archive");
+            publish_reply(
+                nc,
+                reply_to,
+                crate::archive::unavailable_response(&req.kind, &req.head.corr_id),
+            )
+            .await;
+            if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+                tracing::warn!(err = %e, "msg term");
+            }
+            return;
+        }
         Err(e) => {
             durable_nats_tracing::error();
             tracing::error!(err = %e, origin = %origin, "execute request");
@@ -580,6 +594,7 @@ fn fit_journal_reply(response: Vec<u8>, limit: usize) -> Vec<u8> {
         .and_then(serde_json::Value::as_object_mut)
     {
         if data.remove("journalTail").is_some() {
+            data.remove("journalComplete");
             return serde_json::to_vec(&envelope).unwrap_or(response);
         }
     }
@@ -784,12 +799,16 @@ mod journal_reply_tests {
     use super::fit_journal_reply;
 
     #[test]
-    fn journal_get_discards_only_the_tail_if_the_broker_limit_is_smaller() {
+    fn journal_get_discards_completion_with_the_tail_if_the_broker_limit_is_smaller() {
         let full = crate::protocol::response(
             "promise.get",
             "c",
             200,
-            serde_json::json!({"promise":{"id":"p/0"},"journalTail":[{"id":"p/1"}]}),
+            serde_json::json!({
+                "promise":{"id":"p/0"},
+                "journalTail":[{"id":"p/1"}],
+                "journalComplete":true,
+            }),
         );
         assert_eq!(fit_journal_reply(full.clone(), full.len()), full);
         let limit = full.len() - 1;

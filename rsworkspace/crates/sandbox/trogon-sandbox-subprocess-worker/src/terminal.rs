@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -42,6 +42,7 @@ use crate::constants::{
 use crate::isolation::{IsolationBackend, LaunchedProcess, TerminalStdio};
 use crate::launch::LaunchSpec;
 use crate::placeholders::{PlaceholderHold, PlaceholderLedger};
+use crate::runtime_environment::RuntimeEnvironmentSource;
 
 /// Terminal requests the broker routes to subprocess workers. Every worker
 /// receives each one; only the worker holding the lease replies.
@@ -107,6 +108,8 @@ pub struct SubprocessTerminals {
     open_gate: tokio::sync::Mutex<()>,
     /// Size of each new terminal's replay ring, in bytes.
     replay_bytes: usize,
+    /// Sentinels of the secrets bound to a lease since it started. Unset: commands get the lease environment.
+    runtime_environment: OnceLock<Arc<dyn RuntimeEnvironmentSource>>,
 }
 
 impl SubprocessTerminals {
@@ -124,7 +127,14 @@ impl SubprocessTerminals {
             leases: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
             open_gate: tokio::sync::Mutex::new(()),
+            runtime_environment: OnceLock::new(),
         })
+    }
+
+    /// Layers the lease's runtime binding sentinels into the environment of every terminal opened from now on, over
+    /// the lease environment and under the request's. Set once; `false` when a source was already set.
+    pub fn set_runtime_environment(&self, source: Arc<dyn RuntimeEnvironmentSource>) -> bool {
+        self.runtime_environment.set(source).is_ok()
     }
 
     /// Makes `lease_id` reachable for terminals, launched from `spec`.
@@ -382,7 +392,11 @@ impl SubprocessTerminals {
         if let Err(e) = close_on_exec(&pty.master).and_then(|()| close_on_exec(&pty.slave)) {
             return spawn_failed(format!("allocating a pseudo-terminal: {e}"));
         }
-        let spec = terminal_spec(&target.spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
+        let mut lease_spec = target.spec.clone();
+        if let Some(source) = self.runtime_environment.get() {
+            trogon_sandbox_protocol::layer_over_lease_env(&mut lease_spec.env, source.current(lease_id).await);
+        }
+        let spec = terminal_spec(&lease_spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
         let hold = PlaceholderLedger::shared().begin();
         let tty = TerminalStdio::new(pty.slave);
         let launched = target.backend.launch_terminal(&spec, &tty).await;
@@ -530,7 +544,7 @@ impl SubprocessTerminals {
                 },
             }
         };
-        let code = reap(launched, terminal.pgid, hold, closed).await;
+        let code = reap(launched, terminal.pgid, hold, closed, Some(&terminal.master)).await;
         self.finish(&id, &terminal, code).await;
     }
 
@@ -566,13 +580,21 @@ impl SubprocessTerminals {
 fn reap_in_background(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, process: TaskTrackerToken) {
     tokio::spawn(async move {
         let _process = process;
-        reap(launched, pgid, hold, true).await;
+        reap(launched, pgid, hold, true, None).await;
     });
 }
 
 /// Waits for the command to end, hanging it up first when `hang_up`, and
-/// releases its limits and placeholders. Returns its exit code.
-async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_up: bool) -> Option<i32> {
+/// releases its limits and placeholders. Returns its exit code. While it waits, output still queued on `master` is
+/// discarded: a command's exit blocks on its unread pty output for as long as the master is open, and the terminal
+/// holds the master until the reap is over.
+async fn reap(
+    launched: LaunchedProcess,
+    pgid: Pid,
+    hold: PlaceholderHold,
+    hang_up: bool,
+    master: Option<&AsyncFd<OwnedFd>>,
+) -> Option<i32> {
     let LaunchedProcess {
         child,
         limits,
@@ -585,7 +607,16 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
             if hang_up && proc.id().is_some() {
                 signal_group(pgid, Signal::SIGHUP);
             }
-            wait_or_kill(proc, pgid, hang_up).await
+            let waited = wait_or_kill(proc, pgid, hang_up);
+            match master {
+                Some(master) => {
+                    tokio::select! {
+                        code = waited => code,
+                        () = discard_output(master) => None,
+                    }
+                }
+                None => waited.await,
+            }
         }
         None => None,
     };
@@ -594,6 +625,14 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
     hold.release();
     drop(monitors);
     code
+}
+
+/// Reads and drops what the command writes until the pseudo-terminal ends, then never completes, so it only ever
+/// loses a `select!` to the wait it runs beside.
+async fn discard_output(master: &AsyncFd<OwnedFd>) {
+    let mut buf = vec![0u8; MAX_TERMINAL_OUTPUT_CHUNK_BYTES];
+    while matches!(read_some(master, &mut buf).await, Ok(n) if n > 0) {}
+    std::future::pending::<()>().await;
 }
 
 async fn wait_or_kill(proc: &mut Child, pgid: Pid, hung_up: bool) -> Option<i32> {

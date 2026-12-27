@@ -24,7 +24,7 @@ async fn forwards_the_exact_request_and_buffers_the_provider_count() {
     let req = request("POST", PATH, &headers, COUNT);
 
     let response = effect
-        .dispatch(&streaming_binding(port), req, &credential)
+        .dispatch(&streaming_binding(port), req, Some(&credential))
         .await
         .unwrap();
     server.join().unwrap();
@@ -184,7 +184,7 @@ async fn preserves_extended_messages_and_usage_for_finite_generation_and_countin
         let headers = signed_headers(native, &extra);
         let req = request("POST", path, &headers, native);
         let result = effect
-            .dispatch(&streaming_binding(port), req, &credential)
+            .dispatch(&streaming_binding(port), req, Some(&credential))
             .await
             .unwrap();
         server.join().unwrap();
@@ -208,7 +208,7 @@ async fn refuses_an_event_stream_for_a_token_count() {
     )));
     let headers = signed_headers(COUNT, HEADERS);
     let req = request("POST", PATH, &headers, COUNT);
-    let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+    let result = effect.dispatch(&streaming_binding(port), req, Some(&credential)).await;
     assert!(matches!(
         result,
         Err(HttpEffectError::ProviderResponse {

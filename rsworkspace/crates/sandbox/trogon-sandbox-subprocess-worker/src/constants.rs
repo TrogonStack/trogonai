@@ -48,6 +48,14 @@ pub(crate) const READY_POLL: std::time::Duration = std::time::Duration::from_mil
 /// that kept the read end can hold the writer past the proxy's own death, so the wait is bounded instead of open.
 #[cfg(unix)]
 pub(crate) const HANDOFF_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const VAULT_BINDING_NATS_URL: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
+pub(crate) const VAULT_BINDING_NATS_CREDS_FILE: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
+pub(crate) const VAULT_BINDING_SESSION_ID: &str = "EGRESS_PROXY_VAULT_BINDING_SESSION_ID";
+pub(crate) const VAULT_BINDING_LEASE_ID: &str = "EGRESS_PROXY_VAULT_BINDING_LEASE_ID";
+pub(crate) const VAULT_BINDING_INJECT_HOSTS: &str = "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS";
+pub(crate) const VAULT_BINDING_OPENBAO_ADDR: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR";
+pub(crate) const VAULT_BINDING_OPENBAO_TOKEN: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN";
+pub(crate) const VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT";
 pub(crate) const TOKEN_BYTES: usize = 16;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

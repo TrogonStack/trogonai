@@ -7,6 +7,7 @@ pub mod invoke;
 pub mod journal;
 pub mod promises;
 pub mod repair;
+pub mod retention;
 pub mod schedules;
 pub mod serve;
 pub(crate) mod shutdown;

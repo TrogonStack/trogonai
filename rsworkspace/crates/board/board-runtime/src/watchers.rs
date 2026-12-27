@@ -1,14 +1,15 @@
 mod audit;
 mod constants;
 mod egress;
+mod worker;
 use crate::{
     Store,
+    event_reader::next_event,
     feed::{Cursor, Feed, FeedEvent},
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
     subject_journal::Journal,
 };
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::{
     HeaderMap,
     jetstream::{self, context::GetStreamByNameErrorKind},
@@ -19,15 +20,15 @@ use board_domain::{
     watcher::{Owner, Target, Watcher},
     watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery},
 };
-use constants::{ATTEMPT_LEASE, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
+use constants::{ATTEMPT_LEASE, BOARD_EVENTS, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
 pub use egress::Egress;
-use futures_util::StreamExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+pub use worker::RetryPolicy;
 
 /// One watcher lane step and what it needs to run its command.
 struct Delivery<'a> {
@@ -131,28 +132,17 @@ impl Watchers {
         Ok(())
     }
 
+    /// Applies the watcher registrations recorded since the last call.
     async fn refresh(&self) -> Result<()> {
         let mut cache = self.registrations.lock().await;
-        let start_sequence = cache
-            .last
-            .checked_add(1)
-            .context("watcher projection sequence exhausted")?;
-        let consumer = self
-            .store
-            .stream()
-            .create_consumer(pull::OrderedConfig {
-                filter_subject: "trogonai.board.v1.events.*.board.*".into(),
-                deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
-                ..Default::default()
-            })
-            .await?;
-        let count = consumer.cached_info().num_pending;
-        if count == 0 {
-            return Ok(());
-        }
-        let mut events = consumer.messages().await?;
-        for _ in 0..count {
-            let record = events.next().await.context("watcher registration consumer ended")??;
+        loop {
+            let from = cache
+                .last
+                .checked_add(1)
+                .context("watcher projection sequence exhausted")?;
+            let Some(record) = next_event(self.store.stream(), BOARD_EVENTS, from).await? else {
+                return Ok(());
+            };
             let board = record
                 .subject
                 .as_str()
@@ -166,13 +156,8 @@ impl Watchers {
             );
             let kind = record
                 .headers
-                .as_ref()
-                .and_then(|h| h.get(trogon_decider_nats::TROGON_EVENT_TYPE))
+                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
                 .context("missing watcher event type")?;
-            let pos = record
-                .info()
-                .map_err(|e| anyhow::anyhow!("invalid watcher delivery metadata: {e}"))?
-                .stream_sequence;
             match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?
                 .into_decoded()
                 .and_then(|event| event.event)
@@ -180,7 +165,9 @@ impl Watchers {
                 Some(BoardEventCase::WatcherRegistered(event)) => {
                     let watcher =
                         Watcher::try_from(event.watcher.as_option().context("watcher event missing watcher")?)?;
-                    cache.active.insert((board.into(), watcher.id.clone()), (watcher, pos));
+                    cache
+                        .active
+                        .insert((board.into(), watcher.id.clone()), (watcher, record.sequence));
                 }
                 Some(BoardEventCase::WatcherRevoked(event)) => {
                     let id = event.id;
@@ -188,9 +175,8 @@ impl Watchers {
                 }
                 _ => {}
             }
-            cache.last = pos;
+            cache.last = record.sequence;
         }
-        Ok(())
     }
 
     pub async fn active(&self) -> Result<Vec<(String, String)>> {

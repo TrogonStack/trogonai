@@ -22,6 +22,8 @@ pub enum E2bProviderError {
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
     Api(#[from] ApiError),
@@ -85,6 +87,7 @@ impl From<E2bProviderError> for ProviderError {
             E2bProviderError::NativeOptions(error) => Self::NativeOptions(error),
             E2bProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
             E2bProviderError::Guest(error) => Self::GuestUnsupported(error),
+            E2bProviderError::VaultBindingUnsupported(error) => Self::VaultBindingUnsupported(error),
             other => Self::backend(other),
         }
     }

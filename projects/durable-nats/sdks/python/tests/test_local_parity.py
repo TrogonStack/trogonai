@@ -113,6 +113,7 @@ async def test_local_engine_info_reports_supported_record_capabilities() -> None
         {
             ENGINE_INFO_CAPABILITY,
             "object.invoke.v1",
+            "object.coordination.v1",
             "object.state.v1",
             "object.turn.v1",
             "object.turn.fifo.v1",

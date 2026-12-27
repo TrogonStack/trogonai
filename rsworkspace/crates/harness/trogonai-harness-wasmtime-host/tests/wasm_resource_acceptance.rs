@@ -20,7 +20,6 @@ use wasmtime::{Engine, Store};
 use wasmtime_wasi::WasiView;
 
 const CYCLES: usize = 24;
-const WAIT: Duration = Duration::from_secs(20);
 const OPEN: &[u8] = br#"{"defaultModel":"rust/test1"}"#;
 
 fn host_resources(store: &mut Store<HostState>) -> usize {
@@ -67,7 +66,7 @@ async fn prompt(
 
 async fn settled(store: &mut Store<HostState>, instance: &embed::Embed, session: ResourceAny) -> anyhow::Result<()> {
     tokio::time::timeout(
-        WAIT,
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let status = instance
@@ -92,7 +91,7 @@ async fn settled(store: &mut Store<HostState>, instance: &embed::Embed, session:
 
 async fn released(store: &mut Store<HostState>, streams: &Lifetimes) -> anyhow::Result<()> {
     tokio::time::timeout(
-        WAIT,
+        support::HANG_GUARD,
         store.run_concurrent(async |_| {
             while streams.live.load(Ordering::SeqCst) != 0 {
                 tokio::task::yield_now().await;
@@ -156,7 +155,8 @@ async fn repeated_built_guest_sessions_release_streams_and_return_to_the_resourc
                 _lifetime: consumers.acquire(),
             },
         )?;
-        let delivery = tokio::time::timeout(WAIT, store.run_concurrent(async |_| received.await)).await???;
+        let delivery =
+            tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| received.await)).await???;
         let turn = started.elapsed();
         assert_eq!(delivery.text, ANSWER);
         assert_eq!(delivery.finished, vec![TurnOutcome::Completed]);
@@ -207,7 +207,11 @@ async fn repeated_cancel_and_drop_release_parked_provider_streams_before_the_nex
     for cycle in 0..CYCLES {
         let session = open(&mut store, &instance).await?;
         prompt(&mut store, &instance, session, "park").await?;
-        let parked = tokio::time::timeout(WAIT, store.run_concurrent(async |_| parked_rx.recv().await)).await??;
+        let parked = tokio::time::timeout(
+            support::HANG_GUARD,
+            store.run_concurrent(async |_| parked_rx.recv().await),
+        )
+        .await??;
         assert_eq!(parked, Some(()), "must enter the provider before cancellation");
         assert_eq!(streams.live.load(Ordering::SeqCst), 1);
         let events = store
@@ -246,12 +250,13 @@ async fn repeated_cancel_and_drop_release_parked_provider_streams_before_the_nex
             streams.assert_released(cycle + 1);
         }
         if cycle % 2 == 0 {
-            let delivery = tokio::time::timeout(WAIT, store.run_concurrent(async |_| received.await)).await???;
+            let delivery =
+                tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| received.await)).await???;
             assert_eq!(delivery.finished, vec![TurnOutcome::Interrupted]);
             session.resource_drop_async(&mut store).await?;
         } else {
             session.resource_drop_async(&mut store).await?;
-            tokio::time::timeout(WAIT, store.run_concurrent(async |_| received.await)).await???;
+            tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| received.await)).await???;
         }
         released(&mut store, &streams).await?;
         streams.assert_released(cycle + 1);

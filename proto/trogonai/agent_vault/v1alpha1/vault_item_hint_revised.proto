@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// The owner changed when the agent should use the item.
+message VaultItemHintRevised {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Unset clears the hint.
+  string usage_hint = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 512
+  }];
+}

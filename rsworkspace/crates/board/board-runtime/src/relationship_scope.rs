@@ -56,18 +56,22 @@ pub(crate) fn map_references(
     let (left, right) = match event {
         TransferDecided(_) => return Ok(()),
 
-        Relocated(event) => (&mut event.previous, &mut event.current),
-        RelatedAdded(event) => (&mut event.issue, &mut event.other),
-        RelatedRemoved(event) => (&mut event.issue, &mut event.other),
+        Relocated(event) => (&mut event.previous_issue_id, &mut event.current_issue_id),
+        RelatedAdded(event) => (&mut event.issue_id, &mut event.other_issue_id),
+        RelatedRemoved(event) => (&mut event.issue_id, &mut event.other_issue_id),
         ChildPlaced(event) => {
-            for id in event.before.iter_mut().chain(event.previous_parent_issue_id.iter_mut()) {
+            for id in event
+                .before_issue_id
+                .iter_mut()
+                .chain(event.previous_parent_issue_id.iter_mut())
+            {
                 *id = convert(id)?;
             }
-            (&mut event.child, &mut event.parent_issue_id)
+            (&mut event.child_issue_id, &mut event.parent_issue_id)
         }
-        ChildRemoved(event) => (&mut event.child, &mut event.parent_issue_id),
-        DependencyAdded(event) => (&mut event.blocked, &mut event.blocker),
-        DependencyRemoved(event) => (&mut event.blocked, &mut event.blocker),
+        ChildRemoved(event) => (&mut event.child_issue_id, &mut event.parent_issue_id),
+        DependencyAdded(event) => (&mut event.blocked_issue_id, &mut event.blocker_issue_id),
+        DependencyRemoved(event) => (&mut event.blocked_issue_id, &mut event.blocker_issue_id),
     };
     *left = convert(left)?;
     *right = convert(right)?;

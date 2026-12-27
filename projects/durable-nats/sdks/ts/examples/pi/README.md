@@ -1,5 +1,6 @@
 # Kill a Pi worker after a tool call
 
+To keep a conversation across turns, [recover a streaming Pi session](session.md).
 For a payment that changes external state, [approve a refund while Pi is offline](refund.md).
 
 Ask Pi to track order A17. The model has to call a tool to get the

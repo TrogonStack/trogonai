@@ -36,7 +36,7 @@ impl BrokerCore {
 
         let mut provider_pref = req.provider_pref.clone();
         provider_pref.retain(|provider| match provider {
-            ProviderKind::Celesto | ProviderKind::Virtax => {
+            ProviderKind::Celesto | ProviderKind::Virtax | ProviderKind::Wasmkernel => {
                 req.provider_pref.len() == 1 && req.isolation_tier.is_none_or(|tier| provider.supports_tier(tier))
             }
             _ => req

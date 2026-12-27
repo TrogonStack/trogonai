@@ -8,7 +8,11 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::{evidence_subject, provider_dispatch};
 use trogon_sandbox_protocol::{NativeOptionsError, ProviderError, decode_verified, nats_transfer};
-use trogon_sandbox_protocol::{dispatch_failure_reply, options_for, reject_unknown_keys};
+use trogon_sandbox_protocol::{
+    dispatch_failure_reply, options_for, reject_unknown_keys, reject_unsupported_vault_binding,
+};
+
+use crate::PROFILE;
 
 use super::command_task::ClosePolicy;
 use super::handle_verb::handle_verb;
@@ -83,8 +87,8 @@ async fn handle_lease(state: &State, client: &Client, msg: async_nats::Message) 
         Err(error) => ProviderDispatchReply::DispatchRejected {
             decode_error: error.to_string(),
         },
-        Ok(payload) => match check_native(state.kind, payload.request.native.as_ref()) {
-            Err(error) => dispatch_failure_reply(&ProviderError::from(error)),
+        Ok(payload) => match check_dispatch(state.kind, &payload) {
+            Err(error) => dispatch_failure_reply(&error),
             Ok(()) => match SandboxId::new(payload.lease_id.as_str()) {
                 Err(error) => ProviderDispatchReply::DispatchRejected {
                     decode_error: error.to_string(),
@@ -104,6 +108,14 @@ async fn handle_lease(state: &State, client: &Client, msg: async_nats::Message) 
     };
     let body = serde_json::to_vec(&reply_body)?;
     client.publish(reply, body.into()).await?;
+    Ok(())
+}
+
+/// Refuses a dispatch this worker cannot honor before any lease is granted. A lease that names an Agent Vault runtime
+/// binding is refused, because no egress proxy here can substitute the sentinel for the real secret.
+pub(crate) fn check_dispatch(kind: ProviderKind, payload: &ProviderDispatchPayload) -> Result<(), ProviderError> {
+    check_native(kind, payload.request.native.as_ref())?;
+    reject_unsupported_vault_binding(&payload.request.spec, &PROFILE)?;
     Ok(())
 }
 

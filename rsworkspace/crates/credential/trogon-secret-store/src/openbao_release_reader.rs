@@ -33,9 +33,30 @@ impl OpenBaoReleaseReader {
         approle: OpenBaoAppRole,
         child_tokens: OpenBaoChildTokens,
     ) -> Result<Self, OpenBaoLoginError> {
-        Self::login_with_clock(address, transport, mount, approle, child_tokens, Arc::new(SystemClock)).await
+        Self::login_with_ca(address, transport, mount, approle, child_tokens, None).await
     }
 
+    pub async fn login_with_ca(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+        child_tokens: OpenBaoChildTokens,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OpenBaoLoginError> {
+        Self::login_with_clock_and_ca(
+            address,
+            transport,
+            mount,
+            approle,
+            child_tokens,
+            ca_pem,
+            Arc::new(SystemClock),
+        )
+        .await
+    }
+
+    #[cfg(test)]
     pub(crate) async fn login_with_clock(
         address: impl AsRef<str>,
         transport: OpenBaoTransport,
@@ -44,7 +65,20 @@ impl OpenBaoReleaseReader {
         child_tokens: OpenBaoChildTokens,
         clock: OpenBaoClock,
     ) -> Result<Self, OpenBaoLoginError> {
-        let store = OpenBaoSecretStore::login_with_clock(address, transport, mount, approle, clock).await?;
+        Self::login_with_clock_and_ca(address, transport, mount, approle, child_tokens, None, clock).await
+    }
+
+    pub(crate) async fn login_with_clock_and_ca(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+        child_tokens: OpenBaoChildTokens,
+        ca_pem: Option<&[u8]>,
+        clock: OpenBaoClock,
+    ) -> Result<Self, OpenBaoLoginError> {
+        let store =
+            OpenBaoSecretStore::login_with_clock_and_ca(address, transport, mount, approle, ca_pem, clock).await?;
         Ok(Self { store, child_tokens })
     }
 

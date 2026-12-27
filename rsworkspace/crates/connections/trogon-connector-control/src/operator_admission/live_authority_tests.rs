@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use trogon_identity_types::PrincipalKind;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, membership_key_for};
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
@@ -152,6 +154,63 @@ fn tenant_context(principal: &str) -> AdminContext {
         namespace: AdminNamespace::Tenant(TENANT.to_owned()),
         principal: principal.to_owned(),
     }
+}
+
+pub(crate) async fn project_members(
+    people: &[&str],
+) -> (
+    JetStreamTestServer,
+    impl AdminAuthorizer + ConnectionAuthorizer + 'static,
+) {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let bucket = js
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: PROJECT_MEMBERSHIP_BUCKET.to_owned(),
+            history: 5,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mut readers = Readers::default()
+        .with_tenant("tenant")
+        .with_project("tenant", "project");
+    for person in people {
+        readers = readers.with_principal("tenant", person);
+        bucket
+            .put(membership_key_for("project", person), "member".into())
+            .await
+            .unwrap();
+    }
+    let admission = OperatorAdmission::open_project_memberships(
+        &js,
+        "connector",
+        readers.clone(),
+        readers.clone(),
+        readers,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    for person in people {
+        let subject = subject(
+            "tenant",
+            "person",
+            person,
+            "ConnectionControlService",
+            "GetConnectionStatus",
+        );
+        let context = admission
+            .authenticate(RequestMetadata {
+                subject: &subject,
+                reply: None,
+            })
+            .unwrap();
+        admission
+            .authorize(&context, AdminAction::ReadConnection, &connection_parent("project"))
+            .unwrap();
+    }
+    (server, admission)
 }
 
 #[test]

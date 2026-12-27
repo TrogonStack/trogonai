@@ -160,6 +160,23 @@ describe("ConnectNetwork", () => {
       expect(body.id).toBe("p1");
     });
 
+    it("preserves journal paging fields over Connect", async () => {
+      mockFetchOk({
+        promise: { id: "p1", state: "pending", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 },
+        journalTail: [{ id: "p2", state: "resolved", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 }],
+        journalComplete: true,
+      });
+      const net = makeNetwork();
+      const response = await net.send<{ id: string; journalLimit: number }, { promise: unknown; journalTail: unknown[]; journalComplete: boolean }>(
+        env("promise.get", { id: "p1", journalLimit: 32 }),
+      );
+      const [, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({ id: "p1", journalLimit: 32 });
+      expect(response.data.journalComplete).toBe(true);
+      expect(response.data.journalTail).toHaveLength(1);
+      expect((response.data.journalTail[0] as { id: string }).id).toBe("p2");
+    });
+
     it("maps task.create to TaskService/Create and remaps action fields", async () => {
       mockFetchOk({
         task: { id: "t1", state: "acquired", version: 1, resumes: [] },

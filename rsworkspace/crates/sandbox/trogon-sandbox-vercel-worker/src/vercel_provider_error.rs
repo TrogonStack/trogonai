@@ -13,6 +13,8 @@ pub enum VercelProviderError {
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
     Api(#[from] VercelApiError),
@@ -34,6 +36,7 @@ impl From<VercelProviderError> for ProviderError {
             VercelProviderError::NativeOptions(error) => Self::NativeOptions(error),
             VercelProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
             VercelProviderError::Guest(error) => Self::GuestUnsupported(error),
+            VercelProviderError::VaultBindingUnsupported(error) => Self::VaultBindingUnsupported(error),
             other => Self::backend(other),
         }
     }

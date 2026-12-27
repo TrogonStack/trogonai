@@ -49,7 +49,6 @@ use trogonai_harness_wasmtime_host::{
 use wasmtime_wasi::WasiCtx;
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 
-const WAIT: Duration = Duration::from_secs(30);
 const ROOT: &str = "/home/trogonai/workspace";
 
 #[derive(Default)]
@@ -216,7 +215,7 @@ async fn dialogue(
         keys.press(&[0x04]);
         Ok::<(), anyhow::Error>(())
     };
-    let (ran, person) = tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person) })
+    let (ran, person) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("terminal dialogue stalled: {}", screen.text()))?;
     person?;
@@ -359,13 +358,13 @@ async fn streaming_terminal_retains_draft_cursor_wrap_resize_and_cancel() -> any
         keys.press(&[0x03]);
         screen.wait_visible(|text| text.contains("cancelled")).await?;
         screen.wait_visible(|text| text.contains('┃')).await?;
-        tokio::time::timeout(WAIT, send.closed()).await?;
+        tokio::time::timeout(support::HANG_GUARD, send.closed()).await?;
         keys.press(b"next turn\r");
         screen.wait_visible(|text| text.contains("remembered answer 2")).await?;
         keys.press(&[0x04]);
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT * 2, async { tokio::try_join!(run, person) })
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("staged terminal stalled: {}", screen.visible()))??;
     assert_eq!(
@@ -418,7 +417,7 @@ async fn clearing_the_terminal_preserves_committed_conversation_and_the_prompt()
         keys.press(&[0x04]);
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT * 2, async { tokio::try_join!(run, person) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person) }).await??;
     let requests = provider.requests.lock().expect("requests");
     assert_eq!(requests.len(), 2);
     assert_eq!(
@@ -873,7 +872,7 @@ async fn a_refused_quit_commit_never_repaints_after_terminal_release() -> anyhow
         keys.press(&[0x04]);
         Ok::<(), anyhow::Error>(())
     };
-    let (ran, ()) = tokio::time::timeout(WAIT * 2, async {
+    let (ran, ()) = tokio::time::timeout(support::HANG_GUARD, async {
         tokio::try_join!(async { Ok::<_, anyhow::Error>(run.await) }, person)
     })
     .await
@@ -883,7 +882,7 @@ async fn a_refused_quit_commit_never_repaints_after_terminal_release() -> anyhow
     assert!(sessions.checkpoints.load(Ordering::SeqCst) > 0);
     assert_eq!(sessions.rejected.load(Ordering::SeqCst), 1);
     assert_eq!(provider.requests.lock().expect("requests").len(), 1);
-    tokio::time::timeout(WAIT, send.closed()).await?;
+    tokio::time::timeout(support::HANG_GUARD, send.closed()).await?;
     assert_eq!(
         *keys.state.raw_mode_changes.lock().expect("raw mode changes"),
         vec![true, false]
@@ -933,7 +932,7 @@ async fn a_terminal_session_commit_failure_is_reported_instead_of_claiming_succe
             .wait_for(|text| text.contains("session could not be saved"))
             .await
     };
-    let (ran, person) = tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person) })
+    let (ran, person) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("terminal persistence failure stalled: {}", screen.text()))?;
     person?;
@@ -988,7 +987,7 @@ async fn a_refused_initial_checkpoint_stops_before_provider_work() -> anyhow::Re
             .wait_for(|text| text.contains("trogonai-agent terminal failed:"))
             .await
     };
-    let (ran, person) = tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person) }).await?;
+    let (ran, person) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person) }).await?;
     person?;
     assert!(ran.is_err(), "an unacknowledged root cannot start a provider turn");
     assert_eq!(sessions.checkpoints.load(Ordering::SeqCst), 0);
@@ -1107,7 +1106,7 @@ impl Screen {
     }
 
     async fn wait_visible(&self, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {
-        tokio::time::timeout(WAIT, async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while !ready(&self.visible()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -1130,7 +1129,7 @@ impl Screen {
     }
 
     async fn wait_for(&self, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {
-        tokio::time::timeout(WAIT, async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while !ready(&self.text()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -1270,7 +1269,7 @@ fn grid_text(grid: &trogonai_harness_terminal::engine::Grid) -> String {
 }
 
 async fn wait_invalid_size_read(keys: &Keys, previous: usize) -> anyhow::Result<()> {
-    tokio::time::timeout(WAIT, async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         while keys.state.invalid_size_reads.load(Ordering::SeqCst) <= previous {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

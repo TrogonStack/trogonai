@@ -547,7 +547,7 @@ export function IssueDetail({
         onConfirm={(canonical) =>
           duplicate &&
           changeStep.mutate(
-            { issue: data, stepId: duplicate, duplicateOf: canonical },
+            { issue: data, stepId: duplicate, duplicateOfIssueId: canonical },
             { onSuccess: () => setDuplicate(undefined) },
           )
         }

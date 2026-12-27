@@ -217,6 +217,10 @@ in the same group. With `Client.local`, they must share the same open local
 network. Use `await worker.run()` to poll continuously and run multiple
 workers for parallel keys.
 
+The [LangGraph order example](examples/langgraph/README.md) shows a worker
+resuming a graph from a checkpoint, reconciling a missing receipt and
+cancelling a follow-up before the answer arrives.
+
 A checkpoint commits state and progress together while the worker retains the
 turn. If the worker disappears after the checkpoint, another worker can claim
 the same invocation after lease expiry. The handler starts at the top and uses
@@ -225,8 +229,36 @@ the addition on retry. Use a stable provider key and [reconcile external
 effects](../../docs/external-effect-recovery.md) if a crash can interrupt the
 gap between a provider call and its checkpoint.
 
-See the [actor API](docs/api.md#durable_nats_sdkactors) for retries,
-cancellation and invocation identity.
+### Wait for another actor
+
+A handler can release its worker while a child runs on another key. On
+wake-up the handler starts again on the same attempt. Repeat the submission
+with a stable child ID to recover the outcome. This handler runs on the
+`support` actor and keeps instructions in its checkpoint so a replacement
+can finish the reply. It reuses the parent key and reserves the `support/`
+prefix for this actor's lookups. Other parent actors need their own prefix
+because they can use the same key and invocation ID.
+
+```python
+async def reply(ctx, order):
+    directions = ctx.progress or []
+    for item in await ctx.read_steering():
+        directions.append(item.instruction)
+    if not ctx.checkpoint_index:
+        await ctx.checkpoint(directions)
+    child = await ctx.call_actor(
+        target_name="orders", target_key=ctx.key, method="lookup",
+        input=order, child_invocation_id=f"support/{ctx.invocation_id}",
+    )
+    outcome = await ctx.wait_for_child(child)
+    return {"status": outcome.status, "order": outcome.result, "directions": directions}
+```
+
+For a pending invocation, send an instruction with
+`await actor.steer("alice", "order-7", "Include tax", instruction_id="tax")`.
+Check `(await actor.inspect("alice")).entries` for the current dependency and
+pending count. The [actor API](docs/api.md#durable_nats_sdkactors) covers
+acknowledgments, retries and cancellation.
 
 ## Feature checklist
 

@@ -425,13 +425,15 @@ it('keeps the trusted proxy directory closed when Console access is disabled', a
   });
 });
 describe('a deployed Console', () => {
-  function serveBoard() {
+  const boardOnly = () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['board'] } });
+
+  function serveBoard(discover = () => capabilities('board')) {
     configure(relay, signIn);
     const fetch = vi.fn(async (path: RequestInfo | URL) =>
       String(path) === '/auth/session'
         ? signedIn()
         : String(path) === '/api/capabilities'
-          ? capabilities('board')
+          ? discover()
           : new Response(JSON.stringify({ state: 'not-configured', credentials: 'none' }), {
               headers: { 'Content-Type': 'application/json' },
             }),
@@ -461,6 +463,24 @@ describe('a deployed Console', () => {
       );
       expect(within(nav).getAllByRole('link')).toHaveLength(2);
       expect(screen.queryByText('In-memory fake')).not.toBeInTheDocument();
+    });
+  });
+
+  it('serves the Board when it is the only enabled module', async () => {
+    const fetch = serveBoard(boardOnly);
+    await openConsole('/boards', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Board is not configured for this Console');
+      expect(fetch).toHaveBeenCalledWith('/board/status', expect.anything());
+    });
+  });
+
+  it('points from disabled Provider Settings to the Board without loading accounts', async () => {
+    const fetch = serveBoard(boardOnly);
+    await openConsole('/provider-settings', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('This page is unavailable');
+      expect(screen.getByRole('link', { name: 'Board' })).toHaveAttribute('href', '/boards');
+      expect(screen.queryByRole('link', { name: 'Provider settings' })).toBeNull();
+      expect(fetch.mock.calls.map(([path]) => String(path))).toEqual(['/auth/session', '/api/capabilities']);
     });
   });
 });

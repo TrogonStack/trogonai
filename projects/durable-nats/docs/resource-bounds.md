@@ -11,10 +11,22 @@ single-process, single-broker configuration only.
 
 ## What a finished run retains
 
+Operators can report which runs are ready to archive without archiving or deleting records:
+
+```sh
+durable-nats promises retention-report --older-than 30d --json
+```
+
+The engine still processes the search through its normal request path, so an
+overdue pending promise may be settled while the report runs. The report names
+what still needs a run. A child is decided with its root and is listed as
+unknown. To free the space, [archive the run](run-retention.md).
+
 ### Logical origin state
 
-Settled promises and fulfilled tasks stay in the origin state. The engine does
-not remove them when the root work finishes. Each finished parent/child cycle
+Settled promises and fulfilled tasks stay in the origin state until an operator
+[archives the run](run-retention.md). The engine does not remove them when the
+root work finishes. Each finished parent/child cycle
 adds two promises and two tasks.
 
 In the offline measurement, one finished cycle on one origin leaves 762 bytes

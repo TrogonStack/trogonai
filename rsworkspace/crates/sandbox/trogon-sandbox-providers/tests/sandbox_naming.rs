@@ -48,6 +48,7 @@ async fn subprocess_launch_exports_authoritative_sandbox_metadata() -> TestResul
         artifact_sink: Arc::new(NoopArtifactSink),
         egress_policy: EgressPolicy::DenyAll,
         network_policy: None,
+        vault_binding: None,
         clone: None,
         host_mount: None,
         extra_binds: vec![],

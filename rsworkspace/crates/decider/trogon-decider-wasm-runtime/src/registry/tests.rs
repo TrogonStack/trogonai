@@ -32,11 +32,16 @@ fn pause_type() -> CommandType {
     CommandType::new(trogonai_proto::scheduler::schedules::PAUSE_SCHEDULE_TYPE_URL).expect("valid command type")
 }
 
+/// Commands name a schedule by its object id. Streams and snapshots use the bare UUID.
+fn object_id(id: &str) -> String {
+    format!("sch_{}", uuid::Uuid::parse_str(id).expect("schedule ids are uuids"))
+}
+
 fn create_command(id: &str) -> CommandEnvelope {
     CommandEnvelope {
         type_: trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL.to_string(),
         payload: v1::CreateSchedule {
-            schedule_id: id.to_string(),
+            schedule_id: object_id(id),
             status: MessageField::some(v1::ScheduleStatus {
                 kind: Some(v1::schedule_status::Scheduled {}.into()),
             }),
@@ -80,7 +85,7 @@ fn pause_command(id: &str) -> CommandEnvelope {
     CommandEnvelope {
         type_: trogonai_proto::scheduler::schedules::PAUSE_SCHEDULE_TYPE_URL.to_string(),
         payload: v1::PauseSchedule {
-            schedule_id: id.to_string(),
+            schedule_id: object_id(id),
         }
         .encode_to_vec(),
     }

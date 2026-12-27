@@ -101,12 +101,12 @@ async fn duplicate_projection_snapshot_rebuilds_and_tracks_a_return() -> Result<
     let (revision, encoded) = cached(&bucket, DUPLICATES, DUPLICATE_TYPE, position).await?;
     let saved = decode_snapshot::<state_v1::DuplicateLinksSnapshot>(encoded)?.payload;
     let link = state_v1::IssueLink {
-        source: format!("{A}/{}", duplicate.id),
-        target: format!("{B}/{}", canonical.id),
+        source_issue_id: format!("{A}/{}", duplicate.id),
+        target_issue_id: format!("{B}/{}", canonical.id),
     };
     let alias = state_v1::IssueLink {
-        source: format!("{A}/{}", canonical.id),
-        target: link.target.clone(),
+        source_issue_id: format!("{A}/{}", canonical.id),
+        target_issue_id: link.target_issue_id.clone(),
     };
     assert_eq!(saved.links, std::slice::from_ref(&link));
     assert_eq!(saved.aliases, std::slice::from_ref(&alias));
@@ -118,8 +118,8 @@ async fn duplicate_projection_snapshot_rebuilds_and_tracks_a_return() -> Result<
             links: vec![
                 link.clone(),
                 state_v1::IssueLink {
-                    source: link.target.clone(),
-                    target: link.source.clone(),
+                    source_issue_id: link.target_issue_id.clone(),
+                    target_issue_id: link.source_issue_id.clone(),
                 },
             ],
             aliases: vec![],
@@ -130,15 +130,15 @@ async fn duplicate_projection_snapshot_rebuilds_and_tracks_a_return() -> Result<
         },
         state_v1::DuplicateLinksSnapshot {
             links: vec![state_v1::IssueLink {
-                source: duplicate.id.clone(),
-                target: link.target.clone(),
+                source_issue_id: duplicate.id.clone(),
+                target_issue_id: link.target_issue_id.clone(),
             }],
             aliases: vec![],
         },
         state_v1::DuplicateLinksSnapshot {
             links: vec![state_v1::IssueLink {
-                source: link.source.clone(),
-                target: alias.source.clone(),
+                source_issue_id: link.source_issue_id.clone(),
+                target_issue_id: alias.source_issue_id.clone(),
             }],
             aliases: vec![alias],
         },

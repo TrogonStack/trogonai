@@ -66,7 +66,7 @@ async fn kv_get_create_update_and_keys_are_observable() {
 #[tokio::test]
 async fn memory_event_store_supports_append_read_and_conflict_preconditions() {
     let store = MemoryEventStore::default();
-    let stream_id = ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap();
+    let stream_id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap();
     let first_event = foreign_stream_event(1).event;
     let second_event = foreign_stream_event(2).event;
 

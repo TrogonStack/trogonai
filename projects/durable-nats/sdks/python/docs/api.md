@@ -161,12 +161,19 @@ for lease limits and cancellation behavior.
 [Durable actor invocations](../README.md#submit-a-durable-actor-invocation)
 require `object.invoke.v1`. For a native NATS network use
 `ActorClient(network, name)` and `ActorWorker(network, name, initial_state)`.
-Protected payloads are unsupported.
+Child waits, ordered steering and inspection also require
+`object.coordination.v1`. Protected payloads are unsupported.
 
 | Operation | Behavior |
 | --- | --- |
 | `await actor.submit(key, method, value, *, invocation_id, max_attempts=3)` | Persist work and return its current `ActorInvocation`. The attempt limit counts the first claim and ranges from 1 to 100. |
 | `await actor.get(key, invocation_id)` | Read the retained invocation. An unknown ID raises `ServerError` with status 404. |
+| `await actor.inspect(key, *, after_sequence=0, limit=50)` | Return an `ActorInspection` page of retained metadata in submission order, including pending instruction and lease expiration counts. Pass `next_sequence` as `after_sequence` until it is `None`. The limit ranges from 1 to 100. |
+| `await actor.steer(key, invocation_id, instruction, *, instruction_id=None)` | Supply a stable ID for ordered delivery. Retrying an ID requires the same encoded payload. Without an ID, replace the value exposed as `ctx.steering` on the next claim. |
+| `await ctx.steer(instruction, *, instruction_id=None)` | Send an instruction to the current invocation under its lease. |
+| `await ctx.read_steering()` | Return new `ActorInstruction` values in sequence order for this lease. A checkpoint or successful completion acknowledges the read prefix. |
+| `await ctx.call_actor(*, target_name, target_key, method, input, child_invocation_id)` | Submit a child in this origin. Repeat the same call on re-entry to recover its invocation. |
+| `await ctx.wait_for_child(child)` | Accept an `ActorAddress` or `ActorInvocation`. Return the terminal child, including failure or cancellation, or release the lease until the child settles. |
 | `await actor.cancel(key, invocation_id)` | Cancel queued, running or suspended work. Prior checkpoints survive. Terminal records stay unchanged. |
 | `await ctx.suspend(wait_id)` | Release the worker lease and keep the invocation at the head of its queue. Use a distinct ID for each wait. |
 | `await actor.suspend(key, invocation_id, wait_id)` | Suspend queued work before a worker claims it. |
@@ -187,9 +194,10 @@ language must preserve the encoded bytes, including numeric forms such as
 An `ActorInvocation` includes `name`, `key`, `invocation_id`, `method`, `input`,
 `sequence`, `attempt`, `max_attempts`, `checkpoint_index`, `progress`, `status`
 and `result`. Status starts as `queued` and changes to `running` on claim.
-While `suspended`, the invocation exposes its `wait_id`. Resuming continues
-the same attempt. If the worker loses its lease before a checkpoint, its
-replacement receives the resume value again. Work ends as `succeeded`,
+A suspended invocation exposes either a `wait_id` for manual resume or a
+`child` address for automatic wake-up. Both continue the same attempt.
+If the worker loses its lease before a checkpoint, its replacement receives
+the resume value again. Work ends as `succeeded`,
 `failed` or `cancelled`. Only `succeeded` carries a
 result, which may be `None`. Sequences start at one per key.
 

@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 
 import { checkConflict, type BoardSessionEvents } from './client';
 
-// Board routes that are not RPC methods: attachment bytes and Slack delivery records. The page always
+// Board routes that are not RPC methods: attachment bytes, Slack delivery records and worker checks. The page always
 // POSTs under `/board/v1alpha1/boards/`, and the Console server maps each path to its Board route and attaches
 // the credential, so page code never holds a bearer token and the same-origin check always applies.
 export type BoardRest = (

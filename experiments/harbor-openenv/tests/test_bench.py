@@ -17,6 +17,8 @@ sys.path.insert(0, str(REALREPO))
 
 import bench
 
+from trogonai_harbor.seam import SCRIPTS_SEAM_NAME
+
 SAVED = {
     "suite": "realrepo",
     "tasks": [],
@@ -71,6 +73,36 @@ def test_the_native_agent_can_opt_into_keeping_sessions() -> None:
         kwargs = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
         assert kwargs["keep_sessions"] is True
         assert kwargs["max_duration_seconds"] == 123
+    finally:
+        seams.SEAMS.clear()
+        seams.SEAMS.update(previous)
+
+
+def test_the_arms_of_a_task_take_turns_going_first() -> None:
+    tasks = [Path("t1"), Path("t2")]
+    jobs = bench.schedule(tasks, ["a", "b"], attempts=2)
+    assert [(harness, task.name, attempt) for harness, task, attempt in jobs] == [
+        ("a", "t1", 1),
+        ("b", "t1", 1),
+        ("b", "t2", 1),
+        ("a", "t2", 1),
+        ("b", "t1", 2),
+        ("a", "t1", 2),
+        ("a", "t2", 2),
+        ("b", "t2", 2),
+    ]
+
+
+def test_only_the_scripts_arm_offers_scripts() -> None:
+    previous = dict(seams.SEAMS)
+    try:
+        bench.native_limits(123, keep_sessions=True)
+        plain = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
+        scripts = seams.SEAMS[SCRIPTS_SEAM_NAME].kwargs("http://x", "s", "m")
+        assert "script_engine" not in plain
+        assert scripts == plain | {"script_engine": "djs"}, (
+            "the arms differ in nothing else"
+        )
     finally:
         seams.SEAMS.clear()
         seams.SEAMS.update(previous)

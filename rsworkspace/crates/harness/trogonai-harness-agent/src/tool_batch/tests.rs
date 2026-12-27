@@ -623,9 +623,17 @@ pub(crate) fn committed_handoff() -> CommittedFileHandoff {
             operation: MutationOperation::Write,
             raw_path: "src/main.rs".to_owned(),
             previous_content: None,
+            committed_content: trogonai_harness_types::ContentHash::of(b"fn main() {}\n"),
             committed_at: UnixMillis::new(1_700_000_000_000),
         },
     )
+}
+
+/// A committed change to the file at `path`.
+pub(crate) fn committed_at(path: &str) -> CommittedFileHandoff {
+    let mut handoff = committed_handoff();
+    handoff.tracker.raw_path = path.to_owned();
+    handoff
 }
 
 fn committed_execution() -> ToolExecutionResult {

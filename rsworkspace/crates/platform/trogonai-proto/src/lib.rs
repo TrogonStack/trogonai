@@ -18,6 +18,8 @@
     feature = "peers",
     feature = "teams",
     feature = "files",
+    feature = "agent-vault",
+    feature = "project-memberships",
     feature = "grpc-nats-micro",
     feature = "rex",
     feature = "policy",
@@ -32,11 +34,14 @@ mod r#gen;
 #[cfg(any(
     feature = "gateway",
     feature = "board",
+    feature = "board-issues",
     feature = "tenants",
     feature = "schedules",
     feature = "peers",
     feature = "teams",
-    feature = "files"
+    feature = "files",
+    feature = "agent-vault",
+    feature = "project-memberships"
 ))]
 mod codec;
 
@@ -83,6 +88,12 @@ pub mod teams;
 
 #[cfg(feature = "files")]
 pub mod files;
+
+#[cfg(feature = "agent-vault")]
+pub mod agent_vault;
+
+#[cfg(feature = "project-memberships")]
+pub mod project_memberships;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
@@ -132,7 +143,12 @@ pub use crate::r#gen::trogonai::connections;
 #[cfg(feature = "credential-broker")]
 pub use crate::r#gen::trogonai::tools;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
+#[cfg(any(
+    feature = "policy",
+    feature = "model-access",
+    feature = "files",
+    feature = "project-memberships"
+))]
 pub use crate::r#gen::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]

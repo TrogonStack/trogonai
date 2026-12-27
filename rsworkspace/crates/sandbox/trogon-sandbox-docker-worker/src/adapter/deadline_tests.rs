@@ -882,6 +882,7 @@ mod checkpoint_probe_tests;
 mod cpu_limit_tests;
 mod docker_api;
 mod guest_platform_tests;
+mod named_launch_tests;
 mod targeted_cleanup_tests;
 mod teardown_tests;
 

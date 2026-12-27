@@ -417,7 +417,9 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for FakeEffect {
     ) -> Result<HttpEffectResponse, Self::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert_eq!(authorization.invocation_id(), request.invocation_id());
-        assert!(request.credential().material().as_bearer() == Some(b"test-token".as_slice()));
+        assert!(
+            request.credential().expect("Session credential").material().as_bearer() == Some(b"test-token".as_slice())
+        );
         let request = request.request();
         self.seen.lock().unwrap().push(FixtureRequest {
             method: request.method().to_owned(),

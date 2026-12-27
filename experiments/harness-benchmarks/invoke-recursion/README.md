@@ -38,7 +38,7 @@ differ only in what a `run_script` program can do.
 | A program reads the conversation | No | `history`, read-only, including turns compaction removed |
 | A program calls the model | No | `invoke(prompt, inputs)`, which runs a child agent |
 
-The baseline is today's setup: `mcp_run_script` beside the subagent tool,
+The baseline is today's setup: `run_script` beside the subagent tool,
 with workspace files. The invoke arm follows the ADR. A child starts with an
 empty store and only its own history (the ADR leaves this open). Children can
 invoke one level deeper, to depth 2, and a program can invoke at most 16

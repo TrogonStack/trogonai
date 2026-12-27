@@ -173,12 +173,12 @@ async fn intake(
         .await
 }
 
-async fn lock_issue(store: &Store, board: &str, issue_id: &str, key: &str) -> Result<()> {
+async fn lock_issue(store: &Store, board: &str, thread_id: &str, key: &str) -> Result<()> {
     store
         .write_message(
             board,
             &owner(),
-            issue_id,
+            thread_id,
             Some(key.into()),
             ThreadAction::Collaborate(ConversationAction {
                 action: Some(ConversationActionCase::Lock(Box::default())),
@@ -217,7 +217,7 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
 
     let accepted = intake(&store, BOARD, &reviewers, "Locked accept", "locked-accept").await?;
     let accepted_entry = accepted.triage_entry.clone().unwrap();
-    lock_issue(&store, BOARD, &accepted.issue.id, "lock-accept").await?;
+    lock_issue(&store, BOARD, &accepted.issue.thread_id, "lock-accept").await?;
     assert!(
         store
             .accept_triage_entry(
@@ -280,7 +280,7 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
             None,
         )
         .await?;
-    lock_issue(&store, BOARD, &duplicated.issue.id, "lock-duplicate").await?;
+    lock_issue(&store, BOARD, &duplicated.issue.thread_id, "lock-duplicate").await?;
     let billing_scope = Scope(billing.clone());
     let owner_scope = Scope(owner());
     assert!(
@@ -402,14 +402,15 @@ async fn a_deleted_issue_cannot_leave_a_due_snooze_that_breaks_queue_reads() -> 
     let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
     let submitted = intake(&store, BOARD, &reviewers, "Orphan snooze", "orphan-snooze").await?;
     let entry = submitted.triage_entry.clone().unwrap();
+    let until = now_ms() + 2_000;
     let snoozed = store
-        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, now_ms() + 40)
+        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, until)
         .await?;
     let issue = store.get_issue(BOARD, &owner(), &submitted.issue.id).await?;
     store
         .delete_issue(BOARD, &owner(), &submitted.issue.id, issue.revision)
         .await?;
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    tokio::time::sleep(Duration::from_millis((until + 1).saturating_sub(now_ms()))).await;
 
     assert!(
         store

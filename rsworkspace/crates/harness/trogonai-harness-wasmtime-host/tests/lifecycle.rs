@@ -9,7 +9,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use core::exports::trogonstack::trogonai::core_lifecycle::{Initialization, LifecycleError};
 use support::required_component;
@@ -277,7 +276,7 @@ async fn an_interrupted_core_run_that_waits_on_stdin_comes_down_and_still_shuts_
     }
     assert!(stdin.parked.load(Ordering::SeqCst));
     interruption.interrupt();
-    let outcome = tokio::time::timeout(Duration::from_secs(120), run)
+    let outcome = tokio::time::timeout(support::HANG_GUARD, run)
         .await
         .expect("the interrupted run returns");
 

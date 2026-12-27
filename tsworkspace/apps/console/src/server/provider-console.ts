@@ -441,6 +441,10 @@ export function providerConsole(
       return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : '/boards' }).end();
     }
     const feature = dashboardFeature(path) ?? (isBoardPath(path) ? 'board' : undefined);
+    // The relay always returns sign-in to Provider Settings, even when only Board is enabled.
+    if (read && boardPages && feature === 'provider-settings' && !features.has(feature)) {
+      return res.writeHead(303, { Location: '/boards' }).end();
+    }
     if (feature && !features.has(feature)) return res.writeHead(404).end();
     const dashboard = read && feature && feature !== 'provider-settings' && feature !== 'board';
     const boardPage = boardPages && read && isBoardPath(path);
