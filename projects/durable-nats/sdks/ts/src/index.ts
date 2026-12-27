@@ -429,6 +429,8 @@ export type {
   TimedWaitResult,
   RunEffect,
   RpcEffect,
+  BeginRpcEffect,
+  AwaitFutureEffect,
   SleepEffect,
   DetachedEffect,
   VersionEffect,
@@ -439,6 +441,7 @@ export type {
   CoroutineResult,
 } from "./coroutine.js";
 export {
+  Future,
   runCoroutine,
   sendTaskSuspend,
   requireCompensationCapability,
@@ -447,6 +450,7 @@ export {
 } from "./coroutine.js";
 
 export {
+  isNotFound,
   NondeterminismError,
   InterruptedError,
   PayloadTooLargeError,
