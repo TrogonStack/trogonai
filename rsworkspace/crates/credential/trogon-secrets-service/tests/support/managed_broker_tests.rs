@@ -154,6 +154,33 @@ fn durable_custody_pins_registration_and_isolates_provider_and_connection() {
     assert_ne!(secret, durable_secret_ref("second"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_that_needs_the_callers_environment_is_not_openbao() {
+    // A shell writes each script: a write handle in this process could leak into a concurrent fork
+    // and make the script too busy to run.
+    let install = |script: &'static str| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let written = Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > bao && chmod 700 bao"#, "sh", script])
+            .current_dir(dir.path())
+            .status()
+            .await
+            .unwrap();
+        assert!(written.success());
+        dir
+    };
+    let shim = install("#!/bin/sh\n[ -n \"$HOME\" ]\n").await;
+    let real = install("#!/bin/sh\nexit 0\n").await;
+    let empty = tempfile::tempdir().unwrap();
+    let search = |dirs: &[&TempDir]| std::env::join_paths(dirs.iter().map(|dir| dir.path())).unwrap();
+
+    let found = openbao_program(&search(&[&empty, &shim, &real]), empty.path()).await;
+    assert_eq!(found, Some(real.path().join("bao")));
+    let found = openbao_program(&search(&[&empty, &shim]), empty.path()).await;
+    assert_eq!(found, None);
+}
+
 #[tokio::test]
 #[ignore = "requires local OpenBao and Docker for isolated JetStream"]
 async fn owner_removal_never_needs_an_executor_or_a_decryption_grant() {

@@ -40,7 +40,10 @@ recorded result. [Pipeline tests](tests/run_archive_test.rs) cover interruption,
 retries and pending parents, and a [live test](tests/run_archive_live_test.rs)
 compares the replay capture before and after archiving.
 
-Roots still accumulate, and nothing expires on its own.
+The engine [evicts eligible settled runs](docs/settled-run-retention.md)
+and keeps bounded receipts. [Pipeline tests](tests/settled_run_retention_test.rs)
+cover retries, payload pressure and pending descendants. Roots that still
+reference an archive remain in the origin.
 [Actors](docs/durable-actors.md) retain invocation inputs, progress and results.
 
 - [ ] Define the retention window for the records an archive does not cover:
@@ -48,9 +51,8 @@ Roots still accumulate, and nothing expires on its own.
   Extend the dry run to explain why a pending actor still needs a record.
 - [x] Bound what a tombstone keeps. Verify that a retry still finds the
   recorded result after its input is dropped.
-- [ ] Apply a retention window without an operator command. Verify that the
-  sweep yields to live requests and collects archive objects left by an
-  interrupted attempt.
+- [ ] Collect archive objects left by interrupted attempts. Verify that the
+  sweep yields to live requests.
 
 ### Protected actor payloads
 

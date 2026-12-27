@@ -1,12 +1,17 @@
 # Archive and delete finished runs
 
-A finished run keeps every child, marker and task in its origin until you
-archive it. Archiving moves that journal out of the origin and frees the space
-it used in the [payload budget](payload-limits.md). Deleting the archive is a
-separate, later step. The engine never does either on its own.
+Archiving moves the journal out of the origin and frees the space it used
+in the [payload budget](payload-limits.md). Deleting the archive is a
+separate, later step. Both operations require an explicit request.
 
-The settled root promise always stays. It is the tombstone: starting the same
-ID again returns the recorded result instead of running the work a second time.
+Set `--settled-run-retention 0s` on every server if you need to keep journals
+until you archive them. Otherwise [automatic eviction](settled-run-retention.md)
+can remove eligible runs before you archive them, even inside the retention
+window under payload pressure. You cannot archive a receipt.
+
+While the archive reference remains on the root, starting the same ID again
+returns the recorded result. The last column applies until the deleted
+archive reference expires.
 
 | | Live | Archived | Archive deleted |
 | --- | --- | --- | --- |
@@ -24,7 +29,7 @@ Upgrade every engine that can write the origin before you archive anything. See
 
 See which runs are ready. The report asks the engine about each settled root.
 It does not archive or delete records, but normal engine processing can still
-settle overdue work while the search runs.
+settle overdue work and evict eligible runs while the search runs.
 
 ```sh
 durable-nats promises retention-report --older-than 30d --origin default
@@ -117,12 +122,11 @@ A refused `archive.create` returns 409 `run_not_archivable` with `blockers` and
 
 ## What still grows
 
-Every run leaves its root behind, including its input and result. Keep large
-values out of the root if you expect many runs in one origin. A deleted archive
-reference is retained for 30 days by default so retries can still be fenced,
-then normal request traffic removes only the internal `workflow:archive` tag.
-The settled root and its recorded result remain the idempotency tombstone, so a
-repeat start still returns the original outcome after that metadata expires.
+Archived runs keep the root's input and result. Keep large values out of the
+root if you expect many runs in one origin. A deleted archive reference stays
+for 30 days by default so retries can still be fenced. Once request traffic
+removes the internal `workflow:archive` tag, the root is subject to the
+[settled run retention policy](settled-run-retention.md).
 
 Actor invocations, signal deduplication records and object receipts are not
 covered by this default window. The

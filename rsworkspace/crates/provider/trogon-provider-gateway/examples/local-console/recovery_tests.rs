@@ -2,7 +2,9 @@
 use super::*;
 use issuer::RefreshError;
 use local_gateway_tests::{Recovery, RequestError};
+use testcontainers_modules::testcontainers::core::client::docker_client_instance;
 use trogon_model_access::provider_connection::validation::session::responses_invocation_id;
+use trogon_nats::test_support::container_exists;
 use uuid::Uuid;
 
 struct Fixture {
@@ -376,19 +378,21 @@ fn hold_removals() -> Vec<std::sync::mpsc::Sender<()>> {
     hold
 }
 
-/// `tokio::net` would look the name up on a blocking thread, and they may all be taken.
-fn running(addresses: &[String]) -> usize {
-    addresses
-        .iter()
-        .filter(|address| std::net::TcpStream::connect(address).is_ok())
-        .count()
+/// How many of the containers Docker still has.
+async fn remaining(containers: &[String]) -> usize {
+    let docker = docker_client_instance().await.unwrap();
+    let mut remaining = 0;
+    for id in containers {
+        remaining += usize::from(container_exists(&docker, id).await.unwrap());
+    }
+    remaining
 }
 
-fn addresses(servers: &Servers) -> Vec<String> {
+fn containers(servers: &Servers) -> Vec<String> {
     servers
         .running
         .iter()
-        .map(|server| server.address().to_owned())
+        .map(|server| server.container_id().to_owned())
         .collect()
 }
 
@@ -402,7 +406,7 @@ async fn isolated_host(home: &tempfile::TempDir, provider: ChatGpt) -> Arc<Host>
 fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
     bounded_runtime().block_on(async {
         let mut f = Box::pin(Fixture::enroll()).await;
-        let servers = addresses(f.connection().servers.as_ref().unwrap());
+        let servers = containers(f.connection().servers.as_ref().unwrap());
         let hold = hold_removals();
         let form = Form::parse(f.account.as_bytes()).unwrap();
         let reply = tokio::time::timeout(
@@ -413,10 +417,10 @@ fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_t
         .expect("the disconnect waits for the removals")
         .unwrap();
         assert_eq!(reply.status(), Code::NO_CONTENT);
-        assert_eq!(running(&servers), 4);
+        assert_eq!(remaining(&servers).await, 4);
         drop(hold);
         Box::pin(f.stop()).await;
-        assert_eq!(running(&servers), 0);
+        assert_eq!(remaining(&servers).await, 0);
     });
 }
 
@@ -437,7 +441,7 @@ fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_re
             Authorization::Router(key),
         ))
         .await;
-        let started = addresses(&servers);
+        let started = containers(&servers);
         let hold = hold_removals();
         // Request live activation only after enrollment has allocated the containers.
         // The gateway must refuse it for the isolated identity.
@@ -448,10 +452,10 @@ fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_re
         .await
         .expect("the failed enrollment waits for the removals");
         assert!(result.is_err());
-        assert_eq!(running(&started), 4);
+        assert_eq!(remaining(&started).await, 4);
         drop(hold);
         host.shutdown().await;
-        assert_eq!(running(&started), 0);
+        assert_eq!(remaining(&started).await, 0);
         listener.abort();
     });
 }
@@ -480,14 +484,14 @@ fn a_panic_while_the_broker_starts_leaves_its_containers_for_shutdown_to_remove(
         let start = connection::Enrollment::start(&mut servers, &host.tenant, provider, Authorization::Plan(grant));
         let started = std::panic::AssertUnwindSafe(Box::pin(start)).catch_unwind().await;
         assert!(started.is_err());
-        let started = addresses(&servers);
-        assert_eq!(running(&started), 4);
+        let started = containers(&servers);
+        assert_eq!(remaining(&started).await, 4);
         let hold = hold_removals();
         drop(servers);
-        assert_eq!(running(&started), 4);
+        assert_eq!(remaining(&started).await, 4);
         drop(hold);
         host.shutdown().await;
-        assert_eq!(running(&started), 0);
+        assert_eq!(remaining(&started).await, 0);
         listener.abort();
     });
 }

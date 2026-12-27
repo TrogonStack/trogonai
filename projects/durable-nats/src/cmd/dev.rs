@@ -47,9 +47,13 @@ pub struct Args {
     /// through heartbeats (default: no limit)
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..=31_536_000_000))]
     pub task_execution_limit: Option<i64>,
+
+    #[command(flatten)]
+    pub retention: super::RetentionArgs,
 }
 
 pub async fn run(a: Args) -> anyhow::Result<()> {
+    a.retention.install()?;
     // The random part keeps names apart when `dev` runs in containers that share a Docker engine and reuse PIDs.
     let container_name = format!(
         "durable-nats-dev-{}-{:08x}",

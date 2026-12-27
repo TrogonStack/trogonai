@@ -23,7 +23,7 @@ mod tls_cluster;
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
-pub use container_removal::kill_then_remove;
+pub use container_removal::{container_exists, kill_then_remove};
 pub use container_start_error::ContainerStartError;
 
 pub use lifeline::{process_lifeline, process_lifeline_label, start_tied};
@@ -736,6 +736,11 @@ impl TlsTestServer {
     /// `localhost` and the loopback addresses.
     pub fn address(&self) -> &str {
         &self.server.address
+    }
+
+    /// The id of the server's container, for a test that checks when it is removed.
+    pub fn container_id(&self) -> &str {
+        self.server.container.id()
     }
 
     /// The CA that issued the server and client certificates, for `NATS_CA`.
