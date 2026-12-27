@@ -7,7 +7,7 @@ import { headers, type MsgHdrs, type NatsConnection } from '@nats-io/transport-n
 import { board } from '@trogonai/proto';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
-import { boardGateway, boardMethods, boardServiceName, boardTokenStore } from './board-gateway';
+import { boardGateway, boardMethods, boardServiceName, boardTokenStore, consolePageRequest } from './board-gateway';
 import { boardNatsRoutes } from './board-nats';
 import { boardNatsConfig, startBoardNats } from './board-nats-config';
 
@@ -75,10 +75,8 @@ it('allows only reviewed RPCs and leaves Tail on HTTP until enabled', () => {
   expect(nats.routes.has(`/${boardServiceName}/NarrowHandle`)).toBe(false);
 });
 
-async function serve(gateway: ReturnType<typeof boardGateway>) {
-  const server = createServer((req, res) => {
-    if (!gateway.handle(req, res)) res.writeHead(404).end();
-  }).listen(0, '127.0.0.1');
+async function listen(makeGateway: (origin: string) => ReturnType<typeof boardGateway>) {
+  const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
   onTestFinished(() => {
     server.closeAllConnections();
@@ -87,8 +85,16 @@ async function serve(gateway: ReturnType<typeof boardGateway>) {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected loopback');
   const baseUrl = `http://127.0.0.1:${address.port}`;
+  const gateway = makeGateway(baseUrl);
+  server.on('request', (req, res) => {
+    if (!gateway.handle(req, res)) res.writeHead(404).end();
+  });
+  return baseUrl;
+}
+
+async function serve(gateway: ReturnType<typeof boardGateway>) {
   const transport = createConnectTransport({
-    baseUrl,
+    baseUrl: await listen(() => gateway),
     httpVersion: '1.1',
     useBinaryFormat: true,
     defaultTimeoutMs: 3000,
@@ -99,6 +105,31 @@ async function serve(gateway: ReturnType<typeof boardGateway>) {
 const upstream = new URL('http://127.0.0.1:1');
 const sameOrigin = () => true;
 const echoed = { authorization: 'reflected', 'trailer-authorization': 'reflected', 'Board-Session': 'reflected' };
+
+it('rejects foreign and missing origins before publishing a Board write to NATS', async () => {
+  const { nats, publish } = broker([{}]);
+  const baseUrl = await listen((origin) =>
+    boardGateway({
+      upstream,
+      nats,
+      sameOrigin: consolePageRequest(origin),
+      credentials: 'dev-token',
+      devToken: 'test',
+    }),
+  );
+  const post = (origin?: string) =>
+    fetch(`${baseUrl}/${boardServiceName}/CreateIssue`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'connect-protocol-version': '1', ...(origin && { origin }) },
+      body: '{}',
+    });
+  expect((await post('https://foreign.example.test')).status).toBe(403);
+  expect((await post()).status).toBe(403);
+  expect(publish).not.toHaveBeenCalled();
+  expect((await post(baseUrl)).status).toBe(200);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(publish.mock.calls[0][0]).toBe('trogonai.board.v1alpha1.CreateIssue');
+});
 
 it('uses only the admitted identity and strips echoed metadata from responses', async () => {
   const { nats, publish } = broker([echoed]);
