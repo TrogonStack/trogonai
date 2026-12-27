@@ -1,7 +1,14 @@
 use super::{Commands, Engine};
 use crate::api::{SaveWorkflowRequest, StartRunRequest};
 use anyhow::Result;
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::{ErrorKind, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tempfile::tempdir;
 use tokio::time::{sleep, timeout};
 
@@ -84,11 +91,6 @@ async fn slow_watch_does_not_block_newly_due_watches_or_overlap_itself() -> Resu
 
 #[tokio::test]
 async fn failed_command_releases_descendants_after_child_exit() -> Result<()> {
-    use std::{
-        io::{ErrorKind, Read},
-        os::unix::fs::OpenOptionsExt,
-    };
-
     for exit in ["exit 1", "echo invalid-json"] {
         let root = tempdir()?;
         let script = format!("exec 3>helper; printf ready >&3; /bin/sleep 6 >&3 &\n{exit}");
