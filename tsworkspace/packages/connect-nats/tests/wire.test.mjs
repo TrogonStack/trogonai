@@ -195,6 +195,17 @@ test('a JSON peer without the detail schema still receives an explicit error', (
   assert.deepEqual(parsed.details, []);
 });
 
+test('binary forwarding preserves an unknown detail and its non-minimal varint without a registry', () => {
+  const typeUrl = 'type.googleapis.com/example.Opaque';
+  const value = Uint8Array.of(0x08, 0x81, 0x00);
+  const status = create(StatusSchema, { code: Code.Internal, details: [{ typeUrl, value }] });
+  const reply = headers();
+  reply.set(codeHeader, String(status.code));
+  const incoming = readError(reply, encode(StatusSchema, status, protobuf), protobuf, {});
+  const forwarded = writeError(incoming, protobuf, {});
+  assert.deepEqual(decode(StatusSchema, forwarded.data, protobuf).details, status.details);
+});
+
 test('forwarding raw error details requires their schema only for JSON', () => {
   const detail = create(ErrorInfoSchema, { reason: 'EXPIRED' });
   const failure = new ConnectError('expired', Code.Unauthenticated, undefined, [

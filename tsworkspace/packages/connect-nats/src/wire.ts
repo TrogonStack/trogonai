@@ -10,7 +10,7 @@ import {
   toBinary,
   toJsonString,
 } from '@bufbuild/protobuf';
-import { anyPack, AnySchema } from '@bufbuild/protobuf/wkt';
+import { anyPack } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { Match, type MsgHdrs } from '@nats-io/nats-core';
 
@@ -124,13 +124,17 @@ export function writeError(
   target.set(errorCode, String(code));
   target.set(errorMessage, headerMessage(error.rawMessage));
 
-  const status = create(StatusSchema, { code, message: error.rawMessage });
   try {
-    status.details = error.details.map((detail) =>
-      'desc' in detail
-        ? anyPack(detail.desc, create(detail.desc, detail.value))
-        : create(AnySchema, { typeUrl: `type.googleapis.com/${detail.type}`, value: detail.value }),
-    );
+    const status = create(StatusSchema, {
+      code,
+      message: error.rawMessage,
+      // Incoming Connect details already contain the serialized bytes and may lack a descriptor.
+      details: error.details.map((detail) =>
+        'desc' in detail
+          ? anyPack(detail.desc, create(detail.desc, detail.value))
+          : { typeUrl: `type.googleapis.com/${detail.type}`, value: detail.value },
+      ),
+    });
     const registry =
       encoding === 'application/json' && status.details.length
         ? createRegistry(
