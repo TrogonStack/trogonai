@@ -1,3 +1,5 @@
+{{- $mode := include "trogonai-console.authMode" . -}}
+{{- $direct := eq $mode "direct-oidc" -}}
 {{- $securityContext := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -40,74 +42,16 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        # The authenticating proxy is the pod's only listener on a pod address.
-        - name: auth-proxy
-          image: {{ include "trogonai-console.authProxyImage" . | quote }}
-          imagePullPolicy: {{ .Values.imagePullPolicy }}
-          {{- if .Values.authProxy.keycloak.enabled }}
-          args:
-            {{- include "trogonai-console.keycloakArgs" . | nindent 12 }}
-          env:
-            {{- range $key := list "OAUTH2_PROXY_CLIENT_SECRET" "OAUTH2_PROXY_COOKIE_SECRET" }}
-            - name: {{ $key }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "authProxy.keycloak.existingSecret is required" $.Values.authProxy.keycloak.existingSecret | quote }}
-                  key: {{ $key }}
-            {{- end }}
-          {{- else }}
-          {{- with .Values.authProxy.command }}
-          command:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.authProxy.args }}
-          args:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- end }}
-          securityContext:
-            {{- toYaml $securityContext | nindent 12 }}
-          ports:
-            - name: http
-              containerPort: {{ .Values.authProxy.containerPort }}
-              protocol: TCP
-          readinessProbe:
-            httpGet:
-              path: {{ .Values.authProxy.healthPath | quote }}
-              port: http
-            timeoutSeconds: 3
-            periodSeconds: 10
-            failureThreshold: 3
-          livenessProbe:
-            httpGet:
-              path: {{ .Values.authProxy.healthPath | quote }}
-              port: http
-            timeoutSeconds: 5
-            periodSeconds: 30
-            failureThreshold: 3
-          {{- with .Values.authProxy.envFrom }}
-          envFrom:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.authProxy.env }}
-          env:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          volumeMounts:
-            - name: temporary
-              mountPath: /tmp
-              subPath: auth-proxy
-            {{- with .Values.authProxy.volumeMounts }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          resources:
-            {{- toYaml .Values.authProxy.resources | nindent 12 }}
         - name: console
           image: {{ include "trogonai-console.image" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           command:
             - node
             - src/server/start-provider-console.ts
+          ports:
+            - name: https
+              containerPort: {{ .Values.console.listenPort }}
+              protocol: TCP
           securityContext:
             {{- toYaml $securityContext | nindent 12 }}
           startupProbe:
@@ -123,17 +67,18 @@ spec:
             periodSeconds: 30
             failureThreshold: 3
           envFrom:
-            - configMapRef:
-                name: {{ include "trogonai-console.fullname" . }}
             {{- with .Values.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            - configMapRef:
+                name: {{ include "trogonai-console.fullname" . }}
           env:
-            # Direct OIDC sign-in in the Console server is for loopback origins only, so a deployed
-            # Console always trusts the proxy in its pod. An explicit entry outranks envFrom, so
-            # extraEnvFrom cannot change it.
             - name: TROGONAI_CONSOLE_AUTH_MODE
-              value: trusted-proxy
+              value: {{ $mode }}
+            {{- if not $direct }}
+            - name: TROGONAI_CONSOLE_PROXY_CA_FILE
+              value: /var/run/console/proxy-ca/ca.crt
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -145,6 +90,11 @@ spec:
             - name: console-tls
               mountPath: /var/run/console/tls
               readOnly: true
+            {{- if not $direct }}
+            - name: proxy-ca
+              mountPath: /var/run/console/proxy-ca
+              readOnly: true
+            {{- end }}
             - name: temporary
               mountPath: /tmp
               subPath: console
@@ -163,11 +113,21 @@ spec:
             - --origin
             - {{ include "trogonai-console.publicUrl" . | quote }}
             - --issuer
-            - {{ required "relay.oidc.issuer is required" .Values.relay.oidc.issuer | quote }}
+            {{- /* Escape dollar signs so Kubernetes passes OIDC values to the relay literally. */}}
+            - {{ required "relay.oidc.issuer is required" .Values.relay.oidc.issuer | replace "$" "$$" | quote }}
             - --auth-mode
-            - trusted-proxy
-            - --proxy-audience
-            - {{ required "relay.oidc.proxyAudience is required" .Values.relay.oidc.proxyAudience | quote }}
+            - {{ $mode }}
+            {{- if $direct }}
+            - {{ printf "--client-id=%s" .Values.relay.oidc.clientId | replace "$" "$$" | quote }}
+            {{- with .Values.relay.oidc.requiredClaim }}
+            - {{ printf "--require-claim=%s" . | replace "$" "$$" | quote }}
+            {{- end }}
+            {{- if .Values.relay.oidc.requireVerifiedEmail }}
+            - --require-verified-email
+            {{- end }}
+            {{- else }}
+            - {{ printf "--proxy-audience=%s" .Values.relay.oidc.proxyAudience | replace "$" "$$" | quote }}
+            {{- end }}
             - --tenant
             - {{ required "relay.tenant is required" .Values.relay.tenant | quote }}
             {{- with .Values.relay.providerOAuth }}
@@ -218,9 +178,6 @@ spec:
               subPath: relay
           resources:
             {{- toYaml .Values.relay.resources | nindent 12 }}
-        {{- with .Values.extraContainers }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
       volumes:
         - name: dashboard
           configMap:
@@ -230,13 +187,22 @@ spec:
                 path: dashboard.toml
         - name: console-tls
           secret:
-            secretName: {{ required "console.tls.existingSecret is required: the loopback listener serves HTTPS only" .Values.console.tls.existingSecret | quote }}
+            secretName: {{ required "console.tls.existingSecret is required for HTTPS" .Values.console.tls.existingSecret | quote }}
             defaultMode: 288
             items:
               - key: tls.crt
                 path: tls.crt
               - key: tls.key
                 path: tls.key
+        {{- if not $direct }}
+        - name: proxy-ca
+          secret:
+            secretName: {{ required "console.tls.proxyCASecret is required for an external proxy" .Values.console.tls.proxyCASecret | quote }}
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
         - name: nats-credentials
           secret:

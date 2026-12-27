@@ -177,7 +177,7 @@ it.each(['/projects', '/providers', '/teams', '/keys/backends/new', '/gateway', 
   async (path) => {
     const request = compose().mockResolvedValueOnce(new Response(null, { status: 401 }));
     await openConsole(path, async () => {
-      expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
       expect(screen.queryByRole('navigation')).toBeNull();
       expect(screen.queryByRole('link')).toBeNull();
       expect(loadBackend).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ it('loads sample data only after sign-in and discards it on session loss or feat
     request.mockResolvedValueOnce(new Response(null, { status: 204 }));
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(screen.queryByRole('navigation')).toBeNull();
-    expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
     expect(clear).toHaveBeenCalledTimes(2);
     expect(clear.mock.instances[0]).not.toBe(clear.mock.instances[1]);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -264,7 +264,7 @@ it('opens local provider settings with a link back to the authenticated dashboar
   });
 });
 
-it('opens the local dashboard with direct links to the Keycloak-backed Compose Console', async () => {
+it('opens the local dashboard with direct links to the Compose Console', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   compose()
     .mockResolvedValueOnce(signedIn())
