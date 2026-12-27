@@ -14,6 +14,7 @@ impl FlyProvider {
         self.restore_source(spec.image())?;
         let profile = self.profile();
         reject_unsupported_privileged(spec, &profile)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(spec, &profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(spec, &profile)?;
         trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
         ensure(

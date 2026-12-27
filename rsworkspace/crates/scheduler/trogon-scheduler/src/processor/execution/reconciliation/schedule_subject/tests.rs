@@ -2,7 +2,7 @@ use super::*;
 use crate::commands::domain::ScheduleId;
 
 fn key(raw: &str) -> ScheduleId {
-    ScheduleId::parse(raw).unwrap()
+    ScheduleId::from_recorded(raw).unwrap()
 }
 
 #[test]

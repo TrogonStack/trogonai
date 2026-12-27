@@ -60,9 +60,7 @@ fn requires_a_listener_and_matching_catalog_grant_and_model_request() {
     let valid = valid.with_stream_sender(&sender);
     assert!(effect.prepare_request(&binding_sse, &valid).is_ok());
     assert!(
-        effect
-            .prepare_request(&binding_sse.clone().with_workload(true), &valid)
-            .is_err()
+        AdmittedHttpBinding::new_file_import(binding_sse.binding().clone(), binding_sse.grant().clone(), 1).is_err()
     );
     assert!(effect.prepare_request(&binding(9), &valid).is_err());
     for (method, path, body, headers) in [
@@ -156,7 +154,7 @@ async fn split_response(echo: bool) {
         }
         socket.write_all(b"0\r\n\r\n").await.unwrap();
     };
-    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, Some(&credential)));
     if echo {
         assert!(matches!(
             result,
@@ -248,7 +246,7 @@ async fn native_responses_streams_generic_events_before_eof() {
             socket.write_all(b"0\r\n\r\n").await.unwrap();
         };
         let id = invocation();
-        let (_, result) = tokio::join!(serve, effect.dispatch_authorized(&binding, req, &credential, &id));
+        let (_, result) = tokio::join!(serve, effect.dispatch_authorized(&binding, req, Some(&credential), &id));
         assert_eq!(statuses.try_recv().unwrap(), Some(200));
         assert!(statuses.try_recv().is_err());
         if echo {
@@ -299,7 +297,7 @@ async fn a_finite_native_reply_restores_the_ordinary_budget_before_eof() {
             assert!(matches!(*mode.borrow(), ResponseMode::Buffered(_)));
             socket.write_all(b"0\r\n\r\n").await.unwrap();
         };
-        let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+        let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, Some(&credential)));
         assert_eq!(result.unwrap().body(), b"{}\n\n");
         assert!(receiver.is_empty());
     }
@@ -364,7 +362,7 @@ async fn native_responses_preserves_provider_status_type_and_uninterpreted_bytes
         let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
             uuid::Uuid::new_v4().simple().to_string().into_bytes(),
         )));
-        let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+        let result = effect.dispatch(&streaming_binding(port), req, Some(&credential)).await;
         server.join().unwrap();
         assert!(receiver.is_empty());
         let response = result.expect("bounded native Responses reply");
@@ -428,7 +426,7 @@ async fn native_responses_keeps_the_strict_boundary_for_unapproved_or_unsafe_rep
             token.as_bytes().to_vec(),
         )));
         let result = effect
-            .dispatch_authorized(&streaming_binding(port), req, &credential, &invocation())
+            .dispatch_authorized(&streaming_binding(port), req, Some(&credential), &invocation())
             .await;
         server.join().unwrap();
         assert!(receiver.is_empty());
@@ -450,7 +448,7 @@ async fn only_dispatched_requests_report_a_transport_error() {
     let req = request("POST", "/v1/responses", &headers, BODY);
     assert!(
         effect
-            .dispatch_authorized(&binding, req, &credential, &invocation())
+            .dispatch_authorized(&binding, req, Some(&credential), &invocation())
             .await
             .is_err()
     );
@@ -459,7 +457,7 @@ async fn only_dispatched_requests_report_a_transport_error() {
     let req = req.with_stream_sender(&sender);
     assert!(
         effect
-            .dispatch_authorized(&binding, req, &credential, &invocation())
+            .dispatch_authorized(&binding, req, Some(&credential), &invocation())
             .await
             .is_err()
     );
@@ -485,7 +483,7 @@ async fn native_responses_forwards_quota_body_without_private_headers() {
         uuid::Uuid::new_v4().simple().to_string().into_bytes(),
     )));
 
-    let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+    let result = effect.dispatch(&streaming_binding(port), req, Some(&credential)).await;
     server.join().unwrap();
     assert!(receiver.is_empty());
     assert!(matches!(*sender.mode.borrow(), ResponseMode::Buffered(_)));
@@ -530,7 +528,7 @@ async fn native_responses_streams_quoted_utf8_sse() {
     let binding = streaming_binding(port);
     let dispatch = async move {
         let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
-        effect.dispatch(&binding, req, &credential).await
+        effect.dispatch(&binding, req, Some(&credential)).await
     };
     let (result, ()) = tokio::join!(dispatch, expect_event(&mut receiver, event.as_bytes()));
     server.join().unwrap();
@@ -562,7 +560,7 @@ async fn rejects_wrong_status_media_coding_empty_or_oversized_streams() {
         let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
             uuid::Uuid::new_v4().simple().to_string().into_bytes(),
         )));
-        let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+        let result = effect.dispatch(&streaming_binding(port), req, Some(&credential)).await;
         assert!(matches!(result, Err(HttpEffectError::ProviderResponse { .. })));
         assert!(receiver.is_empty());
         server.join().unwrap();
@@ -604,7 +602,7 @@ async fn responses_can_complete_after_the_buffered_http_deadline() {
         // A premature relay timeout can close the socket before this write.
         let _ = socket.write_all(last).await;
     };
-    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, Some(&credential)));
     assert!(
         result.is_ok(),
         "model stream cut short at the finite HTTP deadline: {:?}",
@@ -636,7 +634,7 @@ async fn listener_backpressure_cannot_outlive_the_transport_deadline() {
     )));
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        effect.dispatch(&streaming_binding(port), req, &credential),
+        effect.dispatch(&streaming_binding(port), req, Some(&credential)),
     )
     .await
     .unwrap();

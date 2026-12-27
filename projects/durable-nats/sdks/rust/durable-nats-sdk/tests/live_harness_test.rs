@@ -1131,6 +1131,8 @@ async fn engine_start_recovers_when_its_port_is_taken() {
     });
     let mut deps = disposable_test_deps(docker, record_path, Arc::new(FakeSpawner::default()));
     deps.spawner = spawner.clone();
+    // The child processes need real time to exit or write their readiness banner.
+    deps.clock = Arc::new(support::live_harness::SystemClock::default());
     let options = HarnessOptions {
         env: env(&[(RECORD_ENV, directory.path().to_str().unwrap())]),
         run_id: Some(run_id.to_owned()),

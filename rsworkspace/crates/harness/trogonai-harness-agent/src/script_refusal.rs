@@ -4,7 +4,7 @@ use trogonai_harness_types::hash::ContentHasher;
 
 use crate::tool_admission::{ArgumentShape, top_level_argument_shape};
 
-/// A call inside `mcp_run_script` refused for what it asked (arguments its
+/// A call inside `run_script` refused for what it asked (arguments its
 /// tool rejected, or a tool the program cannot call), remembered by the
 /// tool's name and the shape of its arguments.
 ///

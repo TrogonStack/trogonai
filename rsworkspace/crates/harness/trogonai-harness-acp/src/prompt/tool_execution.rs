@@ -273,7 +273,8 @@ fn complete_tool_call_transport<Transport>(
     tracer: &Tracer,
 ) -> ToolExecutionResult {
     if result.cancelled {
-        let printed = shell_update_content_text(call.name.as_str(), &result.model_output, tracer);
+        let printed = shell_update_content_text(call.name.as_str(), &result.model_output, tracer)
+            .or_else(|| (!result.script_changes.is_empty()).then(|| result.model_output.clone()));
         send_tool_call_unknown(ctx, acp_id, printed.as_deref(), result.command_result_json.as_deref());
         return result;
     }

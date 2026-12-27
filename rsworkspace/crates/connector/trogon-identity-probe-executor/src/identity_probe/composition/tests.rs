@@ -6,7 +6,7 @@ use nkeys::XKey;
 use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient,
 };
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
@@ -99,7 +99,7 @@ async fn composed_executor_reads_receipts_through_the_connections_service_route(
         ))
         .await
         .expect("subscribe");
-    subscriber.flush().await.expect("flush subscription");
+    confirm_subscribed(&subscriber).await.expect("confirm subscription");
     let response = exchange_v1::GetAccountIdentityReceiptResponse {
         result: Some(exchange_v1::get_account_identity_receipt_response::Result::Receipt(
             Box::new(receipt.clone()),

@@ -323,6 +323,7 @@ fn proto_source_kind(value: SourceKind) -> v1::CredentialSource {
         SourceKind::Zoom => v1::CredentialSource::CREDENTIAL_SOURCE_ZOOM,
         SourceKind::Plaid => v1::CredentialSource::CREDENTIAL_SOURCE_PLAID,
         SourceKind::LiveKit => v1::CredentialSource::CREDENTIAL_SOURCE_LIVEKIT,
+        SourceKind::AgentVault => v1::CredentialSource::CREDENTIAL_SOURCE_AGENT_VAULT,
         SourceKind::Webhook => v1::CredentialSource::CREDENTIAL_SOURCE_WEBHOOK,
     }
 }
@@ -372,6 +373,7 @@ fn decode_source_kind(
         v1::CredentialSource::CREDENTIAL_SOURCE_ZOOM => Ok(SourceKind::Zoom),
         v1::CredentialSource::CREDENTIAL_SOURCE_PLAID => Ok(SourceKind::Plaid),
         v1::CredentialSource::CREDENTIAL_SOURCE_LIVEKIT => Ok(SourceKind::LiveKit),
+        v1::CredentialSource::CREDENTIAL_SOURCE_AGENT_VAULT => Ok(SourceKind::AgentVault),
         v1::CredentialSource::CREDENTIAL_SOURCE_WEBHOOK => Ok(SourceKind::Webhook),
         v1::CredentialSource::CREDENTIAL_SOURCE_UNSPECIFIED => Err(invalid_field(
             field,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use serde_json::json;
-use trogonai_harness_contracts::PermissionMode;
+use trogonai_harness_contracts::{CommandEnding, PermissionMode};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, OfflineTransport, memory_host, memory_host_builder};
 use trogonai_harness_host::{Capabilities, FileSystem, NoSecretStore, NoUrlOpener};
@@ -1237,4 +1237,88 @@ fn command_timer_measures_the_footer_without_changing_process_deadlines() {
     )
     .expect("command completed");
     assert_eq!(result.content, "ran\n[exit 0, 2.8s]");
+}
+
+/// Runs `arguments` as the agent does for a code-mode program.
+fn run_to_the_end(
+    tool: &BashTool,
+    arguments: Value,
+    context: &ToolContext,
+) -> Result<trogonai_harness_contracts::CommandRun, ToolError> {
+    let command = arguments["command"].as_str().expect("tests name a command");
+    let bound = tool
+        .running_to_the_end()
+        .with_execution_authority(&shell_allowed(command, &context.workspace_roots[0]))
+        .expect("bash takes a command authority");
+    block_on(bound.call(arguments, context)).map(|outcome| {
+        outcome
+            .observations
+            .and_then(|observed| observed.command_run)
+            .expect("a run")
+    })
+}
+
+#[test]
+fn a_program_is_told_how_a_command_ended_whatever_the_presentation() {
+    let root = workspace();
+    let context = context(native_host(), root.path());
+    for (presentation, timeout) in [
+        (BashPresentation::Shared, "timeout_s"),
+        (BashPresentation::FreeHand, "timeout_s"),
+        (BashPresentation::Pi, "timeout"),
+    ] {
+        // A shape that shows a model almost nothing leaves a program's output whole.
+        let tool = BashTool::presented(presentation, OutputShape::freehand());
+        assert!(tool.script_callable());
+        let printed = "x".repeat(40_000);
+        let ended = run_to_the_end(
+            &tool,
+            json!({ "command": format!("printf '{printed}'; echo err >&2; exit 4") }),
+            &context,
+        )
+        .expect("it was run");
+        assert_eq!(ended.ending, CommandEnding::Exited(4), "{presentation:?}");
+        assert_eq!(ended.output, format!("{printed}err\n"), "{presentation:?}");
+        assert!(!ended.truncated);
+
+        let late = run_to_the_end(
+            &tool,
+            json!({ "command": "echo up; sleep 60 & echo $! > job.pid; wait", timeout: 1 }),
+            &context,
+        )
+        .expect("it was run");
+        assert_eq!(
+            (late.ending, late.output.as_str()),
+            (CommandEnding::TimedOut, "up\n"),
+            "{presentation:?}"
+        );
+        let job = std::fs::read_to_string(root.path().join("job.pid")).expect("the job started");
+        let alive = std::process::Command::new("kill")
+            .args(["-0", job.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("kill ran")
+            .success();
+        assert!(!alive, "{presentation:?} left {job}");
+    }
+    assert!(
+        !root.path().join(".bash-output").exists(),
+        "a program holds the output, so no file is written for it"
+    );
+}
+
+#[test]
+fn a_programs_command_keeps_its_timeout_and_is_never_without_one() {
+    let seconds = |presentation, arguments: Value| {
+        BashTool::presented(presentation, OutputShape::freehand())
+            .script_command(&arguments)
+            .map(|command| command.timeout().as_secs())
+    };
+    assert_eq!(seconds(BashPresentation::Shared, json!({"command": "make"})), Ok(120));
+    assert_eq!(
+        seconds(BashPresentation::Shared, json!({"command": "make", "timeout_s": 900})),
+        Ok(900)
+    );
+    assert_eq!(seconds(BashPresentation::Pi, json!({"command": "make"})), Ok(600));
+    assert!(seconds(BashPresentation::Pi, json!({"command": "make", "timeout": 100_000})).is_err());
 }

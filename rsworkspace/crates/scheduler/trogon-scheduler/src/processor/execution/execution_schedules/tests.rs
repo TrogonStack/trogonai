@@ -17,7 +17,7 @@ impl LatestPayload for MockJetStreamPurger {
 
 fn request() -> ScheduleRequest {
     ScheduleRequest::build_rrule_wakeup(
-        &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap(),
+        &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap(),
         chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc),
@@ -27,7 +27,7 @@ fn request() -> ScheduleRequest {
 
 fn dispatch_request() -> DispatchRequest {
     DispatchRequest::build_occurrence(
-        &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap(),
+        &crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap(),
         crate::commands::domain::ScheduleOccurrenceSequence::try_new(1).unwrap(),
         chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00Z")
             .unwrap()

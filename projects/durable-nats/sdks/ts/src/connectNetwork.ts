@@ -28,6 +28,7 @@ import { ENGINE_INFO_KIND } from "./engineDiscovery.js";
 import {
   assertReplyKind,
   assertSuccessReplyData,
+  isPromiseRecord,
   isRecord,
 } from "./reply.js";
 import type {
@@ -159,8 +160,8 @@ function toOptionalCounter(v: unknown): number | undefined {
 }
 
 // Protobuf JSON serializes uint64 as strings. Preserve invalid values for
-// reply validation instead of treating a malformed version as a missing key.
-function objectVersion(value: unknown): unknown {
+// reply validation instead of turning malformed fields into valid defaults.
+function protobufUint64(value: unknown): unknown {
   return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)
     ? Number(value)
     : value;
@@ -181,6 +182,14 @@ function normalizePromise(p: unknown): DurablePromise | undefined {
     ...(raw["settledAt"] !== undefined ? { settledAt: toNumber(raw["settledAt"]) } : {}),
     ...(settlementSeq !== undefined ? { settlementSeq } : {}),
   };
+}
+
+function normalizeJournalChild(entry: unknown): DurablePromise | undefined {
+  // Validate before normalization can turn a malformed value into an empty one.
+  if (!isRecord(entry) || !isPromiseRecord({
+    ...entry, timeoutAt: protobufUint64(entry["timeoutAt"]), createdAt: protobufUint64(entry["createdAt"]),
+  })) throw new Error("invalid journal tail entry");
+  return normalizePromise(entry);
 }
 
 function normalizeTask(t: unknown): Task | undefined {
@@ -584,7 +593,7 @@ export function buildHttpBody(origin: string, kind: string, data: unknown): unkn
       return {
         origin,
         id: d["id"],
-        ...(d["journalLimit"] !== undefined && { journalLimit: d["journalLimit"] }),
+        ...(d["journalLimit"] !== undefined ? { journalLimit: d["journalLimit"] } : {}),
       };
 
     case "promise.create":
@@ -946,21 +955,25 @@ export function buildResponseData(
       const receipt = body["receipt"];
       return {
         ...body,
-        version: objectVersion(body["version"]),
+        version: protobufUint64(body["version"]),
         ...(isRecord(receipt)
-          ? { receipt: { ...receipt, version: objectVersion(receipt["version"]) } }
+          ? { receipt: { ...receipt, version: protobufUint64(receipt["version"]) } }
           : {}),
       };
     }
 
     case "promise.get": {
-      const tail = body["journalTail"];
+      const data = { promise: normalizePromise(body["promise"]) };
+      const journalTail = body["journalTail"];
+      if (journalTail !== undefined && !Array.isArray(journalTail)) throw new Error("invalid journal tail");
       return {
-        promise: normalizePromise(body["promise"]),
-        ...(tail !== undefined && { journalTail: Array.isArray(tail) ? tail.map(normalizePromise) : tail }),
+        ...data,
+        ...(journalTail !== undefined ? { journalTail: journalTail.map(normalizeJournalChild) } : {}),
+        ...(typeof body["journalComplete"] === "boolean"
+          ? { journalComplete: body["journalComplete"] }
+          : {}),
       };
     }
-
     case "promise.create":
     case "promise.settle":
     case "promise.register_callback":

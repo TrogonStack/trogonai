@@ -15,7 +15,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     CredentialOption, ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 
-use crate::connection_approval::{Approval, Endpoint};
+use crate::connection_approval::Approval;
 use crate::constants::{CREDENTIAL_METHOD as METHOD, CREDENTIAL_SERVICE as SERVICE};
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
@@ -48,7 +48,7 @@ impl Policy {
         Approval::validate_all(&policy.registrations)?;
         let mut slots = std::collections::HashSet::new();
         for row in &policy.registrations {
-            if row.endpoint != Endpoint::OpenAi
+            if row.endpoint.provider_id() != "openai"
                 && !slots.insert((&row.tenant, &row.person, &row.project, &row.secret_ref))
             {
                 return Err(SettingsError::Policy);
@@ -58,7 +58,7 @@ impl Policy {
     }
 
     fn options(&self, caller: &Caller, scope: &ListEligibleCredentialsRequest) -> Option<Vec<CredentialOption>> {
-        if scope.provider_id == "bedrock" {
+        if scope.provider_id != "openai" {
             let options: Vec<_> = self
                 .registrations
                 .iter()
@@ -66,7 +66,7 @@ impl Policy {
                     row.tenant == caller.tenant.as_str()
                         && row.person == caller.person.id().as_str()
                         && row.project == scope.parent_node_id
-                        && row.endpoint != Endpoint::OpenAi
+                        && row.endpoint.provider_id() == scope.provider_id
                         && row.endpoint.base_url() == scope.base_url
                 })
                 .map(|row| CredentialOption {
@@ -133,7 +133,7 @@ impl settings_rpc::Operation for Directory {
             .await
             .map_err(|_| unavailable())?;
         let credential_options = self.authorize(caller, &request).await?;
-        if request.provider_id == "bedrock" {
+        if request.provider_id != "openai" {
             secret_refs.retain(|id| credential_options.iter().any(|option| &option.secret_ref == id));
         }
         encoding

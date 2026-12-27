@@ -1,6 +1,6 @@
 //! `TROGONAI_AGENT_SCRIPT_SANDBOX`: which code-mode engine runs programs, which turns code mode on.
 //!
-//! Code mode (`mcp_run_script`) is off unless this is set. `djs` selects the
+//! Code mode (`run_script`) is off unless this is set. `djs` selects the
 //! djs engine built into the agent; anything else is the path of the QuickJS
 //! component built by `mise run harness:component-script-sandbox`. It is read once,
 //! where the entry validates its other `TROGONAI_*` selections, so a path that

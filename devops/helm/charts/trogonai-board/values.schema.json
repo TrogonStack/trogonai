@@ -64,26 +64,6 @@
         ]
       }
     },
-    "dashboardFeatures": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "spec"],
-      "properties": {
-        "kind": { "const": "DashboardFeatures" },
-        "spec": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["enabled"],
-          "properties": {
-            "enabled": {
-              "type": "array",
-              "uniqueItems": true,
-              "items": { "const": "board" }
-            }
-          }
-        }
-      }
-    },
     "board": {
       "type": "object",
       "additionalProperties": false,
@@ -164,50 +144,12 @@
               "type": "string",
               "enum": [
                 "",
-                "oidc",
                 "trusted-proxy"
               ]
             },
             "publicUrl": {
               "type": "string",
               "pattern": "^$|^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$"
-            },
-            "clientId": {
-              "type": "string",
-              "pattern": "^[^\\s]*$"
-            },
-            "clientSecret": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "existingSecret": {
-                  "type": "string",
-                  "maxLength": 253,
-                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-                },
-                "key": {
-                  "type": "string",
-                  "minLength": 1,
-                  "pattern": "^[A-Za-z0-9._-]+$"
-                }
-              },
-              "required": [
-                "existingSecret",
-                "key"
-              ]
-            },
-            "sessionLifetimeSeconds": {
-              "type": "integer",
-              "minimum": 300,
-              "maximum": 604800
-            },
-            "tokenAuthMethod": {
-              "type": "string",
-              "enum": [
-                "",
-                "client_secret_basic",
-                "client_secret_post"
-              ]
             }
           }
         },
@@ -318,7 +260,6 @@
         },
         "mountPath": {
           "type": "string",
-          "not": { "const": "/etc/trogonai/dashboard.toml" },
           "pattern": "^/[^\\s]*[^/\\s]$"
         }
       },
@@ -342,16 +283,7 @@
     "extraEnv": {
       "type": "array",
       "items": {
-        "type": "object",
-        "$comment": "The pasted-token browser path is for local development only (ADR 0018); a deployment cannot turn it on.",
-        "not": {
-          "required": ["name"],
-          "properties": {
-            "name": {
-              "const": "BOARD_BROWSER_TOKEN_ENTRY"
-            }
-          }
-        }
+        "type": "object"
       }
     },
     "extraEnvFrom": {
@@ -363,20 +295,13 @@
     "extraVolumes": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "name": { "not": { "const": "dashboard-config" } }
-        }
+        "type": "object"
       }
     },
     "extraVolumeMounts": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "name": { "not": { "const": "dashboard-config" } },
-          "mountPath": { "not": { "const": "/etc/trogonai/dashboard.toml" } }
-        }
+        "type": "object"
       }
     },
     "extraContainers": {
@@ -544,7 +469,6 @@
     "natsTLS",
     "podAnnotations",
     "podLabels",
-    "dashboardFeatures",
     "extraEnv",
     "extraEnvFrom",
     "extraVolumes",

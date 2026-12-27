@@ -30,7 +30,10 @@ use trogonai_harness_types::{
 };
 
 pub use history::{HistoryReplacement, HistoryWitness};
-pub use script::{MAX_SCRIPT_ANSWERS, RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
+pub use script::{
+    ChangeEnding, MAX_SCRIPT_ANSWERS, RecordedAnswer, RecordedChange, RecordedStep, ScriptAnswer, ScriptChangeEnd,
+    ScriptChangeStart, ScriptDivergence, ScriptRecord, ScriptStart,
+};
 
 pub use state::{AcceptedInput, InputDisposition, JournalState, OpenTurn};
 
@@ -328,6 +331,13 @@ pub enum JournalEvent {
     ScriptStarted(ScriptStart),
     /// A code-mode program was given this answer, so a rerun can give it again.
     ScriptAnswered(ScriptAnswer),
+    /// A code-mode program is about to change a file. Written before the change
+    /// can take effect, so a restart knows it may have.
+    ScriptChangeStarted(ScriptChangeStart),
+    /// How a change a code-mode program started ended, and what it was told.
+    ScriptChangeEnded(ScriptChangeEnd),
+    /// A rerun of a code-mode program left what an earlier run recorded.
+    ScriptDiverged(ScriptDivergence),
     /// Ends an open turn without adding history.
     TurnProgressCleared,
     /// Replaces committed history without discarding pending inputs.

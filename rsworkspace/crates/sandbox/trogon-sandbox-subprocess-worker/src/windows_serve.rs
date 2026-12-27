@@ -48,6 +48,9 @@ pub struct Args {
     max_concurrent_leases: u32,
 
     #[command(flatten)]
+    vault_binding: trogon_sandbox_subprocess_worker::lease_proxy::VaultBindingArgs,
+
+    #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
 }
 
@@ -66,6 +69,7 @@ pub async fn serve() -> anyhow::Result<()> {
             .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
     let js = jetstream::new(nats.clone());
 
+    let vault_binding = args.vault_binding.into_config(&trogon_std::env::SystemEnv)?;
     let workspaces = trogon_sandbox_subprocess_worker::WorkspaceRegistry::new();
     let worker = WindowsWorker::new(WindowsWorkerConfig {
         agent_binary_default: args.agent_binary,
@@ -75,6 +79,10 @@ pub async fn serve() -> anyhow::Result<()> {
         fence_helper: args.fence_helper,
     })?
     .with_workspace_registry(workspaces.clone());
+    let worker = match vault_binding {
+        Some(config) => worker.with_vault_binding(config),
+        None => worker,
+    };
     let swept = worker.sweep_leftover_profiles();
     if swept > 0 {
         info!(swept, "deleted AppContainer profiles left by a crashed worker");

@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.v1alpha1;
+
+import "trogonai/policy/project_memberships/v1alpha1/principal_id.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// Genesis of a project's membership: the first administrator. Recorded once,
+// by the service that applies ProjectCreated (ADR#0066 section 4), so a project
+// is never without an administrator to grant the next role. Who sent it is the
+// event envelope's actor (ADR#0069), not a field here.
+message ProjectMembershipEstablished {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  PrincipalId administrator = 2 [features.field_presence = LEGACY_REQUIRED];
+}

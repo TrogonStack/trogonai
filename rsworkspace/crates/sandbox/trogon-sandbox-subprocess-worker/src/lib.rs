@@ -55,6 +55,8 @@ pub mod ssh_bridge;
 pub mod startup;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod runtime_environment;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod subprocess;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod terminal;

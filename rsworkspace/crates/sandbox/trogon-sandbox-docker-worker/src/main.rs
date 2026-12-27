@@ -234,6 +234,9 @@ struct Args {
     default_user: Option<String>,
 
     #[command(flatten)]
+    vault_binding: trogon_sandbox_docker_worker::vault_binding_args::VaultBindingArgs,
+
+    #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
 }
 
@@ -337,11 +340,16 @@ async fn main() -> anyhow::Result<()> {
              leases that name one are not placed here"
         );
     }
-    let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
-        .with_owner(owner.clone())
-        .with_violation_nats_url(args.nats_url.clone())
-        .with_hardening(hardening_from_args(&args))
-        .with_default_user(args.default_user.clone());
+    let mut inner =
+        trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
+            .with_owner(owner.clone())
+            .with_violation_nats_url(args.nats_url.clone())
+            .with_hardening(hardening_from_args(&args))
+            .with_default_user(args.default_user.clone());
+    if let Some(vault_binding) = args.vault_binding.sidecar_config(&SystemEnv)? {
+        info!("the egress sidecar answers vault runtime bindings");
+        inner = inner.with_vault_binding(vault_binding);
+    }
 
     let runtime_docker = bollard::Docker::connect_with_defaults()?;
     #[cfg(unix)]

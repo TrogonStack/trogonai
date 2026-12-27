@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+#MISE description="Fail open pull request Bazel result checks whose verified base main has moved past"
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(os.environ['MISE_PROJECT_ROOT']) / '.config/mise/lib'))
+from bazel_result import main
+
+sys.exit(main('invalidate'))

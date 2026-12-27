@@ -21,6 +21,13 @@ impl ScheduleId {
         DomainScheduleId::parse(raw).map(Self::from).map_err(ScheduleIdError)
     }
 
+    /// Reads the id of a stored view, which is its [`storage_key`](Self::storage_key).
+    pub(crate) fn from_recorded(raw: &str) -> Result<Self, ScheduleIdError> {
+        DomainScheduleId::from_recorded(raw)
+            .map(Self::from)
+            .map_err(ScheduleIdError)
+    }
+
     /// The key read models store this schedule under.
     pub fn storage_key(&self) -> String {
         self.0.storage_key()

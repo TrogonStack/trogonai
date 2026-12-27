@@ -30,6 +30,8 @@ message PromiseServiceGetResponse {
   // Entries after promise in numeric sequence order. A short response may
   // reflect a byte limit, so probe the next ID to establish the journal end.
   repeated Promise journal_tail = 2;
+  // True when the returned page reaches the end of the journal.
+  bool journal_complete = 3;
 }
 
 message PromiseServiceCreateRequest {

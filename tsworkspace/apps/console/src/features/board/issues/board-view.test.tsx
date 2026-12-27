@@ -57,7 +57,7 @@ describe('IssuesBoard', () => {
     expect((closeIssue.mock.calls[0] as unknown[])[0]).toMatchObject({
       issueId: 'iss-1',
       reason: board.IssueCloseReason.DUPLICATE,
-      duplicateOf: '2',
+      duplicateOfIssueId: '2',
       workflowStepId: 's-dup',
     });
   });

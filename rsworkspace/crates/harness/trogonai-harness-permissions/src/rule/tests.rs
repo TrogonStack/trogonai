@@ -679,3 +679,30 @@ fn shell_and_shell_session_share_the_terminal_category() {
         );
     }
 }
+
+#[test]
+fn a_rule_written_for_the_script_tools_retired_name_still_decides_it() {
+    let denied = rules(&[
+        ("*", "*", PermissionAction::Allow),
+        ("mcp_run_script", "*", PermissionAction::Deny),
+    ]);
+    assert_eq!(
+        denied.decision_for_tool(&tool("run_script"), "run_script", RuleDecision::None),
+        RuleDecision::Deny
+    );
+    assert!(denied.denies_all_targets_for_tool(&tool("run_script")));
+    assert_eq!(
+        denied.decision_for_tool(&tool("mcp_docs_list"), "mcp_docs_list", RuleDecision::None),
+        RuleDecision::Allow
+    );
+
+    let renamed = rules(&[
+        ("mcp_run_script", "*", PermissionAction::Deny),
+        ("run_script", "*", PermissionAction::Allow),
+    ]);
+    assert_eq!(
+        renamed.decision_for_tool(&tool("run_script"), "run_script", RuleDecision::None),
+        RuleDecision::Allow,
+        "the last matching rule wins under either name"
+    );
+}

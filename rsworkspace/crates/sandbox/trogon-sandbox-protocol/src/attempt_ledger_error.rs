@@ -39,6 +39,9 @@ pub enum AttemptLedgerError {
     /// A cleanup was signed for a tenant other than the one the attempt was dispatched for.
     #[error("the cleanup is signed for another tenant than the attempt's")]
     CleanupTenantMismatch,
+    /// Waiting for the lease cleanup gate exceeded the cleanup deadline.
+    #[error("waiting for the lease cleanup gate exceeded the cleanup deadline")]
+    CleanupGateTimeout,
     /// A stored tenant is not a valid tenant id.
     #[error("invalid stored tenant: {0}")]
     InvalidTenant(trogon_sandbox_contract::TenantIdError),
@@ -175,6 +178,7 @@ impl AttemptLedgerError {
             | Self::CleanupIdentityReused
             | Self::CleanupAttemptDisappeared
             | Self::IntentEscalated
+            | Self::CleanupGateTimeout
             | Self::Teardown(_) => false,
         }
     }

@@ -93,10 +93,11 @@ pub use events::{
     SUSPENSION_TRACKING_CAPACITY,
 };
 pub use objects::{
-    ActorClient, ActorContext, ActorInvocation, ActorMessage, ActorStatus, ActorWorker,
-    ObjectContext, ObjectDefinition, ObjectHandle, ObjectTurnOptions, ObjectViewContext,
-    OBJECT_INVOKE_CAPABILITY, OBJECT_STATE_CAPABILITY, OBJECT_TURN_CAPABILITY,
-    OBJECT_TURN_FIFO_CAPABILITY,
+    ActorAddress, ActorClient, ActorContext, ActorInspection, ActorInspectionEntry,
+    ActorInstruction, ActorInvocation, ActorMessage, ActorStatus, ActorWorker, ObjectContext,
+    ObjectDefinition, ObjectHandle, ObjectTurnOptions, ObjectViewContext,
+    OBJECT_COORDINATION_CAPABILITY, OBJECT_INVOKE_CAPABILITY, OBJECT_STATE_CAPABILITY,
+    OBJECT_TURN_CAPABILITY, OBJECT_TURN_FIFO_CAPABILITY,
 };
 #[cfg(feature = "payload-protection")]
 pub use protection::{KeyAlias, KeyEntry, OriginProtection, PayloadCodec, PayloadProtection};

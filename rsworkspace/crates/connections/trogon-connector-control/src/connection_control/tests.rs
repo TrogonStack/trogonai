@@ -631,8 +631,9 @@ async fn personal_oauth_allows_status_and_disconnect_for_the_owner_only() {
         Err(ConnectionControlError::OwnerKindNotEnabled)
     );
     let store = FakeStore::with_connection(stored, 4);
-    let authorizer = RecordingAuthorizer::new(store.events.clone());
-    let service = control(store.clone(), authorizer);
+    let (_server, authorizer) = crate::operator_admission::project_members(&["principal", "different"]).await;
+    let service =
+        ConnectionControl::new(store.clone(), authorizer, InMemoryAdminMutations::new()).with_clock(FixedClock);
     let status = || control_v1::GetConnectionStatusRequest {
         resource: resource("project", "conn").into(),
     };
@@ -640,6 +641,10 @@ async fn personal_oauth_allows_status_and_disconnect_for_the_owner_only() {
         principal: "different".to_owned(),
         ..context()
     };
+    service
+        .authorizer
+        .authorize_project(&other, ConnectionAction::Disconnect, &project_parent("project"))
+        .expect("the member has project access");
     assert_eq!(
         service.get_connection_status(&other, status()).await,
         Err(ConnectionControlError::PermissionDenied)

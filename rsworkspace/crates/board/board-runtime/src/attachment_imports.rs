@@ -40,8 +40,9 @@ mod tests;
 use client::{ConfiguredConnectionResolver, InvalidFilesRequestError, NatsFileImportClient, is_terminal_failure};
 pub(crate) use client::{SharedConnectionResolver, SharedFileImportClient};
 use constants::{
-    ACTOR, ATTEMPT_LEASE, BOARD_TRIGGER_CONSUMER, CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, EVENT_BATCH,
-    FILES_EVENT_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_PRINCIPAL_ENV, FILES_WAKE_CONSUMER, WAKE_MAX_ACK_PENDING,
+    ACTOR, ATTEMPT_LEASE, BOARD_TRIGGER_CONSUMER, CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, EVENT_BATCH, EVENT_PAUSE,
+    EVENT_POLL, EVENT_WAIT, FILES_EVENT_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_PRINCIPAL_ENV, FILES_WAKE_CONSUMER,
+    SWEEP_INTERVAL, WAKE_MAX_ACK_PENDING,
 };
 use index::{AttachmentIndex, IndexEntry, IndexFailure, IndexKey, IndexScan, scan_error};
 
@@ -72,6 +73,15 @@ enum SettleProgress {
     Settled,
     Pending,
     Terminal,
+}
+
+async fn follow(what: &str, pass: impl AsyncFn() -> Result<()>) {
+    loop {
+        if let Err(error) = pass().await {
+            tracing::warn!(%error, what, "attachment import events will be read again");
+        }
+        tokio::time::sleep(EVENT_PAUSE).await;
+    }
 }
 
 impl AttachmentImports {
@@ -169,10 +179,29 @@ impl AttachmentImports {
         self.run_retry_step(board, thread, message, &current.id, &step).await
     }
 
+    /// Follows Board and Files events until the process stops, and walks the index now and then.
+    pub async fn run(&self) {
+        let recorded = follow("attachment import triggers", async || {
+            self.drain_board_events(EVENT_WAIT).await
+        });
+        let outcomes = follow("attachment import outcomes", async || self.wake(EVENT_WAIT).await);
+        let sweep = async {
+            let mut clock = tokio::time::interval(SWEEP_INTERVAL);
+            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                clock.tick().await;
+                if let Err(error) = self.reconcile().await {
+                    tracing::warn!(%error, "attachment import reconciliation will retry");
+                }
+            }
+        };
+        tokio::join!(recorded, outcomes, sweep);
+    }
+
     /// Reconcile walks the whole index, then resumes steps whose outcome is
     /// still open. A missing Files event cannot strand an entry.
     pub async fn reconcile(&self) -> Result<()> {
-        self.drain_board_events().await?;
+        self.drain_board_events(EVENT_POLL).await?;
         let IndexScan { entries, mut failures } = self.index.scan(None).await?;
         for (key, _, entry) in entries {
             if !self.store.is_tenant_local_board(&key.board) {
@@ -192,7 +221,7 @@ impl AttachmentImports {
 
     /// Consumes Files outcome events as wake-ups. Every answer still comes
     /// from `GetFileImport`.
-    pub async fn wake(&self) -> Result<()> {
+    pub(crate) async fn wake(&self, wait: Duration) -> Result<()> {
         let stream = match self.store.tenant_store().js.get_stream(FILES_EVENT_STREAM).await {
             Ok(stream) => stream,
             Err(_) => return Ok(()),
@@ -213,7 +242,7 @@ impl AttachmentImports {
         let mut batch = consumer
             .fetch()
             .max_messages(EVENT_BATCH)
-            .expires(std::time::Duration::from_millis(250))
+            .expires(wait)
             .messages()
             .await?;
         while let Some(message) = batch.next().await {
@@ -791,7 +820,7 @@ impl AttachmentImports {
         Ok(None)
     }
 
-    async fn drain_board_events(&self) -> Result<()> {
+    async fn drain_board_events(&self, wait: Duration) -> Result<()> {
         let stream = self.store.tenant_store().stream();
         let consumer = stream
             .get_or_create_consumer(
@@ -808,7 +837,7 @@ impl AttachmentImports {
         let mut batch = consumer
             .fetch()
             .max_messages(EVENT_BATCH)
-            .expires(std::time::Duration::from_millis(250))
+            .expires(wait)
             .messages()
             .await?;
         while let Some(message) = batch.next().await {
