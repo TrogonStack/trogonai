@@ -6,9 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { RelayStartupError, consoleListener, relayPort } from './provider-relay.ts';
 
-// Both Console processes listen on loopback only, so an orchestrator checks them from inside the
-// container: `node src/server/healthcheck.ts console` or `... relay`.
-
 export type HealthTarget = 'console' | 'relay';
 
 export type HealthProbe = (
@@ -44,7 +41,7 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
     tls: true,
     certFile,
     servername: origin.hostname,
-    port: consoleListener(origin.origin, env).port,
+    port: consoleListener(env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin, env).port,
     path: '/-/liveness',
     host: origin.host,
   };

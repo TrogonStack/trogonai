@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
+import { TLSSocket } from 'node:tls';
 
 import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
 import { isBoardPath } from '../lib/dashboard-path.ts';
@@ -32,7 +33,7 @@ import {
 import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
-import type { ConsoleAuthMode } from './provider-relay.ts';
+import { consoleOrigin, type ConsoleAuthMode } from './provider-relay.ts';
 import { forwardWorkflow, workflowPaths, workflowPort } from './workflow-gateway.ts';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
@@ -265,11 +266,8 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
     headers[name] = values[0];
   }
 
-  if (credentials === 'oidc') {
-    const cookies = headerValues(req, 'cookie');
-    if (cookies && cookies.length !== 1) return res.writeHead(400).end();
-    if (cookies) headers.cookie = cookies[0];
-  } else if (credentials === 'trusted-proxy') {
+  const path = req.url?.split('?', 1)[0];
+  if (credentials === 'trusted-proxy') {
     // Only the Rust relay verifies the signature and authorizes the subject.
     const authorization = proxyAuthorization(req);
     if (!authorization) return res.writeHead(401).end();
@@ -281,14 +279,20 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
       }
       headers['trogonai-session'] = tags[0];
     }
-    if (req.url?.split('?', 1)[0] === '/auth/provider/callback') {
-      const bindings = (req.headers.cookie ?? '')
-        .split(';')
-        .map((pair) => pair.trim())
-        .filter((pair) => pair.startsWith('__Host-trogon_connector_oauth='));
-      if (bindings.length > 1) return res.writeHead(400).end();
-      if (bindings.length) headers.cookie = bindings[0];
-    }
+  } else if (credentials !== 'none') {
+    const cookies = headerValues(req, 'cookie');
+    if (cookies && cookies.length !== 1) return res.writeHead(400).end();
+    const session = requestCookie(req);
+    if (session) headers.cookie = session;
+    else if (/(^|;)\s*__Host-trogon_console\s*(=|;|$)/.test(req.headers.cookie ?? '')) return res.writeHead(400).end();
+  }
+  if (path === '/auth/provider/callback') {
+    const bindings = (req.headers.cookie ?? '')
+      .split(';')
+      .map((pair) => pair.trim())
+      .filter((pair) => pair.startsWith('__Host-trogon_connector_oauth='));
+    if (bindings.length > 1) return res.writeHead(400).end();
+    if (bindings.length) headers.cookie = [headers.cookie, bindings[0]].filter(Boolean).join('; ');
   }
 
   const upstream = request({
@@ -309,6 +313,10 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
   upstream.once('error', fail);
   upstream.once('response', (reply) => {
     reply.once('error', fail);
+    if (credentials === 'direct-oidc' && path === '/auth/callback' && [400, 401, 403].includes(reply.statusCode ?? 0)) {
+      reply.resume();
+      return res.writeHead(303, { Location: '/provider-settings?signin=denied' }).end();
+    }
     for (const name of ['content-type', 'location', 'set-cookie']) {
       if (name === 'set-cookie' && credentials === 'none') continue;
       // The relay has revoked the session, so its cookie is already dead. This reply can arrive after another tab
@@ -334,6 +342,7 @@ type Backend =
   | {
       relayPort: number;
       authMode?: ConsoleAuthMode;
+      proxyCAFile?: string;
       boardUpstream?: URL;
       workflowUpstream?: string;
       boardTerminalUpstream?: URL;
@@ -353,26 +362,28 @@ type ConsoleHandler = (req: ConsoleRequest, res: ConsoleResponse) => void;
 
 export function providerConsole(
   options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
-): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler } {
+): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler; proxyCAFile?: string } {
   const { origin, dist } = options;
-  const url = new URL(origin);
-  const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
-  if (
-    url.protocol !== 'https:' ||
-    url.origin !== origin ||
-    (!proxy && !['localhost', '127.0.0.1'].includes(url.hostname))
-  ) {
-    throw new Error('Expected a canonical HTTPS origin, restricted to loopback for direct sign-in');
-  }
+  const local = 'localOAuth' in options;
+  if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
+  const mode = local ? 'oidc' : (options.authMode ?? 'oidc');
+  const proxyCAFile = local ? undefined : options.proxyCAFile;
+  const url = consoleOrigin(origin, mode, proxyCAFile);
+  const proxy = !local && mode === 'trusted-proxy';
+  const hosted = mode === 'direct-oidc';
   if ('relayPort' in options) {
     const { relayPort } = options;
     if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535 || relayPort === Number(url.port || 443)) {
       throw new Error('Expected a separate loopback relay port');
     }
   }
-  const local = 'localOAuth' in options;
-  if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
+  const allowedPeer = (req: ConsoleRequest) => {
+    if (proxyCAFile) return req.socket instanceof TLSSocket && req.socket.authorized;
+    return (
+      hosted || req.socket.remoteAddress === '127.0.0.1' || (compose && req.socket.remoteAddress === options.gateway)
+    );
+  };
   const boardConfigured = local
     ? compose && ('boardConfigured' in options ? options.boardConfigured === true : options.board !== undefined)
     : options.boardUpstream !== undefined || options.boardTerminalUpstream !== undefined;
@@ -413,7 +424,7 @@ export function providerConsole(
           upstream: options.boardUpstream,
           terminalUpstream: options.boardTerminalUpstream,
           credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
-          sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
+          sandboxApiKey: mode === 'oidc' ? options.sandboxApiKey : undefined,
           sessionToken: proxy ? undefined : (req) => relayCredential(req, options.relayPort, origin),
           sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
           verifySession: async (req, tag) => {
@@ -427,11 +438,7 @@ export function providerConsole(
   const listener: ConsoleHandler = async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    if (
-      (req.socket.remoteAddress !== '127.0.0.1' &&
-        !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
-      !matchesHost(req, url.host)
-    ) {
+    if (!allowedPeer(req) || !matchesHost(req, url.host)) {
       return res.writeHead(403).end();
     }
     const target = req.url ?? '';
@@ -462,9 +469,10 @@ export function providerConsole(
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
-    // Keep the local entry point on the same authenticated Console. Never forward a return URL.
-    if (read && path === '/' && (compose || entry)) {
-      return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : entry }).end();
+    if (read && path === '/' && (compose || entry || (hosted && features.has('provider-settings')))) {
+      return res
+        .writeHead(303, { Location: compose ? '/provider-settings?view=personal' : (entry ?? '/provider-settings') })
+        .end();
     }
     const feature = dashboardFeature(path) ?? (isBoardPath(path) ? 'board' : undefined);
     // The relay returns sign-in to Provider Settings even when that page is disabled.
@@ -548,19 +556,14 @@ export function providerConsole(
       }
       return reportSession(req, res, await session(req));
     }
-    forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
+    forward(req, res, options.relayPort, gets.has(path) ? 'none' : mode);
   };
   const upgrade: UpgradeHandler = (req, socket, head) => {
     const refuse = (status: string) => {
       socket.once('error', () => socket.destroy());
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
-    if (
-      (req.socket.remoteAddress !== '127.0.0.1' &&
-        !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
-      req.headersDistinct.host?.length !== 1 ||
-      req.headers.host !== url.host
-    ) {
+    if (!allowedPeer(req) || !sameOrigin(req)) {
       return refuse('403 Forbidden');
     }
     if (!board || !boardTerminalTarget(req.url)) return refuse('404 Not Found');
@@ -575,5 +578,5 @@ export function providerConsole(
       () => refuse('503 Service Unavailable'),
     );
   };
-  return Object.assign(withConsoleHealth(listener), { upgrade });
+  return Object.assign(withConsoleHealth(listener), { upgrade, proxyCAFile });
 }
