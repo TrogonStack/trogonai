@@ -62,6 +62,13 @@ impl Transport for GitHubApi {
         request
             .headers_mut()
             .insert(header::AUTHORIZATION, self.authorization()?);
+        if let Some(timeout) = request.extensions_mut().remove::<Duration>() {
+            request = self
+                .agent
+                .configure_request(request)
+                .timeout_global(Some(timeout))
+                .build();
+        }
         if request.method() == "GET" {
             self.agent.run(request.map(|_| ()))
         } else {

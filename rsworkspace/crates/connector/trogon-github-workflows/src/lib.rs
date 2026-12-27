@@ -1,6 +1,8 @@
 mod api;
+mod poll;
 mod review;
 
+pub use poll::PollResult;
 pub use review::{ReviewDecision, ReviewStatus, draft_sha256};
 
 #[cfg(test)]

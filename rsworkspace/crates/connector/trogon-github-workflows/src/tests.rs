@@ -194,4 +194,5 @@ fn rejects_malformed_or_missing_identifiers() -> Result<()> {
     Ok(())
 }
 
+mod poll_tests;
 mod review_tests;

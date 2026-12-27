@@ -185,3 +185,54 @@ Set `run_id` from the result. Inspect the private draft with `review` using
 `--allow-fork-approval`. Compare the SHA to GitHub and the draft to the saved
 output. Expect a null decision. Stop here. Record only the verification result
 and any failed stage. Keep the delivery, credentials and draft private.
+
+## Poll a pull request from a managed workflow
+
+Call `GitHub::poll_pull_request(&config, cursor.as_ref())` on a blocking
+thread. Resolve any `prRef` in the workspace first and replace it with
+`url`. The URL must match `https://github.com/owner/repo/pull/42` for the
+configured repository, with a positive decimal PR number. The connector
+checks the number, base repository name and numeric ID on GitHub.
+
+```json
+{
+  "url": "https://github.com/example/demo/pull/12",
+  "pollIntervalSec": 60,
+  "commandTimeoutSec": 15,
+  "includeOwnActivity": false,
+  "ignoreAuthors": ["example-bot[bot]"]
+}
+```
+
+Use a read-only token with access to pull requests, issue comments,
+checks, commit statuses and Actions runs. By default, the connector reads
+`/user` to exclude the authenticated login. For a token without a user
+identity, set `includeOwnActivity` to true and list the bot login in
+`ignoreAuthors`. Login matching is case-insensitive. All requests use
+GET against `api.github.com`. A shorter `commandTimeoutSec` lowers the
+30-second limit per request.
+
+Pass `None` on the first poll. Existing activity counts as unseen. Save
+the returned opaque cursor for this watch and PR across repeat iterations,
+atomically with any delivered output. A failed read returns an error.
+Retry with the previous cursor. Each response is limited to 8 MiB, with
+32 MiB per poll and a maximum of 100 pages per collection.
+
+The server schedules polls (default 60 seconds, minimum 30), enforces idle
+timeouts and maps `PollResult` to the workflow outcome.
+
+- `activity: None` means idle. Save the cursor and keep waiting.
+- `activity: Some(payload)` with `terminal: false` means `new-activity`.
+  The [github-pr payload](https://kiro.dev/docs/workflows/authoring/#watch)
+  includes up to 10 unseen comments, reviews and inline comments, oldest
+  first. `backlog.remaining` counts deferred items. Ignored activity appears
+  only as context. Edits, deletions and pending reviews never wake the watch.
+  REST does not expose the review thread ID, so `threadId` is null.
+- `terminal: true` means `terminal-state`. Deliver the `MERGED` or `CLOSED`
+  payload with all remaining items and stop polling.
+
+A conflict wakes the watch once per head and base commit pair. Failed
+checks and commit statuses bypass the discussion limit. A failure wakes
+once per head, name, details URL and completion time. For a link to a
+GitHub Actions run in the pinned repository, the watch waits for the run
+to finish unless the PR is terminal. Other links are data only.
