@@ -226,21 +226,22 @@ async fn added_engines_receive_work_without_repartitioning() -> anyhow::Result<(
     let before = timeout(START_TIMEOUT, responders(&nc)).await??;
     assert_eq!(before.len(), 3);
 
-    let add = async {
-        for _ in 0..3 {
-            engines.push(start_engine(&url).await?);
+    let mut observed = before.clone();
+    timeout(START_TIMEOUT * 4, async {
+        for expected in 4..=6 {
+            let traffic = async {
+                while observed.len() < expected {
+                    observed.extend(responders(&nc).await?);
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            let (engine, ()) = tokio::try_join!(start_engine(&url), traffic)?;
+            engines.push(engine);
+            assert_eq!(observed.len(), expected);
         }
         Ok::<_, anyhow::Error>(())
-    };
-    let traffic = async {
-        let mut observed = before.clone();
-        while observed.len() < 6 {
-            observed.extend(responders(&nc).await?);
-        }
-        Ok::<_, anyhow::Error>(observed)
-    };
-    let (_, observed) =
-        timeout(START_TIMEOUT * 4, async { tokio::try_join!(add, traffic) }).await??;
+    })
+    .await??;
     assert_eq!(observed.difference(&before).count(), 3);
     wait_for_pulls(&mut consumer, 6).await?;
     assert_eq!(stream.get_info().await?.state.consumer_count, 1);
