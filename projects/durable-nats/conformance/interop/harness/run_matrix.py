@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.request
 import uuid
+from collections.abc import Callable
 from itertools import product
 from pathlib import Path
 
@@ -244,6 +245,7 @@ def artifact_hashes() -> dict:
         "typescriptDist": ROOT / "sdks/ts/dist/index.js",
         "pythonHarness": HARNESS / "python_harness.py",
         "typescriptHarness": HARNESS / "ts/ts_harness.mjs",
+        "typescriptActorSteps": ROOT / "sdks/ts/test/helpers/actorInterop.ts",
         "elixirHarness": HARNESS / "elixir/elixir_harness.exs",
         "rustHarnessSource": ROOT
         / "sdks/rust/durable-nats-sdk/examples/interop_harness.rs",
@@ -734,6 +736,68 @@ def run_fifo_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> list
     return rows
 
 
+ActorDriver = Callable[[list[dict]], list[dict]]
+
+
+def actor_coordination(
+    submit: ActorDriver, suspend: ActorDriver, settle: ActorDriver, resume: ActorDriver, ledger: Path
+) -> dict:
+    """A new SDK takes over each stage. No worker bridges the child wait."""
+    parent = {"key": "parent", "id": "request"}
+    follow_up = {"key": "parent", "id": "next"}
+    inspect = {"op": "inspect", "key": "parent"}
+    steer = {"op": "steer", **parent}
+    first = {**steer, "instructionId": "one", "value": SIGNAL_CODEC_PROBE}
+    second = {**steer, "instructionId": "two", "value": "before"}
+    third = {**steer, "instructionId": "three", "value": "during"}
+    submitted = submit([
+        {"op": "submit", **parent, "method": "delegate", "input": 2},
+        {"op": "submit", **follow_up, "input": 1},
+        first, second,
+    ])
+    suspended = suspend([{"op": "delegate"}, inspect])
+    # Retry a committed instruction and send another while the parent is offline.
+    ledger.touch(exist_ok=False)
+    work = {"op": "work", "ledger": str(ledger)}
+    settled = settle([first, third, inspect, work, inspect])
+    reads = [{"op": "get", **parent}, {"op": "get", **follow_up}]
+    resumed = resume([{"op": "delegate"}, *reads, work, work])
+    final = submit([*reads, third, inspect])
+    effects = ledger.read_text().splitlines()
+    waiting = {
+        "status": "suspended", "attempt": 1, "checkpointIndex": 1,
+        "child": ["counter", "child", "request"], "pendingInstructions": 0,
+        "leaseExpirations": 0, "nextSequence": 1,
+    }
+    buffered = {**waiting, "pendingInstructions": 1}
+    ready = {**buffered, "status": "queued", "child": None}
+    completed = {**waiting, "status": "succeeded", "child": None}
+    result = {
+        "status": "succeeded", "sequence": 1, "attempt": 1, "checkpointIndex": 1,
+        "result": {
+            "child": 2,
+            "instructions": [[1, "one", SIGNAL_CODEC_PROBE], [2, "two", "before"], [3, "three", "during"]],
+        },
+    }
+    queued = {"status": "queued", "sequence": 2, "attempt": 0, "checkpointIndex": 0}
+    accepted = {**queued, "sequence": 1}
+    paused = {**accepted, "status": "suspended", "attempt": 1, "checkpointIndex": 1}
+    next_result = {**queued, "status": "succeeded", "attempt": 1, "checkpointIndex": 1, "result": 1}
+    worked = {"worked": True}
+    passed = (
+        submitted == [accepted, queued, accepted, accepted]
+        and suspended == [worked, waiting]
+        and settled == [paused, paused, buffered, worked, ready]
+        and resumed == [worked, result, queued, worked, {"worked": False}]
+        and final == [result, next_result, result, completed]
+        and effects == ["request 1 1", "request 1 2", "next 1 1"]
+    )
+    return {
+        "submitted": submitted, "suspended": suspended, "settled": settled, "resumed": resumed,
+        "final": final, "effects": effects, "passed": passed,
+    }
+
+
 def run_actor_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> list[dict]:
     """Rotate caller, crashed worker, replacement and observer across SDKs."""
     rows = []
@@ -779,6 +843,14 @@ def run_actor_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> lis
         time.sleep(2.1)  # The worker requested a two-second lease.
         recovered = drive(replacement, outbound, [work, *reads, work, work])
         final = drive(caller, inbound, reads)
+        recovery = drive(observer, inbound, [{"op": "inspect", "key": "k"}])[0]
+        coordination = actor_coordination(
+            lambda steps: drive(caller, outbound, steps),
+            lambda steps: drive(worker, inbound, steps),
+            lambda steps: drive(observer, inbound, steps),
+            lambda steps: drive(replacement, outbound, steps),
+            log_dir / f"coordination-{i}-effects",
+        )
         queued = [
             {"status": "queued", "sequence": seq, "attempt": 0, "checkpointIndex": 0}
             for seq in (1, 2)
@@ -792,13 +864,19 @@ def run_actor_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> lis
             and held == [running, queued[1], {"worked": False}]
             and recovered == [{"worked": True}, a, queued[1], {"worked": True}, {"worked": False}]
             and final == [a, b]
+            and recovery == {
+                "status": "succeeded", "attempt": 2, "checkpointIndex": 4,
+                "child": None, "pendingInstructions": 0, "leaseExpirations": 1, "nextSequence": 1,
+            }
+            and coordination["passed"]
             and effects == ["a 1 1", "a 1 2", "a 1 3", "a 2 4", "b 1 1", "b 1 2", "b 1 3"]
         )
         rows.append({
             "caller": caller, "worker": worker, "replacement": replacement, "observer": observer,
             "submitTransport": outbound, "claimTransport": inbound,
             "initial": initial, "duplicate": duplicate, "held": held,
-            "recovered": recovered, "final": final, "effects": effects, "passed": passed,
+            "recovered": recovered, "final": final, "effects": effects,
+            "recovery": recovery, "coordination": coordination, "passed": passed,
         })
         print(f"actor {worker}/{inbound} -> {replacement}/{outbound} passed={passed}", flush=True)
     return rows
@@ -1451,7 +1529,7 @@ def main() -> int:
         action="store_true",
         help="test objects including exclusive turns, leaving the full report untouched",
     )
-    parser.add_argument("--actors-only", action="store_true", help="test actor crash recovery only")
+    parser.add_argument("--actors-only", action="store_true", help="test actor recovery and coordination only")
     parser.add_argument("--nats-url")
     parser.add_argument("--engine-url")
     parser.add_argument("--keep", action="store_true")

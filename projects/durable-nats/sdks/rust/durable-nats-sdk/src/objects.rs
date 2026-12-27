@@ -5,8 +5,9 @@
 
 mod actor;
 pub use actor::{
-    ActorClient, ActorContext, ActorInvocation, ActorMessage, ActorStatus, ActorWorker,
-    OBJECT_INVOKE_CAPABILITY,
+    ActorAddress, ActorClient, ActorContext, ActorInspection, ActorInspectionEntry,
+    ActorInstruction, ActorInvocation, ActorMessage, ActorStatus, ActorWorker,
+    OBJECT_COORDINATION_CAPABILITY, OBJECT_INVOKE_CAPABILITY,
 };
 mod turn;
 pub use turn::{ObjectTurnOptions, OBJECT_TURN_CAPABILITY, OBJECT_TURN_FIFO_CAPABILITY};
