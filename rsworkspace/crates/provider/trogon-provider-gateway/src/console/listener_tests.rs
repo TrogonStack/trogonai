@@ -3,7 +3,43 @@ use std::time::Duration;
 use axum::{Router, http::StatusCode};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
-use super::serve_console;
+use super::{restrict_proxy_peers, serve_console};
+use trogon_oidc::TrustedProxyNetworks;
+
+#[tokio::test]
+async fn trusted_proxy_uses_the_socket_peer_even_with_forwarded_headers() {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let protected = |network| {
+        restrict_proxy_peers(
+            Router::new().fallback(async || StatusCode::NO_CONTENT),
+            TrustedProxyNetworks::try_new([network]).unwrap(),
+        )
+    };
+    let app = Router::new()
+        .nest("/local", protected("127.0.0.1/32"))
+        .nest("/other", protected("192.0.2.1/32"));
+    let (stop, shutdown) = oneshot::channel();
+    let server = tokio::spawn(serve_console(socket, async { Ok(app) }, async move {
+        shutdown.await.unwrap();
+    }));
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    for (path, expected) in [("local", StatusCode::NO_CONTENT), ("other", StatusCode::FORBIDDEN)] {
+        let response = http
+            .get(format!("http://{address}/{path}/auth/session"))
+            .header("x-forwarded-for", "192.0.2.1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
 
 #[tokio::test]
 async fn relay_probes_do_not_require_a_working_identity_provider() {

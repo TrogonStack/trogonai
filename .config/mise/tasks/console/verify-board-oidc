@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+#MISE description="Check that Board accepts the Console proxy's OIDC issuer and audience before deploying"
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+from urllib.parse import urlsplit
+
+
+def unique_keys(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate key")
+    return fields
+
+
+def read_values(path, section):
+    try:
+        # A parser diagnostic can quote unrelated sensitive fields from the values file.
+        encoded = subprocess.check_output(
+            ["yq", "eval", "--yaml-fix-merge-anchor-to-spec", "-o=json", ".", "--", path.absolute()],
+            stderr=subprocess.DEVNULL,
+        )
+        values = json.loads(encoded, object_pairs_hook=unique_keys)
+        config = values[section]["oidc"]
+        if not isinstance(config, dict):
+            raise TypeError
+    except (OSError, subprocess.CalledProcessError, KeyError, TypeError, ValueError):
+        raise SystemExit(f"Cannot read a single {section}.oidc configuration") from None
+    if not valid_issuer(config.get("issuer")):
+        raise SystemExit(f"Invalid {section}.oidc.issuer")
+    return config, values
+
+
+def check_board_env(values, board):
+    expected = {
+        "BOARD_OIDC_ISSUER": board["issuer"],
+        "BOARD_OIDC_AUDIENCE": board["audience"],
+        "BOARD_OIDC_ACCEPTED_AUDIENCES": ",".join(board.get("acceptedAudiences", [])),
+    }
+    env = values.get("extraEnv", [])
+    imports = values.get("extraEnvFrom", [])
+    if not isinstance(env, list) or not isinstance(imports, list):
+        raise SystemExit("Invalid Board extraEnv or extraEnvFrom")
+    pinned = set()
+    for item in env:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise SystemExit("Invalid Board extraEnv")
+        name = item["name"]
+        if name not in expected:
+            continue
+        if ("valueFrom" in item or item.get("value") != expected[name]
+                or "$(" in expected[name] or "$$" in expected[name]):
+            raise SystemExit("Board extraEnv conflicts with board.oidc")
+        pinned.add(name)
+
+    # Extra sources follow the chart ConfigMap. Only explicit env entries take precedence over them.
+    for source in imports:
+        if not isinstance(source, dict) or not isinstance(source.get("prefix", ""), str):
+            raise SystemExit("Invalid Board extraEnvFrom")
+        if any(name.startswith(source.get("prefix", "")) for name in expected.keys() - pinned):
+            raise SystemExit("Board extraEnvFrom may override board.oidc")
+
+
+def valid_issuer(issuer):
+    if not isinstance(issuer, str) or not re.fullmatch(r"https://[^\s\\?#\x00-\x1f\x7f]+", issuer):
+        return False
+    try:
+        url = urlsplit(issuer)
+        if not url.hostname or url.username is not None or url.netloc.endswith(":") or url.port == 0:
+            return False
+        if url.netloc.startswith("["):
+            return True  # urlsplit validates bracketed IP literals.
+        return all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                   for label in url.hostname.removesuffix(".").split("."))
+    except ValueError:
+        return False
+
+
+def valid_audience(value):
+    return isinstance(value, str) and re.fullmatch(r"[^\s,\x00-\x1f\x7f]+", value) is not None
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--console-values", required=True, type=Path)
+    parser.add_argument("--board-values", required=True, type=Path)
+    args = parser.parse_args()
+    relay, _ = read_values(args.console_values, "relay")
+    board, board_values = read_values(args.board_values, "board")
+    if relay["issuer"] != board["issuer"]:
+        raise SystemExit("Console and Board OIDC issuers must match exactly")
+    if not valid_audience(relay.get("proxyAudience")):
+        raise SystemExit("Invalid relay.oidc.proxyAudience")
+    if not valid_audience(board.get("audience")):
+        raise SystemExit("Invalid board.oidc.audience")
+    extra = board.get("acceptedAudiences", [])
+    if not isinstance(extra, list) or not all(map(valid_audience, extra)) or len(set(extra)) != len(extra):
+        raise SystemExit("Invalid board.oidc.acceptedAudiences")
+    check_board_env(board_values, board)
+    if relay["proxyAudience"] not in [board["audience"], *extra]:
+        raise SystemExit("Board must accept the Console proxy audience")
+    print("Board accepts the Console OIDC issuer and proxy audience")
+
+
+if __name__ == "__main__":
+    main()
