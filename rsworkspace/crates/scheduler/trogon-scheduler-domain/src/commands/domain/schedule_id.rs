@@ -6,15 +6,15 @@ use uuid::Uuid;
 /// Prefixes are scoped to a bounded context. Board schedules are also `sch_`, but
 /// followed by a ULID, so neither context accepts the other's ids.
 ///
-/// `FromStr` accepts only that form. [`ScheduleId::parse`] also accepts a bare
-/// UUID, the form recorded before schedule ids carried their resource type.
+/// Callers must name a schedule in that form. Only [`ScheduleId::from_recorded`]
+/// also reads a bare UUID, because stored data still holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, ObjectId)]
 #[object_id(prefix = "sch")]
 #[repr(transparent)]
 pub struct ScheduleId(Uuid);
 
 #[derive(Debug, thiserror::Error)]
-#[error("schedule id '{raw}' is invalid: must be 'sch_<uuid>' or a UUID")]
+#[error("schedule id '{raw}' is invalid: must be 'sch_<uuid>'")]
 pub struct ScheduleIdError {
     raw: String,
     #[source]
@@ -23,13 +23,21 @@ pub struct ScheduleIdError {
 
 impl ScheduleId {
     pub fn parse(raw: &str) -> Result<Self, ScheduleIdError> {
-        if let Ok(uuid) = Uuid::parse_str(raw) {
-            return Ok(Self(uuid));
-        }
         raw.parse().map_err(|source| ScheduleIdError {
             raw: raw.to_string(),
             source,
         })
+    }
+
+    /// Reads an id the scheduler stored itself: a [`storage_key`](Self::storage_key),
+    /// or an event, checkpoint or timer written before ids carried their resource type.
+    ///
+    /// Never use this for an id that a caller sent.
+    pub fn from_recorded(raw: &str) -> Result<Self, ScheduleIdError> {
+        match Uuid::parse_str(raw) {
+            Ok(uuid) => Ok(Self(uuid)),
+            Err(_) => Self::parse(raw),
+        }
     }
 
     pub fn as_uuid(&self) -> &Uuid {

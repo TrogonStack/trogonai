@@ -286,7 +286,7 @@ impl AdmittedInvocation {
             return Err(AdmissionError::GrantMismatch);
         }
         if !binding.credential_role.is_set() && !matches!(self.authorized_use, AuthorizedUse::Workload(_)) {
-            return Err(AdmissionError::AnonymousBinding);
+            return Err(AdmissionError::MissingCredentialRole);
         }
         self.require_grant_match()
     }
@@ -300,7 +300,7 @@ impl AdmittedInvocation {
             return Err(AdmissionError::BindingMismatch);
         }
         if !grant.credential_role.is_set() {
-            return Err(AdmissionError::AnonymousBinding);
+            return Err(AdmissionError::MissingCredentialRole);
         }
         self.require_grant_match()
     }
@@ -349,8 +349,8 @@ pub enum AdmissionError {
     MissingAcceptance,
     #[error("durable acceptance acknowledgement is for another invocation")]
     AcceptanceMismatch,
-    #[error("the binding is anonymous and must not acquire a credential")]
-    AnonymousBinding,
+    #[error("the binding has no credential role for acquiring a provider credential")]
+    MissingCredentialRole,
     #[error("admitted workload use is missing its file import")]
     MissingFileImport,
     #[error("the invocation is not for this executor's use mode")]

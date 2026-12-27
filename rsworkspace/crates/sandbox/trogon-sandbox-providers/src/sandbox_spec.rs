@@ -36,5 +36,6 @@ pub struct SandboxSpec {
     /// Environment the lease asked for. Every engine adapter must hand it to
     /// the sandbox's main process; none may drop it.
     pub env: BTreeMap<String, String>,
+    pub vault_binding: Option<trogon_sandbox_contract::VaultBinding>,
     pub lease_id: Option<LeaseId>,
 }

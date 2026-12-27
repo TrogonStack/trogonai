@@ -122,3 +122,44 @@ fn the_payload_bytes_are_pinned() {
         r#"[{"value":"not json"},{"value":{"b":1,"a":2}},{"refused":"denied"}]"#
     );
 }
+
+#[test]
+fn a_race_goes_on_with_the_first_answer_and_a_timed_run_ends_unless_its_wait_is_excused() {
+    let clock = crate::memory::FixedClock::new();
+    let call = |name: &str| ToolRequest::new(name, "{}");
+    let run = |excused: bool| {
+        let sandbox = ScriptedSandbox::new(vec![
+            ScriptedAction::Race(vec![call("slow"), call("quick")]),
+            ScriptedAction::ReturnAnswers,
+        ])
+        .timed_by(Arc::new(clock.clone()));
+        futures_executor::block_on(async {
+            let mut step = sandbox
+                .start("x", ScriptLimits::default(), inputs(), CancelToken::new())
+                .await
+                .expect("started");
+            let mut open = Vec::new();
+            while let ScriptStep::Paused(pending) = step {
+                let (deferred, next) = pending.defer().await.expect("a deferrable call");
+                open.push(deferred);
+                step = next;
+            }
+            let ScriptStep::Waiting(waiting) = step else {
+                panic!("expected a wait, got {step:?}");
+            };
+            let waited = ScriptLimits::default().deadline();
+            clock.advance(waited);
+            let waiting = if excused { waiting.not_counting(waited) } else { waiting };
+            let quick = open.pop().expect("the second call");
+            waiting.answer(quick, ToolAnswer::Value("2".into())).await
+        })
+    };
+    assert!(matches!(run(true), ScriptStep::Finished { result, .. } if result == r#"[{"value":2}]"#));
+    assert!(matches!(
+        run(false),
+        ScriptStep::Stopped {
+            stop: ScriptStopError::DeadlineExceeded,
+            ..
+        }
+    ));
+}

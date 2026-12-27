@@ -1,0 +1,59 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+import "trogonai/agent_vault/state/v1alpha1/payment_card_stage.proto";
+import "trogonai/agent_vault/state/v1alpha1/vault_item_lifecycle.proto";
+import "trogonai/agent_vault/types/v1alpha1/card_expiry.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/payment_card_effect.proto";
+import "trogonai/agent_vault/types/v1alpha1/payment_card_replacement_failure_reason.proto";
+import "trogonai/agent_vault/types/v1alpha1/profile_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_item_kind.proto";
+
+// The folded state of one VaultItem stream. An unset item_id means the item was
+// never reserved. Metadata only: no secret material, no profile fields.
+message VaultItemState {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1;
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 2;
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 3;
+  trogonai.agent_vault.types.v1alpha1.VaultItemKind item_kind = 4;
+  VaultItemLifecycle lifecycle = 5;
+  trogonai.agent_vault.types.v1alpha1.ProfileId profile_id = 6;
+  repeated string websites = 7;
+  string variable_name = 8;
+  string label = 9;
+  string usage_hint = 10;
+  bool secret_stored = 11;
+  string secret_ref = 12;
+  uint32 secret_version = 13;
+  PaymentCardStage card_stage = 14;
+  string processor_token_ref = 15;
+  string last_four = 16;
+  trogonai.agent_vault.types.v1alpha1.CardExpiry expiry = 17;
+  // The capture reference a card was reserved with, until it is tokenized.
+  string capture_ref = 18;
+  // The outward call the latest claim is for; unset until a call is claimed. The
+  // claim number counts claims of that effect only.
+  trogonai.agent_vault.types.v1alpha1.PaymentCardEffect claim_effect = 19;
+  uint32 claim_number = 20;
+  // The processor instance that holds the latest claim.
+  string claim_dispatch_id = 21;
+  // How many replacements of the card were requested.
+  uint32 replacement_number = 22;
+  // The capture of the replacement awaiting tokenization; unset otherwise.
+  string replacement_capture_ref = 23;
+  // The displaced token, or the one the processor declined, awaiting being
+  // forgotten; unset otherwise.
+  string replaced_token_ref = 24;
+  // The tokenized replacement awaiting verification; unset otherwise. It is
+  // not the card in use until the processor verifies it.
+  string replacement_token_ref = 25;
+  string replacement_last_four = 26;
+  trogonai.agent_vault.types.v1alpha1.CardExpiry replacement_expiry = 27;
+  // Why the latest replacement failed; unset while one is in progress and after
+  // one succeeded.
+  trogonai.agent_vault.types.v1alpha1.PaymentCardReplacementFailureReason last_replacement_failure = 28;
+}

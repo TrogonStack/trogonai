@@ -47,9 +47,13 @@ handler on JetStream and watch a second worker pick up the conversation.
 
 Try the other live examples with Docker and a local engine.
 
+- [Build a project across sandbox failures and inspect the live task graph](docs/software-factory.md)
 - [Steer Pi, approve a refund offline and recover its receipt](examples/pi/refund.md)
 - [Approve a refund while every worker is offline](docs/offline-approval.md)
 - [Resume a Pi conversation after a tool call](examples/pi/README.md)
+- [Kill a streaming Pi worker and handle an interrupted command](examples/pi/session.md)
+- [Move an OpenCode conversation to a fresh workspace](examples/opencode/README.md)
+- [Inspect recorded or live actor timelines](../../docs/inspect-a-run.md#browse-an-actor-timeline)
 - [Coordinate workers in isolated sandboxes](docs/sandbox-workers.md)
 
 ## Feature checklist

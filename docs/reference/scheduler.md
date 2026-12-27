@@ -2,6 +2,9 @@
 
 The Rust library separates command handling, timer processing and queries.
 An embedding process runs one active execution processor and a wakeup recorder.
+Run them through `leadership::run_as_leader`, which holds a NATS lease so that
+only one process owns a scheduler store at a time. Every host of one account
+has to use the same lease.
 [Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) for a standalone
 host with the prefix `t3code.scheduler.v1` and the JetStream KV read model.
 
@@ -23,11 +26,11 @@ schedule ID is `sch_` followed by that UUID in lowercase hyphenated form,
 such as `sch_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e`. Allocate a fresh number
 for every edit. Remove the previous schedule before creating its replacement.
 
-Commands and queries also accept the bare UUID, with or without hyphens. New
-events, replies, query results and delivery headers always carry the
-`sch_` form. Stream subjects and projection keys use the 32 lowercase hex
-digits of the UUID. Events recorded before the prefix was introduced keep the
-bare form and remain readable.
+Commands and queries must use the `sch_` form. The scheduler refuses a bare
+UUID as an invalid request. New events, replies, query results and delivery
+headers also carry the `sch_` form. Stream subjects and projection keys use the
+32 lowercase hex digits of the UUID. Events recorded before the prefix was
+introduced keep the bare form and remain readable.
 
 Board schedule IDs also start with `sch_`, but a ULID follows the prefix. The
 scheduler rejects them, and Board rejects scheduler IDs.

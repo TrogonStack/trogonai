@@ -111,12 +111,12 @@ impl Visibility {
             return Ok(Some(FeedPayload::DuplicateRelationship {
                 thread: canonical.thread_id,
                 channel: canonical.data.channel,
-                source: IssueRef {
+                source_issue_id: IssueRef {
                     board: origin,
                     id: &event.issue.id,
                 }
                 .relative(&self.board),
-                canonical: canonical.id,
+                canonical_issue_id: canonical.id,
                 kind: kind.into(),
             }));
         }

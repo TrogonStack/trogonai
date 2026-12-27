@@ -17,6 +17,12 @@ pub const TLS_EXEMPT_HOSTS: &str = "EGRESS_PROXY_TLS_EXEMPT_HOSTS";
 /// Comma-separated CIDR ranges relayed without termination.
 pub const TLS_EXEMPT_ADDRESSES: &str = "EGRESS_PROXY_TLS_EXEMPT_ADDRESSES";
 
+/// Comma-separated paths of PEM files whose CA certificates the proxy trusts, besides the system roots, when it
+/// verifies an upstream it re-encrypts to after terminating TLS. For a private upstream whose certificate no public
+/// root signs. A file that is missing or holds no certificate stops the daemon at start, rather than trusting less than
+/// was asked.
+pub const UPSTREAM_CA_FILES: &str = "EGRESS_PROXY_UPSTREAM_CA_FILES";
+
 /// Every variable above, for a parent that starts the daemon with a cleared
 /// environment and passes these through.
 pub const FORWARDED_VARS: &[&str] = &[
@@ -26,4 +32,5 @@ pub const FORWARDED_VARS: &[&str] = &[
     REQUIRE_TERMINATION_FOR_NAME_ONLY,
     TLS_EXEMPT_HOSTS,
     TLS_EXEMPT_ADDRESSES,
+    UPSTREAM_CA_FILES,
 ];

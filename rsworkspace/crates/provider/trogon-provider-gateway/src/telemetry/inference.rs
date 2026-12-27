@@ -135,6 +135,7 @@ async fn observe(State((ingress, signals)): State<(Ingress, Arc<Signals>)>, mut 
     let record = Record::start(&global::tracer(SCOPE), ingress, op, &parent, name, fields, signals);
     if ingress == Ingress::Standalone && op == Operation::Responses {
         req.extensions_mut().insert(ObserveResponses(begin_responses));
+        req.extensions_mut().insert(record.signals.clone());
     }
     // This worker label is advisory only. It cannot set the trace ID, sampling
     // decision, workload identity or grant and never reaches the provider.
@@ -157,6 +158,41 @@ async fn observe(State((ingress, signals)): State<(Ingress, Arc<Signals>)>, mut 
         }
     }
     record.observe(response)
+}
+
+pub(super) struct BufferedStream {
+    parser: responses::Observer,
+    signals: Option<Arc<Signals>>,
+}
+
+impl BufferedStream {
+    pub(super) fn new(request: &Request) -> Self {
+        Self {
+            parser: responses::Observer::new(200, Some("text/event-stream")),
+            signals: request.extensions().get::<Arc<Signals>>().cloned(),
+        }
+    }
+
+    pub(super) fn push(&mut self, bytes: &[u8]) {
+        let context = Context::current();
+        let inference = context.get::<Call>().and_then(|call| call.get());
+        self.parser.push_with(bytes, |now, previous| {
+            if let (Some(inference), Some(signals)) = (inference, &self.signals) {
+                inference.chunk(now, previous, signals);
+            }
+        });
+    }
+
+    pub(super) fn finish(self, response: &mut Response, complete: bool) {
+        let outcome = if complete {
+            self.parser.finish()
+        } else {
+            let mut interrupted = Outcome::empty("interrupted");
+            interrupted.first_chunk = self.parser.first_chunk();
+            interrupted
+        };
+        response.extensions_mut().insert(outcome);
+    }
 }
 
 fn take_codex_label(headers: &mut HeaderMap) -> bool {
@@ -249,6 +285,13 @@ impl Record {
                 .span()
                 .set_attribute(KeyValue::new(attribute::TROGONAI_GATEWAY, "llm-gateway"));
         }
+        // Receipt requests consume the upstream stream before the HTTP status
+        // is known. Never feed the resulting evidence JSON to the stream parser.
+        if let Some(outcome) = response.extensions_mut().remove::<Outcome>() {
+            self.parsed(outcome);
+            return response;
+        }
+        let headers = response.headers();
         let parser = if self.op == Operation::Responses && provider && !headers.contains_key("x-trogonai-recovery") {
             let content_type = headers
                 .get(axum::http::header::CONTENT_TYPE)

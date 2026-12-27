@@ -63,8 +63,14 @@ impl NamedLease {
         }
         let launch_key = request.get("launch_key").cloned();
         let inbox = self.client.new_inbox();
-        let mut replies = self.client.subscribe(inbox.clone()).await?;
-        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
+        let mut replies = self
+            .client
+            .subscribe(inbox.clone())
+            .await
+            .with_context(|| format!("reply subscribe failed for launch_key={launch_key:?}"))?;
+        trogon_nats::test_support::confirm_subscribed(&self.client)
+            .await
+            .with_context(|| format!("reply subscription was not confirmed for launch_key={launch_key:?}"))?;
         let body = serde_json::to_vec(&request)?;
         let message = async_nats::Message {
             subject: RUN_COMMAND_SUBJECT.into(),
@@ -78,6 +84,10 @@ impl NamedLease {
         handle_run_command_msg(message, self.client.clone(), self.provider.clone(), self.active.clone())
             .await
             .with_context(|| format!("run_command handler failed for launch_key={launch_key:?}"))?;
+        self.client
+            .flush()
+            .await
+            .with_context(|| format!("run_command reply flush failed for launch_key={launch_key:?}"))?;
         let reply = tokio::time::timeout(REPLY_LIMIT, replies.next())
             .await
             .with_context(|| {
@@ -126,8 +136,9 @@ impl NamedLease {
     }
 }
 
-/// How long a test waits for the reply after the handler has already published it.
-const REPLY_LIMIT: Duration = Duration::from_secs(5);
+/// How long a test waits for the reply after the handler has already published it. Under a loaded suite a NATS
+/// connection can take several seconds to flush its queued reply; the wait passes as soon as the reply arrives.
+const REPLY_LIMIT: Duration = Duration::from_secs(60);
 
 /// The body's result, with a teardown failure reported beside a failing body instead of replacing it.
 fn with_teardown<T>(body: anyhow::Result<T>, teardown: anyhow::Result<()>) -> anyhow::Result<T> {

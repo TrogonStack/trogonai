@@ -32,7 +32,7 @@ message Assignments {
 
 message IssueStatus {
   message Duplicate {
-    string canonical = 1 [features.field_presence = LEGACY_REQUIRED];
+    string canonical_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   }
 
   oneof status {
@@ -92,7 +92,7 @@ message Receipt {
 
 message Applied {
   bytes fingerprint = 1 [features.field_presence = LEGACY_REQUIRED];
-  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -102,7 +102,7 @@ message TriageDecision {
   string classification = 2;
   string assignee = 3;
   string reason = 4;
-  string duplicate_of = 5;
+  string duplicate_of_issue_id = 5;
   string decided_by = 6 [features.field_presence = LEGACY_REQUIRED];
   uint64 decided_at_ms = 7 [features.field_presence = LEGACY_REQUIRED];
   uint64 issue_revision = 8;
@@ -189,8 +189,8 @@ message WorkflowReference {
 }
 
 message DuplicateChange {
-  string previous = 1;
-  string current = 2;
+  string previous_issue_id = 1;
+  string current_issue_id = 2;
 }
 
 message Upload {
@@ -427,7 +427,7 @@ message CloseReason {
   oneof reason {
     Empty completed = 1;
     Empty not_planned = 2;
-    string duplicate = 3;
+    string duplicate_of_issue_id = 3;
   }
 }
 

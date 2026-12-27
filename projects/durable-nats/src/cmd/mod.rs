@@ -7,6 +7,7 @@ pub mod invoke;
 pub mod journal;
 pub mod promises;
 pub mod repair;
+pub mod retention;
 pub mod schedules;
 pub mod serve;
 pub(crate) mod shutdown;
@@ -16,6 +17,49 @@ pub mod versions;
 pub mod wasm_capture;
 
 use clap::{Parser, Subcommand};
+
+/// Retention of settled runs, shared by every subcommand that serves requests.
+#[derive(clap::Args, Debug, Clone)]
+pub struct RetentionArgs {
+    /// How long a settled root run stays in origin state before it is evicted
+    /// (0s keeps settled runs forever)
+    #[arg(long, default_value = "5m")]
+    pub settled_run_retention: String,
+
+    /// How long after eviction a receipt answers repeated requests
+    /// (0s keeps receipts until the count limit drops them)
+    #[arg(long, default_value = "24h")]
+    pub receipt_ttl: String,
+
+    /// Most receipts one origin keeps
+    #[arg(long, default_value_t = durable_nats::retention::DEFAULT_MAX_RECEIPTS)]
+    pub max_receipts: usize,
+}
+
+impl RetentionArgs {
+    pub fn install(&self) -> anyhow::Result<()> {
+        let millis = |flag: &str, value: &str| -> anyhow::Result<i64> {
+            let parsed =
+                humantime::parse_duration(value).map_err(|e| anyhow::anyhow!("--{flag}: {e}"))?;
+            // Zero turns the limit off, so a shorter duration must not round to it.
+            if !parsed.is_zero() && parsed.as_millis() == 0 {
+                anyhow::bail!("--{flag}: must be 0 or at least 1ms");
+            }
+            i64::try_from(parsed.as_millis()).map_err(|_| anyhow::anyhow!("--{flag}: too large"))
+        };
+        let installed =
+            durable_nats::retention::configure(durable_nats::retention::RetentionPolicy {
+                window_ms: millis("settled-run-retention", &self.settled_run_retention)?,
+                receipt_ttl_ms: millis("receipt-ttl", &self.receipt_ttl)?,
+                max_receipts: self.max_receipts,
+                ..Default::default()
+            });
+        if !installed {
+            anyhow::bail!("the settled run retention policy was already installed");
+        }
+        Ok(())
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "durable-nats", about = "durable-nats server on NATS")]
@@ -71,4 +115,25 @@ fn init_logging(level: &str) -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .try_init();
     Ok(())
+}
+
+#[cfg(test)]
+mod retention_args_tests {
+    use super::RetentionArgs;
+
+    #[test]
+    fn a_duration_that_rounds_to_zero_is_refused() {
+        for (window, ttl, flag) in [
+            ("500us", "24h", "--settled-run-retention"),
+            ("5m", "1ns", "--receipt-ttl"),
+        ] {
+            let args = RetentionArgs {
+                settled_run_retention: window.to_owned(),
+                receipt_ttl: ttl.to_owned(),
+                max_receipts: 1,
+            };
+            let error = args.install().expect_err("sub-millisecond duration");
+            assert!(error.to_string().starts_with(flag), "{error}");
+        }
+    }
 }

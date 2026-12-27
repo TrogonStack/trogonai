@@ -120,7 +120,7 @@ fn created(store: &MemoryEventStore, id: &str, schedule: Schedule) -> v1::Schedu
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleCreated {
-                schedule_id: ScheduleId::parse(id).unwrap().to_string(),
+                schedule_id: ScheduleId::from_recorded(id).unwrap().to_string(),
                 status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Scheduled)),
                 schedule: MessageField::some(v1::Schedule::try_from(&ScheduleEventSchedule::from(&schedule)).unwrap()),
                 delivery: MessageField::some(
@@ -147,7 +147,7 @@ fn paused(id: &str) -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::SchedulePaused {
-                schedule_id: ScheduleId::parse(id).unwrap().to_string(),
+                schedule_id: ScheduleId::from_recorded(id).unwrap().to_string(),
             }
             .into(),
         ),
@@ -158,7 +158,7 @@ fn resumed(id: &str) -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleResumed {
-                schedule_id: ScheduleId::parse(id).unwrap().to_string(),
+                schedule_id: ScheduleId::from_recorded(id).unwrap().to_string(),
             }
             .into(),
         ),
@@ -169,7 +169,7 @@ fn removed(id: &str) -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleRemoved {
-                schedule_id: ScheduleId::parse(id).unwrap().to_string(),
+                schedule_id: ScheduleId::from_recorded(id).unwrap().to_string(),
             }
             .into(),
         ),
@@ -198,7 +198,7 @@ fn clock() -> Clock {
 }
 
 fn key_for_stream(id: &str) -> String {
-    ScheduleId::parse(id).unwrap().storage_key()
+    ScheduleId::from_recorded(id).unwrap().storage_key()
 }
 
 async fn drain(mut reports: mpsc::Receiver<DispatchReport>, expected: usize) -> Vec<DispatchReport> {
@@ -220,7 +220,7 @@ async fn records_for_one_schedule_are_processed_in_submission_order() {
 
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
     let key = key_for_stream(id);
-    let subject = ScheduleSubject::execution(&ScheduleId::parse(key.as_str()).unwrap());
+    let subject = ScheduleSubject::execution(&ScheduleId::from_recorded(key.as_str()).unwrap());
     let log = Arc::new(Mutex::new(Vec::new()));
     let message = mock_message(log.clone());
 
@@ -331,13 +331,13 @@ async fn paused_create_does_not_publish() {
 
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
     let key = key_for_stream(id);
-    let subject = ScheduleSubject::execution(&ScheduleId::parse(key.as_str()).unwrap());
+    let subject = ScheduleSubject::execution(&ScheduleId::from_recorded(key.as_str()).unwrap());
     let log = Arc::new(Mutex::new(Vec::new()));
 
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleCreated {
-                schedule_id: ScheduleId::parse(id).unwrap().to_string(),
+                schedule_id: ScheduleId::from_recorded(id).unwrap().to_string(),
                 status: MessageField::some(v1::ScheduleStatus::from(ScheduleEventStatus::Paused)),
                 schedule: MessageField::some(
                     v1::Schedule::try_from(&ScheduleEventSchedule::from(

@@ -14,15 +14,24 @@
 //!    and the proof's `created`/`expires` seconds.
 //! 3. Call [`RelayFetchClient::fetch`]. The client adds the signed
 //!    `Trogon-Connection-Context`, `Content-Digest`, `Signature-Input` and
-//!    `Signature` headers and posts to
+//!    `Signature` headers and sends the request to
 //!    `{relay_origin}/v1/connection-proxy{path_and_query}`.
 //! 4. Map the response onto the Files fetch outcome. A relay failure has a
 //!    `Trogon-Connection-Response: proxy` header and an empty body; a
 //!    provider response has `Trogon-Connection-Response: upstream`.
 //!
 //! For a FILE_IMPORT fetch, set `file_import_id` and, on a credentialed
-//! provider account hop, `provider_account`. Anonymous hops carry the import
-//! id and leave the account unset.
+//! hop, `provider_account`.
+//!
+//! # Redirects to signed storage URLs
+//!
+//! GitHub can redirect a release asset download to a signed storage URL.
+//! Resolve the separate `Authentication.none` connection in the same custody
+//! project and connector release. Match the URL to an approved storage host
+//! and path. Use the URL's path and query to sign a fresh GET to the relay
+//! under the storage binding's FILE_IMPORT grant. Keep the import ID, use a
+//! new invocation ID and omit the provider account. Never forward the first
+//! request's headers. The relay adds no provider credential to the storage GET.
 
 mod constants;
 mod signing;

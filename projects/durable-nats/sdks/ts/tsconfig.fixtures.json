@@ -2,10 +2,12 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": ".",
+    "paths": { "@durable-nats/sdk": ["./src/index.ts"] },
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
   "include": [
+    "test/helpers/actorInterop.ts",
     "test/helpers/natsFixture.ts",
     "test/helpers/liveHarness.ts",
     "test/helpers/liveSnapshot.ts",
@@ -13,6 +15,7 @@
     "test/definitions.test.ts",
     "test/definitions.types.ts",
     "test/actors.test.ts",
+    "test/factory*.test.ts",
     "test/objects.types.ts",
     "test/objects.test.ts",
     "test/objectTurns.test.ts",
@@ -39,6 +42,7 @@
     "test/inspectionE2E.test.ts",
     "test/retryReplacementE2E.test.ts",
     "test/workerRecovery.test.ts",
+    "test/replaySafety.test.ts",
     "test/workerShutdownRace.test.ts",
     "test/workerReadiness.test.ts",
     "test/workerReadinessE2E.test.ts",

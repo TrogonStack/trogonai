@@ -4,6 +4,7 @@ inputs:
   - directory: ../../../proto
     paths:
       - ../../../proto/trogonai/board/v1alpha1
+      - ../../../proto/trogonai/agent_vault/service
       - ../../../proto/trogonai/decider/v1/decide_request.proto
       - ../../../proto/trogonai/decider/v1/decide_response.proto
       - ../../../proto/trogonai/model_access/provider_connections

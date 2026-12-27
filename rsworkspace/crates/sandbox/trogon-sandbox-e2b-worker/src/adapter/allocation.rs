@@ -40,6 +40,7 @@ impl E2bWorkerProvider {
         }
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
         reject_unsupported_guest(&req.spec, self.api.config().guest())?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&req.spec, &PROFILE)?;
         if !req.spec.mounts().is_empty() {
             return Err(E2bProviderError::MountsUnsupported);
         }

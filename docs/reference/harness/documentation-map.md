@@ -32,6 +32,7 @@ command-line interface, [run your first turn](../../get-started/harness/first-tu
 | [Why measure harness skills](/architecture/harness/skill-metrics-rationale) | The decisions each measure informs and how to interpret changes |
 | [How fuzzing works](/architecture/harness/fuzzing) | How properties, seeds, the corpus and crashes fit together |
 | [Seed-driven fuzzing, a possible alternative](/architecture/harness/fuzzing-seed-driven-alternative) | What storing a number instead of an input file would gain and cost |
+| [Harness tuning loop](/architecture/harness/tuning-loop) | How measured candidates report regressions and pass reshuffled-task and multi-source checks |
 
 ## Reference
 

@@ -26,7 +26,7 @@ provenance out of a payload.
 
 | Envelope value | Where it lives today                                                                 | Gap against the ADR                                                                                              |
 | -------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Actor          | Not recorded. `CommandPrincipal` reaches the authorizer and is dropped after it.     | Nothing persists it, and system processes have no identity of their own.                                          |
+| Actor          | The NATS Wasm decider host writes `command-actor` from the authenticated subject as `{kind}.{id}`. | Other writers and older events may lack an actor. System processes still need their own identity. |
 | `issued_at`    | Not recorded.                                                                        | Needs stamping where the platform accepts the request.                                                            |
 | `produced_at`  | Not recorded. `decide` has no clock; hosts pass time into commands when a domain needs it. | Needs stamping by the runtime when it produces events.                                                     |
 | `recorded_at`  | `StreamEvent::recorded_at`, read from the JetStream message timestamp.               | Reflects the latest write, so re-append, restore, and stream rebuild reset it. Needs the first-recorded value carried forward. |
@@ -40,9 +40,12 @@ catalog, and workflows packages, keep the actors and deadlines their state
 needs in the fold's output, so none of them can be implemented until the
 runtime persists the envelope values and passes them into `evolve`.
 
-Until a row has no gap, a payload field is the only durable record of that
-value. Keep it, and make the trusted ingress stamp it from the authenticated
-identity or its own clock, overwriting anything the requester sent.
+The NATS host builds fresh event metadata from the subject principal under
+[ADR#0082](../adr/0082-bus-principal-from-subject-and-edge-proof-of-possession.md).
+Request headers cannot supply the actor. Consumers may rely on this field only
+when publish permissions reserve the history for trusted hosts. Writers that
+lack durable envelope metadata must keep required payload fields and populate
+them at trusted ingress from the authenticated identity or its own clock.
 
 Trace context is one class of operational event metadata. See
 [OpenTelemetry Transport Context](./opentelemetry-transport-context.md) for the

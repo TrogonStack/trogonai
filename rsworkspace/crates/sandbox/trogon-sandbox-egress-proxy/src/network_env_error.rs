@@ -17,4 +17,10 @@ pub enum NetworkEnvError {
     },
     #[error("{name} entry \"{entry}\" is not a CIDR range")]
     InvalidRange { name: &'static str, entry: String },
+    #[error("{name} file \"{path}\" cannot be read: {source}")]
+    UpstreamCaFile {
+        name: &'static str,
+        path: String,
+        source: std::io::Error,
+    },
 }

@@ -17,7 +17,7 @@ export interface StepChange {
   readonly issue: Issue;
   readonly stepId: string;
   /** Present when the target step is a Duplicate step, which needs the canonical issue. */
-  readonly duplicateOf?: string;
+  readonly duplicateOfIssueId?: string;
 }
 
 export function useUpdateIssue(boardId: string) {
@@ -46,13 +46,13 @@ export function useChangeStep(boardId: string) {
   const client = useBoardClient();
   const invalidate = useInvalidateIssues(boardId);
   return useMutation({
-    mutationFn: ({ issue, stepId, duplicateOf }: StepChange) =>
-      duplicateOf
+    mutationFn: ({ issue, stepId, duplicateOfIssueId }: StepChange) =>
+      duplicateOfIssueId
         ? client.closeIssue({
             boardId,
             issueId: issue.id,
             reason: board.IssueCloseReason.DUPLICATE,
-            duplicateOf,
+            duplicateOfIssueId,
             ifRevision: issue.revision,
             workflowStepId: stepId,
           })

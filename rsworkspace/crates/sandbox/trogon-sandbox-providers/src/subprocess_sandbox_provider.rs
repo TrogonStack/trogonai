@@ -45,6 +45,9 @@ impl SubprocessSandboxProvider {
 #[async_trait::async_trait]
 impl SandboxProvider for SubprocessSandboxProvider {
     async fn launch(&self, spec: SandboxSpec) -> Result<Box<dyn SandboxHandle>, SandboxError> {
+        if spec.vault_binding.is_some() {
+            return Err(SubprocessError::VaultBindingUnsupported.into());
+        }
         if spec.host_mount.is_some() {
             return Err(SubprocessError::HostMountUnsupported.into());
         }

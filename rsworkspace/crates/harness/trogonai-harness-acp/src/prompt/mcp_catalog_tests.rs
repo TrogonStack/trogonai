@@ -1657,8 +1657,46 @@ fn exported_acp_prompt_discovers_selects_dispatches_session_mcp_and_correlates_p
 fn a_code_mode_program_calls_a_session_mcp_tool_the_model_never_selected() {
     let provider = ScriptedModel::new([call(
         "script",
-        "mcp_run_script",
+        "run_script",
         // The scripted sandbox plays the call below; the text says the same.
+        json!({ "code": format!("return await mcp.call('{ECHO}', {{}});") }),
+    )]);
+    let mut host = server_host();
+    host.platform = host.platform.with_script_sandbox(Arc::new(ScriptedSandbox::new(vec![
+        ScriptedAction::Call(ToolRequest::new(ECHO, "{}")),
+        ScriptedAction::ReturnAnswers,
+    ])));
+    let (_sink, child, handles) = setup_with_host(provider.clone(), true, None, None, host);
+    handles.session.settings_mut().permission_rules = PermissionRuleSet::new(vec![
+        PermissionRule::new("*", "*", PermissionAction::Deny),
+        PermissionRule::new("run_script", "*", PermissionAction::Allow),
+        PermissionRule::new(ECHO, "*", PermissionAction::Allow),
+    ]);
+
+    assert_eq!(
+        block_on(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles))).unwrap(),
+        TerminalOutcome::StopReason(StopReason::EndTurn)
+    );
+
+    let told = format!("{:?}", provider.requests()[1].messages);
+    let wire: Vec<Value> = child
+        .written()
+        .iter()
+        .filter_map(|bytes| serde_json::from_slice(bytes).ok())
+        .collect();
+    assert_eq!(wire.len(), 1, "the program's call must reach the server: {told}");
+    assert_eq!(wire[0]["method"], "tools/call");
+    assert_eq!(wire[0]["params"]["name"], "echo_0");
+    assert!(told.contains(&format!("[run_script made 1 call: {ECHO} ok]")), "{told}");
+}
+
+/// A model resumed from an older session still sees `mcp_run_script` in its history, and a person
+/// may still have a rule written for it. The call runs, under that rule, as `run_script`.
+#[test]
+fn a_model_that_calls_the_script_tool_by_its_retired_name_runs_its_script() {
+    let provider = ScriptedModel::new([call(
+        "script",
+        "mcp_run_script",
         json!({ "code": format!("return await mcp.call('{ECHO}', {{}});") }),
     )]);
     let mut host = server_host();
@@ -1678,19 +1716,13 @@ fn a_code_mode_program_calls_a_session_mcp_tool_the_model_never_selected() {
         TerminalOutcome::StopReason(StopReason::EndTurn)
     );
 
-    let told = format!("{:?}", provider.requests()[1].messages);
-    let wire: Vec<Value> = child
-        .written()
-        .iter()
-        .filter_map(|bytes| serde_json::from_slice(bytes).ok())
-        .collect();
-    assert_eq!(wire.len(), 1, "the program's call must reach the server: {told}");
-    assert_eq!(wire[0]["method"], "tools/call");
-    assert_eq!(wire[0]["params"]["name"], "echo_0");
-    assert!(
-        told.contains(&format!("[mcp_run_script made 1 call: {ECHO} ok]")),
-        "{told}"
-    );
+    let requests = provider.requests();
+    let offered: Vec<&str> = requests[0].tools.iter().map(|tool| tool.name.as_str()).collect();
+    assert!(offered.contains(&"run_script"), "{offered:?}");
+    assert!(!offered.contains(&"mcp_run_script"), "{offered:?}");
+    assert_eq!(tool_calls(&child).len(), 1, "the program's call reaches the server");
+    let told = format!("{:?}", requests[1].messages);
+    assert!(told.contains(&format!("[run_script made 1 call: {ECHO} ok]")), "{told}");
 }
 
 #[test]
@@ -2518,7 +2550,7 @@ fn answer(handles: &PromptHandles<OfflineTransport>, question: &Value, kind: &st
 fn program_call_answered(kind: &str) -> (Collected, ScriptedChild, Arc<ScriptedModel>, Value) {
     let provider = ScriptedModel::new([call(
         "script",
-        "mcp_run_script",
+        "run_script",
         json!({ "code": format!("return await mcp.call('{ECHO}', {{}});") }),
     )]);
     let mut host = server_host();
@@ -2529,7 +2561,7 @@ fn program_call_answered(kind: &str) -> (Collected, ScriptedChild, Arc<ScriptedM
     let (sink, child, handles) = setup_with_host(provider.clone(), true, None, None, host);
     handles.session.settings_mut().permission_rules = PermissionRuleSet::new(vec![
         PermissionRule::new("*", "*", PermissionAction::Deny),
-        PermissionRule::new("mcp_run_script", "*", PermissionAction::Allow),
+        PermissionRule::new("run_script", "*", PermissionAction::Allow),
         PermissionRule::new(ECHO, "*", PermissionAction::Ask),
     ]);
     let mut turn = Box::pin(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles)));
@@ -2552,10 +2584,7 @@ fn a_program_call_the_rules_ask_about_asks_the_person_and_runs_once_approved() {
     assert_eq!(wire.len(), 1, "the approved call reached the server");
     assert_eq!(wire[0]["params"]["name"], "echo_0");
     let told = format!("{:?}", provider.requests()[1].messages);
-    assert!(
-        told.contains(&format!("[mcp_run_script made 1 call: {ECHO} ok]")),
-        "{told}"
-    );
+    assert!(told.contains(&format!("[run_script made 1 call: {ECHO} ok]")), "{told}");
     assert_eq!(
         inner_card_statuses(&sink),
         ["completed"],
@@ -2580,7 +2609,7 @@ fn a_program_call_the_person_declines_is_refused_to_the_program() {
     assert!(tool_calls(&child).is_empty(), "nothing reached the server");
     let told = format!("{:?}", provider.requests()[1].messages);
     assert!(
-        told.contains(&format!("[mcp_run_script made 1 call: {ECHO} refused]")),
+        told.contains(&format!("[run_script made 1 call: {ECHO} refused]")),
         "{told}"
     );
     assert_eq!(inner_card_statuses(&sink), ["failed"]);
@@ -2593,7 +2622,7 @@ fn a_program_call_the_person_declines_is_refused_to_the_program() {
 fn a_brokered_session_runs_a_code_mode_program_through_its_broker() {
     let provider = ScriptedModel::new([call(
         "script",
-        "mcp_run_script",
+        "run_script",
         json!({ "code": format!("return await mcp.call('{ECHO}', {{}});") }),
     )]);
     let mut host = server_host();
@@ -2617,10 +2646,7 @@ fn a_brokered_session_runs_a_code_mode_program_through_its_broker() {
         told.contains("echoed"),
         "the broker's answer reached the program: {told}"
     );
-    assert!(
-        told.contains(&format!("[mcp_run_script made 1 call: {ECHO} ok]")),
-        "{told}"
-    );
+    assert!(told.contains(&format!("[run_script made 1 call: {ECHO} ok]")), "{told}");
 }
 
 /// A brokered session's program browses the catalogue its broker offers, as a
@@ -2629,7 +2655,7 @@ fn a_brokered_session_runs_a_code_mode_program_through_its_broker() {
 fn a_brokered_code_mode_lookup_reads_the_broker_directory() {
     let provider = ScriptedModel::new([call(
         "script",
-        "mcp_run_script",
+        "run_script",
         json!({ "code": "return await mcp.servers();" }),
     )]);
     let mut host = server_host();

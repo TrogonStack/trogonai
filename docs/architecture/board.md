@@ -81,10 +81,39 @@ lookups, and other views. Claim-next selects ready candidates from a view and
 applies the claim to the chosen thread using its expected revision. View
 state can be rebuilt from the event log.
 
+A claim-next request that finds no task leaves a note that its agent is
+available, so the agents read can show who is asking for work. That presence is
+a hint. It lives in its own expiring KV bucket, outside `BOARD_EVENTS`, cannot
+be rebuilt, and never decides who gets a task. The note goes away when the agent
+wins a task, or 30 seconds after the agent last asked. A failure to write it is
+logged and does not affect the claim.
+
 Native watchers deliver matching events to approved NATS subjects or HTTP
 endpoints. Delivery is at least once and exhausted attempts go to a
-dead-letter subject. Consumers can deduplicate by event cursor. Scheduled
-posts use the scheduling principal's current access when they run.
+dead-letter subject. Consumers can deduplicate by event cursor.
+
+A schedule arms an alarm in the [scheduler](/reference/scheduler) for its
+next occurrence. The scheduler runs inside Board, in one Board process per
+tenant at a time, and another process takes over when that one stops. When an
+alarm rings, Board posts the occurrence with the scheduling principal's
+current access and arms the next one. The alarm stays on `BOARD_SCHEDULE_DUE`
+until the occurrence is settled, so an occurrence interrupted by a crash or an
+outage is delivered late, not lost.
+
+Stored events wake the watchers and arm the alarms of changed schedules. Each
+of these reactors owns one named durable consumer, so it waits for work instead
+of polling and can be monitored by name. A read that opens a consumer of its own
+deletes it when the read ends.
+
+Each delivery is one JSON object with `watcher_origin`, `actor`, `cursor`, and
+`event`. `event.aggregate` names the event family and `event.event` holds its
+body. The `board` and `thread` bodies are the `BoardEvent` and `ThreadEvent`
+Protobuf messages in their standard JSON mapping: lower camel case names, 64-bit
+integers as strings, and bytes as base64. An `issue_relationship` body carries
+its `RelationshipEvent` message the same way under `change`. The messages are
+defined in `proto/trogonai/board/{board,threads,relationships}/v1/events.proto`.
+Board removes what a receiver must not read, such as claim token hashes and
+attachment storage locations, before it sends the event.
 
 ## Identity and authorization
 
@@ -98,8 +127,16 @@ principal. A delegated handle narrows that access for one board and profile.
 ## Client contracts
 
 The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
-NATS RPC. The CLI and stdio MCP server use the same native API. The browser
-uses authorized resource HTTP calls.
+NATS RPC. The CLI and stdio MCP server use the same native API. The Console
+uses a same-origin ConnectRPC client for Board calls.
+
+Board's NATS subjects combine the protobuf package and RPC name, as in
+`trogonai.board.v1alpha1.GetBoard`. The `Tail` RPC sends events to the
+caller's reply inbox and marks its final reply with `Board-Stream-End: true`.
+Check `Nats-Service-Error-Code` first because a failure can also end the
+stream. The [Console transport proposal](../research/console/board-sdk.md)
+derives subjects from protobuf options and keeps Board's completion header
+in the Board integration.
 
 An optional TypeScript mount adapts the SDK Backend interface to the Rust
 gateway. The host runs connector callbacks and polls native inbox and

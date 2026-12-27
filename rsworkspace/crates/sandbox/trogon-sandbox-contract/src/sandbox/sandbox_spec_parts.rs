@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 
 use crate::{
     BootMode, DriveMount, FsPolicy, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port, PrivilegedAccess,
-    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, WasmCapabilityGrant, WorkspaceSource,
+    RemoteMount, RetentionToggles, SandboxImage, SecretBindings, SnapshotPolicy, VaultBinding, WasmCapabilityGrant,
+    WorkspaceSource,
 };
 
 /// The fields of a [`SandboxSpec`](crate::SandboxSpec) before its rules are checked.
@@ -28,6 +29,7 @@ pub struct SandboxSpecParts {
     pub wasi_capabilities: Option<WasmCapabilityGrant>,
     pub fs_policy: Option<FsPolicy>,
     pub secret_bindings: SecretBindings,
+    pub vault_binding: Option<VaultBinding>,
     pub platform: PlatformOptions,
     pub idle_timeout_seconds: Option<NonZeroU32>,
     pub no_ttl: LeaseTtl,

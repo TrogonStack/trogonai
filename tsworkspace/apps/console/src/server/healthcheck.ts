@@ -36,7 +36,6 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
   if (target !== undefined && target !== 'console') {
     throw new RelayStartupError('Expected the health check target console or relay.');
   }
-  // The Console answers only requests addressed to its public origin, as its proxy sends them.
   const certFile = env.TROGONAI_PROVIDER_TLS_CERT_FILE;
   if (!certFile || !isAbsolute(certFile)) {
     throw new RelayStartupError('Set TROGONAI_PROVIDER_TLS_CERT_FILE to an absolute certificate path.');
@@ -46,7 +45,7 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
     certFile,
     servername: origin.hostname,
     port: consoleListener(origin.origin, env).port,
-    path: '/provider-settings',
+    path: '/-/liveness',
     host: origin.host,
   };
 }

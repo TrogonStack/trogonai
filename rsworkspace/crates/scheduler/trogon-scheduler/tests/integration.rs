@@ -50,17 +50,17 @@ fn fixture_schedule_id(label: &str) -> String {
 /// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
 /// its subject and stored projection use.
 fn schedule_object_id(label: &str) -> String {
-    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+    command_domain::ScheduleId::from_recorded(&fixture_schedule_id(label))
         .unwrap()
         .to_string()
 }
 
 fn command_schedule_id(id: &str) -> command_domain::ScheduleId {
-    command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap()
+    command_domain::ScheduleId::from_recorded(&fixture_schedule_id(id)).unwrap()
 }
 
 fn query_schedule_id(id: &str) -> ScheduleId {
-    ScheduleId::parse(&fixture_schedule_id(id)).unwrap()
+    ScheduleId::from(command_domain::ScheduleId::from_recorded(&fixture_schedule_id(id)).unwrap())
 }
 
 fn base_schedule(id: &str) -> CreateSchedule {

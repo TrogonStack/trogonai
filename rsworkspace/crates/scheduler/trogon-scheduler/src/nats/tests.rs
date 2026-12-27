@@ -43,7 +43,7 @@ fn deleted_streams_keep_their_subject_and_still_count_as_existing() {
 
 #[test]
 fn event_subject_uses_the_schedule_id() {
-    let id = ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c45").unwrap();
+    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
     assert_eq!(
         event_subject(&id),
         "scheduler.schedules.events.0198fa2f6d0a7b1a8cf9f762e73a1c45"

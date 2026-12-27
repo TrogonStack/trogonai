@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// PrincipalId names the person or principal that owns a vault. Opaque to this
+// context.
+message PrincipalId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+}

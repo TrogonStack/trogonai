@@ -6,7 +6,8 @@ use trogon_connector_control::{
     runtime::ConnectorRuntime,
 };
 use trogon_connector_relay::{
-    ConnectionPermitSource, LiveConnection, LiveConnectionSource, execution::IngressAdmissionError,
+    ConnectionPermitSource, LiveConnection, LiveConnectionSource,
+    execution::{IngressAdmissionError, LiveHttpAuthentication},
 };
 use trogonai_proto::connections::{
     catalog::v1alpha1::ConnectorReleaseStanding,
@@ -139,11 +140,12 @@ impl LiveConnectionSource for Connections {
             configuration_digest: current.configuration.configuration_digest.as_option().unwrap().clone(),
             lifecycle: current.lifecycle.as_known().ok_or(IngressAdmissionError::Internal)?,
             authorization_generation: auth.authorization_generation,
-            credential_roles: auth
-                .bindings
-                .iter()
-                .filter_map(|binding| binding.role.as_option().cloned())
-                .collect(),
+            authentication: LiveHttpAuthentication::Credentialed(
+                auth.bindings
+                    .iter()
+                    .filter_map(|binding| binding.role.as_option().cloned())
+                    .collect(),
+            ),
             granted_scopes: auth.granted_authority.scopes.clone(),
             owner: self.owner.clone(),
             release_ref: current.connector_release_ref.as_option().unwrap().clone(),

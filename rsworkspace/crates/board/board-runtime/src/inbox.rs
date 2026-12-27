@@ -567,15 +567,15 @@ impl Store {
                         .is_some_and(|mentions| mentions.values.iter().any(|id| id == &recipient.actor));
                 (issue_id, None, context, mention_change.then_some(message_id), mentioned)
             }
-            FeedPayload::Artifact { issue, .. } => {
-                if !lookups.can_read_issue(self, board, caller, issue).await? {
+            FeedPayload::Artifact { issue_id, .. } => {
+                if !lookups.can_read_issue(self, board, caller, issue_id).await? {
                     return Ok(true);
                 }
                 (
-                    issue.clone(),
+                    issue_id.clone(),
                     None,
                     ReasonContext {
-                        source_id: issue.clone(),
+                        source_id: issue_id.clone(),
                         actor: actor.clone(),
                         comment_id: None,
                         cursor: cursor.clone(),

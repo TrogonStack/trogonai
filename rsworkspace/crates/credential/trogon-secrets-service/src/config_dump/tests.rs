@@ -39,6 +39,7 @@ broker.custody_stream (TROGON_SECRETS_BROKER_CUSTODY_STREAM) = SECRETS_BROKER_CU
 broker.restore_nats_url (TROGON_SECRETS_BROKER_RESTORE_NATS_URL) = <unset> (from default)
 broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS) = <unset> (from default)
 openbao.address (OPENBAO_ADDR) = https://openbao.internal:8200 (from environment)
+openbao.ca (OPENBAO_CA) = <unset> (from default)
 OPENBAO_TLS_DISABLED = false (from default)
 openbao.mount (OPENBAO_MOUNT) = secret (from environment)
 openbao.role_id (OPENBAO_ROLE_ID) = fake-role-id (from environment)
@@ -81,6 +82,7 @@ restore_nats_creds = "/etc/trogon/restore.creds"
 
 [openbao]
 address = "https://openbao.internal:8200"
+ca = "/etc/trogon/openbao-ca.pem"
 mount = "secret"
 role_id = "fake-role-id"
 secret_id_file = "/run/secrets/fake-secret-id"
@@ -121,6 +123,7 @@ broker.custody_stream (TROGON_SECRETS_BROKER_CUSTODY_STREAM) = BROKER_CUSTODY (f
 broker.restore_nats_url (TROGON_SECRETS_BROKER_RESTORE_NATS_URL) = nats://restore.internal:4222 (from file)
 broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS) = /etc/trogon/restore.creds (from file)
 openbao.address (OPENBAO_ADDR) = https://openbao.internal:8200 (from file)
+openbao.ca (OPENBAO_CA) = /etc/trogon/openbao-ca.pem (from file)
 OPENBAO_TLS_DISABLED = false (from default)
 openbao.mount (OPENBAO_MOUNT) = secret (from file)
 openbao.role_id (OPENBAO_ROLE_ID) = fake-role-id (from file)
@@ -141,7 +144,7 @@ broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_F
 
 /// A value for the environment variable of every setting the file may set,
 /// each different from [`FULL_FILE`], and how the dump shows it.
-fn environment_overrides() -> [(ConfigSetting, &'static str, SettingValue); 26] {
+fn environment_overrides() -> [(ConfigSetting, &'static str, SettingValue); 27] {
     [
         (
             ConfigSetting::NatsUrl,
@@ -194,6 +197,11 @@ fn environment_overrides() -> [(ConfigSetting, &'static str, SettingValue); 26] 
             ConfigSetting::OpenBaoAddress,
             "https://openbao-env.internal:8200",
             shown("https://openbao-env.internal:8200"),
+        ),
+        (
+            ConfigSetting::OpenBaoCa,
+            "/etc/trogon/openbao-env-ca.pem",
+            shown("/etc/trogon/openbao-env-ca.pem"),
         ),
         (ConfigSetting::OpenBaoMount, "kv", shown("kv")),
         (
@@ -570,6 +578,28 @@ fn a_value_on_more_than_one_line_given_for_the_nats_ca_is_never_printed() {
             COMPLETE_DUMP.replace(
                 "nats.tls_ca (NATS_CA) = <unset> (from default)",
                 "nats.tls_ca (NATS_CA) = <redacted> (from flag)",
+            ),
+            "{ca:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_on_more_than_one_line_given_for_the_openbao_ca_is_never_printed() {
+    for ca in [
+        "fake-openbao-ca-line-one\nfake-openbao-ca-line-two",
+        "fake-openbao-ca-line-one\rfake-openbao-ca-line-two",
+        "-----BEGIN CERTIFICATE-----\nfake-openbao-ca\n-----END CERTIFICATE-----",
+    ] {
+        let env = complete_env();
+        env.set(ConfigSetting::OpenBaoCa.env(), ca);
+        let printed = format!("{}", dumped(&args(&[]), &env, &files(None)));
+
+        assert_eq!(
+            printed,
+            COMPLETE_DUMP.replace(
+                "openbao.ca (OPENBAO_CA) = <unset> (from default)",
+                "openbao.ca (OPENBAO_CA) = <redacted> (from environment)",
             ),
             "{ca:?}"
         );

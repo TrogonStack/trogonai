@@ -1,6 +1,21 @@
-import { request } from 'node:http';
+import { request, type IncomingMessage } from 'node:http';
+import { TLSSocket } from 'node:tls';
 
 export const gatewayPath = '/__console/llm-gateway';
+
+export function isLocalRequest({ socket, headers }: IncomingMessage): boolean {
+  const { remoteAddress, localPort } = socket;
+  if (remoteAddress !== '127.0.0.1' && remoteAddress !== '::1' && remoteAddress !== '::ffff:127.0.0.1') return false;
+
+  const scheme = socket instanceof TLSSocket ? 'https' : 'http';
+  const host = headers.host;
+  const site = headers['sec-fetch-site'];
+  return (
+    (host === `127.0.0.1:${localPort}` || host === `localhost:${localPort}` || host === `[::1]:${localPort}`) &&
+    (headers.origin === undefined || headers.origin === `${scheme}://${host}`) &&
+    (site === undefined || site === 'same-origin')
+  );
+}
 
 // Only providerConsole exposes this probe, after checking the Console session.
 // The browser cannot choose its target, supply headers or trigger a redirect.

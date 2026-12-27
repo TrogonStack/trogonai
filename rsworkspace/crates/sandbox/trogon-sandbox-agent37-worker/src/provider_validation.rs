@@ -12,6 +12,10 @@ impl Agent37Provider {
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<Option<&'static str>, Agent37ProviderError> {
         let spec = &request.spec;
         self.check_image(spec.image())?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(
+            spec,
+            &crate::profile::capability_profile(&self.config),
+        )?;
         ensure(
             spec.privileged() == PrivilegedAccess::Denied,
             Agent37ProviderError::Rejected("privileged access is unavailable on Agent37"),

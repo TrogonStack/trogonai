@@ -23,7 +23,6 @@ mod authorization_changes;
 mod codec;
 mod grant_types;
 mod grant_writes;
-pub mod legacy_json;
 mod snapshot_codec;
 pub mod source_admission;
 pub mod transfer_permits;

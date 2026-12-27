@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/policy/project_memberships/v1alpha1/project_membership_established.proto";
+import "trogonai/policy/project_memberships/v1alpha1/project_role_granted.proto";
+import "trogonai/policy/project_memberships/v1alpha1/project_role_revoked.proto";
+
+// Every event of a project's membership stream (stream id: project_id). An
+// unset or unknown event rejects replay; skipping a revocation could leave a
+// removed administrator able to act.
+message ProjectMembershipEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    ProjectMembershipEstablished project_membership_established = 1;
+    ProjectRoleGranted project_role_granted = 2;
+    ProjectRoleRevoked project_role_revoked = 3;
+  }
+}

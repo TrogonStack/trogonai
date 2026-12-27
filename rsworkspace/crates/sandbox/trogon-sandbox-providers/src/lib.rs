@@ -71,8 +71,10 @@ mod local_docker_launch;
 mod local_docker_policy;
 mod local_docker_provider;
 mod local_docker_sidecar_launch;
+
 mod local_docker_sidecar_ready;
 mod local_docker_snapshot;
+mod local_docker_vault_binding;
 mod local_docker_workspace;
 mod noop_artifact_sink;
 mod process_spawner;
@@ -183,6 +185,7 @@ pub use lease_spec_error::LeaseSpecError;
 pub use lifeline_tie::LifelineTie;
 pub use local_docker_handle::LocalDockerHandle;
 pub use local_docker_provider::LocalDockerProvider;
+pub use local_docker_vault_binding::{OpenBaoToken, VaultBindingError, VaultBindingSidecarConfig};
 pub use noop_artifact_sink::NoopArtifactSink;
 pub use process_spawner::ProcessSpawner;
 pub use proxy_uid_workload_error::ProxyUidWorkloadError;

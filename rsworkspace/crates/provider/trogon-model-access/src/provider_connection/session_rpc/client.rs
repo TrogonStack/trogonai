@@ -1,5 +1,7 @@
 //! Local client API for the same authorized accounts as the Session RPC.
 mod constants;
+mod decision;
+pub use decision::{CaptureDecision, DecisionRequest};
 mod events;
 mod input;
 mod native;
@@ -241,8 +243,25 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
                 return Err(StatusCode::FORBIDDEN);
             }
         }
+        let decision_pin = if parts.headers.contains_key(CaptureDecision::HEADER) {
+            let Some((PersonalProtocol::Responses, pin)) = &auth.standalone else {
+                return Err(StatusCode::FORBIDDEN);
+            };
+            if parts.extensions.get::<CaptureDecision>().is_none() {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            if input::one(&parts.headers, CaptureDecision::HEADER) != Some("v1")
+                || !parts.headers.contains_key(PIN)
+                || !parts.headers.contains_key("idempotency-key")
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some(pin.as_str())
+        } else {
+            None
+        };
         if auth.mode == Mode::Native {
-            return self.forward(parts, body).await;
+            return self.forward(parts, body, decision_pin).await;
         }
         let mut selection = Selection::parse(&parts, &auth.authority)?;
         drop(parts);

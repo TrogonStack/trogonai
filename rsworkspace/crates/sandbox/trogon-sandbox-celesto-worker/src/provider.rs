@@ -3,6 +3,8 @@ pub(crate) mod evidence;
 #[cfg(test)]
 mod tests;
 mod validation;
+#[cfg(test)]
+mod vault_binding_tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;

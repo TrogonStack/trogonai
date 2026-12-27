@@ -498,3 +498,12 @@ fn a_dense_file_can_continue_from_the_last_blank_line() {
     let read = render_text_read(&text, "dense", Some(text.len()), None).expect("last lines");
     assert_eq!(read.content, "\n");
 }
+
+#[test]
+fn a_program_may_call_the_reader_whatever_its_presentation() {
+    for presentation in [ReadPresentation::Shared, ReadPresentation::Pi] {
+        let tool = ReadTool::presented(presentation);
+        assert!(tool.script_callable());
+        assert_eq!(tool.spec().risk, ToolRisk::ReadOnly);
+    }
+}

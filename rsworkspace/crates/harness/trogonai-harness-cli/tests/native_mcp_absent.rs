@@ -20,7 +20,7 @@ mod terminal_acceptance_tests;
 
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
-const MCP_ONLY_TOOLS: [&str; 3] = ["mcp_select_tool", "capability_search", "mcp_run_script"];
+const MCP_ONLY_TOOLS: [&str; 3] = ["mcp_select_tool", "capability_search", "run_script"];
 
 /// `global` goes before `ask`, where global flags such as `--context-limit` belong.
 fn ask(profile: &Profile, global: &[&str]) -> Output {

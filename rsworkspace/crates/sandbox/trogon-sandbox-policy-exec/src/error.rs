@@ -6,6 +6,12 @@ pub enum RuntimeError {
     Invalid(anyhow::Error),
     #[error("{0}")]
     Unsupported(String),
+    #[error(
+        "the command environment sets {name}, which asks for an Agent Vault runtime binding; policy-exec has no \
+         sentinel injection point and its proxy answers no runtime environment, so the command is refused instead of \
+         running without the binding"
+    )]
+    VaultBindingUnsupported { name: String },
     #[error("the egress proxy could not start: {0:#}")]
     Proxy(anyhow::Error),
     #[error("the command could not be launched: {0:#}")]
@@ -44,6 +50,17 @@ impl RuntimeError {
         }
         let _ = cause;
         false
+    }
+
+    /// Refuses a command whose environment carries a reserved Agent Vault key. The error names the key, never a value.
+    pub(crate) fn refuse_vault_binding(env: &[(String, String)]) -> Result<(), Self> {
+        match env
+            .iter()
+            .find(|(name, _)| trogon_sandbox_protocol::is_vault_binding_key(name))
+        {
+            Some((name, _)) => Err(Self::VaultBindingUnsupported { name: name.clone() }),
+            None => Ok(()),
+        }
     }
 
     #[cfg(unix)]

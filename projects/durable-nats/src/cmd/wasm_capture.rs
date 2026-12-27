@@ -105,10 +105,12 @@ async fn snapshot(
     let key = resolve_origin_key_bounded(io, origin, limit)
         .await
         .map_err(|_| anyhow!("cannot identify a unique origin head"))?;
-    let (state, revision) = load_at_key(io, &key, Some(origin), limit)
+    let (mut state, revision) = load_at_key(io, &key, Some(origin), limit)
         .await
         .map_err(|_| anyhow!("cannot read a consistent origin snapshot"))?
         .ok_or_else(|| anyhow!("origin not found"))?;
+    durable_nats::archive::restore(io, &mut state, run).await?;
+    restore_wait_targets(io, &mut state, run).await?;
     let capture = project(&state, run, revision, include_protected)?;
     let bytes = serde_json::to_vec(&capture)?;
 
@@ -126,6 +128,34 @@ async fn snapshot(
         "origin changed during capture, retry"
     );
     Ok(bytes)
+}
+
+async fn restore_wait_targets<IO: BlobKv + Sync>(
+    io: &IO,
+    state: &mut OriginState,
+    run: &str,
+) -> Result<()> {
+    let prefix = format!("{run}/");
+    let targets: Vec<String> = state
+        .promises
+        .values()
+        .filter(|promise| {
+            promise.id.strip_prefix(&prefix).is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+        .filter_map(|promise| {
+            let raw = promise.param.headers.as_ref()?.get(WAIT)?;
+            let wait = serde_json::from_str::<Wait>(raw).ok()?;
+            (!wait.target.is_empty() && wait.target != run).then_some(wait.target)
+        })
+        .collect();
+    for target in targets {
+        if !state.promises.contains_key(&target) {
+            durable_nats::archive::restore_any(io, state, &target).await?;
+        }
+    }
+    Ok(())
 }
 
 fn project<'a>(

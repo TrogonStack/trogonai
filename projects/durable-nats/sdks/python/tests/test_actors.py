@@ -502,7 +502,7 @@ async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None
     assert (await actor.send(
         "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": True}
     )).status == "queued"
-    with pytest.raises(ServerError, match="message_conflict"):
+    with pytest.raises(ServerError, match="recipient_conflict"):
         await actor.send(
             "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": False}
         )

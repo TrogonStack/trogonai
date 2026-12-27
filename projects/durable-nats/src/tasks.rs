@@ -731,12 +731,30 @@ pub fn handle_task_create(
 
     // Task does not exist: create promise + task atomically. The fence runs
     // only after the existing-promise idempotent paths above.
+    if let Some(evicted) = crate::retention::evicted_create(state, &task_id, &action.tags) {
+        return match evicted {
+            Ok(promise) => {
+                let mut task = StoredTask::pending(task_id, None);
+                task.state = "fulfilled".to_owned();
+                crate::protocol::response(
+                    "task.create",
+                    &head.corr_id,
+                    200,
+                    serde_json::json!({"task": task.to_task(), "promise": promise, "preload": []}),
+                )
+            }
+            Err(gone) => crate::protocol::response("task.create", &head.corr_id, 410, gone),
+        };
+    }
     if let Some(parent) = crate::cancellation::canceled_parent(state, &action.id, &action.tags) {
         return crate::cancellation::parent_canceled_response(
             "task.create",
             &head.corr_id,
             &parent,
         );
+    }
+    if let Some(run) = crate::archive::archived_owner(state, &action.id, &action.tags) {
+        return crate::archive::run_archived_response("task.create", &head.corr_id, &run);
     }
     let (promise_id, _, _) = crate::promises::apply_promise_create(state, &action, now, now);
     let sp_is_pending = state.promises[&promise_id].is_pending();
@@ -985,7 +1003,7 @@ pub fn handle_task_suspend(
 
     // Validate all awaited promises exist and are external.
     for action in &data.parsed_actions {
-        match state.promises.get(&action.awaited) {
+        match state.promise(&action.awaited) {
             None => {
                 return crate::protocol::response(
                     "task.suspend",
@@ -1015,13 +1033,9 @@ pub fn handle_task_suspend(
     // Should resume immediately only when an awaited promise from THIS call is
     // already settled; stale buffered resumes are dropped by suspension, per
     // the spec.
-    let should_resume = awaited_ids.iter().any(|id| {
-        state
-            .promises
-            .get(id)
-            .map(|p| p.is_settled())
-            .unwrap_or(false)
-    });
+    let should_resume = awaited_ids
+        .iter()
+        .any(|id| state.promise(id).map(|p| p.is_settled()).unwrap_or(false));
 
     if should_resume {
         // Protocol contract: on a 300 the task stays acquired with its live
@@ -1141,6 +1155,9 @@ pub fn handle_task_fulfill(
     now: i64,
 ) -> Vec<u8> {
     let task = match state.tasks.get(&data.id) {
+        None if state.receipts.contains_key(&data.id) => {
+            return crate::protocol::response("task.fulfill", &head.corr_id, 409, "conflict")
+        }
         None => return crate::protocol::response("task.fulfill", &head.corr_id, 404, "not found"),
         Some(t) => t.clone(),
     };
@@ -1232,26 +1249,59 @@ pub fn handle_task_fence(
     let mut action_status: i32 = 200;
     let mut action_promise_id: Option<String> = None;
     let mut action_failure: Option<serde_json::Value> = None;
+    let mut evicted_promise = None;
+    let archived = data
+        .parsed_create_action
+        .as_ref()
+        .map(|action| &action.id)
+        .or(data.parsed_settle_action.as_ref().map(|action| &action.id))
+        .and_then(|id| state.archives.promise(id))
+        .cloned();
 
     match action_req.kind.as_str() {
+        // An archived promise is settled, so both actions answer with it.
+        "promise.create" | "promise.settle" if archived.is_some() => {
+            action_promise_id = archived.map(|promise| promise.id);
+        }
         "promise.create" => {
             if let Some(create_action) = &data.parsed_create_action {
                 if crate::protocol::tags_timer_targeted(&create_action.tags) {
                     action_status = 400;
                     action_promise_id = None;
+                } else if let Some(evicted) =
+                    crate::retention::evicted_create(state, &create_action.id, &create_action.tags)
+                {
+                    match evicted {
+                        Ok(promise) => evicted_promise = Some(promise),
+                        Err(gone) => {
+                            action_status = 410;
+                            action_failure = Some(gone.into());
+                        }
+                    }
                 } else {
-                    let fenced_parent = if state.promises.contains_key(&create_action.id) {
-                        None
-                    } else {
-                        crate::cancellation::canceled_parent(
-                            state,
-                            &create_action.id,
-                            &create_action.tags,
-                        )
-                    };
+                    let (fenced_parent, archived_run) =
+                        if state.promises.contains_key(&create_action.id) {
+                            (None, None)
+                        } else {
+                            (
+                                crate::cancellation::canceled_parent(
+                                    state,
+                                    &create_action.id,
+                                    &create_action.tags,
+                                ),
+                                crate::archive::archived_owner(
+                                    state,
+                                    &create_action.id,
+                                    &create_action.tags,
+                                ),
+                            )
+                        };
                     if let Some(parent) = fenced_parent {
                         action_status = 409;
                         action_failure = Some(crate::cancellation::parent_canceled_data(&parent));
+                    } else if let Some(run) = archived_run {
+                        action_status = 409;
+                        action_failure = Some(crate::archive::run_archived_data(&run));
                     } else {
                         let (promise_id, child_task_id, created) =
                             crate::promises::apply_promise_create(state, create_action, now, now);
@@ -1294,8 +1344,9 @@ pub fn handle_task_fence(
 
     let action_promise = action_promise_id
         .as_ref()
-        .and_then(|id| state.promises.get(id))
-        .map(|sp| sp.to_promise());
+        .and_then(|id| state.promise(id))
+        .map(|sp| sp.to_promise())
+        .or(evicted_promise);
 
     let inner_action = serde_json::json!({
         "kind": action_req.kind,

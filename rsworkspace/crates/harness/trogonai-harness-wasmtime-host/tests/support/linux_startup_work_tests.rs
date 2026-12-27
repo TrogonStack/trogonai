@@ -198,7 +198,7 @@ fn startup_work_uses_an_owned_process_without_exposing_its_command() {
     // `spawn` can return before the kernel renames the child: exec releases a
     // vfork parent before it sets the new name, so `stat` may still name the
     // test binary for a moment.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + crate::support::HANG_GUARD;
     let mut stat = read_bounded(&process.join("stat"), 4096).unwrap();
     while !stat.contains("(trogonai-probe)") && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));

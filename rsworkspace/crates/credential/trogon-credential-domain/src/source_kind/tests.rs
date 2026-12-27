@@ -16,6 +16,7 @@ macro_rules! every_source_kind {
 #[test]
 fn every_source_kind_is_in_all_and_round_trips_through_as_str_and_parse() {
     let sources = every_source_kind![
+        AgentVault,
         Datadog,
         Discord,
         GitHub,

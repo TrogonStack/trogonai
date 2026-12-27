@@ -34,13 +34,13 @@ fn fixture_schedule_id(label: &str) -> String {
 /// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
 /// its subject and stored projection use.
 fn schedule_object_id(label: &str) -> String {
-    trogon_scheduler::commands::domain::ScheduleId::parse(&fixture_schedule_id(label))
+    trogon_scheduler::commands::domain::ScheduleId::from_recorded(&fixture_schedule_id(label))
         .unwrap()
         .to_string()
 }
 
 fn id(raw: &str) -> ScheduleId {
-    ScheduleId::parse(&fixture_schedule_id(raw)).unwrap()
+    ScheduleId::from(trogon_scheduler::commands::domain::ScheduleId::from_recorded(&fixture_schedule_id(raw)).unwrap())
 }
 
 /// A complete projection so the query side's `schedule_from_view` decodes it

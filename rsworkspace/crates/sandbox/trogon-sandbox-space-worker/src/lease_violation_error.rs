@@ -28,4 +28,7 @@ pub enum LeaseViolationError {
     /// The dispatch carries native volumes.
     #[error("native volumes are unavailable")]
     Volumes,
+    /// The spec asks for an Agent Vault runtime binding, which needs an egress proxy this worker does not have.
+    #[error(transparent)]
+    VaultBinding(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
 }

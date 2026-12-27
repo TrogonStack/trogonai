@@ -420,3 +420,148 @@ async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() ->
     live.close().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker and a pre-built durable-nats binary"]
+async fn actor_coordination_recovers_on_either_transport() -> anyhow::Result<()> {
+    use durable_nats_sdk::{ActorAddress, ActorStatus, OBJECT_COORDINATION_CAPABILITY};
+    use std::time::Duration;
+
+    let Some(mut live) = LiveHarness::start_or_skip(HarnessOptions::from_env()).await else {
+        return Ok(());
+    };
+    let config = ClientConfig::new(live.nats_url(), live.http_url()).group(ORIGIN);
+    let nats = Client::try_with_network(
+        config.clone(),
+        Arc::new(NatsNetwork::connect(live.nats_url(), ORIGIN).await?),
+    )?;
+    let connect = Client::try_with_network(
+        config,
+        Arc::new(ConnectNetwork::new(
+            "nats://127.0.0.1:1",
+            ORIGIN,
+            live.http_url(),
+        )),
+    )?;
+    for (key, owner, peer) in [("native", &nats, &connect), ("http", &connect, &nats)] {
+        assert!(owner
+            .engine_info()
+            .await?
+            .supports(OBJECT_COORDINATION_CAPABILITY));
+        let actor = owner.actor("support", key)?;
+        let observer = peer.actor("support", key)?;
+        assert!(actor.inspect(0, 1).await?.entries.is_empty());
+        actor
+            .submit_with_max_attempts("chat", "first", 7, 2)
+            .await?;
+        actor.submit("chat", "next", 0).await?;
+
+        let definition = ObjectDefinition::new("support", 0_i64)?;
+        let mut interrupted = owner
+            .actor_worker(&definition)?
+            .with_lease(Duration::from_secs(1))?;
+        let external = observer.clone();
+        interrupted.register("chat", move |ctx, _: i64| {
+            let external = external.clone();
+            Box::pin(async move {
+                assert!(ctx.read_steering().await?.is_empty());
+                ctx.steer("legacy").await?;
+                ctx.enqueue_instruction("one", "brief").await?;
+                external
+                    .enqueue_instruction("first", "two", "urgent")
+                    .await?;
+                let read = ctx.read_steering().await?;
+                assert_eq!(read[0].instruction, "brief");
+                assert_eq!(read[1].instruction, "urgent");
+                assert!(ctx.read_steering().await?.is_empty());
+                // Drop this attempt after its read and before any checkpoint.
+                Err::<i64, _>(ClientError::ObjectTurnLost)
+            })
+        })?;
+        assert!(matches!(
+            interrupted.run_once().await,
+            Err(ClientError::ObjectTurnLost)
+        ));
+        live.restart_engine().await?;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let page = observer.inspect(0, 1).await?;
+        assert_eq!(page.next_sequence, Some(1));
+        assert_eq!(page.entries[0].pending_instructions, 2);
+        assert_eq!(page.entries[0].lease_expirations, 1);
+        assert_eq!(page.entries[0].status, ActorStatus::Queued);
+        assert_eq!(actor.inspect(1, 1).await?.entries[0].invocation_id, "next");
+
+        let mut worker = peer.actor_worker(&definition)?;
+        worker.register("chat", move |ctx, amount: i64| {
+            Box::pin(async move {
+                if ctx.invocation().invocation_id == "next" {
+                    return Ok(json!("next"));
+                }
+                let instructions = ctx.read_steering().await?;
+                if ctx.invocation().checkpoint_index == 0 {
+                    assert_eq!(ctx.invocation().steering, Some(json!("legacy")));
+                    assert_eq!(
+                        instructions
+                            .iter()
+                            .map(|item| (
+                                item.sequence,
+                                item.instruction_id.as_str(),
+                                item.instruction.as_str()
+                            ))
+                            .collect::<Vec<_>>(),
+                        vec![(1, "one", Some("brief")), (2, "two", Some("urgent"))]
+                    );
+                    ctx.state = amount;
+                    ctx.checkpoint("reviewed").await?;
+                    assert!(ctx.read_steering().await?.is_empty());
+                }
+                let child = ctx
+                    .call_actor("payment", key, "pay", "refund", amount)
+                    .await?;
+                let settled = ctx.wait_for_child(&child).await?;
+                assert_eq!(settled.result, Some(json!(amount)));
+                if instructions.is_empty() {
+                    ctx.state = 999;
+                    ctx.enqueue_instruction("late", "check").await?;
+                    return Ok(json!("discard"));
+                }
+                assert_eq!(instructions.len(), 1);
+                assert_eq!(instructions[0].instruction, "check");
+                Ok(json!([ctx.state, settled.result]))
+            })
+        })?;
+        let blocked = worker.run_once().await?.unwrap();
+        assert_eq!(blocked.status, ActorStatus::Suspended);
+        let waiting = &actor.inspect(0, 1).await?.entries[0];
+        assert_eq!(waiting.pending_instructions, 0);
+        assert_eq!(
+            waiting.child,
+            Some(ActorAddress {
+                name: "payment".into(),
+                key: key.into(),
+                invocation_id: "refund".into()
+            })
+        );
+        assert!(worker.run_once().await?.is_none());
+        let mut payments = owner.actor_worker(&ObjectDefinition::new("payment", 0_i64)?)?;
+        payments.register("pay", |ctx, n: i64| {
+            Box::pin(async move {
+                ctx.state += n;
+                Ok(ctx.state)
+            })
+        })?;
+        assert_eq!(payments.run_once().await?.unwrap().result, Some(json!(7)));
+        let raced = worker.run_once().await?.unwrap();
+        assert_eq!((raced.status, raced.attempt), (ActorStatus::Queued, 2));
+        let outcome = worker.run_once().await?.unwrap();
+        assert_eq!((outcome.result, outcome.attempt), (Some(json!([7, 7])), 2));
+        assert_eq!(
+            actor.inspect(0, 1).await?.entries[0].pending_instructions,
+            0
+        );
+        assert!(payments.run_once().await?.is_none());
+        assert_eq!(worker.run_once().await?.unwrap().invocation_id, "next");
+    }
+    live.close().await?;
+    Ok(())
+}

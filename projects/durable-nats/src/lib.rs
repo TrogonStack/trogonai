@@ -1,5 +1,6 @@
 //! Durable execution server on NATS JetStream, with a Connect-RPC HTTP transport sharing state with the NATS path.
 
+pub mod archive;
 pub mod blob_gc;
 pub mod cancellation;
 pub mod clock;
@@ -19,6 +20,7 @@ pub mod pipeline;
 pub mod promises;
 pub mod protocol;
 pub mod recovery;
+pub mod retention;
 pub mod schedules;
 pub mod server;
 pub mod signals;

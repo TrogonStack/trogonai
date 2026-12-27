@@ -14,12 +14,9 @@
 //! unavailable facts deny. A `service` principal is not a human operator and is
 //! refused rather than promoted into an operator identity.
 //!
-//! The repository has no production tenant, principal, project or role reader
-//! for Connector control yet. [`TenantReader`], [`PrincipalReader`],
-//! [`ProjectReader`] and [`RoleReader`] are the authoritative source seams a
-//! deployment must implement, and [`LiveControlAuthority`] composes them into
-//! the admission and action facts. There is deliberately no permissive
-//! fallback implementation.
+//! [`OperatorAdmission::open_project_memberships`] combines the policy plane's
+//! project roles with the host's authoritative [`TenantReader`],
+//! [`PrincipalReader`] and [`ProjectReader`]. Missing readers have no fallback.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -515,7 +512,7 @@ where
     }
 }
 
-enum ParentScope {
+pub(crate) enum ParentScope {
     Platform,
     Project { tenant: String, project: String },
 }
@@ -539,7 +536,7 @@ fn live_admission(context: &AdminContext, facts: &AdmissionFacts) -> bool {
     }
 }
 
-fn parent_scope(context: &AdminContext, action: AdminAction, parent: &AdminParent) -> Option<ParentScope> {
+pub(crate) fn parent_scope(context: &AdminContext, action: AdminAction, parent: &AdminParent) -> Option<ParentScope> {
     match parent {
         AdminParent::Catalog(parent) => {
             if !matches!(context.namespace, AdminNamespace::Platform) {
@@ -1066,5 +1063,7 @@ pub mod static_onboarding;
 mod constants;
 #[cfg(test)]
 mod live_authority_tests;
+#[cfg(test)]
+pub(crate) use live_authority_tests::project_members;
 #[cfg(test)]
 mod tests;

@@ -27,7 +27,8 @@ pub enum DenialReason {
     /// The requested pin no longer matches the current version.
     StaticVersionMismatch,
     /// The store no longer reads the releasable version, as when a revocation
-    /// lands between the fold and the read.
+    /// lands between the fold and the read, or a static key's current version
+    /// was deleted or destroyed.
     VersionUnreadable,
     /// The store holds only a verifier for the credential, never a value to
     /// send.

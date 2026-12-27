@@ -14,5 +14,6 @@ pub fn requires_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::Space
             | ProviderKind::Virtax
             | ProviderKind::Wasmcloud
+            | ProviderKind::Wasmkernel
     )
 }

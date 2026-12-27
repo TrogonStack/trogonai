@@ -45,6 +45,8 @@ corpora. Entries are public repositories unless the line says otherwise.
 - [zed-industries/zed](https://github.com/zed-industries/zed)
 - [agentclientprotocol/agent-client-protocol](https://github.com/agentclientprotocol/agent-client-protocol)
 - [cline/cline](https://github.com/cline/cline)
+- [mostlygeek/llama-swap](https://github.com/mostlygeek/llama-swap), studied in the
+  [llama-swap dossier](./llm-gateway/products/llama-swap.md)
 - [BerriAI/litellm](https://github.com/BerriAI/litellm), studied through its
   [docs](https://docs.litellm.ai) and
   [`llms.txt`](https://docs.litellm.ai/llms.txt) index, which now live in

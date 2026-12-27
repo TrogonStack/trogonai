@@ -12,7 +12,7 @@ macro_rules! script_sandbox_claims {
         use futures_executor::block_on;
         use trogonai_harness_host::cancel::CancelToken;
         use trogonai_harness_host::{
-            Deferred, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptSandbox, ScriptStep,
+            Deferred, RequestedTool, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptSandbox, ScriptStep,
             ScriptStopError, SearchDetail, ToolAnswer, ToolSearch,
         };
 
@@ -221,6 +221,70 @@ macro_rules! script_sandbox_claims {
             });
             assert_eq!(stopped(step), ScriptStopError::DeadlineExceeded);
             assert!(called.len() < 10, "{called:?}");
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn time_the_core_excuses_is_not_counted_by_the_deadline() {
+            // Once awaited alone, once as calls the core defers.
+            for program in [
+                r#"for (let i = 0; i < 6; i++) await tools.shell({ command: "make" }); return "done";"#,
+                r#"
+                const all = [];
+                for (let i = 0; i < 6; i++) all.push(tools.shell({ command: "make" }));
+                await Promise.all(all);
+                return "done";
+                "#,
+            ] {
+                for (excused, ending) in [(true, None), (false, Some(ScriptStopError::DeadlineExceeded))] {
+                    let limits = limits_with(Duration::from_millis(250), 64 << 20);
+                    let mut open = std::collections::VecDeque::new();
+                    let mut step = block_on(sandbox().start(program, limits, inputs(), CancelToken::new()))
+                        .expect("the program starts");
+                    let ended = loop {
+                        step = match step {
+                            ScriptStep::Paused(pending) => {
+                                let (deferred, next) = block_on(pending.defer()).expect("a tool call can be deferred");
+                                open.push_back(deferred);
+                                next
+                            }
+                            ScriptStep::Waiting(waiting) => {
+                                let waited = Duration::from_millis(100);
+                                std::thread::sleep(waited);
+                                let waiting = if excused { waiting.not_counting(waited * 2) } else { waiting };
+                                let first = open.pop_front().expect("an open call");
+                                block_on(waiting.answer(first, ToolAnswer::Value("null".to_owned())))
+                            }
+                            ended => break ended,
+                        };
+                    };
+                    match ending {
+                        None => assert_eq!(finished(ended), serde_json::json!("done"), "{program}"),
+                        Some(ending) => assert_eq!(stopped(ended), ending, "{program}"),
+                    }
+                }
+            }
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn a_built_in_that_answers_an_object_hands_the_program_one_and_text_stays_text() {
+            let program = r#"
+                const run = await tools.shell({ command: "make test" });
+                const text = await tools.read_file({ path: "a.json" });
+                return [typeof run, run.exitCode === 2, run.output.split("\n").length, run.truncated, typeof text, text];
+            "#;
+            let (step, called) = drive(program, ScriptLimits::default(), CancelToken::new(), |name, _| {
+                ToolAnswer::Value(match name {
+                    "tools.shell" => r#"{"exitCode":2,"output":"one\ntwo","truncated":false}"#.to_owned(),
+                    _ => r#""{\"a\":1}""#.to_owned(),
+                })
+            });
+            assert_eq!(called, ["tools.shell", "tools.read_file"]);
+            assert_eq!(
+                finished(step),
+                serde_json::json!(["object", true, 2, false, "string", "{\"a\":1}"])
+            );
         }
 
         #[test]
@@ -440,6 +504,83 @@ macro_rules! script_sandbox_claims {
                 serde_json::json!("lsp line must be a whole number of 1 or more")
             );
             assert!(asked.is_empty());
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn tools_calls_a_built_in_by_name_and_asks_under_its_own_prefix() {
+            let program = r#"
+                const [a, b] = await Promise.all(["a.rs", "b.rs"].map((path) => tools.read_file({ path })));
+                const listed = await tools.list_files();
+                return { a: a.length, b: b.split("\n").length, listed };
+            "#;
+            let (step, asked) = drive_requests(program, |request| match request {
+                ScriptRequest::CallTool(call) => ToolAnswer::Value(match call.name() {
+                    "tools.read_file" => serde_json::json!("one\ntwo").to_string(),
+                    _ => serde_json::json!("src/").to_string(),
+                }),
+                other => panic!("expected a tool call, got {other:?}"),
+            });
+            assert_eq!(finished(step), serde_json::json!({"a": 7, "b": 2, "listed": "src/"}));
+            let sent: Vec<(RequestedTool<'_>, &str)> = asked
+                .iter()
+                .map(|request| match request {
+                    ScriptRequest::CallTool(call) => (call.target(), call.arguments_json()),
+                    other => panic!("expected a tool call, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                sent,
+                [
+                    (RequestedTool::Builtin("read_file"), r#"{"path":"a.rs"}"#),
+                    (RequestedTool::Builtin("read_file"), r#"{"path":"b.rs"}"#),
+                    (RequestedTool::Builtin("list_files"), "{}"),
+                ]
+            );
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn a_wrong_tools_name_throws_what_the_host_says_there_is() {
+            let teaches = "tools.read does not exist; tools has grep_files, read_file.";
+            let caught = r#"
+                try { await tools.read({ path: "a.rs" }); return "ran"; }
+                catch (error) { return [error instanceof Error, error.message]; }
+            "#;
+            let (step, _) = drive_requests(caught, |_| ToolAnswer::Refused(teaches.to_owned()));
+            assert_eq!(finished(step), serde_json::json!([true, teaches]));
+
+            let (step, _) = drive_requests("return await tools.read({})", |_| ToolAnswer::Refused(teaches.to_owned()));
+            let ScriptStopError::Threw(message) = stopped(step) else {
+                panic!("an uncaught refusal ends the program");
+            };
+            assert!(message.contains(teaches), "{message}");
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn tools_can_be_awaited_printed_and_returned_without_asking_the_host() {
+            let (value, console) = finished_with_console(run_without_calls(
+                "console.log(tools); console.log(String(tools)); const t = await tools; return [Object.isFrozen(tools), typeof t.read_file, tools]",
+                ScriptLimits::default(),
+            ));
+            assert_eq!(value, serde_json::json!([true, "function", {}]));
+            assert_eq!(console, "{}\n[object Object]\n");
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn a_tools_call_without_an_object_of_arguments_throws_before_asking() {
+            for given in [r#""a.rs""#, "null", r#"["a.rs"]"#, "3"] {
+                let program = format!(
+                    "try {{ await tools.read_file({given}); return 'asked'; }} catch (error) {{ return error.message; }}"
+                );
+                assert_eq!(
+                    finished(run_without_calls(&program, ScriptLimits::default())),
+                    serde_json::json!("tools.read_file takes one object of arguments"),
+                    "{given}"
+                );
+            }
         }
 
         /// Starts `program` and defers every call it asks for until it can only wait,

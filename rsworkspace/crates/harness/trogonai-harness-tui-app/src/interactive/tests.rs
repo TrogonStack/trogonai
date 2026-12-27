@@ -2700,6 +2700,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files.clone()),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: std::sync::Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -2998,8 +2999,8 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
             let transcript = runtime.transcript.lock().unwrap();
             let entries = format!("{:?}", transcript.entries().last());
             assert!(
-                entries.contains("isn't supported yet") && !entries.contains("Nothing to undo"),
-                "/undo must not claim there was nothing to take back: {entries}"
+                entries.contains("Nothing to undo"),
+                "an empty change tracker answers /undo with nothing to undo: {entries}"
             );
         }
     }
@@ -4047,6 +4048,7 @@ fn with_native_writable_tool_result_runtime_and_home(
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files.clone()),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: std::sync::Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -4561,6 +4563,7 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files.clone()),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: std::sync::Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -5876,6 +5879,7 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -6127,6 +6131,7 @@ fn configure_frame_geometry_records_a_resize_render_event_only_on_a_real_change(
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -6356,6 +6361,7 @@ fn a_real_resize_names_itself_in_the_rendered_trace_report_not_just_the_recorded
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -6968,6 +6974,7 @@ macro_rules! session_menu_app {
             environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
             host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
             files: Arc::new(interactive_files),
+            change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
             tool_registry,
             permission_rules: Mutex::new(PermissionRuleSet::default()),
             review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -7824,6 +7831,7 @@ fn a_session_resumed_without_a_cached_view_shows_each_saved_turn_once() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -9359,6 +9367,7 @@ fn the_settings_menu_opens_moves_and_closes_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -9595,6 +9604,7 @@ fn the_statusline_menu_opens_moves_and_closes_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -9830,6 +9840,7 @@ fn a_bare_statusline_command_opens_the_menu_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -10088,6 +10099,7 @@ fn a_composer_typed_login_command_signs_in_through_the_footer_picker() {
         ),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -10605,6 +10617,7 @@ fn a_composer_typed_trace_command_writes_the_report_through_the_real_router() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/test")),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -11106,6 +11119,7 @@ fn a_bare_usage_command_opens_the_menu_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -11354,6 +11368,7 @@ fn an_open_usage_menu_redraws_when_the_minute_turns() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/test")),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -11585,6 +11600,7 @@ fn a_bare_workspace_command_opens_the_menu_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -11819,6 +11835,7 @@ fn opening_usage_then_a_bare_statusline_command_closes_it() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -12050,6 +12067,7 @@ fn the_workspace_menu_opens_moves_and_closes_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -12287,6 +12305,7 @@ fn the_help_menu_opens_moves_and_closes_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -12613,6 +12632,7 @@ fn the_mcp_menu_opens_moves_and_closes_through_a_real_app() {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -13356,6 +13376,7 @@ fn in_session_mcp_auth_reaches_the_live_runtime_instead_of_reporting_unavailable
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/test")),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -13810,6 +13831,7 @@ fn exercise_native_authentication(scenario: NativeAuthScenario) {
         environment: Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/test")),
         host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
         files: Arc::new(interactive_files.clone()),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry,
         permission_rules: Mutex::new(PermissionRuleSet::default()),
         review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -14394,6 +14416,7 @@ fn the_skills_menu_opens_moves_and_closes_through_a_real_app() {
             environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
             host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
             files: Arc::new(interactive_files),
+            change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
             tool_registry,
             permission_rules: Mutex::new(PermissionRuleSet::default()),
             review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
@@ -14732,5 +14755,187 @@ fn native_frame_keeps_the_announced_session_while_its_writer_is_checked_out() {
             "WRITER_RETURN_MUST_NOT_RESTART_THE_SAME_SESSION"
         );
         assert_eq!(ended, ["start", "end"], "explicit end still releases the session");
+    });
+}
+
+fn last_notice(runtime: &NativeAppRuntimeComposition<'_>) -> String {
+    let transcript = runtime.transcript.lock().unwrap();
+    let entry = transcript.entries().last().expect("a notice was written");
+    match entry {
+        trogonai_harness_render::transcript_blocks::TranscriptEntry::SemanticNotice { body, .. } => body.clone(),
+        other => panic!("expected a semantic notice, got {other:?}"),
+    }
+}
+
+#[test]
+fn native_undo_restores_a_recorded_change_and_names_the_file() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(runtime.files.create_dir_all(Path::new("/workspace"))).expect("workspace directory");
+        block_on(runtime.files.write(Path::new("/workspace/note.txt"), b"after\n")).expect("agent edit");
+        let change = FileChange::Edited {
+            path: PathBuf::from("/workspace/note.txt"),
+            previous: trogonai_harness_workspace::Preimage::Contents(b"before\n".to_vec()),
+        };
+        block_on(async {
+            let mut tracker = runtime.change_tracker.lock().await;
+            tracker
+                .record_observed(std::time::SystemTime::UNIX_EPOCH, change, runtime.files.as_ref())
+                .await;
+        });
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/note.txt"))).expect("the restored file"),
+            b"before\n"
+        );
+        let body = last_notice(runtime);
+        assert!(
+            body.contains("note.txt") && body.contains("restored"),
+            "the undo notice names the file it restored: {body}"
+        );
+    });
+}
+
+#[test]
+fn native_undo_leaves_a_later_user_edit_alone_and_gets_past_the_blocked_change() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(runtime.files.create_dir_all(Path::new("/workspace"))).expect("workspace directory");
+        block_on(runtime.files.write(Path::new("/workspace/older.txt"), b"older agent\n")).expect("older agent edit");
+        block_on(runtime.files.write(Path::new("/workspace/note.txt"), b"agent edit\n")).expect("agent edit");
+        block_on(async {
+            let mut tracker = runtime.change_tracker.lock().await;
+            tracker
+                .record_observed(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    FileChange::Edited {
+                        path: PathBuf::from("/workspace/older.txt"),
+                        previous: trogonai_harness_workspace::Preimage::Contents(b"older original\n".to_vec()),
+                    },
+                    runtime.files.as_ref(),
+                )
+                .await;
+            tracker
+                .record_observed(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    FileChange::Edited {
+                        path: PathBuf::from("/workspace/note.txt"),
+                        previous: trogonai_harness_workspace::Preimage::Contents(b"original\n".to_vec()),
+                    },
+                    runtime.files.as_ref(),
+                )
+                .await;
+        });
+        block_on(runtime.files.write(Path::new("/workspace/note.txt"), b"user edit\n")).expect("user edit");
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/note.txt"))).expect("the user's file"),
+            b"user edit\n",
+            "a later user edit is never overwritten"
+        );
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/older.txt"))).expect("the older file"),
+            b"older agent\n",
+            "the blocked record is skipped before an older change is touched"
+        );
+        let body = last_notice(runtime);
+        assert!(
+            body.contains("note.txt") && body.contains("changed since"),
+            "the notice explains why the change was skipped: {body}"
+        );
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/older.txt"))).expect("the restored older file"),
+            b"older original\n"
+        );
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/note.txt"))).expect("the user's file"),
+            b"user edit\n"
+        );
+        let body = last_notice(runtime);
+        assert!(
+            body.contains("older.txt") && body.contains("restored"),
+            "the second undo restores the older change: {body}"
+        );
+    });
+}
+
+#[test]
+fn native_undo_of_a_change_never_captured_keeps_the_older_change_undoable() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(runtime.files.create_dir_all(Path::new("/workspace"))).expect("workspace directory");
+        block_on(runtime.files.write(Path::new("/workspace/older.txt"), b"older agent\n")).expect("older agent edit");
+        block_on(async {
+            let mut tracker = runtime.change_tracker.lock().await;
+            tracker
+                .record_observed(
+                    std::time::SystemTime::UNIX_EPOCH,
+                    FileChange::Edited {
+                        path: PathBuf::from("/workspace/older.txt"),
+                        previous: trogonai_harness_workspace::Preimage::Contents(b"older original\n".to_vec()),
+                    },
+                    runtime.files.as_ref(),
+                )
+                .await;
+            tracker.record(
+                std::time::SystemTime::UNIX_EPOCH,
+                FileChange::Deleted {
+                    path: PathBuf::from("/workspace/unread.txt"),
+                    previous: trogonai_harness_workspace::Preimage::Uncaptured,
+                },
+            );
+        });
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        let body = last_notice(runtime);
+        assert!(
+            body.contains("unread.txt") && body.contains("never captured"),
+            "the notice names the change that cannot be undone: {body}"
+        );
+        assert_eq!(
+            block_on(runtime.change_tracker.lock()).len(),
+            1,
+            "only the change that could not be undone is dropped"
+        );
+
+        block_on(AppRuntimeComposition::handle_command(runtime, "/undo")).expect("/undo answers");
+        assert_eq!(
+            block_on(runtime.files.read(Path::new("/workspace/older.txt"))).expect("the restored older file"),
+            b"older original\n"
+        );
+    });
+}
+
+#[test]
+fn a_failed_fork_keeps_the_sessions_undo_history() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        block_on(async {
+            runtime.change_tracker.lock().await.record(
+                std::time::SystemTime::UNIX_EPOCH,
+                FileChange::Written {
+                    path: PathBuf::from("/workspace/note.txt"),
+                    previous: trogonai_harness_workspace::Preimage::Absent,
+                },
+            );
+        });
+        let source = runtime.live_session_id().expect("a live session");
+
+        let forked = block_on(runtime.fork_live_session(
+            &source,
+            trogonai_harness_session::fork::ForkTurn::new(99).expect("a prompt position"),
+        ));
+
+        assert!(forked.is_err(), "a session with no 99th prompt cannot be forked there");
+        assert_eq!(
+            runtime.live_session_id(),
+            Some(source),
+            "the current session stays active"
+        );
+        assert_eq!(
+            block_on(runtime.change_tracker.lock()).len(),
+            1,
+            "a failed fork leaves the current session's undo history alone"
+        );
     });
 }

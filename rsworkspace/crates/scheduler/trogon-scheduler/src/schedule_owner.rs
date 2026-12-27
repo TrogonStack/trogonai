@@ -33,7 +33,7 @@ impl ScheduleOwner {
     }
 
     pub(crate) fn owns_key(self, key: &str) -> bool {
-        ScheduleId::parse(key).is_ok_and(|id| self.owns(&id) && id.storage_key() == key)
+        ScheduleId::from_recorded(key).is_ok_and(|id| self.owns(&id) && id.storage_key() == key)
     }
 
     #[cfg(feature = "postgres")]

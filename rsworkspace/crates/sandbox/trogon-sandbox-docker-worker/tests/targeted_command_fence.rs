@@ -25,6 +25,7 @@ use trogon_sandbox_providers::ContainerHardening;
 
 mod image_support;
 mod targeted_process_support;
+mod teardown_docker_support;
 mod trusted_observer_support;
 use targeted_process_support::{Native as NativeAssets, Nats, fresh_id};
 use trusted_observer_support::{Binding, Identity, Native, Observer, Operation, Request, Response, TrackedState};

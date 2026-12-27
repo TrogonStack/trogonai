@@ -6,6 +6,7 @@ use board_domain::thread::{Message, ThreadEvent};
 use futures_util::StreamExt;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
+use trogon_nats::jetstream::ReadConsumer;
 
 pub struct Comment {
     pub thread_id: String,
@@ -73,6 +74,7 @@ impl Lookups {
             })
             .await?;
         let count = consumer.cached_info().num_pending;
+        let _finished = ReadConsumer::new(self.store.stream(), &consumer.cached_info().name);
         let mut messages = consumer.messages().await?;
         let mut comments = Vec::new();
         for _ in 0..count {

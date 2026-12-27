@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/payment_card_effect.proto";
+
+// A processor instance claimed one outward call for a payment card and is the only
+// one that may make it. A claim that never reaches its result can be taken over by
+// the next claim number for the same effect; every claim of one effect uses the same
+// idempotency key.
+message PaymentCardEffectDispatched {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.PaymentCardEffect effect = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // The processor instance that holds the claim.
+  string dispatch_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // 1 for the first claim of the effect, then one more for each takeover.
+  uint32 claim_number = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gte = 1
+  ];
+}

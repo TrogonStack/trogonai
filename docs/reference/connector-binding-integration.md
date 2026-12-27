@@ -1,9 +1,10 @@
 # Connector Binding Integration
 
 > **Proposed workload grants:** draft [ADR#0109](../adr/0109-workload-held-connection-grants.md) keeps the rule below that only
-> `Authentication.none` entries omit the credential role. Anonymous storage
-> hops for file import therefore go through a separate anonymous connection of
-> the same release, never an anonymous binding on a credentialed connection.
+> `Authentication.none` entries omit the credential role. When GitHub
+> redirects a release asset download to a signed storage URL, Files signs a
+> fresh GET to the relay under a separate `Authentication.none` connection
+> of the same release. The relay sends no GitHub API credential to storage.
 
 Connection use follows an explicit, authenticated HTTPS relay. This reference
 defines how a provider HTTP request reaches its selected relay without exposing

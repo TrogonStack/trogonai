@@ -12,6 +12,7 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_secrets_client::TenantAccount;
 use zeroize::Zeroizing;
 
+mod decision_receipt_tests;
 mod native_tests;
 
 const MODEL: &str = "claude-sonnet-4-6";
@@ -40,13 +41,14 @@ impl SessionAdmissionLease for Lease {
 
 struct Fake {
     account: &'static str,
+    model: &'static str,
     calls: Arc<AtomicUsize>,
     finish: Arc<Notify>,
 }
 
 impl Account for Fake {
     fn accepts(&self, model: &str) -> bool {
-        model == MODEL
+        model == self.model
     }
     async fn native(&self, _: &Caller, target: NativeTarget, request: NativeRequest) -> Result<NativeReply, TurnError> {
         assert_eq!(target.connection, self.account);
@@ -116,6 +118,10 @@ impl Fixture {
     }
 
     async fn with_mode(mode: Mode) -> Self {
+        Self::configured(mode, None).await
+    }
+
+    async fn configured(mode: Mode, standalone: Option<(PersonalProtocol, String)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let authority = listener.local_addr().unwrap().to_string();
         let caller = Caller {
@@ -142,11 +148,18 @@ impl Fixture {
         };
         let first = CancellationToken::new();
         for (account, live) in [("first", first.clone()), ("second", CancellationToken::new())] {
+            if standalone.is_some() && account != "first" {
+                continue;
+            }
             turns
                 .register(
                     ("project".into(), account.into()),
                     Fake {
                         account,
+                        model: match standalone {
+                            Some((PersonalProtocol::Responses, _)) => "gpt-4o-mini",
+                            _ => MODEL,
+                        },
                         calls: calls.clone(),
                         finish: finish.clone(),
                     },
@@ -154,10 +167,11 @@ impl Fixture {
                 )
                 .unwrap();
         }
-        let endpoint = match mode {
+        let mut endpoint = match mode {
             Mode::SessionTurn => endpoint.with_session_turns(),
             Mode::Native => endpoint,
         };
+        endpoint.identity.standalone = standalone;
         let (listener, router) = endpoint.attach(Arc::new(turns));
         Self {
             listener,

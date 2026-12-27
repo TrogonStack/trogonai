@@ -13,6 +13,7 @@ impl Provider for KubeVirtProvider {
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&request.spec, &self.profile)?;
         reject_unsupported_guest(&request.spec, self.profile.placement.guest)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&request.spec, &self.profile)?;
         self.lease_inner(request, lease_id, None)
             .await
             .map_err(ProviderError::backend)

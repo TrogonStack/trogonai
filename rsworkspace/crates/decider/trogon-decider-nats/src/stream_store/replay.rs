@@ -22,6 +22,7 @@ use opentelemetry::global;
 use opentelemetry::metrics::{Counter, Histogram};
 use tracing::Instrument;
 use trogon_decider_runtime::StreamEvent;
+use trogon_nats::jetstream::ReadConsumer;
 use trogon_semconv::{metric, span};
 
 use super::{ReadStreamError, StreamMessage, StreamStoreError, record_stream_message};
@@ -128,6 +129,7 @@ async fn replay_attempt(
         .create_consumer(replay_consumer_config(filter_subject, from_sequence))
         .await
         .map_err(|source| ReadStreamError::CreateReplayConsumer { source })?;
+    let _finished = ReadConsumer::new(stream, &consumer.cached_info().name);
     let mut messages = consumer
         .messages()
         .await

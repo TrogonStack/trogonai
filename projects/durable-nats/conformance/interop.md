@@ -93,6 +93,27 @@ The test exercises explicit checkpoints with a shared JSON schema. Workflow
 journal replay has separate compatibility rules. The report records each
 case under `actorRows` and the aggregate in `acceptance.actors`.
 
+Each rotation also inspects A's recorded lease expiry and runs a child
+actor scenario. Look under `actorRows[].coordination` in the new report.
+
+1. The caller submits a parent, a follow-up on the same key and two ordered
+   instructions. The worker checkpoints the instructions, submits a child
+   on another key and waits. The worker process exits.
+1. The observer retries the first instruction and adds another. A page of
+   size one must show the child address, one pending instruction and a
+   cursor for the queued follow-up. The observer runs the child. Its
+   terminal result makes the parent eligible without an explicit resume.
+1. The replacement reads the checkpoint and remaining instruction. It
+   returns the child's result and instructions in sequence order on the
+   original attempt. The harness then runs the follow-up, checks the
+   independent effect log and reads both final results in a fresh process.
+   Retrying the last instruction after completion must return the same
+   result and leave the instruction queue empty.
+
+The engine must advertise `object.coordination.v1`. The SDKs use their
+public actor APIs and the same JSON data shape without codec adapters.
+The historical `observed.json` describes its recorded revision only.
+
 ## Terms
 
 - `native` means the SDK's documented high-level start path and default codec

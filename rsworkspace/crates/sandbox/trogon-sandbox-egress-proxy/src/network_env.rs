@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use trogon_sandbox_contract::{
     DomainOnlyAllows, DomainPattern, IpRange, LiveFlowResweep, NetworkOptions, TlsInterceptionExemptions,
+    UpstreamCaCertificates,
 };
 
 use crate::network_env_error::NetworkEnvError;
@@ -16,7 +17,7 @@ use crate::network_env_error::NetworkEnvError;
 mod constants;
 pub use constants::{
     BINDING_TTL_SECS, FORWARDED_VARS, REQUIRE_TERMINATION_FOR_NAME_ONLY, RESWEEP_LIVE_FLOWS, REVALIDATE_INTERVAL_SECS,
-    TLS_EXEMPT_ADDRESSES, TLS_EXEMPT_HOSTS,
+    TLS_EXEMPT_ADDRESSES, TLS_EXEMPT_HOSTS, UPSTREAM_CA_FILES,
 };
 
 /// The forwarded variables `get_env` holds, as name and value pairs.
@@ -70,6 +71,19 @@ pub fn options_from_env(get_env: impl Fn(&str) -> Option<String>) -> Result<Netw
         .collect::<Result<Vec<_>, _>>()?;
     if !hostnames.is_empty() || !addresses.is_empty() {
         options.tls_interception_exemptions = TlsInterceptionExemptions::new(hostnames, addresses);
+    }
+    let upstream_ca = list(&get_env, UPSTREAM_CA_FILES)
+        .into_iter()
+        .map(|path| {
+            std::fs::read_to_string(&path).map_err(|source| NetworkEnvError::UpstreamCaFile {
+                name: UPSTREAM_CA_FILES,
+                path,
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if !upstream_ca.is_empty() {
+        options.upstream_ca = UpstreamCaCertificates::new(upstream_ca);
     }
     Ok(options)
 }

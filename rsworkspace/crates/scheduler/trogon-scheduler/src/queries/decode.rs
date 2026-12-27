@@ -38,7 +38,7 @@ pub(crate) fn schedule_from_view(view: &projections_v1::ScheduleProjection) -> R
     let delivery = view.delivery.as_option().ok_or_else(|| malformed("missing delivery"))?;
     let message = view.message.as_option().ok_or_else(|| malformed("missing message"))?;
 
-    let id = ScheduleId::parse(&view.schedule_id)
+    let id = ScheduleId::from_recorded(&view.schedule_id)
         .map_err(|source| SchedulerError::kv_source("projected schedule view has an invalid schedule id", source))?;
     let status = status_from_proto(view.status.as_option());
     let completed = view.completed.unwrap_or(false);

@@ -8,7 +8,7 @@ use super::*;
 use crate::commands::domain::{Schedule as DomainSchedule, ScheduleEventSchedule};
 
 fn schedule_id(id: &str) -> ScheduleId {
-    ScheduleId::parse(id).unwrap()
+    ScheduleId::from_recorded(id).unwrap()
 }
 
 fn rrule_schedule(count: u32) -> v1::Schedule {

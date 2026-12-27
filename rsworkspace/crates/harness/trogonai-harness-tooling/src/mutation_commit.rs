@@ -896,6 +896,7 @@ fn handoff(prepared: &PreparedFileMutation<'_>, committed_at: UnixMillis) -> Com
                 Preimage::Absent => None,
                 Preimage::Present { content, .. } => Some((*content).to_owned()),
             },
+            committed_content: ContentHash::of(prepared.after_content().as_bytes()),
             committed_at,
         },
     )

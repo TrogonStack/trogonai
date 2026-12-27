@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_write_abort_reason.proto";
+
+// The item's secret write or card verification failed. The item can only be destroyed.
+message VaultItemWriteAborted {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemWriteAbortReason reason = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}

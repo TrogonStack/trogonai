@@ -12,6 +12,7 @@ service BoardService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "0.1.0"
     description: "Board coordination API"
+    subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
   };
   // Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
   // Needs boardId, issueId and the artifact number.
@@ -713,6 +714,11 @@ service BoardService {
   // each task shows where to claim); state defaults to open, use all for finished ones.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/tasks"};
+  }
+  // Read what a board's agents are doing now: who is asking for work, which tasks are being worked on,
+  // which need a person, and which finished since doneSinceMs. Covers every channel the caller can read.
+  rpc GetBoardAgents(GetBoardAgentsRequest) returns (BoardAgents) {
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/agents"};
   }
   // Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
   // a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
@@ -1462,6 +1468,65 @@ message TaskListEntry {
   Message root = 3;
   Task task = 4;
   string owner = 5;
+  uint64 created_at_ms = 6;
+  // First claim since the task was created or last reopened. Absent until then.
+  optional uint64 started_at_ms = 7;
+  // When the task entered the state reported in task.state. An expired claim counts from its expiry.
+  uint64 state_changed_at_ms = 8;
+  // Who last claimed the task. It stays after the task finishes, when the lease is gone.
+  BoardActor worker = 9;
+}
+
+// BoardActor is an actor with the profile it last wrote with.
+message BoardActor {
+  string id = 1;
+  // The profile's display name, or the profile's own id when Board was sent no display name.
+  // Absent for an actor that uses no profile.
+  optional string name = 2;
+  optional string avatar = 3;
+  // Whether the actor is a workload rather than a person. Absent when Board did not record it.
+  optional bool workload = 4;
+}
+
+message GetBoardAgentsRequest {
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // Start of the done range, such as the caller's local midnight. Required.
+  uint64 done_since_ms = 2;
+  // Tasks to return in each list. Defaults to 50, maximum 500. Totals count every match.
+  uint32 limit = 3;
+}
+
+// TaskGroup is one group of tasks, newest state change first.
+message TaskGroup {
+  repeated TaskListEntry tasks = 1;
+  uint64 total = 2;
+}
+
+// AvailableAgent asked for work moments ago and found none.
+message AvailableAgent {
+  BoardActor actor = 1;
+  // The channel and labels it asked for.
+  string channel = 2;
+  map<string, string> labels = 3;
+  uint64 seen_at_ms = 4;
+}
+
+message BoardAgents {
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // When this was read, so a client can show elapsed times without trusting its own clock.
+  uint64 as_of_ms = 2;
+  // One entry per actor and channel. Presence is a hint: it expires shortly after an agent stops asking.
+  repeated AvailableAgent available = 3;
+  // Claimed under a live lease and not waiting for a person.
+  TaskGroup working = 4;
+  // Blocked, failed, or claimed with an unanswered permission request.
+  TaskGroup attention = 5;
+  // Completed at or after done_since_ms.
+  TaskGroup done = 6;
+  // Tasks nobody holds, ready or waiting on another task.
+  uint64 queued_total = 7;
+  // Median time from first claim to completion over every task counted in done. Absent when none has both times.
+  optional uint64 median_turnaround_ms = 8;
 }
 message ListTasksResponse {
   repeated TaskListEntry tasks = 1;
@@ -1514,7 +1579,7 @@ message Issue {
   IssueStatus status = 8;
   IssueState state = 9;
   optional string state_reason = 10;
-  optional string duplicate_of = 11 [(buf.validate.field).string.prefix = "iss_"];
+  optional string duplicate_of_issue_id = 11 [(buf.validate.field).string.prefix = "iss_"];
   repeated string labels = 12;
   repeated string assignees = 13;
   optional string milestone = 14;
@@ -1643,16 +1708,16 @@ message IssueTransfer {
 }
 message QuarantinedIssueTransferEdge {
   string edge_kind = 1;
-  string from_id = 2;
-  string to_id = 3;
+  string from_issue_id = 2;
+  string to_issue_id = 3;
   string reason = 4;
-  repeated string conflicting_path = 5;
+  repeated string conflicting_path_issue_ids = 5;
 }
 message CloseIssueRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssueCloseReason reason = 3;
-  optional string duplicate_of = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  optional string duplicate_of_issue_id = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
   optional string workflow_step_id = 7 [(buf.validate.field).string.prefix = "wfs_"];
@@ -2034,23 +2099,23 @@ message GetIssueRelationshipsRequest {
 }
 message SetParent {
   string parent_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
-  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ReorderChild {
-  string child = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
-  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string child_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlockedBy {
-  string blocker = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string blocker_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlocksIssue {
-  string blocked = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string blocked_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message RelatedIssue {
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message MarkDuplicate {
-  string canonical = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string canonical_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ChangeIssueRelationshipsRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -2086,13 +2151,13 @@ message IssueRelationships {
   map<string, HierarchyIssue> hierarchy_issues = 10;
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   optional string parent_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string children = 3 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string blocked_by = 4 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string blocks = 5 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  optional string duplicate_of = 6 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string duplicates = 7 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string child_issue_ids = 3 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocked_by_issue_ids = 4 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocks_issue_ids = 5 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string duplicate_of_issue_id = 6 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string duplicate_issue_ids = 7 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
   IssueProgress progress = 8;
-  repeated string related = 9 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string related_issue_ids = 9 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message ListIssueViewsRequest {
@@ -2194,7 +2259,7 @@ message IssueRelationshipEvent {
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   string related_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   optional string previous_parent_issue_id = 3 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  optional string before = 4 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string before_issue_id = 4 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message EnqueueIssueRequest {
@@ -2567,7 +2632,7 @@ message SuggestionAction {
     string add_assignee = 4;
     // completed or not_planned.
     string close_issue = 5;
-    string close_as_duplicate = 6;
+    string close_as_duplicate_of_issue_id = 6;
   }
 }
 message IssueSuggestion {
@@ -2911,7 +2976,7 @@ message IssueTriageDecision {
   string classification = 2;
   string assignee = 3;
   string reason = 4;
-  string duplicate_of = 5 [
+  string duplicate_of_issue_id = 5 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.prefix = "iss_"
   ];

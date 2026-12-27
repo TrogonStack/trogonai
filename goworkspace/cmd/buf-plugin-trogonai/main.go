@@ -20,6 +20,12 @@ func main() {
 			Handler: checkutil.NewMethodRuleHandler(checkHTTPVersion, checkutil.WithoutImports()),
 		},
 		{
+			ID:      "NATS_RPC_SINGLE_SUBJECT",
+			Purpose: "Allow at most one NATS subject layout per service and one override per RPC.",
+			Type:    check.RuleTypeLint,
+			Handler: check.RuleHandlerFunc(checkNATSSubjects),
+		},
+		{
 			ID:      "NEW_MESSAGE_REQUIRES_ALPHA",
 			Purpose: "Require new messages to use a numbered alpha package version.",
 			Type:    check.RuleTypeBreaking,

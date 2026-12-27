@@ -639,3 +639,6 @@ async fn replacement_reconciles_the_unrecorded_fourth_effect_using_an_independen
     assert_eq!(*ledger.lock().unwrap(), expected);
     Ok(())
 }
+
+#[path = "actor/coordination.rs"]
+mod coordination;

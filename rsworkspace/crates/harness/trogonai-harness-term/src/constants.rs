@@ -27,7 +27,7 @@ anything else is refused";
 pub(crate) const MCP_META_TOOLS: [&str; 3] = [
     "mcp_search_tools",
     "mcp_select_tool",
-    trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT,
+    trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME,
 ];
 
 pub(crate) const PREFIX: &str = "trogonai-artifact:";

@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/v1alpha1/vault_use_grant_revoked.proto";
+import "trogonai/agent_vault/v1alpha1/vault_use_granted.proto";
+
+// Every event of a VaultUseGrant stream (stream id: grant_id).
+message VaultUseGrantEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    VaultUseGranted vault_use_granted = 1;
+    VaultUseGrantRevoked vault_use_grant_revoked = 2;
+  }
+}

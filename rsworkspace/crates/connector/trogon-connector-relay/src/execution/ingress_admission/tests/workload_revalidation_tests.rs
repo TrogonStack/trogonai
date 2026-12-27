@@ -20,14 +20,13 @@ fn request(grant: &ConnectionGrantRef) -> RevalidationRequest {
         file_import_id: Some(file_import_id()),
         provider_account: Some(provider_account("T123")),
     };
-    RevalidationRequest::for_test(
+    let binding = AdmittedHttpBinding::new_file_import(proxy_binding(), grant.clone(), 1).unwrap();
+    RevalidationRequest::new(
         TENANT.to_owned(),
-        grant.clone(),
         InvocationId {
             value: "invocation-1".to_owned(),
         },
-        admitted_binding().binding_id().clone(),
-        1,
+        &binding,
     )
     .with_workload_use(Some(&workload))
     .with_request_facts(Some(HttpRequestFacts::new(
@@ -82,7 +81,7 @@ async fn workload_requires_bound_get_rules_at_every_grant_read() {
     let grant = workload_grant_ref("grant-workload");
     let key = attested_key(31);
     let signed = workload_request_context(&grant);
-    let binding = AdmittedHttpBinding::new(proxy_binding(), grant.clone(), 1).expect("binding");
+    let binding = AdmittedHttpBinding::new_file_import(proxy_binding(), grant.clone(), 1).expect("binding");
     let context = context_with(
         &binding,
         signed.invocation_id.as_option().unwrap(),

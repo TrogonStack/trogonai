@@ -746,3 +746,43 @@ fn a_forced_stop_reports_a_run_lost_once_its_settle_window_closes() {
         assert_eq!(stopped.snapshot.error_name.as_deref(), Some("StopSettlementTimedOut"));
     });
 }
+
+#[test]
+fn a_run_to_the_end_that_stops_being_waited_for_is_forgotten_and_its_command_dropped() {
+    let clock = FixedClock::new();
+    let runtime = Runtime::init(
+        Some(Arc::new(StalledPipeline)),
+        Arc::new(clock.clone()),
+        Arc::new(FixedTimer::on(clock)),
+        TargetOs::Linux,
+    );
+    let context =
+        CommandContext::new("sleep 300", "/tmp", false, TargetOs::Linux).with_environment(CommandEnvironment::Legacy);
+    let input = |index: usize| StartCapturedInput {
+        execution_id: format!("dropped-{index}"),
+        command: context.command.clone(),
+        cwd: context.resolved_cwd.clone(),
+        environment: context.environment.clone(),
+        authority: CommandExecutionAuthority::ShellAllowed {
+            fingerprint: AdmissionFingerprint::new(&context),
+            source: ShellAuthorizationSource::Yolo,
+        },
+        max_output_bytes: 4096,
+        timeout_ms: None,
+        on_output_chunk: None,
+        replay_capability: Arc::new(UnsavedReplay),
+        artifacts: None,
+        yield_time_ms: 0,
+        cancel_flag: None,
+    };
+    // Past the number of runs that may be live at once, so one that lingered
+    // would leave no room for the next.
+    for index in 0..=contract::MAX_LIVE_ENTRIES {
+        let mut run = Box::pin(runtime.run_to_the_end(input(index)));
+        let mut task = Context::from_waker(std::task::Waker::noop());
+        assert!(run.as_mut().poll(&mut task).is_pending());
+        assert_eq!(runtime.list().len(), 1);
+        drop(run);
+        assert!(runtime.list().is_empty());
+    }
+}

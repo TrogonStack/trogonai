@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+// Where a use attempt is. UNSPECIFIED means the stream has no events.
+enum VaultUseAttemptStatus {
+  VAULT_USE_ATTEMPT_STATUS_UNSPECIFIED = 0;
+  // Started; waiting for a processor outcome.
+  VAULT_USE_ATTEMPT_STATUS_STARTED = 1;
+  // Ended in a success outcome.
+  VAULT_USE_ATTEMPT_STATUS_SUCCEEDED = 2;
+  // Ended in a failure outcome.
+  VAULT_USE_ATTEMPT_STATUS_FAILED = 3;
+}

@@ -51,24 +51,27 @@ fn create_schedule_command_round_trips_from_proto() {
 }
 
 #[test]
-fn commands_with_a_bare_uuid_name_the_prefixed_schedule() {
-    let schedule_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string();
-    let ids = [
-        CreateSchedule::try_from(minimal_create_proto(&schedule_id)).unwrap().id,
-        PauseSchedule::try_from(v1::PauseSchedule {
-            schedule_id: schedule_id.clone(),
-        })
-        .unwrap()
-        .id,
-        ResumeSchedule::try_from(v1::ResumeSchedule {
-            schedule_id: schedule_id.clone(),
-        })
-        .unwrap()
-        .id,
-        RemoveSchedule::try_from(v1::RemoveSchedule { schedule_id }).unwrap().id,
-    ];
-    for id in ids {
-        assert_eq!(id.to_string(), "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45");
+fn commands_refuse_a_bare_uuid() {
+    for raw in [
+        "0198fa2f6d0a7b1a8cf9f762e73a1c45",
+        "0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45",
+    ] {
+        let schedule_id = raw.to_string();
+        let errors = [
+            CreateSchedule::try_from(minimal_create_proto(raw)).unwrap_err(),
+            PauseSchedule::try_from(v1::PauseSchedule {
+                schedule_id: schedule_id.clone(),
+            })
+            .unwrap_err(),
+            ResumeSchedule::try_from(v1::ResumeSchedule {
+                schedule_id: schedule_id.clone(),
+            })
+            .unwrap_err(),
+            RemoveSchedule::try_from(v1::RemoveSchedule { schedule_id }).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(matches!(error, CommandWireError::InvalidScheduleId(_)), "{error}");
+        }
     }
 }
 

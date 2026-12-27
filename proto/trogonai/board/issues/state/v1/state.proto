@@ -21,17 +21,17 @@ message IssueBookState {
 }
 
 message IssueEntry {
-  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.issues.v1.Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message NumberEntry {
   uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
-  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DeletedIssueEntry {
-  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.issues.v1.DeletedIssue deleted = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -57,11 +57,11 @@ message TransferState {
 
 message AliasEntry {
   uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
-  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message TransferEntry {
-  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.issues.v1.Transfer transfer = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -138,8 +138,8 @@ message DuplicateLinksSnapshot {
 }
 
 message IssueLink {
-  string source = 1 [features.field_presence = LEGACY_REQUIRED];
-  string target = 2 [features.field_presence = LEGACY_REQUIRED];
+  string source_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string target_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // IncomingTransfersSnapshot retains the last observed owner record for each

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use trogonai_harness_contracts::Tool;
+use trogonai_harness_types::script_tool::{LEGACY_SCRIPT_TOOL_NAME, SCRIPT_TOOL_NAME};
 use trogonai_harness_types::{ToolCall, ToolName};
 
 use crate::clamp_policy::OutputShape;
@@ -136,6 +137,10 @@ impl Registry {
 
     /// Makes a local call explicit before it is stored or admitted.
     ///
+    /// A script called by its retired name becomes a call to the tool that runs it now: a model
+    /// resumed from an older session still sees that name in its history, and its call works
+    /// instead of costing it a refusal.
+    ///
     /// Provider-executed and malformed calls retain their original evidence.
     #[must_use]
     pub fn canonical_call(&self, call: &ToolCall) -> Option<ToolCall> {
@@ -144,14 +149,32 @@ impl Registry {
         {
             return None;
         }
+        let current = self.current_name(&call.name);
+        let tool = self.get(current.as_ref().unwrap_or(&call.name))?;
         let arguments = serde_json::from_str(&call.arguments_json).ok()?;
-        let canonical = self.get(&call.name)?.canonical_arguments(&arguments)?;
-        if canonical == arguments {
+        let canonical = tool
+            .canonical_arguments(&arguments)
+            .filter(|canonical| *canonical != arguments);
+        if current.is_none() && canonical.is_none() {
             return None;
         }
         let mut normalized = call.clone();
-        normalized.arguments_json = serde_json::to_string(&canonical).ok()?;
+        if let Some(current) = current {
+            normalized.name = current;
+        }
+        if let Some(canonical) = canonical {
+            normalized.arguments_json = serde_json::to_string(&canonical).ok()?;
+        }
         Some(normalized)
+    }
+
+    /// The registered name of the tool `name` used to be, when it was renamed.
+    fn current_name(&self, name: &ToolName) -> Option<ToolName> {
+        const CURRENT: ToolName = ToolName::from_static(SCRIPT_TOOL_NAME);
+        (name.as_str() == LEGACY_SCRIPT_TOOL_NAME
+            && !self.tools.contains_key(name)
+            && self.tools.contains_key(&CURRENT))
+        .then_some(CURRENT)
     }
 
     /// How many tools are registered.
@@ -197,3 +220,6 @@ impl std::fmt::Debug for Registry {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests;

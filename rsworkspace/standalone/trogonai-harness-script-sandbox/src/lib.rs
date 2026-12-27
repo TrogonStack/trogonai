@@ -60,8 +60,8 @@ struct OpenCalls {
 const WRAP_START: &str = "(async () => {";
 const WRAP_END: &str = "\n})().then((value) => JSON.stringify(value === undefined ? null : value))";
 
-/// Builds the three globals a program sees beyond the language itself:
-/// `mcp`; `lsp`, which asks the session's language servers through the same
+/// Builds the four globals a program sees beyond the language itself:
+/// `tools`, which calls the turn's built-in tools by name; `mcp`; `lsp`, which asks the session's language servers through the same
 /// tool call a model would make; and `console`, whose lines go to the host.
 ///
 /// Models print to check their work by habit, so `console` exists rather
@@ -91,7 +91,7 @@ const PRELUDE: &str = r#"
   for (let i = 0; i < 16; i++) next();
   Math.random = () => next() / 4294967296;
 }
-const keys = Object.keys;
+const keys = Object.keys, isArray = Array.isArray;
 const open = new Map();
 const call = (name, args) => new Promise((resolve, reject) => {
   open.set(startCall(name, JSON.stringify(args)), { resolve, reject });
@@ -146,6 +146,21 @@ const lsp = teaching("lsp", {
   documentSymbols: async (path) => call("lsp", { operation: "document_symbols", path: text(path, "lsp path"), format: "json" }),
   workspaceSymbols: async (query) => call("lsp", { operation: "workspace_symbols", query: text(query, "lsp query"), format: "json" }),
 }, "");
+// The core knows which tools a turn has, so every name goes to it, and a wrong
+// one is answered with the ones there are. The prefix tells it a name was asked
+// for here rather than through `mcp.call`.
+const tools = new Proxy(Object.freeze({}), {
+  get: (target, key) => {
+    if (key in target || typeof key === "symbol" || key === "then" || key === "toJSON") return target[key];
+    return async (args) => {
+      const given = args === undefined ? {} : args;
+      if (typeof given !== "object" || given === null || isArray(given)) {
+        throw new TypeError("tools." + key + " takes one object of arguments");
+      }
+      return call("tools." + key, given);
+    };
+  },
+});
 const mcp = teaching("mcp", {
   call: async (name, args) => {
     if (typeof name !== "string") throw new TypeError("mcp.call needs a tool name");
@@ -193,7 +208,7 @@ const console = Object.freeze({
   warn: print("warn: "),
   error: print("error: "),
 });
-return Object.freeze({ mcp, lsp, console, settle });
+return Object.freeze({ tools, mcp, lsp, console, settle });
 }
 "#;
 
@@ -308,7 +323,7 @@ fn deliver(
         .map_err(|caught| failure(&caught))
 }
 
-/// Sets `mcp` and `lsp`, built by [`PRELUDE`] around the host's functions,
+/// Sets `tools`, `mcp` and `lsp`, built by [`PRELUDE`] around the host's functions,
 /// and returns the function that settles a call.
 fn install<'js>(ctx: &Ctx<'js>, seed: u64, calls: &Rc<RefCell<OpenCalls>>) -> rquickjs::Result<Function<'js>> {
     let calls = Rc::clone(calls);
@@ -380,10 +395,12 @@ fn install<'js>(ctx: &Ctx<'js>, seed: u64, calls: &Rc<RefCell<OpenCalls>>) -> rq
         seed_half(seed >> 32),
         seed_half(seed),
     ))?;
+    let tools: Value = globals.get("tools")?;
     let mcp: Value = globals.get("mcp")?;
     let lsp: Value = globals.get("lsp")?;
     let console: Value = globals.get("console")?;
     let settle: Function = globals.get("settle")?;
+    ctx.globals().set("tools", tools)?;
     ctx.globals().set("mcp", mcp)?;
     ctx.globals().set("lsp", lsp)?;
     ctx.globals().set("console", console)?;

@@ -362,7 +362,7 @@ export function IssuesBoard({
         onConfirm={(canonical) => {
           if (!duplicate) return;
           changeStep.mutate(
-            { issue: duplicate.issue, stepId: duplicate.stepId, duplicateOf: canonical },
+            { issue: duplicate.issue, stepId: duplicate.stepId, duplicateOfIssueId: canonical },
             { onSuccess: () => setDuplicate(undefined) },
           );
         }}

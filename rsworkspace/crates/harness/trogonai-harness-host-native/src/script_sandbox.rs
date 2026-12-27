@@ -24,7 +24,8 @@
 //! Each run gets a fresh store on its own thread. Fuel bounds what it computes,
 //! a store limit bounds its memory alongside the engine's own limit, and a
 //! wall-clock deadline, checked on every epoch tick, bounds how long it may
-//! take including the time spent waiting on its calls. The turn's cancel token
+//! take including the time spent waiting on its calls, less what the core says
+//! does not count. The turn's cancel token
 //! is checked on the same tick. The epoch only ticks while a run is going, so
 //! an idle session pays nothing for the sandbox.
 //!
@@ -37,7 +38,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -221,7 +222,47 @@ struct RunState {
     limits: StoreLimits,
     events: Sender<Event>,
     cancel: CancelToken,
-    deadline_at: Instant,
+    deadline: Deadline,
+}
+
+/// When a run's time is up, which the core moves while the run waits.
+///
+/// Measured from when the program starts rather than when it was asked for, so
+/// waiting for the engine to be compiled costs it nothing.
+#[derive(Clone)]
+struct Deadline(Arc<Mutex<DeadlineState>>);
+
+struct DeadlineState {
+    /// Time the run has, with what the core added to it.
+    allowed: Duration,
+    started: Option<Instant>,
+}
+
+impl Deadline {
+    fn of(limits: ScriptLimits) -> Self {
+        Self(Arc::new(Mutex::new(DeadlineState {
+            allowed: limits.deadline(),
+            started: None,
+        })))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DeadlineState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start(&self) {
+        self.lock().started = Some(Instant::now());
+    }
+
+    fn extend(&self, by: Duration) {
+        let mut state = self.lock();
+        state.allowed = state.allowed.saturating_add(by);
+    }
+
+    fn passed(&self) -> bool {
+        let state = self.lock();
+        state.started.is_some_and(|started| started.elapsed() >= state.allowed)
+    }
 }
 
 impl WasiView for RunState {
@@ -338,6 +379,7 @@ fn run_ticking(
     inputs: ScriptInputs,
     cancel: CancelToken,
     events: Sender<Event>,
+    deadline: Deadline,
 ) -> Result<String, ScriptStopError> {
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
@@ -349,7 +391,8 @@ fn run_ticking(
         });
         // The guest's tool calls are futures waiting on the core's answers,
         // so the run drives them here; nothing else runs on this thread.
-        let result = futures_executor::block_on(run_program(prepared, program, limits, inputs, cancel, events));
+        let result =
+            futures_executor::block_on(run_program(prepared, program, limits, inputs, cancel, events, deadline));
         done.store(true, Ordering::Relaxed);
         result
     })
@@ -363,6 +406,7 @@ async fn run_program(
     inputs: ScriptInputs,
     cancel: CancelToken,
     events: Sender<Event>,
+    deadline: Deadline,
 ) -> Result<String, ScriptStopError> {
     let instance = match prepared.instance.wait() {
         Ok(instance) => instance,
@@ -382,8 +426,9 @@ async fn run_program(
             .build(),
         events,
         cancel,
-        deadline_at: Instant::now() + limits.deadline(),
+        deadline: deadline.clone(),
     };
+    deadline.start();
     let mut store = Store::new(&prepared.engine, state);
     store.limiter(|state| &mut state.limits);
     store
@@ -395,7 +440,7 @@ async fn run_program(
         if state.cancel.is_cancelled() {
             return Err(HaltError::Cancelled.into());
         }
-        if Instant::now() >= state.deadline_at {
+        if state.deadline.passed() {
             return Err(HaltError::Deadline.into());
         }
         Ok(UpdateDeadline::Continue(1))
@@ -443,6 +488,7 @@ struct Live {
     deferred: HashMap<u64, oneshot::Sender<ToolAnswer>>,
     next_deferred: u64,
     console: ScriptConsoleBuffer,
+    deadline: Deadline,
 }
 
 impl Live {
@@ -508,6 +554,10 @@ struct Blocking {
 
 #[async_trait]
 impl PausedRun for Blocking {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.live.deadline.extend(by);
+    }
+
     async fn resume(self: Box<Self>, answer: ToolAnswer) -> ScriptStep {
         // A run that already ended reports how through its events.
         let _ = self.reply.send(answer);
@@ -523,6 +573,10 @@ struct Open {
 
 #[async_trait]
 impl PausedRun for Open {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.live.deadline.extend(by);
+    }
+
     async fn resume(self: Box<Self>, answer: ToolAnswer) -> ScriptStep {
         // The guest may have stopped waiting for this call; then nobody reads it.
         let _ = self.reply.send(answer);
@@ -543,6 +597,10 @@ impl DeferrableRun for Open {
 
 #[async_trait]
 impl WaitingOn for Live {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.deadline.extend(by);
+    }
+
     async fn answer(mut self: Box<Self>, deferred: Deferred, answer: ToolAnswer) -> ScriptStep {
         let Some(reply) = self.deferred.remove(&deferred.id()) else {
             return ScriptStep::Stopped {
@@ -567,10 +625,12 @@ impl ScriptSandbox for WasmScriptSandbox {
         let (mut events, receiver) = channel(EVENT_BACKLOG);
         let prepared = Arc::clone(&self.prepared);
         let program = program.to_owned();
+        let deadline = Deadline::of(limits);
+        let kept = deadline.clone();
         thread::Builder::new()
             .name("trogonai-script".to_owned())
             .spawn(move || {
-                let done = run_ticking(&prepared, &program, limits, inputs, cancel, events.clone());
+                let done = run_ticking(&prepared, &program, limits, inputs, cancel, events.clone(), kept);
                 let _ = send_sleeping(&mut events, Event::Done(done));
             })
             .map_err(|error| ScriptStartError::Unavailable(error.to_string()))?;
@@ -579,6 +639,7 @@ impl ScriptSandbox for WasmScriptSandbox {
             deferred: HashMap::new(),
             next_deferred: 0,
             console: ScriptConsoleBuffer::default(),
+            deadline,
         };
         Ok(live.next_step().await)
     }

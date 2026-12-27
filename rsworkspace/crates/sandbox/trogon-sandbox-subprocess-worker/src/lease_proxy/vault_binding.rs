@@ -1,0 +1,180 @@
+//! The Agent Vault runtime binding config a lease proxy daemon is started with.
+//!
+//! The worker holds the parts that do not depend on a lease (the vault NATS server, its credentials file, the OpenBao
+//! address, and the NAME of the worker environment variable holding the OpenBao token). The lease supplies the rest:
+//! the session id and inject hosts come from the typed lease binding, and the lease id
+//! is the lease's own. A lease without a session id runs a proxy with no vault responder.
+//!
+//! The token value is never in this config. It is read by name when the proxy command is built and travels to the
+//! daemon in its environment only, never in argv.
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use tokio::process::Command;
+use trogon_sandbox_contract::{LeaseId, VaultBinding};
+use trogon_std::env::ReadEnv;
+
+use crate::constants::{
+    VAULT_BINDING_INJECT_HOSTS, VAULT_BINDING_LEASE_ID, VAULT_BINDING_NATS_CREDS_FILE, VAULT_BINDING_NATS_URL,
+    VAULT_BINDING_OPENBAO_ADDR, VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT, VAULT_BINDING_OPENBAO_TOKEN,
+    VAULT_BINDING_SESSION_ID,
+};
+
+/// What the worker is configured with for the vault runtime binding. Holds no secret.
+#[derive(Debug, Clone)]
+pub struct VaultBindingWorkerConfig {
+    pub nats_url: String,
+    pub nats_creds_file: Option<PathBuf>,
+    pub openbao_addr: String,
+    pub openbao_allow_plaintext: bool,
+    /// The name of the worker environment variable holding the OpenBao token.
+    pub openbao_token_env: String,
+}
+
+/// The vault binding one lease proxy is started with.
+#[derive(Debug, Clone)]
+pub struct VaultBindingEndpoint {
+    worker: VaultBindingWorkerConfig,
+    binding: VaultBinding,
+    lease_id: LeaseId,
+}
+
+impl VaultBindingWorkerConfig {
+    /// Fails when the token variable is not set, so a misconfigured worker stops at start rather than at its first lease.
+    pub fn ensure_token_is_set(&self, env: &impl ReadEnv) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            env.var(&self.openbao_token_env).is_ok_and(|token| !token.is_empty()),
+            "the vault binding token variable {} is not set",
+            self.openbao_token_env
+        );
+        Ok(())
+    }
+}
+
+pub fn resolve_for_lease(
+    config: Option<&VaultBindingWorkerConfig>,
+    binding: Option<&VaultBinding>,
+    lease_id: &LeaseId,
+) -> anyhow::Result<Option<VaultBindingEndpoint>> {
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    let worker = config
+        .context("the lease asks for an Agent Vault runtime binding but this worker has no vault binding configured")?;
+    Ok(Some(VaultBindingEndpoint {
+        worker: worker.clone(),
+        binding: binding.clone(),
+        lease_id: lease_id.clone(),
+    }))
+}
+
+/// Refuses a lease that has a vault binding but whose egress route runs no lease proxy, since the binding lives in
+/// the proxy's responder. `route` says what the route is, for the message.
+pub fn require_lease_proxy(vault: Option<&VaultBindingEndpoint>, proxy_runs: bool, route: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        vault.is_none() || proxy_runs,
+        "an Agent Vault runtime binding needs the lease proxy, which {route} does not run"
+    );
+    Ok(())
+}
+
+/// The worker's vault binding command line flags, shared by the Unix and the Windows worker binaries. Turned on by
+/// `--vault-binding-nats-url`; every other flag needs it.
+#[derive(Debug, Clone, clap::Args)]
+pub struct VaultBindingArgs {
+    /// NATS server the egress proxy's Agent Vault responder listens on. Turns the vault runtime binding on.
+    #[arg(long, env = "SANDBOX_VAULT_BINDING_NATS_URL")]
+    pub vault_binding_nats_url: Option<String>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_NATS_CREDS_FILE",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_nats_creds_file: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_ADDR",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_openbao_addr: Option<String>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT",
+        requires = "vault_binding_nats_url",
+        default_value_t = false
+    )]
+    pub vault_binding_openbao_allow_plaintext: bool,
+    /// The NAME of the environment variable holding the OpenBao token. The token itself is never a flag.
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_TOKEN_ENV",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_openbao_token_env: Option<String>,
+}
+
+impl VaultBindingArgs {
+    /// The worker config, when `--vault-binding-nats-url` turns it on. Refuses to start without the other settings it
+    /// needs or without the token variable set.
+    pub fn into_config(&self, env: &impl ReadEnv) -> anyhow::Result<Option<VaultBindingWorkerConfig>> {
+        let Some(nats_url) = self.vault_binding_nats_url.clone() else {
+            return Ok(None);
+        };
+        let config = VaultBindingWorkerConfig {
+            nats_url,
+            nats_creds_file: self.vault_binding_nats_creds_file.clone(),
+            openbao_addr: self
+                .vault_binding_openbao_addr
+                .clone()
+                .context("--vault-binding-openbao-addr is required with --vault-binding-nats-url")?,
+            openbao_allow_plaintext: self.vault_binding_openbao_allow_plaintext,
+            openbao_token_env: self
+                .vault_binding_openbao_token_env
+                .clone()
+                .context("--vault-binding-openbao-token-env is required with --vault-binding-nats-url")?,
+        };
+        config.ensure_token_is_set(env)?;
+        Ok(Some(config))
+    }
+}
+
+impl VaultBindingEndpoint {
+    /// Sets the daemon's vault variables. The token is read from the worker's environment by name and goes to the
+    /// child as an environment variable only.
+    pub(super) fn apply(&self, command: &mut Command, env: &impl ReadEnv) -> anyhow::Result<()> {
+        let token = env
+            .var(&self.worker.openbao_token_env)
+            .ok()
+            .filter(|token| !token.is_empty())
+            .with_context(|| {
+                format!(
+                    "the vault binding token variable {} is not set",
+                    self.worker.openbao_token_env
+                )
+            })?;
+        command
+            .env(VAULT_BINDING_NATS_URL, &self.worker.nats_url)
+            .env(VAULT_BINDING_SESSION_ID, self.binding.session_id.as_str())
+            .env(VAULT_BINDING_LEASE_ID, self.lease_id.as_str())
+            .env(
+                VAULT_BINDING_INJECT_HOSTS,
+                self.binding
+                    .inject_hosts
+                    .hosts()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+            .env(VAULT_BINDING_OPENBAO_ADDR, &self.worker.openbao_addr)
+            .env(VAULT_BINDING_OPENBAO_TOKEN, token);
+        if let Some(creds) = &self.worker.nats_creds_file {
+            command.env(VAULT_BINDING_NATS_CREDS_FILE, creds);
+        }
+        if self.worker.openbao_allow_plaintext {
+            command.env(VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT, "true");
+        }
+        Ok(())
+    }
+}

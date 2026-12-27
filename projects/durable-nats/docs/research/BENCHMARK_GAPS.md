@@ -345,3 +345,23 @@ These came up while writing the benchmark app against the TypeScript SDK:
    [G9](#g9-result-waits-rely-on-polling), after a first measured baseline.
 6. [G2](#g2-partitions-are-fixed-at-bootstrap) and
    [G11](#g11-no-scale-out-procedure), if elastic scale-out becomes a goal.
+
+## Roadmap qualification evidence
+
+The implementation work in this branch also needs controlled evidence before
+performance or roadmap items can close. Local unit tests are separate from a
+same-engine transport comparison and from release qualification.
+
+| Area | Evidence available | Missing evidence |
+| --- | --- | --- |
+| Journal recovery batching | Rust handler coverage and SDK tests cover bounded pages, short pages, legacy 400 responses and slash, dot and detached child IDs. | A controlled NATS versus Connect run on the same engine with the same journal sizes and a fresh process for each trial. |
+| Application checkpoints | Existing guests use the signed 64-bit checkpoint import. Structured byte checkpoints add a size cap, version marker and recovery tests. | Replacement-worker measurements for 50 and 100 entries, plus replay and oversize failure results from the release toolchain. |
+| Retention | [Archive and deletion](../run-retention.md) with interruption, race and retry tests. | A sustained load run that archives while it accepts work, automatic expiry, and retention for tombstones and actor records. |
+| Protected actors | The actor matrix records the missing payload contract. | Deterministic encryption, associated data, key rotation and cross-SDK recovery tests. |
+| Tracing | Engine and SDK spans document transport and journal boundaries. | A sampled production-like trace run with bounded resource use and an explicit latency budget. |
+
+Every comparison must use one engine revision, one broker configuration and the
+same workload. Record the host, tool versions, memory pressure, run order, warm
+up policy, journal size, sample count, median, p95 and failure count. Run NATS
+and Connect in separate rotated trials. Keep tracing disabled for baseline
+latency and enable it only for a diagnostic trial.

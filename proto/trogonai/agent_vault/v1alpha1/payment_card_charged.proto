@@ -1,0 +1,22 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/money.proto";
+
+// The Payment Processor charged the token. PAN and CVV are absent.
+message PaymentCardCharged {
+  trogonai.agent_vault.types.v1alpha1.AttemptId attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string processor_charge_ref = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  trogonai.agent_vault.types.v1alpha1.Money amount = 4 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -52,19 +52,33 @@ The [Pi refund demo](../sdks/ts/examples/pi/refund.md) combines child
 results, steering and [queue inspection](inspect-a-run.md#inspect-an-actor-queue).
 These operations use `object.coordination.v1` over NATS and Connect. Upgrade
 [every writer](compatibility.md#discovery-and-capability-requirements) and
-use a worker that understands the same handler contract. The TypeScript SDK
-also supports them locally.
+use a worker that understands the same handler contract. Rust, Python,
+TypeScript and Elixir support these operations on both transports and
+in their local backends.
+
+| SDK | Wait for a submitted child | Read steering in the handler | Inspect the first page |
+| --- | --- | --- | --- |
+| [Rust](../sdks/rust/durable-nats-sdk/README.md#coordinate-an-actor-with-other-workers) | `ctx.wait_for_child(&child).await?` | `ctx.read_steering().await?` | `actor.inspect(0, 50).await?` |
+| [Python](../sdks/python/README.md#wait-for-another-actor) | `await ctx.wait_for_child(child)` | `await ctx.read_steering()` | `await actor.inspect("alice")` |
+| [TypeScript](../sdks/ts/docs/api.md#durable-actor-submissions-and-workers) | `await ctx.waitForChild(child)` | `await ctx.readSteering()` | `await actor.inspect()` |
+| [Elixir](../sdks/elixir/durable_nats_sdk/docs/objects.md#wait-for-a-child-without-holding-a-worker) | `ActorWorker.wait_for_child(ctx, child)` | `ActorWorker.read_steering(ctx)` | `ActorClient.inspect(actor)` |
+
+The Python client takes the key on each call. Bind the other clients to
+the key when creating the handle. The [mixed-language test](../conformance/interop.md#durable-actors)
+lets one SDK suspend the parent and a different SDK finish it. Every worker
+uses the same JSON shape for state, progress and results.
 
 ### Wait for a child actor
 
-Submit a child under a stable address in the same origin. Use the parent key
-and invocation ID to avoid collisions. Repeat the same call at handler entry
-when recovering. For example, inside a refund handler after checkpointing
-the authorization, use the following TypeScript.
+Submit a child under a stable address in the same origin. The example
+reuses the parent key and reserves the `refunds/` prefix for calls from
+the `refunds` actor. This keeps calls from different parent actors distinct
+even if they share a key and invocation ID. Repeat the same call on recovery
+after loading the checkpointed authorization.
 
 ```ts
 const child = await ctx.callActor({
-  targetName: "payments", targetKey: ctx.key, childInvocationId: ctx.invocationId,
+  targetName: "payments", targetKey: ctx.key, childInvocationId: `refunds/${ctx.invocationId}`,
   method: "refund", input: authorizedOrder,
 });
 const outcome = await ctx.waitForChild(child);
@@ -93,10 +107,15 @@ without appending another copy. Changing the encoded payload under that
 ID returns `instruction_conflict`. The limit is 100 pending instructions
 per invocation. At capacity a new ID returns `instruction_limit`.
 
-```ts
-await alice.steer("refund", "Include the amount", { instructionId: "amount" });
-await alice.steer("refund", "Include the order", { instructionId: "order" });
-```
+| SDK | Send one ordered instruction |
+| --- | --- |
+| Rust | `actor.enqueue_instruction("refund", "amount", "Include the amount").await?` |
+| Python | `await actor.steer("alice", "refund", "Include the amount", instruction_id="amount")` |
+| TypeScript | `await actor.steer("refund", "Include the amount", { instructionId: "amount" })` |
+| Elixir | `ActorClient.steer(actor, "refund", "Include the amount", instruction_id: "amount")` |
+
+Reuse the original encoded payload on retries, including when another SDK
+sends the retry. A new instruction needs its own ID.
 
 Choose safe points in the running handler, such as between tool calls.
 Read again on re-entry after a suspension. Each read returns new items in
@@ -125,8 +144,9 @@ with the retained invocation for duplicate detection.
 
 ### Existing steering and submission APIs
 
-`steer` records one pending instruction for an unfinished invocation. The next
-claim includes that instruction and consumes it. This makes a signal visible to
+Without an instruction ID, `steer` records one pending instruction for an
+unfinished invocation. The next claim includes that instruction and
+consumes it. This makes a signal visible to
 the replacement worker at handler entry. A later steering instruction replaces
 an earlier one that has not been claimed.
 
@@ -260,7 +280,7 @@ Preserve number representations across SDKs, since `1` and `1.0` can differ.
 Use JSON null for an empty input or result. Protected codecs are unsupported.
 
 The engine retains records, including inputs, progress and terminal results,
-without an expiry or pruning API. Budget for [origin payload limits](payload-limits.md).
+without an expiry or pruning API. [Settled run retention](settled-run-retention.md) does not cover them. Budget for [origin payload limits](payload-limits.md).
 Restrict both transports to trusted clients. A caller with origin access can
 also claim or cancel work. Run the [mixed-SDK crash tests](../conformance/interop.md#durable-actors)
 to exercise the [engine implementation](../src/invocations.rs).

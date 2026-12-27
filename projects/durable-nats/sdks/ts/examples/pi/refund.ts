@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { Client, OBJECT_COORDINATION_CAPABILITY } from "@durable-nats/sdk";
 import { z } from "zod";
 import { connection, withDemo, type Connection } from "../../docs/samples/actor-demo.ts";
+import { recordActor } from "../../docs/samples/actor-timeline.ts";
 import { inspectActor } from "../../docs/samples/inspect-actor.ts";
 import { interruptPayment, reclaimPayment } from "../../docs/samples/payment-crash.ts";
 import { support, supportWorker } from "../../docs/samples/support-agent.ts";
@@ -64,6 +65,7 @@ async function startConversations(client: Client, settings: Connection) {
     assert.equal(active?.status, "running");
     assert.equal(active.pendingInstructions, 2);
     assert.equal(next?.status, "queued");
+    await recordActor(client, assistant.name, "alice", "Pi is reading the order. Instructions queued.");
     const counted = once(child, "message");
     child.send("continue");
     const [raw] = await Promise.race([counted, exit]);
@@ -95,6 +97,7 @@ async function recoverRefund(client: Client, settings: Connection) {
     ledger.set(operationId, receipt);
   });
   show("Payments   Worker killed after the simulated refund committed, before it received the receipt.");
+  await recordActor(client, support.name, "alice", "Payment worker killed before receiving the receipt");
 
   const lookups: string[] = [];
   const replacement = supportWorker(client, {
@@ -111,6 +114,7 @@ async function recoverRefund(client: Client, settings: Connection) {
   assert.equal(ledger.size, 1);
   const [entry] = await inspectActor(client.actor(support.name, "alice"));
   assert.equal(entry?.leaseExpirations, 1);
+  await recordActor(client, support.name, "alice", "Replacement found the receipt in the ledger");
   return receipt;
 }
 
@@ -132,11 +136,14 @@ async function run(client: Client, settings: Connection) {
   assert.deepEqual(bob.history, [policy, (await client.actor(assistant.name, "bob").get("policy")).result]);
   show(`Bob        ${policy} ${bob.history[1]}`);
   show("Offline    All workers have exited. Alice's next chat is still queued.");
+  await recordActor(client, assistant.name, "bob", "Bob finished independently");
+  await recordActor(client, assistant.name, "alice", "Waiting for refund approval with all workers offline");
   const retry = await alice.submit("chat", followUp, { invocationId: "next" });
   assert.equal(retry.sequence, queued.sequence);
   const value = scripted ?? await ask();
   assert.equal((await alice.resume("refund", { waitId, value })).status, "queued");
   show(`Decision   ${value} recorded before starting the replacement.`);
+  await recordActor(client, assistant.name, "alice", `Offline decision · ${value}`);
 
   const replacement = assistantWorker(client, {
     request(key) { counts.requests.push(key); },
@@ -147,8 +154,10 @@ async function run(client: Client, settings: Connection) {
     assert.equal(result?.status, "suspended");
     const [waiting] = await inspectActor(alice);
     assert.deepEqual(waiting?.child, { name: support.name, key: "alice", invocationId: "refund" });
+    await recordActor(client, assistant.name, "alice", "Waiting for the payment actor");
     const receipt = await recoverRefund(client, settings);
     assert.equal((await alice.get("refund")).status, "queued", "Child settlement must wake Alice");
+    await recordActor(client, assistant.name, "alice", "Payment settled. The conversation can continue.");
     result = await replacement.runOnce();
     assert.ok(z.string().parse(result?.result).includes(receipt));
   } else {
@@ -158,6 +167,7 @@ async function run(client: Client, settings: Connection) {
   assert.equal(result?.status, "succeeded");
   assert.equal(result.attempt, 1);
   show(`Pi         ${result.result}`);
+  await recordActor(client, assistant.name, "alice", "Replacement completed the reply");
   const next = await replacement.runOnce();
   assert.equal(next?.invocationId, "next");
   assert.equal(next.result, result.result);
@@ -170,6 +180,7 @@ async function run(client: Client, settings: Connection) {
   assert.deepEqual(counts.requests, value === "approve" ? ["alice", "bob", "alice"] : ["alice", "bob"]);
   assert.equal(counts.quotes, 1);
   await inspectActor(alice);
+  await recordActor(client, assistant.name, "alice", "Follow-up answered from the saved conversation");
   show(`Verified   ${counts.requests.length} model requests, one quote, ${value === "approve" ? "one refund and one lookup" : "no payment"}.`);
 }
 

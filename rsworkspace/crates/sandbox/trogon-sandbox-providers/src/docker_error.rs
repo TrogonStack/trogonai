@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::{EgressRulesError, ProxyUidWorkloadError, VolumeCacheError};
+use crate::{EgressRulesError, ProxyUidWorkloadError, VaultBindingError, VolumeCacheError};
 
 /// Failures of the Docker engine adapter and the local Docker provider.
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +123,8 @@ pub enum DockerError {
     },
     #[error(transparent)]
     ProxyUidWorkload(#[from] ProxyUidWorkloadError),
+    #[error(transparent)]
+    VaultBinding(#[from] VaultBindingError),
     #[error(transparent)]
     VolumeCache(#[from] VolumeCacheError),
 }

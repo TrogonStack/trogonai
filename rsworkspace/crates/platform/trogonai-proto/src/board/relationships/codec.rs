@@ -22,13 +22,13 @@ impl v1::RelationshipEvent {
 
     pub fn endpoints(&self) -> (&str, &str) {
         match self.event.as_ref() {
-            Some(RelationshipEventCase::Relocated(event)) => (&event.previous, &event.current),
-            Some(RelationshipEventCase::RelatedAdded(event)) => (&event.issue, &event.other),
-            Some(RelationshipEventCase::RelatedRemoved(event)) => (&event.issue, &event.other),
-            Some(RelationshipEventCase::ChildPlaced(event)) => (&event.child, &event.parent_issue_id),
-            Some(RelationshipEventCase::ChildRemoved(event)) => (&event.child, &event.parent_issue_id),
-            Some(RelationshipEventCase::DependencyAdded(event)) => (&event.blocked, &event.blocker),
-            Some(RelationshipEventCase::DependencyRemoved(event)) => (&event.blocked, &event.blocker),
+            Some(RelationshipEventCase::Relocated(event)) => (&event.previous_issue_id, &event.current_issue_id),
+            Some(RelationshipEventCase::RelatedAdded(event)) => (&event.issue_id, &event.other_issue_id),
+            Some(RelationshipEventCase::RelatedRemoved(event)) => (&event.issue_id, &event.other_issue_id),
+            Some(RelationshipEventCase::ChildPlaced(event)) => (&event.child_issue_id, &event.parent_issue_id),
+            Some(RelationshipEventCase::ChildRemoved(event)) => (&event.child_issue_id, &event.parent_issue_id),
+            Some(RelationshipEventCase::DependencyAdded(event)) => (&event.blocked_issue_id, &event.blocker_issue_id),
+            Some(RelationshipEventCase::DependencyRemoved(event)) => (&event.blocked_issue_id, &event.blocker_issue_id),
             Some(RelationshipEventCase::TransferDecided(_)) | None => ("", ""),
         }
     }
@@ -44,7 +44,7 @@ impl v1::RelationshipEvent {
         let mut ids = vec![issue, related];
         if let RelationshipEventCase::ChildPlaced(event) = event {
             ids.extend(event.previous_parent_issue_id.as_deref());
-            ids.extend(event.before.as_deref());
+            ids.extend(event.before_issue_id.as_deref());
         }
         ids
     }

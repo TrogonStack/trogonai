@@ -127,7 +127,7 @@ fn status_to_proto(value: &IssueStatus) -> v1::IssueStatus {
         IssueStatus::Done => IssueStatusKind::Done(Box::default()),
         IssueStatus::NotPlanned => IssueStatusKind::NotPlanned(Box::default()),
         IssueStatus::Duplicate { canonical } => IssueStatusKind::Duplicate(Box::new(v1::issue_status::Duplicate {
-            canonical: canonical.clone(),
+            canonical_issue_id: canonical.clone(),
         })),
     };
     v1::IssueStatus { status: Some(status) }
@@ -142,7 +142,7 @@ fn status_from_proto(value: &v1::IssueStatus) -> Result<IssueStatus, IssueCodecE
         IssueStatusKind::Done(_) => IssueStatus::Done,
         IssueStatusKind::NotPlanned(_) => IssueStatus::NotPlanned,
         IssueStatusKind::Duplicate(duplicate) => IssueStatus::Duplicate {
-            canonical: duplicate.canonical.clone(),
+            canonical: duplicate.canonical_issue_id.clone(),
         },
     })
 }
@@ -356,15 +356,15 @@ fn status_change_from_proto(value: &v1::StatusChange) -> Result<StatusChange, Is
 
 fn duplicate_change_to_proto(value: &DuplicateChange) -> v1::DuplicateChange {
     v1::DuplicateChange {
-        previous: value.previous.clone(),
-        current: value.current.clone(),
+        previous_issue_id: value.previous.clone(),
+        current_issue_id: value.current.clone(),
     }
 }
 
 fn duplicate_change_from_proto(value: &v1::DuplicateChange) -> DuplicateChange {
     DuplicateChange {
-        previous: value.previous.clone(),
-        current: value.current.clone(),
+        previous: value.previous_issue_id.clone(),
+        current: value.current_issue_id.clone(),
     }
 }
 
@@ -403,7 +403,7 @@ fn receipt_from_proto(value: &v1::Receipt) -> Result<Receipt, IssueCodecError> {
 fn applied_to_proto(value: &Applied) -> v1::Applied {
     v1::Applied {
         fingerprint: value.fingerprint.to_vec(),
-        id: value.id.clone(),
+        issue_id: value.id.clone(),
         revision: value.revision,
     }
 }
@@ -415,7 +415,7 @@ fn applied_from_proto(value: &v1::Applied) -> Result<Applied, IssueCodecError> {
             .as_slice()
             .try_into()
             .map_err(|_| IssueCodecError::Invalid("applied fingerprint"))?,
-        id: value.id.clone(),
+        id: value.issue_id.clone(),
         revision: value.revision,
     })
 }
@@ -930,7 +930,7 @@ fn close_reason_to_proto(value: &CloseReason) -> v1::CloseReason {
     let reason = match value {
         CloseReason::Completed => CloseReasonKind::Completed(Box::default()),
         CloseReason::NotPlanned => CloseReasonKind::NotPlanned(Box::default()),
-        CloseReason::Duplicate(id) => CloseReasonKind::Duplicate(id.clone()),
+        CloseReason::Duplicate(id) => CloseReasonKind::DuplicateOfIssueId(id.clone()),
     };
     v1::CloseReason { reason: Some(reason) }
 }
@@ -939,7 +939,7 @@ fn close_reason_from_proto(value: &v1::CloseReason) -> Result<CloseReason, Issue
     Ok(match required(value.reason.as_ref(), "close reason")? {
         CloseReasonKind::Completed(_) => CloseReason::Completed,
         CloseReasonKind::NotPlanned(_) => CloseReason::NotPlanned,
-        CloseReasonKind::Duplicate(id) => CloseReason::Duplicate(id.clone()),
+        CloseReasonKind::DuplicateOfIssueId(id) => CloseReason::Duplicate(id.clone()),
     })
 }
 
@@ -1322,7 +1322,7 @@ impl Book {
                 .iter()
                 .map(|entry| {
                     Ok((
-                        entry.id.clone(),
+                        entry.issue_id.clone(),
                         issue_from_proto(required(entry.issue.as_option(), "issue entry")?)?,
                     ))
                 })
@@ -1330,14 +1330,14 @@ impl Book {
             numbers: state
                 .numbers
                 .iter()
-                .map(|entry| (entry.number, entry.id.clone()))
+                .map(|entry| (entry.number, entry.issue_id.clone()))
                 .collect(),
             deleted: state
                 .deleted
                 .iter()
                 .map(|entry| {
                     Ok((
-                        entry.id.clone(),
+                        entry.issue_id.clone(),
                         deleted_issue_from_proto(required(entry.deleted.as_option(), "deleted entry")?)?,
                     ))
                 })
@@ -1415,7 +1415,7 @@ impl Book {
                 .issues
                 .iter()
                 .map(|(id, issue)| state_v1::IssueEntry {
-                    id: id.clone(),
+                    issue_id: id.clone(),
                     issue: issue_to_proto(issue).into(),
                 })
                 .collect(),
@@ -1424,14 +1424,14 @@ impl Book {
                 .iter()
                 .map(|(number, id)| state_v1::NumberEntry {
                     number: *number,
-                    id: id.clone(),
+                    issue_id: id.clone(),
                 })
                 .collect(),
             deleted: self
                 .deleted
                 .iter()
                 .map(|(id, deleted)| state_v1::DeletedIssueEntry {
-                    id: id.clone(),
+                    issue_id: id.clone(),
                     deleted: deleted_issue_to_proto(deleted).into(),
                 })
                 .collect(),
@@ -1484,14 +1484,14 @@ fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<Trans
         aliases: state
             .aliases
             .iter()
-            .map(|entry| (entry.number, entry.id.clone()))
+            .map(|entry| (entry.number, entry.issue_id.clone()))
             .collect(),
         moved: state
             .moved
             .iter()
             .map(|entry| {
                 Ok((
-                    entry.id.clone(),
+                    entry.issue_id.clone(),
                     transfer_from_proto(required(entry.transfer.as_option(), "moved transfer")?)?,
                 ))
             })
@@ -1567,14 +1567,14 @@ fn transfers_to_state(value: &Transfers) -> state_v1::TransferState {
             .iter()
             .map(|(number, id)| state_v1::AliasEntry {
                 number: *number,
-                id: id.clone(),
+                issue_id: id.clone(),
             })
             .collect(),
         moved: value
             .moved
             .iter()
             .map(|(id, transfer)| state_v1::TransferEntry {
-                id: id.clone(),
+                issue_id: id.clone(),
                 transfer: transfer_to_proto(transfer).into(),
             })
             .collect(),

@@ -53,6 +53,10 @@ impl KubeVirtDispatch<'_> {
             .dispatch(&identity, &dispatch.request.tenant, || async {
                 reject_unsupported_privileged(&dispatch.request.spec, self.provider.profile())?;
                 reject_unsupported_guest(&dispatch.request.spec, self.provider.profile().placement.guest)?;
+                trogon_sandbox_protocol::reject_unsupported_vault_binding(
+                    &dispatch.request.spec,
+                    self.provider.profile(),
+                )?;
                 let allocate = async {
                     let mut lease = self
                         .provider

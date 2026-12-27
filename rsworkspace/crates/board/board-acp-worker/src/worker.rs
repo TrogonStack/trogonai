@@ -127,6 +127,16 @@ pub async fn run_one(
     settings: &WorkerSettings,
     stop: &CancellationToken,
 ) -> Result<Turn> {
+    Box::pin(run_one_inner(board, agent, client, settings, stop)).await
+}
+
+async fn run_one_inner(
+    board: &BoardClient,
+    agent: &(impl AgentHandler + Sync),
+    client: &TaskClient,
+    settings: &WorkerSettings,
+    stop: &CancellationToken,
+) -> Result<Turn> {
     let Some((task, thread)) = claim(board, settings).await? else {
         return Ok(Turn::Idle);
     };
@@ -194,6 +204,18 @@ pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Res
 /// Run a claimed task as an agent session opened in `cwd`, as the agent sees
 /// that path, and settle the claim: complete, fail or release it.
 pub(crate) async fn work(
+    board: &BoardClient,
+    agent: &(impl AgentHandler + Sync),
+    client: &TaskClient,
+    settings: &WorkerSettings,
+    claimed: Claimed,
+    cwd: &Path,
+    stop: &CancellationToken,
+) -> Result<Turn> {
+    Box::pin(work_inner(board, agent, client, settings, claimed, cwd, stop)).await
+}
+
+async fn work_inner(
     board: &BoardClient,
     agent: &(impl AgentHandler + Sync),
     client: &TaskClient,

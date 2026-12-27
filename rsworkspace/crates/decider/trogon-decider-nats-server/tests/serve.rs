@@ -427,15 +427,12 @@ async fn recreating_a_schedule_conflicts_instead_of_forking_its_history() {
         "the conflict this test is about only means something if the first write landed"
     );
 
-    for either_form in [SCHEDULE_ID, BARE_SCHEDULE_ID] {
-        let second = host.decide(&create_schedule(either_form)).await;
-
-        assert_eq!(
-            fault_reason(&second),
-            FaultClass::Conflict.reason(),
-            "a caller told 'storage' would page an operator over a write it lost fairly"
-        );
-    }
+    let second = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    assert_eq!(
+        fault_reason(&second),
+        FaultClass::Conflict.reason(),
+        "a caller told 'storage' would page an operator over a write it lost fairly"
+    );
 
     host.stop().await;
 }
@@ -531,12 +528,27 @@ async fn a_principal_the_authorizer_denies_is_refused_whatever_its_headers_claim
     );
     assert_eq!(error_code(&denied), Some((Code::PERMISSION_DENIED as i32).to_string()));
 
-    let admitted = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    let mut forged = protobuf_headers();
+    forged.insert("Trogon-Header-command-actor", "person.mallory");
+    let admitted = host.request(create_schedule(SCHEDULE_ID).encode_to_vec(), forged).await;
     assert_eq!(
         response(&admitted).stream_position,
         1,
         "a denied command appends nothing, so the admitted one is the stream's first write"
     );
+    let raw = jetstream::new(host.client.clone())
+        .get_stream(EVENTS_STREAM)
+        .await
+        .unwrap()
+        .get_raw_message(1)
+        .await
+        .unwrap();
+    let record = trogon_decider_nats::record_stream_message(raw, SCHEDULE_ID).unwrap();
+    let actor = trogon_decider_nats_server::event_actor::recorded_actor(&record)
+        .unwrap()
+        .unwrap();
+    assert_eq!(actor.kind(), PrincipalKind::Agent);
+    assert_eq!(actor.id().as_str(), ALICE);
 
     host.stop().await;
 }

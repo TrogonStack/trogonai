@@ -1,5 +1,7 @@
 import { VaultLifecycle } from '@trogonai/proto';
 
+import { createFakeAgentVaultClient } from './features/agent-vault/fake';
+import type { InMemoryAgentVaultClient } from './features/agent-vault/fake/in-memory-client';
 import { createFakeTenantCustodyClient } from './features/custody/fake';
 import type { InMemoryTenantCustodyClient } from './features/custody/fake/in-memory-client';
 import { createFakeEnvironmentsClient } from './features/environments/fake';
@@ -33,6 +35,7 @@ export interface FakeBackend {
   readonly hierarchy: InMemoryHierarchyClient;
   readonly projects: InMemoryProjectsClient;
   readonly secrets: { forProject(projectId: ProjectId): InMemorySecretsClient };
+  readonly agentVault: { forProject(projectId: ProjectId): InMemoryAgentVaultClient };
   readonly environments: { forProject(projectId: ProjectId): InMemoryEnvironmentsClient };
   readonly gatewaySources: { forProject(projectId: ProjectId): InMemorySourcesClient };
   readonly schedules: { forProject(projectId: ProjectId): InMemorySchedulesClient };
@@ -42,6 +45,7 @@ export interface FakeBackend {
 interface ProjectWorkspace {
   readonly schedules: InMemorySchedulesClient;
   readonly secrets: InMemorySecretsClient;
+  readonly agentVault: InMemoryAgentVaultClient;
   readonly environments: InMemoryEnvironmentsClient;
   readonly gatewaySources: InMemorySourcesClient;
 }
@@ -87,7 +91,14 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     });
 
     const schedules = new InMemorySchedulesClient({ ...options, seeded: (options.seeded ?? true) && isDemo });
-    const workspace = { secrets, environments, gatewaySources, schedules };
+    const agentVault = createFakeAgentVaultClient({
+      ...(options.latencyMs === undefined ? {} : { latencyMs: options.latencyMs }),
+      ...(options.clock === undefined ? {} : { clock: options.clock }),
+      projectId,
+      seeded: (options.seeded ?? true) && isDemo,
+    });
+
+    const workspace = { secrets, agentVault, environments, gatewaySources, schedules };
     workspaces.set(projectId, workspace);
     return workspace;
   };
@@ -123,6 +134,7 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     hierarchy,
     projects,
     secrets: { forProject: (projectId) => workspaceOf(projectId).secrets },
+    agentVault: { forProject: (projectId) => workspaceOf(projectId).agentVault },
     environments: { forProject: (projectId) => workspaceOf(projectId).environments },
     gatewaySources: { forProject: (projectId) => workspaceOf(projectId).gatewaySources },
     schedules: { forProject: (projectId) => workspaceOf(projectId).schedules },

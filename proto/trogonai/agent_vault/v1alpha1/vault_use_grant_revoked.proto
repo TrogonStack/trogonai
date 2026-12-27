@@ -1,0 +1,10 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
+
+// The grant no longer lets the agent use the item.
+message VaultUseGrantRevoked {
+  trogonai.agent_vault.types.v1alpha1.GrantId grant_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}

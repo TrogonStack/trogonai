@@ -16,6 +16,9 @@ import {
   takeDashboardUrl,
 } from '@/lib/dashboard-return';
 
+// A hosted Console can enable the Board without Provider Settings.
+const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board'];
+
 type Session =
   | 'checking'
   | 'suspended'
@@ -85,7 +88,10 @@ function useConsoleSession(hosted: boolean) {
         shown.current = tag;
         const expiresAt = started + Number(ttl) * 1000;
         if (expiresAt <= performance.now()) return setSession('expired');
-        const features = await readConsoleCapabilities(AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+        const features = await readConsoleCapabilities(
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          hosted ? hostedModules : undefined,
+        );
         if (signal.aborted) return;
         const remaining = expiresAt - performance.now();
         if (remaining <= 0) return setSession('expired');
@@ -174,9 +180,15 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
           ) : (
             <main className="flex items-center justify-center gap-3 p-6">
               <p role="alert">This page is unavailable.</p>
-              <a href="/provider-settings" className="underline">
-                Provider settings
-              </a>
+              {features.has('provider-settings') ? (
+                <a href="/provider-settings" className="underline">
+                  Provider settings
+                </a>
+              ) : (
+                <a href="/boards" className="underline">
+                  Board
+                </a>
+              )}
               <ConsoleSignOut />
             </main>
           )}

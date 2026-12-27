@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use tokio::sync::Mutex;
 use trogonai_harness_host::CancelToken;
-use trogonai_harness_host::process::{Command, ExitStatus, ParentEnvironment};
+use trogonai_harness_host::process::{Command, DetachedProcesses, ExitStatus, ParentEnvironment};
 use trogonai_harness_host::terminal_session::{
     TerminalEvent, TerminalEvents, TerminalHandle, TerminalLaunch, TerminalLifecycle, TerminalSessionError,
     TerminalSessions, TerminalSize,
@@ -717,6 +717,7 @@ fn granted_launch(
         parent_environment: ParentEnvironment::Cleared,
         timeout: None,
         stdin: None,
+        detached: DetachedProcesses::Kept,
     };
     Ok(AdmittedLaunch {
         launch: TerminalLaunch::bare(child, size),
@@ -776,6 +777,7 @@ fn command_from_wit(command: values::Command, limits: PtyLimits) -> Result<Admit
         parent_environment,
         timeout: None,
         stdin: None,
+        detached: DetachedProcesses::Kept,
     };
     Ok(AdmittedCommand {
         command,

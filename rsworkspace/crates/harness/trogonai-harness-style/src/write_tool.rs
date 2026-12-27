@@ -5,7 +5,7 @@ mod constants;
 use async_trait::async_trait;
 use serde_json::Value;
 use trogonai_harness_contracts::{
-    CallPresentation, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+    CallPresentation, FileChangeKind, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::FsError;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
@@ -114,6 +114,14 @@ impl Tool for WriteTool {
 
     fn requires_approval(&self) -> bool {
         true
+    }
+
+    fn script_callable(&self) -> bool {
+        true
+    }
+
+    fn declared_file_change(&self) -> Option<FileChangeKind> {
+        Some(FileChangeKind::Write)
     }
 
     fn presentation(&self) -> CallPresentation {

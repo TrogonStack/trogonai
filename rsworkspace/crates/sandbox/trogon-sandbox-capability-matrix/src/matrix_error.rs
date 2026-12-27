@@ -7,6 +7,7 @@ use trogon_sandbox_modal_worker::{ModalApiError, ModalAppNameError};
 use trogon_sandbox_proxmox_worker::{ProxmoxConfigError, VmIdError};
 use trogon_sandbox_space_worker::{MaxLeasesError, SpaceTemplateError};
 use trogon_sandbox_volumes::VolumeRegionError;
+use trogon_sandbox_wasmkernel_worker::TemplateNameError;
 
 use crate::constants::REGENERATE_COMMAND;
 
@@ -54,6 +55,8 @@ pub enum MatrixError {
     SpaceMaxLeases(#[from] MaxLeasesError),
     #[error("the space template: {0}")]
     SpaceTemplate(#[from] SpaceTemplateError),
+    #[error("the wasmkernel template: {0}")]
+    WasmkernelTemplate(#[from] TemplateNameError),
     #[error("unknown argument {0}; pass --write to regenerate or nothing to check")]
     UnknownArgument(String),
 }

@@ -159,6 +159,7 @@ impl<H: Hypervisor> HyperlightWorkerProvider<H> {
         }
         reject_unsupported_privileged(&request.spec, &self.profile)?;
         reject_unsupported_guest(&request.spec, self.profile.placement.guest)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&request.spec, &self.profile)?;
         let source = self.check(request)?;
         let sandbox_id = self
             .runtime

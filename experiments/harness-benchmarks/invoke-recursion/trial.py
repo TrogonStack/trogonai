@@ -5,7 +5,7 @@ then one question. Two arms run the same tasks with the same tools, compaction
 and limits. They differ only in what a program run by `run_script` can do:
 
 - baseline: a program keeps nothing between runs and cannot ask the model,
-  as `mcp_run_script` today. Delegation goes through the `delegate` tool.
+  as `run_script` today. Delegation goes through the `delegate` tool.
 - invoke: a program also has `store` (values kept for the Session), `history`
   (read-only, everything the model was shown, including compacted turns) and
   `invoke(prompt, inputs)`, which runs a child agent and resolves to its reply.

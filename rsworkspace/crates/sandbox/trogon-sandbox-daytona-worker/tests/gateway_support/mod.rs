@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use russh::keys::PrivateKey;
-use russh::server::{Auth, Config, Handler, Msg, Session};
-use russh::{Channel, ChannelId, Disconnect};
+use russh::server::{Auth, ChannelOpenHandle, Config, Handler, Msg, Session};
+use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -167,9 +167,15 @@ impl Handler for GatewayHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(!self.faults.refuse_channels.load(Ordering::SeqCst))
+    ) -> Result<(), Self::Error> {
+        if self.faults.refuse_channels.load(Ordering::SeqCst) {
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
+        } else {
+            reply.accept().await;
+        }
+        Ok(())
     }
 
     async fn pty_request(

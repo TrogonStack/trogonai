@@ -37,6 +37,7 @@ fn new_entity(tenant_name: &str, name: Option<&str>) -> anyhow::Result<NewSandbo
             wasi_capabilities: None,
             fs_policy: None,
             secret_bindings: Default::default(),
+            vault_binding: None,
             platform: Default::default(),
             idle_timeout_seconds: None,
             no_ttl: Default::default(),

@@ -165,6 +165,18 @@ impl trogonai_harness_agent::step_run::CallPermission for AskCallPermission<'_> 
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         trogonai_harness_agent::tool_admission::PermissionRequestFailedError,
     > {
+        if change.prepared().is_some() {
+            return self
+                .inner
+                .decide_nested_asking(
+                    call,
+                    change,
+                    existence,
+                    authority,
+                    Some((self.prompter, self.next_request_id())),
+                )
+                .await;
+        }
         let settled = self.inner.decide_nested(call, change, existence, authority).await?;
         self.ask(settled, &self.judgement.judging_by(existence), call).await
     }
@@ -406,7 +418,7 @@ macro_rules! assemble_ask_tool_world {
                 commands: Some(&$crate::ask::agent_deps::NoCommandCompletionSignal),
                 interactive: None,
                 feedback: $ctx,
-                committed: &$crate::ask::agent_deps::NoSecondaryFileSurface,
+                committed: $ctx,
                 deferred: None,
                 language: language_surface.as_ref(),
             },

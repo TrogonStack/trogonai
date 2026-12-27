@@ -12,7 +12,10 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-use constants::{RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES, RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE};
+use constants::{
+    PF_KTHREAD, RETIRE_ENVIRON_PAUSE, RETIRE_MAX_ENVIRON_READS, RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES,
+    RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE,
+};
 
 /// One process pinned by its PID and `/proc` stat start time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -31,10 +34,17 @@ impl Token {
 }
 
 /// One live `/proc/<pid>/stat` snapshot.
+#[derive(Clone, Copy)]
 struct Stat {
     state: u8,
     parent: u32,
+    kernel_thread: bool,
+    threads: u64,
     start_time: u64,
+    /// The length the kernel gives the process's environment, once its image is in place. An `execve`
+    /// publishes the new address space first and the bounds of its environment later, so until then
+    /// `/proc/<pid>/environ` reads as empty and proves nothing.
+    environment_len: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -68,21 +78,41 @@ fn parse_stat(bytes: &[u8]) -> Result<Stat, StatError> {
         .map_err(|_| StatError::Unproven)?
         .parse::<u32>()
         .map_err(|_| StatError::Unproven)?;
-    let start_time = std::str::from_utf8(field(19)?)
-        .map_err(|_| StatError::Unproven)?
-        .parse::<u64>()
-        .map_err(|_| StatError::Unproven)?;
+    let number = |index: usize| {
+        std::str::from_utf8(field(index)?)
+            .map_err(|_| StatError::Unproven)?
+            .parse::<u64>()
+            .map_err(|_| StatError::Unproven)
+    };
+    let kernel_thread = number(6)? & PF_KTHREAD != 0;
+    let threads = number(17)?;
+    let start_time = number(19)?;
+    // The ELF loader sets the data segment's start only after the environment's bounds are final. Both
+    // read as zero before that, and for a process this one may not inspect.
+    let environment_len = match (number(42), number(47), number(48)) {
+        (Ok(start_data), Ok(start), Ok(end)) if start_data != 0 => {
+            end.checked_sub(start).and_then(|length| usize::try_from(length).ok())
+        }
+        _ => None,
+    };
     // A zero start time is a valid kernel-thread stat (kthreadd and its early children), not an
     // unreadable one: the walks skip such processes by identity instead of failing the census.
     Ok(Stat {
         state,
         parent,
+        kernel_thread,
+        threads,
         start_time,
+        environment_len,
     })
 }
 
+/// Whether the process still runs. A dead state describes only the thread group's leader: the other
+/// threads outlive it, and one that calls `execve` takes over its PID. The process has ended only when
+/// the dead leader is the one thread left. No threads at all means the leader was released during the
+/// read, so the next read shows whether another thread took its place.
 fn live(stat: &Stat) -> bool {
-    !matches!(stat.state, b'Z' | b'X')
+    !matches!(stat.state, b'Z' | b'X') || stat.threads != 1
 }
 
 fn hide_report() -> Result<(), ()> {
@@ -131,8 +161,8 @@ pub(crate) fn pinned_identity(pid: u32, start_time: u64) -> i32 {
 /// `PID START` on stdout, and exits 0 when the census converged over a pinned family or signaled at least
 /// one process (so a family the guest already killed still proves absence), 1 only when nothing was pinned
 /// and nothing matched, 5 when the visible family was retired but a process the launch could have created
-/// hides its environment so absence cannot be proven, and 3 when a live member could not be signaled or the
-/// census did not converge.
+/// hides its environment, or never finishes an `execve`, so absence cannot be proven, and 3 when a live
+/// member could not be signaled or the census did not converge.
 pub(crate) fn retire_family(signal: i32, marker: &str, root_start: u64, tokens: &[String]) -> i32 {
     if hide_report().is_err() || signal != libc::SIGKILL {
         return 64;
@@ -364,6 +394,34 @@ fn read_environ(pid: u32) -> Result<Vec<u8>, StatError> {
     }
 }
 
+/// Reads one process's whole environment. During an `execve` the environment reads as empty, or as cut
+/// short when the old image goes away in the middle of the read, so a read counts only when the stat
+/// taken after it confirms its length. It is repeated until then, and a process that never settles is
+/// unproven rather than unmarked.
+fn settled_environ(
+    read: impl Fn(u32) -> Result<Stat, StatError>,
+    environ: impl Fn(u32) -> Result<Vec<u8>, StatError>,
+    pid: u32,
+) -> Result<Vec<u8>, StatError> {
+    for _ in 0..RETIRE_MAX_ENVIRON_READS {
+        let environment = match environ(pid) {
+            Err(StatError::Unproven) => return Err(StatError::Unproven),
+            environment => environment,
+        };
+        let stat = read(pid)?;
+        if stat.kernel_thread || !live(&stat) {
+            return Err(StatError::Absent);
+        }
+        if let Ok(environment) = environment
+            && stat.environment_len == Some(environment.len())
+        {
+            return Ok(environment);
+        }
+        std::thread::sleep(RETIRE_ENVIRON_PAUSE);
+    }
+    Err(StatError::Unproven)
+}
+
 /// The family the marker and the pinned tokens name, including every descendant of those processes.
 /// `root_start` is the root command's start time: a process that predates it can never be a family
 /// member, so hidden environments on such processes are sidecars, not members.
@@ -373,7 +431,8 @@ fn find_family(
     self_pid: u32,
     root_start: u64,
 ) -> Result<(BTreeSet<Token>, bool), ()> {
-    find_family_with(read_stat, read_environ, known, marker, self_pid, root_start)
+    let environ = |pid| settled_environ(read_stat, read_environ, pid);
+    find_family_with(read_stat, environ, known, marker, self_pid, root_start)
 }
 
 /// [`find_family`] with the stat and environment readers injectable, so the census's fail-closed
@@ -422,7 +481,7 @@ fn find_family_with(
             _ => continue,
         };
         // A kernel thread or an ended process holds no marker environment.
-        if identity.start_time == 0 || !live(&identity) {
+        if identity.start_time == 0 || identity.kernel_thread || !live(&identity) {
             continue;
         }
         let environment = match environ(pid) {
@@ -506,5 +565,7 @@ fn find_family_with(
     Ok((family, unprovable))
 }
 
+#[cfg(test)]
+mod exec_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests;

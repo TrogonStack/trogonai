@@ -122,12 +122,14 @@ impl StoredPromise {
     }
 
     pub fn to_promise(&self) -> Promise {
+        let mut tags = self.tags.clone();
+        tags.remove(crate::constants::TAG_ARCHIVE);
         Promise {
             id: self.id.clone(),
             state: self.state.clone(),
             param: self.param.clone(),
             value: self.value.clone(),
-            tags: self.tags.clone(),
+            tags,
             timeout_at: self.timeout_at,
             created_at: self.created_at,
             settled_at: self.settled_at,
@@ -722,6 +724,9 @@ pub struct OriginState {
     pub promises: HashMap<String, StoredPromise>,
     #[serde(default)]
     pub tasks: HashMap<String, StoredTask>,
+    /// Compact outcomes of settled root runs evicted by retention.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub receipts: HashMap<String, crate::retention::SettledReceipt>,
     /// Last settlement sequence assigned in this origin. Zero means no
     /// settlement has been numbered yet, and is not stored, so a record
     /// written before this field existed does not grow when it is saved again.
@@ -785,6 +790,10 @@ pub struct OriginState {
     /// injected at runtime, not persisted.
     #[serde(skip)]
     pub task_execution_limit: Option<i64>,
+    /// Archive storage and archives loaded for the current request, injected
+    /// at runtime, not persisted.
+    #[serde(skip)]
+    pub archives: crate::archive::ArchiveContext,
 }
 
 impl OriginState {
@@ -795,6 +804,7 @@ impl OriginState {
             timeout_namespace: crate::timer_migration::TimeoutNamespace::Scoped,
             promises: HashMap::new(),
             tasks: HashMap::new(),
+            receipts: HashMap::new(),
             last_settlement_seq: 0,
             task_acquired_at: HashMap::new(),
             schedules: HashMap::new(),
@@ -812,7 +822,13 @@ impl OriginState {
             server_url: String::new(),
             retry_ttl: crate::protocol::TASK_RETRY_TTL,
             task_execution_limit: None,
+            archives: crate::archive::ArchiveContext::default(),
         }
+    }
+
+    /// A live promise, or an archived one loaded for the current request.
+    pub fn promise(&self, id: &str) -> Option<&StoredPromise> {
+        self.promises.get(id).or_else(|| self.archives.promise(id))
     }
 
     /// Assigns the next strictly increasing settlement sequence for this

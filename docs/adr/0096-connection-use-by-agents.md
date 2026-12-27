@@ -20,9 +20,9 @@ date: 2026-11-03
 >   replaced by activation once the issuance checks pass while the workload's
 >   attested registration is live, and revocation when it ends.
 > - Decision 2's rule that only an `Authentication.none` connection omits the
->   credential role is unchanged: anonymous storage hops use a separate
->   anonymous connection of the same release, never an anonymous binding on a
->   credentialed connection.
+>   credential role is unchanged. For redirects to signed storage URLs,
+>   Files uses a separate `Authentication.none` connection of the same
+>   release so the GitHub API credential stays on the API host.
 > - Decision 3 gains a workload `PolicySubject` with permit purposes, and the
 >   live Session egress policy check is replaced by the release's FILE_IMPORT
 >   hosts for the binding and the platform egress policy of the workload role.

@@ -26,12 +26,10 @@ use async_nats::{Client, HeaderMap};
 use base64::Engine;
 use bollard::Docker;
 use bollard::query_parameters::{
-    DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveVolumeOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bytes::Bytes;
-use futures::stream::BoxStream;
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, stream::BoxStream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -54,7 +52,7 @@ use trogon_sandbox_providers::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 use trusted_observer_support::{Identity, Native, Operation, Request, Response, TrackedState, fresh_id};
-
+mod teardown_docker_support;
 mod trusted_observer_support;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -152,6 +150,7 @@ fn lease_request(tenant: &TenantId, image: &str) -> anyhow::Result<LeaseRequest>
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

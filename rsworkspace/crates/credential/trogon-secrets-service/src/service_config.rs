@@ -1,11 +1,15 @@
 use std::env::VarError;
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use trogon_audit::{AuditName, WriterId, WriterIdentity};
 use trogon_credential_aggregate::CREDENTIAL_STREAM;
 use trogon_nats::{IncompleteClientCertificate, NatsConfig, NatsToken, TlsMisconfiguration};
-use trogon_secret_store::{OpenBaoChildTokens, OpenBaoMount, OpenBaoPolicyName, OpenBaoTokenRole};
+use trogon_secret_store::{
+    MAX_OPENBAO_CA_BUNDLE_BYTES, OpenBaoChildTokens, OpenBaoMount, OpenBaoPolicyName, OpenBaoSecretStoreConfigError,
+    OpenBaoTokenRole,
+};
 use trogon_service_config::{NatsConfigSection, SecretReference, resolve_nats};
 use trogon_std::env::ReadEnv;
 use trogon_std::{ReadFile, SecretString};
@@ -28,6 +32,8 @@ pub struct ServiceConfig {
     /// otherwise (ADR#0081 Decision 1).
     pub nats: NatsConfig,
     pub openbao_address: OpenBaoAddress,
+    /// An optional PEM CA bundle that extends the HTTP client's public roots.
+    pub openbao_ca_file: Option<PathBuf>,
     /// The KV mount the released credentials are read from.
     pub openbao_mount: OpenBaoMount,
     pub openbao_role_id: String,
@@ -84,6 +90,7 @@ impl ServiceConfig {
             env_value(env, ConfigSetting::OpenBaoTlsDisabled)?.as_deref(),
         )
         .map_err(ServiceConfigError::OpenBaoAddress)?;
+        let openbao_ca_file = layered(env, ConfigSetting::OpenBaoCa, openbao.ca)?.map(PathBuf::from);
         let openbao_mount = OpenBaoMount::new(required(env, ConfigSetting::OpenBaoMount, openbao.mount)?)
             .map_err(ServiceConfigError::OpenBaoMount)?;
         let openbao_role_id = required(env, ConfigSetting::OpenBaoRoleId, openbao.role_id)?;
@@ -140,6 +147,7 @@ impl ServiceConfig {
         Ok(Self {
             nats,
             openbao_address,
+            openbao_ca_file,
             openbao_mount,
             openbao_role_id,
             openbao_secret_id_file,
@@ -153,6 +161,28 @@ impl ServiceConfig {
             audit: WriterIdentity::new(writer, component, tenant, project),
             broker,
         })
+    }
+
+    /// Reads the optional OpenBao trust bundle without ever including its PEM
+    /// contents in an error. The adapter performs the certificate parsing when
+    /// it builds the HTTP client.
+    pub(crate) fn openbao_ca_pem(&self, fs: &impl ReadFile) -> Result<Option<Vec<u8>>, OpenBaoSecretStoreConfigError> {
+        let Some(path) = self.openbao_ca_file.as_deref() else {
+            return Ok(None);
+        };
+        let pem = fs
+            .read_to_string_limited(path, MAX_OPENBAO_CA_BUNDLE_BYTES)
+            .map_err(|source| {
+                if source.kind() == io::ErrorKind::FileTooLarge {
+                    OpenBaoSecretStoreConfigError::CaBundleTooLarge
+                } else {
+                    OpenBaoSecretStoreConfigError::CaBundleUnreadable {
+                        path: path.to_owned(),
+                        source,
+                    }
+                }
+            })?;
+        Ok(Some(pem.into_bytes()))
     }
 }
 

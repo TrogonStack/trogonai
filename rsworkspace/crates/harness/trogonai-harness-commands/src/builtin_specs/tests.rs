@@ -127,13 +127,13 @@ fn an_alias_completion_never_offers_is_still_a_command_a_person_can_type() {
 }
 
 #[test]
-fn undo_is_answered_when_typed_but_never_offered() {
+fn undo_is_offered_in_completion_and_help() {
     assert_eq!(parse(SLASH_REGISTRY, "/undo"), ParsedCommand::Undo);
     let offered: Vec<&str> = (0..)
         .map_while(|n| nth_slash_completion(SLASH_REGISTRY, "/undo", n))
         .collect();
-    assert!(!offered.contains(&"/undo"), "completion offered {offered:?}");
-    assert!(!render_slash_help(SLASH_REGISTRY).contains("/undo"));
+    assert!(offered.contains(&"/undo"), "completion offered {offered:?}");
+    assert!(render_slash_help(SLASH_REGISTRY).contains("/undo"));
 }
 
 #[test]

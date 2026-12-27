@@ -16,7 +16,7 @@ use trogonai_harness_tooling::{
     call_target::{CallJudgement, NoDynamicTools},
     run_command::CommandHost,
 };
-use trogonai_harness_tools::mcp_run_script::McpRunScriptTool;
+use trogonai_harness_tools::run_script::RunScriptTool;
 use trogonai_harness_workspace::{PathResolver, WorkspaceRoot};
 
 /// An MCP runtime whose one tool refuses every set of arguments it is sent.
@@ -50,7 +50,7 @@ fn run_script(id: &str) -> StreamEvent {
     StreamEvent::Finished(Box::new(ProviderCompletion {
         tool_calls: vec![trogonai_harness_types::ToolCall::local(
             trogonai_harness_types::ToolCallId::new(id).unwrap(),
-            ToolName::new("mcp_run_script").unwrap(),
+            ToolName::new("run_script").unwrap(),
             r#"{"code":"return await mcp.call('mcp__docs__get', {name: 'a'})"}"#.into(),
         )],
         ..answering(None, FinishReason::ToolCalls)
@@ -62,7 +62,7 @@ fn a_script_that_repeats_the_same_invalid_call_after_being_told_ends_the_turn() 
     let mut rig = Rig::new();
     rig.scope = Scope::interactive("/w");
     rig.registry = trogonai_harness_tooling::Registry::new()
-        .with(Arc::new(McpRunScriptTool::new()))
+        .with(Arc::new(RunScriptTool::for_mcp()))
         .expect("a registry of one");
     let mut job = a_named_job();
     job.permission.mode = PermissionMode::Yolo;

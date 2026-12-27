@@ -1,7 +1,5 @@
 #[cfg(unix)]
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{LeaseRequest, RunCommandRequest};
@@ -9,6 +7,8 @@ use trogon_sandbox_contract::{LeaseRequest, RunCommandRequest};
 use super::{Provisioning, TenantProfiles};
 use crate::VirtaxConfig;
 use crate::provider::validation;
+#[cfg(unix)]
+use crate::test_executable::write_executable;
 
 fn config() -> anyhow::Result<VirtaxConfig> {
     Ok(VirtaxConfig {
@@ -150,7 +150,7 @@ async fn maps_boot_profile_and_exec_settings_to_distinct_vx_arguments() -> anyho
     let plan = plan(input)?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("vx");
-    fs::write(
+    write_executable(
         &path,
         r#"#!/bin/sh
 set -eu
@@ -168,7 +168,6 @@ case "$2" in
 esac
 "#,
     )?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
     let vx = crate::vx::Vx::new(path, config()?.api, "fixture".into())?;
     let disk = vx.create_disk(&config()?.image, "attempt", &plan).await?;
     let machine = vx.create_machine(&disk, "attempt", &plan).await?;

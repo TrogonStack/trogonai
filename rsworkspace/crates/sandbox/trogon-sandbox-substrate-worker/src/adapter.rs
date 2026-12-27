@@ -1108,7 +1108,7 @@ impl Provider for SubstrateProvider {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        self.lease_inner(req, lease_id).await.map_err(ProviderError::backend)
+        self.lease_inner(req, lease_id).await.map_err(ProviderError::from)
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {

@@ -45,6 +45,46 @@ fn tool(default_board: Option<&str>, name: &str) -> rmcp::model::Tool {
 }
 
 #[test]
+fn a_task_change_accepts_one_action_and_refuses_unknown_keys() {
+    let schema = serde_json::Value::Object(tool(None, "board_change_task").input_schema.as_ref().clone());
+    let validator = jsonschema::draft202012::new(&schema).unwrap();
+    let mut request = serde_json::json!({"boardId": "brd_1", "taskId": "tsk_1", "unblock": {}});
+    assert!(validator.is_valid(&request));
+    request["unknown"] = true.into();
+    assert!(!validator.is_valid(&request));
+}
+
+#[test]
+fn no_openapi_schema_closes_itself_against_its_own_branches() {
+    fn visit(at: &str, value: &serde_json::Value, closed: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                let composed = ["allOf", "anyOf", "oneOf"].iter().any(|key| map.contains_key(*key));
+                if composed && map.get("additionalProperties") == Some(&false.into()) {
+                    closed.push(at.to_owned());
+                }
+                for (key, child) in map {
+                    visit(&format!("{at}/{key}"), child, closed);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    visit(&format!("{at}/{index}"), child, closed);
+                }
+            }
+            _ => {}
+        }
+    }
+    let doc = serde_yaml_ng::from_str(include_str!("../../board-client/openapi.yaml")).unwrap();
+    let mut closed = Vec::new();
+    visit("", &doc, &mut closed);
+    assert!(
+        closed.is_empty(),
+        "`additionalProperties: false` ignores the branches: {closed:?}"
+    );
+}
+
+#[test]
 fn every_tool_has_a_description_of_several_words() {
     for tool in super::tools(None).unwrap() {
         let description = tool.description.as_deref().unwrap_or_default();

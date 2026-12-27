@@ -47,6 +47,7 @@ fn guest_spec(guest_dir: &std::path::Path) -> Result<SandboxSpec, Box<dyn std::e
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),

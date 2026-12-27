@@ -3,6 +3,7 @@ use trogon_sandbox_contract::{LeaseId, LeaseRequest, ProviderKind, ProviderLease
 use trogon_sandbox_protocol::{Provider, ProviderError};
 
 use crate::InstaboxProvider;
+use crate::InstaboxProviderError;
 
 #[async_trait]
 impl Provider for InstaboxProvider {
@@ -13,7 +14,12 @@ impl Provider for InstaboxProvider {
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         self.lease_inner(request, lease_id, None)
             .await
-            .map_err(ProviderError::backend)
+            .map_err(|error| match error {
+                InstaboxProviderError::VaultBindingUnsupported(refused) => {
+                    ProviderError::VaultBindingUnsupported(refused)
+                }
+                other => ProviderError::backend(other),
+            })
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {

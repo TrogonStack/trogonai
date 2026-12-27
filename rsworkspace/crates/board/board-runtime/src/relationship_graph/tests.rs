@@ -56,8 +56,8 @@ fn blocks(blocked: &str, blocker: &str) -> RelationshipCommand {
     RelationshipCommand {
         event: RelationshipEvent {
             event: Some(RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded {
-                blocked: qualify(blocked),
-                blocker: qualify(blocker),
+                blocked_issue_id: qualify(blocked),
+                blocker_issue_id: qualify(blocker),
             }))),
         },
     }

@@ -26,16 +26,41 @@ defmodule DurableNats.ActorInvocation do
                 :result,
                 :wait_id,
                 :steering,
+                :child,
+                :instructions,
                 :resume_value,
                 :outbox
               ]
+
+  @type address :: %{name: String.t(), key: String.t(), invocation_id: String.t()}
+  @type instruction :: %{sequence: pos_integer(), instruction_id: String.t(), instruction: term()}
+  @type status :: :queued | :running | :suspended | :succeeded | :failed | :cancelled
+  @type entry :: %{
+          invocation_id: String.t(),
+          method: String.t(),
+          status: status(),
+          sequence: pos_integer(),
+          attempt: non_neg_integer(),
+          max_attempts: pos_integer(),
+          checkpoint_index: non_neg_integer(),
+          lease_expirations: non_neg_integer(),
+          pending_instructions: non_neg_integer(),
+          wait_id: String.t() | nil,
+          child: address() | nil
+        }
+  @type page :: %{
+          name: String.t(),
+          key: String.t(),
+          entries: [entry()],
+          next_sequence: pos_integer() | nil
+        }
 
   @type t :: %__MODULE__{
           name: String.t(),
           key: String.t(),
           invocation_id: String.t(),
           method: String.t(),
-          status: :queued | :running | :suspended | :succeeded | :failed | :cancelled,
+          status: status(),
           sequence: pos_integer(),
           attempt: non_neg_integer(),
           max_attempts: pos_integer(),
@@ -45,6 +70,8 @@ defmodule DurableNats.ActorInvocation do
           result: term(),
           wait_id: String.t() | nil,
           steering: [term()],
+          instructions: [instruction()],
+          child: address() | nil,
           resume_value: term(),
           outbox: [map()]
         }
@@ -70,6 +97,7 @@ defmodule DurableNats.ActorInvocation do
     with true <- valid_address?(data, request),
          true <- valid_status?(data, status),
          true <- valid_action?(request, data, status),
+         {:ok, instructions} <- instructions(data, request),
          true <- index in 0..@max_u32 and Map.has_key?(data, "progress") == (index != 0),
          true <- index == 0 or data["attempt"] > 0,
          true <- Map.has_key?(data, "result") == (status == :succeeded),
@@ -92,6 +120,8 @@ defmodule DurableNats.ActorInvocation do
          progress: progress,
          result: result,
          wait_id: data["waitId"],
+         child: child(data["child"]),
+         instructions: instructions,
          steering: decode_list(data, "steering"),
          resume_value: resume_value,
          outbox: decode_list(data, "outbox")
@@ -100,6 +130,106 @@ defmodule DurableNats.ActorInvocation do
       _ -> {:error, :invalid_object_reply}
     end
   end
+
+  @page_fields ~w(status name key entries nextSequence)
+  @entry_fields ~w(invocationId method sequence attempt maxAttempts checkpointIndex status child waitId pendingInstructions leaseExpirations)
+
+  @doc false
+  def decode_page(
+        %{"status" => "inspected", "name" => name, "key" => key, "entries" => entries} = data,
+        %{"name" => name, "key" => key, "afterSequence" => previous, "limit" => limit}
+      )
+      when is_list(entries) and length(entries) <= limit do
+    next = data["nextSequence"]
+
+    with true <- Map.keys(data) -- @page_fields == [],
+         {:ok, page} <- entries(entries, previous, []),
+         true <-
+           not Map.has_key?(data, "nextSequence") or
+             (next in 1..@max_u32 and page != [] and next == List.last(page).sequence) do
+      {:ok, %{name: name, key: key, entries: page, next_sequence: next}}
+    else
+      _ -> {:error, :invalid_object_reply}
+    end
+  end
+
+  def decode_page(_, _), do: {:error, :invalid_object_reply}
+
+  defp entries([], _, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp entries([data | rest], previous, acc) when is_map(data) do
+    status = @statuses[data["status"]]
+
+    if Map.keys(data) -- @entry_fields == [] and valid_status?(data, status) and
+         data["sequence"] > previous and Wire.identifier?(data["invocationId"]) and
+         Wire.identifier?(data["method"]) and data["checkpointIndex"] in 0..@max_u32 and
+         data["leaseExpirations"] in 0..@max_u32 and data["pendingInstructions"] in 0..100 do
+      entry = %{
+        invocation_id: data["invocationId"],
+        method: data["method"],
+        sequence: data["sequence"],
+        status: status,
+        attempt: data["attempt"],
+        max_attempts: data["maxAttempts"],
+        checkpoint_index: data["checkpointIndex"],
+        lease_expirations: data["leaseExpirations"],
+        pending_instructions: data["pendingInstructions"],
+        wait_id: data["waitId"],
+        child: child(data["child"])
+      }
+
+      entries(rest, entry.sequence, [entry | acc])
+    else
+      :invalid
+    end
+  end
+
+  defp entries(_, _, _), do: :invalid
+
+  defp valid_wait?(%{"child" => address} = data, :suspended) do
+    not Map.has_key?(data, "waitId") and is_map(address) and map_size(address) == 3 and
+      Enum.all?(~w(name key invocationId), &Wire.identifier?(address[&1]))
+  end
+
+  defp valid_wait?(%{"waitId" => id}, :suspended), do: Wire.identifier?(id)
+
+  defp valid_wait?(data, status),
+    do:
+      status != :suspended and not Map.has_key?(data, "child") and
+        not Map.has_key?(data, "waitId")
+
+  defp child(nil), do: nil
+
+  defp child(address),
+    do: %{name: address["name"], key: address["key"], invocation_id: address["invocationId"]}
+
+  defp instructions(data, %{"action" => "readsteering"}) do
+    case data["instructions"] do
+      items when is_list(items) and length(items) <= 100 -> decode_instructions(items, nil, [])
+      _ -> :invalid
+    end
+  end
+
+  defp instructions(data, _),
+    do: if(Map.has_key?(data, "instructions"), do: :invalid, else: {:ok, []})
+
+  defp decode_instructions([], _, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp decode_instructions(
+         [%{"sequence" => n, "instructionId" => id, "instruction" => payload} | rest],
+         previous,
+         acc
+       )
+       when n in 1..@max_u32 and (is_nil(previous) or n == previous + 1) do
+    with true <- Wire.identifier?(id),
+         {:ok, decoded} <- Wire.decode(payload) do
+      decode_instructions(rest, n, [
+        %{sequence: n, instruction_id: id, instruction: decoded} | acc
+      ])
+    end
+  end
+
+  defp decode_instructions(_, _, _), do: :invalid
 
   defp valid_address?(data, request) do
     Enum.all?(~w(name key method invocationId), fn field ->
@@ -113,7 +243,7 @@ defmodule DurableNats.ActorInvocation do
     attempt = data["attempt"]
 
     data["sequence"] in 1..@max_u32 and max in 1..100 and is_integer(attempt) and
-      attempt >= 0 and attempt <= max and
+      attempt >= 0 and attempt <= max and valid_wait?(data, status) and
       case status do
         :queued -> true
         :suspended -> true
@@ -150,6 +280,21 @@ defmodule DurableNats.ActorInvocation do
         "steer" ->
           status in [:queued, :running, :suspended]
 
+        "enqueueinstruction" ->
+          true
+
+        "readsteering" ->
+          status == :running
+
+        "waitchild" ->
+          status == :queued or
+            (status == :suspended and
+               data["child"] == %{
+                 "name" => request["targetName"],
+                 "key" => request["targetKey"],
+                 "invocationId" => request["childInvocationId"]
+               })
+
         "send" ->
           status in [:queued, :running, :suspended, :succeeded, :failed, :cancelled]
 
@@ -161,8 +306,9 @@ defmodule DurableNats.ActorInvocation do
             same_value?(data["progress"], request["progress"])
 
         "complete" ->
-          status == :succeeded and data["checkpointIndex"] == request["checkpointIndex"] and
-            same_value?(data["result"], request["result"])
+          data["checkpointIndex"] == request["checkpointIndex"] and
+            ((status == :succeeded and same_value?(data["result"], request["result"])) or
+               (status == :queued and Map.has_key?(request, "ackSteeringThrough")))
 
         "fail" ->
           status == :failed or (request["retryable"] and status == :queued)

@@ -33,6 +33,9 @@ pub const TAG_INVOKE: &str = "workflow:invoke";
 /// deliberately separate from `workflow:version`, which names in-workflow
 /// branch markers.
 pub const TAG_FN_VERSION: &str = "workflow:fn-version";
+/// Where a settled root's archived journal is stored. Written only by the
+/// engine, refused in requests, and removed from every reply.
+pub const TAG_ARCHIVE: &str = "workflow:archive";
 
 // ---- Task timeouts ----
 

@@ -14,7 +14,10 @@ use crate::{AwsCredentialPair, RealValue, RequestSite, Sentinel};
 /// Substitution is gated per sentinel: a sentinel is swapped only when the destination matches that binding's own
 /// inject hosts, so one credential cannot be laundered through another binding's allowed host. It lives in memory
 /// only.
-#[derive(Default)]
+///
+/// A holder that shares one registry between tasks and adds a binding at runtime clones it first, so a reader keeps
+/// the snapshot it started with.
+#[derive(Default, Clone)]
 pub struct SentinelRegistry {
     pub(crate) entries: Vec<RegistryEntry>,
     pub(crate) aws_pairs: Vec<AwsCredentialPairBinding>,

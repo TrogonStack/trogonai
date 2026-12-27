@@ -20,8 +20,7 @@ export const file_trogonai_scheduler_schedules_queries_v1_get_schedule_request: 
  */
 export type GetScheduleRequest = Message<"trogonai.scheduler.schedules.queries.v1.GetScheduleRequest"> & {
   /**
-   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
-   * bare UUID from older callers.
+   * Object id of the schedule, `sch_<uuid>`. The scheduler refuses a bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */

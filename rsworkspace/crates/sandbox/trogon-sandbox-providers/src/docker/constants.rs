@@ -69,8 +69,12 @@ pub const PROXY_POLICY_FILE_ENV: &str = "EGRESS_PROXY_POLICY_FILE";
 pub const PROXY_CA_OUT_FILE_ENV: &str = "EGRESS_PROXY_CA_OUT_FILE";
 pub const PROXY_MUX_LISTEN_ADDR_ENV: &str = "EGRESS_PROXY_MUX_LISTEN_ADDR";
 pub const PROXY_MUX_TOKEN_ENV: &str = "EGRESS_PROXY_MUX_TOKEN";
+pub const PROXY_UPSTREAM_CA_FILES_ENV: &str = "EGRESS_PROXY_UPSTREAM_CA_FILES";
 
 /// Where the CA bundle appears inside the egress sidecar (writable there, read-only in the sandbox).
+/// Where the extra upstream trust roots, when the provider has them, appear inside the egress sidecar.
+pub const SIDECAR_UPSTREAM_CA_PATH: &str = "/etc/sandbox-egress-proxy-upstream-ca.pem";
+
 pub const SIDECAR_CA_PATH: &str = "/etc/sandbox-egress-proxy-ca/ca.pem";
 
 /// Executable the egress sidecar runs after dropping privileges.

@@ -14,8 +14,10 @@ use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
+mod agents;
 mod collaboration;
 mod connector_sources;
+mod constants;
 mod enqueue;
 mod gateway_ingress;
 mod github_automation;
@@ -79,6 +81,9 @@ fn invalid(message: impl ToString) -> ConnectError {
 fn can_read_board_itself(board: &b::Board, access: &b::AccessContext) -> bool {
     board.resolve_board(access).permissions.contains(&b::Permission::Read)
 }
+fn can_read(board: &b::Board, access: &b::AccessContext, path: &b::ChannelPath) -> bool {
+    board.resolve(access, path).permissions.contains(&b::Permission::Read)
+}
 /// The channels the caller can read.
 fn readable_channels<'a>(
     board: &'a b::Board,
@@ -87,7 +92,7 @@ fn readable_channels<'a>(
     board
         .channels()
         .iter()
-        .filter(move |path| board.resolve(access, path).permissions.contains(&b::Permission::Read))
+        .filter(move |path| can_read(board, access, path))
 }
 fn missing(message: &'static str) -> ConnectError {
     ConnectError::new(ErrorCode::NotFound, message)
@@ -925,14 +930,14 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
     };
     match input.event {
         FeedPayload::Artifact {
-            issue,
+            issue_id,
             channel,
             number,
             revision,
             kind,
         } => {
-            out.thread_id = b::issue_thread_id(&issue);
-            out.issue_id = Some(issue);
+            out.thread_id = b::issue_thread_id(&issue_id);
+            out.issue_id = Some(issue_id);
             out.channel = Some(channel.into());
             out.artifact_number = Some(number);
             out.artifact_revision = Some(revision);
@@ -941,8 +946,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
         FeedPayload::DuplicateRelationship {
             thread,
             channel,
-            source,
-            canonical,
+            source_issue_id,
+            canonical_issue_id,
             kind,
         } => {
             out.kind = kind;
@@ -950,8 +955,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.thread_id = Some(thread);
             out.channel = Some(channel.into());
             out.relationship = Some(api::IssueRelationshipEvent {
-                issue_id: source,
-                related_issue_id: canonical,
+                issue_id: source_issue_id,
+                related_issue_id: canonical_issue_id,
                 ..Default::default()
             })
             .into();
@@ -969,7 +974,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             };
             out.kind = change.kind().into();
             if let Some(board_domain::issue_relationships::RelationshipEventCase::ChildPlaced(event)) = change.event {
-                detail.before = event.before;
+                detail.before_issue_id = event.before_issue_id;
                 detail.previous_parent_issue_id = event.previous_parent_issue_id;
             }
             out.relationship = Some(detail).into();
@@ -1735,7 +1740,7 @@ impl Gateway {
             .claim_next_checked(&p.board_id, &req, || async {
                 let refreshed = self.caller(&ctx, &p.board_id).await?;
                 anyhow::ensure!(refreshed.actor() == req.actor, denied());
-                Ok(refreshed.access)
+                Ok(refreshed)
             })
             .await
             .map_err(service_error)?

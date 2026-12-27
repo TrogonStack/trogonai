@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use trogon_sandbox_protocol::TerminalReplayRing;
 
-use russh::keys::PublicKey;
+use russh::keys::PublicKeyOrCertificate;
 use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -293,7 +293,7 @@ struct AcceptAnyKey;
 impl russh::client::Handler for AcceptAnyKey {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, _key: &PublicKey) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, _key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         Ok(true)
     }
 }

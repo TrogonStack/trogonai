@@ -1,3 +1,4 @@
+use std::io;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,6 +50,37 @@ fn write_read_and_exists_roundtrip() {
         fs.read_to_string(&path).expect("read should succeed"),
         r#"{"port":8080}"#
     );
+
+    cleanup(&dir);
+}
+
+#[test]
+fn bounded_read_rejects_content_over_the_limit() {
+    let fs = SystemFs;
+    let dir = test_path("bounded_read");
+    let path = dir.join("content.txt");
+    cleanup(&dir);
+
+    std::fs::create_dir_all(&dir).expect("test dir should be created");
+    std::fs::write(&path, "12345").expect("test file should be created");
+
+    let error = fs.read_to_string_limited(&path, 4).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+
+    cleanup(&dir);
+}
+
+#[test]
+fn bounded_read_accepts_content_at_the_limit() {
+    let fs = SystemFs;
+    let dir = test_path("bounded_read_at_limit");
+    let path = dir.join("content.txt");
+    cleanup(&dir);
+
+    std::fs::create_dir_all(&dir).expect("test dir should be created");
+    std::fs::write(&path, "1234").expect("test file should be created");
+
+    assert_eq!(fs.read_to_string_limited(&path, 4).unwrap(), "1234");
 
     cleanup(&dir);
 }

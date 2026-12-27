@@ -1,9 +1,9 @@
+pub(in crate::provider_connection::validation::session::tests::managed) mod disconnect;
 mod host;
 pub(in crate::provider_connection::validation::session::tests::managed) mod turn;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::http::Uri;
 use buffa::Message as _;
 use futures_util::StreamExt;
 use tokio::{io::AsyncWriteExt, time::timeout};
@@ -20,10 +20,7 @@ use super::super::super::history::{SESSION_STREAM, sealing_authority};
 use super::*;
 use crate::provider_connection::{
     transport::{ProviderTransport, tests::read_request},
-    validation::{
-        constants::OPENAI_RESPONSES_URI,
-        issuer::tests::{BEDROCK_HOST, local_tls_fixture},
-    },
+    validation::issuer::tests::local_tls_fixture,
 };
 
 struct Admission(AtomicUsize);
@@ -33,6 +30,19 @@ impl ProviderAdmission for Admission {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// Fill the Session stream so reads still succeed and the next append is refused.
+async fn set_session_full(session: &ManagedSession, full: bool) {
+    let mut stream = session.js.get_stream(SESSION_STREAM).await.unwrap();
+    let info = stream.info().await.unwrap();
+    let mut config = info.config.clone();
+    config.max_messages = if full {
+        info.state.messages.try_into().unwrap()
+    } else {
+        1024
+    };
+    session.js.update_stream(config).await.unwrap();
 }
 
 struct Refuse;
@@ -79,20 +89,8 @@ pub(super) async fn check_backend(
         )
     };
     let grant = issue().await;
-    let converse = policy.model == bedrock::MODEL;
-    let (model, host, uri) = if converse {
-        (
-            format!("bedrock/{}", bedrock::MODEL),
-            BEDROCK_HOST,
-            Uri::from_static("https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/converse"),
-        )
-    } else {
-        (
-            "openai/gpt-4.1-2025-04-14".into(),
-            "api.openai.com",
-            Uri::from_static(OPENAI_RESPONSES_URI),
-        )
-    };
+    let row = ProviderWire::for_driver(&policy.driver);
+    let (model, host, uri) = (row.model_name(), row.host(), row.uri());
     let prompt = || prompt(ModelId::new(&model).unwrap());
     // Journal writes must remain available while Session sealing is paused.
     let authority = Arc::new(sealing_authority(&routes.tenant, PRIMARY_COMPLETIONS_STREAM));
@@ -103,7 +101,7 @@ pub(super) async fn check_backend(
         PrimaryHostOperation {
             turn_id: turn.to_owned(),
             outcome_writer: session.history.caller.clone(),
-            installed_driver: plan::driver(&policy.model),
+            installed_driver: policy.driver.clone(),
             supervisor: session.supervisor.clone(),
             audience: policy.audience.clone(),
             custody: custody.client(),
@@ -168,10 +166,11 @@ pub(super) async fn check_backend(
         evidence().await.assistant_outcome(&cancelled.to_string()),
         Some(AssistantOutcome::Failed)
     );
-    let request = bedrock::request_body("hello", 4096).unwrap();
+    // The recorded prompt, so only the cancellation can refuse it.
+    let request = row.body("test");
     let cancelled_request = PrimaryInvocation {
         id: cancelled,
-        body: if converse { &request } else { invocation().body },
+        body: &request,
     };
     let proof = session
         .supervisor
@@ -251,32 +250,8 @@ pub(super) async fn check_backend(
         let upstream = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut stream = acceptor.accept(socket).await.unwrap();
-            let expected = if converse {
-                serde_json::json!({"messages":[{"role":"user","content":[{"text":"hello"}]}],"inferenceConfig":{"maxTokens":4096}})
-            } else {
-                serde_json::json!({"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello","store":false,"max_output_tokens":4096})
-            };
-            let (headers, body) = read_request(&mut stream, serde_json::to_vec(&expected).unwrap().len()).await;
-            if converse {
-                assert!(headers.starts_with(b"POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
-                let headers = std::str::from_utf8(&headers).unwrap();
-                assert!(
-                    headers
-                        .lines()
-                        .any(|line| line.eq_ignore_ascii_case("accept: application/json"))
-                );
-                assert!(
-                    headers
-                        .lines()
-                        .any(|line| line.split_once(':').is_some_and(|(name, value)| name
-                            .eq_ignore_ascii_case("authorization")
-                            && value
-                                .trim()
-                                .strip_prefix("Bearer ")
-                                .is_some_and(|bearer| custody.matches(bearer))))
-                );
-            }
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), expected);
+            let (headers, body) = read_request(&mut stream, row.body("hello").len()).await;
+            row.assert_request(&headers, &body, "hello", custody);
             if interrupted {
                 if turn == "host-withdraw" {
                     lease.revoke();
@@ -287,35 +262,8 @@ pub(super) async fn check_backend(
                 stopped.notified().await;
                 return;
             }
-            let (media, wire) = if converse {
-                let tokens = if suffix.is_empty() { 1 } else { 4096 };
-                let response = serde_json::json!({
-                    "output":{"message":{"role":"assistant","content":[{"text":format!("hi{suffix}")}]}},
-                    "stopReason":"end_turn","usage":{"inputTokens":3,"outputTokens":tokens,"totalTokens":tokens + 3}
-                });
-                ("application/json", response.to_string())
-            } else {
-                let mut wire = String::from("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n");
-                if !suffix.is_empty() {
-                    let event = serde_json::json!({"type":"response.output_text.delta","delta":suffix});
-                    wire.push_str(&format!("data: {event}\n\n"));
-                }
-                let terminal = serde_json::json!({
-                    "type":"response.completed",
-                    "response":{
-                        "status":"completed",
-                        "usage":{"input_tokens":3,"output_tokens":if suffix.is_empty() {1} else {4096}},
-                        "model":"gpt-4.1-2025-04-14"
-                    }
-                });
-                wire.push_str(&format!("data: {terminal}\n\n"));
-                ("text/event-stream", wire)
-            };
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {}\r\n\r\n{wire}",
-                wire.len()
-            );
-            stream.write_all(reply.as_bytes()).await.unwrap();
+            let tokens = if suffix.is_empty() { 1 } else { 4096 };
+            stream.write_all(&row.reply(&suffix, tokens)).await.unwrap();
             stream.shutdown().await.unwrap();
         };
         if turn == "host" || interrupted {
@@ -356,8 +304,12 @@ pub(super) async fn check_backend(
         .await
         .unwrap();
         let mut events = events.unwrap();
-        if !(converse && turn == "oversize") {
-            let expected = if converse { format!("hi{suffix}") } else { "hi".into() };
+        if row.streams() || turn != "oversize" {
+            let expected = if row.streams() {
+                "hi".into()
+            } else {
+                format!("hi{suffix}")
+            };
             assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == expected));
         }
         assert!(matches!(
@@ -381,7 +333,17 @@ pub(super) async fn check_backend(
                 events.next().await,
                 Some(Err(ProviderError::OutcomeUnknown(_)))
             ));
-        } else if matches!(turn, "recover" | "restart") {
+        } else if turn == "recover" {
+            // Access is confirmed and the reply is sealed, but the Session refuses the append.
+            set_session_full(session, true).await;
+            assert!(matches!(
+                events.next().await,
+                Some(Err(ProviderError::OutcomeUnknown(_)))
+            ));
+            set_session_full(session, false).await;
+            assert_eq!(evidence().await.assistant_outcome(&id.to_string()), None);
+        } else if turn == "restart" {
+            // Access cannot be read at all, so the reply is only sealed.
             session.history.set_sealing_admission(TestAdmission::Paused);
             assert!(matches!(
                 events.next().await,
@@ -390,7 +352,7 @@ pub(super) async fn check_backend(
             session.history.set_sealing_admission(TestAdmission::Enabled);
             assert_eq!(evidence().await.assistant_outcome(&id.to_string()), None);
         } else {
-            if !converse {
+            if row.streams() {
                 assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == suffix));
             }
             assert!(
@@ -466,7 +428,7 @@ pub(super) async fn check_backend(
         }
         assert_eq!(custody.audit.releases().len(), before + 1);
     }
-    if converse {
+    if row.0 != Endpoint::OpenAi {
         turn::check(session, routes, policy, custody).await;
     }
 }

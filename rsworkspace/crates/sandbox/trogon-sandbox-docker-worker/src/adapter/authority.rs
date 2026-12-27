@@ -123,7 +123,7 @@ impl DockerWorkerProvider {
     }
 
     pub async fn authority_purge<F, Fut>(
-        &self,
+        self: &Arc<Self>,
         expected: &trogon_sandbox_protocol::HeldLease,
         finish: F,
     ) -> Result<trogon_sandbox_protocol::PurgeOutcome, AuthorityHostError>
@@ -144,7 +144,7 @@ impl DockerWorkerProvider {
                 identity: identity.clone(),
                 intent: trogon_sandbox_contract::CancelIntent::Purge,
             };
-            return match self.cleanup_targeted(&request, &tenant).await {
+            return match DockerWorkerProvider::cleanup_targeted(self, &request, &tenant).await {
                 trogon_sandbox_contract::ProviderCleanupResponse::Cleaned {
                     identity: cleaned,
                     intent: trogon_sandbox_contract::CancelIntent::Purge,

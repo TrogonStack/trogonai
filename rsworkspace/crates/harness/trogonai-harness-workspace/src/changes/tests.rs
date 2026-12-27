@@ -652,3 +652,346 @@ fn a_move_over_a_file_nobody_captured_is_taken_back_and_says_what_is_missing() {
     assert_eq!(contents(&files, "/w/old.txt").as_deref(), Some("moved"));
     assert!(tracker.is_empty(), "no later attempt could do better");
 }
+
+#[test]
+fn an_observed_write_is_taken_back_while_the_file_still_holds_what_it_wrote() {
+    let files = MemoryFileSystem::new().with_file("/w/note.txt", "agent");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"original".to_vec()),
+        },
+        &files,
+    ));
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("a restore"),
+        Undone::Restored(PathBuf::from("/w/note.txt"))
+    );
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("original"));
+}
+
+#[test]
+fn an_observed_write_leaves_a_later_user_edit_alone() {
+    let files = MemoryFileSystem::new().with_file("/w/note.txt", "agent");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"original".to_vec()),
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/note.txt"), b"user edit")).expect("a user edit");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::ChangedSince(path)) if path == Path::new("/w/note.txt")),
+        "{refused:?}"
+    );
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("user edit"));
+    assert_eq!(
+        tracker.len(),
+        1,
+        "the blocked record stays until the caller discards it"
+    );
+
+    assert!(tracker.discard_last().is_some());
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("nothing left"),
+        Undone::Nothing
+    );
+}
+
+#[test]
+fn an_observed_delete_leaves_a_file_created_since_alone() {
+    let files = MemoryFileSystem::new().with_directory("/w");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Deleted {
+            path: PathBuf::from("/w/deleted.txt"),
+            previous: Preimage::Contents(b"old".to_vec()),
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/deleted.txt"), b"new user file")).expect("a later create");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::ChangedSince(path)) if path == Path::new("/w/deleted.txt")),
+        "{refused:?}"
+    );
+    assert_eq!(contents(&files, "/w/deleted.txt").as_deref(), Some("new user file"));
+    assert_eq!(tracker.len(), 1);
+}
+
+#[test]
+fn an_observed_rename_leaves_a_new_entry_at_the_old_name_alone() {
+    let files = MemoryFileSystem::new().with_file("/w/new.txt", "moved");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved: block_on(MovedEntry::capture(&files, Path::new("/w/new.txt"))),
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/old.txt"), b"user created")).expect("a later create");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::ChangedSince(path)) if path == Path::new("/w/old.txt")),
+        "{refused:?}"
+    );
+    assert_eq!(contents(&files, "/w/old.txt").as_deref(), Some("user created"));
+    assert_eq!(contents(&files, "/w/new.txt").as_deref(), Some("moved"));
+    assert_eq!(tracker.len(), 1);
+}
+
+#[test]
+fn an_observed_rename_still_undoes_when_the_destination_is_unchanged() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("the unchanged rename is undoable"),
+        Undone::Restored(PathBuf::from("/w/old.txt"))
+    );
+    assert_eq!(contents(&files, "/w/old.txt").as_deref(), Some("moved"));
+    assert!(contents(&files, "/w/new.txt").is_none());
+}
+
+#[test]
+fn an_observed_rename_rejects_a_replacement_at_the_destination() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/new.txt"), b"user replacement")).expect("a replacement");
+
+    let refused = block_on(tracker.undo_last(&files));
+    assert!(matches!(refused, Err(UndoError::Replaced(path)) if path == Path::new("/w/new.txt")));
+    assert_eq!(contents(&files, "/w/new.txt").as_deref(), Some("user replacement"));
+}
+
+#[test]
+fn an_observed_rename_keeps_the_moved_entry_identity_check() {
+    let inner = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let files = Stubborn {
+        birth: FileBirth::At {
+            seconds: 1,
+            nanoseconds: 0,
+        },
+        ..Stubborn::refusing(inner.clone(), &[])
+    };
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/new.txt"), b"updated in place")).expect("an in-place edit");
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("the same moved entry is still recognised"),
+        Undone::Restored(PathBuf::from("/w/old.txt"))
+    );
+}
+
+#[test]
+fn an_observed_move_taken_half_back_is_finished_by_the_next_undo() {
+    let inner = MemoryFileSystem::new().with_file("/w/new.txt", "moved");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved: block_on(MovedEntry::capture(&inner, Path::new("/w/new.txt"))),
+            overwritten: Preimage::Contents(b"overwritten".to_vec()),
+        },
+        &inner,
+    ));
+    let files = Stubborn::refusing_writes(inner.clone(), &["/w/new.txt"]);
+
+    let refused = block_on(tracker.undo_last(&files));
+    assert!(
+        matches!(refused, Err(UndoError::Host(FsError::PermissionDenied(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(contents(&inner, "/w/old.txt").as_deref(), Some("moved"));
+    assert_eq!(contents(&inner, "/w/new.txt"), None);
+
+    files.relent();
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("the rest of the restore"),
+        Undone::Restored(PathBuf::from("/w/new.txt"))
+    );
+    assert_eq!(contents(&inner, "/w/old.txt").as_deref(), Some("moved"));
+    assert_eq!(contents(&inner, "/w/new.txt").as_deref(), Some("overwritten"));
+    assert!(tracker.is_empty());
+}
+
+#[test]
+fn an_observed_change_whose_result_was_never_read_is_not_undone() {
+    let big = vec![b'a'; MAX_CAPTURED_BYTES as usize];
+    let files = MemoryFileSystem::new().with_directory("/w");
+    block_on(files.write(Path::new("/w/big.bin"), &big)).expect("the agent's file");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/big.bin"),
+            previous: Preimage::Absent,
+        },
+        &files,
+    ));
+    let replaced = vec![b'u'; MAX_CAPTURED_BYTES as usize];
+    block_on(files.write(Path::new("/w/big.bin"), &replaced)).expect("a later user replacement");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::Unverified(path)) if path == Path::new("/w/big.bin")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        block_on(files.read(Path::new("/w/big.bin"))).expect("the user's file is still there"),
+        replaced
+    );
+    assert_eq!(
+        tracker.len(),
+        1,
+        "the blocked record stays until the caller discards it"
+    );
+}
+
+#[test]
+fn an_observed_delete_leaves_a_dangling_link_made_since_alone() {
+    let files = MemoryFileSystem::new().with_directory("/w");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Deleted {
+            path: PathBuf::from("/w/gone.txt"),
+            previous: Preimage::Contents(b"old".to_vec()),
+        },
+        &files,
+    ));
+    let files = files.with_link("/w/gone.txt", "/w/nowhere.txt");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::ChangedSince(path)) if path == Path::new("/w/gone.txt")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        block_on(files.read_link(Path::new("/w/gone.txt"))).expect("a link query"),
+        Some(PathBuf::from("/w/nowhere.txt")),
+        "the user's link is left as it was"
+    );
+    assert_eq!(
+        contents(&files, "/w/nowhere.txt"),
+        None,
+        "nothing is written through it"
+    );
+    assert_eq!(tracker.len(), 1);
+}
+
+#[test]
+fn an_observed_rename_leaves_a_dangling_link_at_the_old_name_alone() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    let files = files.with_link("/w/old.txt", "/w/nowhere.txt");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(
+        matches!(&refused, Err(UndoError::ChangedSince(path)) if path == Path::new("/w/old.txt")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        block_on(files.read_link(Path::new("/w/old.txt"))).expect("a link query"),
+        Some(PathBuf::from("/w/nowhere.txt"))
+    );
+    assert_eq!(contents(&files, "/w/new.txt").as_deref(), Some("moved"));
+}
+
+#[test]
+fn committed_writes_to_one_path_are_each_undone_in_turn() {
+    let files = MemoryFileSystem::new().with_file("/w/note.txt", "second");
+    let mut tracker = ChangeTracker::new();
+    tracker.record_committed(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"original".to_vec()),
+        },
+        ContentHash::of(b"first"),
+    );
+    tracker.record_committed(
+        at(2),
+        FileChange::Written {
+            path: PathBuf::from("/w/note.txt"),
+            previous: Preimage::Contents(b"first".to_vec()),
+        },
+        ContentHash::of(b"second"),
+    );
+
+    block_on(tracker.undo_last(&files)).expect("the second write is undone");
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("first"));
+    block_on(tracker.undo_last(&files)).expect("the first write is undone");
+    assert_eq!(contents(&files, "/w/note.txt").as_deref(), Some("original"));
+}

@@ -37,10 +37,19 @@ describe('typed ports and secrets on create', () => {
     expect(request.spec.secret_bindings).toEqual([binding]);
   });
 
-  it('leaves both fields off the wire when not given', async () => {
+  it('keeps the vault session and allowed hosts outside the workload environment', async () => {
+    const vaultBinding = { session_id: 'session-1', inject_hosts: ['api.example.com'] };
+    const request = await createdRequest({ vaultBinding, network: { allow: ['api.example.com'] } });
+    expect(request.spec.vault_binding).toEqual(vaultBinding);
+    expect(request.spec.env).toEqual({});
+    await expect(createdRequest({ vaultBinding })).rejects.toThrow(/network policy/);
+  });
+
+  it('leaves optional fields off the wire when not given', async () => {
     const request = await createdRequest({});
     expect(request.spec).not.toHaveProperty('exposed_ports');
     expect(request.spec).not.toHaveProperty('secret_bindings');
+    expect(request.spec).not.toHaveProperty('vault_binding');
   });
 
   it('overrides the fields of a spec escape hatch without mutating the caller spec', async () => {
@@ -70,6 +79,8 @@ describe('typed ports and secrets on create', () => {
     ['a bad env var name', { secrets: [{ ...binding, target: { env: '1BAD' } }] }, /secrets\.0\.target/],
     ['a relative file target', { secrets: [{ ...binding, target: { file: 'rel/path' } }] }, /secrets\.0\.target/],
     ['no inject hosts', { secrets: [{ ...binding, inject_hosts: [] }] }, /inject_hosts/],
+    ['a blank vault session', { vaultBinding: { session_id: ' ', inject_hosts: ['example.com'] } }, /session_id/],
+    ['no vault hosts', { vaultBinding: { session_id: 'session', inject_hosts: [] } }, /inject_hosts/],
     ['a bad mode', { secrets: [{ ...binding, mode: 'leak' as never }] }, /mode/],
     [
       'duplicate secret names',

@@ -713,6 +713,42 @@ async fn read_stream_reads_up_to_current_stream_tail() {
     assert_eq!(events.len(), 3);
 }
 
+/// Servers cap the consumers of a stream, so reads that follow each other must not pile them up.
+#[tokio::test]
+async fn replays_leave_no_consumer_behind() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let mut stream = js
+        .create_stream(jetstream::stream::Config {
+            name: "REPLAY_CONSUMERS".to_string(),
+            subjects: vec!["replay.consumers.>".to_string()],
+            allow_atomic_publish: true,
+            ..Default::default()
+        })
+        .await
+        .expect("create stream");
+    append_stream(
+        &js,
+        make_subject("replay.consumers.alpha"),
+        None,
+        &[make_event(0, b"event-0"), make_event(1, b"event-1")],
+    )
+    .await
+    .expect("publish events");
+
+    for _ in 0..5 {
+        assert_eq!(read_stream(&stream, 1).await.expect("replay").len(), 2);
+    }
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.info().await.expect("stream info").state.consumer_count > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a finished replay deletes its consumer");
+}
+
 #[tokio::test]
 async fn read_stream_range_propagates_fatal_errors_without_retrying() {
     let server = JetStreamTestServer::start().await;

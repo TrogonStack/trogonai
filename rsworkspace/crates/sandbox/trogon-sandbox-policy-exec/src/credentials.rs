@@ -299,6 +299,7 @@ impl PreparedCredentials {
         command_env: &[(String, String)],
         network: &NetworkPolicy,
     ) -> Result<Self, RuntimeError> {
+        RuntimeError::refuse_vault_binding(command_env)?;
         let (bindings, pairs, sigv4, plaintext_inject) = match own {
             Some(own) => (
                 own.rules.bindings.as_slice(),

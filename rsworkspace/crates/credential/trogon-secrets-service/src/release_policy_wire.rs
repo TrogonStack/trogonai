@@ -33,18 +33,27 @@ pub(crate) struct ReleasePolicyWire {
 }
 
 impl ReleasePolicyWire {
-    pub(crate) fn for_static_bearer(key: &CredentialKey, host: &str, runtime_services: Vec<String>) -> Self {
+    pub(crate) fn for_static_header(
+        key: &CredentialKey,
+        host: &str,
+        runtime_services: Vec<String>,
+        header: &str,
+    ) -> Self {
         Self {
             static_secret: true,
             owner_id: key.owner_id().as_str().to_owned(),
             credential_id: key.credential_id().to_string(),
             runtime_services,
             hosts: vec![host.to_owned()],
-            headers: vec!["authorization".to_owned()],
+            headers: vec![header.to_owned()],
             query_parameters: vec![],
             body_fields: vec![],
             cache_ttl_secs: None,
         }
+    }
+
+    pub(crate) fn for_static_bearer(key: &CredentialKey, host: &str, runtime_services: Vec<String>) -> Self {
+        Self::for_static_header(key, host, runtime_services, "authorization")
     }
 
     /// The credential this entry is for, with its policy.

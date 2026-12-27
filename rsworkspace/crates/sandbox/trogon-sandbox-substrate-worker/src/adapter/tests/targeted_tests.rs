@@ -616,3 +616,29 @@ async fn recovery_adopts_a_named_disposable_lease_as_disposable() -> TestResult 
     assert_eq!(control.delete_count(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_targeted_vault_binding_dispatch_is_refused_before_it_is_recorded() -> TestResult {
+    let Rig {
+        lease_id,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
+    let mut payload = serde_json::to_value(dispatch(&provider, &lease_id, None, false)?)?;
+    payload["request"]["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    payload["request"]["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
+    let payload: ProviderDispatchPayload = serde_json::from_value(payload)?;
+
+    let result = provider.lease_dispatch(&payload).await;
+
+    assert!(matches!(
+        result,
+        Err(SubstrateDispatchError::Provider(
+            SubstrateError::VaultBindingUnsupported(_)
+        ))
+    ));
+    assert_eq!(provider.current_lease_count().await, 0);
+    Ok(())
+}

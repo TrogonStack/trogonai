@@ -402,14 +402,15 @@ async fn a_deleted_issue_cannot_leave_a_due_snooze_that_breaks_queue_reads() -> 
     let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
     let submitted = intake(&store, BOARD, &reviewers, "Orphan snooze", "orphan-snooze").await?;
     let entry = submitted.triage_entry.clone().unwrap();
+    let until = now_ms() + 2_000;
     let snoozed = store
-        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, now_ms() + 40)
+        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, until)
         .await?;
     let issue = store.get_issue(BOARD, &owner(), &submitted.issue.id).await?;
     store
         .delete_issue(BOARD, &owner(), &submitted.issue.id, issue.revision)
         .await?;
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    tokio::time::sleep(Duration::from_millis((until + 1).saturating_sub(now_ms()))).await;
 
     assert!(
         store

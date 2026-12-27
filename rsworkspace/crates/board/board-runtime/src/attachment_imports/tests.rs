@@ -44,7 +44,7 @@ use uuid::Uuid;
 use super::client::{
     ConnectionResolver, FileImportClient, FilesStatusError, NatsFileImportClient, is_terminal_failure,
 };
-use super::constants::{BOARD_TRIGGER_CONSUMER, FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
+use super::constants::{BOARD_TRIGGER_CONSUMER, EVENT_POLL, FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
 use super::index::{FloorWrite, IndexKey};
 use super::{AttachmentImports, AttachmentSettle, is_decisive, provider_source};
 use crate::Store;
@@ -436,7 +436,7 @@ fn availability(attachment: &Attachment) -> AttachmentAvailability {
 }
 
 async fn drain_triggers(imports: &AttachmentImports) {
-    imports.drain_board_events().await.unwrap();
+    imports.drain_board_events(EVENT_POLL).await.unwrap();
     for board in [BOARD, OTHER_BOARD] {
         imports.gc_board(board).await.unwrap();
     }
@@ -1203,7 +1203,7 @@ async fn a_files_outcome_event_wakes_the_process_manager_without_supplying_the_o
         &requester(BOARD, ATTACHMENT),
         response(&import_id, 1, stored_status()),
     );
-    imports.wake().await.unwrap();
+    imports.wake(EVENT_POLL).await.unwrap();
     assert_eq!(
         availability(&attachment_of(
             &store.thread_state(BOARD, THREAD).await.unwrap(),

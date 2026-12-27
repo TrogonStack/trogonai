@@ -6,8 +6,7 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct CreateSchedule {
-    /// Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
-    /// bare UUID from older callers.
+    /// Object id of the schedule, `sch_<uuid>`. The scheduler refuses a bare UUID.
     ///
     /// Field 1: `schedule_id`
     #[serde(

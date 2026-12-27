@@ -8,7 +8,7 @@
 //!    durably records acceptance for the verified binding/context.
 //! 3. [`HttpAdmission`] consumes the invocation nonce and
 //!    [`JournaledHttpExecutor::execute_claimed`] performs the existing
-//!    acceptance, broker-only acquisition, revalidation, send-intent and
+//!    acceptance, optional broker acquisition, revalidation, send-intent and
 //!    single-effect path.
 //!
 //! One [`IngressBudget`] permit and one [`IngressDeadline`] cover the whole

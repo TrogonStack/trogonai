@@ -155,11 +155,168 @@ impl ::buffa::Enumeration for ContentType {
         ]
     }
 }
-/// ServiceOptions defines service-level NATS Services metadata.
-///
-/// TODO: Enable when generators need explicit service naming controls.
-/// optional string endpoint_prefix = 1;
-/// optional string name = 2;
+/// SubjectLayout derives a request subject from the original protobuf names,
+/// preserving case.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum SubjectLayout {
+    /// Keep the binding's existing subject convention.
+    SUBJECT_LAYOUT_UNSPECIFIED = 0i32,
+    /// Join the configured prefix, unqualified service name and RPC name with dots.
+    SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD = 1i32,
+    /// Join the nonempty protobuf package and RPC name with a dot.
+    /// Remap any collisions with endpoint_subjects.
+    SUBJECT_LAYOUT_PACKAGE_METHOD = 2i32,
+}
+impl SubjectLayout {
+    ///Idiomatic alias for [`Self::SUBJECT_LAYOUT_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::SUBJECT_LAYOUT_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const PrefixServiceMethod: Self = Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD;
+    ///Idiomatic alias for [`Self::SUBJECT_LAYOUT_PACKAGE_METHOD`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const PackageMethod: Self = Self::SUBJECT_LAYOUT_PACKAGE_METHOD;
+}
+impl ::core::default::Default for SubjectLayout {
+    fn default() -> Self {
+        Self::SUBJECT_LAYOUT_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for SubjectLayout {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SubjectLayout {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = SubjectLayout;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!("a string, integer, or null for ", stringify!(SubjectLayout)),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<SubjectLayout, E> {
+                <SubjectLayout as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<SubjectLayout, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <SubjectLayout as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<SubjectLayout, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <SubjectLayout as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<SubjectLayout, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SubjectLayout {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for SubjectLayout {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::SUBJECT_LAYOUT_UNSPECIFIED),
+            1i32 => {
+                ::core::option::Option::Some(Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD)
+            }
+            2i32 => ::core::option::Option::Some(Self::SUBJECT_LAYOUT_PACKAGE_METHOD),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::SUBJECT_LAYOUT_UNSPECIFIED => "SUBJECT_LAYOUT_UNSPECIFIED",
+            Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD => {
+                "SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD"
+            }
+            Self::SUBJECT_LAYOUT_PACKAGE_METHOD => "SUBJECT_LAYOUT_PACKAGE_METHOD",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "SUBJECT_LAYOUT_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::SUBJECT_LAYOUT_UNSPECIFIED)
+            }
+            "SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD" => {
+                ::core::option::Option::Some(Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD)
+            }
+            "SUBJECT_LAYOUT_PACKAGE_METHOD" => {
+                ::core::option::Option::Some(Self::SUBJECT_LAYOUT_PACKAGE_METHOD)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::SUBJECT_LAYOUT_UNSPECIFIED,
+            Self::SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD,
+            Self::SUBJECT_LAYOUT_PACKAGE_METHOD,
+        ]
+    }
+}
+/// ServiceOptions describes service discovery and the NATS RPC wire contract.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -204,6 +361,19 @@ pub struct ServiceOptions {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub content_type: ::buffa::EnumValue<ContentType>,
+    /// subject_layouts lists the allowed layouts for RPCs without explicit
+    /// endpoint_subjects. An empty list keeps the binding's convention.
+    /// Reject unknown layouts. Order has no meaning. A client must resolve one
+    /// subject before publishing. Reject ambiguous choices instead of guessing.
+    ///
+    /// Field 7: `subject_layouts`
+    #[serde(
+        rename = "subjectLayouts",
+        alias = "subject_layouts",
+        with = "::buffa::json_helpers::repeated_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
+    )]
+    pub subject_layouts: ::buffa::alloc::vec::Vec<::buffa::EnumValue<SubjectLayout>>,
 }
 impl ::core::fmt::Debug for ServiceOptions {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -212,6 +382,7 @@ impl ::core::fmt::Debug for ServiceOptions {
             .field("description", &self.description)
             .field("metadata", &self.metadata)
             .field("content_type", &self.content_type)
+            .field("subject_layouts", &self.subject_layouts)
             .finish()
     }
 }
@@ -282,6 +453,14 @@ impl ::buffa::Message for ServiceOptions {
                 size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
             }
         }
+        if !self.subject_layouts.is_empty() {
+            let payload: u64 = self
+                .subject_layouts
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -306,6 +485,17 @@ impl ::buffa::Message for ServiceOptions {
             let val = self.content_type.to_i32();
             if val != 0 {
                 ::buffa::types::put_int32_field(6u32, val, buf);
+            }
+        }
+        if !self.subject_layouts.is_empty() {
+            let payload: u64 = self
+                .subject_layouts
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(7u32, payload, buf);
+            for v in &self.subject_layouts {
+                ::buffa::types::encode_int32(v.to_i32(), buf);
             }
         }
     }
@@ -362,6 +552,44 @@ impl ::buffa::Message for ServiceOptions {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            7u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let len = ::buffa::encoding::decode_varint(buf)?;
+                    let len = usize::try_from(len)
+                        .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                    if buf.remaining() < len {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                    self.subject_layouts.reserve(len);
+                    let mut limited = buf.take(len);
+                    while limited.has_remaining() {
+                        self.subject_layouts
+                            .push(
+                                ::buffa::EnumValue::from(
+                                    ::buffa::types::decode_int32_packed(&mut limited)?,
+                                ),
+                            );
+                    }
+                    let leftover = limited.remaining();
+                    if leftover > 0 {
+                        limited.advance(leftover);
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    self.subject_layouts
+                        .push(
+                            ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                        );
+                } else {
+                    return ::core::result::Result::Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -373,6 +601,7 @@ impl ::buffa::Message for ServiceOptions {
         self.description = ::core::option::Option::None;
         self.metadata.clear();
         self.content_type = ::buffa::EnumValue::from(0);
+        self.subject_layouts.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ServiceOptions {
@@ -395,15 +624,24 @@ pub const __SERVICE_OPTIONS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::b
     from_json: ::buffa::type_registry::any_from_json::<ServiceOptions>,
     is_wkt: false,
 };
-/// MethodOptions defines method-level NATS endpoint metadata.
-///
-/// TODO: Enable when generators need explicit endpoint naming controls.
-/// optional string endpoint_name = 1;
-/// optional string endpoint_subject = 2;
+/// MethodOptions describes endpoint routing and discovery.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct MethodOptions {
+    /// endpoint_subjects replaces all derived subjects for this RPC when nonempty.
+    /// Each entry must be a concrete, nonempty publishable subject. An empty list
+    /// inherits subject_layouts. Order has no meaning. A client must select one
+    /// subject or reject the call. Never publish to every entry.
+    ///
+    /// Field 2: `endpoint_subjects`
+    #[serde(
+        rename = "endpointSubjects",
+        alias = "endpoint_subjects",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub endpoint_subjects: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
     /// metadata is copied into endpoint discovery metadata.
     ///
     /// Field 3: `metadata`
@@ -419,7 +657,10 @@ pub struct MethodOptions {
 }
 impl ::core::fmt::Debug for MethodOptions {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("MethodOptions").field("metadata", &self.metadata).finish()
+        f.debug_struct("MethodOptions")
+            .field("endpoint_subjects", &self.endpoint_subjects)
+            .field("metadata", &self.metadata)
+            .finish()
     }
 }
 impl MethodOptions {
@@ -449,6 +690,9 @@ impl ::buffa::Message for MethodOptions {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
+        for v in &self.endpoint_subjects {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         size
             += ::buffa::map_codec::field_len::<
                 ::buffa::map_codec::Str,
@@ -464,6 +708,9 @@ impl ::buffa::Message for MethodOptions {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
+        for v in &self.endpoint_subjects {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
         ::buffa::map_codec::write_field::<
             ::buffa::map_codec::Str,
             ::buffa::map_codec::Str,
@@ -481,6 +728,17 @@ impl ::buffa::Message for MethodOptions {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         match tag.field_number() {
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.endpoint_subjects.push(__elem);
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -499,6 +757,7 @@ impl ::buffa::Message for MethodOptions {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
+        self.endpoint_subjects.clear();
         self.metadata.clear();
     }
 }

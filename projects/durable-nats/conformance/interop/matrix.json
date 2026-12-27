@@ -29,6 +29,13 @@
     },
     "durableActors": {
       "capability": "object.invoke.v1",
+      "coordination": {
+        "capability": "object.coordination.v1",
+        "scenarios": ["ordered-steering", "retry-after-checkpoint", "inspect-child-wait", "steer-while-suspended", "wake-parent", "retry-after-completion", "inspect-lease-loss"],
+        "expectedSequences": [1, 2, 3],
+        "expectedChildResult": 2,
+        "expectedParentAttempt": 1
+      },
       "identity": ["origin", "name", "key", "invocationId"],
       "rotation": ["rust", "python", "typescript", "elixir"],
       "roles": ["caller", "worker", "replacement", "observer"],

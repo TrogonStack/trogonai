@@ -644,18 +644,26 @@ pub mod relationship_event {
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Relocated {
-    /// Field 1: `previous`
-    #[serde(rename = "previous", with = "::buffa::json_helpers::proto_string")]
-    pub previous: ::buffa::alloc::string::String,
-    /// Field 2: `current`
-    #[serde(rename = "current", with = "::buffa::json_helpers::proto_string")]
-    pub current: ::buffa::alloc::string::String,
+    /// Field 1: `previous_issue_id`
+    #[serde(
+        rename = "previousIssueId",
+        alias = "previous_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub previous_issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `current_issue_id`
+    #[serde(
+        rename = "currentIssueId",
+        alias = "current_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub current_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for Relocated {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Relocated")
-            .field("previous", &self.previous)
-            .field("current", &self.current)
+            .field("previous_issue_id", &self.previous_issue_id)
+            .field("current_issue_id", &self.current_issue_id)
             .finish()
     }
 }
@@ -686,8 +694,9 @@ impl ::buffa::Message for Relocated {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.previous) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.current) as u64;
+        size
+            += 1u64 + ::buffa::types::string_encoded_len(&self.previous_issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.current_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -697,8 +706,8 @@ impl ::buffa::Message for Relocated {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.previous, buf);
-        ::buffa::types::put_string_field(2u32, &self.current, buf);
+        ::buffa::types::put_string_field(1u32, &self.previous_issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.current_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -716,14 +725,14 @@ impl ::buffa::Message for Relocated {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.previous, buf)?;
+                ::buffa::types::merge_string(&mut self.previous_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.current, buf)?;
+                ::buffa::types::merge_string(&mut self.current_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -732,8 +741,8 @@ impl ::buffa::Message for Relocated {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.previous.clear();
-        self.current.clear();
+        self.previous_issue_id.clear();
+        self.current_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Relocated {
@@ -760,18 +769,26 @@ pub const __RELOCATED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct RelatedAdded {
-    /// Field 1: `issue`
-    #[serde(rename = "issue", with = "::buffa::json_helpers::proto_string")]
-    pub issue: ::buffa::alloc::string::String,
-    /// Field 2: `other`
-    #[serde(rename = "other", with = "::buffa::json_helpers::proto_string")]
-    pub other: ::buffa::alloc::string::String,
+    /// Field 1: `issue_id`
+    #[serde(
+        rename = "issueId",
+        alias = "issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `other_issue_id`
+    #[serde(
+        rename = "otherIssueId",
+        alias = "other_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub other_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for RelatedAdded {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RelatedAdded")
-            .field("issue", &self.issue)
-            .field("other", &self.other)
+            .field("issue_id", &self.issue_id)
+            .field("other_issue_id", &self.other_issue_id)
             .finish()
     }
 }
@@ -802,8 +819,8 @@ impl ::buffa::Message for RelatedAdded {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.other) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.other_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -813,8 +830,8 @@ impl ::buffa::Message for RelatedAdded {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.issue, buf);
-        ::buffa::types::put_string_field(2u32, &self.other, buf);
+        ::buffa::types::put_string_field(1u32, &self.issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.other_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -832,14 +849,14 @@ impl ::buffa::Message for RelatedAdded {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.issue, buf)?;
+                ::buffa::types::merge_string(&mut self.issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.other, buf)?;
+                ::buffa::types::merge_string(&mut self.other_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -848,8 +865,8 @@ impl ::buffa::Message for RelatedAdded {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.issue.clear();
-        self.other.clear();
+        self.issue_id.clear();
+        self.other_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RelatedAdded {
@@ -876,18 +893,26 @@ pub const __RELATED_ADDED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct RelatedRemoved {
-    /// Field 1: `issue`
-    #[serde(rename = "issue", with = "::buffa::json_helpers::proto_string")]
-    pub issue: ::buffa::alloc::string::String,
-    /// Field 2: `other`
-    #[serde(rename = "other", with = "::buffa::json_helpers::proto_string")]
-    pub other: ::buffa::alloc::string::String,
+    /// Field 1: `issue_id`
+    #[serde(
+        rename = "issueId",
+        alias = "issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `other_issue_id`
+    #[serde(
+        rename = "otherIssueId",
+        alias = "other_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub other_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for RelatedRemoved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RelatedRemoved")
-            .field("issue", &self.issue)
-            .field("other", &self.other)
+            .field("issue_id", &self.issue_id)
+            .field("other_issue_id", &self.other_issue_id)
             .finish()
     }
 }
@@ -918,8 +943,8 @@ impl ::buffa::Message for RelatedRemoved {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.other) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.other_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -929,8 +954,8 @@ impl ::buffa::Message for RelatedRemoved {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.issue, buf);
-        ::buffa::types::put_string_field(2u32, &self.other, buf);
+        ::buffa::types::put_string_field(1u32, &self.issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.other_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -948,14 +973,14 @@ impl ::buffa::Message for RelatedRemoved {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.issue, buf)?;
+                ::buffa::types::merge_string(&mut self.issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.other, buf)?;
+                ::buffa::types::merge_string(&mut self.other_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -964,8 +989,8 @@ impl ::buffa::Message for RelatedRemoved {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.issue.clear();
-        self.other.clear();
+        self.issue_id.clear();
+        self.other_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RelatedRemoved {
@@ -992,9 +1017,13 @@ pub const __RELATED_REMOVED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::b
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ChildPlaced {
-    /// Field 1: `child`
-    #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
-    pub child: ::buffa::alloc::string::String,
+    /// Field 1: `child_issue_id`
+    #[serde(
+        rename = "childIssueId",
+        alias = "child_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub child_issue_id: ::buffa::alloc::string::String,
     /// Field 2: `parent_issue_id`
     #[serde(
         rename = "parentIssueId",
@@ -1002,9 +1031,13 @@ pub struct ChildPlaced {
         with = "::buffa::json_helpers::proto_string"
     )]
     pub parent_issue_id: ::buffa::alloc::string::String,
-    /// Field 3: `before`
-    #[serde(rename = "before", skip_serializing_if = "::core::option::Option::is_none")]
-    pub before: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 3: `before_issue_id`
+    #[serde(
+        rename = "beforeIssueId",
+        alias = "before_issue_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub before_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
     /// Field 4: `previous_parent_issue_id`
     #[serde(
         rename = "previousParentIssueId",
@@ -1016,9 +1049,9 @@ pub struct ChildPlaced {
 impl ::core::fmt::Debug for ChildPlaced {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildPlaced")
-            .field("child", &self.child)
+            .field("child_issue_id", &self.child_issue_id)
             .field("parent_issue_id", &self.parent_issue_id)
-            .field("before", &self.before)
+            .field("before_issue_id", &self.before_issue_id)
             .field("previous_parent_issue_id", &self.previous_parent_issue_id)
             .finish()
     }
@@ -1033,12 +1066,12 @@ impl ChildPlaced {
 impl ChildPlaced {
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::before`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_before(
+    ///Sets [`Self::before_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_before_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.before = Some(value.into());
+        self.before_issue_id = Some(value.into());
         self
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
@@ -1072,9 +1105,9 @@ impl ::buffa::Message for ChildPlaced {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.child_issue_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
-        if let Some(ref v) = self.before {
+        if let Some(ref v) = self.before_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         if let Some(ref v) = self.previous_parent_issue_id {
@@ -1089,9 +1122,9 @@ impl ::buffa::Message for ChildPlaced {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.child, buf);
+        ::buffa::types::put_string_field(1u32, &self.child_issue_id, buf);
         ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
-        if let Some(ref v) = self.before {
+        if let Some(ref v) = self.before_issue_id {
             ::buffa::types::put_string_field(3u32, v, buf);
         }
         if let Some(ref v) = self.previous_parent_issue_id {
@@ -1114,7 +1147,7 @@ impl ::buffa::Message for ChildPlaced {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.child, buf)?;
+                ::buffa::types::merge_string(&mut self.child_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1129,7 +1162,9 @@ impl ::buffa::Message for ChildPlaced {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::types::merge_string(
-                    self.before.get_or_insert_with(::buffa::alloc::string::String::new),
+                    self
+                        .before_issue_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
             }
@@ -1152,9 +1187,9 @@ impl ::buffa::Message for ChildPlaced {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.child.clear();
+        self.child_issue_id.clear();
         self.parent_issue_id.clear();
-        self.before = ::core::option::Option::None;
+        self.before_issue_id = ::core::option::Option::None;
         self.previous_parent_issue_id = ::core::option::Option::None;
     }
 }
@@ -1182,9 +1217,13 @@ pub const __CHILD_PLACED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buff
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ChildRemoved {
-    /// Field 1: `child`
-    #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
-    pub child: ::buffa::alloc::string::String,
+    /// Field 1: `child_issue_id`
+    #[serde(
+        rename = "childIssueId",
+        alias = "child_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub child_issue_id: ::buffa::alloc::string::String,
     /// Field 2: `parent_issue_id`
     #[serde(
         rename = "parentIssueId",
@@ -1196,7 +1235,7 @@ pub struct ChildRemoved {
 impl ::core::fmt::Debug for ChildRemoved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildRemoved")
-            .field("child", &self.child)
+            .field("child_issue_id", &self.child_issue_id)
             .field("parent_issue_id", &self.parent_issue_id)
             .finish()
     }
@@ -1228,7 +1267,7 @@ impl ::buffa::Message for ChildRemoved {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.child_issue_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
@@ -1239,7 +1278,7 @@ impl ::buffa::Message for ChildRemoved {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.child, buf);
+        ::buffa::types::put_string_field(1u32, &self.child_issue_id, buf);
         ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
     }
     fn merge_field(
@@ -1258,7 +1297,7 @@ impl ::buffa::Message for ChildRemoved {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.child, buf)?;
+                ::buffa::types::merge_string(&mut self.child_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1274,7 +1313,7 @@ impl ::buffa::Message for ChildRemoved {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.child.clear();
+        self.child_issue_id.clear();
         self.parent_issue_id.clear();
     }
 }
@@ -1302,18 +1341,26 @@ pub const __CHILD_REMOVED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct DependencyAdded {
-    /// Field 1: `blocked`
-    #[serde(rename = "blocked", with = "::buffa::json_helpers::proto_string")]
-    pub blocked: ::buffa::alloc::string::String,
-    /// Field 2: `blocker`
-    #[serde(rename = "blocker", with = "::buffa::json_helpers::proto_string")]
-    pub blocker: ::buffa::alloc::string::String,
+    /// Field 1: `blocked_issue_id`
+    #[serde(
+        rename = "blockedIssueId",
+        alias = "blocked_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub blocked_issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `blocker_issue_id`
+    #[serde(
+        rename = "blockerIssueId",
+        alias = "blocker_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub blocker_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for DependencyAdded {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("DependencyAdded")
-            .field("blocked", &self.blocked)
-            .field("blocker", &self.blocker)
+            .field("blocked_issue_id", &self.blocked_issue_id)
+            .field("blocker_issue_id", &self.blocker_issue_id)
             .finish()
     }
 }
@@ -1344,8 +1391,8 @@ impl ::buffa::Message for DependencyAdded {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocker) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked_issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocker_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1355,8 +1402,8 @@ impl ::buffa::Message for DependencyAdded {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.blocked, buf);
-        ::buffa::types::put_string_field(2u32, &self.blocker, buf);
+        ::buffa::types::put_string_field(1u32, &self.blocked_issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.blocker_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -1374,14 +1421,14 @@ impl ::buffa::Message for DependencyAdded {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.blocked, buf)?;
+                ::buffa::types::merge_string(&mut self.blocked_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.blocker, buf)?;
+                ::buffa::types::merge_string(&mut self.blocker_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -1390,8 +1437,8 @@ impl ::buffa::Message for DependencyAdded {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.blocked.clear();
-        self.blocker.clear();
+        self.blocked_issue_id.clear();
+        self.blocker_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for DependencyAdded {
@@ -1418,18 +1465,26 @@ pub const __DEPENDENCY_ADDED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct DependencyRemoved {
-    /// Field 1: `blocked`
-    #[serde(rename = "blocked", with = "::buffa::json_helpers::proto_string")]
-    pub blocked: ::buffa::alloc::string::String,
-    /// Field 2: `blocker`
-    #[serde(rename = "blocker", with = "::buffa::json_helpers::proto_string")]
-    pub blocker: ::buffa::alloc::string::String,
+    /// Field 1: `blocked_issue_id`
+    #[serde(
+        rename = "blockedIssueId",
+        alias = "blocked_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub blocked_issue_id: ::buffa::alloc::string::String,
+    /// Field 2: `blocker_issue_id`
+    #[serde(
+        rename = "blockerIssueId",
+        alias = "blocker_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub blocker_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for DependencyRemoved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("DependencyRemoved")
-            .field("blocked", &self.blocked)
-            .field("blocker", &self.blocker)
+            .field("blocked_issue_id", &self.blocked_issue_id)
+            .field("blocker_issue_id", &self.blocker_issue_id)
             .finish()
     }
 }
@@ -1460,8 +1515,8 @@ impl ::buffa::Message for DependencyRemoved {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocker) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocked_issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.blocker_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1471,8 +1526,8 @@ impl ::buffa::Message for DependencyRemoved {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.blocked, buf);
-        ::buffa::types::put_string_field(2u32, &self.blocker, buf);
+        ::buffa::types::put_string_field(1u32, &self.blocked_issue_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.blocker_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -1490,14 +1545,14 @@ impl ::buffa::Message for DependencyRemoved {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.blocked, buf)?;
+                ::buffa::types::merge_string(&mut self.blocked_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.blocker, buf)?;
+                ::buffa::types::merge_string(&mut self.blocker_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -1506,8 +1561,8 @@ impl ::buffa::Message for DependencyRemoved {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.blocked.clear();
-        self.blocker.clear();
+        self.blocked_issue_id.clear();
+        self.blocker_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for DependencyRemoved {
@@ -1753,40 +1808,42 @@ pub struct TransferEdgeQuarantined {
         with = "::buffa::json_helpers::proto_string"
     )]
     pub edge_kind: ::buffa::alloc::string::String,
-    /// Field 2: `from_id`
+    /// Field 2: `from_issue_id`
     #[serde(
-        rename = "fromId",
-        alias = "from_id",
+        rename = "fromIssueId",
+        alias = "from_issue_id",
         with = "::buffa::json_helpers::proto_string"
     )]
-    pub from_id: ::buffa::alloc::string::String,
-    /// Field 3: `to_id`
+    pub from_issue_id: ::buffa::alloc::string::String,
+    /// Field 3: `to_issue_id`
     #[serde(
-        rename = "toId",
-        alias = "to_id",
+        rename = "toIssueId",
+        alias = "to_issue_id",
         with = "::buffa::json_helpers::proto_string"
     )]
-    pub to_id: ::buffa::alloc::string::String,
+    pub to_issue_id: ::buffa::alloc::string::String,
     /// Field 4: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::closed_enum")]
     pub reason: transfer_edge_quarantined::Reason,
-    /// Field 5: `conflicting_path`
+    /// Field 5: `conflicting_path_issue_ids`
     #[serde(
-        rename = "conflictingPath",
-        alias = "conflicting_path",
+        rename = "conflictingPathIssueIds",
+        alias = "conflicting_path_issue_ids",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub conflicting_path: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    pub conflicting_path_issue_ids: ::buffa::alloc::vec::Vec<
+        ::buffa::alloc::string::String,
+    >,
 }
 impl ::core::fmt::Debug for TransferEdgeQuarantined {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("TransferEdgeQuarantined")
             .field("edge_kind", &self.edge_kind)
-            .field("from_id", &self.from_id)
-            .field("to_id", &self.to_id)
+            .field("from_issue_id", &self.from_issue_id)
+            .field("to_issue_id", &self.to_issue_id)
             .field("reason", &self.reason)
-            .field("conflicting_path", &self.conflicting_path)
+            .field("conflicting_path_issue_ids", &self.conflicting_path_issue_ids)
             .finish()
     }
 }
@@ -1818,13 +1875,13 @@ impl ::buffa::Message for TransferEdgeQuarantined {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.edge_kind) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.from_id) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.to_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.from_issue_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.to_issue_id) as u64;
         {
             let val = self.reason.to_i32();
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
-        for v in &self.conflicting_path {
+        for v in &self.conflicting_path_issue_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
@@ -1837,10 +1894,10 @@ impl ::buffa::Message for TransferEdgeQuarantined {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.edge_kind, buf);
-        ::buffa::types::put_string_field(2u32, &self.from_id, buf);
-        ::buffa::types::put_string_field(3u32, &self.to_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.from_issue_id, buf);
+        ::buffa::types::put_string_field(3u32, &self.to_issue_id, buf);
         ::buffa::types::put_int32_field(4u32, self.reason.to_i32(), buf);
-        for v in &self.conflicting_path {
+        for v in &self.conflicting_path_issue_ids {
             ::buffa::types::put_string_field(5u32, v, buf);
         }
     }
@@ -1867,14 +1924,14 @@ impl ::buffa::Message for TransferEdgeQuarantined {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.from_id, buf)?;
+                ::buffa::types::merge_string(&mut self.from_issue_id, buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.to_id, buf)?;
+                ::buffa::types::merge_string(&mut self.to_issue_id, buf)?;
             }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1897,7 +1954,7 @@ impl ::buffa::Message for TransferEdgeQuarantined {
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
-                self.conflicting_path.push(__elem);
+                self.conflicting_path_issue_ids.push(__elem);
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -1907,10 +1964,10 @@ impl ::buffa::Message for TransferEdgeQuarantined {
     }
     fn clear(&mut self) {
         self.edge_kind.clear();
-        self.from_id.clear();
-        self.to_id.clear();
+        self.from_issue_id.clear();
+        self.to_issue_id.clear();
         self.reason = ::core::default::Default::default();
-        self.conflicting_path.clear();
+        self.conflicting_path_issue_ids.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TransferEdgeQuarantined {

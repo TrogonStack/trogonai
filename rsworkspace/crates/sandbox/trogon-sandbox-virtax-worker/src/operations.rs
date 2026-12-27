@@ -1,9 +1,6 @@
 mod files;
 mod lifecycle;
 
-#[cfg(all(test, unix))]
-use std::os::unix::fs::PermissionsExt;
-
 use async_nats::Client;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -127,8 +124,7 @@ fn unsupported() -> LeaseError {
 fn fake_vx(script: &str) -> anyhow::Result<(tempfile::TempDir, crate::vx::Vx)> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("vx");
-    std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+    crate::test_executable::write_executable(&path, &format!("#!/bin/sh\nset -eu\n{script}\n"))?;
     Ok((
         dir,
         crate::vx::Vx::new(path, "https://api.example.com".into(), "fixture".into())?,

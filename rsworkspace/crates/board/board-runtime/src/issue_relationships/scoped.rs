@@ -27,37 +27,46 @@ fn child_placed(
     previous_parent: Option<String>,
 ) -> RelationshipEvent {
     event(E::ChildPlaced(Box::new(v1::ChildPlaced {
-        child,
+        child_issue_id: child,
         parent_issue_id: parent,
-        before,
+        before_issue_id: before,
         previous_parent_issue_id: previous_parent,
     })))
 }
 
 fn child_removed(child: String, parent: String) -> RelationshipEvent {
     event(E::ChildRemoved(Box::new(v1::ChildRemoved {
-        child,
+        child_issue_id: child,
         parent_issue_id: parent,
     })))
 }
 
 fn dependency_added(blocked: String, blocker: String) -> RelationshipEvent {
-    event(E::DependencyAdded(Box::new(v1::DependencyAdded { blocked, blocker })))
+    event(E::DependencyAdded(Box::new(v1::DependencyAdded {
+        blocked_issue_id: blocked,
+        blocker_issue_id: blocker,
+    })))
 }
 
 fn dependency_removed(blocked: String, blocker: String) -> RelationshipEvent {
     event(E::DependencyRemoved(Box::new(v1::DependencyRemoved {
-        blocked,
-        blocker,
+        blocked_issue_id: blocked,
+        blocker_issue_id: blocker,
     })))
 }
 
 fn related_added(issue: String, other: String) -> RelationshipEvent {
-    event(E::RelatedAdded(Box::new(v1::RelatedAdded { issue, other })))
+    event(E::RelatedAdded(Box::new(v1::RelatedAdded {
+        issue_id: issue,
+        other_issue_id: other,
+    })))
 }
 
 fn related_removed(issue: String, other: String) -> RelationshipEvent {
-    event(E::RelatedRemoved(Box::new(v1::RelatedRemoved { issue, other })))
+    event(E::RelatedRemoved(Box::new(v1::RelatedRemoved {
+        issue_id: issue,
+        other_issue_id: other,
+    })))
 }
 
 impl Store {

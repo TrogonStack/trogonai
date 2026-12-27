@@ -3,6 +3,7 @@ use crate::native_options_error::NativeOptionsError;
 use crate::privileged_unsupported_error::PrivilegedUnsupportedError;
 use crate::resource_unsupported_error::ResourceUnsupportedError;
 use crate::snapshot_error::SnapshotError;
+use crate::vault_binding_unsupported_error::VaultBindingUnsupportedError;
 
 /// Why a [`Provider`](crate::Provider) operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -19,6 +20,9 @@ pub enum ProviderError {
     /// The lease asked for a machine size outside what the provider advertises.
     #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),
+    /// The lease asked for an Agent Vault runtime binding on a path no egress proxy can serve.
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] VaultBindingUnsupportedError),
     /// A snapshot could not be taken.
     #[error(transparent)]
     Snapshot(#[from] SnapshotError),

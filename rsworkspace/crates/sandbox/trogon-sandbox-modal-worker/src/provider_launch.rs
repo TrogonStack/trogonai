@@ -18,6 +18,7 @@ impl ModalProvider {
     ) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&request.spec, &self.profile)?;
         reject_unsupported_guest(&request.spec, self.profile.placement.guest)?;
+        trogon_sandbox_protocol::reject_unsupported_vault_binding(&request.spec, &self.profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(&request.spec, &self.profile)?;
         self.lease_inner(request, lease_id, label)
             .await

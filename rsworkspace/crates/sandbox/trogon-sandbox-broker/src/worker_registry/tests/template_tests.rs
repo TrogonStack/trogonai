@@ -3,13 +3,14 @@ use trogon_sandbox_contract::ResourceRange;
 use super::*;
 
 /// The providers whose workers each accept one configured template.
-const TEMPLATE_PROVIDERS: [ProviderKind; 6] = [
+const TEMPLATE_PROVIDERS: [ProviderKind; 7] = [
     ProviderKind::Agent37,
     ProviderKind::Celesto,
     ProviderKind::Instabox,
     ProviderKind::Proxmox,
     ProviderKind::Space,
     ProviderKind::Virtax,
+    ProviderKind::Wasmkernel,
 ];
 const MEMORY_MIB: u32 = 1908;
 
@@ -22,7 +23,10 @@ async fn inject_worker(
     let mut beat = hb(worker_id, provider, 0, 4, Duration::ZERO)?;
     beat.profile.provider = provider;
     beat.profile.placement.template = template.map(str::to_owned);
-    if matches!(provider, ProviderKind::Celesto | ProviderKind::Virtax) {
+    if matches!(
+        provider,
+        ProviderKind::Celesto | ProviderKind::Virtax | ProviderKind::Wasmkernel
+    ) {
         beat.profile.resources.memory_mib = Some(ResourceRange::new(MEMORY_MIB, MEMORY_MIB)?);
     }
     beat.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;

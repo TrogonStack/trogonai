@@ -32,3 +32,17 @@ pub(super) const TERMINATION_SETTLE: Duration = Duration::from_secs(5);
 /// willing to be shown before a line ends is the caller's rule, not the
 /// platform's, so it is not this number.
 pub(super) const READ_CHUNK_BYTES: usize = 4096;
+
+/// The variable that marks everything a command started, where the command
+/// takes all of it along when it ends.
+///
+/// A command run by a command keeps the outer mark beside its own, so both can
+/// find what it started.
+pub(super) const COMMAND_MARK: &str = "TROGONAI_COMMAND_MARK";
+
+/// What separates an outer command's mark from the one inside it.
+pub(super) const MARK_SEPARATOR: char = ':';
+
+/// How many times what a command started is looked for before giving up on a
+/// process that starts others faster than they can be ended.
+pub(super) const MARKED_SWEEPS: usize = 8;

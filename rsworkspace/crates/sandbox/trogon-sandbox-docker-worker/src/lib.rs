@@ -31,6 +31,7 @@ pub mod registry_auth;
 pub mod rollback_state;
 pub mod snapshot;
 pub mod terminal;
+pub mod vault_binding_args;
 pub mod warm_pool;
 pub mod worker;
 #[cfg(unix)]

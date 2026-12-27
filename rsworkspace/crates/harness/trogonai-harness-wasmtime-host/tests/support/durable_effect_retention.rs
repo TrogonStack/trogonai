@@ -230,7 +230,7 @@ impl HostPolicy for EffectHost {
                     let (start, started) = std::sync::mpsc::channel();
                     *self.work.start.lock().unwrap() = Some(start);
                     let thread = std::thread::spawn(move || {
-                        if started.recv_timeout(Duration::from_secs(5)).is_err() {
+                        if started.recv_timeout(crate::support::HANG_GUARD).is_err() {
                             *work.registration.lock().unwrap() =
                                 Some(Err("test registration start was not released".into()));
                             work.completed.store(true, Ordering::SeqCst);
@@ -373,7 +373,7 @@ async fn reached_refusal(
     let mut baseline = probe.contentions();
     let mut premise_ready = work.gate.entered.load(Ordering::SeqCst);
     tokio::time::timeout(
-        Duration::from_secs(15),
+        crate::support::HANG_GUARD,
         harness.store.run_concurrent(async |accessor| {
             let mut answered = false;
             loop {
@@ -484,7 +484,7 @@ async fn actual_registration_lock_contention_keeps_the_admitted_tool_future_and_
         .expect("actual callback owns its registration start signal")
         .send(())
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(crate::support::HANG_GUARD, async {
         while !work.gate.entered.load(Ordering::SeqCst) {
             assert!(
                 !work.completed.load(Ordering::SeqCst),
@@ -566,7 +566,7 @@ async fn completed_host_effect_keeps_its_exact_success_across_real_claim_storage
     );
     let agent = harness.instance.trogonstack_trogonai_agent();
     tokio::time::timeout(
-        Duration::from_secs(15),
+        crate::support::HANG_GUARD,
         harness.store.run_concurrent(async |accessor| {
             loop {
                 let status = agent

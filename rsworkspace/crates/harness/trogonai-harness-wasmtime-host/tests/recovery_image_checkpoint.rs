@@ -14,7 +14,6 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_contracts::provider::{EventStream, ProviderAdmission, ProviderError, ProviderRequest};
@@ -269,7 +268,7 @@ async fn built_guest_pending_image_prompt_is_durable_before_provider_completion(
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         guest.run_concurrent(async |_| provider.pending.notified().await),
     )
     .await??;

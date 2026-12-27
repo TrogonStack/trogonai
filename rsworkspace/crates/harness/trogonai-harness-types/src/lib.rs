@@ -54,6 +54,7 @@ pub mod question;
 pub mod reads;
 pub mod recovery;
 pub mod result;
+pub mod script_tool;
 pub mod secret;
 pub mod service_tier;
 pub mod skill_use;

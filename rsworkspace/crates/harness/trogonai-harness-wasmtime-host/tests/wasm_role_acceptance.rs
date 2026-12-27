@@ -1613,7 +1613,7 @@ async fn provider_stream_without_a_terminal_outcome_preserves_its_malformed_erro
     let cancel = CancelToken::new();
     let component = provider(lease(), cancel.clone(), RoleLimits::default())?;
     let stream = component.stream_request(request("content-then-end"))?;
-    let events: Vec<_> = tokio::time::timeout(Duration::from_secs(10), stream.collect()).await?;
+    let events: Vec<_> = tokio::time::timeout(support::HANG_GUARD, stream.collect()).await?;
     assert!(matches!(
         events.first(),
         Some(Ok(trogonai_harness_contracts::StreamEvent::Content(value))) if value == "offline reference"

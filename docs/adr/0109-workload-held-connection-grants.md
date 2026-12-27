@@ -42,14 +42,13 @@ code cannot express that:
 - A grant names exactly one `proxy_binding`, and a binding carries exactly one
   upstream host and one transport profile. A provider's file flow spans hosts:
   Slack's API host for `files.info` and its file host for the download; GitHub's
-  API host for release assets and anonymous storage hosts for the redirect.
+  API host for release assets and storage hosts for signed URLs.
 - A `ProxyBinding`'s `credential_role` is absent only for
   `Authentication.none`, in which case custody is never contacted
-  (`proxy.proto`), and a release's anonymous entries exist only when it
-  explicitly supports `Authentication.none`
+  (`proxy.proto`). A release must explicitly support `Authentication.none`
+  to declare these destinations
   ([connector binding integration](../reference/connector-binding-integration.md)).
-  A credentialed connection therefore has no anonymous binding for a storage
-  host.
+  A credentialed connection therefore cannot serve the storage request.
 - A connection permit's `PolicySubject` is an `AgentId` or a hierarchy node.
   No subject names a platform workload.
 - Attested workload registrations carry a `WorkloadRole` of `EgressProxy`,
@@ -75,7 +74,7 @@ code cannot express that:
   - a `purpose`, whose only value is `FILE_IMPORT`;
   - the `provider_account` connector control checked at issuance (section
     3): the Slack team id or the GitHub App installation id. It is absent only
-    on a grant over an anonymous connection (section 4).
+    on a Files grant for the storage connection (section 4).
 
 The four flat fields move into `SessionAttemptHolder`. Their field numbers and
 names are reserved in `ConnectionGrantTerms`, per [ADR#0068](./0068-reference-fields-say-they-are-references.md)'s reservation rule,
@@ -224,31 +223,33 @@ as [ADR#0096](./0096-connection-use-by-agents.md) Decision 3 intersects release,
 | Slack | API host, finite profile | GET `/api/files.info` |
 | Slack | File host | GET `/files-pri/` |
 | GitHub | API host, finite profile | GET `/repos/` (release assets by owner and name), GET `/repositories/` (resolving a renamed repository) |
-| GitHub | Anonymous release-asset storage hosts, on the anonymous connection | GET under each approved host's download prefix |
+| GitHub | Release asset storage hosts, on the separate `Authentication.none` connection | GET under each approved host's download prefix |
 
 Only GET is ever allowed.
 
-Anonymous hops never use a credentialed connection. A binding without a
-credential role exists only on a connection whose authentication is
-`Authentication.none` ([ADR#0096](./0096-connection-use-by-agents.md), Decision 2), so the storage host a GitHub
-release asset download redirects to is served by a separate anonymous
-connection of the same release, in the same custody project, which the release
-explicitly supports. It serves release-asset storage redirects only. There is
-one anonymous connection per custody project, and Files picks it by resolving
-it from the credentialed connection's project when it follows a redirect; the
-import records only the credentialed connection, by its resource name. Files receives its own
-FILE_IMPORT workload grants on that connection, under a permit that names it,
-and custody is never contacted for them. Its ceiling lists only the release's
-approved public storage hosts. It has no provider account, so its grants
-record none, and the provider-account checks of section 3 apply only to the
-credentialed hop, which already decided which repository's asset is
-requested. This keeps [ADR#0096](./0096-connection-use-by-agents.md)'s rule that a credential
-role is absent only for `Authentication.none`, at the price of a second
-connection per GitHub custody project. The download profile is the finite profile in
-version 1 and `BOUNDED_DOWNLOAD_HTTPS_V1` once [ADR#0110](./0110-bounded-download-relay-transport-profile.md) ships.
+**Redirects to signed storage URLs.** GitHub can return a signed storage URL
+after authorizing the release asset request. The storage service checks the
+URL signature. Files separately signs a fresh GET to the relay under a
+`FILE_IMPORT` grant for the storage connection. The relay checks the Files
+signature and the approved host and path. It never forwards the GitHub API
+credential to storage.
+
+Each GitHub custody project that imports release assets has one storage
+connection. It belongs to the same connector release as the API connection
+and serves only release asset redirects to approved public storage hosts.
+The release must explicitly support `Authentication.none`, the only mode
+that omits the credential role ([ADR#0096](./0096-connection-use-by-agents.md), Decision 2).
+Files resolves the storage connection from the API connection's project at
+fetch time. The import records only the API connection's resource name.
+
+A permit must name the storage connection for Files to receive grants on it.
+These grants have no provider account, and the relay never contacts custody
+for them. The provider-account checks of section 3 apply to the API request
+that selects the repository's asset. Version 1 uses the finite profile.
+The storage request moves to `BOUNDED_DOWNLOAD_HTTPS_V1` once [ADR#0110](./0110-bounded-download-relay-transport-profile.md) ships.
 
 Containment comes from these fixed ceilings, the provider account recorded in
-each grant and checked by the worker and the relay on every use, the Board-only
+each credentialed grant and checked by the worker and the relay on every use, the Board-only
 command authorization of [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) and the short renewable lifetime, not from
 per-file grants.
 A FILE_IMPORT ceiling is broader than one file: GitHub's REST paths cannot be
@@ -334,7 +335,7 @@ exist.
 
 Rejected for version 1. A per-file grant would narrow each grant to one path,
 but a grant has one binding while a provider's file flow spans an API host, a
-file host and anonymous storage hosts, so each import would need several grants
+file host and storage hosts, so each import would need several grants
 issued, activated and loaded by the relay, and grant issuance load would grow
 with attachment volume. The provider-account check and fixed ceilings give
 containment at the connection, which is the unit a tenant already permits.
@@ -358,8 +359,8 @@ five-minute lifetime for slow starts.
 - `PolicySubject`, the connection permit contract and `WorkloadRole` gain
   workload subjects, purposes and a Files role, which every reader must handle.
 - Connector releases gain FILE_IMPORT rules per binding.
-- A GitHub custody project whose release assets Files imports holds a second,
-  anonymous connection for their storage hosts.
+- A GitHub custody project that imports release assets needs a separate
+  connection for redirects to signed storage URLs.
 - Grants scale with worker replicas as well as connections, since each replica
   holds its own confirmation key, and each replica registers that key with its
   attested registration.

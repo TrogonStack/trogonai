@@ -40,6 +40,7 @@ use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
 
 use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
+use trogonai_harness_mcp::server_runtime::{catalog::McpServerConfig, server::McpServer};
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::UserTurn;
@@ -488,6 +489,7 @@ fn run_options_for(
         images: Vec::new(),
         command_timeout_ms: None,
         save_session,
+        no_skills: false,
         resume_target: None,
         color_enabled: false,
         continue_recovery,
@@ -1903,7 +1905,11 @@ fn tools_all_offers_what_an_unattended_run_holds_back() {
 
 /// The tools the first provider request of a real `--no-save` turn declares,
 /// by name, alongside that request's raw body.
-fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Registry) -> (Vec<String>, String) {
+fn first_request_tools(
+    args: &[&str],
+    registry: trogonai_harness_tooling::Registry,
+    load_mcp_runtime: Option<LoadMcpRuntimeFn>,
+) -> (Vec<String>, String) {
     let reply = concat!(
         "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\n",
         "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
@@ -1924,6 +1930,9 @@ fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Regist
         });
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_scripted(transport.clone(), process);
     deps.tool_registry = registry;
+    if let Some(load_mcp_runtime) = load_mcp_runtime {
+        deps.load_mcp_runtime = load_mcp_runtime;
+    }
     let config_deps = ScriptedAskConfigDeps::new(transport.clone());
     let resolver = config_deps.credential_resolver();
     let mut argv = vec!["--no-save".to_owned()];
@@ -1959,7 +1968,7 @@ fn shipped_registry() -> trogonai_harness_tooling::Registry {
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
-    let (names, raw) = first_request_tools(&[], shipped_registry());
+    let (names, raw) = first_request_tools(&[], shipped_registry(), None);
 
     assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
     for absent in [
@@ -1984,7 +1993,7 @@ fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_ba
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
-    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
+    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry(), None);
 
     for name in ["memory", "semantic_search", "open_file", "read_file"] {
         assert!(
@@ -2006,10 +2015,39 @@ fn a_runs_first_request_offers_the_registry_it_was_given() {
         &trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
     );
 
-    let (names, _) = first_request_tools(&[], registry);
+    let (names, _) = first_request_tools(&[], registry, None);
 
     assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
     assert!(!names.iter().any(|name| name == "run_command"), "saw {names:?}");
+}
+
+#[test]
+fn no_skills_with_mcp_omits_skill_tools_from_the_model_request() {
+    let load_mcp_runtime: LoadMcpRuntimeFn = Arc::new(|elicitation| {
+        let mut runtime = McpRuntime::new(elicitation);
+        runtime.servers.push(McpServer::configured(McpServerConfig {
+            name: "docs".to_owned(),
+            transport: trogonai_harness_mcp::contract::McpTransport::Stdio,
+            command: Some("server".to_owned()),
+            required: false,
+            enabled: true,
+            ..McpServerConfig::default()
+        }));
+        Ok(Some(runtime))
+    });
+    let registry = trogonai_harness_tools::builtin_tools::builtin_registry("/skills");
+    let (ordinary, _) = first_request_tools(
+        &["--tools", "all"],
+        registry.clone(),
+        Some(Arc::clone(&load_mcp_runtime)),
+    );
+    let (isolated, _) = first_request_tools(&["--tools", "all", "--no-skills"], registry, Some(load_mcp_runtime));
+
+    for tool in [CAPABILITY_SEARCH, "skill"] {
+        assert!(ordinary.iter().any(|name| name == tool), "saw {ordinary:?}");
+        assert!(!isolated.iter().any(|name| name == tool), "saw {isolated:?}");
+    }
+    assert!(isolated.iter().any(|name| name == "file_info"), "saw {isolated:?}");
 }
 
 #[test]
@@ -2844,6 +2882,41 @@ fn a_store_that_will_not_open_warns_a_fresh_run_and_refuses_a_resume() {
         ""
     );
     crate::ask::test_fixtures::expect_ask_session_stores_unavailable(&resuming);
+}
+
+#[test]
+fn a_raw_stdout_write_failure_makes_a_completed_ask_unsuccessful() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> = Rc::new(|ctx, _, _, _, _| {
+        Box::pin(async move {
+            ctx.write_raw_assistant_bytes("valid prefix");
+            ctx.write_raw_assistant_bytes("lost suffix");
+            ctx.write_raw_assistant_bytes("later output");
+            Ok(())
+        })
+    });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    let (write, captured) = capturing_write();
+    deps.stdout_is_tty = Rc::new(|| false);
+    deps.write_stdout = Arc::new(move |text| match text {
+        "lost suffix" => Err(io::Error::other("stdout unavailable")),
+        _ => write(text),
+    });
+    let error = run_with_deps(
+        &["--no-save".to_owned(), "review".to_owned()],
+        config_deps.config(&resolver),
+        deps,
+    )
+    .expect_err("a successful turn with partial stdout must fail the invocation");
+    assert_eq!(error.to_string(), "failed to write complete stdout");
+    assert_eq!(
+        captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_str(),
+        "valid prefixlater output"
+    );
 }
 
 #[test]
@@ -3714,6 +3787,67 @@ fn a_raw_run_propagates_the_failure_the_json_run_reports() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
     );
+}
+
+#[test]
+fn no_skills_skips_discovery_and_preloading_for_an_explicit_skill_mention() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    for no_skills in [false, true] {
+        let discoveries = Rc::new(Cell::new(0));
+        let turns = Rc::new(Cell::new(0));
+        let processed = Rc::clone(&turns);
+        let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+            Rc::new(move |ctx, _, _, _, _| {
+                processed.set(processed.get() + 1);
+                assert_eq!(ctx.subagent_skills_prompt.contains("Catalog fixture"), !no_skills);
+                assert_eq!(
+                    ctx.subagent_explicit_skills_prompt
+                        .contains("Private fixture instructions."),
+                    !no_skills,
+                );
+                Box::pin(std::future::ready(Ok(())))
+            });
+        let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+        let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_file(
+            "/w/.agents/skills/reviewer/SKILL.md",
+            "---\nname: reviewer\ndescription: Catalog fixture\n---\n\nPrivate fixture instructions.\n",
+        ));
+        deps.files = Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>;
+        deps.host = trogonai_harness_host::Host::builder(
+            trogonai_harness_host::Capabilities::current(),
+            Arc::clone(&deps.clock),
+            Arc::clone(&deps.files),
+            Arc::new(trogonai_harness_host::memory::OfflineTransport),
+            Arc::new(trogonai_harness_host::secrets::NoSecretStore),
+            Arc::new(trogonai_harness_host::secrets::NoUrlOpener),
+        )
+        .with_directories(skill_files)
+        .build();
+        let discovery_calls = Rc::clone(&discoveries);
+        deps.load_skills = Rc::new(move |_, _| {
+            discovery_calls.set(discovery_calls.get() + 1);
+            let skill = trogonai_harness_skills::Skill::new(
+                trogonai_harness_skills::SkillName::new("reviewer").unwrap(),
+                "Catalog fixture".to_owned(),
+                PathBuf::from("/w/.agents/skills/reviewer"),
+                trogonai_harness_skills::SkillSource::WorkspaceShared,
+            );
+            Box::pin(std::future::ready(LoadedSkills {
+                skills: vec![skill],
+                ..LoadedSkills::default()
+            }))
+        });
+        let mut args = vec!["--no-save".to_owned()];
+        if no_skills {
+            args.push("--no-skills".to_owned());
+        }
+        args.push("$reviewer review this".to_owned());
+        let code = run_with_deps(&args, config_deps.config(&resolver), deps).expect("the turn runs");
+        assert_eq!(code, 0);
+        assert_eq!(turns.get(), 1);
+        assert_eq!(discoveries.get(), usize::from(!no_skills));
+    }
 }
 
 #[test]
@@ -9842,6 +9976,9 @@ fn live_turn_holding(
         store,
         writable: Arc::new(Mutex::new(Some(writable))),
         session: Arc::clone(&session),
+        change_tracker: crate::ask::run::TurnChangeTracker::unbound(Arc::new(futures_util::lock::Mutex::new(
+            trogonai_harness_workspace::ChangeTracker::new(),
+        ))),
         mcp: Arc::default(),
         mcp_leases: Arc::default(),
         mcp_availability: Arc::default(),

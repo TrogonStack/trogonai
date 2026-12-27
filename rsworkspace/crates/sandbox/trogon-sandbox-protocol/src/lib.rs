@@ -163,6 +163,8 @@ mod resource_unsupported_error;
 mod response_header_matching;
 mod restore_verdict;
 mod run_phase;
+mod runtime_environment;
+mod runtime_environment_source;
 mod sandbox_phase_label;
 mod sandbox_users;
 mod sentinel;
@@ -195,6 +197,8 @@ mod tls_trust;
 mod unknown_provider_kind_error;
 mod unpaired_reason;
 mod unsigned_dispatch;
+mod vault_binding_request;
+mod vault_binding_unsupported_error;
 mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
@@ -231,6 +235,7 @@ pub use command_exit::{
 pub use command_exit_error::CommandExitError;
 pub use command_reply_fit::{fit_poll_command_response, fit_run_command_response};
 pub use compiled_fs_entry::CompiledFsEntry;
+pub use constants::RUNTIME_ENVIRONMENT_TIMEOUT;
 pub use constants::{
     AUTH_FIELD, AUTH_HEADER, ENV_ALLOW_UNSIGNED_DISPATCH, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS,
     ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
@@ -389,6 +394,10 @@ pub use resource_unsupported_error::ResourceUnsupportedError;
 pub use response_header_matching::{fold_header_name, response_header_is_stripped};
 pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
+pub use runtime_environment::{RuntimeEnvironment, RuntimeEnvironmentError, fetch_runtime_environment};
+pub use runtime_environment_source::{
+    NatsRuntimeEnvironment, RuntimeEnvironmentSource, layer_over_lease_env, layer_under_command_env,
+};
 pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
@@ -423,9 +432,12 @@ pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
 pub use trogon_sandbox_contract::HostMatch;
+pub use trogon_sandbox_contract::is_vault_binding_key;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
 pub use unsigned_dispatch::UnsignedDispatch;
+pub use vault_binding_request::{refuse_vault_binding, reject_unsupported_vault_binding};
+pub use vault_binding_unsupported_error::VaultBindingUnsupportedError;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;

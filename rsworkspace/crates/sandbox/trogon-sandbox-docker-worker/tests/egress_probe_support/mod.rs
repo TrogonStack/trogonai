@@ -11,14 +11,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, ensure};
 use async_nats::Client;
 use bollard::Docker;
-use bollard::query_parameters::{EventsOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::EventsOptionsBuilder;
 use futures::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::{JetStreamTestServer, kill_then_remove};
 use trogon_sandbox_conformance::{ConformanceGrant, NativeCleanupAuthority};
 use trogon_sandbox_contract::{
     BootMode, CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseRequest,
@@ -281,6 +281,7 @@ fn control_request(image: &str, policy: NetworkPolicy) -> anyhow::Result<LeaseRe
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),
@@ -564,7 +565,7 @@ pub async fn owned(docker: &Docker, owner: &str) -> anyhow::Result<Vec<String>> 
         .collect()
 }
 
-/// Force-removes `id` only while it still carries `owner` (and `lease`, when given), then waits for it to go.
+/// Kills and force-removes `id` only while it still carries `owner` (and `lease`, when given), then waits for it to go.
 pub async fn remove_owned(docker: &Docker, id: &str, owner: &str, lease: Option<&str>) -> anyhow::Result<()> {
     ensure!(canonical(id), "fixture cleanup requires canonical ID");
     let current = docker.inspect_container(id, None).await?;
@@ -581,11 +582,9 @@ pub async fn remove_owned(docker: &Docker, id: &str, owner: &str, lease: Option<
                 ),
         "fixture cleanup refuses changed owner or lease"
     );
-    docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await?;
+    kill_then_remove(docker, id).await?;
     wait_absent(docker, id).await
 }
+
+#[cfg(test)]
+mod tests;

@@ -559,6 +559,9 @@ impl HttpTransport {
         let upstream = proxy.upstream.as_option().ok_or(TransportError::InvalidDestination)?;
         self.validate_upstream(upstream)?;
         let destination = validate_destination(profile, proxy)?;
+        if proxy.credential_role.is_unset() && !binding.is_storage_redirect() {
+            return Err(TransportError::DestinationNotAdmitted);
+        }
 
         let method = request.method();
         if !is_supported_method(method) {
@@ -1058,7 +1061,7 @@ impl HttpTransport {
                 TransportError::RequestHeadersTooLarge
             });
         }
-        let injection_header = injection_header_name(profile, role)?;
+        let injection_headers = injection_header_names(profile, role)?;
         let mut seen: Vec<String> = Vec::with_capacity(raw.len());
         let mut forwarded: Vec<(String, String)> = Vec::with_capacity(raw.len());
         let mut content_digest: Option<&str> = None;
@@ -1131,7 +1134,7 @@ impl HttpTransport {
             if lower.starts_with("x-forwarded-") || lower.starts_with("trogon-connection-") {
                 return Err(TransportError::ForbiddenHeader);
             }
-            if injection_header.as_deref() == Some(lower.as_str()) {
+            if injection_headers.contains(&lower.as_str()) {
                 return Err(TransportError::ForbiddenHeader);
             }
             forwarded.push((name.clone(), value.clone()));
@@ -1196,13 +1199,13 @@ fn is_supported_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
 }
 
-fn injection_header_name(
-    profile: &ProxyProfile,
+fn injection_header_names<'a>(
+    profile: &'a ProxyProfile,
     role: Option<&trogonai_proto::connections::types::v1alpha1::CredentialRoleName>,
-) -> Result<Option<String>, TransportError> {
-    let mut names: Vec<String> = Vec::new();
+) -> Result<Vec<&'a str>, TransportError> {
+    let mut names = Vec::new();
     for injection in &profile.credential_injections {
-        if injection.role.as_option() != role {
+        if role.is_some() && injection.role.as_option() != role {
             continue;
         }
         if let Some(trogonai_proto::connections::catalog::v1alpha1::credential_injection::Placement::Header(header)) =
@@ -1212,15 +1215,15 @@ fn injection_header_name(
             if !is_field_name(&name) || name != header.name {
                 return Err(TransportError::InvalidHeader);
             }
-            if !names.iter().any(|existing| existing == &name) {
-                names.push(name);
+            if !names.contains(&header.name.as_str()) {
+                names.push(header.name.as_str());
             }
         }
     }
-    if names.len() > 1 {
+    if role.is_some() && names.len() > 1 {
         return Err(TransportError::InvalidHeader);
     }
-    Ok(names.pop())
+    Ok(names)
 }
 
 fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
@@ -1290,11 +1293,6 @@ pub(crate) fn validate_destination<'a>(
         .upstream
         .as_option()
         .ok_or(TransportError::DestinationNotAdmitted)?;
-    let role = binding
-        .credential_role
-        .as_option()
-        .filter(|role| !role.value.is_empty())
-        .ok_or(TransportError::DestinationNotAdmitted)?;
     let mut matches = profile
         .api_destinations
         .iter()
@@ -1303,8 +1301,20 @@ pub(crate) fn validate_destination<'a>(
     if matches.next().is_some() || destination.upstream.as_option() != Some(upstream) {
         return Err(TransportError::DestinationNotAdmitted);
     }
-    match destination.authentication.as_ref() {
-        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(destination),
+    match (destination.authentication.as_ref(), binding.credential_role.as_option()) {
+        (Some(ApiDestinationAuthentication::CredentialRole(candidate)), Some(role))
+            if !role.value.is_empty() && candidate.as_ref() == role =>
+        {
+            Ok(destination)
+        }
+        (Some(ApiDestinationAuthentication::Anonymous(_)), None) => {
+            let rules = destination
+                .file_import_rules
+                .as_option()
+                .ok_or(TransportError::RestrictionDenied)?;
+            validate_file_import_rules(binding, rules)?;
+            Ok(destination)
+        }
         _ => Err(TransportError::DestinationNotAdmitted),
     }
 }
@@ -1437,7 +1447,7 @@ fn validate_uri_bytes(value: &str, query: bool) -> Result<(), TransportError> {
             let high = hex_value(bytes.get(offset + 1).copied()).ok_or(TransportError::InvalidTarget)?;
             let low = hex_value(bytes.get(offset + 2).copied()).ok_or(TransportError::InvalidTarget)?;
             let decoded = (high << 4) | low;
-            if matches!(decoded, b'/' | b'\\' | b'.' | 0x00..=0x1f | 0x7f) {
+            if (!query && matches!(decoded, b'/' | b'\\' | b'.')) || matches!(decoded, 0x00..=0x1f | 0x7f) {
                 return Err(TransportError::InvalidTarget);
             }
             offset += 3;

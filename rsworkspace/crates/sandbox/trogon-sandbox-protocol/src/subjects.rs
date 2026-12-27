@@ -148,6 +148,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Celesto => "celesto",
         ProviderKind::Virtax => "virtax",
         ProviderKind::Wasmcloud => "wasmcloud",
+        ProviderKind::Wasmkernel => "wasmkernel",
         ProviderKind::Mock => "mock",
     }
 }
@@ -454,6 +455,13 @@ pub fn parse_egress_held_verdict(subject: &str) -> Option<(LeaseId, HoldId)> {
 /// every request it holds: `sandbox.egress.held.{lease_id}.*`.
 pub fn egress_held_verdicts(lease: &LeaseId) -> String {
     format!("sandbox.egress.held.{}.*", lease.as_str())
+}
+
+/// Request/reply subject on which a lease's egress proxy answers with the sentinels of its runtime bindings, so a
+/// worker can put them in the environment of a command it starts. Shaped `sandbox.egress.runtime_env.{lease_id}`.
+/// The reply is a [`crate::RuntimeEnvironment`] and carries sentinels only.
+pub fn egress_runtime_environment(lease: &LeaseId) -> String {
+    format!("sandbox.egress.runtime_env.{}", lease.as_str())
 }
 
 /// Published by a lease's egress proxy once per denied connection, subject to
@@ -864,6 +872,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "celesto" => Ok(ProviderKind::Celesto),
         "virtax" => Ok(ProviderKind::Virtax),
         "wasmcloud" | "wasm-cloud" | "cosmonic" => Ok(ProviderKind::Wasmcloud),
+        "wasmkernel" => Ok(ProviderKind::Wasmkernel),
         "mock" => Ok(ProviderKind::Mock),
         other => Err(UnknownProviderKindError::new(other)),
     }

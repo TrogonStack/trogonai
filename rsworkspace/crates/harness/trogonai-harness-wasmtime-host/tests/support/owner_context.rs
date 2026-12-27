@@ -21,7 +21,7 @@ use trogonai_harness_wasmtime_host::{HostState, engine};
 use wasmtime::component::{HasSelf, Resource};
 
 type H = HasSelf<HostState>;
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = crate::support::HANG_GUARD;
 
 struct Files {
     inner: MemoryFileSystem,

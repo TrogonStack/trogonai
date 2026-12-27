@@ -95,6 +95,11 @@ impl Caller {
     }
 }
 
+/// The profile an actor id names, as [`actor_id`] wrote it.
+pub fn actor_profile_name(actor: &str) -> Option<&str> {
+    actor.split_once('+').map(|(_, profile)| profile)
+}
+
 pub fn actor_id(principal: &Principal, profile: Option<&str>) -> String {
     let principal: String = match principal {
         Principal::Person(id) | Principal::Workload(id) => id.clone().into(),

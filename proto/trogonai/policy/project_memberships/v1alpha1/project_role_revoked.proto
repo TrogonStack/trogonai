@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.v1alpha1;
+
+import "trogonai/policy/project_memberships/v1alpha1/principal_id.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// A principal holds no role on the project any more. A revoked principal may
+// be granted a role again on the same stream.
+message ProjectRoleRevoked {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  PrincipalId principal_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}

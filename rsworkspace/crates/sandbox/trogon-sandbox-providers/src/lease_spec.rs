@@ -109,6 +109,7 @@ pub fn translate_lease_request_to_sandbox_spec(
         privileged: lease_spec.privileged(),
         exposed_ports: lease_spec.exposed_ports().iter().map(|port| port.get()).collect(),
         env: lease_spec.env().clone(),
+        vault_binding: lease_spec.vault_binding().cloned(),
         lease_id: Some(lease_id.clone()),
     })
 }

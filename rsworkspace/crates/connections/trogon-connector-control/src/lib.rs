@@ -34,6 +34,7 @@ pub mod egress_permissions;
 pub mod onboarding;
 pub mod operator_admission;
 mod page_cursor_key;
+pub mod project_roles;
 mod projection_cursor;
 mod projection_update;
 pub mod provider_account_claims;

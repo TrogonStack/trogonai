@@ -47,6 +47,11 @@ use crate::network_policy_needs::NetworkPolicyNeeds;
 pub use crate::proxy_env::LeaseProxyToken;
 use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvironment};
 
+mod vault_binding;
+pub use vault_binding::{
+    VaultBindingArgs, VaultBindingEndpoint, VaultBindingWorkerConfig, require_lease_proxy, resolve_for_lease,
+};
+
 /// The broker a `Transform` rule in the proxy fetches its credentials from.
 #[derive(Debug, Clone)]
 pub struct BrokerEndpoint {
@@ -69,6 +74,19 @@ pub struct LeaseProxyExtras {
     pub upstream_ca_bundle: Option<PathBuf>,
     pub broker: Option<BrokerEndpoint>,
     pub ca: Option<CaFilePaths>,
+    /// Starts the daemon's Agent Vault responder for this lease.
+    pub vault: Option<VaultBindingEndpoint>,
+}
+
+impl LeaseProxyExtras {
+    /// Whether the command must trust the proxy's CA. A rule that transforms or forwards traffic needs it, and so
+    /// does anything that substitutes a value into HTTPS: sealed `secrets`, or an Agent Vault `vault` binding. A
+    /// vault-only lease has no rule that terminates TLS, yet the proxy terminates the inject hosts once the
+    /// binding arrives. Without the CA the command would reject the proxy's certificate there, or, if the proxy
+    /// relayed the stream untouched, send the upstream the sentinel.
+    pub(crate) fn exposes_ca(&self, policy: &NetworkPolicy) -> bool {
+        policy.requires_tls_intercept() || self.secrets.is_some() || self.vault.is_some()
+    }
 }
 
 /// The PEM files of a CA the proxy signs with instead of a generated one.
@@ -148,7 +166,7 @@ impl LeaseProxy {
         };
         std::fs::write(&paths.policy_file, serde_json::to_vec(policy)?).context("writing the lease policy")?;
         let token = LeaseProxyToken::generate()?;
-        let expose_ca = policy.requires_tls_intercept() || extras.secrets.is_some();
+        let expose_ca = extras.exposes_ca(policy);
 
         #[cfg(unix)]
         let (reader, writer) = match extras.secrets.take() {
@@ -169,7 +187,7 @@ impl LeaseProxy {
             None
         };
 
-        let mut command = proxy_command(proxy_binary, &paths, &token, &extras, secrets_fd, &SystemEnv);
+        let mut command = proxy_command(proxy_binary, &paths, &token, &extras, secrets_fd, &SystemEnv)?;
         let child = command
             .spawn()
             .with_context(|| format!("starting {}", proxy_binary.display()))?;
@@ -373,7 +391,7 @@ fn proxy_command(
     extras: &LeaseProxyExtras,
     secrets_fd: Option<i32>,
     env: &impl ReadEnv,
-) -> Command {
+) -> anyhow::Result<Command> {
     let mut command = Command::new(proxy_binary);
     command
         .env_clear()
@@ -414,6 +432,9 @@ fn proxy_command(
     if let Some(fd) = secrets_fd {
         command.env("EGRESS_PROXY_SECRETS_FD", fd.to_string());
     }
+    if let Some(vault) = &extras.vault {
+        vault.apply(&mut command, env)?;
+    }
     #[cfg(windows)]
     for name in ["SystemRoot", "windir", "SystemDrive"] {
         if let Some(value) = env.var_os(name) {
@@ -435,7 +456,7 @@ fn proxy_command(
             Ok(())
         });
     }
-    command
+    Ok(command)
 }
 
 #[cfg(target_os = "linux")]

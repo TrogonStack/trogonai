@@ -1829,6 +1829,50 @@ fn journal_get_reads_numeric_siblings_up_to_the_first_gap() {
 }
 
 #[test]
+fn journal_get_batches_dot_and_detached_histories() {
+    let mut state = fresh_state();
+    for (id, status) in [
+        ("dot.0", "resolved"),
+        ("dot.1", "pending"),
+        ("dot.d2", "resolved"),
+        ("dot.3", "resolved"),
+        ("slash.d0", "resolved"),
+        ("slash.d1", "pending"),
+        ("slash.2", "resolved"),
+    ] {
+        insert_promise(&mut state, id, status, HashMap::new(), NOW + 1000);
+    }
+
+    let dot = parse_response(&journal_get(
+        &mut state,
+        json!({"id":"dot.0","journalLimit":32}),
+    ));
+    let dot_tail = dot["data"]["journalTail"].as_array().unwrap();
+    assert_eq!(
+        dot_tail
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["dot.1", "dot.d2", "dot.3"]
+    );
+    assert_eq!(dot["data"]["journalComplete"], true);
+
+    let slash = parse_response(&journal_get(
+        &mut state,
+        json!({"id":"slash.d0","journalLimit":32}),
+    ));
+    let slash_tail = slash["data"]["journalTail"].as_array().unwrap();
+    assert_eq!(
+        slash_tail
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["slash.d1", "slash.2"]
+    );
+    assert_eq!(slash["data"]["journalComplete"], true);
+}
+
+#[test]
 fn journal_get_respects_count_and_encoded_size_limits() {
     let mut state = fresh_state();
     for i in 0..33 {
@@ -1855,6 +1899,10 @@ fn journal_get_respects_count_and_encoded_size_limits() {
             .len(),
         31
     );
+    assert_eq!(
+        parse_response(&journal_get(&mut state, page.clone()))["data"]["journalComplete"],
+        false
+    );
     for bad in [json!(33), json!(-1), json!("32"), json!(1.5)] {
         assert_eq!(
             status_from_bytes(&journal_get(
@@ -1874,6 +1922,7 @@ fn journal_get_respects_count_and_encoded_size_limits() {
             .len(),
         1
     );
+    assert_eq!(parse_response(&short)["data"]["journalComplete"], false);
     let large = journal_get(&mut state, json!({"id":"root/2","journalLimit":32}));
     assert_eq!(large, journal_get(&mut state, json!({"id":"root/2"})));
 }

@@ -67,11 +67,17 @@ fn post(path: &str, cookie: &str) -> Request<Body> {
 }
 
 fn query(cookie: &str, project: &str) -> Request<Body> {
-    let payload = ListEligibleCredentialsRequest {
-        parent_node_id: project.to_owned(),
-        provider_id: "openai".into(),
-        base_url: "https://api.openai.com/v1".into(),
-    };
+    lookup_request(
+        cookie,
+        &ListEligibleCredentialsRequest {
+            parent_node_id: project.to_owned(),
+            provider_id: "openai".into(),
+            base_url: "https://api.openai.com/v1".into(),
+        },
+    )
+}
+
+fn lookup_request(cookie: &str, payload: &ListEligibleCredentialsRequest) -> Request<Body> {
     Request::post(METHOD_PATH)
         .header(header::ORIGIN, CONSOLE)
         .header(header::COOKIE, cookie)
@@ -402,6 +408,86 @@ fn only_canonical_https_origins_can_be_configured() {
     ] {
         assert!(public_origin(invalid).is_err());
     }
+}
+
+#[tokio::test]
+async fn relay_returns_the_approved_options_of_header_key_providers() {
+    let BrowserFixture {
+        _server,
+        issuer,
+        tenant,
+        client,
+        sessions,
+        app,
+        ..
+    } = browser_fixture().await;
+    let active = login(&app, &issuer, "other=1", "person.example").await;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, active.parse().unwrap());
+    let person = sessions.authenticate(&headers).unwrap();
+    let inventory = inventory(&client).await;
+    let providers = [
+        (
+            "anthropic",
+            "https://api.anthropic.com",
+            "anthropic-messages",
+            "claude-sonnet-4-5-20250929",
+        ),
+        (
+            "google-gemini",
+            "https://generativelanguage.googleapis.com/v1beta",
+            "google-gemini",
+            "gemini-2.5-flash",
+        ),
+    ];
+    let mut registrations = String::new();
+    for (provider, base_url, endpoint, model) in providers {
+        let reference = URL_SAFE_NO_PAD.encode(Sha256::digest(provider));
+        let entry: CustodyEntry = serde_json::from_value(json!({
+            "tenant":tenant.as_str(),"secret_ref":reference,"provider_id":provider,"parent_node_id":"project-a",
+            "base_url":base_url,"credential_owner":"project-a","credential_id":uuid::Uuid::new_v4().to_string()
+        }))
+        .unwrap();
+        inventory.publish(entry).await.unwrap();
+        registrations += &format!(
+            "[[registrations]]\ntenant = '{tenant}'\nperson = '{}'\nproject = 'project-a'\nconnection_id = '{provider}-main'\nbinding_id = 'binding-{provider}'\nsecret_ref = '{reference}'\nserved_model = '{model}'\nendpoint = '{endpoint}'\ncatalog_model_id = 'catalog-model'\ncatalog_version = 'v1'\ncatalog_definition_sha256 = '{}'\n",
+            person.id(),
+            "a".repeat(64),
+        );
+    }
+    // OpenAI stays reader-scoped: an approval beside the reader must not turn its references into options.
+    let openai_reference = URL_SAFE_NO_PAD.encode(Sha256::digest(b"openai"));
+    publish_entry(&inventory, &tenant, "project-a", &openai_reference).await;
+    registrations += &format!(
+        "[[registrations]]\ntenant = '{tenant}'\nperson = '{}'\nproject = 'project-a'\nconnection_id = 'openai-main'\nbinding_id = 'binding-openai'\nsecret_ref = '{openai_reference}'\nserved_model = 'gpt-4.1-2025-04-14'\nendpoint = 'openai'\ncatalog_model_id = 'catalog-model'\ncatalog_version = 'v1'\ncatalog_definition_sha256 = '{}'\n[[readers]]\ntenant = '{tenant}'\nperson = '{}'\nproject = 'project-a'\n",
+        person.id(),
+        "a".repeat(64),
+        person.id(),
+    );
+    let access = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(access.path(), registrations).unwrap();
+    let service = credential_directory::serve(&client, access.path().to_owned())
+        .await
+        .unwrap();
+    for (provider, base_url, _, model) in providers {
+        let scope = ListEligibleCredentialsRequest {
+            parent_node_id: "project-a".into(),
+            provider_id: provider.into(),
+            base_url: base_url.into(),
+        };
+        let reply = send(&app, lookup_request(&active, &scope), StatusCode::OK).await;
+        let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+        let result = ListEligibleCredentialsResponse::decode_from_slice(&body).unwrap();
+        assert_eq!(result.secret_refs, [URL_SAFE_NO_PAD.encode(Sha256::digest(provider))]);
+        assert_eq!(result.credential_options.len(), 1);
+        assert_eq!(result.credential_options[0].served_model, model);
+    }
+    let reply = send(&app, query(&active, "project-a"), StatusCode::OK).await;
+    let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+    let result = ListEligibleCredentialsResponse::decode_from_slice(&body).unwrap();
+    assert_eq!(result.secret_refs, [openai_reference]);
+    assert!(result.credential_options.is_empty());
+    service.stop().await.unwrap();
 }
 
 #[tokio::test]

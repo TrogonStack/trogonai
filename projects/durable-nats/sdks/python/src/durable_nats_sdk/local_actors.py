@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from copy import deepcopy
 from typing import Any, NamedTuple
 from uuid import uuid4
@@ -13,13 +15,18 @@ _Record = dict[str, Any]
 _Objects = dict[str, dict[str, _Record]]
 _Reply = tuple[int, str | _Record]
 _MAX_UINT32 = 2**32 - 1
+_TERMINAL = ("succeeded", "failed", "cancelled")
 _ACTION_FIELDS = {
     "submit": {"method", "input", "maxAttempts"},
     "get": set(),
+    "inspect": {"key"},
     "cancel": set(),
     "suspend": {"waitId"},
     "resume": set(),
     "steer": {"instruction"},
+    "enqueueinstruction": {"instructionId", "instruction"},
+    "readsteering": {"turnToken"},
+    "waitchild": {"turnToken", "targetName", "targetKey", "childInvocationId"},
     "send": {"messageId", "targetName", "targetKey", "payload"},
     "claim": {"method", "leaseMs"},
     "renew": {"turnToken", "leaseMs"},
@@ -29,12 +36,14 @@ _ACTION_FIELDS = {
 }
 
 _OPTIONAL_ACTION_FIELDS = {
+    "inspect": {"afterSequence", "limit"},
     "resume": {"waitId", "value"},
     "suspend": {"turnToken"},
     "steer": {"turnToken"},
+    "enqueueinstruction": {"turnToken"},
     "send": {"turnToken"},
-    "checkpoint": {"messages"},
-    "complete": {"messages"},
+    "checkpoint": {"messages", "ackSteeringThrough"},
+    "complete": {"messages", "ackSteeringThrough"},
 }
 
 
@@ -53,7 +62,7 @@ def _valid(data: _Record) -> bool:
         return False
     fields = {"name", "action"} | _ACTION_FIELDS[action]
     optional = _OPTIONAL_ACTION_FIELDS.get(action, set())
-    if action != "claim":
+    if action not in ("claim", "inspect"):
         fields.update(("key", "invocationId"))
     if action == "submit":
         data.setdefault("maxAttempts", 3)
@@ -62,6 +71,7 @@ def _valid(data: _Record) -> bool:
     for field in (fields | optional) & data.keys() & {
         "name", "key", "invocationId", "turnToken", "method",
         "waitId", "messageId", "targetName", "targetKey",
+        "childInvocationId", "instructionId",
     }:
         if not _identifier(data[field]):
             return False
@@ -69,8 +79,11 @@ def _valid(data: _Record) -> bool:
         ("leaseMs", 1000, 300_000),
         ("checkpointIndex", 0, _MAX_UINT32),
         ("maxAttempts", 1, 100),
+        ("limit", 1, 100),
+        ("afterSequence", 0, _MAX_UINT32),
+        ("ackSteeringThrough", 0, _MAX_UINT32),
     ):
-        if field in fields and (
+        if field in data and (
             type(data[field]) is not int or not low <= data[field] <= high
         ):
             return False
@@ -86,7 +99,7 @@ def _valid(data: _Record) -> bool:
         if not _identifier(payload.data):
             return False
         data[field] = payload.model_dump_wire()
-        if field == "input" and not payload.headers:
+        if field in ("input", "instruction", "payload") and not payload.headers:
             data[field].pop("headers", None)
     if "messages" in data:
         messages = data["messages"]
@@ -105,6 +118,8 @@ def _valid(data: _Record) -> bool:
             if not _identifier(payload.data):
                 return False
             message["payload"] = payload.model_dump_wire()
+            if not payload.headers:
+                message["payload"].pop("headers", None)
     return True
 
 
@@ -114,6 +129,53 @@ def _conflict(code: str) -> _Reply:
 
 def _public(record: _Record) -> _Record:
     return deepcopy({k: v for k, v in record.items() if not k.startswith("_")})
+
+
+def _inspect(records: dict[str, _Record], data: _Record) -> _Reply:
+    after, limit = data.get("afterSequence", 0), data.get("limit", 50)
+    entries: list[_Record] = []
+    page = {"status": "inspected", "name": data["name"], "key": data["key"], "entries": entries}
+    fields = (
+        "invocationId", "sequence", "method", "status", "attempt",
+        "maxAttempts", "checkpointIndex", "child", "waitId",
+    )
+    for record in records.values():
+        if record["sequence"] <= after:
+            continue
+        if len(entries) == limit:
+            page["nextSequence"] = entries[-1]["sequence"]
+            break
+        entry = {k: deepcopy(record[k]) for k in fields if k in record}
+        entry["pendingInstructions"] = len(record.get("_instructions", ()))
+        entry["leaseExpirations"] = record.get("_leaseExpirations", 0)
+        entries.append(entry)
+    return 200, page
+
+
+def _enqueue(record: _Record, data: _Record) -> _Reply:
+    if "turnToken" in data and data["turnToken"] != record.get("_token"):
+        return _conflict("turn_lost")
+    instruction_id = data["instructionId"]
+    fingerprint = hashlib.sha256(json.dumps(data["instruction"], sort_keys=True).encode()).hexdigest()
+    previous = record.get("_accepted", {}).get(instruction_id)
+    if previous is not None:
+        if previous != fingerprint:
+            return _conflict("instruction_conflict")
+        return 200, _public(record)
+    if record["status"] in _TERMINAL:
+        return _conflict("invocation_finished")
+    pending = record.setdefault("_instructions", [])
+    if len(pending) >= 100:
+        return _conflict("instruction_limit")
+    sequence = record.get("_acknowledged", 0) + len(pending) + 1
+    if sequence > _MAX_UINT32:
+        return _conflict("sequence_exhausted")
+    record.setdefault("_accepted", {})[instruction_id] = fingerprint
+    pending.append({
+        "sequence": sequence, "instructionId": instruction_id,
+        "instruction": deepcopy(data["instruction"]),
+    })
+    return 200, _public(record)
 
 
 class LocalActors:
@@ -126,6 +188,8 @@ class LocalActors:
     def _finish(self, record: _Record, status: str) -> None:
         record.pop("_token", None)
         record.pop("_expiresAt", None)
+        record.pop("_readThrough", None)
+        record.pop("child", None)
         record["status"] = status
         if status not in ("queued", "suspended"):
             record.pop("waitId", None)
@@ -137,6 +201,39 @@ class LocalActors:
     def _fail(self, record: _Record, retry: bool) -> None:
         again = retry and record["attempt"] < record["maxAttempts"]
         self._finish(record, "queued" if again else "failed")
+
+    def _commit_messages(
+        self, source: _Address, messages: list[_Record]
+    ) -> _Reply | None:
+        intents: dict[str, _Record] = {}
+        for message in messages:
+            message_id = message["messageId"]
+            target = (message["targetName"], message["targetKey"])
+            recipient = self.records.get(target, {}).get(message_id)
+            if recipient is not None and (
+                recipient["method"] != "message" or recipient["input"] != message["payload"]
+            ):
+                return _conflict("recipient_conflict")
+            intent = {
+                "messageId": message_id,
+                "sourceName": source[0],
+                "sourceKey": source[1],
+                "targetName": target[0],
+                "targetKey": target[1],
+                "payload": deepcopy(message["payload"]),
+                "delivered": False,
+            }
+            existing = self.messages.get(message_id) or intents.get(message_id)
+            if existing is not None:
+                if any(
+                    existing[field] != intent[field]
+                    for field in ("sourceName", "sourceKey", "targetName", "targetKey", "payload")
+                ):
+                    return _conflict("message_conflict")
+            else:
+                intents[message_id] = intent
+        self.messages.update(intents)
+        return None
 
     def dispatch_messages(self, now: int) -> int:
         """Accept committed actor messages into their recipient inboxes."""
@@ -179,15 +276,53 @@ class LocalActors:
             delivered += 1
         return delivered
 
-    def head(self, address: _Address, now: int) -> _Record | None:
+    def _expire(self, address: _Address, now: int) -> _Record | None:
         queue = self.pending.get(address)
         if not queue:
             return None
         records = self.records[address]
         first = records[next(iter(queue))]
         if first["status"] == "running" and first["_expiresAt"] <= now:
+            first["_leaseExpirations"] = first.get("_leaseExpirations", 0) + 1
             self._fail(first, True)
         return records[next(iter(queue))] if queue else None
+
+    def head(self, address: _Address, now: int) -> _Record | None:
+        first = self._expire(address, now)
+        if first and "child" in first:
+            child = first["child"]
+            target = (child["name"], child["key"])
+            self._expire(target, now)
+            if self.records[target][child["invocationId"]]["status"] in _TERMINAL:
+                self._finish(first, "queued")
+        return first
+
+    def _wait_for_child(self, record: _Record, data: _Record, now: int) -> _Reply:
+        address = (data["targetName"], data["targetKey"])
+        child_id = data["childInvocationId"]
+        target = self.records.get(address, {}).get(child_id)
+        if target is None:
+            return 404, "invocation not found"
+        self._expire(address, now)
+        if target["status"] in _TERMINAL:
+            self._finish(record, "queued")
+        else:
+            # A child behind a suspended head depends on the head's child too.
+            seen = {(record["name"], record["key"])}
+            cursor = address
+            while True:
+                if cursor in seen:
+                    return _conflict("child_cycle")
+                seen.add(cursor)
+                head = self.head(cursor, now)
+                if not head or "child" not in head:
+                    break
+                cursor = (head["child"]["name"], head["child"]["key"])
+            self._finish(record, "suspended")
+            record["child"] = {"name": address[0], "key": address[1], "invocationId": child_id}
+        record.pop("_resumeValue", None)
+        record["_continueAttempt"] = True
+        return 200, _public(record)
 
     def _claim(
         self,
@@ -248,9 +383,11 @@ class LocalActors:
             return self._claim(data, now, objects, turns, waiters)
 
         address = (data["name"], data["key"])
-        invocation_id = data["invocationId"]
         self.head(address, now)
         records = self.records.get(address, {})
+        if action == "inspect":
+            return _inspect(records, data)
+        invocation_id = data["invocationId"]
         record = records.get(invocation_id)
         if action == "submit":
             if record is not None:
@@ -280,7 +417,7 @@ class LocalActors:
         if action in ("get", "cancel"):
             return 200, _public(record)
         if action == "resume":
-            if record["status"] != "suspended" or data.get("waitId") != record["waitId"]:
+            if record["status"] != "suspended" or "waitId" not in record or data.get("waitId") != record["waitId"]:
                 return _conflict("not_suspended")
             if "_resumeValue" in record and "value" in data:
                 return _conflict("resume_pending")
@@ -290,6 +427,8 @@ class LocalActors:
                 record["_resumeValue"] = data["value"]
             self.pending.setdefault(address, {}).setdefault(invocation_id, None)
             return 200, _public(record)
+        if action == "enqueueinstruction":
+            return _enqueue(record, data)
         if action == "steer":
             if record["status"] in ("succeeded", "failed", "cancelled"):
                 return _conflict("invocation_finished")
@@ -311,30 +450,20 @@ class LocalActors:
                 if owns:
                     record["_continueAttempt"] = True
                     record.pop("_resumeValue", None)
-                record["status"] = "suspended"
+                self._finish(record, "suspended")
                 record["waitId"] = data["waitId"]
-                record.pop("_token", None)
-                record.pop("_expiresAt", None)
                 return 200, _public(record)
-            intent = {
-                "messageId": data["messageId"],
-                "sourceName": data["name"],
-                "sourceKey": data["key"],
-                "targetName": data["targetName"],
-                "targetKey": data["targetKey"],
-                "payload": deepcopy(data["payload"]),
-                "delivered": False,
-            }
-            existing = self.messages.get(data["messageId"])
-            if existing is not None and any(
-                existing[field] != intent[field]
-                for field in ("targetName", "targetKey", "payload")
-            ):
-                return _conflict("message_conflict")
-            self.messages.setdefault(data["messageId"], intent)
+            if conflict := self._commit_messages(address, [data]):
+                return conflict
             return 200, _public(record)
         if record.get("_token") != data["turnToken"]:
             return _conflict("turn_lost")
+        if action == "waitchild":
+            return self._wait_for_child(record, data, now)
+        if action == "readsteering":
+            batch = record.get("_instructions", [])
+            record["_readThrough"] = record.get("_acknowledged", 0) + len(batch)
+            return 200, {**_public(record), "instructions": deepcopy(batch)}
         if action == "renew":
             record["_expiresAt"] = now + data["leaseMs"]
         elif action == "fail":
@@ -343,34 +472,30 @@ class LocalActors:
         else:
             if data["checkpointIndex"] != record["checkpointIndex"]:
                 return _conflict("turn_lost")
+            acknowledged = record.get("_acknowledged", 0)
+            through = data.get("ackSteeringThrough")
+            if through and not acknowledged <= through <= record.get("_readThrough", 0):
+                return _conflict("invalid_ack")
+            prefix = through - acknowledged if through else 0
+            if action == "complete" and prefix < len(record.get("_instructions", ())):
+                if through is None:
+                    return _conflict("steering_pending")
+                self._finish(record, "queued")
+                record["_continueAttempt"] = True
+                return 200, _public(record)
+            if action == "checkpoint" and record["checkpointIndex"] == _MAX_UINT32:
+                return _conflict("checkpoint_exhausted")
             name, key = address
             current = objects.get(name, {}).get(key, {})
             version = current.get("version", 0)
             if version >= 2**53 - 1:
                 return _conflict("version_exhausted")
-            intents: list[_Record] = []
-            for message in data.get("messages", []):
-                intent = {
-                    "messageId": message["messageId"],
-                    "sourceName": name,
-                    "sourceKey": key,
-                    "targetName": message["targetName"],
-                    "targetKey": message["targetKey"],
-                    "payload": deepcopy(message["payload"]),
-                    "delivered": False,
-                }
-                existing = self.messages.get(message["messageId"])
-                if existing is not None and any(
-                    existing[field] != intent[field]
-                    for field in ("targetName", "targetKey", "payload")
-                ):
-                    return _conflict("message_conflict")
-                if existing is None:
-                    intents.append(intent)
-            self.messages.update({intent["messageId"]: intent for intent in intents})
+            if conflict := self._commit_messages(address, data.get("messages", [])):
+                return conflict
+            if prefix:
+                del record["_instructions"][:prefix]
+                record["_acknowledged"] = through
             if action == "checkpoint":
-                if record["checkpointIndex"] == _MAX_UINT32:
-                    return _conflict("checkpoint_exhausted")
                 record.pop("_resumeValue", None)
                 record["progress"] = data["progress"]
                 record["checkpointIndex"] += 1

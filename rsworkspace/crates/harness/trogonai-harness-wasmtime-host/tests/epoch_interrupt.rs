@@ -2,9 +2,10 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+mod support;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use trogonai_harness_wasmtime_host::{
     GuestShutdownUnavailable, HostState, INTERRUPTED, Interruption, run_core_with_state,
@@ -106,7 +107,7 @@ async fn an_epoch_interrupted_runner_preserves_the_run_trap_as_its_primary_cause
         .build();
     let state = HostState::in_memory_with_wasi(wasi);
     *interruption.lock().unwrap() = Some(state.interruption());
-    let outcome = tokio::time::timeout(Duration::from_secs(120), run_core_with_state(&path, state, None))
+    let outcome = tokio::time::timeout(support::HANG_GUARD, run_core_with_state(&path, state, None))
         .await
         .expect("the same existing interruption bound applies");
     let error = outcome.expect_err("the guest was interrupted during its active run");

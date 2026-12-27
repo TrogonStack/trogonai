@@ -421,6 +421,21 @@ async def run_actor(args: argparse.Namespace) -> None:
                 await asyncio.sleep(60)
         return ctx.state
 
+    async def delegate(ctx: ActorContext[int], value: int) -> dict:
+        instructions = list(ctx.progress or [])
+        instructions.extend(
+            [item.sequence, item.instruction_id, item.instruction]
+            for item in await ctx.read_steering()
+        )
+        if not ctx.checkpoint_index:
+            await ctx.checkpoint(instructions)
+        child = await ctx.call_actor(
+            target_name="counter", target_key="child", method="add",
+            child_invocation_id=ctx.invocation_id, input=value,
+        )
+        settled = await ctx.wait_for_child(child)
+        return {"child": settled.result, "instructions": instructions}
+
     results = []
     async with AsyncExitStack() as stack:
         if args.request_transport == "connect":
@@ -429,19 +444,40 @@ async def run_actor(args: argparse.Namespace) -> None:
             )
             actor = client.actor("counter")
             worker = client.actor_worker("counter", 0, lease_ms=2000)
+            parent = client.actor_worker("counter", 0)
         else:
             network = await NatsNetwork.connect(args.nats, origin=args.group)
             stack.push_async_callback(network.close)
             actor = ActorClient(network, "counter")
             worker = ActorWorker(network, "counter", 0, lease_ms=2000)
+            parent = ActorWorker(network, "counter", 0)
         worker.register("add", add)
+        parent.register("delegate", delegate)
         for step in json.loads(args.steps):
-            if step["op"] == "work":
-                results.append({"worked": await worker.run_once() is not None})
+            if step["op"] in ("work", "delegate"):
+                selected = parent if step["op"] == "delegate" else worker
+                results.append({"worked": await selected.run_once() is not None})
+                continue
+            if step["op"] == "inspect":
+                page = await actor.inspect(step["key"], limit=1)
+                entry, = page.entries
+                child = entry.child
+                results.append({
+                    "status": entry.status, "attempt": entry.attempt,
+                    "checkpointIndex": entry.checkpoint_index,
+                    "pendingInstructions": entry.pending_instructions,
+                    "leaseExpirations": entry.lease_expirations,
+                    "child": [child.name, child.key, child.invocation_id] if child else None,
+                    "nextSequence": page.next_sequence,
+                })
                 continue
             if step["op"] == "submit":
                 record = await actor.submit(
-                    step["key"], "add", step["input"], invocation_id=step["id"]
+                    step["key"], step.get("method", "add"), step["input"], invocation_id=step["id"]
+                )
+            elif step["op"] == "steer":
+                record = await actor.steer(
+                    step["key"], step["id"], step["value"], instruction_id=step["instructionId"]
                 )
             elif step["op"] == "get":
                 record = await actor.get(step["key"], step["id"])

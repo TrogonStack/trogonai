@@ -167,3 +167,37 @@ async fn unsupported_launch_cancellation_is_refused_before_native_effects() -> T
     assert!(no_native_markers);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_lease_asking_for_a_vault_binding_is_refused_at_bind_and_leaves_the_agent_unbound() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let cancel = CancellationToken::new();
+    let state = Arc::new(AgentState::new(ActorIdentitySource::new(root.path().join("identity"))));
+    tokio::spawn(serve(listener, router(state), cancel.clone()));
+    let agent = Agent {
+        endpoint,
+        client: Client::new(),
+        cancel,
+    };
+    let request = agent
+        .client
+        .post(format!("{}{BIND_PATH}", agent.endpoint))
+        .header(WORKER_PROTOCOL_VERSION_HEADER, GUEST_PROTOCOL_VERSION)
+        .json(&json!({"lease_id": "vault-lease", "env": {"TROGON_VAULT_SESSION_ID": "session-value-under-test"}}));
+    let response = request.send().await?;
+    assert_eq!(response.status(), 422);
+    let body = response.text().await?;
+    assert!(body.contains("TROGON_VAULT_SESSION_ID"));
+    assert!(!body.contains("session-value-under-test"));
+
+    let frames = agent
+        .run(&json!({"lease_id": "vault-lease", "command": ["/bin/true"]}))
+        .await?;
+    assert!(matches!(
+        frames.as_slice(),
+        [ExecFrame::Response(RunCommandResponse::Denied(_))]
+    ));
+    Ok(())
+}

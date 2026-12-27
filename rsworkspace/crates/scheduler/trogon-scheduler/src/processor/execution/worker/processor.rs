@@ -585,7 +585,9 @@ where
         {
             Ok(_) => Ok(()),
             Err(CommandError::Decide(rejection)) => match rejection {
-                ScheduleNextOccurrenceError::AlreadyArmed { .. }
+                // The event that removed the schedule comes later in the stream and purges its timer.
+                ScheduleNextOccurrenceError::ScheduleDeleted { .. }
+                | ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }
                 | ScheduleNextOccurrenceError::SchedulePaused { .. } => Ok(()),
                 other => Err(RetryableError::ArmSchedule {

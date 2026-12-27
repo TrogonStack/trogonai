@@ -18,6 +18,7 @@
 //! host functions: the run is blocked until the core answers them.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use djs_embed::{CallId, Error, HostFn, Instance, Limits, Snapshot, Source, Step, Throw, Value};
@@ -90,7 +91,9 @@ impl ScriptSandbox for DjsScriptSandbox {
                 memory: limits.memory_bytes(),
                 fuel: limits.fuel(),
                 slice: SLICE_FUEL,
-                deadline: Some(limits.deadline()),
+                // Kept by the run, which can move it; the instance's is fixed
+                // when a call starts.
+                deadline: None,
             })
             .map_err(unavailable)?;
         let started_ms = inputs
@@ -102,6 +105,7 @@ impl ScriptSandbox for DjsScriptSandbox {
         let mut run = Run {
             vm,
             cancel,
+            deadline_at: Instant::now() + limits.deadline(),
             console: ScriptConsoleBuffer::default(),
             unreported: VecDeque::new(),
             deferred: HashMap::new(),
@@ -128,6 +132,7 @@ impl ScriptSandbox for DjsScriptSandbox {
 struct Run {
     vm: Instance,
     cancel: CancelToken,
+    deadline_at: Instant,
     console: ScriptConsoleBuffer,
     /// Async calls the program made that the core has not been shown yet.
     unreported: VecDeque<CallId>,
@@ -173,6 +178,9 @@ impl Run {
             }
             if self.cancel.is_cancelled() {
                 return self.end(ScriptStopError::Cancelled);
+            }
+            if Instant::now() >= self.deadline_at {
+                return self.end(ScriptStopError::DeadlineExceeded);
             }
             let step = match self.vm.step() {
                 Ok(step) => step,
@@ -316,6 +324,10 @@ impl Args {
 
 #[async_trait]
 impl PausedRun for Pause {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.run.deadline_at += by;
+    }
+
     async fn resume(self: Box<Self>, answer: ToolAnswer) -> ScriptStep {
         let Pause { mut run, call } = *self;
         run.deliver(call, answer);
@@ -336,6 +348,10 @@ impl DeferrableRun for Pause {
 
 #[async_trait]
 impl WaitingOn for Run {
+    fn extend_deadline(&mut self, by: Duration) {
+        self.deadline_at += by;
+    }
+
     async fn answer(mut self: Box<Self>, deferred: Deferred, answer: ToolAnswer) -> ScriptStep {
         let Some(call) = self.deferred.remove(&deferred.id()) else {
             return self.end(ScriptStopError::Engine(

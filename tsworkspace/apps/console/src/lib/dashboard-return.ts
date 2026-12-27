@@ -34,11 +34,13 @@ export function takeDashboardPath(features: ReadonlySet<DashboardFeature>) {
 
 export function takeDashboardUrl(boardOnly = false) {
   const { pathname, search, hash } = window.location;
-  if (pathname !== '/provider-settings' || search !== (boardOnly ? '' : '?view=personal') || hash) return;
+  // A Console without Provider Settings returns sign-in to /boards.
+  const returned = pathname === '/provider-settings' || (boardOnly && pathname === '/boards');
+  if (!returned || search !== (boardOnly ? '' : '?view=personal') || hash) return;
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
-    if (!path) return;
+    if (!path || path === pathname) return;
     // Validate the raw route before URL parsing can normalize dot segments.
     const rawPath = path.split(/[?#]/, 1)[0] ?? '';
     if (boardOnly ? !isBoardPath(rawPath) : !isDashboardPath(path)) return;

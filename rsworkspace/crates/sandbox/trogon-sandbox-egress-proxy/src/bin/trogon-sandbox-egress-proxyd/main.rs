@@ -49,6 +49,7 @@ mod constants;
 mod decider_limits_env;
 mod env_encoding;
 mod request_decider_config;
+mod vault_binding_config;
 use constants::{
     ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR, CA_CERT_FILE_ENV_VAR, CA_KEY_FILE_ENV_VAR, CA_OUT_FILE_ENV_VAR,
     CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR, CREDENTIAL_BROKER_NATS_URL_ENV_VAR,
@@ -61,6 +62,7 @@ use constants::{
 };
 use decider_limits_env::decider_limits;
 use request_decider_config::RequestDeciderConfig;
+use vault_binding_config::VaultBindingConfig;
 
 /// Fully resolved startup configuration for the proxy daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,7 @@ struct Config {
     request_decider: Option<RequestDeciderConfig>,
     mux: Option<MuxConfig>,
     secrets_fd: Option<i32>,
+    vault_binding: Option<VaultBindingConfig>,
     upstream_exemption: UpstreamExemption,
     network_options: NetworkOptions,
     allow_non_loopback_listen: bool,
@@ -398,6 +401,8 @@ fn load_config(
         ));
     }
 
+    let vault_binding = VaultBindingConfig::from_env(&get_env, violation_events.as_ref())?;
+
     let secrets_fd = match get_env(SECRETS_FD_ENV_VAR) {
         Some(raw) => Some(
             raw.parse::<i32>()
@@ -436,6 +441,7 @@ fn load_config(
         request_decider,
         mux,
         secrets_fd,
+        vault_binding,
         upstream_exemption,
         network_options,
         allow_non_loopback_listen,
@@ -744,12 +750,23 @@ async fn run(config: Config) -> io::Result<()> {
         let decider = request_decider.start(client, builder.activity_log()).await?;
         builder = builder.request_filter(Arc::new(decider));
     }
-    if let Some(fd) = config.secrets_fd {
-        let registry = read_secret_registry(fd)?;
-        info!(secrets = registry.len(), "loaded the secret handoff");
+    let handoff = match config.secrets_fd {
+        Some(fd) => {
+            let registry = read_secret_registry(fd)?;
+            info!(secrets = registry.len(), "loaded the secret handoff");
+            Some(registry)
+        }
+        // A runtime binding adds to a registry that starts empty.
+        None if config.vault_binding.is_some() => Some(SentinelRegistry::new()),
+        None => None,
+    };
+    if let Some(registry) = handoff {
         let mut substitution = SecretSubstitution::new(Arc::new(registry));
         if let Some(violations) = &violations {
             substitution = substitution.with_observer(violations.clone());
+        }
+        if let Some(vault_binding) = &config.vault_binding {
+            vault_binding.start(substitution.clone(), &process_env).await?;
         }
         builder = builder.secrets(substitution);
     }

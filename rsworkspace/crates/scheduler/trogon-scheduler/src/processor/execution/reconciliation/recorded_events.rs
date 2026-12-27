@@ -216,7 +216,7 @@ pub fn lane_route_from_stream_event(stream_event: &StreamEvent) -> (String, Deco
 /// The envelope id is the storage key when it comes from a delivered subject
 /// and the object id when it comes from a typed stream read.
 pub fn stream_routing_matches_payload(stream_event: &StreamEvent, change: &ScheduleChange) -> bool {
-    ScheduleId::parse(&stream_event.stream_id).is_ok_and(|id| id == *change.schedule_id())
+    ScheduleId::from_recorded(&stream_event.stream_id).is_ok_and(|id| id == *change.schedule_id())
 }
 
 /// Decodes a fully materialized `v1::ScheduleEvent` into a schedule change.
@@ -318,7 +318,7 @@ fn definition_from_created(created: &v1::ScheduleCreated) -> Result<ScheduleDefi
 }
 
 pub(crate) fn schedule_id_from(raw: &str) -> Result<ScheduleId, ScheduleEventDecodeError> {
-    ScheduleId::parse(raw).map_err(|source| ScheduleEventDecodeError::ScheduleId { source })
+    ScheduleId::from_recorded(raw).map_err(|source| ScheduleEventDecodeError::ScheduleId { source })
 }
 
 pub(crate) fn status_from_proto(status: Option<&v1::ScheduleStatus>) -> ScheduleEventStatus {

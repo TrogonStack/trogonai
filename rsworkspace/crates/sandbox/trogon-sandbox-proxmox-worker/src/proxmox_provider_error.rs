@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::{AttemptLedgerError, GuestCaptureError};
+use trogon_sandbox_protocol::{AttemptLedgerError, GuestCaptureError, VaultBindingUnsupportedError};
 
 use crate::{LeaseProxyError, NetworkSetupError, ProxmoxApiError, ProxmoxConfigError, VmIdError};
 
@@ -34,6 +34,8 @@ pub enum ProxmoxProviderError {
     Journal(#[from] serde_json::Error),
     #[error("guest file content is not valid base64: {0}")]
     Encoding(#[from] base64::DecodeError),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] VaultBindingUnsupportedError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
     #[error("lease already active or worker full")]

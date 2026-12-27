@@ -1528,6 +1528,7 @@ impl LocalNetwork {
                     crate::objects::OBJECT_TURN_CAPABILITY,
                     crate::objects::OBJECT_TURN_FIFO_CAPABILITY,
                     crate::objects::OBJECT_INVOKE_CAPABILITY,
+                    crate::objects::OBJECT_COORDINATION_CAPABILITY,
                 ];
                 if retry_accounting {
                     capabilities.push(crate::engine::TASK_RETRY_ACCOUNTING_CAPABILITY);

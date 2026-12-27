@@ -41,6 +41,11 @@ impl BrokerCore {
             });
         }
 
+        if record.spec.vault_binding().is_some() {
+            return LeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "forking would duplicate the lease's Agent Vault session".into(),
+            });
+        }
         if !record.spec.retention().snapshots.is_allowed() {
             warn!(lease_id = %req.source_lease_id, "fork denied: source lease has snapshots off");
             return LeaseResponse::Denied(LeaseError::SnapshotsDisabled {

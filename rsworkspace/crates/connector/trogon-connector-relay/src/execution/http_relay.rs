@@ -27,7 +27,7 @@ where
             .as_option()
             .is_none_or(|role| role.value.is_empty())
         {
-            return Err(AdmissionError::AnonymousBinding);
+            return Err(AdmissionError::MissingCredentialRole);
         }
         if grant.grant_id.as_option().is_none_or(|id| id.value.is_empty())
             || grant

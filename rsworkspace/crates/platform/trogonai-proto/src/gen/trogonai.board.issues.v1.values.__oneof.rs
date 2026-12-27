@@ -368,7 +368,7 @@ pub mod close_reason {
     pub enum Reason {
         Completed(::buffa::alloc::boxed::Box<super::super::super::Empty>),
         NotPlanned(::buffa::alloc::boxed::Box<super::super::super::Empty>),
-        Duplicate(::buffa::alloc::string::String),
+        DuplicateOfIssueId(::buffa::alloc::string::String),
     }
     impl ::buffa::Oneof for Reason {}
     impl ::serde::Serialize for Reason {
@@ -385,8 +385,8 @@ pub mod close_reason {
                 Self::NotPlanned(v) => {
                     map.serialize_entry("notPlanned", &**v)?;
                 }
-                Self::Duplicate(v) => {
-                    map.serialize_entry("duplicate", v)?;
+                Self::DuplicateOfIssueId(v) => {
+                    map.serialize_entry("duplicateOfIssueId", v)?;
                 }
             }
             map.end()

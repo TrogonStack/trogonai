@@ -1,0 +1,22 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto";
+
+// The folded state of one VaultUseGrant stream. An unset grant_id means the grant
+// was never made.
+message VaultUseGrantState {
+  trogonai.agent_vault.types.v1alpha1.GrantId grant_id = 1;
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 2;
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 3;
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 4;
+  trogonai.agent_vault.types.v1alpha1.AgentId agent_id = 5;
+  trogonai.agent_vault.types.v1alpha1.VaultUseKind use_kind = 6;
+  bool live = 7;
+}

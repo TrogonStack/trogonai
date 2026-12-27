@@ -20,6 +20,10 @@ defmodule DurableNats.ActorClient do
         }
   @type reply :: {:ok, ActorInvocation.t()} | {:error, term()}
 
+  @doc "Engine capability for child waits, durable steering and actor inspection."
+  @spec coordination_capability() :: String.t()
+  def coordination_capability, do: "object.coordination.v1"
+
   @doc false
   def bind(client, name, key, opts) do
     opts = Keyword.validate!(opts, transport: :connect)
@@ -51,19 +55,42 @@ defmodule DurableNats.ActorClient do
     unless opts[:max_attempts] in 1..100,
       do: raise(ArgumentError, "max_attempts must be an integer between 1 and 100")
 
-    Wire.validate_json!(input)
-    encoded = input |> sorted() |> Jason.encode!() |> Base.url_encode64(padding: false)
-
     invoke(actor, "submit", opts[:invocation_id], %{
       "method" => method,
       "maxAttempts" => opts[:max_attempts],
-      "input" => %{"data" => encoded}
+      "input" => stable_payload(input)
     })
   end
 
   @doc "Read the retained record and its result, if available."
   @spec get(t(), String.t()) :: reply()
   def get(%__MODULE__{} = actor, id), do: invoke(actor, "get", id, %{})
+
+  @doc """
+  Page through retained invocations in sequence order without payloads or leases.
+  Use the returned `next_sequence` as `:after_sequence` for another page.
+  """
+  @spec inspect(t(), keyword()) :: {:ok, ActorInvocation.page()} | {:error, term()}
+  def inspect(%__MODULE__{} = actor, opts \\ []) do
+    opts = Keyword.validate!(opts, after_sequence: 0, limit: 50)
+
+    unless opts[:after_sequence] in 0..4_294_967_295,
+      do: raise(ArgumentError, "after_sequence must be an unsigned 32-bit integer")
+
+    unless opts[:limit] in 1..100,
+      do: raise(ArgumentError, "limit must be an integer from 1 to 100")
+
+    data = %{
+      "action" => "inspect",
+      "name" => actor.name,
+      "key" => actor.key,
+      "afterSequence" => opts[:after_sequence],
+      "limit" => opts[:limit]
+    }
+
+    with {:ok, body} <- Transport.request(actor, "object.invoke", data),
+         do: ActorInvocation.decode_page(body, data)
+  end
 
   @doc "Cancel pending or active work while retaining the last committed checkpoint."
   @spec cancel(t(), String.t()) :: reply()
@@ -95,10 +122,28 @@ defmodule DurableNats.ActorClient do
     wait_id
   end
 
-  @doc "Persist a steering instruction for the invocation's next checkpoint or attempt."
-  @spec steer(t(), String.t(), term()) :: reply()
-  def steer(%__MODULE__{} = actor, id, instruction) do
-    invoke(actor, "steer", id, %{"instruction" => Wire.encode(instruction)})
+  @doc """
+  Enqueue a durable instruction with a stable :instruction_id. Omitting the ID
+  uses the legacy replaceable instruction delivered on the next claim.
+  """
+  @spec steer(t(), String.t(), term(), keyword()) :: reply()
+  def steer(%__MODULE__{} = actor, id, instruction, opts \\ []) do
+    {action, fields} = steering(instruction, opts)
+    invoke(actor, action, id, fields)
+  end
+
+  @doc false
+  def steering(instruction, []), do: {"steer", %{"instruction" => Wire.encode(instruction)}}
+
+  def steering(instruction, opts) do
+    id = Keyword.validate!(opts, [:instruction_id])[:instruction_id]
+    identifier!(id, :instruction_id)
+    {"enqueueinstruction", %{"instructionId" => id, "instruction" => stable_payload(instruction)}}
+  end
+
+  defp stable_payload(value) do
+    Wire.validate_json!(value)
+    %{"data" => value |> sorted() |> Jason.encode!() |> Base.url_encode64(padding: false)}
   end
 
   @doc "Persist an outgoing actor message intent."

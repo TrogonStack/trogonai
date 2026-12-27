@@ -8,7 +8,7 @@
   "scripts": {
     "generate": "mise run --skip-tools proto:generate-typescript",
     "generate:key-custody": "mise run --skip-tools proto:generate-key-custody-typescript",
-    "test": "node --test test/scheduler.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint ."

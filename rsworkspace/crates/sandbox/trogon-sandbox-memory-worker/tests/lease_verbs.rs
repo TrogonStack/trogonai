@@ -166,3 +166,25 @@ async fn file_ops_track_changes_and_watches() -> TestResult {
     h.worker.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn dispatch_refuses_a_vault_binding_before_granting_a_lease() -> TestResult {
+    let h = start().await?;
+    let mut request = lease_request();
+    request["spec"]["vault_binding"] =
+        serde_json::json!({"session_id": "session-1", "inject_hosts": ["api.example.com"]});
+    request["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
+    let refused = h.dispatch_with("l1", request).await?;
+    assert!(refused.get("sandbox_id").is_none());
+    assert!(text(&refused).contains("Agent Vault runtime binding"), "{refused}");
+    assert!(!text(&refused).contains("session-1"));
+    assert_eq!(h.worker.lease_count(), 0);
+
+    let mut request = lease_request();
+    request["spec"]["env"] = json!({"PLAIN": "value"});
+    let granted = h.dispatch_with("l2", request).await?;
+    assert_eq!(granted["worker_id"], h.worker.worker_id().as_str());
+    assert_eq!(h.worker.lease_count(), 1);
+    h.worker.shutdown().await;
+    Ok(())
+}

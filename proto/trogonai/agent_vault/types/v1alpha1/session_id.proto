@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// SessionId names the agent session that requested a use. Opaque to this context.
+message SessionId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+}

@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 
 use std::time::SystemTime;
 
-use axum::http::header::{AUTHORIZATION, HOST};
+use axum::http::header::{AUTHORIZATION, HOST, HeaderName, PROXY_AUTHORIZATION};
 use axum::http::{HeaderValue, Request, Uri};
 use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialVersion, InjectionLocation, ReleaseHost};
 use trogon_nats::RequestClient;
@@ -17,8 +17,10 @@ use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
+use super::authentication::{RefusedAuthenticationError, executable_authentication};
 use super::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use super::commands::{ProviderConnectionState, ProviderConnectionValidationError, validate_state};
+use super::managed_route::configuration_supports_scheme;
 
 /// Tenant and exact Provider Connection binding selected by trusted route admission.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -141,7 +143,7 @@ impl ModelCredentialMappings {
         state: &ProviderConnectionState,
         approved_destination: &ReleaseDestination,
         purpose: CredentialUse<'_>,
-    ) -> Result<&ModelCredentialMapping, ModelCredentialReleaseError> {
+    ) -> Result<AuthorizedCredential<'_>, ModelCredentialReleaseError> {
         validate_state(state.as_ref())?;
         let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
             return Err(ModelCredentialReleaseError::IneligibleBinding);
@@ -171,11 +173,12 @@ impl ModelCredentialMappings {
             .configuration
             .as_option()
             .ok_or(ModelCredentialReleaseError::IneligibleBinding)?;
-        let secret_ref = bearer_secret_ref(configuration, binding)?;
+        let (secret_ref, presentation) = stored_api_key(configuration, binding)?;
         if network_destination(configuration).as_ref() != Some(approved_destination) {
             return Err(ModelCredentialReleaseError::DestinationMismatch);
         }
-        self.0
+        let mapping = self
+            .0
             .get(pinned_binding)
             .filter(|mapping| {
                 mapping.secret_ref.id == secret_ref.value
@@ -185,8 +188,14 @@ impl ModelCredentialMappings {
                     )
                     && matches_digest(binding.configuration_digest.as_option(), &mapping.binding_digest)
             })
-            .ok_or(ModelCredentialReleaseError::MissingMapping)
+            .ok_or(ModelCredentialReleaseError::MissingMapping)?;
+        Ok(AuthorizedCredential { mapping, presentation })
     }
+}
+
+struct AuthorizedCredential<'a> {
+    mapping: &'a ModelCredentialMapping,
+    presentation: CredentialPresentation,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -205,14 +214,20 @@ pub enum ModelCredentialReleaseError {
     InvalidState(#[from] ProviderConnectionValidationError),
     #[error("provider connection or credential binding is not eligible for this request")]
     IneligibleBinding,
-    #[error("provider binding does not use a supported stored API key scheme")]
+    #[error("provider binding does not use a stored API key scheme supported for its provider and protocol")]
     UnsupportedAuthentication,
+    #[error(transparent)]
+    RefusedAuthentication(#[from] RefusedAuthenticationError),
     #[error("approved destination differs from the provider connection endpoint")]
     DestinationMismatch,
-    #[error("outbound request already supplies an authorization or host header")]
+    #[error("outbound request already supplies a credential or host header")]
     ConflictingRequestHeader,
     #[error("released credential cannot be used in a bearer authorization header")]
     InvalidBearerHeader,
+    #[error("released credential cannot be used in an x-api-key header")]
+    InvalidApiKeyHeader,
+    #[error("released credential cannot be used in an x-goog-api-key header")]
+    InvalidGoogleApiKeyHeader,
     #[error("released credential expired before provider request send")]
     RequestExpired,
     #[error("no credential mapping matches the admitted provider connection and binding")]
@@ -254,6 +269,17 @@ impl<B> AuthorizedModelRequest<B> {
 
     pub fn credential_digest(&self) -> &Sha256Digest {
         &self.credential_digest
+    }
+
+    /// Add the required non-secret header owned by the admitted Anthropic
+    /// Messages driver. Credential release rejects caller-supplied protocol
+    /// headers before this method can be called.
+    pub fn with_anthropic_version(mut self) -> Self {
+        self.request.headers_mut().insert(
+            HeaderName::from_static("anthropic-version"),
+            HeaderValue::from_static(super::anthropic::VERSION),
+        );
+        self
     }
 
     /// Consumes the request immediately before sending it with the host transport.
@@ -338,17 +364,23 @@ where
             return Err(ModelCredentialReleaseError::DestinationMismatch);
         }
         let destination = request_destination(approved_uri).ok_or(ModelCredentialReleaseError::DestinationMismatch)?;
-        if request.headers().contains_key(AUTHORIZATION) || request.headers().contains_key(HOST) {
+        if request.headers().contains_key(AUTHORIZATION)
+            || request.headers().contains_key(HOST)
+            || request.headers().contains_key(PROXY_AUTHORIZATION)
+            || request.headers().contains_key("x-api-key")
+            || request.headers().contains_key("x-goog-api-key")
+            || request.headers().contains_key("cf-aig-authorization")
+            || request.headers().contains_key("anthropic-version")
+        {
             return Err(ModelCredentialReleaseError::ConflictingRequestHeader);
         }
 
-        let (value, credential_digest) = self
+        let (value, credential_digest, presentation) = self
             .release_for(pinned_binding, state, &destination, correlation_id, purpose)
             .await?;
-        let mut authorization = HeaderValue::try_from(format!("Bearer {}", value.value().as_str()))
-            .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader)?;
-        authorization.set_sensitive(true);
-        request.headers_mut().insert(AUTHORIZATION, authorization);
+        let mut header_value = presentation.header_value(value.value().as_str())?;
+        header_value.set_sensitive(true);
+        request.headers_mut().insert(presentation.header_name(), header_value);
         Ok(AuthorizedModelRequest {
             request,
             hold_until: value.hold_until(),
@@ -373,7 +405,7 @@ where
             CredentialUse::Inference,
         )
         .await
-        .map(|(value, _)| value)
+        .map(|(value, _, _)| value)
     }
 
     async fn release_for(
@@ -383,16 +415,18 @@ where
         approved_destination: &ReleaseDestination,
         correlation_id: AuditCorrelationId,
         purpose: CredentialUse<'_>,
-    ) -> Result<(ReleasedValue, Sha256Digest), ModelCredentialReleaseError> {
-        let mapping = self
+    ) -> Result<(ReleasedValue, Sha256Digest, CredentialPresentation), ModelCredentialReleaseError> {
+        let authorized = self
             .mappings
             .authorized_mapping(pinned_binding, state, approved_destination, purpose)?;
+        let mapping = authorized.mapping;
+        let presentation = authorized.presentation;
         let digest = credential_digest(&mapping.credential);
         let request = ReleaseRequest::new(
             pinned_binding.tenant.clone(),
             mapping.credential.clone(),
             approved_destination.clone(),
-            InjectionLocation::Header("authorization".to_owned()),
+            presentation.location(),
             correlation_id,
         );
         let request = match purpose {
@@ -413,7 +447,7 @@ where
             CredentialUse::VersionedValidation if value.credential_version().is_none() => {
                 Err(ModelCredentialReleaseError::CredentialPinMismatch)
             }
-            _ => Ok((value, digest)),
+            _ => Ok((value, digest, presentation)),
         }
     }
 }
@@ -520,27 +554,86 @@ impl CredentialUse<'_> {
     }
 }
 
-fn bearer_secret_ref<'a>(
+#[derive(Clone, Copy)]
+enum CredentialPresentation {
+    Bearer,
+    XApiKey,
+    XGoogApiKey,
+}
+
+impl CredentialPresentation {
+    fn location(self) -> InjectionLocation {
+        InjectionLocation::Header(self.header_name().as_str().to_owned())
+    }
+
+    fn header_name(self) -> HeaderName {
+        HeaderName::from_static(match self {
+            Self::Bearer => "authorization",
+            Self::XApiKey => "x-api-key",
+            Self::XGoogApiKey => "x-goog-api-key",
+        })
+    }
+
+    fn header_value(self, value: &str) -> Result<HeaderValue, ModelCredentialReleaseError> {
+        // Enrollment accepts only these bytes. `HeaderValue` alone would also pass blank
+        // or padded material, which reaches the provider as a missing or altered key.
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(self.invalid_header());
+        }
+        match self {
+            Self::Bearer => HeaderValue::try_from(format!("Bearer {value}")),
+            Self::XApiKey | Self::XGoogApiKey => HeaderValue::try_from(value),
+        }
+        .map_err(|_| self.invalid_header())
+    }
+
+    fn invalid_header(self) -> ModelCredentialReleaseError {
+        match self {
+            Self::Bearer => ModelCredentialReleaseError::InvalidBearerHeader,
+            Self::XApiKey => ModelCredentialReleaseError::InvalidApiKeyHeader,
+            Self::XGoogApiKey => ModelCredentialReleaseError::InvalidGoogleApiKeyHeader,
+        }
+    }
+}
+
+fn stored_api_key<'a>(
     configuration: &v1alpha1::ProviderConnectionConfiguration,
     binding: &'a v1alpha1::CredentialBinding,
-) -> Result<&'a v1alpha1::SecretRef, ModelCredentialReleaseError> {
+) -> Result<(&'a v1alpha1::SecretRef, CredentialPresentation), ModelCredentialReleaseError> {
+    let authentication = executable_authentication(binding.configuration.as_option())?;
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
-    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication)) = binding
-        .configuration
-        .as_option()
-        .and_then(|configuration| configuration.authentication.as_ref())
-    else {
-        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    let scheme = authentication.authorization.as_known();
+    let presentation = match scheme {
+        Some(v1alpha1::AuthorizationScheme::BearerToken) => CredentialPresentation::Bearer,
+        Some(v1alpha1::AuthorizationScheme::XApiKey) => CredentialPresentation::XApiKey,
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey) => CredentialPresentation::XGoogApiKey,
+        // HEC has no model protocol. Cloudflare AI Gateway needs a gateway token and a
+        // provider key, and one secret cannot name both.
+        _ => return Err(ModelCredentialReleaseError::UnsupportedAuthentication),
     };
-    if authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
+    if !configuration_supports_scheme(configuration, scheme) {
         return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
     }
-    authentication
+    if names_vertex_protocol(configuration) {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    }
+    let secret_ref = authentication
         .secret_ref
         .as_option()
-        .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)
+        .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)?;
+    Ok((secret_ref, presentation))
+}
+
+/// Vertex has no reviewed route, so no scheme releases a key for it.
+fn names_vertex_protocol(configuration: &v1alpha1::ProviderConnectionConfiguration) -> bool {
+    configuration.supported_protocols.iter().any(|protocol| {
+        matches!(
+            protocol.as_known(),
+            Some(v1alpha1::ProviderProtocol::GoogleGenerateContent | v1alpha1::ProviderProtocol::GoogleRawPredict)
+        )
+    })
 }
 
 fn network_destination(configuration: &v1alpha1::ProviderConnectionConfiguration) -> Option<ReleaseDestination> {

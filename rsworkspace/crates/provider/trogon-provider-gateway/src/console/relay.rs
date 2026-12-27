@@ -7,7 +7,7 @@ use buffa::Message;
 use connectrpc::{ConnectError, ErrorCode, Limits, RequestContext, Response, Router, ServiceResult, handler_fn};
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use serde::de::DeserializeOwned;
-use trogon_model_access::provider_connection::session_rpc;
+use trogon_model_access::provider_connection::{anthropic, bedrock, google, session_rpc};
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -64,6 +64,16 @@ fn valid_reference(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+// An option is eligible only when the queried provider's managed driver admits its model.
+fn eligible_model(provider_id: &str, model: &str) -> bool {
+    match provider_id {
+        "bedrock" => bedrock::is_supported_model(model),
+        "anthropic" => anthropic::messages_uri(anthropic::BASE_URL, model).is_some(),
+        "google-gemini" => google::generate_content_uri(google::BASE_URL, model).is_some(),
+        _ => false,
+    }
 }
 
 struct BrowserRelay {
@@ -360,14 +370,13 @@ impl BrowserRelay {
         let mut seen = HashSet::new();
         let mut slots = HashSet::new();
         let mut connections = HashSet::new();
-        let bedrock = query.provider_id == "bedrock";
+        let approval_scoped = query.provider_id != "openai";
         if references.credential_options.len() > 256
             || references.credential_options.iter().any(|option| {
-                !bedrock
+                !eligible_model(&query.provider_id, &option.served_model)
                     || !crate::connection_approval::valid_reference(&option.secret_ref)
                     || !crate::connection_approval::valid_name(&option.display_name)
                     || !connection_status::valid_scope(&query.parent_node_id, &option.connection_id)
-                    || option.served_model != trogon_model_access::provider_connection::bedrock::MODEL
                     || !slots.insert(&option.secret_ref)
                     || !connections.insert(&option.connection_id)
             })
@@ -375,7 +384,7 @@ impl BrowserRelay {
             || references
                 .secret_refs
                 .iter()
-                .any(|id| !valid_reference(id) || !seen.insert(id) || (bedrock && !slots.contains(id)))
+                .any(|id| !valid_reference(id) || !seen.insert(id) || (approval_scoped && !slots.contains(id)))
         {
             return Err(ConnectError::new(
                 ErrorCode::DataLoss,

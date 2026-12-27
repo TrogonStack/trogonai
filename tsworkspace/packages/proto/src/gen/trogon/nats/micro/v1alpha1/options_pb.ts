@@ -13,14 +13,10 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogon/nats/micro/v1alpha1/options.proto.
  */
 export const file_trogon_nats_micro_v1alpha1_options: GenFile = /*@__PURE__*/
-  fileDesc("Cih0cm9nb24vbmF0cy9taWNyby92MWFscGhhMS9vcHRpb25zLnByb3RvEhp0cm9nb24ubmF0cy5taWNyby52MWFscGhhMSKYAgoOU2VydmljZU9wdGlvbnMSFAoHdmVyc2lvbhgDIAEoCUgAiAEBEhgKC2Rlc2NyaXB0aW9uGAQgASgJSAGIAQESSgoIbWV0YWRhdGEYBSADKAsyOC50cm9nb24ubmF0cy5taWNyby52MWFscGhhMS5TZXJ2aWNlT3B0aW9ucy5NZXRhZGF0YUVudHJ5Ej0KDGNvbnRlbnRfdHlwZRgGIAEoDjInLnRyb2dvbi5uYXRzLm1pY3JvLnYxYWxwaGExLkNvbnRlbnRUeXBlGi8KDU1ldGFkYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUIKCghfdmVyc2lvbkIOCgxfZGVzY3JpcHRpb24iiwEKDU1ldGhvZE9wdGlvbnMSSQoIbWV0YWRhdGEYAyADKAsyNy50cm9nb24ubmF0cy5taWNyby52MWFscGhhMS5NZXRob2RPcHRpb25zLk1ldGFkYXRhRW50cnkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBKl0KC0NvbnRlbnRUeXBlEhwKGENPTlRFTlRfVFlQRV9VTlNQRUNJRklFRBAAEhkKFUNPTlRFTlRfVFlQRV9QUk9UT0JVRhABEhUKEUNPTlRFTlRfVFlQRV9KU09OEAI6agoHc2VydmljZRIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxj+jDUgASgLMioudHJvZ29uLm5hdHMubWljcm8udjFhbHBoYTEuU2VydmljZU9wdGlvbnNSB3NlcnZpY2WIAQE6ZgoGbWV0aG9kEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMY/4w1IAEoCzIpLnRyb2dvbi5uYXRzLm1pY3JvLnYxYWxwaGExLk1ldGhvZE9wdGlvbnNSBm1ldGhvZIgBAUIkukEhCh9Ucm9nb25Qcm90by5OYXRzLk1pY3JvLlYxQWxwaGExYgZwcm90bzM", [file_elixirpb, file_google_protobuf_descriptor]);
+  fileDesc("Cih0cm9nb24vbmF0cy9taWNyby92MWFscGhhMS9vcHRpb25zLnByb3RvEhp0cm9nb24ubmF0cy5taWNyby52MWFscGhhMSLcAgoOU2VydmljZU9wdGlvbnMSFAoHdmVyc2lvbhgDIAEoCUgAiAEBEhgKC2Rlc2NyaXB0aW9uGAQgASgJSAGIAQESSgoIbWV0YWRhdGEYBSADKAsyOC50cm9nb24ubmF0cy5taWNyby52MWFscGhhMS5TZXJ2aWNlT3B0aW9ucy5NZXRhZGF0YUVudHJ5Ej0KDGNvbnRlbnRfdHlwZRgGIAEoDjInLnRyb2dvbi5uYXRzLm1pY3JvLnYxYWxwaGExLkNvbnRlbnRUeXBlEkIKD3N1YmplY3RfbGF5b3V0cxgHIAMoDjIpLnRyb2dvbi5uYXRzLm1pY3JvLnYxYWxwaGExLlN1YmplY3RMYXlvdXQaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQgoKCF92ZXJzaW9uQg4KDF9kZXNjcmlwdGlvbiKmAQoNTWV0aG9kT3B0aW9ucxIZChFlbmRwb2ludF9zdWJqZWN0cxgCIAMoCRJJCghtZXRhZGF0YRgDIAMoCzI3LnRyb2dvbi5uYXRzLm1pY3JvLnYxYWxwaGExLk1ldGhvZE9wdGlvbnMuTWV0YWRhdGFFbnRyeRovCg1NZXRhZGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEqXQoLQ29udGVudFR5cGUSHAoYQ09OVEVOVF9UWVBFX1VOU1BFQ0lGSUVEEAASGQoVQ09OVEVOVF9UWVBFX1BST1RPQlVGEAESFQoRQ09OVEVOVF9UWVBFX0pTT04QAip8Cg1TdWJqZWN0TGF5b3V0Eh4KGlNVQkpFQ1RfTEFZT1VUX1VOU1BFQ0lGSUVEEAASKAokU1VCSkVDVF9MQVlPVVRfUFJFRklYX1NFUlZJQ0VfTUVUSE9EEAESIQodU1VCSkVDVF9MQVlPVVRfUEFDS0FHRV9NRVRIT0QQAjpqCgdzZXJ2aWNlEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGP6MNSABKAsyKi50cm9nb24ubmF0cy5taWNyby52MWFscGhhMS5TZXJ2aWNlT3B0aW9uc1IHc2VydmljZYgBATpmCgZtZXRob2QSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxj/jDUgASgLMikudHJvZ29uLm5hdHMubWljcm8udjFhbHBoYTEuTWV0aG9kT3B0aW9uc1IGbWV0aG9kiAEBQiS6QSEKH1Ryb2dvblByb3RvLk5hdHMuTWljcm8uVjFBbHBoYTFiBnByb3RvMw", [file_elixirpb, file_google_protobuf_descriptor]);
 
 /**
- * ServiceOptions defines service-level NATS Services metadata.
- *
- * TODO: Enable when generators need explicit service naming controls.
- * optional string endpoint_prefix = 1;
- * optional string name = 2;
+ * ServiceOptions describes service discovery and the NATS RPC wire contract.
  *
  * @generated from message trogon.nats.micro.v1alpha1.ServiceOptions
  */
@@ -57,6 +53,16 @@ export type ServiceOptions = Message<"trogon.nats.micro.v1alpha1.ServiceOptions"
    * @generated from field: trogon.nats.micro.v1alpha1.ContentType content_type = 6;
    */
   contentType: ContentType;
+
+  /**
+   * subject_layouts lists the allowed layouts for RPCs without explicit
+   * endpoint_subjects. An empty list keeps the binding's convention.
+   * Reject unknown layouts. Order has no meaning. A client must resolve one
+   * subject before publishing. Reject ambiguous choices instead of guessing.
+   *
+   * @generated from field: repeated trogon.nats.micro.v1alpha1.SubjectLayout subject_layouts = 7;
+   */
+  subjectLayouts: SubjectLayout[];
 };
 
 /**
@@ -67,15 +73,21 @@ export const ServiceOptionsSchema: GenMessage<ServiceOptions> = /*@__PURE__*/
   messageDesc(file_trogon_nats_micro_v1alpha1_options, 0);
 
 /**
- * MethodOptions defines method-level NATS endpoint metadata.
- *
- * TODO: Enable when generators need explicit endpoint naming controls.
- * optional string endpoint_name = 1;
- * optional string endpoint_subject = 2;
+ * MethodOptions describes endpoint routing and discovery.
  *
  * @generated from message trogon.nats.micro.v1alpha1.MethodOptions
  */
 export type MethodOptions = Message<"trogon.nats.micro.v1alpha1.MethodOptions"> & {
+  /**
+   * endpoint_subjects replaces all derived subjects for this RPC when nonempty.
+   * Each entry must be a concrete, nonempty publishable subject. An empty list
+   * inherits subject_layouts. Order has no meaning. A client must select one
+   * subject or reject the call. Never publish to every entry.
+   *
+   * @generated from field: repeated string endpoint_subjects = 2;
+   */
+  endpointSubjects: string[];
+
   /**
    * metadata is copied into endpoint discovery metadata.
    *
@@ -127,13 +139,50 @@ export const ContentTypeSchema: GenEnum<ContentType> = /*@__PURE__*/
   enumDesc(file_trogon_nats_micro_v1alpha1_options, 0);
 
 /**
- * service specifies NATS Services metadata for a protobuf service.
+ * SubjectLayout derives a request subject from the original protobuf names,
+ * preserving case.
+ *
+ * @generated from enum trogon.nats.micro.v1alpha1.SubjectLayout
+ */
+export enum SubjectLayout {
+  /**
+   * Keep the binding's existing subject convention.
+   *
+   * @generated from enum value: SUBJECT_LAYOUT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Join the configured prefix, unqualified service name and RPC name with dots.
+   *
+   * @generated from enum value: SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD = 1;
+   */
+  PREFIX_SERVICE_METHOD = 1,
+
+  /**
+   * Join the nonempty protobuf package and RPC name with a dot.
+   * Remap any collisions with endpoint_subjects.
+   *
+   * @generated from enum value: SUBJECT_LAYOUT_PACKAGE_METHOD = 2;
+   */
+  PACKAGE_METHOD = 2,
+}
+
+/**
+ * Describes the enum trogon.nats.micro.v1alpha1.SubjectLayout.
+ */
+export const SubjectLayoutSchema: GenEnum<SubjectLayout> = /*@__PURE__*/
+  enumDesc(file_trogon_nats_micro_v1alpha1_options, 1);
+
+/**
+ * service specifies the NATS contract for a protobuf service.
  *
  * Example:
  *
  *   service OrderService {
  *     option (trogon.nats.micro.v1alpha1.service) = {
  *       version: "1.0.0"
+ *       subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
  *     };
  *   }
  *
@@ -143,12 +192,13 @@ export const service: GenExtension<ServiceOptions$1, ServiceOptions> = /*@__PURE
   extDesc(file_trogon_nats_micro_v1alpha1_options, 0);
 
 /**
- * method specifies NATS endpoint metadata for a protobuf RPC method.
+ * method specifies the NATS contract for a protobuf RPC method.
  *
  * Example:
  *
  *   rpc GetOrder(GetOrderRequest) returns (Order) {
  *     option (trogon.nats.micro.v1alpha1.method) = {
+ *       endpoint_subjects: ["orders.get"]
  *       metadata: { key: "operation" value: "read" }
  *     };
  *   }

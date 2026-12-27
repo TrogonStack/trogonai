@@ -14,8 +14,8 @@ fn snapshot_links(links: &BTreeMap<String, String>) -> Vec<state_v1::IssueLink> 
     links
         .iter()
         .map(|(source, target)| state_v1::IssueLink {
-            source: source.clone(),
-            target: target.clone(),
+            source_issue_id: source.clone(),
+            target_issue_id: target.clone(),
         })
         .collect()
 }
@@ -23,13 +23,16 @@ fn snapshot_links(links: &BTreeMap<String, String>) -> Vec<state_v1::IssueLink> 
 fn restore_links(entries: Vec<state_v1::IssueLink>) -> Result<BTreeMap<String, String>> {
     let mut links = BTreeMap::new();
     for entry in entries {
-        for endpoint in [&entry.source, &entry.target] {
+        for endpoint in [&entry.source_issue_id, &entry.target_issue_id] {
             let reference = IssueRef::parse("", endpoint)?;
             crate::issues::issue_id(reference.id)?;
         }
-        ensure!(entry.source != entry.target, "self-referential issue link");
         ensure!(
-            links.insert(entry.source, entry.target).is_none(),
+            entry.source_issue_id != entry.target_issue_id,
+            "self-referential issue link"
+        );
+        ensure!(
+            links.insert(entry.source_issue_id, entry.target_issue_id).is_none(),
             "duplicate issue link key"
         );
     }

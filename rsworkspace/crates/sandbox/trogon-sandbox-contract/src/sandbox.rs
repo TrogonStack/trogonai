@@ -27,6 +27,8 @@ mod sandbox_tags_error;
 mod sandbox_user_name;
 mod sandbox_wake_request;
 mod sandbox_wake_response;
+mod vault_binding;
+mod vault_session_id;
 
 pub use lease_grant::LeaseGrant;
 pub use sandbox_entity_id::SandboxEntityId;
@@ -54,3 +56,5 @@ pub use sandbox_tags_error::SandboxTagsError;
 pub use sandbox_user_name::SandboxUserName;
 pub use sandbox_wake_request::SandboxWakeRequest;
 pub use sandbox_wake_response::SandboxWakeResponse;
+pub use vault_binding::{VaultBinding, is_vault_binding_key};
+pub use vault_session_id::{VaultSessionId, VaultSessionIdError};

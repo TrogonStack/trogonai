@@ -1,8 +1,12 @@
 """Public imports for the durable-nats Python SDK."""
 
 from durable_nats_sdk.actors import (
+    ActorAddress,
     ActorClient,
     ActorContext,
+    ActorInspection,
+    ActorInspectionEntry,
+    ActorInstruction,
     ActorInvocation,
     ActorInvocationConflictError,
     ActorWorkflowHandle,
@@ -197,6 +201,7 @@ from durable_nats_sdk.objects import (
     ObjectViewContext,
 )
 from durable_nats_sdk.wire import (
+    OBJECT_COORDINATION_CAPABILITY,
     OBJECT_INVOKE_CAPABILITY,
     OBJECT_STATE_CAPABILITY,
     OBJECT_TURN_CAPABILITY,
@@ -241,14 +246,19 @@ from durable_nats_sdk.worker import (
 )
 
 __all__ = [
+    "ActorAddress",
     "ActorClient",
     "ActorContext",
+    "ActorInspection",
+    "ActorInspectionEntry",
+    "ActorInstruction",
     "ActorInvocation",
     "ActorInvocationConflictError",
     "ActorWorkflowHandle",
     "ActorSuspended",
     "ActorTerminalError",
     "ActorWorker",
+    "OBJECT_COORDINATION_CAPABILITY",
     "OBJECT_INVOKE_CAPABILITY",
     "OBJECT_STATE_CAPABILITY",
     "OBJECT_TURN_CAPABILITY",

@@ -149,6 +149,9 @@ struct Args {
     require_committed_policy: bool,
 
     #[command(flatten)]
+    vault_binding: trogon_sandbox_subprocess_worker::lease_proxy::VaultBindingArgs,
+
+    #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
 }
 
@@ -234,6 +237,7 @@ async fn serve() -> anyhow::Result<()> {
     let js = jetstream::new(nats.clone());
 
     let bwrap_binary_path = bwrap_binary_path(&args);
+    let vault_binding = args.vault_binding.into_config(&SystemEnv)?;
     let config = WorkerConfig {
         agent_binary_default: PathBuf::from(args.agent_binary),
         workspace_root: args.workspace_root,
@@ -246,6 +250,9 @@ async fn serve() -> anyhow::Result<()> {
     let workspaces = trogon_sandbox_subprocess_worker::WorkspaceRegistry::new();
     let terminals =
         trogon_sandbox_subprocess_worker::terminal::SubprocessTerminals::new(Arc::new(nats.clone()), &SystemEnv)?;
+    terminals.set_runtime_environment(Arc::new(
+        trogon_sandbox_subprocess_worker::runtime_environment::NatsRuntimeEnvironment::new(nats.clone()),
+    ));
     let port_forwards = trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry::new();
     #[cfg(target_os = "linux")]
     let worker = match args.delegated_cgroup.as_deref() {
@@ -254,6 +261,10 @@ async fn serve() -> anyhow::Result<()> {
     };
     #[cfg(target_os = "macos")]
     let worker = SubprocessWorker::new(config)?;
+    let worker = match vault_binding {
+        Some(config) => worker.with_vault_binding(config),
+        None => worker,
+    };
     let worker = worker
         .with_workspace_registry(workspaces.clone())
         .with_port_forwards(port_forwards.clone())

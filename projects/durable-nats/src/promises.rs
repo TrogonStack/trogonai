@@ -321,35 +321,65 @@ pub(crate) fn get_with_journal(
     limit: u32,
 ) -> Vec<u8> {
     let Some(first) = state.promises.get(&data.id) else {
-        return crate::protocol::response("promise.get", &head.corr_id, 404, "not found");
+        return crate::retention::receipt_response(state, "promise.get", &head.corr_id, &data.id)
+            .unwrap_or_else(|| {
+                crate::protocol::response("promise.get", &head.corr_id, 404, "not found")
+            });
     };
     let mut body = serde_json::json!({"promise": first.to_promise()});
     let ordinary = crate::protocol::response("promise.get", &head.corr_id, 200, &body);
     if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
         return ordinary;
     }
-    let Some((parent, suffix)) = data.id.rsplit_once('/') else {
+    let (parent, separator, suffix) = if let Some((parent, suffix)) = data.id.rsplit_once('/') {
+        (parent, '/', suffix)
+    } else if let Some((parent, suffix)) = data.id.rsplit_once('.') {
+        (parent, '.', suffix)
+    } else {
         return ordinary;
     };
-    let Ok(start) = suffix.parse::<u32>() else {
+    let (detached, numeric) = suffix
+        .strip_prefix('d')
+        .map_or((false, suffix), |numeric| (true, numeric));
+    let Ok(start) = numeric.parse::<u32>() else {
         return ordinary;
     };
-    if parent.is_empty() || suffix != start.to_string() {
+    if parent.is_empty()
+        || suffix
+            != if detached {
+                format!("d{start}")
+            } else {
+                start.to_string()
+            }
+    {
         return ordinary;
     }
 
     // Charge the enclosing field and each separator against the wire budget.
     // An oversized child is read as the first promise of the next request.
-    let available =
-        (JOURNAL_REPLY_BYTES - ordinary.len()).saturating_sub(br#","journalTail":[]"#.len());
+    let available = (JOURNAL_REPLY_BYTES - ordinary.len())
+        .saturating_sub(br#","journalTail":[],"journalComplete":false"#.len());
     let mut scratch = vec![0u8; available];
     let mut remaining = scratch.as_mut_slice();
     let mut tail = Vec::new();
+    let mut complete = false;
     for offset in 1..limit {
         let Some(index) = start.checked_add(offset) else {
+            complete = true;
             break;
         };
-        let Some(child) = state.promises.get(&format!("{parent}/{index}")) else {
+        let normal_id = format!("{parent}{separator}{index}");
+        let detached_id = format!("{parent}{separator}d{index}");
+        let Some(child) = state
+            .promises
+            .get(if detached { &detached_id } else { &normal_id })
+            .or_else(|| {
+                state
+                    .promises
+                    .get(if detached { &normal_id } else { &detached_id })
+            })
+        else {
+            complete = true;
             break;
         };
         if !tail.is_empty() {
@@ -367,6 +397,7 @@ pub(crate) fn get_with_journal(
         return ordinary;
     }
     body["journalTail"] = serde_json::json!(tail);
+    body["journalComplete"] = serde_json::json!(complete);
     crate::protocol::response("promise.get", &head.corr_id, 200, body)
 }
 
@@ -670,12 +701,26 @@ pub fn handle_promise_create(
         return crate::protocol::response("promise.create", &head.corr_id, 400, "bad request");
     }
     if !state.promises.contains_key(&data.id) {
+        if let Some(evicted) = crate::retention::evicted_create(state, &data.id, &data.tags) {
+            return match evicted {
+                Ok(promise) => crate::protocol::response(
+                    "promise.create",
+                    &head.corr_id,
+                    200,
+                    serde_json::json!({"promise": promise}),
+                ),
+                Err(gone) => crate::protocol::response("promise.create", &head.corr_id, 410, gone),
+            };
+        }
         if let Some(parent) = crate::cancellation::canceled_parent(state, &data.id, &data.tags) {
             return crate::cancellation::parent_canceled_response(
                 "promise.create",
                 &head.corr_id,
                 &parent,
             );
+        }
+        if let Some(run) = crate::archive::archived_owner(state, &data.id, &data.tags) {
+            return crate::archive::run_archived_response("promise.create", &head.corr_id, &run);
         }
     }
     // Retained cron messages carry the occurrence time in the legacy debug field.
@@ -722,6 +767,11 @@ pub fn handle_promise_settle(
 ) -> Vec<u8> {
     let (status, promise_id) = apply_promise_settle(state, data, now);
     if status == 404 {
+        if let Some(resp) =
+            crate::retention::receipt_response(state, "promise.settle", &head.corr_id, &data.id)
+        {
+            return resp;
+        }
         return crate::protocol::response("promise.settle", &head.corr_id, 404, "not found");
     }
     if status == 409 {
@@ -749,14 +799,14 @@ pub fn handle_promise_register_callback(
     data: &PromiseRegisterCallbackData,
     now: i64,
 ) -> Vec<u8> {
-    if !state.promises.contains_key(&data.awaited) {
+    let Some(awaited) = state.promise(&data.awaited).cloned() else {
         return crate::protocol::response(
             "promise.register_callback",
             &head.corr_id,
             404,
             "awaited not found",
         );
-    }
+    };
 
     if !state.promises.contains_key(&data.awaiter) {
         return crate::protocol::response(
@@ -774,7 +824,7 @@ pub fn handle_promise_register_callback(
             "awaiter has no target",
         );
     }
-    if !state.promises[&data.awaited].is_external() {
+    if !awaited.is_external() {
         return crate::protocol::response(
             "promise.register_callback",
             &head.corr_id,
@@ -783,8 +833,8 @@ pub fn handle_promise_register_callback(
         );
     }
 
-    let awaited_is_pending = state.promises[&data.awaited].is_pending();
-    if awaited_is_pending {
+    let p = awaited.to_promise();
+    if awaited.is_pending() {
         let awaiter_is_pending = state.promises[&data.awaiter].is_pending();
         if awaiter_is_pending {
             let awaiters = state.callbacks.entry(data.awaited.clone()).or_default();
@@ -792,7 +842,6 @@ pub fn handle_promise_register_callback(
                 awaiters.push(data.awaiter.clone());
             }
         }
-        let p = state.promises[&data.awaited].to_promise();
         return crate::protocol::response(
             "promise.register_callback",
             &head.corr_id,
@@ -807,7 +856,6 @@ pub fn handle_promise_register_callback(
     if enqueue_resume(state, &data.awaiter, &data.awaited, now) {
         schedule_pending_offer(state, &data.awaiter, now);
     }
-    let p = state.promises[&data.awaited].to_promise();
     crate::protocol::response(
         "promise.register_callback",
         &head.corr_id,
@@ -822,15 +870,15 @@ pub fn handle_promise_register_listener(
     data: &PromiseRegisterListenerData,
     _now: i64,
 ) -> Vec<u8> {
-    if !state.promises.contains_key(&data.awaited) {
+    let Some(awaited) = state.promise(&data.awaited).cloned() else {
         return crate::protocol::response(
             "promise.register_listener",
             &head.corr_id,
             404,
             "not found",
         );
-    }
-    if !state.promises[&data.awaited].is_external() {
+    };
+    if !awaited.is_external() {
         return crate::protocol::response(
             "promise.register_listener",
             &head.corr_id,
@@ -838,13 +886,13 @@ pub fn handle_promise_register_listener(
             "awaited promise is not external",
         );
     }
-    if state.promises[&data.awaited].is_pending() {
+    if awaited.is_pending() {
         let listeners = state.listeners.entry(data.awaited.clone()).or_default();
         if !listeners.contains(&data.address) {
             listeners.push(data.address.clone());
         }
     }
-    let p = state.promises[&data.awaited].to_promise();
+    let p = awaited.to_promise();
     crate::protocol::response(
         "promise.register_listener",
         &head.corr_id,

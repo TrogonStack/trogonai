@@ -148,7 +148,8 @@ impl From<SecretStoreError> for StaticMaterialError {
         match error {
             SecretStoreError::Missing { .. }
             | SecretStoreError::Unreadable { .. }
-            | SecretStoreError::StaticVersionMismatch => Self::Denied,
+            | SecretStoreError::StaticVersionMismatch
+            | SecretStoreError::StaticVersionRetired => Self::Denied,
             SecretStoreError::BackendUnavailable { .. } => Self::Unavailable,
             SecretStoreError::Unwritable { .. } | SecretStoreError::InvalidGenerated { .. } => Self::Internal,
         }

@@ -1,3 +1,5 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
 # crate_universe resolves //:MODULE.bazel, which needs a root package.
 
 exports_files([
@@ -5,3 +7,11 @@ exports_files([
     "LICENSES/Apache-2.0.txt",
     "LICENSES/MIT.txt",
 ])
+
+# docs/ pages link to these skills, and the site build fails on a link whose target it cannot find.
+# Declared here because .agents/skills holds installed skills that nothing edits by hand.
+copy_to_bin(
+    name = "linked_skills",
+    srcs = [".agents/skills/run-controlled-experiments/SKILL.md"],
+    visibility = ["//docs:__pkg__"],
+)

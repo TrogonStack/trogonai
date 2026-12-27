@@ -400,6 +400,29 @@ it.each([
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
+it('restores a Board destination when a Board-only Console returns sign-in to /boards', async () => {
+  window.history.replaceState(null, '', '/boards');
+  sessionStorage.setItem('trogonai.console.return-path', '/boards/brd-1/issues/iss-1#comment');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/boards/brd-1/issues/iss-1#comment'),
+  );
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it('does not reload the Board when it is already the saved destination', async () => {
+  window.history.replaceState(null, '', '/boards');
+  sessionStorage.setItem('trogonai.console.return-path', '/boards');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  expect(await screen.findByText('Hosted page')).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
 it.each([
   '/keys/backends/new',
   '//other.test/boards?view=tasks',

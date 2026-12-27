@@ -73,8 +73,8 @@ async fn create(store: &Store, board: &str, caller: &Caller, title: &str) -> Res
 fn related(issue: &str, other: &str) -> RelationshipEvent {
     RelationshipEvent {
         event: Some(RelationshipEventCase::RelatedAdded(Box::new(v1::RelatedAdded {
-            issue: issue.into(),
-            other: other.into(),
+            issue_id: issue.into(),
+            other_issue_id: other.into(),
         }))),
     }
 }
@@ -82,8 +82,8 @@ fn related(issue: &str, other: &str) -> RelationshipEvent {
 fn unrelated(issue: &str, other: &str) -> RelationshipEvent {
     RelationshipEvent {
         event: Some(RelationshipEventCase::RelatedRemoved(Box::new(v1::RelatedRemoved {
-            issue: issue.into(),
-            other: other.into(),
+            issue_id: issue.into(),
+            other_issue_id: other.into(),
         }))),
     }
 }
@@ -171,7 +171,8 @@ fn assert_cross_board_relation(snapshot: &state_v1::IssueGraphSnapshot, first: &
     let first = qualified(FIRST, &first.id);
     let second = qualified(SECOND, &second.id);
     assert!(snapshot.related.iter().any(|entry| {
-        (entry.issue == first && entry.other == second) || (entry.issue == second && entry.other == first)
+        (entry.issue_id == first && entry.other_issue_id == second)
+            || (entry.issue_id == second && entry.other_issue_id == first)
     }));
 }
 
@@ -244,7 +245,7 @@ async fn tenant_graph_cache_replays_when_parent_and_child_indexes_disagree() -> 
         .await?;
     let inconsistent = state_v1::IssueGraphSnapshot {
         parents: vec![state_v1::ParentEntry {
-            child: qualified(FIRST, &fixture.first.id),
+            child_issue_id: qualified(FIRST, &fixture.first.id),
             parent_issue_id: qualified(SECOND, &fixture.second.id),
         }],
         ..Default::default()

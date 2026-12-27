@@ -71,14 +71,14 @@ message TransferProcessEvent {
 message TransferRelationshipIntent {
   message Edges {
     string parent_issue_id = 1;
-    repeated string parent_after = 2;
-    repeated string children = 3;
-    repeated string blocked_by = 4;
-    repeated string blocks = 5;
-    repeated string related = 6;
+    repeated string parent_after_issue_ids = 2;
+    repeated string child_issue_ids = 3;
+    repeated string blocked_by_issue_ids = 4;
+    repeated string blocks_issue_ids = 5;
+    repeated string related_issue_ids = 6;
   }
   Edges source = 1 [features.field_presence = LEGACY_REQUIRED];
   Edges baseline = 2;
-  string previous_coordinate = 3;
+  string previous_issue_id = 3;
   bytes input_digest = 4 [features.field_presence = LEGACY_REQUIRED];
 }

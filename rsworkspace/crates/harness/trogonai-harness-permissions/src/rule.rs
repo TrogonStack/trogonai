@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use trogonai_harness_contracts::{DenyingRule, PermissionAction, PermissionMode, RuleDecision};
 use trogonai_harness_types::ToolName;
 use trogonai_harness_types::command_tool::{SHELL_TOOL_NAME, is_shell_tool};
+use trogonai_harness_types::script_tool::{LEGACY_SCRIPT_TOOL_NAME, is_script_tool};
 
 use crate::domain::DomainPattern;
 use crate::pattern::GlobPattern;
@@ -80,10 +81,15 @@ impl PermissionRule {
 /// with the interactive fields, and a rule or grant someone wrote for `shell` would otherwise
 /// stop at the tool boundary the runtime drew for schema size. A pattern naming `shell_session`
 /// selects only that tool.
+///
+/// A pattern naming `mcp_run_script` still selects `run_script`, its name since: a `deny` written
+/// before the rename would otherwise stop refusing scripts without anyone touching it.
 pub(crate) fn covers(pattern: &GlobPattern, permission: &PermissionName, tool: Option<&ToolName>) -> bool {
     pattern.matches(permission.as_str())
         || tool.is_some_and(|tool| {
-            pattern.matches(tool.as_str()) || (is_shell_tool(tool.as_str()) && pattern.matches(SHELL_TOOL_NAME))
+            pattern.matches(tool.as_str())
+                || (is_shell_tool(tool.as_str()) && pattern.matches(SHELL_TOOL_NAME))
+                || (is_script_tool(tool.as_str()) && pattern.matches(LEGACY_SCRIPT_TOOL_NAME))
         })
 }
 

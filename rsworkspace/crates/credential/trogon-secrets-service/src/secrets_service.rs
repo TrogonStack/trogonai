@@ -7,8 +7,9 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use trogon_audit::{AuditWriter, JetStreamSink, Stamper, WriterConfig};
-use trogon_secret_store::OpenBaoReleaseReader;
+use trogon_secret_store::{OpenBaoLoginError, OpenBaoReleaseReader};
 use trogon_std::EpochClock;
+use trogon_std::fs::SystemFs;
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
 
@@ -597,14 +598,17 @@ impl SecretsService {
         } else {
             None
         };
-        let login = || {
-            OpenBaoReleaseReader::login(
+        let login = || async {
+            let ca_pem = config.openbao_ca_pem(&SystemFs).map_err(OpenBaoLoginError::Config)?;
+            OpenBaoReleaseReader::login_with_ca(
                 config.openbao_address.as_str(),
                 config.openbao_address.transport(),
                 config.openbao_mount.clone(),
                 sources.approle.clone(),
                 config.child_tokens.clone(),
+                ca_pem.as_deref(),
             )
+            .await
         };
         let log_in = async {
             LoginRetry::new(OPENBAO_LOGIN_RETRY_INITIAL, OPENBAO_LOGIN_RETRY_MAX)
