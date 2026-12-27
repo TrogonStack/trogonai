@@ -1,3 +1,5 @@
+import { X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import {
   createSecureServer,
@@ -69,7 +71,16 @@ export function withConsoleHealth(app: Handler) {
   });
 }
 
-export function createConsoleServer(tls: SecureServerOptions, handler: ReturnType<typeof withConsoleHealth>) {
+export function createConsoleServer(
+  tls: SecureServerOptions,
+  handler: ReturnType<typeof withConsoleHealth> & { proxyCAFile?: string },
+) {
+  if (handler.proxyCAFile) {
+    const ca = new X509Certificate(readFileSync(handler.proxyCAFile));
+    if (!ca.ca) throw new Error('Expected a dedicated proxy client CA certificate.');
+    // Probes have no client certificate. The HTTP and upgrade handlers require an authorized peer on every app route.
+    tls = { ...tls, ca: ca.toString(), requestCert: true, rejectUnauthorized: false };
+  }
   const server = createSecureServer({ ...tls, allowHTTP1: true }, handler);
   const sessions = new Set<ServerHttp2Session>();
   server.on('session', (session) => {
