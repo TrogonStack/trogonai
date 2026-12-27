@@ -21,6 +21,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "demo:factory": "pnpm run build && node docs/samples/factory/main.ts",
     "demo:approval": "pnpm run build && node docs/samples/approval.ts",
     "demo:pi": "pnpm run build && node examples/pi/recovery.ts",
     "demo:session": "pnpm run build && node examples/pi/session.ts",

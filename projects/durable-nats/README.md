@@ -53,6 +53,7 @@ and follow the linked setup in the TypeScript or Python SDK.
 
 | Run | What to watch |
 | --- | --- |
+| [`pnpm run demo:factory`](sdks/ts/docs/software-factory.md) | Kill a coordinator and sandbox workers on a live board. Recover on a second Docker host and run the project's tests from the published artifacts. |
 | [Pi session](sdks/ts/examples/pi/session.md) | Kill a worker mid-stream, cancel the next reply and decide whether to repeat an interrupted print command. |
 | [OpenCode](sdks/ts/examples/opencode/README.md) | Import the saved session in an empty workspace. Cancel a shipping request and look up its receipt. |
 | [LangGraph](sdks/python/examples/langgraph/README.md) | Resume a graph in a new Python process after a reservation commits. Check that cancellation keeps a late reply out of the conversation. |
