@@ -1,10 +1,25 @@
-use super::{AckKind, terminal_claim_error, terminal_decode_error};
+use crate::activation::{Connector, Envelope};
+
+use super::{AckKind, decode_delivery, terminal_claim_error};
 
 #[test]
 fn reports_permanently_rejected_delivery_without_payload() {
+    let body = br#"{"source": "tracker.issue", "id": "delivery-1", "payload": {}, "approval": "fixture-private-text"}"#;
+    let headers = async_nats::HeaderMap::new();
+    let error = Envelope.decode("delivery-1", &headers, body).unwrap_err();
+    assert!(error.to_string().contains("fixture-private-text"));
+
     let mut output = Vec::new();
     assert!(matches!(
-        terminal_decode_error(&mut output, "delivery-1"),
+        decode_delivery(
+            &Envelope,
+            "delivery-1",
+            &headers,
+            body,
+            &mut |_| anyhow::bail!("invalid envelope reached the handler"),
+            &mut output,
+        )
+        .unwrap(),
         AckKind::Term
     ));
     assert_eq!(

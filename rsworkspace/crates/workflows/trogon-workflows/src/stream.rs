@@ -69,10 +69,10 @@ pub async fn consume(
                     } else {
                         let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
                         body = resolver.resolve(Some(headers), body).await?;
-                        decode_delivery(connector, id, headers, &body, &mut handle)?
+                        decode_delivery(connector, id, headers, &body, &mut handle, &mut std::io::stderr())?
                     }
                 } else {
-                    decode_delivery(connector, id, headers, &body, &mut handle)?
+                    decode_delivery(connector, id, headers, &body, &mut handle, &mut std::io::stderr())?
                 }
             }
             None => AckKind::Term,
@@ -101,6 +101,7 @@ fn decode_delivery(
     headers: &async_nats::HeaderMap,
     body: &[u8],
     handle: &mut impl FnMut(Event) -> Result<()>,
+    output: &mut impl Write,
 ) -> Result<AckKind> {
     match connector.decode(id, headers, body) {
         Ok(Some(event)) => {
@@ -108,14 +109,14 @@ fn decode_delivery(
             match handle(event) {
                 Ok(()) => Ok(AckKind::Ack),
                 Err(error) if error.is::<ContextRejected>() => {
-                    report_rejection(&mut std::io::stderr(), id, "required context unavailable");
+                    report_rejection(output, id, "required context unavailable");
                     Ok(AckKind::Term)
                 }
                 Err(error) => Err(error),
             }
         }
         Ok(None) => Ok(AckKind::Ack),
-        Err(_) => Ok(terminal_decode_error(&mut std::io::stderr(), id)),
+        Err(_) => Ok(terminal_decode_error(output, id)),
     }
 }
 

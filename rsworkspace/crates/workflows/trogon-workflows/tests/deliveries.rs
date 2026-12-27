@@ -2,10 +2,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{consumer::pull, stream::Config};
+use futures_util::StreamExt;
 use serde_json::json;
 use tempfile::tempdir;
 use trogon_nats::jetstream::{
-    ClaimBucket, ClaimCheckPublisher, ClaimRetention, MaxPayload, NatsJetStreamClient, NatsObjectStore,
+    ClaimBucket, ClaimCheckPublisher, ClaimRetention, HEADER_CLAIM_CHECK, MaxPayload, NatsJetStreamClient,
+    NatsObjectStore,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_workflows::{
@@ -321,8 +323,7 @@ fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -
 }
 
 #[tokio::test]
-async fn invalid_delivery_and_permanent_context_failure_are_terminal_but_retryable_failure_remains_pending()
--> Result<()> {
+async fn invalid_deliveries_are_terminal_but_retryable_failures_remain_pending() -> Result<()> {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let subject = "verified.tracker.events";
@@ -346,6 +347,22 @@ async fn invalid_delivery_and_permanent_context_failure_are_terminal_but_retryab
         id: "rejected".into(),
         ..event.clone()
     };
+    let client = server.client().await;
+    let mut terminations = client
+        .subscribe("$JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.TRACKER.reviews")
+        .await?;
+    client.flush().await?;
+    let malformed = Event {
+        id: "malformed-claim".into(),
+        ..event.clone()
+    };
+    let mut claim_headers = async_nats::HeaderMap::new();
+    claim_headers.insert(async_nats::header::NATS_MESSAGE_ID, malformed.id.as_str());
+    claim_headers.insert(HEADER_CLAIM_CHECK, "invalid-version");
+    let malformed_ack = js
+        .publish_with_headers(subject, claim_headers, serde_json::to_vec(&malformed)?.into())
+        .await?
+        .await?;
     for (id, body) in [
         ("bad", b"{".to_vec()),
         (rejected.id.as_str(), serde_json::to_vec(&rejected)?),
@@ -386,5 +403,10 @@ async fn invalid_delivery_and_permanent_context_failure_are_terminal_but_retryab
         "temporary handler failure"
     );
     assert_eq!(consumer.info().await?.num_ack_pending, 1);
+    let termination = tokio::time::timeout(std::time::Duration::from_secs(10), terminations.next())
+        .await?
+        .context("missing termination advisory")?;
+    let advisory: serde_json::Value = serde_json::from_slice(&termination.payload)?;
+    assert_eq!(advisory["stream_seq"], malformed_ack.sequence);
     Ok(())
 }
