@@ -1469,7 +1469,11 @@ pub struct ExecuteMsgData {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecuteMsgHead {
-    #[serde(rename = "serverUrl", skip_serializing_if = "String::is_empty")]
+    #[serde(
+        rename = "serverUrl",
+        skip_serializing_if = "String::is_empty",
+        default
+    )]
     pub server_url: String,
 }
 
