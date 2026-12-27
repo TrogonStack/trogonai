@@ -29,7 +29,9 @@ alias(name = "typecheck", actual = ":build")
 js_test(
     name = "test",
     chdir = package_name(),
-    data = ["package.json", ":build", ":node_modules"] + glob(["tests/*.mjs"]),
+    data = ["package.json", ":build", ":node_modules", "@mise//tools/nats-server"] + glob(["tests/*.mjs"]),
+    no_copy_to_bin = ["@mise//tools/nats-server"],
+    env = {"NATS_SERVER": "../../../$(rootpath @mise//tools/nats-server)"},
     entry_point = "tests/suite.mjs",
 )
 
