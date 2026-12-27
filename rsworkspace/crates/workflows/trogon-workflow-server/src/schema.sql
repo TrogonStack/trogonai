@@ -35,3 +35,7 @@ CREATE TABLE IF NOT EXISTS cursors (
     run TEXT REFERENCES jobs(id), watch TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY(run, watch)
 );
+CREATE TABLE IF NOT EXISTS github_watch_history (
+    run TEXT NOT NULL REFERENCES jobs(id), watch TEXT NOT NULL, key TEXT NOT NULL,
+    PRIMARY KEY(run, watch, key)
+) WITHOUT ROWID;

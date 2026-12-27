@@ -184,6 +184,13 @@ impl Engine {
 
     fn project(&self, job: &Job, state: RunState) -> Result<()> {
         ensure!(state.run_id == job.id, "unexpected journal identity");
+        let mut db = self.catalog.lock()?;
+        // A control may have paused the run since the worker reached this wait.
+        let state = if state.status == RunStatus::Waiting {
+            self.journal.inspect(&job.id)?
+        } else {
+            state
+        };
         let output = state.output.unwrap_or_default();
         let mut revision = catalog::revision();
         let (status, subject) = match state.status {
@@ -211,7 +218,6 @@ impl Engine {
                 }
             }
         };
-        let mut db = self.catalog.lock()?;
         let tx = db.transaction()?;
         tx.execute(
             "UPDATE jobs SET status=?2,subject=?3,decision=?4,output=?5,work=?6 WHERE id=?1",

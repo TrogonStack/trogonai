@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Backlog, Reader};
+use super::{Backlog, Key, Reader};
 use crate::{Transport, positive};
 
 #[derive(Deserialize)]
@@ -95,7 +95,8 @@ impl Checks {
     pub fn read(
         reader: &Reader<impl Transport>,
         head: Option<&str>,
-        seen: &mut BTreeSet<String>,
+        staged: &mut BTreeSet<String>,
+        seen: &impl Fn(&str) -> Result<bool>,
         terminal: bool,
         backlog: &mut Backlog,
     ) -> Result<Self> {
@@ -118,7 +119,7 @@ impl Checks {
                 "failure" | "error" | "timed_out" | "action_required" | "startup_failure" => {
                     let key = serde_json::to_vec(&(head, &check.name, &check.details_url, &check.completed_at))?;
                     let key = hex::encode(Sha256::digest(key));
-                    if seen.contains(&key) {
+                    if staged.contains(&key) || seen(&Key::Failure(&key).encode()?)? {
                         continue;
                     }
                     let run_id = check
@@ -146,7 +147,7 @@ impl Checks {
                         completed_at: check.completed_at,
                     };
                     if backlog.push(&mut result.new_failed_checks, failure)? {
-                        seen.insert(key);
+                        staged.insert(key);
                     }
                 }
                 _ => {}

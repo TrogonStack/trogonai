@@ -10,13 +10,38 @@ const recipe = z.object({
   steps: z.array(z.unknown()).min(1, 'Add a step.'),
 });
 
+export type ManualInputs = { keys: string[]; includes: boolean };
+
+function hasIncludes(steps: unknown[]): boolean {
+  const pending = [steps];
+  const seen = new Set<object>();
+  let includes = false;
+  for (const group of pending) {
+    for (const step of group) {
+      if (!step || typeof step !== 'object') continue;
+      // Reusing a whole step repeats its ID or creates an alias cycle.
+      if (seen.has(step)) throw new ReferenceError('Repeated workflow step');
+      seen.add(step);
+      if ('type' in step && step.type === 'include') includes = true;
+      if ('steps' in step && Array.isArray(step.steps)) pending.push(step.steps);
+      if ('branches' in step && Array.isArray(step.branches)) pending.push(step.branches);
+    }
+  }
+  return includes;
+}
+
 export function readRecipe(source: string) {
   try {
-    const parsed = recipe.safeParse(parse(source, { maxAliasCount: 0 }));
-    if (parsed.success) return { data: parsed.data };
+    const parsed = recipe.safeParse(parse(source, { maxAliasCount: 100 }));
+    if (parsed.success) {
+      const { inputs, steps } = parsed.data;
+      return { data: parsed.data, manual: { keys: Object.keys(inputs), includes: hasIncludes(steps) } };
+    }
     const issue = parsed.error.issues[0];
     return { error: [issue.path.join('.'), issue.message].filter(Boolean).join(': ') };
-  } catch {
+  } catch (error) {
+    if (error instanceof ReferenceError)
+      return { error: 'Check YAML anchors and aliases. Avoid repeated steps, cycles and excessive alias expansion.' };
     return { error: 'Enter one YAML or JSON document. Check indentation, duplicate keys and quotes.' };
   }
 }
@@ -68,21 +93,7 @@ export function starter(kind: Starter) {
   );
 }
 
-function hasIncludes(steps: unknown[]): boolean {
-  return steps.some((step) => {
-    if (!step || typeof step !== 'object') return false;
-    if ('type' in step && step.type === 'include') return true;
-    if ('steps' in step && Array.isArray(step.steps) && hasIncludes(step.steps)) return true;
-    return 'branches' in step && Array.isArray(step.branches) && hasIncludes(step.branches);
-  });
-}
-
-export function manualInputs(source?: string) {
-  const root = source ? readRecipe(source).data : undefined;
-  return { keys: Object.keys(root?.inputs ?? {}), includes: hasIncludes(root?.steps ?? []) };
-}
-
-export function inputsSchema({ keys, includes }: ReturnType<typeof manualInputs>) {
+export function inputsSchema({ keys, includes }: ManualInputs) {
   return z.object({
     inputs: z.string().refine(
       (text) => {

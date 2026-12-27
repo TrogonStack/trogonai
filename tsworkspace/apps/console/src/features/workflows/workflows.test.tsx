@@ -99,6 +99,51 @@ it('checks the saved name and sends the JSON edit, enablement and deletion again
   expect(remove.mock.calls[0][0]).toMatchObject({ name: 'summarize', expectedRevision: 'v1' });
 });
 
+const aliasedRecipe = `name: summarize
+inputs: {title: &hint prompt, body: *hint}
+steps: [{type: step, id: summary, agent: reviewer, prompt: "Summarize {{title}} and {{body}}."}]`;
+
+it.each(['New workflow', 'Edit summarize'])('preserves YAML aliases when saving via %s', async (action) => {
+  const save = vi.fn((_req: api.SaveWorkflowRequest) => ({ workflow }));
+  open({ saveWorkflow: save });
+  await click(action);
+  fireEvent.change(await screen.findByLabelText('Recipe'), { target: { value: aliasedRecipe } });
+  await dialogButton('Save workflow');
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ name: 'summarize', recipe: aliasedRecipe });
+});
+
+it('discovers manual inputs declared using YAML aliases', async () => {
+  const start = vi.fn((_req: api.StartRunRequest) => ({ run }));
+  open({
+    listWorkflows: () => ({ workflows: [{ ...workflow, recipe: aliasedRecipe }] }),
+    startRun: start,
+    getRun: () => ({ run }),
+  });
+  await click('Run');
+  const inputs = await screen.findByLabelText('Inputs (JSON)');
+  expect(inputs).toHaveValue(JSON.stringify({ title: '', body: '' }, null, 2));
+  const inputsJson = '{"title":"Topic","body":"Details"}';
+  fireEvent.change(inputs, { target: { value: inputsJson } });
+  await dialogButton('Start run');
+  await waitFor(() => expect(start).toHaveBeenCalledOnce());
+  expect(start.mock.calls[0][0]).toMatchObject({ inputsJson });
+});
+
+it.each([
+  ['invalid syntax', 'name: summarize\nsteps: ['],
+  ['recursive aliases', 'name: summarize\nsteps: &loop [{type: sequence, id: group, steps: *loop}]'],
+  ['excessive aliases', `name: summarize\nsteps: [&step example, ${'*step, '.repeat(110)}]`],
+])('offers a repair instead of starting with empty inputs for %s', async (_, recipe) => {
+  const start = vi.fn(() => ({ run }));
+  open({ listWorkflows: () => ({ workflows: [{ ...workflow, recipe }] }), startRun: start });
+  expect(await screen.findByRole('button', { name: 'Run' })).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent(/Edit the recipe/);
+  await click('Edit summarize');
+  expect(await screen.findByLabelText('Recipe')).toHaveValue(recipe);
+  expect(start).not.toHaveBeenCalled();
+});
+
 it.each([
   {
     recipe: 'name: summarize\nsteps: [{type: include, id: child, path: summary.workflow.yaml}]',

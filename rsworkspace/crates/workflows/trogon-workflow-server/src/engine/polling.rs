@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -43,6 +43,8 @@ enum Outcome {
 struct Observation {
     outcome: Outcome,
     cursor: Value,
+    #[serde(skip)]
+    new_keys: Vec<String>,
     #[serde(default)]
     payload: Value,
 }
@@ -55,6 +57,11 @@ struct Activity {
 
 fn node(key: &str) -> Result<&str> {
     key.rsplit('/').next().context("missing watch identifier")
+}
+
+fn seen(db: &Connection, run: &str, watch: &str, key: &str) -> Result<bool> {
+    let mut query = db.prepare_cached("SELECT 1 FROM github_watch_history WHERE run=?1 AND watch=?2 AND key=?3")?;
+    Ok(query.exists(params![run, watch, key])?)
 }
 
 impl Engine {
@@ -186,6 +193,13 @@ impl Engine {
             "INSERT INTO cursors VALUES(?1,?2,?3) ON CONFLICT(run,watch) DO UPDATE SET value=excluded.value",
             params![poll.run, node(&poll.occurrence)?, cursor],
         )?;
+        if !observation.new_keys.is_empty() {
+            let watch = node(&poll.occurrence)?;
+            let mut insert = tx.prepare("INSERT INTO github_watch_history VALUES(?1,?2,?3) ON CONFLICT DO NOTHING")?;
+            for key in observation.new_keys {
+                insert.execute(params![poll.run, watch, key])?;
+            }
+        }
         if !matches!(observation.outcome, Outcome::Idle) {
             let event = Event {
                 source: poll.handler,
@@ -221,6 +235,9 @@ impl Engine {
         let client = self.reviews.as_ref().context("GitHub not configured")?.client.clone();
         let mut config = poll.config.clone();
         let cursor = poll.cursor.clone();
+        let catalog = self.catalog.home.join("catalog.sqlite");
+        let run = poll.run.clone();
+        let watch = node(&poll.occurrence)?.to_owned();
         let result = tokio::task::spawn_blocking(move || {
             if let Some(path) = config.get("prRef").and_then(Value::as_str) {
                 let dir = cap_std::fs::Dir::open_ambient_dir(workspace, cap_std::ambient_authority())?;
@@ -233,7 +250,8 @@ impl Engine {
                 config.as_object_mut().context("invalid watch")?.remove("prRef");
                 config["url"] = reference["url"].clone();
             }
-            client.poll_pull_request(&config, cursor.as_ref())
+            let db = Connection::open_with_flags(catalog, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            client.poll_pull_request(&config, cursor.as_ref(), |key| seen(&db, &run, &watch, key))
         })
         .await??;
         let outcome = if result.terminal {
@@ -246,6 +264,7 @@ impl Engine {
         Ok(Observation {
             outcome,
             cursor: result.cursor,
+            new_keys: result.new_keys,
             payload: result.activity.unwrap_or_default(),
         })
     }

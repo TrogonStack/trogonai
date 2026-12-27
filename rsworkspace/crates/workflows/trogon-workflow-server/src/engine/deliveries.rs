@@ -8,6 +8,7 @@ use trogon_workflows::{
     activation::{ContextRejected, Event},
     journal::InteractionKind,
     recipe::Recipe,
+    stream::DeliveryBusy,
 };
 
 #[derive(Deserialize)]
@@ -70,11 +71,16 @@ impl Engine {
                 )
                 .optional()?
                 .ok_or_else(|| invalid("unknown run"))?;
-            ensure!(
-                matches!(status.as_str(), "waiting" | "approval"),
-                invalid("run is not waiting")
-            );
-            let state = self.journal.inspect(&signal.run_id)?;
+            let state = self.journal.inspect(&signal.run_id).map_err(|error| {
+                if matches!(
+                    error.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ) {
+                    invalid("run has no pending watches")
+                } else {
+                    error
+                }
+            })?;
             let item = state
                 .pending
                 .iter()
@@ -83,6 +89,10 @@ impl Engine {
             ensure!(
                 matches!(&item.kind,InteractionKind::Watch{handler:expected,..} if expected==handler),
                 invalid("wrong handler")
+            );
+            ensure!(
+                matches!(status.as_str(), "waiting" | "approval"),
+                anyhow::Error::msg(DeliveryBusy)
             );
             let event = Event {
                 source: handler.into(),
@@ -129,3 +139,6 @@ impl Engine {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

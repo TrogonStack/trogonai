@@ -113,6 +113,11 @@ store bucket for offloaded messages. Omit `claim_bucket` only for inline
 deliveries. Without `github`, the subscription accepts authenticated
 [normalized envelopes](../trogon-workflows/README.md#listen-to-events).
 
+If JetStream connection or consumer setup fails, the server retries after
+five seconds. The Console, worker and watch poller stay available during
+the outage. Check the server logs and restore access to the configured
+stream, consumer and claim bucket.
+
 Restart the service. Save and enable the `private-review` starter only
 after authorizing the repository and model. Each matching delivery queues
 a run before acknowledgement. Redelivery cannot start a second run.
@@ -135,7 +140,10 @@ keeps the reservation to prevent a duplicate POST.
 A `github-pr` watch uses the configured repository and token. Supply a
 pull request URL in `config.url` or a JSON file containing a `url` field
 in `config.prRef`, relative to `team-a/watch`. Allow at least 30 seconds
-between GitHub polls.
+between GitHub polls. The server stores delivered discussion, conflict
+and check identifiers in `catalog.sqlite` for each run and watch. This
+keeps the cursor small across repeat iterations. Allow disk space for
+the history of long-running watches.
 
 For a `command` watch, register trusted programs in the top-level map,
 for example `"watch_commands": {"build": ["/opt/trogon/bin/check-build"]}`.
@@ -171,6 +179,10 @@ or `watch.github-pr` with a unique delivery ID. Include `run_id`,
 `occurrence`, `revision`, `outcome` and `payload` in the envelope payload.
 Use the pending watch's occurrence and revision shown in the run detail.
 Only authorize producers trusted to decide the observed result.
+When a valid signal arrives while the run is busy, the server requests
+redelivery after five seconds. Stale or invalid signals are terminated.
+Use a durable consumer with explicit acknowledgements and unlimited
+redelivery (`MaxDeliver = -1`) so long waits cannot exhaust the retry limit.
 
 ## Recover a run
 

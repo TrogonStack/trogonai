@@ -514,3 +514,49 @@ fn oversized_guidance_keeps_managed_decision_open() -> Result<()> {
     assert_eq!(respond("short".into())?.status, "queued");
     Ok(())
 }
+
+#[test]
+fn pause_before_projection_keeps_an_external_watch_resumable() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        "steps: [{type: watch, id: build, handler: command, config: {command: external}}]",
+        "",
+        false,
+    )?;
+    let run = start(&engine, &workflow)?;
+    // Split the worker tick at the boundary between journal execution and catalog projection.
+    let job = engine.catalog.claim()?.expect("queued job");
+    let snapshot = engine
+        .journal
+        .handle(
+            &job.plan,
+            super::Start::Manual {
+                id: "request",
+                inputs: json!({}),
+            },
+            &job.profile,
+            &super::sessions::Sessions {
+                engine: &engine,
+                run: &run.id,
+            },
+            engine.connector.as_ref(),
+        )?
+        .expect("manual run");
+    assert_eq!(snapshot.status, super::RunStatus::Waiting);
+    let running = engine.catalog.read(&run.id)?;
+    control(&engine, &running, "pause")?;
+    engine.project(&job, snapshot)?;
+    drop(engine);
+
+    let engine = worker(root.path(), "alpha", None)?;
+    let paused = engine.catalog.read(&run.id)?;
+    assert_eq!(paused.status, "paused");
+    assert!(!paused.decision_revision.is_empty());
+    control(&engine, &paused, "resume")?;
+    assert!(engine.tick()?);
+    assert_eq!(engine.catalog.read(&run.id)?.status, "waiting");
+    assert_eq!(engine.journal.inspect(&run.id)?.status, super::RunStatus::Waiting);
+    Ok(())
+}

@@ -188,8 +188,9 @@ and any failed stage. Keep the delivery, credentials and draft private.
 
 ## Poll a pull request from a managed workflow
 
-Call `GitHub::poll_pull_request(&config, cursor.as_ref())` on a blocking
-thread. Resolve any `prRef` in the workspace first and replace it with
+On a blocking thread, call
+`client.poll_pull_request(&config, cursor.as_ref(), seen)` on your `GitHub` client.
+Resolve any `prRef` in the workspace first and replace it with
 `url`. The URL must match `https://github.com/owner/repo/pull/42` for the
 configured repository, with a positive decimal PR number. The connector
 checks the number, base repository name and numeric ID on GitHub.
@@ -212,11 +213,18 @@ identity, set `includeOwnActivity` to true and list the bot login in
 GET against `api.github.com`. A shorter `commandTimeoutSec` lowers the
 30-second limit per request.
 
-Pass `None` on the first poll. Existing activity counts as unseen. Save
-the returned opaque cursor for this watch and PR across repeat iterations,
-atomically with any delivered output. A failed read returns an error.
-Retry with the previous cursor. Each response is limited to 8 MiB, with
-32 MiB per poll and a maximum of 100 pages per collection.
+Pass `None` on the first poll. Existing activity counts as unseen.
+The `seen` callback takes an opaque key (`&str`) and returns
+`anyhow::Result<bool>` indicating whether this run and watch have already
+recorded the key. Keep the same history across repeat iterations. Save
+`PollResult::cursor`, insert all `new_keys` into that history and queue
+any delivered output in one transaction, including on idle polls.
+A failed read returns an error. Retry with the previous cursor and history.
+
+The managed server stores keys in SQLite so the cursor stays fixed in size
+as checks, conflicts and discussion accumulate. The first successful poll
+with a legacy cursor moves its inline keys to `new_keys`. Each response is
+limited to 8 MiB, with 32 MiB per poll and a maximum of 100 pages per collection.
 
 The server schedules polls (default 60 seconds, minimum 30), enforces idle
 timeouts and maps `PollResult` to the workflow outcome.
@@ -234,7 +242,7 @@ timeouts and maps `PollResult` to the workflow outcome.
 Each activity payload fits within 1 MiB of serialized JSON. Failed checks
 take priority, followed by discussion and then ignored context.
 `backlog.remaining` counts items deferred by the byte or item limit. Their
-IDs remain unseen in the cursor. When the PR closes or merges, the item
+IDs remain unseen in the history. When the PR closes or merges, the item
 limit lifts. Keep polling with each returned cursor until `terminal: true`,
 even if an earlier batch already reports `MERGED` or `CLOSED`.
 

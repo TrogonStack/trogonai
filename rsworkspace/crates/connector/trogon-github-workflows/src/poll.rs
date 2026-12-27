@@ -3,6 +3,7 @@ mod discussion;
 mod reader;
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::num::NonZeroU64;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -15,10 +16,11 @@ use checks::Checks;
 use discussion::{Discussion, Kind};
 use reader::Reader;
 
-/// One blocking read. Persist the cursor with delivery of the activity, if any.
+/// One blocking read. Persist the cursor and new keys with any delivered activity.
 #[derive(Debug)]
 pub struct PollResult {
     pub cursor: Value,
+    pub new_keys: Vec<String>,
     pub activity: Option<Value>,
     pub terminal: bool,
 }
@@ -26,8 +28,14 @@ pub struct PollResult {
 impl GitHub {
     /// Poll a resolved github-pr watch on a blocking thread. Pass the last
     /// successful cursor for this watch, including across repeat iterations.
-    pub fn poll_pull_request(&self, config: &Value, cursor: Option<&Value>) -> Result<PollResult> {
-        poll(self, config, cursor)
+    /// Look up keys only in the durable history of this run and watch.
+    pub fn poll_pull_request(
+        &self,
+        config: &Value,
+        cursor: Option<&Value>,
+        seen: impl Fn(&str) -> Result<bool>,
+    ) -> Result<PollResult> {
+        poll(self, config, cursor, seen)
     }
 }
 
@@ -57,6 +65,19 @@ impl Config {
     }
 }
 
+#[derive(Serialize)]
+enum Key<'a> {
+    Failure(&'a str),
+    Conflict(&'a str, &'a str),
+    Item(Kind, NonZeroU64),
+}
+
+impl Key<'_> {
+    fn encode(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Cursor {
     repository_id: NonZeroU64,
@@ -67,6 +88,20 @@ struct Cursor {
 }
 
 impl Cursor {
+    // Migrate legacy inline keys together with new observations in the caller's transaction.
+    fn drain_history(&mut self, keys: &mut Vec<String>) -> Result<()> {
+        for key in mem::take(&mut self.failures) {
+            keys.push(Key::Failure(&key).encode()?);
+        }
+        for (head, base) in mem::take(&mut self.conflicts) {
+            keys.push(Key::Conflict(&head, &base).encode()?);
+        }
+        for (kind, id) in mem::take(&mut self.delivered) {
+            keys.push(Key::Item(kind, id).encode()?);
+        }
+        Ok(())
+    }
+
     fn resume(saved: Option<&Value>, repository_id: NonZeroU64, number: NonZeroU64) -> Result<Self> {
         if let Some(saved) = saved {
             let cursor: Self =
@@ -122,7 +157,12 @@ impl Backlog {
     }
 }
 
-pub(crate) fn poll(client: &GitHub<impl Transport>, config: &Value, saved: Option<&Value>) -> Result<PollResult> {
+pub(crate) fn poll(
+    client: &GitHub<impl Transport>,
+    config: &Value,
+    saved: Option<&Value>,
+    seen: impl Fn(&str) -> Result<bool>,
+) -> Result<PollResult> {
     let config: Config = serde_json::from_value(config.clone()).map_err(|_| anyhow!("invalid github-pr config"))?;
     let number = config.number(&client.repository)?;
     let mut cursor = Cursor::resume(saved, client.repository_id, number)?;
@@ -158,7 +198,8 @@ pub(crate) fn poll(client: &GitHub<impl Transport>, config: &Value, saved: Optio
     let conflict = if mergeable == "CONFLICTING"
         && let Some(sha) = head_sha
     {
-        cursor.conflicts.insert((sha.into(), commit(&base["sha"])?.into()))
+        let base_sha = commit(&base["sha"])?;
+        !seen(&Key::Conflict(sha, base_sha).encode()?)? && cursor.conflicts.insert((sha.into(), base_sha.into()))
     } else {
         false
     };
@@ -177,16 +218,34 @@ pub(crate) fn poll(client: &GitHub<impl Transport>, config: &Value, saved: Optio
     payload.backlog.bytes_left = MAX_WATCH_BYTES
         .checked_sub(overhead)
         .context("GitHub watch metadata too large")?;
-    payload.checks = Checks::read(&reader, head_sha, &mut cursor.failures, terminal, &mut payload.backlog)?;
+    payload.checks = Checks::read(
+        &reader,
+        head_sha,
+        &mut cursor.failures,
+        &seen,
+        terminal,
+        &mut payload.backlog,
+    )?;
     let awake = terminal || conflict || payload.checks.failed();
-    payload.discussion = Discussion::read(&reader, &config, &mut cursor, terminal, awake, &mut payload.backlog)?;
+    payload.discussion = Discussion::read(
+        &reader,
+        &config,
+        &mut cursor,
+        &seen,
+        terminal,
+        awake,
+        &mut payload.backlog,
+    )?;
     let terminal = terminal && payload.backlog.remaining == 0;
     let activity = if awake || payload.discussion.changed() {
         Some(serde_json::to_value(payload)?)
     } else {
         None
     };
+    let mut new_keys = Vec::new();
+    cursor.drain_history(&mut new_keys)?;
     Ok(PollResult {
+        new_keys,
         cursor: serde_json::to_value(cursor)?,
         activity,
         terminal,

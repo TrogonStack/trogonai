@@ -17,10 +17,10 @@ use api::WorkflowManagementServiceExt;
 use clap::Parser;
 use generated::trogonai::workflow_management::v1alpha1 as api;
 use serde::Deserialize;
-use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io::Write, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
-use trogon_nats::{NatsConfig, connect, jetstream::ClaimBucket};
-use trogon_std::env::SystemEnv;
+use trogon_nats::{NatsConfig, connect_or_fail, jetstream::ClaimBucket};
+use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_workflows::{host::Host, stream};
 
 #[derive(Parser)]
@@ -56,17 +56,32 @@ struct Subscription {
     claim_bucket: Option<String>,
 }
 
-async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Subscription>) -> Result<()> {
+async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Subscription>, env: &impl ReadEnv) -> Result<()> {
     let Some(s) = subscription else {
         return std::future::pending().await;
     };
-    let client = connect(&NatsConfig::from_env(&SystemEnv), Duration::from_secs(10)).await?;
+    loop {
+        let result = consume(&engine, &s, env).await;
+        if result.is_err() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Workflow subscription unavailable. Retrying in 5 seconds."
+            );
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        return result;
+    }
+}
+
+async fn consume(engine: &engine::Engine, s: &Subscription, env: &impl ReadEnv) -> Result<()> {
+    let client = connect_or_fail(&NatsConfig::from_env(env), Duration::from_secs(10)).await?;
     let js = async_nats::jetstream::new(client);
     let subscription = stream::Subscription {
         stream: &s.stream,
         consumer: &s.consumer,
         subject: &s.subject,
-        claim_bucket: s.claim_bucket.map(|name| ClaimBucket::new(&name)).transpose()?,
+        claim_bucket: s.claim_bucket.as_deref().map(ClaimBucket::new).transpose()?,
     };
     stream::consume(
         &js,
@@ -129,7 +144,7 @@ async fn main() -> Result<()> {
         result=axum::serve(listener,app)=>Ok(result?),
         result=worker(engine.clone())=>result,
         result=engine.poll_watches()=>result,
-        result=ingress(engine.clone(),config.subscription)=>result,
+        result=ingress(engine.clone(),config.subscription,&SystemEnv)=>result,
     }
 }
 

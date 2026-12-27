@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Backlog, Config, Cursor, Reader};
+use super::{Backlog, Config, Cursor, Key, Reader};
 use crate::Transport;
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -80,6 +80,7 @@ impl Discussion {
         reader: &Reader<impl Transport>,
         config: &Config,
         cursor: &mut Cursor,
+        seen: &impl Fn(&str) -> Result<bool>,
         terminal: bool,
         already_awake: bool,
         backlog: &mut Backlog,
@@ -94,7 +95,11 @@ impl Discussion {
         ] {
             for item in reader.pages::<Item>(&path, None)? {
                 let key = (kind, item.id);
-                if item.state.as_deref() == Some("PENDING") || cursor.delivered.contains(&key) || !ids.insert(key) {
+                if item.state.as_deref() == Some("PENDING")
+                    || cursor.delivered.contains(&key)
+                    || !ids.insert(key)
+                    || seen(&Key::Item(kind, item.id).encode()?)?
+                {
                     continue;
                 }
                 let timestamp = match kind {

@@ -16,9 +16,12 @@ import { Textarea } from '@/components/ui/textarea';
 
 import type { Workflow, WorkflowClient } from './client';
 import { Failure } from './common';
-import { editorSchema, inputsSchema, manualInputs, readRecipe, starter, type Starter } from './recipes';
+import { editorSchema, inputsSchema, type ManualInputs, readRecipe, starter, type Starter } from './recipes';
 
-export type Operation = { kind: 'create' } | { kind: 'edit' | 'start' | 'delete' | 'toggle'; workflow: Workflow };
+export type Operation =
+  | { kind: 'create' }
+  | { kind: 'start'; workflow: Workflow; inputs: ManualInputs }
+  | { kind: 'edit' | 'delete' | 'toggle'; workflow: Workflow };
 type Props = {
   operation: Operation;
   client: WorkflowClient;
@@ -31,7 +34,7 @@ export function WorkflowDialog({ operation, client, close, started }: Props) {
   const original = operation.kind === 'create' ? undefined : operation.workflow;
   const [template, setTemplate] = useState<Starter>('manual');
   const example = useMemo(() => starter(template), [template]);
-  const inputs = useMemo(() => manualInputs(original?.recipe), [original?.recipe]);
+  const inputs = operation.kind === 'start' ? operation.inputs : { keys: [], includes: false };
   const request = useRef<{ inputs: string; id: string }>(undefined);
   const change = useMutation({
     mutationFn: async (values?: { recipe: string; enabled: boolean } | { inputs: string }) => {

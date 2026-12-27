@@ -30,7 +30,7 @@ function RecipeCard({
   open: (operation: Operation) => void;
   history: () => void;
 }) {
-  const recipe = useMemo(() => readRecipe(workflow.recipe).data, [workflow.recipe]);
+  const { data: recipe, manual, error } = useMemo(() => readRecipe(workflow.recipe), [workflow.recipe]);
   const source = recipe?.on?.source;
   const Icon = source === 'github.pull_request' ? GitPullRequestIcon : source ? ZapIcon : WorkflowIcon;
   return (
@@ -40,21 +40,33 @@ function RecipeCard({
           <Icon className="size-4" aria-hidden />
         </span>
         <h3 className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">{workflow.name}</h3>
-        <Status value={!source ? 'manual' : workflow.enabled ? 'enabled' : 'disabled'} />
+        {recipe && <Status value={!source ? 'manual' : workflow.enabled ? 'enabled' : 'disabled'} />}
       </div>
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <code className="wrap-anywhere">{source ?? 'Manual start'}</code>
+        {error && (
+          <p role="alert" className="text-danger-ink wrap-anywhere">
+            Edit the recipe before starting a run. {error}
+          </p>
+        )}
         {recipe && (
-          <span>
-            · {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}
-          </span>
+          <>
+            <code className="wrap-anywhere">{source ?? 'Manual start'}</code>
+            <span>
+              · {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}
+            </span>
+          </>
         )}
         <span title={workflow.revision} className="font-mono">
           · {workflow.revision.slice(0, 10)}
         </span>
       </div>
       <div className="flex flex-1 flex-wrap items-end gap-1">
-        <Button size="sm" variant="outline" onClick={() => open({ kind: 'start', workflow })}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!manual}
+          onClick={() => manual && open({ kind: 'start', workflow, inputs: manual })}
+        >
           <PlayIcon /> Run
         </Button>
         <Button size="sm" variant="ghost" onClick={history}>

@@ -1,6 +1,8 @@
-use super::{Commands, Engine};
+use super::{Commands, Engine, Observation, Outcome, seen};
 use crate::api::{SaveWorkflowRequest, StartRunRequest};
 use anyhow::Result;
+use rusqlite::{Connection, OpenFlags};
+use serde_json::json;
 use std::{
     fs,
     io::{ErrorKind, Read},
@@ -118,5 +120,79 @@ async fn failed_command_releases_descendants_after_child_exit() -> Result<()> {
         .expect("failed command left a helper holding the pipe open")?;
         assert_eq!(message, "ready");
     }
+    Ok(())
+}
+
+#[test]
+fn watch_history_commits_only_with_accepted_delivery_and_survives_restart() -> Result<()> {
+    let root = tempdir()?;
+    let open = || {
+        let github = serde_json::from_value(json!({
+            "repository":"example/demo", "repository_id":1, "token_file":root.path().join("absent")
+        }))?;
+        Engine::open(
+            root.path(),
+            "tenant",
+            serde_json::from_str("{}")?,
+            "/bin/false".into(),
+            Some(github),
+        )
+    };
+    let engine = open()?;
+    let workflow = engine.catalog.save("owner", SaveWorkflowRequest {
+        name: "check".into(),
+        recipe: "name: check\nsteps: [{type: watch, id: poll, handler: github-pr, config: {url: 'https://github.com/example/demo/pull/12'}}]".into(),
+        ..Default::default()
+    })?;
+    let run = engine.catalog.start(
+        "operator",
+        StartRunRequest {
+            name: workflow.name,
+            revision: workflow.revision,
+            request_id: "run".into(),
+            inputs_json: "{}".into(),
+            ..Default::default()
+        },
+    )?;
+    assert!(engine.tick()?);
+    let due = || {
+        engine.catalog.lock()?.execute("UPDATE polls SET due=0", [])?;
+        engine
+            .due(&Default::default())?
+            .ok_or_else(|| anyhow::anyhow!("missing watch"))
+    };
+    let observation = |key: &str| {
+        Ok(Observation {
+            outcome: Outcome::TerminalState,
+            cursor: json!({"number":12}),
+            new_keys: vec![key.into()],
+            payload: json!("done"),
+        })
+    };
+    let mut stale = due()?;
+    stale.revision = "obsolete".into();
+    engine.observed(stale, observation("stale"))?;
+    engine.catalog.lock()?.execute_batch(
+        "CREATE TEMP TRIGGER fail_queue BEFORE UPDATE ON jobs WHEN NEW.status='queued'
+         BEGIN SELECT RAISE(ABORT,'simulated queue failure'); END;",
+    )?;
+    assert!(engine.observed(due()?, observation("rolled-back")).is_err());
+    engine.catalog.lock()?.execute_batch("DROP TRIGGER fail_queue")?;
+    let poll = due()?;
+    assert!(poll.cursor.is_none());
+    engine.observed(poll, observation("accepted"))?;
+    drop(engine);
+    let engine = open()?;
+    let db = Connection::open_with_flags(
+        engine.catalog.home.join("catalog.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    assert!(seen(&db, &run.id, "poll", "accepted")?);
+    assert!(!seen(&db, &run.id, "poll", "stale")?);
+    assert!(!seen(&db, &run.id, "poll", "rolled-back")?);
+    assert!(!seen(&db, &run.id, "other", "accepted")?);
+    assert!(!seen(&db, "other", "poll", "accepted")?);
+    assert!(engine.tick()?);
+    assert_eq!(engine.catalog.read(&run.id)?.output, "done");
     Ok(())
 }
