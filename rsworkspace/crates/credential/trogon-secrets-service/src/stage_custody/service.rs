@@ -37,6 +37,7 @@ pub struct StageReceipt {
 /// Authorized staged metadata plus the custody-issued live target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StagedBundleMetadata {
+    pub recorded_at: std::time::SystemTime,
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_bundle_ref: SecretVersionRef,
     pub bundle: TokenBundle,
@@ -177,7 +178,9 @@ where
             ));
         }
         let (live_secret_ref, live_bundle_generation) = self.live_target(&facts.target).await?;
+        let genesis = snapshot.events.first().ok_or(StageError::NotFound)?;
         Ok(Some(StagedBundleMetadata {
+            recorded_at: genesis.recorded_at.into(),
             attempt_ref: staged.attempt_ref.clone(),
             staged_bundle_ref: staged.current_version(),
             bundle: staged.bundle.clone(),

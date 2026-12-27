@@ -151,6 +151,7 @@ fn staged_result(metadata: StagedBundleMetadata) -> get_staged_token_bundle_resp
         bundle: MessageField::some(metadata.bundle),
         live_secret_ref: MessageField::some(metadata.live_secret_ref),
         live_bundle_generation: metadata.live_bundle_generation,
+        recorded_at: MessageField::some(buffa_types::google::protobuf::Timestamp::from(metadata.recorded_at)),
     }))
 }
 

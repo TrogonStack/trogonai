@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD as BASE64_URL_SAFE_NO_PAD};
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponsePolicyRef};
 use trogonai_proto::connections::types::v1alpha1::Digest;
 
@@ -66,36 +66,36 @@ fn pinned_bytes_match_the_definition_id_and_digest() {
         LINEAR_RESPONSE_POLICY_SHA256_BASE64
     );
     assert_eq!(
-        LinearResponsePolicy::from_registered_bytes(LINEAR_RESPONSE_POLICY_BYTES).unwrap(),
-        LinearResponsePolicy::pinned()
+        ResponsePolicy::from_registered_bytes(LINEAR_RESPONSE_POLICY_BYTES).unwrap(),
+        ResponsePolicy::pinned()
     );
 }
 
 #[test]
 fn admission_requires_the_exact_id_and_digest() {
     assert_eq!(
-        LinearResponsePolicy::resolve(Some(&pinned_reference())).unwrap(),
-        LinearResponsePolicy::pinned()
+        ResponsePolicy::resolve(Some(&pinned_reference())).unwrap(),
+        ResponsePolicy::pinned()
     );
     assert_eq!(
-        LinearResponsePolicy::resolve(None).unwrap_err(),
-        LinearResponsePolicyError::MissingPolicy
+        ResponsePolicy::resolve(None).unwrap_err(),
+        ResponsePolicyError::MissingPolicy
     );
     assert_eq!(
-        LinearResponsePolicy::resolve(Some(&reference("other-policy", "sha256", vec![0; 32]))).unwrap_err(),
-        LinearResponsePolicyError::UnknownPolicyId
+        ResponsePolicy::resolve(Some(&reference("other-policy", "sha256", vec![0; 32]))).unwrap_err(),
+        ResponsePolicyError::UnknownPolicyId
     );
     assert_eq!(
-        LinearResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha512", vec![0; 32]))).unwrap_err(),
-        LinearResponsePolicyError::InvalidPolicyDigest
+        ResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha512", vec![0; 32]))).unwrap_err(),
+        ResponsePolicyError::InvalidPolicyDigest
     );
     assert_eq!(
-        LinearResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha256", vec![0; 31]))).unwrap_err(),
-        LinearResponsePolicyError::InvalidPolicyDigest
+        ResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha256", vec![0; 31]))).unwrap_err(),
+        ResponsePolicyError::InvalidPolicyDigest
     );
     assert_eq!(
-        LinearResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha256", vec![0; 32]))).unwrap_err(),
-        LinearResponsePolicyError::DigestMismatch
+        ResponsePolicy::resolve(Some(&reference(LINEAR_RESPONSE_POLICY_ID, "sha256", vec![0; 32]))).unwrap_err(),
+        ResponsePolicyError::DigestMismatch
     );
 }
 
@@ -105,26 +105,26 @@ fn registered_policy_bytes_are_digest_checked_before_parsing() {
     let last = tampered.len() - 1;
     tampered[last] ^= 1;
     assert_eq!(
-        LinearResponsePolicy::from_registered_bytes(&tampered).unwrap_err(),
-        LinearResponsePolicyError::DigestMismatch
+        ResponsePolicy::from_registered_bytes(&tampered).unwrap_err(),
+        ResponsePolicyError::DigestMismatch
     );
     assert_eq!(
-        LinearResponsePolicy::from_registration(&pinned_reference(), &tampered).unwrap_err(),
-        LinearResponsePolicyError::DigestMismatch
+        ResponsePolicy::from_registration(&pinned_reference(), &tampered).unwrap_err(),
+        ResponsePolicyError::DigestMismatch
     );
     assert_eq!(
-        LinearResponsePolicy::from_registration(
+        ResponsePolicy::from_registration(
             &reference("other-policy", "sha256", LINEAR_RESPONSE_POLICY_SHA256.to_vec()),
             LINEAR_RESPONSE_POLICY_BYTES
         )
         .unwrap_err(),
-        LinearResponsePolicyError::UnknownPolicyId
+        ResponsePolicyError::UnknownPolicyId
     );
 }
 
 #[test]
 fn request_constraints_are_exact() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     let headers = request_headers("application/json");
     assert!(policy.check_request("POST", "/graphql", &headers).is_ok());
     assert!(
@@ -144,16 +144,16 @@ fn request_constraints_are_exact() {
 
     assert_eq!(
         policy.check_request("GET", "/graphql", &headers).unwrap_err(),
-        LinearResponsePolicyError::RequestMethod
+        ResponsePolicyError::RequestMethod
     );
     assert_eq!(
         policy.check_request("post", "/graphql", &headers).unwrap_err(),
-        LinearResponsePolicyError::RequestMethod
+        ResponsePolicyError::RequestMethod
     );
     for path in ["/graphql/", "/graphql/query", "/graphql?query=1", ""] {
         assert_eq!(
             policy.check_request("POST", path, &headers).unwrap_err(),
-            LinearResponsePolicyError::RequestPath
+            ResponsePolicyError::RequestPath
         );
     }
     for content_type in [
@@ -167,12 +167,12 @@ fn request_constraints_are_exact() {
             policy
                 .check_request("POST", "/graphql", &request_headers(content_type))
                 .unwrap_err(),
-            LinearResponsePolicyError::RequestMediaType
+            ResponsePolicyError::RequestMediaType
         );
     }
     assert_eq!(
         policy.check_request("POST", "/graphql", &[]).unwrap_err(),
-        LinearResponsePolicyError::RequestMediaType
+        ResponsePolicyError::RequestMediaType
     );
     assert_eq!(
         policy
@@ -185,13 +185,13 @@ fn request_constraints_are_exact() {
                 ]
             )
             .unwrap_err(),
-        LinearResponsePolicyError::RequestMediaType
+        ResponsePolicyError::RequestMediaType
     );
 }
 
 #[test]
 fn response_media_type_and_encoding_are_enforced() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     let body = br#"{"data":{"viewer":{"id":"viewer-1"}}}"#;
     for content_type in [
         "application/json",
@@ -209,12 +209,12 @@ fn response_media_type_and_encoding_are_enforced() {
             policy
                 .check_response(200, &response_headers(content_type), body, &[])
                 .unwrap_err(),
-            LinearResponsePolicyError::ResponseMediaType
+            ResponsePolicyError::ResponseMediaType
         );
     }
     assert_eq!(
         policy.check_response(200, &[], body, &[]).unwrap_err(),
-        LinearResponsePolicyError::ResponseMediaType
+        ResponsePolicyError::ResponseMediaType
     );
     assert_eq!(
         policy
@@ -228,7 +228,7 @@ fn response_media_type_and_encoding_are_enforced() {
                 &[]
             )
             .unwrap_err(),
-        LinearResponsePolicyError::ResponseMediaType
+        ResponsePolicyError::ResponseMediaType
     );
     for coding in ["gzip", "identity", "br"] {
         assert_eq!(
@@ -243,14 +243,14 @@ fn response_media_type_and_encoding_are_enforced() {
                     &[]
                 )
                 .unwrap_err(),
-            LinearResponsePolicyError::ResponseContentEncoding
+            ResponsePolicyError::ResponseContentEncoding
         );
     }
 }
 
 #[test]
 fn strict_json_rejects_duplicates_bad_roots_depth_and_trailing_data() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     assert!(
         policy
             .check_response(200, &response_headers("application/json"), b"{}", &[])
@@ -261,7 +261,7 @@ fn strict_json_rejects_duplicates_bad_roots_depth_and_trailing_data() {
             policy
                 .check_response(200, &response_headers("application/json"), root, &[])
                 .unwrap_err(),
-            LinearResponsePolicyError::RootNotObject
+            ResponsePolicyError::RootNotObject
         );
     }
     for invalid in [b"".as_slice(), b"{", b"{} {}", b"{} trailing"] {
@@ -269,7 +269,7 @@ fn strict_json_rejects_duplicates_bad_roots_depth_and_trailing_data() {
             policy
                 .check_response(200, &response_headers("application/json"), invalid, &[])
                 .unwrap_err(),
-            LinearResponsePolicyError::InvalidJson
+            ResponsePolicyError::InvalidJson
         );
     }
     for duplicate in [
@@ -281,7 +281,7 @@ fn strict_json_rejects_duplicates_bad_roots_depth_and_trailing_data() {
             policy
                 .check_response(200, &response_headers("application/json"), duplicate, &[])
                 .unwrap_err(),
-            LinearResponsePolicyError::DuplicateMember
+            ResponsePolicyError::DuplicateMember
         );
     }
     assert!(
@@ -303,13 +303,13 @@ fn strict_json_rejects_duplicates_bad_roots_depth_and_trailing_data() {
                 &[]
             )
             .unwrap_err(),
-        LinearResponsePolicyError::DepthExceeded
+        ResponsePolicyError::DepthExceeded
     );
 }
 
 #[test]
 fn credential_echo_scans_headers_and_decoded_json_strings() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     let literal_header = vec![
         ("content-type".to_owned(), b"application/json".to_vec()),
         (
@@ -321,7 +321,7 @@ fn credential_echo_scans_headers_and_decoded_json_strings() {
         policy
             .check_response(200, &literal_header, b"{}", &[SECRET])
             .unwrap_err(),
-        LinearResponsePolicyError::CredentialEcho
+        ResponsePolicyError::CredentialEcho
     );
 
     let escaped = br#"{"x":"lin_oauth\u005ftoken\u005f123"}"#;
@@ -329,7 +329,7 @@ fn credential_echo_scans_headers_and_decoded_json_strings() {
         policy
             .check_response(200, &response_headers("application/json"), escaped, &[SECRET])
             .unwrap_err(),
-        LinearResponsePolicyError::CredentialEcho
+        ResponsePolicyError::CredentialEcho
     );
 
     let key = br#"{"lin_oauth_token_123":true}"#;
@@ -337,7 +337,7 @@ fn credential_echo_scans_headers_and_decoded_json_strings() {
         policy
             .check_response(200, &response_headers("application/json"), key, &[SECRET])
             .unwrap_err(),
-        LinearResponsePolicyError::CredentialEcho
+        ResponsePolicyError::CredentialEcho
     );
 
     let benign = br#"{"data":{"viewer":{"id":"viewer-1"}}}"#;
@@ -350,7 +350,7 @@ fn credential_echo_scans_headers_and_decoded_json_strings() {
 
 #[test]
 fn credential_echo_scans_every_published_encoding_form() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     let binary = [0xfb, 0xff, 0xbf, 0xef];
     let standard = BASE64_STANDARD.encode(binary);
     let url = BASE64_URL_SAFE_NO_PAD.encode(binary);
@@ -364,7 +364,7 @@ fn credential_echo_scans_every_published_encoding_form() {
             policy
                 .check_response(200, &response_headers("application/json"), body.as_bytes(), &[&binary])
                 .unwrap_err(),
-            LinearResponsePolicyError::CredentialEcho
+            ResponsePolicyError::CredentialEcho
         );
     }
 
@@ -378,21 +378,21 @@ fn credential_echo_scans_every_published_encoding_form() {
         ];
         assert_eq!(
             policy.check_response(200, &headers, b"{}", &[spaced]).unwrap_err(),
-            LinearResponsePolicyError::CredentialEcho
+            ResponsePolicyError::CredentialEcho
         );
         let body = format!(r#"{{"data":{{"value":"{}"}}}}"#, std::str::from_utf8(encoded).unwrap());
         assert_eq!(
             policy
                 .check_response(200, &response_headers("application/json"), body.as_bytes(), &[spaced])
                 .unwrap_err(),
-            LinearResponsePolicyError::CredentialEcho
+            ResponsePolicyError::CredentialEcho
         );
     }
 }
 
 #[test]
 fn accepted_responses_preserve_status_headers_and_raw_body_bytes() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     let status = 200;
     let headers = vec![
         ("content-type".to_owned(), b"application/json".to_vec()),
@@ -410,31 +410,28 @@ fn accepted_responses_preserve_status_headers_and_raw_body_bytes() {
 
 #[test]
 fn provider_errors_are_observations_not_authority_changes() {
-    let policy = LinearResponsePolicy::pinned();
+    let policy = ResponsePolicy::pinned();
     assert_eq!(
         policy.observe_http_status(401),
-        Some(LinearProviderObservation::AuthenticationObservationOnly)
+        Some(ProviderObservation::AuthenticationObservationOnly)
     );
     assert_eq!(
         policy.observe_http_status(403),
-        Some(LinearProviderObservation::AuthorizationObservationOnly)
+        Some(ProviderObservation::AuthorizationObservationOnly)
     );
-    assert_eq!(
-        policy.observe_http_status(429),
-        Some(LinearProviderObservation::RateLimited)
-    );
+    assert_eq!(policy.observe_http_status(429), Some(ProviderObservation::RateLimited));
     assert_eq!(policy.observe_http_status(200), None);
     assert_eq!(
         policy.observe_graphql_error_code("RATELIMITED"),
-        LinearProviderObservation::RateLimited
+        ProviderObservation::RateLimited
     );
     assert_eq!(
         policy.observe_graphql_error_code("SOMETHING_ELSE"),
-        LinearProviderObservation::PreserveWithoutAuthorityInference
+        ProviderObservation::PreserveWithoutAuthorityInference
     );
     assert_eq!(
         policy.observe_refresh_error("invalid_grant"),
-        Some(LinearProviderObservation::ReconnectRequired)
+        Some(ProviderObservation::ReconnectRequired)
     );
     assert_eq!(policy.observe_refresh_error("invalid_client"), None);
     assert!(!policy.automatic_provider_request_retries());
@@ -442,7 +439,7 @@ fn provider_errors_are_observations_not_authority_changes() {
     assert!(!policy.body_sensitive_authorization());
     assert!(policy.live_provider_proof_required());
     assert_eq!(
-        LinearProviderObservation::PreserveWithoutAuthorityInference.as_str(),
+        ProviderObservation::PreserveWithoutAuthorityInference.as_str(),
         "PRESERVE_WITHOUT_AUTHORITY_INFERENCE"
     );
     assert_eq!(
