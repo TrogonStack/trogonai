@@ -121,8 +121,8 @@ Every run leaves its root behind, including its input and result. Keep large
 values out of the root if you expect many runs in one origin. A deleted archive
 reference is retained for 30 days by default so retries can still be fenced,
 then normal request traffic removes only the internal `workflow:archive` tag.
-The settled root and its recorded result remain the idempotency tombstone, so a
-repeat start still returns the original outcome after that metadata expires.
+The settled root retains its input and recorded result even after that tag
+expires. A repeat start still returns the original outcome.
 
 Actor invocations, signal deduplication records and object receipts are not
 covered by this default window. The

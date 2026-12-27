@@ -789,3 +789,23 @@ def test_report_says_none_when_an_arm_pair_has_no_regression() -> None:
     report = summarize.report(outcomes, dropped)
     assert "before -> after: none" in report
     assert "after -> before: none" in report
+
+
+def test_model_calls_are_compared_on_the_same_trials() -> None:
+    def row(harness: str, attempt: int, turns: int | None) -> str:
+        return json.dumps(
+            {"harness": harness, "task": "t", "attempt": attempt, "turns": turns}
+        )
+
+    lines = [row("a", 1, 10), row("b", 1, 5), row("a", 2, 4), row("b", 2, None)]
+    result = summarize.paired(summarize.load_turns(lines, set()))[("a", "b")]
+    assert (result.pairs, result.median_ratio, result.more) == (1, 2.0, 1), (
+        "a trial that reported no count pairs with nothing"
+    )
+
+
+def test_a_run_term_of_symbols_alone_matches_itself_and_nothing_else() -> None:
+    # A kept session quotes code, so a run's terms can hold bare punctuation.
+    taint = export.Taint(["...", ")%$#!"])
+    assert not taint.found('{"harness": "trogonai-agent", "turns": 98}')
+    assert taint.found("the key is )%$#! here")

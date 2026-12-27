@@ -1,4 +1,3 @@
-mod legacy_thread;
 mod relationships;
 use crate::issue_relationships::{BoardCallers, OneBoard};
 use board_domain::issue_relationships::{GRAPH_ID, RelationshipEvent};
@@ -18,7 +17,7 @@ use board_domain::{
         AccessContext, BoardEvent, BoardEventCase, ChannelPath, ConnectorSourceChange, ConnectorSyncGrant, Permission,
     },
     filter::LabelFilter,
-    thread::{ThreadEvent, ThreadState},
+    thread::{RedactedThreadEvent, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -72,7 +71,7 @@ impl IssueFeedFacts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "aggregate", content = "event", rename_all = "snake_case")]
 pub enum FeedPayload {
-    Board(#[serde(with = "board_domain::board::legacy_json")] BoardEvent),
+    Board(BoardEvent),
     Artifact {
         issue_id: String,
         channel: board_domain::board::ChannelPath,
@@ -109,7 +108,7 @@ pub enum FeedPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current_status: Option<board_domain::issue_status::StatusDescriptor>,
     },
-    Thread(#[serde(with = "legacy_thread")] Box<ThreadEvent>),
+    Thread(Box<RedactedThreadEvent>),
     Schedule {
         id: String,
         channel: board_domain::board::ChannelPath,
@@ -166,19 +165,11 @@ impl RecentMessageFilter {
         }
     }
 
-    fn hydrate(&self, state: &ThreadState, event: &mut ThreadEvent) -> bool {
-        let Some(root) = state.root() else {
-            return false;
-        };
-        let Some(message_id) = event.message().map(|message| message.id.clone()) else {
-            return false;
-        };
-        let Some(message) = state.message(&message_id) else {
-            return false;
-        };
-        let Some(content) = message.content.as_option() else {
-            return false;
-        };
+    /// Replaces the event's message with its current revision when that revision matches.
+    fn hydrate(&self, state: &ThreadState, event: RedactedThreadEvent) -> Option<RedactedThreadEvent> {
+        let root = state.root()?;
+        let message = state.message(&event.message()?.id)?;
+        let content = message.content.as_option()?;
         let task_state = state.task().map(|task| task.queue_state_at(self.now_ms));
         if self
             .text
@@ -189,15 +180,16 @@ impl RecentMessageFilter {
                 .iter()
                 .all(|label| label.matches_in_thread(root, message, task_state))
         {
-            return false;
+            return None;
         }
+        let mut event = event.into_inner();
         event.message = message.clone().into();
         if root.is_deleted() {
             event.root_labels = Default::default();
         } else {
             event.root_labels = root.labels.clone();
         }
-        true
+        Some(event.into())
     }
 }
 
@@ -666,7 +658,7 @@ impl<'a> Feed<'a> {
                     && !event.message.is_deleted()
                     && missing.contains(event.channel.as_str())
                 {
-                    window.insert(event.channel, position);
+                    window.insert(event.into_inner().channel, position);
                 }
             }
             missing.retain(|channel| !window.contains_key(*channel));
@@ -1255,8 +1247,11 @@ impl Visibility {
                 if !self.filter.matches_thread(&visible, &channel) {
                     return Ok(None);
                 }
-                if message_filter.is_some_and(|filter| !filter.hydrate(&state, &mut visible)) {
-                    return Ok(None);
+                if let Some(filter) = message_filter {
+                    let Some(hydrated) = filter.hydrate(&state, visible) else {
+                        return Ok(None);
+                    };
+                    visible = hydrated;
                 }
                 actor = Some(visible.actor.clone());
                 FeedPayload::Thread(Box::new(visible))

@@ -121,3 +121,4 @@ future implementation work.
 - [ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb, with Live Viewing Gated on Measurement (Draft)](./0118-device-sessions-as-sandbox-leases.md)
 - [ADR#0119: An Agent Vault Holds a Person's Logins, Cards, Contact Info and Environment Secrets, and Agents Use Them Only Through Trusted Processors (Draft)](./0119-agent-vault-person-owned-items-used-without-plaintext.md)
 - [ADR#0120: Project Membership Is an Event-Sourced Policy-Plane Capability Projected to PROJECT_MEMBERSHIPS (Draft)](./0120-project-membership-is-an-event-sourced-policy-plane-capability.md)
+- [ADR#0121: A Script May Call File and Shell Tools, and Every Change It Makes Is Approved, Recorded and Reported (Draft)](./0121-scripts-call-file-and-shell-tools.md)

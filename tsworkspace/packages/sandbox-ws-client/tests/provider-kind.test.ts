@@ -7,7 +7,11 @@ describe('providerKindSchema', () => {
     expect(providerKindSchema.parse(kind)).toBe(kind);
   });
 
-  it.each(['celesto', 'virtax'])('accepts %s as an explicit provider kind', (kind) => {
+  it.each(['celesto', 'virtax', 'wasmkernel'])('accepts %s as an explicit provider kind', (kind) => {
     expect(providerKindSchema.parse(kind)).toBe(kind);
+  });
+
+  it.each(['wasm_kernel', 'wasm-kernel', 'WasmKernel'])('rejects %s as a spelling of wasmkernel', (kind) => {
+    expect(providerKindSchema.safeParse(kind).success).toBe(false);
   });
 });

@@ -257,7 +257,7 @@ async fn permission_turn(cancel: bool) -> anyhow::Result<()> {
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
     stream.pipe(&mut store, Forward(send))?;
     let events = tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             let mut all = Vec::new();
             let mut answered = false;
@@ -496,11 +496,11 @@ async fn dropping_session_aborts_a_provider_request_that_never_responds() -> any
         })
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
-    tokio::time::timeout(Duration::from_secs(20), store.run_concurrent(async |_| waiting.await)).await???;
+    tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| waiting.await)).await???;
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
     session.resource_drop_async(&mut store).await?;
     tokio::time::timeout(
-        Duration::from_secs(10),
+        support::HANG_GUARD,
         store.run_concurrent(async |_| {
             while dropped.load(Ordering::SeqCst) == 0 {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -578,7 +578,7 @@ async fn cancelling_a_turn_mid_stream_lets_go_of_the_provider_response() -> anyh
 
     // The guest has read the first delta and is waiting on the body for more.
     let result = tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             reached.await?;
             assert_eq!(dropped.load(Ordering::SeqCst), 0);
@@ -593,7 +593,7 @@ async fn cancelling_a_turn_mid_stream_lets_go_of_the_provider_response() -> anyh
     assert_eq!(result.disposition, Disposition::Accepted);
 
     let events = tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |_| {
             let mut all = Vec::new();
             while let Some(event) = receive.recv().await {
@@ -630,7 +630,7 @@ async fn cancelling_a_turn_mid_stream_lets_go_of_the_provider_response() -> anyh
         "{events:?}"
     );
     tokio::time::timeout(
-        Duration::from_secs(10),
+        support::HANG_GUARD,
         store.run_concurrent(async |_| {
             while dropped.load(Ordering::SeqCst) == 0 {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -676,7 +676,7 @@ async fn dropping_the_store_mid_turn_releases_the_parked_provider_response() -> 
     assert_eq!(receipt.disposition, Disposition::Pending);
 
     // The guest has read the first delta and is waiting on the body for more.
-    tokio::time::timeout(Duration::from_secs(20), store.run_concurrent(async |_| reached.await)).await???;
+    tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| reached.await)).await???;
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
 
     drop(store);

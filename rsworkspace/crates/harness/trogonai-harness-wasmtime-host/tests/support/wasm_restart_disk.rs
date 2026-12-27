@@ -167,7 +167,7 @@ fn frames(output: &MemoryOutputPipe) -> anyhow::Result<Vec<serde_json::Value>> {
 }
 
 async fn response(input: &Input, output: &MemoryOutputPipe, id: &str) -> anyhow::Result<serde_json::Value> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(super::support::HANG_GUARD, async {
         loop {
             let frames = frames(output)?;
             if let Some(frame) = frames.iter().find(|frame| frame["id"] == id) {
@@ -253,6 +253,6 @@ pub async fn reopen_core(
         input.close();
         Ok::<_, anyhow::Error>(())
     };
-    tokio::time::timeout(Duration::from_secs(30), async { tokio::try_join!(run, client) }).await??;
+    tokio::time::timeout(super::support::HANG_GUARD, async { tokio::try_join!(run, client) }).await??;
     frames(&output)
 }

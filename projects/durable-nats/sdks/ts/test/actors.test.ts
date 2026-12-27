@@ -12,16 +12,29 @@ const counter = object({
   views: { read(ctx) { return ctx.state; } },
 });
 
+function actorCodecs() {
+  const key = (value: number) => new Uint8Array(32).fill(value);
+  const oldProtection = new PayloadProtection({
+    origins: { actors: { current: "k1", keys: {
+      k1: { encryptionKey: key(1), fingerprintKey: key(2) },
+    } } },
+  });
+  const oldCodec = new ProtectedCodec("actors", oldProtection);
+  const rotatedProtection = new PayloadProtection({
+    origins: { actors: { current: "k2", keys: {
+      k1: { encryptionKey: key(1), fingerprintKey: key(2), readOnly: true },
+      k2: { encryptionKey: key(3), fingerprintKey: key(4) },
+    } } },
+  });
+  const rotatedCodec = new ProtectedCodec("actors", rotatedProtection);
+  return { oldCodec, rotatedCodec };
+}
+
 describe("durable actor inbox", () => {
   it("protects actor payloads and reads retained state after key rotation", async () => {
     const network = new LocalNetwork();
-    const key = (value: number) => new Uint8Array(32).fill(value);
-    const oldProtection = new PayloadProtection({
-      origins: { actors: { current: "k1", keys: {
-        k1: { encryptionKey: key(1), fingerprintKey: key(2) },
-      } } },
-    });
-    const oldCodec = new ProtectedCodec("actors", oldProtection);
+    const { oldCodec, rotatedCodec } = actorCodecs();
+    const writes = vi.spyOn(oldCodec, "encodeAsync");
     const first = new ActorClient(network, "counter", "a", oldCodec);
     const worker = new ActorWorker(network, "counter", 0, {}, oldCodec)
       .register("add", async (ctx, input: number) => {
@@ -32,19 +45,61 @@ describe("durable actor inbox", () => {
     await first.submit("add", 2, { invocationId: "one" });
     expect(await worker.runOnce()).toMatchObject({ result: 2, progress: { progress: 2 } });
 
-    const rotatedProtection = new PayloadProtection({
-      origins: { actors: { current: "k2", keys: {
-        k1: { encryptionKey: key(1), fingerprintKey: key(2), readOnly: true },
-        k2: { encryptionKey: key(3), fingerprintKey: key(4) },
-      } } },
-    });
-    const rotatedCodec = new ProtectedCodec("actors", rotatedProtection);
+    expect(writes).toHaveBeenCalledWith(2, { promiseId: "actor/counter/a", field: "value" });
     const rotated = new ActorClient(network, "counter", "a", rotatedCodec);
     expect(await rotated.get("one")).toMatchObject({ result: 2, progress: { progress: 2 } });
     await rotated.submit("add", 3, { invocationId: "two" });
     const rotatedWorker = new ActorWorker(network, "counter", 0, {}, rotatedCodec)
       .register("add", (ctx, input: number) => ctx.state + input);
     expect(await rotatedWorker.runOnce()).toMatchObject({ result: 5 });
+    await network.close();
+  });
+
+  it("recovers protected submissions and sends across rotation without accepting changed arguments", async () => {
+    const network = new LocalNetwork();
+    const { oldCodec, rotatedCodec } = actorCodecs();
+    const sender = new ActorClient(network, "sender", "a", oldCodec);
+    const replacement = new ActorClient(network, "sender", "a", rotatedCodec);
+    const options = { invocationId: "job" };
+    const first = await sender.submit("run", { z: 1, a: null }, options);
+    expect(await replacement.submit("run", { a: null, z: 1 }, options)).toEqual(first);
+    await expect(replacement.submit("run", { z: 2 }, options)).rejects.toThrow(ActorConflictError);
+    await expect(replacement.submit("other", first.input, options)).rejects.toThrow(ActorConflictError);
+    await expect(replacement.submit("run", first.input, { ...options, maxAttempts: 2 })).rejects.toThrow(ActorConflictError);
+
+    const message = { messageId: "m1", targetName: "receiver", targetKey: "b", payload: null };
+    await sender.send("job", message);
+    await replacement.send("job", message);
+    await expect(replacement.send("job", { ...message, payload: false })).rejects.toMatchObject({ status: 409 });
+    await expect(replacement.send("job", { ...message, targetKey: "other" })).rejects.toMatchObject({ status: 409 });
+    const other = new ActorClient(network, "sender", "other", rotatedCodec);
+    await other.submit("run", null, options);
+    await expect(other.send("job", message)).rejects.toMatchObject({ status: 409 });
+    await other.cancel("job");
+
+    const handlerMessage = { ...message, messageId: "m2", payload: 2 };
+    const worker = new ActorWorker(network, "sender", 0, {}, oldCodec)
+      .register("run", async ctx => {
+        await ctx.send(handlerMessage);
+        throw new Error("restart");
+      });
+    expect(await worker.runOnce()).toMatchObject({ status: "queued" });
+    await sender.steer("job", false, { instructionId: "i1" });
+    const next = new ActorWorker(network, "sender", 0, {}, rotatedCodec)
+      .register("run", async ctx => {
+        await ctx.send(handlerMessage);
+        const instructions = await ctx.readSteering();
+        const fresh = { ...message, messageId: "m3", payload: 3 };
+        await ctx.checkpoint("sent", { messages: [message, fresh, { ...fresh }] });
+        return instructions.map(item => item.instruction);
+      });
+    expect(await next.runOnce()).toMatchObject({ status: "succeeded", progress: "sent", result: [false] });
+    const receiver = new ActorWorker(network, "receiver", 0, {}, rotatedCodec)
+      .register("message", (_, value) => value);
+    for (const [invocationId, result] of [["m1", null], ["m2", 2], ["m3", 3]]) {
+      expect(await receiver.runOnce()).toMatchObject({ invocationId, result, status: "succeeded" });
+    }
+    expect(await receiver.runOnce()).toBeUndefined();
     await network.close();
   });
 

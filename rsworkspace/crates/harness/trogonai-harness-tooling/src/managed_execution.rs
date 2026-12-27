@@ -17,7 +17,7 @@ use futures_util::future::{Either, select};
 use serde_json::Value;
 use trogonai_harness_contracts::CommandEnvironment;
 use trogonai_harness_host::trace::Tracer;
-use trogonai_harness_host::{CancelToken, Clock, PipelineSpawn, Timer};
+use trogonai_harness_host::{CancelToken, Clock, Pipeline, PipelineEvents, PipelineSpawn, ProcessError, Timer};
 use trogonai_harness_permissions::command_effect::TargetOs;
 
 use crate::command_admission::{CommandContext, CommandExecutionAuthority};
@@ -54,6 +54,57 @@ struct CapturedWorker {
     target_os: TargetOs,
     max_output_bytes: usize,
     timeout_ms: Option<u64>,
+    leaves_nothing: Option<Arc<AtomicBool>>,
+}
+
+/// What admitting a captured run came to.
+enum Admitted {
+    /// The same run was admitted before.
+    Existing(Arc<Entry>),
+    /// It is new, and its worker waits to be driven.
+    New(Arc<Entry>),
+}
+
+/// A captured command that was run to its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedCommand {
+    /// Whether the command was started at all.
+    pub started: bool,
+    /// What was observed of it, once it was over.
+    pub snapshot: Snapshot,
+}
+
+/// Forgets a run nobody was told of, however waiting for it ends.
+struct Forgotten<'r> {
+    runtime: &'r Runtime,
+    identity: &'r str,
+}
+
+impl Drop for Forgotten<'_> {
+    fn drop(&mut self) {
+        let entry = self.runtime.lock().entries.remove(self.identity);
+        // Outside the registry's lock: dropping a worker ends its processes.
+        if let Some(entry) = entry {
+            let worker = entry.lock().worker.take();
+            drop(worker);
+        }
+    }
+}
+
+/// Starts pipelines that take everything they started with them, and notes
+/// that one did start.
+struct LeavesNothing<'a> {
+    spawn: &'a dyn PipelineSpawn,
+    started: &'a AtomicBool,
+}
+
+#[async_trait]
+impl PipelineSpawn for LeavesNothing<'_> {
+    async fn start(&self, pipeline: Pipeline) -> Result<PipelineEvents, ProcessError> {
+        let events = self.spawn.start(pipeline.ending_detached()).await?;
+        self.started.store(true, Ordering::Release);
+        Ok(events)
+    }
 }
 
 /// A callback that observes accepted output without owning its storage.
@@ -453,7 +504,67 @@ impl Runtime {
         if input.yield_time_ms > contract::MAX_WAIT_CEILING_MS {
             return Err(ManagedExecutionError::InvalidYieldTime);
         }
-        let presentation = contract::initial_presentation(input.yield_time_ms);
+        let entry = match self.admit_captured(&input, None)? {
+            Admitted::Existing(entry) => return self.prepare_snapshot_for_entry(&entry),
+            Admitted::New(entry) => entry,
+        };
+        match contract::initial_presentation(input.yield_time_ms) {
+            Presentation::ReturnRunning => {
+                let prepared = self.prepare_snapshot_for_entry(&entry)?;
+                entry.lock().published_running = true;
+                Ok(prepared)
+            }
+            Presentation::ObserveInitially => {
+                let window = Duration::from_millis(u64::from(input.yield_time_ms));
+                self.observe_unpublished(&entry, input.cancel_flag.as_deref(), Some(window))
+                    .await?;
+                let prepared = self.prepare_snapshot_for_entry(&entry)?;
+                if !entry.lock().state.is_terminal() {
+                    entry.lock().published_running = true;
+                }
+                Ok(prepared)
+            }
+        }
+    }
+
+    /// Runs a captured command until it ends, whatever `yield_time_ms` says, and
+    /// takes everything it started with it, processes that left its session
+    /// included.
+    ///
+    /// Nobody is ever told the run exists, so nothing is retained to find it by:
+    /// dropping this ends the command too.
+    ///
+    /// # Errors
+    ///
+    /// The reasons [`Self::start_captured`] has for not starting it, and
+    /// [`ManagedExecutionError::Cancelled`] once it was stopped.
+    pub async fn run_to_the_end(&self, input: StartCapturedInput) -> Result<EndedCommand, ManagedExecutionError> {
+        let started = Arc::new(AtomicBool::new(false));
+        let entry = match self.admit_captured(&input, Some(Arc::clone(&started)))? {
+            Admitted::New(entry) => entry,
+            Admitted::Existing(_) => return Err(ManagedExecutionError::ExecutionIdentityConflict),
+        };
+        let _forgotten = Forgotten {
+            runtime: self,
+            identity: &input.execution_id,
+        };
+        self.observe_unpublished(&entry, input.cancel_flag.as_deref(), None)
+            .await?;
+        let snapshot = self.prepare_snapshot_for_entry(&entry)?.snapshot;
+        Ok(EndedCommand {
+            started: started.load(Ordering::Acquire),
+            snapshot,
+        })
+    }
+
+    /// Admits a captured execution and prepares its worker, which runs once it
+    /// is driven. `leaves_nothing` is where a run that must take everything it
+    /// started with it notes that it started.
+    fn admit_captured(
+        &self,
+        input: &StartCapturedInput,
+        leaves_nothing: Option<Arc<AtomicBool>>,
+    ) -> Result<Admitted, ManagedExecutionError> {
         let existing = {
             let data = self.lock();
             if data.shutting_down {
@@ -462,10 +573,10 @@ impl Runtime {
             data.entries.get(&input.execution_id).cloned()
         };
         if let Some(entry) = existing {
-            if !matches_captured_input(&entry.lock(), &input) {
+            if !matches_captured_input(&entry.lock(), input) {
                 return Err(ManagedExecutionError::ExecutionIdentityConflict);
             }
-            return self.prepare_snapshot_for_entry(&entry);
+            return Ok(Admitted::Existing(entry));
         }
 
         let spawn = self
@@ -542,57 +653,48 @@ impl Runtime {
             target_os: command_context.target_os,
             max_output_bytes: input.max_output_bytes,
             timeout_ms: input.timeout_ms,
+            leaves_nothing,
         }));
         apply_event(&mut entry.lock(), Event::ChildStarted);
+        Ok(Admitted::New(entry))
+    }
 
-        match presentation {
-            Presentation::ReturnRunning => {
-                let prepared = self.prepare_snapshot_for_entry(&entry)?;
-                entry.lock().published_running = true;
-                Ok(prepared)
+    /// Drives a run nobody has been told of until it ends or `window` passes,
+    /// or stops it because the caller was cancelled.
+    async fn observe_unpublished(
+        &self,
+        entry: &Arc<Entry>,
+        cancel_flag: Option<&AtomicBool>,
+        window: Option<Duration>,
+    ) -> Result<(), ManagedExecutionError> {
+        let started = self.clock.elapsed();
+        loop {
+            if entry.lock().state.is_terminal() {
+                return Ok(());
             }
-            Presentation::ObserveInitially => {
-                let started = self.clock.elapsed();
-                loop {
-                    if entry.lock().state.is_terminal() {
-                        break;
+            if cancel_flag.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                match contract::cancellation_decision(CancellationPoint::AfterSpawnBeforePublication) {
+                    CancellationDecision::StopAndJoinUnpublished => entry.lock().cancel.cancel(),
+                    CancellationDecision::NoProcessEffect | CancellationDecision::DetachWaiter => {
+                        unreachable!("the initial result has not been published")
                     }
-                    if input
-                        .cancel_flag
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::SeqCst))
-                    {
-                        match contract::cancellation_decision(CancellationPoint::AfterSpawnBeforePublication) {
-                            CancellationDecision::StopAndJoinUnpublished => entry.lock().cancel.cancel(),
-                            CancellationDecision::NoProcessEffect | CancellationDecision::DetachWaiter => {
-                                unreachable!("the initial result has not been published")
-                            }
-                        }
-                        self.drive_worker_to_completion(&entry).await;
-                        let identity = entry.lock().execution_id.clone();
-                        let mut runtime = self.lock();
-                        if runtime
-                            .entries
-                            .get(&identity)
-                            .is_some_and(|stored| Arc::ptr_eq(stored, &entry))
-                        {
-                            runtime.entries.remove(&identity);
-                        }
-                        return Err(ManagedExecutionError::Cancelled);
-                    }
-                    if elapsed_since(self.clock.elapsed(), started)
-                        >= Duration::from_millis(u64::from(input.yield_time_ms))
-                    {
-                        break;
-                    }
-                    self.drive_worker_tick(&entry).await;
                 }
-                let prepared = self.prepare_snapshot_for_entry(&entry)?;
-                if !entry.lock().state.is_terminal() {
-                    entry.lock().published_running = true;
+                self.drive_worker_to_completion(entry).await;
+                let identity = entry.lock().execution_id.clone();
+                let mut runtime = self.lock();
+                if runtime
+                    .entries
+                    .get(&identity)
+                    .is_some_and(|stored| Arc::ptr_eq(stored, entry))
+                {
+                    runtime.entries.remove(&identity);
                 }
-                Ok(prepared)
+                return Err(ManagedExecutionError::Cancelled);
             }
+            if window.is_some_and(|window| elapsed_since(self.clock.elapsed(), started) >= window) {
+                return Ok(());
+            }
+            self.drive_worker_tick(entry).await;
         }
     }
 
@@ -1266,8 +1368,15 @@ fn captured_worker(worker: CapturedWorker) -> WorkerFuture {
         if let Some(artifacts) = worker.artifacts.as_deref() {
             settings = settings.spilling_to(artifacts);
         }
-        let machine = Machine {
+        let leaves_nothing = worker.leaves_nothing.as_deref().map(|started| LeavesNothing {
             spawn: worker.spawn.as_ref(),
+            started,
+        });
+        let machine = Machine {
+            spawn: match &leaves_nothing {
+                Some(spawn) => spawn,
+                None => worker.spawn.as_ref(),
+            },
             clock: worker.clock.as_ref(),
             snapshots: crate::shell_snapshot::installed(),
         };

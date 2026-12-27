@@ -168,14 +168,17 @@ keys concurrently. `ActorWorker.stop(pid)` interrupts the handler. After
 lease expiry, another worker can claim the invocation if attempts remain.
 
 - The group, name, key and invocation ID identify a record. Retry a lost
-  submission with the same ID, method, encoded input and attempt limit.
+  submission with the same ID, method, input and attempt limit.
   Different intent returns `{:error, :invocation_conflict}`. Actor IDs and
   object command IDs use separate namespaces. Records count toward the
   origin payload limit and have no expiry.
-- Inputs use UTF-8 JSON with recursively sorted string keys and unpadded
+- Clear inputs use UTF-8 JSON with recursively sorted string keys and unpadded
   base64url encoding. Preserve the exact JSON bytes on a cross-language
-  retry. For example, `2` and `2.0` encode differently. The actor API
-  refuses clients with payload protection.
+  retry. For example, `2` and `2.0` encode differently.
+- On a protected origin, actor inputs, state, checkpoints, messages, steering
+  and results use the configured keyring. Retain previous keys as read-only
+  for recovery. On conflict the SDK compares authenticated logical inputs for
+  submissions and messages.
 - Actors and exclusive calls use the same state and FIFO ordering per key.
   An unhandled method at the head blocks later writers on that key.
   `ActorClient.cancel/2` releases a queued or running invocation, prevents
@@ -236,14 +239,58 @@ alice = Client.actor(client, "checkout", "alice")
 Local.stop(local)
 ```
 
-Use `ActorWorker.steer/2` to retain an instruction for the next checkpoint or
-attempt. The worker exposes decoded instructions as `context.steering`. Use
-`ActorWorker.call_actor/6` with an explicit `invocation_id` for a child call.
+### Wait for a child without holding a worker
+
+Use an engine advertising `object.coordination.v1` for child waits, ordered
+steering and queue inspection. A parent can pass a child record directly
+to `ActorWorker.wait_for_child/2` in a handler.
+
+```elixir
+review = fn ctx, order ->
+  {:ok, child} =
+    ActorWorker.call_actor(ctx, "risk", order, "check", order,
+      invocation_id: "risk/" <> ctx.invocation_id)
+
+  {:ok, settled} = ActorWorker.wait_for_child(ctx, child)
+
+  case settled.status do
+    :succeeded -> {ctx.state, settled.result}
+    _ -> {:error, :terminal}
+  end
+end
+```
+
+If the child is still running or queued, the parent releases its lease and
+keeps its place in the queue. When the child succeeds, fails or is cancelled,
+a worker re-enters the parent on the same attempt. Use the same child ID and
+input on each entry. The worker reads the retained result once the child
+settles. Keep the child on an independent key in the same group.
+
+### Read ordered instructions and inspect the queue
+
+Send `ActorClient.steer(alice, "payment-4", "review", instruction_id: "check-1")`
+while the invocation is unfinished. Retry with the same ID and payload.
+Inside the handler, `{:ok, items} = ActorWorker.read_steering(ctx)` returns
+new instructions in sequence order. Each item has `sequence`, `instruction_id`
+and `instruction`. A checkpoint or successful completion acknowledges the items
+read so far. If the lease expires first, the next worker receives them again.
+An instruction arriving between the last read and completion requeues the
+same attempt from its last checkpoint. Omitting `:instruction_id` replaces the
+single instruction delivered in `ctx.steering` at the next claim.
+
+`{:ok, page} = ActorClient.inspect(alice, limit: 20)` returns queue metadata
+without payloads or lease tokens. Check `entry.child`, `entry.wait_id` and
+`entry.pending_instructions` for each entry in `page.entries`. When
+`page.next_sequence` is present, pass it as `:after_sequence` for the next page.
+See the [live coordination tests](../test/e2e/actor_coordination_e2e_test.exs)
+for examples using NATS and Connect.
+
+### Poll a child or start other work
+
 `ActorWorker.start_workflow/4` starts a workflow with a stable workflow ID by
-delegating to `Client.start_workflow/4`. The child can be recovered by
-`ActorWorker.await_actor/4` after a caller replacement. Pass
-`target_name` to `ActorWorker.await_actor/5` when the child uses a different
-actor name. `ActorWorker.send_intent/5`
+delegating to `Client.start_workflow/4`. Use `ActorWorker.await_actor/4` to
+poll while retaining the lease. Pass `target_name` to `ActorWorker.await_actor/5`
+when the child uses a different actor name. `ActorWorker.send_intent/5`
 records an outgoing message intent with a stable message ID. A handler can also
 return `{next_state, result, messages}` or pass `messages: [...]` to
 `ActorWorker.checkpoint/4` to commit outgoing intents atomically with state.

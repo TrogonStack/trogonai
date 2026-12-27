@@ -60,8 +60,8 @@ const UPSTREAM_PORT: u16 = 8443;
 const CAPTURE_FILE: &str = "/tmp/capture";
 const SESSION: &str = "vault-binding-sidecar-session";
 const VARIABLE: &str = "VAULT_BOUND_KEY";
-const ITEM: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
-const ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
+const ITEM: &str = "itm_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
+const ATTEMPT: &str = "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
 /// A throwaway value; it exists only in this test and the containers it starts.
 const REAL: &str = "sk-live-docker-sidecar-0123456789abcdef";
 

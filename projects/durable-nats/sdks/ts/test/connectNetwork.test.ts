@@ -160,6 +160,16 @@ describe("ConnectNetwork", () => {
       expect(body.id).toBe("p1");
     });
 
+    it("rejects a malformed journal instead of silently dropping entries", async () => {
+      const promise = { id: "p1", state: "pending" };
+      const second = { id: "p2", state: "resolved" };
+      for (const journalTail of [null, {}, [null], [second, null], [{ ...second, value: "invalid" }]]) {
+        mockFetchOk({ promise, journalTail, journalComplete: true });
+        await expect(makeNetwork().send(env("promise.get", { id: "p1", journalLimit: 32 })))
+          .rejects.toMatchObject({ name: "UnrecognizedReplyError", transport: "http", reason: "malformed_body" });
+      }
+    });
+
     it("preserves journal paging fields over Connect", async () => {
       mockFetchOk({
         promise: { id: "p1", state: "pending", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 },

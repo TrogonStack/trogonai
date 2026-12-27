@@ -39,7 +39,7 @@ import type {
   TaskCreateResponse,
   TaskSuspendData,
 } from "./wire.js";
-import { VERSION } from "./wire.js";
+import { JOURNAL_LIMIT, VERSION } from "./wire.js";
 import type {
   SignalBindData,
   SignalBindResponseData,
@@ -438,9 +438,10 @@ export async function loadJournal(
   parentId: string,
   network: Network,
   cache: Map<string, DurablePromise>,
+  codec?: Codec,
 ): Promise<Journal> {
   const ids = new Set<string>();
-  let batchSupport: boolean | undefined;
+  let batch = true;
   let complete = false;
   for (let seq = 0; ; ) {
     let hit: string | undefined;
@@ -449,53 +450,50 @@ export async function loadJournal(
       let page: PromisePage | undefined;
       try {
         const cached = cache.get(id);
-        page = cached === undefined
-          ? await fetchPromisePageStrict(id, network, batchSupport === false ? undefined : 32)
-          : { promise: cached };
-      } catch (err) {
-        if (isUnrecognizedReply(err)) throw err;
-        if (statusOf(err) === 400) {
-          batchSupport = false;
+        if (cached) {
+          page = { promise: cached };
+        } else if (batch) {
           try {
-            const cached = cache.get(id);
-            page = cached === undefined
-              ? await fetchPromisePageStrict(id, network)
-              : { promise: cached };
-          } catch (fallbackErr) {
-            if (isNotFound(fallbackErr)) continue;
-            if (statusOf(fallbackErr) !== undefined && !isInfrastructureError(fallbackErr)) throw fallbackErr;
-            throw new JournalLoadError(id, fallbackErr);
+            page = await fetchPromisePageStrict(id, network, JOURNAL_LIMIT);
+          } catch (err) {
+            // Older Connect servers reject the unknown journalLimit field.
+            if (statusOf(err) !== 400) throw err;
+            batch = false;
+            page = await fetchPromisePageStrict(id, network);
           }
-        } else if (isNotFound(err)) {
-          continue;
-        } else if (statusOf(err) !== undefined && !isInfrastructureError(err)) {
-          throw err;
         } else {
-          throw new JournalLoadError(id, err);
+          page = await fetchPromisePageStrict(id, network);
         }
+      } catch (err) {
+        if (isUnrecognizedReply(err) || isProtectionError(err)) throw err;
+        if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
+        throw new JournalLoadError(id, err);
       }
-      if (page?.promise) {
-        if (page.journalTail !== undefined) batchSupport = true;
-        complete = page.journalComplete === true;
-        cache.set(id, page.promise);
-        ids.add(id);
-        const tail = page.journalTail ?? [];
-        pageLength = tail.length;
+      if (page) {
+        const { promise, journalTail: tail = [] } = page;
+        if (!promise || !isPromiseRecord(promise) || promise.id !== id ||
+            !Array.isArray(tail) || tail.length >= JOURNAL_LIMIT) {
+          throw new JournalLoadError(id, new Error("invalid journal page"));
+        }
         for (const [offset, child] of tail.entries()) {
           const expected = seq + offset + 1;
-          const expectedIds = new Set([
-            `${parentId}.${expected}`,
-            `${parentId}.d${expected}`,
-          ]);
-          if (!expectedIds.has(child.id)) {
-            throw new JournalLoadError(
-              id,
-              new Error(`journal tail id ${child.id} does not match position ${expected}`),
-            );
+          if (!isPromiseRecord(child) ||
+              (child.id !== `${parentId}.${expected}` && child.id !== `${parentId}.d${expected}`)) {
+            throw new JournalLoadError(id, new Error(`invalid journal child at position ${expected}`));
           }
-          if (!isPromiseRecord(child)) {
-            throw new JournalLoadError(id, new Error(`invalid journal tail promise ${child.id}`));
-          }
+        }
+        // Validate the entire page before exposing any of it to replay.
+        const children = [promise, ...tail];
+        try {
+          for (const child of children) codec?.validateTags?.(child.tags);
+        } catch (err) {
+          if (isProtectionError(err)) throw err;
+          throw new JournalLoadError(id, err);
+        }
+        // Older servers can trim the tail to fit a broker limit but leave the flag set.
+        complete = page.journalComplete === true && tail.length > 0;
+        pageLength = tail.length;
+        for (const child of children) {
           cache.set(child.id, child);
           ids.add(child.id);
         }
@@ -617,7 +615,7 @@ export async function runCoroutine(
   for (const p of opts.preload ?? []) {
     cache.set(p.id, p);
   }
-  const journal = await loadJournal(promiseId, opts.network, cache);
+  const journal = await loadJournal(promiseId, opts.network, cache, opts.codec);
   if (opts.observeReplay !== undefined) {
     replayObserved = journal.length > 0;
   }

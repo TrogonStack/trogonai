@@ -619,6 +619,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         // Loaded archives belong to one attempt: a deletion committed since
         // then must be seen.
         entry.state.archives = ArchiveContext::new(io.archive_chunk_bytes());
+        let before = serde_json::to_vec(&entry.state).ok();
         // Keep settled roots as idempotency tombstones while allowing deleted
         // archive metadata to expire automatically. This maintenance runs in
         // the same CAS transaction as the request and therefore yields to
@@ -654,7 +655,6 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             cache.remove(origin);
             continue;
         }
-        let before = serde_json::to_vec(&entry.state).ok();
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);
 
         events::begin_capture();

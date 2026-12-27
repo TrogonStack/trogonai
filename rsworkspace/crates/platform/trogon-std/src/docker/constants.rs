@@ -33,5 +33,10 @@ pub const ENGINE_SPECIFIC_STATES: [&str; 2] = ["dead", "stopping"];
 /// does not know, as Podman 4.9 does while a container stops (`stopping`, `stopped`).
 pub const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long one state's listing request may take. A loaded host can take several seconds to answer a normal listing,
+/// so this is separate from [`SETTLE_LIMIT`], which only bounds asking again while the engine describes a container
+/// in a state bollard does not know.
+pub const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How long to wait before asking again for a state whose reply bollard could not decode.
 pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);

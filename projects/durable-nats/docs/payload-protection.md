@@ -76,12 +76,30 @@ For a protected origin, the SDK must:
 - apply the same rules to client, worker, replay, local backend, and schedule
   entry points.
 
-Actor invocations follow the same envelope rules. Inputs use the invocation ID
-as the `param` binding. Progress, steering, resume values, outgoing messages,
-and results use the invocation ID as the `value` binding. Actor state uses a
-stable actor-key binding so a replacement worker can read a checkpoint from a
-prior invocation after the current key alias rotates. A read-only prior alias
-must remain in the keyring until all retained actor values using it expire.
+Actor invocations follow the same envelope rules. TypeScript, Python and
+Elixir use these bindings so replacement workers can read each other's writes.
+
+| Actor payload | Promise ID | Field |
+| --- | --- | --- |
+| Input | Invocation ID | `param` |
+| Outgoing message | Message ID, which becomes the recipient invocation ID | `param` |
+| Progress, steering, resume value, result | Invocation ID | `value` |
+| State | `actor/{name}/{key}` | `value` |
+
+New writes use the current key and fresh nonces. Keep each previous alias
+read-only while retained values still use it. After a submission conflict,
+the SDK checks the retained method, attempt limit and authenticated logical
+input. For a message conflict, it reads the recipient's input, authenticates
+it under the message ID and compares the logical payload. On a match it can
+retry once with the original envelope. The engine checks the sender,
+destination and any turn token again. If a checkpoint reply is lost, inspect
+the retained progress before resuming work.
+
+Ordered steering uses a separate receipt. The engine keeps a fingerprint of
+the encoded instruction after acknowledgement. Calling `steer` again with
+the same instruction ID creates a new envelope and can return
+`instruction_conflict`. Retry with the original encoded request. A new ID
+queues a separate instruction.
 
 An empty Value with no application headers is allowed only where the protocol
 uses it to mean no value, such as a pending marker, a timer or sleep outcome,

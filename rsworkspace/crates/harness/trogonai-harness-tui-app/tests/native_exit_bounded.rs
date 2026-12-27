@@ -28,7 +28,7 @@ use mcp_acceptance_tests as mcp_acceptance;
 mod pty_harness_tests;
 use pty_harness_tests as pty_harness;
 
-use pty_harness::AcceptancePty;
+use pty_harness::{AcceptancePty, HANG_GUARD, SCENARIO_WATCHDOG};
 use std::io::Write as _;
 use std::num::NonZeroU64;
 use terminal_acceptance::Reply;
@@ -49,10 +49,6 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, UnixMillis};
 /// something stopped bounding at all -- rather than on ordinary scheduling
 /// noise.
 const EXIT_BUDGET: Duration = Duration::from_secs(8);
-/// Hang guard for a whole scenario, startup included. Waits for a state run
-/// until it; only `EXIT_BUDGET` and the explicit `until_within` budgets are
-/// claims.
-const SCENARIO_WATCHDOG: Duration = Duration::from_secs(45);
 
 fn start_scenario(test: &str, profile: &terminal_acceptance::Profile, environment: &[(&str, &str)]) -> AcceptancePty {
     AcceptancePty::start_with_watchdog(test, profile, &["tui"], environment, SCENARIO_WATCHDOG)
@@ -72,9 +68,12 @@ fn declare_local_mcp_server(home: &Path, args: &[&str]) {
 /// zombie that only looks dead until a terminal host reaps it, and no
 /// process still answering to a signal.
 fn no_owned_survivors(pids: &[u32]) {
+    // The claim is that exit ended them, not how fast another reaper notices;
+    // a container init can reap an orphan seconds after the TUI has exited.
+    let deadline = std::time::Instant::now() + HANG_GUARD;
     for pid in pids {
         assert!(
-            pty_harness::wait_for_process_exit(*pid, Duration::from_secs(5)),
+            pty_harness::wait_for_process_exit(*pid, deadline.saturating_duration_since(std::time::Instant::now())),
             "pid {pid} must not survive native exit"
         );
     }
@@ -263,7 +262,7 @@ impl Drop for UnavailableOwnerTerminal {
             let child = &mut terminal.shepherd.child;
             if matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let deadline = std::time::Instant::now() + HANG_GUARD;
                 while std::time::Instant::now() < deadline {
                     match child.try_wait() {
                         Ok(None) => std::thread::sleep(Duration::from_millis(10)),
@@ -348,7 +347,7 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
         pty.until("Would you like to run the following command?");
         pty_harness::write_master(&pty.master, b"1");
         let shell = pty_harness::wait_for_owned_pid(&profile.workspace().join("owned.pid"));
-        let record_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let record_deadline = pty.deadline();
         loop {
             admitted = profile_processes(profile.home());
             if admitted.len() == 2 && admitted.iter().all(FixtureProcess::is_live) {
@@ -529,7 +528,7 @@ fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
     let pty = start_scenario(TEST, &profile, &[]);
 
     let fixture_pid: u32 = {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = pty.deadline();
         loop {
             let frames: Vec<serde_json::Value> = std::fs::read_to_string(&log)
                 .unwrap_or_default()
@@ -885,20 +884,6 @@ fn capacity_result(provider: &terminal_acceptance::Provider, ordinal: usize) -> 
         .expect("a tty run answers JSON")
 }
 
-/// Waits for `needle` on the TUI, for a scenario whose single turn
-/// legitimately takes longer than [`AcceptancePty::until`]'s own budget.
-fn until_within(pty: &AcceptancePty, needle: &str, within: Duration) {
-    let bytes = pty_harness::read_master_until(&pty.master, within, |bytes| {
-        pty_harness::contains(bytes, needle.as_bytes())
-    });
-    assert!(
-        pty_harness::contains(&bytes, needle.as_bytes()),
-        "the TUI did not show {needle:?} within {within:?}: {} stderr={}",
-        String::from_utf8_lossy(&bytes),
-        pty.shepherd.stderr_buffer.lock().expect("stderr")
-    );
-}
-
 /// The terminal host's resident table, driven through the real start path
 /// (model tool call, TUI, terminal host, native PTY) rather than a fixture:
 /// it admits exactly `MAX_SESSIONS` (16) running tty shells, refuses the
@@ -912,7 +897,6 @@ fn until_within(pty: &AcceptancePty, needle: &str, within: Duration) {
 fn the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_a_released_slot() {
     const TEST: &str = "the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_a_released_slot";
     const MAX_SESSIONS: usize = 16;
-    const SCENARIO_BUDGET: Duration = Duration::from_secs(90);
     if pty_harness::acceptance_child_or_skip(TEST) {
         return;
     }
@@ -937,15 +921,10 @@ fn the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_
 
     // The default watchdog would kill the whole dance before the table is
     // even full: each start is a full model round trip plus its own yield.
-    let pty = AcceptancePty::start_with_watchdog(
-        TEST,
-        &profile,
-        &["tui"],
-        pty_harness::HOST_IDLE_ENVIRONMENT,
-        SCENARIO_BUDGET,
-    );
+    let pty =
+        AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], pty_harness::HOST_IDLE_ENVIRONMENT, HANG_GUARD);
     pty.submit("Fill the terminal table.");
-    until_within(&pty, "TROGONAI_CAPACITY_FULL", SCENARIO_BUDGET / 2);
+    pty.until("TROGONAI_CAPACITY_FULL");
 
     let mut admitted = std::collections::BTreeSet::new();
     for ordinal in 1..=MAX_SESSIONS {
@@ -973,7 +952,7 @@ fn the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_
     let released = admitted.first().expect("sixteen sessions were admitted").clone();
     provider.bind_session(&released);
     pty.submit("Release one and start another.");
-    until_within(&pty, "TROGONAI_CAPACITY_REUSED", SCENARIO_BUDGET / 4);
+    pty.until("TROGONAI_CAPACITY_REUSED");
     let stopped: serde_json::Value = serde_json::from_str(&pty_harness::tool_result(
         &provider.request(MAX_SESSIONS + 3),
         "capacity-stop",
@@ -1065,7 +1044,7 @@ impl RecordedShellPair {
             let Some(token) = &process.token else {
                 continue;
             };
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + HANG_GUARD;
             loop {
                 let matched = processes.match_token(&process.pid.to_string(), token);
                 if matches!(matched, TokenMatch::Missing | TokenMatch::Mismatched) {
@@ -1106,7 +1085,7 @@ fn wait_for_shell_pair_pids(workspace: &Path, label: &str, master: &rustix::fd::
                 .is_some()
         })
     };
-    let startup = pty_harness::read_master_until(master, Duration::from_secs(5), |_| pids_ready());
+    let startup = pty_harness::read_master_until(master, HANG_GUARD, |_| pids_ready());
     assert!(
         pids_ready(),
         "the {label} shell and child must publish their PIDs while terminal output drains: {}",
@@ -1150,9 +1129,7 @@ fn shell_pid_readiness_drains_a_terminal_that_is_already_backpressured() {
     let result = std::panic::catch_unwind(|| {
         wait_for_shell_pair_pids(&workspace, "gated", &master);
     });
-    pty_harness::read_master_until(&master, Duration::from_secs(5), |_| {
-        workspace.join("gated-child.pid").exists()
-    });
+    pty_harness::read_master_until(&master, HANG_GUARD, |_| workspace.join("gated-child.pid").exists());
     drop(master);
     publisher.join().expect("the bounded publisher finished");
     if let Err(error) = result {
@@ -1192,7 +1169,7 @@ fn persisted_shell_process_outcome(
     id: &str,
     master: &rustix::fd::OwnedFd,
 ) -> Option<trogonai_harness_types::CommandProcessOutcome> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + HANG_GUARD;
     loop {
         for turn in profile.saved_turns() {
             if let Some(execution) = turn.execution()
@@ -1258,7 +1235,7 @@ fn committed_shell_outcome_wait_drains_post_marker_terminal_pressure() {
     let trogonai_harness_host_native::pty::Pty { master, slave } =
         trogonai_harness_host_native::pty::open_pty().expect("a real PTY is available");
     rustix::io::write(&slave, b"STOP_RESULT_MARKER").unwrap();
-    let seen = pty_harness::read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let seen = pty_harness::read_master_until(&master, HANG_GUARD, |bytes| {
         pty_harness::contains(bytes, b"STOP_RESULT_MARKER")
     });
     assert!(pty_harness::contains(&seen, b"STOP_RESULT_MARKER"));
@@ -1286,7 +1263,7 @@ fn committed_shell_outcome_wait_drains_post_marker_terminal_pressure() {
     let observed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         persisted_shell_process_outcome(&profile, "pressure-stop", &master)
     }));
-    pty_harness::read_master_until(&master, Duration::from_secs(5), |_| publisher.is_finished());
+    pty_harness::read_master_until(&master, HANG_GUARD, |_| publisher.is_finished());
     drop(master);
     let published = publisher.join().expect("the owned publisher must finish");
     published.expect("the output tail precedes the real encoded commit");
@@ -1302,7 +1279,7 @@ fn interrupted_shell_call(
     profile: &terminal_acceptance::Profile,
     id: &str,
 ) -> trogonai_harness_types::InterruptedHistoryTurn {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + HANG_GUARD;
     loop {
         for turn in profile.saved_turns() {
             if let HistoryTurn::Interrupted(turn) = turn
@@ -1355,11 +1332,6 @@ const TIMEOUT_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > timeou
 const SILENT_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > silent-shell.pid; printf '%s\\n' \"$child\" > silent-child.pid; wait \"$child\"; printf 'continued' > after-stop";
 const CANCEL_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > cancel-shell.pid; printf '%s\\n' \"$child\" > cancel-child.pid; wait \"$child\"; printf 'continued' > after-cancel";
 
-/// How long a whole turn that runs a real shell may take to reach the screen.
-/// These turns take up to four seconds on a slow disk, too close to the five
-/// that `until` allows.
-const SHELL_TURN_BUDGET: Duration = Duration::from_secs(20);
-
 fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     let provider = terminal_acceptance::Provider::new(vec![
         shell_run_reply("outcome-nonzero", NONZERO_PAIR, tty, 5000, None),
@@ -1379,7 +1351,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     );
     let workspace = profile.home().join("workspace");
     pty.submit("Run the command that exits with status 37.");
-    until_within(&pty, "TROGONAI_REGISTERED_NONZERO_COMPLETE", SHELL_TURN_BUDGET);
+    pty.until("TROGONAI_REGISTERED_NONZERO_COMPLETE");
     let exited = shell_result(&provider, 1, "outcome-nonzero");
     if tty {
         assert_eq!(exited["backend"], "tty");
@@ -1403,7 +1375,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     wait_for_shell_pair_pids(&workspace, "timeout", &pty.master);
     let timeout_pair = recorded_shell_pair(&workspace, "timeout");
     timeout_pair.assert_running();
-    until_within(&pty, "TROGONAI_REGISTERED_TIMEOUT_COMPLETE", SHELL_TURN_BUDGET);
+    pty.until("TROGONAI_REGISTERED_TIMEOUT_COMPLETE");
     let timed_out = shell_result(&provider, 3, "outcome-timeout");
     assert_eq!(timed_out["backend"], exited["backend"]);
     assert_eq!(
@@ -1496,7 +1468,7 @@ fn registered_silent_and_stop_matrix(test: &str, tty: bool) {
     pair.assert_running();
     provider.bind_session(&session);
     pty.submit("Observe the silent job without setting a command deadline or stopping it.");
-    until_within(&pty, "TROGONAI_REGISTERED_SILENT_OBSERVED", Duration::from_secs(12));
+    pty.until("TROGONAI_REGISTERED_SILENT_OBSERVED");
     let observed = shell_result(&provider, 3, "outcome-observe");
     assert_eq!(observed["session_id"], session);
     assert_eq!(observed["state"], "running", "{observed}");
@@ -1642,14 +1614,9 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
     assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
     // The next turn may still be landing in the saved session.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !interrupted_turn_was_cancelled(&profile) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the native turn records cancellation"
-        );
-        pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
-    }
+    pty.wait_until("the native turn records cancellation", || {
+        interrupted_turn_was_cancelled(&profile)
+    });
     assert_eq!(
         provider.request_count(),
         2,

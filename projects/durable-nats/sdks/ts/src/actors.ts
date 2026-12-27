@@ -8,6 +8,8 @@ import {
   type Codec,
   type CodecContext,
 } from "./codec.js";
+import { isNotFound } from "./errors.js";
+import { canonicalEncode } from "./protection.js";
 import type { Network } from "./network.js";
 import { decodeObject, encodeObject, objectConflict, validateIdentifier } from "./objects.js";
 import { ObjectTurnLostError, TurnLease } from "./objectTurn.js";
@@ -93,10 +95,6 @@ export class ActorConflictError extends Error {
   constructor() { super("Invocation ID already used for another request"); }
 }
 
-function checkActor(name: string, _codec: Codec): void {
-  validateIdentifier(name, "name");
-}
-
 // Sort UTF-8 keys explicitly, including numeric-looking names that JSON.stringify reorders.
 function sortedJson(value: unknown): string {
   if (Array.isArray(value)) return "[" + value.map(sortedJson).join(",") + "]";
@@ -117,7 +115,9 @@ async function stablePayload(codec: Codec, value: unknown, context: CodecContext
 
 async function decodeActorValue(codec: Codec, value: Value, promiseId: string, field: "param" | "value"):
   Promise<unknown> {
-  return decodeWithCodec(codec, value, { promiseId, field });
+  return isProtectedCodec(codec)
+    ? decodeWithCodec(codec, value, { promiseId, field })
+    : decodeObject(codec, value);
 }
 
 async function invocation(codec: Codec, record: ActorRecord): Promise<ActorInvocation> {
@@ -134,6 +134,53 @@ async function invocation(codec: Codec, record: ActorRecord): Promise<ActorInvoc
   };
 }
 
+async function sameInput(codec: Codec, id: string, left: Value, right: Value) {
+  if (!isProtectedCodec(codec)) return left.data === right.data;
+  const input = async (value: Value) => canonicalEncode(await decodeActorValue(codec, value, id, "param"));
+  return Buffer.compare(await input(left), await input(right)) === 0;
+}
+
+async function encodeMessage(codec: Codec, message: ActorMessageInput): Promise<ActorMessage> {
+  const { messageId, targetName, targetKey, payload } = message;
+  validateIdentifier(messageId, "messageId");
+  validateIdentifier(targetName, "targetName");
+  validateIdentifier(targetKey, "targetKey");
+  return {
+    messageId, targetName, targetKey,
+    payload: await stablePayload(codec, payload, { promiseId: messageId, field: "param" }),
+  };
+}
+
+function encodeMessages(codec: Codec, messages: readonly ActorMessageInput[]) {
+  // Seal each distinct message once. Two fresh envelopes for the same batch
+  // entry would otherwise conflict before any recipient has been committed.
+  const first = new Map<string, ActorMessageInput>();
+  return Promise.all(messages.filter(message => {
+    if (!isProtectedCodec(codec)) return true;
+    const prior = first.get(message.messageId);
+    if (!prior) first.set(message.messageId, message);
+    return !prior || prior.targetName !== message.targetName || prior.targetKey !== message.targetKey ||
+      Buffer.compare(canonicalEncode(prior.payload), canonicalEncode(message.payload)) !== 0;
+  }).map(message => encodeMessage(codec, message)));
+}
+
+// The engine commits a sender intent and recipient input together. Only retry
+// a definite conflict, using the original envelope so it rechecks both ends.
+async function recoverMessage(network: Network, codec: Codec, message: ActorMessage): Promise<ActorMessage> {
+  const { messageId, targetName, targetKey } = message;
+  try {
+    const target = await request(network, codec, {
+      action: "get", name: targetName, key: targetKey, invocationId: messageId,
+    });
+    if (target.method === "message" && await sameInput(codec, messageId, target.input, message.payload)) {
+      return { ...message, payload: target.input };
+    }
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+  return message;
+}
+
 type Claim = Extract<ActorRequest, { action: "claim" }>;
 type Inspect = Extract<ActorRequest, { action: "inspect" }>;
 type Inspected = ActorInspection & { status: "inspected" };
@@ -144,15 +191,36 @@ function request(network: Network, codec: Codec, data: Inspect): Promise<Inspect
 function request(network: Network, codec: Codec, data: Exclude<ActorRequest, Claim | Inspect>): Promise<ActorRecord>;
 async function request(network: Network, codec: Codec, data: ActorRequest, signal?: AbortSignal): Promise<ActorRecord | Inspected | undefined> {
   let record: ActorRecord | Inspected | { status: "idle" };
+  const send = async (body: ActorRequest) => (await network.send<ActorRequest, typeof record>({
+    kind: "object.invoke", head: { corrId: "", version: "" }, data: body,
+  }, { signal })).data;
   try {
-    const reply = await network.send<ActorRequest, typeof record>({
-      kind: "object.invoke", head: { corrId: "", version: "" }, data,
-    }, { signal });
-    record = reply.data;
+    record = await send(data);
   } catch (error) {
-    if (objectConflict(error, "invocation_conflict")) throw new ActorConflictError();
     if (objectConflict(error, "turn_lost")) throw new ObjectTurnLostError();
-    throw error;
+    if (objectConflict(error, "invocation_conflict")) {
+      if (data.action !== "submit" || !isProtectedCodec(codec)) throw new ActorConflictError();
+      const { name, key, invocationId } = data;
+      const old = await request(network, codec, { action: "get", name, key, invocationId });
+      if (old.method !== data.method || old.maxAttempts !== (data.maxAttempts ?? 3) ||
+        !await sameInput(codec, invocationId, old.input, data.input)) throw new ActorConflictError();
+      return old;
+    }
+    if (!isProtectedCodec(codec) || !(objectConflict(error, "message_conflict") ||
+      objectConflict(error, "recipient_conflict"))) throw error;
+    if (data.action !== "send" && data.action !== "checkpoint" && data.action !== "complete") throw error;
+    const batch = data.action === "send" ? [data] : data.messages;
+    if (!batch?.length) throw error;
+    const recovered = await Promise.all(batch.map(item => recoverMessage(network, codec, item)));
+    if (recovered.every((item, i) => item === batch[i])) throw error;
+    try {
+      record = await send(data.action === "send"
+        ? { ...data, payload: recovered[0]!.payload }
+        : { ...data, messages: recovered });
+    } catch (retryError) {
+      if (objectConflict(retryError, "turn_lost")) throw new ObjectTurnLostError();
+      throw retryError;
+    }
   }
   if (!isActorReply(record)) throw new Error("Invalid actor response");
   if (data.action === "inspect" || record.status === "inspected") {
@@ -167,7 +235,7 @@ async function request(network: Network, codec: Codec, data: ActorRequest, signa
     ("method" in data && record.method !== data.method) ||
     (data.action === "claim" ? !record.turnToken :
       record.turnToken !== undefined || record.key !== data.key || record.invocationId !== data.invocationId) ||
-    (data.action === "submit" && (record.maxAttempts !== (data.maxAttempts ?? 3) || record.input.data !== data.input.data)) ||
+    (data.action === "submit" && (record.maxAttempts !== (data.maxAttempts ?? 3) || !await sameInput(codec, data.invocationId, record.input, data.input))) ||
     (data.action === "cancel" && (record.status === "queued" || record.status === "running")) ||
     (data.action === "checkpoint" && (record.status !== "running" || record.checkpointIndex !== data.checkpointIndex + 1)) ||
     (data.action === "renew" && record.status !== "running") ||
@@ -201,7 +269,7 @@ export class ActorClient {
     private readonly codec: Codec = defaultCodec,
     private readonly workflowTarget?: string,
   ) {
-    checkActor(name, codec);
+    validateIdentifier(name, "name");
     validateIdentifier(key, "key");
   }
 
@@ -297,13 +365,8 @@ export class ActorClient {
   async send(invocationId: string, options: {
     messageId: string; targetName: string; targetKey: string; payload: unknown;
   }): Promise<ActorInvocation> {
-    for (const [value, field] of [[options.messageId, "messageId"], [options.targetName, "targetName"], [options.targetKey, "targetKey"]] as const) {
-      validateIdentifier(value, field);
-    }
     return invocation(this.codec, await request(this.network, this.codec, {
-      ...this.address(invocationId), action: "send", messageId: options.messageId,
-      targetName: options.targetName, targetKey: options.targetKey,
-      payload: await stablePayload(this.codec, options.payload, { promiseId: invocationId, field: "value" }),
+      ...this.address(invocationId), action: "send", ...await encodeMessage(this.codec, options),
     }));
   }
 }
@@ -325,7 +388,7 @@ export class ActorWorker<S> {
     options: ActorWorkerOptions = {},
     private readonly codec: Codec = defaultCodec,
   ) {
-    checkActor(name, codec);
+    validateIdentifier(name, "name");
     this.leaseMs = options.leaseMs ?? 30_000;
     this.pollMs = options.pollMs ?? 100;
     this.workflowTarget = options.workflowTarget;
@@ -374,7 +437,7 @@ export class ActorWorker<S> {
   private async execute(grant: Grant, handler: Handler<S, unknown>, start: number, signal?: AbortSignal) {
     const { name, key, invocationId, turnToken, attempt } = grant;
     const owner = { name, key, invocationId, turnToken };
-    const stateId = `${name}/${key}`;
+    const stateId = `actor/${name}/${key}`;
     const { network, codec, leaseMs, workflowTarget } = this;
     const lease = new TurnLease(leaseMs, start + leaseMs, async () => {
       await request(network, codec, { ...owner, action: "renew", leaseMs });
@@ -406,21 +469,12 @@ export class ActorWorker<S> {
         async checkpoint(next, options) {
           lease.check();
           if (closed || writing || uncertain) throw new Error("Await each checkpoint inside the handler");
-          const state = await stablePayload(codec, ctx.state, { promiseId: stateId, field: "value" });
-          const value = await stablePayload(codec, next, { promiseId: invocationId, field: "value" });
-          const messages: ActorMessage[] | undefined = options?.messages === undefined ? undefined : await Promise.all(options.messages.map(async message => {
-            for (const [field, item] of [["messageId", message.messageId], ["targetName", message.targetName], ["targetKey", message.targetKey]] as const) {
-              validateIdentifier(item, field);
-            }
-            return {
-              messageId: message.messageId,
-              targetName: message.targetName,
-              targetKey: message.targetKey,
-              payload: await stablePayload(codec, message.payload, { promiseId: invocationId, field: "value" }),
-            };
-          }));
           writing = true;
           try {
+            const state = await stablePayload(codec, ctx.state, { promiseId: stateId, field: "value" });
+            const value = await stablePayload(codec, next, { promiseId: invocationId, field: "value" });
+            const messages = options?.messages && await encodeMessages(codec, options.messages);
+            lease.check();
             const result = await request(network, codec, {
               ...owner, action: "checkpoint", state, progress: value, checkpointIndex,
               ...acknowledgement(),
@@ -465,15 +519,10 @@ export class ActorWorker<S> {
           }
         },
         async send(options) {
-          for (const [value, field] of [[options.messageId, "messageId"], [options.targetName, "targetName"], [options.targetKey, "targetKey"]] as const) {
-            validateIdentifier(value, field);
-          }
           lease.check();
-          await request(network, codec, {
-            ...owner, action: "send", messageId: options.messageId, targetName: options.targetName,
-            targetKey: options.targetKey,
-            payload: await stablePayload(codec, options.payload, { promiseId: invocationId, field: "value" }),
-          });
+          const message = await encodeMessage(codec, options);
+          lease.check();
+          await request(network, codec, { ...owner, action: "send", ...message });
         },
         async callActor(options) {
           validateIdentifier(options.targetName, "targetName");

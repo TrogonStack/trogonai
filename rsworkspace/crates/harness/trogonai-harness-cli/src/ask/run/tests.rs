@@ -9842,6 +9842,9 @@ fn live_turn_holding(
         store,
         writable: Arc::new(Mutex::new(Some(writable))),
         session: Arc::clone(&session),
+        change_tracker: crate::ask::run::TurnChangeTracker::unbound(Arc::new(futures_util::lock::Mutex::new(
+            trogonai_harness_workspace::ChangeTracker::new(),
+        ))),
         mcp: Arc::default(),
         mcp_leases: Arc::default(),
         mcp_availability: Arc::default(),

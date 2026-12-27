@@ -1339,10 +1339,12 @@ Settings. Keep the key in custody throughout this workflow.
 
 ### Set up Amazon Bedrock in Provider Settings
 
-The managed Session route accepts one text prompt for Amazon Nova Micro
-(`amazon.nova-micro-v1:0`) through Converse in `us-east-1`. The
-[AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html)
-distinguishes in-region inference from geographic inference. This route
+The managed Session route accepts one text prompt for Amazon Nova Micro, Nova
+Lite or Nova Pro (`amazon.nova-micro-v1:0`, `amazon.nova-lite-v1:0` or
+`amazon.nova-pro-v1:0`) through Converse in `us-east-1`. The [Nova Micro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html),
+[Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html)
+and [Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html)
+model cards distinguish in-region inference from geographic inference. This route
 does not send requests to a cross-region inference profile.
 
 1. If the project already has an enrolled Bedrock key for this endpoint,
@@ -1404,6 +1406,32 @@ does not send requests to a cross-region inference profile.
    `bedrock/amazon.nova-micro-v1:0`. Verify a caller without a grant cannot
    dispatch. The operator's streaming `model-request` command only accepts
    OpenAI Responses.
+
+#### Use InvokeModel instead of Converse
+
+The same Nova Micro model is also reachable through
+[InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html).
+It is a separate connection with its own validation, activation and Session
+grant. A Converse approval, receipt or grant does not admit it.
+
+- Set `endpoint = "bedrock-us-east-1-invoke-model"` in the `[[registrations]]`
+  and `[[validations]]` rows.
+- Enroll the key with `--endpoint bedrock-us-east-1`. Both APIs use the same
+  host and the same
+  [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html)
+  bearer authorization.
+- Pin the InvokeModel driver in the plan.
+- Replace the Converse `[[registrations]]` row, or enroll a second key under its
+  own `secret_ref`. The registration file fails to load when one person and
+  project repeat a reference.
+- The role or user behind the key needs `bedrock:InvokeModel`.
+
+The request body is the Nova
+[`messages-v1` schema](https://docs.aws.amazon.com/nova/latest/userguide/using-invoke-api.html).
+InvokeModel bodies differ between model families, so no other model is admitted.
+AWS access keys, SigV4 signing and workload identity are not implemented for
+either API. The operator's streaming `model-request` command refuses both,
+because they reply with one finite JSON document.
 
 ### Enroll a new OpenAI key
 
@@ -2423,8 +2451,9 @@ still apply.
    the live route after policy lookup.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
    Convert the request once. For Bedrock, the host uses the canonical
-   Converse request with a single user text block and
-   `inferenceConfig.maxTokens` set to 4096. The proof includes the exact
+   request of the pinned API with a single user text block and
+   `inferenceConfig.maxTokens` set to 4096. InvokeModel adds
+   `schemaVersion: "messages-v1"`. The proof names the API and includes the exact
    regional URI, including the model path. For Responses, use exactly
    the pinned `model`, nonempty string `input`, `stream: true`, `store: false`
    and `max_output_tokens: 4096`. The decoded `input` must match the exact
@@ -2442,7 +2471,7 @@ still apply.
    `admit`. Calling it separately consumes the invocation ID. Reuse the
    original ID across redeliveries. Never restart an earlier turn on a
    replacement attempt when the outcome is uncertain.
-1. Pass `PrimaryStream::chunk()` to the approved driver. Converse buffers up
+1. Pass `PrimaryStream::chunk()` to the approved driver. Both Bedrock APIs buffer up
    to 512 KiB and requires one complete assistant text block, `end_turn`
    and consistent token usage. Responses requires a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
@@ -2457,14 +2486,14 @@ or a new grant cannot reuse the ID. An unconfirmed claim stops dispatch.
 An existing claim cannot tell you whether the provider received the request.
 
 Dispatch checks the current Session, provider and leases, pins public DNS
-results for the approved regional Converse or Responses URL, then resolves the active
+results for the approved regional Bedrock or Responses URL, then resolves the active
 binding again. Custody must release the exact validated key and version with
 the invocation UUID as the audit correlation ID. After release the service
 rechecks the Session and provider before sending the signed bytes. These
 history reads cannot make a network write atomic with revocation. The
 transport checks the credential hold and both leases on outbound writes.
 It rejects redirects. HTTP 200 must carry one content type matching the route,
-`application/json` for Converse or `text/event-stream` for Responses.
+`application/json` for Bedrock or `text/event-stream` for Responses.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
 The service can revoke it earlier with `revoke()`. Expiry and withdrawal
@@ -2576,10 +2605,14 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    stream cancels local reads. Never retry uncertain delivery automatically.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
-   and output token counts. A failed write yields `OutcomeUnknown`.
+   and output token counts. It first rechecks the Session and the provider
+   connection. A disconnect during the reply yields `OutcomeUnknown` and
+   nothing is sealed. If that check is unavailable, a stored-key reply is not
+   sent to the Session and is sealed for recovery only when the journal write
+   succeeds. A failed write yields `OutcomeUnknown`.
    Call `reconcile_completion()` on the retained backend to retry
    persistence of its original command. This can also retry an interrupted
-   journal write.
+   journal write. It rechecks access and refuses after a disconnect.
 1. After a restart, check the authenticated Session outcome first. If the
    same generation is still pending, issue a fresh grant for the original
    attempt, reader and audience. Bind the same turn and writer, then call

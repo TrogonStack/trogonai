@@ -276,7 +276,7 @@ async fn an_event_reaches_its_watcher_after_a_failed_send() {
             post(&store, &who, thread).await;
             let sent = sink.next().await.unwrap();
             let event: serde_json::Value = serde_json::from_slice(&sent.payload).unwrap();
-            assert_eq!(event["event"]["event"]["thread_id"], thread, "{event}");
+            assert_eq!(event["event"]["event"]["threadId"], thread, "{event}");
         }
     })
     .await;

@@ -321,11 +321,36 @@ impl DockerWorkerProvider {
         let runtime_environment = self.runtime_environment.current(lease_id).await;
         let supervision = supervision.map(|launch| launch.with_runtime_environment(runtime_environment.clone()));
         let execution_id = predetermined_id.unwrap_or_else(|| ExecutionId::new(crate::fresh_id::fresh_id()));
+        let process_name = process.as_ref().and_then(|p| p.name.as_ref().map(ProcessName::as_str));
+        if let Some(name) = process_name {
+            let processes = self.processes.lock().await;
+            let existing = processes
+                .iter()
+                .find(|(_, m)| m.lease_id == *lease_id && m.name.as_ref().map(ProcessName::as_str) == Some(name))
+                .map(|(id, _)| id.clone());
+            if let Some(existing) = existing {
+                let running = self
+                    .executions
+                    .lock()
+                    .await
+                    .get(&existing)
+                    .is_some_and(|state| state.exit_code().is_none());
+                if running {
+                    return Ok(trogon_sandbox_contract::RunCommandStartedResponse {
+                        execution_id: existing,
+                        origin: trogon_sandbox_contract::CommandLaunchOrigin::Reused,
+                    });
+                }
+            }
+        }
+        // Resolve the working directory before registering anything, so a launch that cannot start leaves no name or
+        // execution for a concurrent or later named launch to reuse.
+        let resolved_cwd = self.exec_cwd(&container_id, cwd.clone(), run_as_user).await?;
         // Held through the registration below so two starts of one name
         // cannot both pass the existence check.
         let mut processes = self.processes.lock().await;
         let tap = process.as_ref().map(|_| OutputTap::default());
-        if let Some(name) = process.as_ref().and_then(|p| p.name.as_ref().map(ProcessName::as_str)) {
+        if let Some(name) = process_name {
             let existing = processes
                 .iter()
                 .find(|(_, m)| m.lease_id == *lease_id && m.name.as_ref().map(ProcessName::as_str) == Some(name))
@@ -418,7 +443,6 @@ impl DockerWorkerProvider {
         };
         env.insert(EXECUTION_ID_ENV.to_string(), execution_id.as_str().to_owned());
         let exec_execution_id = execution_id.clone();
-        let cwd = self.exec_cwd(&container_id, cwd, run_as_user).await?;
         let user = run_as_user.map(SandboxUserName::as_str).map(str::to_string);
         let owner = lease_id.clone();
         let streaming = if stream_output {
@@ -442,7 +466,7 @@ impl DockerWorkerProvider {
                 &docker,
                 &container_id,
                 command,
-                cwd,
+                resolved_cwd,
                 &env,
                 stdin,
                 user.as_deref(),

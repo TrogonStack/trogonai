@@ -85,6 +85,22 @@ async fn serves_one_token_over_jetstream_and_creates_a_board() -> Result<()> {
         .into_owned();
     assert_eq!(created.name, "Dev board");
 
+    let agent = board_client::connect(
+        &settings["BOARD_ENDPOINT"],
+        connectrpc::Protocol::Connect,
+        Some(&settings["BOARD_TOKEN"]),
+        Some("scout"),
+    )?;
+    let seen = agent
+        .get_board(api::GetBoardRequest {
+            board_id: board.clone(),
+            include_activity: Some(true),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(seen.viewer_actor, "operator+scout");
+
     let stranger = board_client::connect(
         &settings["BOARD_ENDPOINT"],
         connectrpc::Protocol::Connect,

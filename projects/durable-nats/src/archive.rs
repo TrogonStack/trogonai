@@ -322,6 +322,12 @@ fn is_under(owner: &str, id: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('.'))
 }
 
+/// A separately named run under another run's prefix owns its own journal.
+fn nearest_owner<'a>(state: &'a OriginState, id: &str) -> Option<&'a StoredPromise> {
+    id.rmatch_indices(['/', '.'])
+        .find_map(|(at, _)| state.promises.get(&id[..at]))
+}
+
 fn archived_roots(state: &OriginState) -> impl Iterator<Item = &StoredPromise> {
     state
         .promises
@@ -446,17 +452,17 @@ pub fn required(
         return Ok(Vec::new());
     }
     let subjects = subjects(req);
-    let absent: Vec<&String> = subjects
+    let owners: BTreeSet<&str> = subjects
         .primary
         .iter()
         .chain(&subjects.references)
         .filter(|id| !state.promises.contains_key(*id))
+        .filter_map(|id| nearest_owner(state, id).map(|owner| owner.id.as_str()))
+        .chain(subjects.run.as_deref())
         .collect();
     let mut needed = Vec::new();
     for root in archived_roots(state) {
-        let wanted = subjects.run.as_ref() == Some(&root.id)
-            || absent.iter().any(|id| is_under(&root.id, id));
-        if !wanted {
+        if !owners.contains(root.id.as_str()) {
             continue;
         }
         let reference = reference(root).expect("archived roots carry a reference")?;
@@ -507,9 +513,8 @@ pub fn archived_owner(
                     .contains_key(TAG_ARCHIVE)
                     .then(|| owner.to_owned()),
             ),
-            None => archived_roots(state)
-                .find(|root| is_under(&root.id, owner))
-                .map(|root| Some(root.id.clone())),
+            None => nearest_owner(state, owner)
+                .map(|root| root.tags.contains_key(TAG_ARCHIVE).then(|| root.id.clone())),
         })
         .flatten()
 }
@@ -610,19 +615,10 @@ pub(crate) fn serve(state: &OriginState, req: &RawRequest) -> Option<Served> {
 /// The run whose deleted archive recorded `id`. An unrelated run that reused a
 /// child's ID owns everything under it.
 fn deleted_owner<'a>(state: &'a OriginState, id: &str) -> Option<&'a str> {
-    archived_roots(state).find_map(|root| {
-        let Some(Ok(archive)) = reference(root) else {
-            return None;
-        };
-        if archive.state != ArchiveState::Deleted || !archive.recorded(&root.id, id) {
-            return None;
-        }
-        let reused = state
-            .promises
-            .keys()
-            .any(|live| is_under(&root.id, live) && is_under(live, id));
-        (!reused).then_some(root.id.as_str())
-    })
+    let root = nearest_owner(state, id)?;
+    let archive = reference(root)?.ok()?;
+    (archive.state == ArchiveState::Deleted && archive.recorded(&root.id, id))
+        .then_some(root.id.as_str())
 }
 
 // ---- Planning ----
@@ -720,6 +716,14 @@ fn members(state: &OriginState, run_id: &str) -> Members {
     Members { ids, unattributed }
 }
 
+/// The journal that owns this record, if it isn't a separately named run.
+pub fn journal_owner<'a>(id: &str, tags: &'a HashMap<String, String>) -> Option<&'a str> {
+    let tag = |name: &str| tags.get(name).map(String::as_str);
+    tag(TAG_PARENT)
+        .filter(|owner| is_under(owner, id))
+        .or_else(|| tag(TAG_BRANCH).filter(|owner| journal_child_form(owner, id).is_some()))
+}
+
 fn blockers(
     state: &OriginState,
     root: &StoredPromise,
@@ -731,11 +735,7 @@ fn blockers(
 
     let mut found = Vec::new();
     let run_id = root.id.as_str();
-    let tag = |name: &str| root.tags.get(name).map(String::as_str);
-    let journal_owner = tag(TAG_PARENT)
-        .filter(|owner| is_under(owner, run_id))
-        .or_else(|| tag(TAG_BRANCH).filter(|owner| journal_child_form(owner, run_id).is_some()));
-    if let Some(owner) = journal_owner {
+    if let Some(owner) = journal_owner(run_id, &root.tags) {
         found.push(Blocker::by(NotARoot, run_id, owner));
     }
     if members.ids.is_empty() && members.unattributed.is_empty() {
@@ -1149,54 +1149,41 @@ pub async fn restore<IO: BlobKv + Sync>(
     state: &mut OriginState,
     id: &str,
 ) -> Result<(), RestoreError> {
-    restore_matching(io, state, id, false).await
+    let Some(root) = state.promises.get(id).or_else(|| nearest_owner(state, id)) else {
+        return Ok(());
+    };
+    let Some(reference) = reference(root) else {
+        return Ok(());
+    };
+    let reference = reference.map_err(|_| RestoreError::Unavailable)?;
+    if reference.state == ArchiveState::Deleted {
+        if root.id == id || reference.recorded(&root.id, id) {
+            return Err(RestoreError::Deleted);
+        }
+        return Ok(());
+    }
+    let encoded = load_objects(io, &reference)
+        .await
+        .map_err(|_| RestoreError::Unavailable)?
+        .ok_or(RestoreError::Unavailable)?;
+    let archive = RunArchive::decode(&encoded, &state.origin, &root.id)
+        .map_err(|_| RestoreError::Unavailable)?;
+    if root.id == id || archive.promises.contains_key(id) {
+        archive.restore_into(state);
+    }
+    Ok(())
 }
 
-/// Restores a record by scanning archived runs when its owning root is unknown.
-/// Capture uses this for external wait targets that can belong to another run.
+/// Restore a required wait target. Even cross-run targets can only be archived
+/// under their owner's ID, so unrelated archives are never needed for capture.
 pub async fn restore_any<IO: BlobKv + Sync>(
     io: &IO,
     state: &mut OriginState,
     id: &str,
 ) -> Result<(), RestoreError> {
-    restore_matching(io, state, id, true).await
-}
-
-async fn restore_matching<IO: BlobKv + Sync>(
-    io: &IO,
-    state: &mut OriginState,
-    id: &str,
-    search_all: bool,
-) -> Result<(), RestoreError> {
-    let live = state.promises.contains_key(id);
-    let candidates: Vec<(String, ArchiveRef)> = archived_roots(state)
-        .filter(|root| root.id == id || (!live && (search_all || is_under(&root.id, id))))
-        .map(|root| {
-            let reference = reference(root).expect("archived roots carry a reference");
-            Ok((root.id.clone(), reference?))
-        })
-        .collect::<Result<_, InvalidArchiveRef>>()
-        .map_err(|_| RestoreError::Unavailable)?;
-    if deleted_owner(state, id).is_some() && !live {
-        return Err(RestoreError::Deleted);
-    }
-    for (run_id, reference) in candidates {
-        if reference.state == ArchiveState::Deleted {
-            if run_id == id {
-                return Err(RestoreError::Deleted);
-            }
-            continue;
-        }
-        let encoded = load_objects(io, &reference)
-            .await
-            .map_err(|_| RestoreError::Unavailable)?
-            .ok_or(RestoreError::Unavailable)?;
-        let archive = RunArchive::decode(&encoded, &state.origin, &run_id)
-            .map_err(|_| RestoreError::Unavailable)?;
-        if run_id == id || archive.promises.contains_key(id) {
-            archive.restore_into(state);
-            return Ok(());
-        }
+    restore(io, state, id).await?;
+    if !state.promises.contains_key(id) {
+        return Err(RestoreError::Unavailable);
     }
     Ok(())
 }

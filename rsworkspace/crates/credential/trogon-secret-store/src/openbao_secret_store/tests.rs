@@ -18,6 +18,7 @@ use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
+use crate::constants::MAX_OPENBAO_CA_BUNDLE_BYTES;
 use crate::openbao_harness::ScriptedOpenBao;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
@@ -25,6 +26,44 @@ const OPENBAO_IMAGE_TAG: &str = "2.5.5";
 const OPENBAO_DEV_ROOT_TOKEN: &str = "dev-only-token";
 const OPENBAO_PORT: u16 = 8200;
 const TEST_INPUT: &str = "copy-this-value-in-and-out";
+
+#[test]
+fn the_default_openbao_client_keeps_public_webpki_roots() {
+    assert!(http_client(Duration::from_secs(1), None).is_ok());
+}
+
+#[test]
+fn a_private_ca_bundle_extends_the_openbao_client_roots() {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["openbao.internal".into()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+
+    assert!(http_client(Duration::from_secs(1), Some(certificate.pem().as_bytes())).is_ok());
+}
+
+#[test]
+fn an_empty_invalid_or_oversized_openbao_ca_bundle_is_refused() {
+    assert!(matches!(
+        http_client(Duration::from_secs(1), Some(b"")),
+        Err(OpenBaoSecretStoreConfigError::EmptyCaBundle)
+    ));
+    assert!(matches!(
+        http_client(
+            Duration::from_secs(1),
+            Some(b"-----BEGIN CERTIFICATE-----\nnot-a-certificate\n-----END CERTIFICATE-----")
+        ),
+        Err(OpenBaoSecretStoreConfigError::InvalidCaBundle(_))
+    ));
+    assert!(matches!(
+        http_client(
+            Duration::from_secs(1),
+            Some(&vec![b'x'; MAX_OPENBAO_CA_BUNDLE_BYTES + 1])
+        ),
+        Err(OpenBaoSecretStoreConfigError::CaBundleTooLarge)
+    ));
+}
 
 #[test]
 fn encodes_openbao_path_segments() {
@@ -198,6 +237,16 @@ impl FakeOpenBao {
             .iter()
             .filter(|request| request.method == Method::POST && request.path.starts_with(prefix))
             .map(|request| (request.method.clone(), request.body.clone()))
+            .collect()
+    }
+
+    async fn get_requests_to(&self, prefix: &str) -> Vec<Value> {
+        self.requests
+            .lock()
+            .await
+            .iter()
+            .filter(|request| request.method == Method::GET && request.path.starts_with(prefix))
+            .map(|request| request.body.clone())
             .collect()
     }
 }
@@ -853,6 +902,44 @@ async fn static_create_in_openbao_allows_one_writer_and_preserves_its_material()
     assert!(store.get(&ingress).await.unwrap().as_plaintext().unwrap().as_str() == TEST_INPUT);
     store.revoke(&ingress).await.unwrap();
     assert!(store.get_static(&key, created, &audit).await.unwrap().as_str() == winner.as_str());
+}
+
+#[tokio::test]
+async fn a_deleted_or_destroyed_static_version_is_retired_and_never_read() {
+    let key = discord_bot_token(CredentialVersion::initial()).key();
+    let audit = AuditCorrelationId::new("fixture-retired").unwrap();
+    for version in [
+        json!({ "deletion_time": "2020-01-01T00:00:00Z", "destroyed": false }),
+        json!({ "deletion_time": "", "destroyed": true }),
+    ] {
+        let openbao = FakeOpenBao::start(Some(json!({ "current_version": 1, "versions": { "1": version } }))).await;
+        let store = openbao.store();
+
+        assert_eq!(
+            store.static_version(&key).await,
+            Err(SecretStoreError::StaticVersionRetired)
+        );
+        assert!(matches!(
+            store.get_static(&key, CredentialVersion::initial(), &audit).await,
+            Err(SecretStoreError::StaticVersionRetired)
+        ));
+        assert!(openbao.get_requests_to("/v1/secret/data/").await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_static_version_openbao_cannot_describe_stays_unavailable() {
+    let key = discord_bot_token(CredentialVersion::initial()).key();
+    for openbao in [
+        FakeOpenBao::start(None).await,
+        FakeOpenBao::start(Some(json!({ "current_version": 1, "versions": {} }))).await,
+        FakeOpenBao::start_failing_metadata(StatusCode::SERVICE_UNAVAILABLE, "sealed").await,
+    ] {
+        assert!(matches!(
+            openbao.store().static_version(&key).await,
+            Err(SecretStoreError::BackendUnavailable { .. })
+        ));
+    }
 }
 
 #[tokio::test]

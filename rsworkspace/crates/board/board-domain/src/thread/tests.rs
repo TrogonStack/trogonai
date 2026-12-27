@@ -782,3 +782,50 @@ fn linked_change_rejects_an_origin_appearing_or_disappearing() {
         .origin = Default::default();
     assert_eq!(with.evolve(&disappeared), Err(ThreadError::RevisionConflict));
 }
+
+#[test]
+fn visible_event_hides_where_attachment_bytes_live() {
+    let mut state = ThreadState::default();
+    let mut create = post();
+    let ThreadAction::Post { content, .. } = &mut create.action else {
+        unreachable!()
+    };
+    content.attachments = vec![Attachment {
+        id: "att_1".into(),
+        name: "notes.txt".into(),
+        content_type: "text/plain".into(),
+        size: 5,
+        source: Some(Source::Provider(Box::default())),
+        availability: Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into()),
+        ..Default::default()
+    }];
+    execute(&mut state, &create).unwrap();
+    let linked = execute(
+        &mut state,
+        &command(ThreadAction::LinkAttachmentFile {
+            message: "thr_1".into(),
+            attachment: "att_1".into(),
+            file_import_id: "import".into(),
+            attempt: 1,
+            claim_check: AttachmentClaimCheck(ClaimCheck {
+                storage_ref: trogonai_proto::files::types_v1alpha1::StorageLocator {
+                    value: "secret-object".into(),
+                }
+                .into(),
+                ..Default::default()
+            }),
+        }),
+    )
+    .unwrap()
+    .remove(0);
+
+    let visible = state.visible_event(&linked).unwrap();
+    let Some(ThreadChangeCase::AttachmentLinked(change)) = &visible.change.change else {
+        panic!("expected a linked attachment");
+    };
+    assert_eq!(change.attachment, "att_1");
+    assert!(change.file_import_id.is_empty() && change.claim_check.is_unset());
+    let attachment = &visible.message.content.attachments[0];
+    assert_eq!((attachment.name.as_str(), attachment.size), ("notes.txt", 5));
+    assert!(attachment.source.is_none() && attachment.uploader.is_unset());
+}

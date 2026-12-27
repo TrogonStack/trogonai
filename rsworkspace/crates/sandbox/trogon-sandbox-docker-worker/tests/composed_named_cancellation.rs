@@ -26,8 +26,7 @@ use async_nats::{Client, HeaderMap};
 use base64::Engine;
 use bollard::Docker;
 use bollard::query_parameters::{
-    DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveVolumeOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, stream::BoxStream};
@@ -53,7 +52,7 @@ use trogon_sandbox_providers::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 use trusted_observer_support::{Identity, Native, Operation, Request, Response, TrackedState, fresh_id};
-
+mod teardown_docker_support;
 mod trusted_observer_support;
 
 const WAIT: Duration = Duration::from_secs(15);

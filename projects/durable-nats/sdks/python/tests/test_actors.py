@@ -22,7 +22,7 @@ from durable_nats_sdk import (
     ObjectTurnLostError,
     PayloadProtection,
 )
-from durable_nats_sdk.codec import ProtectedCodec
+from durable_nats_sdk.codec import JsonCodec, ProtectedCodec
 from durable_nats_sdk.connect_network import _build_http_body, _reconstruct_response
 from durable_nats_sdk.errors import PayloadTooLargeError
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
@@ -449,9 +449,7 @@ async def test_worker_registration_and_validation() -> None:
         await worker.run(poll_interval=0)
 
 
-async def test_protected_actor_payloads_survive_key_rotation() -> None:
-    network = LocalNetwork()
-
+def _actor_codecs() -> tuple[ProtectedCodec, ProtectedCodec]:
     def config(current: str, rotated: bool = False) -> PayloadProtection:
         keys: dict[str, dict[str, object]] = {
             "k1": {"encryption_key": bytes([1]) * 32, "fingerprint_key": bytes([2]) * 32}
@@ -461,7 +459,12 @@ async def test_protected_actor_payloads_survive_key_rotation() -> None:
             keys["k2"] = {"encryption_key": bytes([3]) * 32, "fingerprint_key": bytes([4]) * 32}
         return PayloadProtection.from_mapping({"origins": {"actors": {"current": current, "keys": keys}}})
 
-    old = ProtectedCodec("actors", config("k1"))
+    return ProtectedCodec("actors", config("k1")), ProtectedCodec("actors", config("k2", True))
+
+
+async def test_protected_actor_payloads_survive_key_rotation() -> None:
+    network = LocalNetwork()
+    old, rotated = _actor_codecs()
     actor = ActorClient(network, "counter", codec=old)
     worker = ActorWorker(network, "counter", 0, codec=old)
 
@@ -474,13 +477,96 @@ async def test_protected_actor_payloads_survive_key_rotation() -> None:
     await actor.submit("a", "add", 2, invocation_id="one")
     assert (await worker.run_once()).result == 2
 
-    rotated = ProtectedCodec("actors", config("k2", True))
     rotated_actor = ActorClient(network, "counter", codec=rotated)
     assert (await rotated_actor.get("a", "one")).result == 2
     await rotated_actor.submit("a", "add", 3, invocation_id="two")
     rotated_worker = ActorWorker(network, "counter", 0, codec=rotated)
     rotated_worker.register("add", lambda ctx, value: ctx.state + value)
     assert (await rotated_worker.run_once()).result == 5
+
+
+async def test_protected_actor_retries_across_rotation_and_recipient_delivery() -> None:
+    network = LocalNetwork()
+    old, rotated = _actor_codecs()
+    sender = ActorClient(network, "sender", codec=old)
+    replacement = ActorClient(network, "sender", codec=rotated)
+    first = await sender.submit("a", "run", {"z": 1, "a": None}, invocation_id="job")
+    assert await replacement.submit("a", "run", {"a": None, "z": 1}, invocation_id="job") == first
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "run", {"z": 2}, invocation_id="job")
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "other", first.input, invocation_id="job")
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "run", first.input, invocation_id="job", max_attempts=2)
+
+    message = dict(message_id="m1", target_name="receiver", target_key="b", payload=None)
+    await sender.send("a", "job", **message)
+    await replacement.send("a", "job", **message)
+    with pytest.raises(ServerError) as changed:
+        await replacement.send("a", "job", **{**message, "payload": False})
+    assert changed.value.status == 409
+    with pytest.raises(ServerError) as moved:
+        await replacement.send("a", "job", **{**message, "target_key": "other"})
+    assert moved.value.status == 409
+    await replacement.submit("other", "run", None, invocation_id="job")
+    with pytest.raises(ServerError) as different_sender:
+        await replacement.send("other", "job", **message)
+    assert different_sender.value.status == 409
+    await replacement.cancel("other", "job")
+
+    async def handle(ctx, _value):
+        await ctx.send(message_id="m2", target_name="receiver", target_key="b", payload=2)
+        if ctx.attempt == 1:
+            raise RuntimeError("restart")
+        instructions = await ctx.read_steering()
+        fresh = {"messageId": "m3", "targetName": "receiver", "targetKey": "b", "payload": 3}
+        await ctx.checkpoint("sent", messages=[
+            {"messageId": "m1", "targetName": "receiver", "targetKey": "b", "payload": None},
+            fresh, fresh.copy(),
+        ])
+        return [item.instruction for item in instructions]
+
+    worker = ActorWorker(network, "sender", 0, codec=old)
+    worker.register("run", handle)
+    assert (await worker.run_once()).status == "queued"
+    await sender.steer("a", "job", False, instruction_id="i1")
+    replacement_worker = ActorWorker(network, "sender", 0, codec=rotated)
+    replacement_worker.register("run", handle)
+    result = await replacement_worker.run_once()
+    assert (result.status, result.progress, result.result) == ("succeeded", "sent", [False])
+    receiver = ActorWorker(network, "receiver", 0, codec=rotated)
+    receiver.register("message", lambda _ctx, value: value)
+    for mid, value in [("m1", None), ("m2", 2), ("m3", 3)]:
+        record = await receiver.run_once()
+        assert (record.invocation_id, record.status, record.result) == (mid, "succeeded", value)
+    assert await receiver.run_once() is None
+
+
+async def test_custom_actor_codec_handles_input_progress_state_and_result() -> None:
+    class Wrapped(JsonCodec):
+        def encode(self, value, **kwargs):
+            return super().encode({"wrapped": value}, **kwargs)
+
+        def decode(self, value, **kwargs):
+            return super().decode(value, **kwargs)["wrapped"]
+
+    network = LocalNetwork()
+    codec = Wrapped()
+    actor = ActorClient(network, "counter", codec=codec)
+    worker = ActorWorker(network, "counter", 0, codec=codec)
+
+    async def add(ctx, value):
+        ctx.state += value
+        await ctx.checkpoint({"count": ctx.state})
+        return ctx.state
+
+    worker.register("add", add)
+    for index in (1, 2):
+        submitted = await actor.submit("a", "add", 3, invocation_id=str(index))
+        assert submitted.input == 3
+        record = await worker.run_once()
+        assert record.progress == {"count": 3 * index}
+        assert record.result == 3 * index
 
 
 async def test_run_polls_registered_handlers_and_stops_on_cancellation() -> None:
@@ -537,7 +623,7 @@ async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None
     assert (await actor.send(
         "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": True}
     )).status == "queued"
-    with pytest.raises(ServerError, match="message_conflict"):
+    with pytest.raises(ServerError, match="recipient_conflict"):
         await actor.send(
             "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": False}
         )

@@ -105,10 +105,7 @@ fn retention_class(promise: &Promise, now: i64, age_ms: i64) -> (&'static str, S
             "retain",
             "settled record is newer than the requested window",
         )
-    } else if promise
-        .tags
-        .contains_key(durable_nats::constants::TAG_PARENT)
-    {
+    } else if durable_nats::archive::journal_owner(&promise.id, &promise.tags).is_some() {
         (
             "unknown",
             "child reachability requires an origin-scoped journal check",
@@ -310,10 +307,34 @@ impl PromiseSource for NatsSource {
     }
 }
 
+trait JournalSource: PromiseSource {
+    async fn select_archive(&mut self, id: &str) -> anyhow::Result<bool>;
+}
+
+impl JournalSource for NatsSource {
+    async fn select_archive(&mut self, id: &str) -> anyhow::Result<bool> {
+        self.archived_run = self.archived_run_of(id).await?;
+        Ok(self.archived_run.is_some())
+    }
+}
+
+async fn read_journal(
+    source: &mut impl JournalSource,
+    id: &str,
+) -> anyhow::Result<Option<journal::Journal>> {
+    let archived = source.select_archive(id).await?;
+    let mut found = journal::walk(source, id).await?;
+    // Numbered reads follow an archive automatically. Marker searches need
+    // its owner, so discard the live walk if the run moved during the read.
+    if !archived && source.select_archive(id).await? {
+        found = journal::walk(source, id).await?;
+    }
+    Ok(found)
+}
+
 pub async fn run_journal(a: JournalArgs) -> anyhow::Result<()> {
     let mut source = NatsSource::connect(&a.client).await?;
-    source.archived_run = source.archived_run_of(&a.root_id).await?;
-    let Some(found) = journal::walk(&source, &a.root_id).await? else {
+    let Some(found) = read_journal(&mut source, &a.root_id).await? else {
         anyhow::bail!("promise {} not found", a.root_id);
     };
     if a.json {
@@ -416,8 +437,10 @@ pub async fn run_retention_report(a: RetentionReportArgs) -> anyhow::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_archive_response, retention_class};
+    use super::{classify_archive_response, read_journal, retention_class, JournalSource};
+    use durable_nats::journal::{PromiseSource, SearchPage, SearchQuery};
     use durable_nats::protocol::Promise;
+    use std::cell::Cell;
     use std::collections::HashMap;
 
     fn promise(state: &str, settled_at: Option<i64>, parent: bool) -> Promise {
@@ -426,7 +449,7 @@ mod tests {
             tags.insert("workflow:parent".to_owned(), "root".to_owned());
         }
         Promise {
-            id: "id".to_owned(),
+            id: if parent { "root/0" } else { "id" }.to_owned(),
             state: state.to_owned(),
             param: Default::default(),
             value: Default::default(),
@@ -473,6 +496,59 @@ mod tests {
                 "settled root is older than the requested window",
             ),
         );
+    }
+
+    #[test]
+    fn retention_report_checks_separately_named_runs_with_parents() {
+        let mut run = promise("resolved", Some(1), true);
+        run.id = "invoice-7".to_owned();
+        assert_eq!(retention_class(&run, 10_000, 10).0, "eligible");
+        run.tags.remove("workflow:parent");
+        run.tags
+            .insert("workflow:branch".to_owned(), "root".to_owned());
+        run.id = "root.d1".to_owned();
+        assert_eq!(retention_class(&run, 10_000, 10).0, "unknown");
+    }
+
+    #[tokio::test]
+    async fn journal_restarts_if_markers_move_to_an_archive_during_the_walk() {
+        #[derive(Default)]
+        struct MovingRun {
+            reads: Cell<usize>,
+            archived: bool,
+        }
+
+        impl JournalSource for MovingRun {
+            async fn select_archive(&mut self, _: &str) -> anyhow::Result<bool> {
+                self.archived = self.reads.get() > 0;
+                Ok(self.archived)
+            }
+        }
+
+        impl PromiseSource for MovingRun {
+            async fn get(&self, id: &str) -> anyhow::Result<Option<Promise>> {
+                if id != "id" {
+                    return Ok(None);
+                }
+                self.reads.set(self.reads.get() + 1);
+                Ok(Some(promise("resolved", Some(1), false)))
+            }
+
+            async fn search(&self, query: &SearchQuery) -> anyhow::Result<SearchPage> {
+                let mut page = SearchPage::default();
+                if self.archived && query.cursor.as_deref() == Some("id/version/") {
+                    let mut marker = promise("resolved", Some(1), false);
+                    marker.id = "id/version/release".to_owned();
+                    page.promises.push(marker);
+                }
+                Ok(page)
+            }
+        }
+
+        let mut source = MovingRun::default();
+        let found = read_journal(&mut source, "id").await.unwrap().unwrap();
+        assert_eq!(source.reads.get(), 2);
+        assert_eq!(found.versions[0].change_id, "release");
     }
 
     #[test]

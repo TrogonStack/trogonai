@@ -52,7 +52,7 @@ fn uuid_ids_check_their_version() {
         vault,
         VaultId::for_owner(&project, &PrincipalId::parse("person_2").unwrap())
     );
-    assert_eq!(VaultId::parse(&vault.to_string()).unwrap(), vault);
+    assert_eq!(VaultId::parse(vault.as_ref()).unwrap(), vault);
     assert!(matches!(VaultId::parse("not-a-uuid"), Err(UuidIdError::NotUuid { .. })));
     // A v4 UUID is neither a derived nor a minted id.
     let v4 = "550e8400-e29b-41d4-a716-446655440000";
