@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Client } from "../src/client.js";
 import { defaultCodec } from "../src/codec.js";
+import { NatsNetwork, requestOrigin } from "../src/network.js";
+import type { TaskHeartbeatData } from "../src/wire.js";
 import { Worker } from "../src/worker.js";
 import { withLiveEngine } from "./helpers/liveHarness.ts";
 
@@ -32,6 +34,64 @@ describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("workflow origins", () 
       }
     });
   });
+
+  it("keeps concurrent heartbeats and cancellation acknowledgements in each root's origin", async (context) => {
+    await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
+      const group = "renewals";
+      const origin = "orders";
+      const worker = await Worker.connect({
+        url: natsUrl, group, origin, pid: "shared", workflowOrigins: true, ttl: 3_000, maxConcurrency: 2,
+      });
+      const client = await Client.connect({ natsUrl, httpUrl, group, origin });
+      const ids = ["order-a", "order-b"] as const;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const calls: string[] = [];
+      worker.register("hold", async (ctx) => {
+        calls.push(ctx.corrId);
+        ctx.onCancellation(() => ({ certainty: "none", evidence: ctx.corrId }));
+        await gate;
+        return ctx.corrId;
+      });
+      const sends = vi.spyOn(NatsNetwork.prototype, "send");
+      try {
+        await worker.start();
+        const first = client.forWorkflow(ids[0]);
+        const second = client.forWorkflow(ids[1]);
+        const [running, stopping] = await Promise.all([
+          first.workflows.start(ids[0], "hold"),
+          second.workflows.start(ids[1], "hold"),
+        ]);
+        // A heartbeat for an unknown task can succeed, so check the origin as well as the reply.
+        await vi.waitFor(() => {
+          const renewals = new Map<string, number>();
+          sends.mock.calls.forEach(([env, options], index) => {
+            if (env.kind !== "task.heartbeat" || sends.mock.settledResults[index]?.type !== "fulfilled") return;
+            for (const { id } of (env.data as TaskHeartbeatData).tasks) {
+              expect(requestOrigin(options ?? {}, origin)).toBe(id === running.id ? first.origin : second.origin);
+              renewals.set(id, (renewals.get(id) ?? 0) + 1);
+            }
+          });
+          for (const id of ids) expect(renewals.get(id) ?? 0).toBeGreaterThanOrEqual(3);
+        }, { timeout: 15_000, interval: 100 });
+        await second.cancellations.cancel(stopping.id, { code: "stop", cancelId: "stop-b" });
+        await vi.waitFor(async () => {
+          const { cancellation } = await second.cancellations.get(stopping.id);
+          expect(cancellation.stage).toBe("acknowledged");
+          expect(cancellation.worker?.cleanup.outcome).toBe("completed");
+          expect(cancellation.worker?.effect.evidence).toBe(stopping.id);
+        }, { timeout: 10_000, interval: 100 });
+        release();
+        expect(await running.result({ timeoutMs: 10_000 })).toBe(running.id);
+        expect(calls.sort()).toEqual(ids);
+      } finally {
+        release();
+        sends.mockRestore();
+        await worker.stop();
+        await client.close();
+      }
+    });
+  }, 120_000);
 
   it("resumes a root on the same origin after a remote child and a timer", async (context) => {
     await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
