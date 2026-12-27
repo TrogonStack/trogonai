@@ -6,6 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
 use board_client::trogonai::board::v1alpha1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
@@ -267,8 +268,6 @@ struct MicroCall<'a> {
 mod fault_tests;
 
 fn status_detail(detail: connectrpc::ErrorDetail) -> Option<buffa_types::google::protobuf::Any> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
-
     let Ok(value) = STANDARD_PAD_INDIFFERENT.decode(detail.value.unwrap_or_default()) else {
         tracing::warn!("invalid base64 in Board error detail");
         return None;
