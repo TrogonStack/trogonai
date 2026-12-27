@@ -55,6 +55,7 @@ from durable_nats_sdk.wire import (
     ENGINE_INFO_SCOPE,
     FUNCTION_VERSION_TAG,
     MAX_WORKER_DECLARATION_PAIRS,
+    OBJECT_COORDINATION_CAPABILITY,
     OBJECT_INVOKE_CAPABILITY,
     OBJECT_STATE_CAPABILITY,
     OBJECT_TURN_CAPABILITY,
@@ -91,6 +92,7 @@ class LocalCapability(StrEnum):
 
     ENGINE_INFO = "engine.info"
     OBJECT_INVOCATIONS = OBJECT_INVOKE_CAPABILITY
+    OBJECT_COORDINATION = OBJECT_COORDINATION_CAPABILITY
     OBJECT_INVOKE = "object.invoke"
     OBJECT_STATE = OBJECT_STATE_CAPABILITY
     OBJECT_GET = "object.get"
@@ -153,6 +155,7 @@ LOCAL_SUPPORTED_CAPABILITIES = frozenset(
         LocalCapability.ENGINE_INFO,
         LocalCapability.OBJECT_INVOKE,
         LocalCapability.OBJECT_INVOCATIONS,
+        LocalCapability.OBJECT_COORDINATION,
         LocalCapability.OBJECT_STATE,
         LocalCapability.OBJECT_GET,
         LocalCapability.OBJECT_COMMIT,
@@ -1338,6 +1341,7 @@ class LocalNetwork(Network):
         capabilities = [
             ENGINE_INFO_CAPABILITY,
             OBJECT_INVOKE_CAPABILITY,
+            OBJECT_COORDINATION_CAPABILITY,
             OBJECT_STATE_CAPABILITY,
             OBJECT_TURN_CAPABILITY,
             OBJECT_TURN_FIFO_CAPABILITY,

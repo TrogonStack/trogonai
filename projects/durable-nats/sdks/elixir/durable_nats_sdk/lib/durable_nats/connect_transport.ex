@@ -705,6 +705,14 @@ defmodule DurableNats.ConnectTransport do
     SignalWire.normalize_response(kind, body)
   end
 
+  # Protobuf omits empty repeated fields on the Connect JSON wire.
+  defp build_response_data("object.invoke", _, body, %{"action" => "readsteering"})
+       when is_map(body),
+       do: Map.put_new(body, "instructions", [])
+
+  defp build_response_data("object.invoke", _, body, %{"action" => "inspect"}) when is_map(body),
+    do: Map.put_new(body, "entries", [])
+
   defp build_response_data(_kind, _corr_id, body, _req), do: body
 
   defp put_response_value(data, body, key) do
