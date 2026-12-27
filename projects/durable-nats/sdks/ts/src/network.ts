@@ -17,7 +17,9 @@ import {
   type NatsConnection,
   type Subscription,
 } from "@nats-io/transport-node";
-import { actorBarrier, dispatchActorMessages, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
+import {
+  actorBarrier, dispatchActorMessages, isProtectedValue, localActor, type ActorInbox, type ActorMessageIntent,
+} from "./localActors.js";
 import { createHash } from "node:crypto";
 import { decodeTaskRetryDecision, VERSION } from "./wire.js";
 import {
@@ -1097,6 +1099,11 @@ export class LocalNetwork implements Network {
         typeof leaseMs !== "number" || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000)
     ) throw this.statusError(400, "invalid object turn");
 
+    const { last, first, protectedInput } = actorBarrier(this.inboxes.get(address), now);
+    if (action !== "release" && action !== "withdraw" &&
+      (protectedInput || isProtectedValue(this.objects.get(address)?.state))) {
+      throw this.statusError(409, "state_protection_conflict");
+    }
     for (const [id, lease] of this.turns) if (lease.expiresAt <= now) this.turns.delete(id);
     for (const [id, entries] of this.turnQueues) {
       const live = entries.filter(entry => entry.expiresAt > now);
@@ -1105,7 +1112,6 @@ export class LocalNetwork implements Network {
     }
     const active = this.turns.get(address);
     const queue = this.turnQueues.get(address) ?? [];
-    const { last, first } = actorBarrier(this.inboxes.get(address), now);
     if (owner) {
       if (!active || active.token !== turnToken) return { granted: false };
       if (action === "release") {
@@ -1153,11 +1159,18 @@ export class LocalNetwork implements Network {
 
     switch (env.kind) {
       case "object.invoke": {
-        dispatchActorMessages(this.inboxes, this.actorMessages, now);
-        const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, (address, sequence) =>
+        const blocked = (address: string, sequence: number) =>
           (this.turns.get(address)?.expiresAt ?? -Infinity) > now ||
-          !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence));
-        dispatchActorMessages(this.inboxes, this.actorMessages, now);
+          !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence);
+        const canAdmit = (address: string, mode: boolean) => {
+          const current = this.objects.get(address);
+          const pending = actorBarrier(this.inboxes.get(address), now);
+          return (!current || isProtectedValue(current.state) === mode) &&
+            (pending.first === undefined || pending.protectedInput === mode) && !(mode && blocked(address, Infinity));
+        };
+        dispatchActorMessages(this.inboxes, this.actorMessages, now, canAdmit);
+        const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, blocked, canAdmit);
+        dispatchActorMessages(this.inboxes, this.actorMessages, now, canAdmit);
         return this.ok(env.kind, result as R);
       }
       case "object.get":
@@ -1179,6 +1192,10 @@ export class LocalNetwork implements Network {
           return this.ok(env.kind, this.objectTurn(address, data, now) as R);
         }
         const current = this.objects.get(address);
+        const barrier = actorBarrier(this.inboxes.get(address), env.kind === "object.get" ? undefined : now);
+        if (isProtectedValue(current?.state) || barrier.protectedInput) {
+          throw this.statusError(409, "state_protection_conflict");
+        }
         const version = current?.version ?? 0;
         const prior = current && commandId !== undefined && Object.hasOwn(current.receipts, commandId)
           ? current.receipts[commandId] : undefined;
@@ -1197,6 +1214,7 @@ export class LocalNetwork implements Network {
             ? fingerprint !== undefined || result !== undefined
             : typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
         ) throw this.statusError(400, "invalid object commit");
+        if (isProtectedValue(state)) throw this.statusError(409, "state_protection_conflict");
         if (prior) {
           if (prior.fingerprint !== fingerprint) throw this.statusError(409, "command_conflict");
           return this.ok(env.kind, {
@@ -1204,7 +1222,7 @@ export class LocalNetwork implements Network {
           } as R);
         }
         const queued = this.turnQueues.get(address)?.some(entry => entry.expiresAt > now);
-        const pending = actorBarrier(this.inboxes.get(address), now).first !== undefined;
+        const pending = barrier.first !== undefined;
         if ((active || queued || pending) && turnToken === undefined) throw this.statusError(409, "turn_busy");
         if (turnToken !== undefined && active?.token !== turnToken) throw this.statusError(409, "turn_lost");
         if (expectedVersion !== version) {

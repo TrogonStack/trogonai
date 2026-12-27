@@ -6,7 +6,7 @@ defmodule DurableNats.ActorClient do
   `DurableNats.ActorWorker` and may start after this client disconnects.
   """
 
-  alias DurableNats.{ActorInvocation, Client}
+  alias DurableNats.{ActorInvocation, ActorPayload, Client, Codec, ProtectedCodec}
   alias DurableNats.Object.{Transport, Wire}
 
   @enforce_keys [:client, :name, :key, :transport]
@@ -37,7 +37,7 @@ defmodule DurableNats.ActorClient do
     identifier!(name, :name)
 
     if client.payload_protection != nil,
-      do: raise(ArgumentError, "actors do not support payload protection")
+      do: ProtectedCodec.new(client.origin, client.payload_protection)
 
     if transport not in [:connect, :nats],
       do: raise(ArgumentError, "actor transport must be :connect or :nats")
@@ -45,7 +45,8 @@ defmodule DurableNats.ActorClient do
 
   @doc """
   Submit work with a stable `:invocation_id` and optional `:max_attempts` (1..100, default 3).
-  Retrying with the same method, input bytes and limit returns the retained record.
+  Retrying with the same method, input and limit returns the retained record.
+  Protected retries compare authenticated inputs across key rotations.
   """
   @spec submit(t(), String.t(), term(), keyword()) :: reply()
   def submit(%__MODULE__{} = actor, method, input, opts) do
@@ -58,7 +59,7 @@ defmodule DurableNats.ActorClient do
     invoke(actor, "submit", opts[:invocation_id], %{
       "method" => method,
       "maxAttempts" => opts[:max_attempts],
-      "input" => stable_payload(input)
+      "input" => ActorPayload.encode(actor, input, opts[:invocation_id], :param, :sorted)
     })
   end
 
@@ -112,7 +113,10 @@ defmodule DurableNats.ActorClient do
   @doc "Resume the named wait with a value. Requires :wait_id."
   @spec resume(t(), String.t(), term(), keyword()) :: reply()
   def resume(%__MODULE__{} = actor, id, value, opts) do
-    invoke(actor, "resume", id, %{"waitId" => wait_id!(opts), "value" => Wire.encode(value)})
+    invoke(actor, "resume", id, %{
+      "waitId" => wait_id!(opts),
+      "value" => ActorPayload.encode(actor, value, id)
+    })
   end
 
   defp wait_id!(opts) do
@@ -128,22 +132,23 @@ defmodule DurableNats.ActorClient do
   """
   @spec steer(t(), String.t(), term(), keyword()) :: reply()
   def steer(%__MODULE__{} = actor, id, instruction, opts \\ []) do
-    {action, fields} = steering(instruction, opts)
+    {action, fields} = steering(actor, id, instruction, opts)
     invoke(actor, action, id, fields)
   end
 
   @doc false
-  def steering(instruction, []), do: {"steer", %{"instruction" => Wire.encode(instruction)}}
+  def steering(actor, id, instruction, []),
+    do: {"steer", %{"instruction" => ActorPayload.encode(actor, instruction, id)}}
 
-  def steering(instruction, opts) do
-    id = Keyword.validate!(opts, [:instruction_id])[:instruction_id]
-    identifier!(id, :instruction_id)
-    {"enqueueinstruction", %{"instructionId" => id, "instruction" => stable_payload(instruction)}}
-  end
+  def steering(actor, id, instruction, opts) do
+    instruction_id = Keyword.validate!(opts, [:instruction_id])[:instruction_id]
+    identifier!(instruction_id, :instruction_id)
 
-  defp stable_payload(value) do
-    Wire.validate_json!(value)
-    %{"data" => value |> sorted() |> Jason.encode!() |> Base.url_encode64(padding: false)}
+    {"enqueueinstruction",
+     %{
+       "instructionId" => instruction_id,
+       "instruction" => ActorPayload.encode(actor, instruction, id, :value, :sorted)
+     }}
   end
 
   @doc "Persist an outgoing actor message intent."
@@ -163,7 +168,7 @@ defmodule DurableNats.ActorClient do
       "messageId" => message_id,
       "targetName" => target_name,
       "targetKey" => target_key,
-      "payload" => Wire.encode(payload)
+      "payload" => ActorPayload.encode(actor, payload, message_id, :param)
     }
 
     invoke(actor, "send", id, fields)
@@ -238,13 +243,17 @@ defmodule DurableNats.ActorClient do
 
   @doc false
   def request(endpoint, data) do
-    with {:ok, body} <- Transport.request(endpoint, "object.invoke", data),
-         {:ok, record} <- ActorInvocation.decode(body, data) do
+    opts = Codec.context_opts(endpoint.client)
+
+    with {:ok, body} <- send_request(endpoint, data, opts),
+         {:ok, record} <- ActorInvocation.decode(body, data, opts) do
       if data["action"] == "claim" and record != :idle do
         initial = endpoint.definition.initial_state
 
         state =
-          if Map.has_key?(body, "state"), do: Wire.decode(body["state"]), else: {:ok, initial}
+          if Map.has_key?(body, "state"),
+            do: ActorPayload.decode(body["state"], ActorPayload.state_id(record), :value, opts),
+            else: {:ok, initial}
 
         with {:ok, value} <- state, do: {:ok, {record, body["turnToken"], value}}
       else
@@ -261,13 +270,79 @@ defmodule DurableNats.ActorClient do
       do: raise(ArgumentError, "actor #{field} must be a nonempty UTF-8 string without NUL")
   end
 
-  defp sorted(value) when is_map(value) do
-    value
-    |> Enum.sort()
-    |> Enum.map(fn {key, item} -> {key, sorted(item)} end)
-    |> Jason.OrderedObject.new()
+  defp send_request(endpoint, data, opts) do
+    case Transport.request(endpoint, "object.invoke", data) do
+      {:error, :invocation_conflict} = error
+      when not is_nil(endpoint.client.payload_protection) ->
+        get = data |> Map.take(~w(name key invocationId)) |> Map.put("action", "get")
+
+        with "submit" <- data["action"],
+             {:ok, body} <- Transport.request(endpoint, "object.invoke", get),
+             {:ok, _} <- ActorInvocation.decode(body, data, opts) do
+          {:ok, body}
+        else
+          _ -> error
+        end
+
+      {:error, {409, "object.invoke", detail}} = error
+      when not is_nil(endpoint.client.payload_protection) ->
+        if message_conflict?(detail) do
+          retry_messages(endpoint, data, opts, error)
+        else
+          error
+        end
+
+      reply ->
+        reply
+    end
   end
 
-  defp sorted(value) when is_list(value), do: Enum.map(value, &sorted/1)
-  defp sorted(value), do: value
+  defp message_conflict?(%{"code" => code}), do: code in ~w(message_conflict recipient_conflict)
+
+  defp message_conflict?(message) when is_binary(message) do
+    case String.split(message, ": ", parts: 3) do
+      ["object.invoke", code, _] -> code in ~w(message_conflict recipient_conflict)
+      [code] -> code in ~w(message_conflict recipient_conflict)
+      _ -> false
+    end
+  end
+
+  defp message_conflict?(_), do: false
+
+  # The sender and recipient are committed together. Replay a definite conflict
+  # once with the original envelope so the engine still checks sender and lease.
+  defp retry_messages(endpoint, data, opts, error) do
+    retry =
+      case data do
+        %{"action" => "send"} ->
+          recover_message(endpoint, data, opts)
+
+        %{"messages" => messages} ->
+          Map.put(data, "messages", Enum.map(messages, &recover_message(endpoint, &1, opts)))
+
+        _ ->
+          data
+      end
+
+    if retry == data, do: error, else: Transport.request(endpoint, "object.invoke", retry)
+  end
+
+  defp recover_message(endpoint, message, opts) do
+    id = message["messageId"]
+
+    get = %{
+      "action" => "get",
+      "name" => message["targetName"],
+      "key" => message["targetKey"],
+      "invocationId" => id
+    }
+
+    with {:ok, body} <- Transport.request(endpoint, "object.invoke", get),
+         {:ok, %{method: "message", input: input}} <- ActorInvocation.decode(body, get, opts),
+         true <- ActorPayload.matches?(message["payload"], id, input, opts) do
+      Map.put(message, "payload", body["input"])
+    else
+      _ -> message
+    end
+  end
 end

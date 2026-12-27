@@ -258,6 +258,14 @@ pub fn purge_task_timeout(state: &mut OriginState, task_id: &str) {
 /// Returns all promises sharing the same workflow:branch as the task's promise,
 /// excluding the task's own promise.
 fn preload_promises(state: &OriginState, task_id: &str) -> Vec<crate::protocol::Promise> {
+    preload_with_awaited(state, task_id, &[])
+}
+
+fn preload_with_awaited(
+    state: &OriginState,
+    task_id: &str,
+    awaited: &[String],
+) -> Vec<crate::protocol::Promise> {
     let branch = match state.promises.get(task_id) {
         Some(p) => p
             .tags
@@ -269,18 +277,23 @@ fn preload_promises(state: &OriginState, task_id: &str) -> Vec<crate::protocol::
     if branch.is_empty() {
         return Vec::new();
     }
+    let archived = awaited
+        .iter()
+        .filter(|id| !state.promises.contains_key(*id))
+        .filter_map(|id| state.archives.promise(id));
     state
         .promises
-        .iter()
-        .filter(|(id, sp)| {
-            *id != task_id
+        .values()
+        .chain(archived)
+        .filter(|sp| {
+            sp.id != task_id
                 && sp
                     .tags
                     .get(crate::protocol::TAG_BRANCH)
                     .map(|b| b == &branch)
                     .unwrap_or(false)
         })
-        .map(|(_, sp)| sp.to_promise())
+        .map(|sp| sp.to_promise())
         .collect()
 }
 
@@ -1044,7 +1057,7 @@ pub fn handle_task_suspend(
         // context from the returned preload, not from task.resumes.
         let task = state.tasks.get_mut(&data.id).unwrap();
         task.resumes = Vec::new();
-        let preload = preload_promises(state, &data.id);
+        let preload = preload_with_awaited(state, &data.id, &awaited_ids);
         return crate::protocol::response(
             "task.suspend",
             &head.corr_id,

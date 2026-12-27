@@ -11,16 +11,24 @@ defmodule DurableNats.Object.Local do
       object = Map.get(state.objects, key, %{version: 0, receipts: %{}})
       receipt = object.receipts[id]
 
-      case kind do
-        "object.get" ->
+      cond do
+        kind == "object.turn" and data["action"] in ["release", "withdraw"] ->
+          turn(state, key, data)
+
+        Inbox.incompatible?(state, key, false) or
+            (kind in ["object.commit", "object.turn.commit"] and Inbox.protected?(data["state"])) ->
+          code = "state_protection_conflict"
+          {:error, {409, kind, %{"code" => code, "message" => code}}, state}
+
+        kind == "object.get" ->
           reply = %{"version" => object.version}
           reply = if object.version == 0, do: reply, else: Map.put(reply, "state", object.state)
           {:ok, put_receipt(reply, receipt), state}
 
-        "object.turn" ->
+        kind == "object.turn" ->
           turn(state, key, data)
 
-        _ ->
+        true ->
           commit(state, key, object, kind, data, receipt)
       end
     else
