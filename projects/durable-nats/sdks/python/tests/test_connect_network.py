@@ -515,6 +515,39 @@ async def test_connect_network_raises_server_error_on_http_4xx():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("details", "expected_status"),
+    [
+        ([{"type": "durable_nats.v1.GoneErrorDetail", "value": ""}], 410),
+        ([{"type": "durable_nats.v1.GoneErrorDetail", "value": "bad"}], 422),
+        ([], 422),
+    ],
+)
+async def test_connect_gone_detail_distinguishes_failed_preconditions(details, expected_status):
+    from durable_nats_sdk.connect_network import ConnectNetwork
+    from durable_nats_sdk.network import ServerError
+    from durable_nats_sdk.wire import Envelope, Head
+
+    inner = MagicMock()
+    inner._origin = "test-group"
+    http_client = MagicMock(spec=httpx.AsyncClient)
+    body = {"code": "failed_precondition", "message": "opaque", "details": details}
+    http_client.post = AsyncMock(return_value=_make_mock_response(400, body))
+    net = ConnectNetwork(inner, "http://localhost:9999", http_client)
+    env = Envelope(
+        kind="promise.get",
+        head=Head(corrId="", version=VERSION, **{"workflow:origin": "test-group"}),
+        data={"id": "p1"},
+    )
+
+    with pytest.raises(ServerError) as caught:
+        await net.send(env)
+
+    assert caught.value.status == expected_status
+    assert caught.value.data == "opaque"
+
+
+@pytest.mark.asyncio
 async def test_connect_network_unknown_error_code_maps_to_500():
     from durable_nats_sdk.connect_network import ConnectNetwork
     from durable_nats_sdk.network import ServerError

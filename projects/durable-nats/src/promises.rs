@@ -588,7 +588,8 @@ pub fn apply_promise_create(
                 _ if versioned => now.saturating_add(crate::constants::VERSIONED_TASK_REOFFER_MS),
                 _ => now + state.retry_ttl,
             };
-            let st = StoredTask::pending(promise_id.clone(), Some(expires_at));
+            let mut st = StoredTask::pending(promise_id.clone(), Some(expires_at));
+            st.version = state.task_version_floor;
             state.tasks.insert(promise_id.clone(), st);
             append_task_timeout(state, &promise_id, TASK_TIMEOUT_TYPE_RETRY);
             return (promise_id.clone(), Some(promise_id), true);

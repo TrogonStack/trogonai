@@ -640,7 +640,7 @@ pub fn handle_task_create(
         if let Some(task) = state.tasks.get(&task_id).cloned() {
             match task.state.as_str() {
                 "pending" => {
-                    if retry_not_due(&task, now) {
+                    if task.version == i32::MAX || retry_not_due(&task, now) {
                         return crate::protocol::response(
                             "task.create",
                             &head.corr_id,
@@ -678,13 +678,7 @@ pub fn handle_task_create(
                         state.task_acquired_at.remove(&task_id);
                     }
                     let task = state.tasks.get_mut(&task_id).unwrap();
-                    task.state = "acquired".to_owned();
-                    task.version += 1;
-                    task.resumes = Vec::new();
-                    task.ttl = Some(data.ttl);
-                    task.pid = Some(data.pid.clone());
-                    task.parked = None;
-                    begin_attempt(task);
+                    acquire_task(task, data.pid.clone(), data.ttl);
                     arm_lease(state, &task_id, now, data.ttl);
                     events::emit(events::OperationalEvent::TaskAcquired {
                         transport: events::current_transport(),
@@ -757,27 +751,15 @@ pub fn handle_task_create(
     if let Some(run) = crate::archive::archived_owner(state, &action.id, &action.tags) {
         return crate::archive::run_archived_response("task.create", &head.corr_id, &run);
     }
+    if state.task_version_floor == i32::MAX {
+        return crate::protocol::response("task.create", &head.corr_id, 409, "conflict");
+    }
     let (promise_id, _, _) = crate::promises::apply_promise_create(state, &action, now, now);
     let sp_is_pending = state.promises[&promise_id].is_pending();
 
     if sp_is_pending {
-        let task = StoredTask {
-            id: task_id.clone(),
-            state: "acquired".to_owned(),
-            version: 1,
-            resumes: Vec::new(),
-            ttl: Some(data.ttl),
-            pid: Some(data.pid.clone()),
-            timeout_at: None,
-            attempt: Some(1),
-            attempt_ended: false,
-            attempt_count: None,
-            policy_id: None,
-            failure_class: None,
-            next_retry_at: None,
-            parked: None,
-        };
-        state.tasks.insert(task_id.clone(), task);
+        let task = state.tasks.get_mut(&task_id).expect("targeted promise");
+        acquire_task(task, data.pid.clone(), data.ttl);
         if state.task_execution_limit.is_some() {
             state.task_acquired_at.insert(task_id.clone(), now);
         }
@@ -868,7 +850,7 @@ pub fn handle_task_acquire(
     if task.state != "pending" || task.version != version {
         return crate::protocol::response("task.acquire", &head.corr_id, 409, "conflict");
     }
-    if retry_not_due(&task, now) {
+    if task.version == i32::MAX || retry_not_due(&task, now) {
         return crate::protocol::response("task.acquire", &head.corr_id, 409, "conflict");
     }
     // Claim-time admission fence: a worker that did not declare the recorded

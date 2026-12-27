@@ -30,6 +30,9 @@ A run stays when any of these hold:
   whole.
 - A descendant's ID does not start with the run's ID followed by `.` or `/`.
   A receipt could not refuse a repeated create beneath it.
+- A task version is at least 2,147,483,646. A later offer and acquisition
+  would need two more versions than that task used, exceeding the signed
+  32-bit limit.
 - The run itself is not a workflow run. External promises, timers, and signal
   state are not evicted.
 
@@ -61,10 +64,21 @@ instead of a result with a missing value. Store large results outside the
 engine and settle with a reference, as described in
 [request payload limits](payload-limits.md#what-to-do-with-a-larger-value-today).
 
-A create for a child or journal entry of an evicted run, meaning one
-whose `workflow:parent` tag or ID prefix names the run, answers 410 and does not
-start anything. Only the root has a receipt, so children are refused by their
-owner rather than remembered one by one.
+Over Connect, the engine includes a `durable_nats.v1.GoneErrorDetail` in
+the `failed_precondition` error for a discarded outcome. Updated SDKs use
+this detail to distinguish 410 from 422 without reading the error text.
+
+Only the root has a receipt. While the receipt for `r` exists, these rules
+apply to a create with a new ID:
+
+- A child with `workflow:parent` set to `r` gets 410. A missing parent
+  beneath `r.` or `r/` also gives 410, even if a live root shares a longer
+  prefix. A child of an actual live parent can start normally.
+- With no parent and a nonempty `workflow:target`, `r.1` starts an
+  independent root. Set `workflow:parent` on children to preserve ownership.
+- A journal entry with neither parent nor target follows the longest root
+  prefix. For example, `r/sleep` gets 410, but a live independent root
+  `r.1` can create `r.1/sleep`.
 
 `task.fulfill` for an evicted run answers 409, as it did once the run settled.
 Every other request that names an evicted ID answers as for an unknown ID.
@@ -72,11 +86,18 @@ Every other request that names an evicted ID answers as for an unknown ID.
 Evicted runs are gone from `promise.search`, `run.inspect`, and run listings.
 Only the requests in the table above keep answering, through the root receipt.
 
-The receipt TTL starts at eviction. The engine checks expiry before answering
-each request, even on an idle origin. Older receipts without an eviction
-timestamp use the settlement time. The count limit and payload pressure can
-remove receipts sooner, oldest settlement first. After the receipt expires or
-is removed, `promise.create` can start a new run with the same ID.
+The receipt TTL starts at eviction. Older receipts without an eviction
+timestamp use the settlement time. The engine applies expiry and the count
+limit before answering each request. Lowering `--max-receipts` drops surplus
+receipts on the next request to that origin, even with both duration flags
+at `0s`. The count limit and payload pressure remove the oldest settlements
+first.
+
+After a receipt disappears, `promise.create` can reuse the ID. The origin
+keeps a minimum version for new task offers above every task version removed
+by eviction. This survives receipt removal and restart. A delayed acquire or
+fulfillment from the previous run gets 409. Workers must use the version
+returned with each offer and acquisition.
 
 ## Configuration
 
@@ -85,7 +106,7 @@ These options apply to `serve`, `connect-serve`, and `dev`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--settled-run-retention` | `5m` | How long a settled root run stays in origin state. `0s` keeps settled runs forever and turns eviction off. |
-| `--receipt-ttl` | `24h` | How long after eviction a receipt answers repeated requests. `0s` keeps receipts until the count limit drops them. |
+| `--receipt-ttl` | `24h` | How long after eviction a receipt answers repeated requests. `0s` disables expiry. Count and payload limits still apply. |
 | `--max-receipts` | `512` | Most receipts one origin keeps. |
 
 The `5m` default comes from these flags. A process that never installs a
@@ -96,6 +117,21 @@ A receipt keeps tags and value only while they serialize to 512 bytes or fewer.
 Choose a window longer than the longest time a caller waits for a result after
 a run settles. The TypeScript SDK waits up to one minute by default. The
 receipt covers a caller that arrives later, as long as the value was small.
+
+## Upgrade every writer before enabling eviction
+
+Start upgraded engines with `--settled-run-retention 0s` while replacing
+writers on origins that have never used eviction. Drain older engines and
+maintenance processes. Verify that every writer understands both `receipts`
+and `taskVersionFloor` before enabling eviction. Use the same window, TTL
+and count limit on every engine.
+
+Keep incompatible writers off an origin once eviction has run, including
+during rollback. An older engine can accept duplicate work or drop either
+field on an unrelated write, even with a successful revision check. Turning
+eviction off does not restore removed records or lost task versions. For
+origins that already evicted tasks without recording their versions, use
+fresh IDs and drain stale deliveries before reusing IDs.
 
 ## Not covered
 

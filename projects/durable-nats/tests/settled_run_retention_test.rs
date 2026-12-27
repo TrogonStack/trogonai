@@ -171,6 +171,30 @@ fn status(resp: &serde_json::Value) -> i64 {
 }
 
 #[tokio::test]
+async fn a_read_enforces_the_current_count_limit_before_answering() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache = Cache::new();
+    send(&io, &mut cache, 1_000, create("old")).await;
+    send(&io, &mut cache, 1_000, settle("old", "b2xk")).await;
+    send(&io, &mut cache, 3_000, create("live")).await;
+
+    // Simulate reopening an origin written with a larger receipt limit.
+    {
+        let mut store = io.store.lock().unwrap();
+        let state = &mut store.get_mut(ORIGIN).unwrap().0;
+        let mut receipt = state.receipts["old"].clone();
+        for i in 0..512 {
+            receipt.settlement_seq = Some(state.next_settlement_seq());
+            state.receipts.insert(format!("later-{i}"), receipt.clone());
+        }
+    }
+    cache.clear();
+    assert_eq!(status(&send(&io, &mut cache, 3_001, get("old")).await), 404);
+    assert_eq!(io.stored().receipts.len(), 512);
+}
+
+#[tokio::test]
 async fn thousands_of_short_runs_on_one_origin_succeed() {
     install_policy();
     // The default broker payload is 1 MiB. A sixteenth of that makes the
@@ -440,7 +464,7 @@ async fn task_fence_does_not_restart_an_evicted_run() {
         request(
             "task.fence",
             serde_json::json!({
-                "id": "holder", "version": 1,
+                "id": "holder", "version": held["data"]["task"]["version"],
                 "action": {
                     "kind": "promise.create",
                     "head": {"corrId": "x", "version": VERSION},
@@ -683,4 +707,149 @@ async fn unrelated_write_does_not_prune_a_newly_timed_out_child() {
         result["data"]["promise"]["state"], "rejected_timedout",
         "{result}"
     );
+}
+
+#[tokio::test]
+async fn expired_receipt_does_not_let_an_old_lease_fulfill_a_reused_task_id() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache = Cache::new();
+    let start = || {
+        task_create(
+            "r",
+            serde_json::json!({"workflow:target": "nats://workers.main"}),
+        )
+    };
+    let first = send(&io, &mut cache, 1_000, start()).await;
+    let old = first["data"]["task"]["version"].as_i64().unwrap();
+    // External settlement can race an owner whose requests are still in flight.
+    send(&io, &mut cache, 1_001, settle("r", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    let state = io.stored();
+    assert!(state.receipts.contains_key("r"));
+    assert!(!state.tasks.contains_key("r"));
+
+    // A different engine can load the origin after the receipt has expired.
+    cache.clear();
+    io.store.lock().unwrap().get_mut(ORIGIN).unwrap().0 =
+        serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let now = 90_000_000;
+    let fresh = send(&io, &mut cache, now, start()).await;
+    assert_eq!(fresh["data"]["task"]["state"], "acquired", "{fresh}");
+    assert_eq!(fresh["data"]["task"]["attempt"], 1);
+    let current = fresh["data"]["task"]["version"].as_i64().unwrap();
+    let fulfill = |version: i64| {
+        request(
+            "task.fulfill",
+            serde_json::json!({
+                "id": "r", "version": version,
+                "action": {
+                    "kind": "promise.settle",
+                    "head": {"corrId": "x", "version": VERSION},
+                    "data": {"id": "r", "state": "resolved", "value": {}},
+                },
+            }),
+        )
+    };
+    let stale = send(&io, &mut cache, now, fulfill(old)).await;
+    assert_eq!(status(&stale), 409, "{stale}");
+    assert!(io.stored().promises["r"].is_pending());
+    assert_eq!(
+        status(&send(&io, &mut cache, now, fulfill(current)).await),
+        200
+    );
+}
+
+#[tokio::test]
+async fn expired_receipt_fences_old_offers_and_owners_on_a_recreated_target() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache = Cache::new();
+    let tags = serde_json::json!({"workflow:target": "nats://workers.main"});
+    let first = send(&io, &mut cache, 1_000, task_create("r", tags)).await;
+    let old = first["data"]["task"]["version"].as_i64().unwrap();
+    let release = || {
+        request(
+            "task.release",
+            serde_json::json!({"id": "r", "version": old}),
+        )
+    };
+    assert_eq!(status(&send(&io, &mut cache, 1_001, release()).await), 200);
+    send(&io, &mut cache, 1_002, settle("r", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    assert!(io.stored().receipts.contains_key("r"));
+
+    let now = 90_000_000;
+    send(&io, &mut cache, now, create("r")).await;
+    let offered = io.stored().tasks["r"].version;
+    let acquire = |version: i64| {
+        request(
+            "task.acquire",
+            serde_json::json!({"id": "r", "pid": "worker", "ttl": 60_000, "version": version}),
+        )
+    };
+    for version in [0, old] {
+        let stale = send(&io, &mut cache, now, acquire(version)).await;
+        assert_eq!(status(&stale), 409, "{stale}");
+    }
+    let acquired = send(&io, &mut cache, now, acquire(offered.into())).await;
+    assert_eq!(status(&acquired), 200, "{acquired}");
+    let suspend = request(
+        "task.suspend",
+        serde_json::json!({
+            "id": "r", "version": old, "actions": [{
+                "kind": "promise.register_callback",
+                "head": {"corrId": "x", "version": VERSION},
+                "data": {"awaiter": "r", "awaited": "later"},
+            }],
+        }),
+    );
+    let fence = request(
+        "task.fence",
+        serde_json::json!({
+            "id": "r", "version": old, "action": {
+                "kind": "promise.create",
+                "head": {"corrId": "x", "version": VERSION},
+                "data": {"id": "late", "timeoutAt": FAR, "param": {}},
+            },
+        }),
+    );
+    for req in [release(), suspend, fence] {
+        let stale = send(&io, &mut cache, now, req).await;
+        assert_eq!(status(&stale), 409, "{stale}");
+    }
+    let state = io.stored();
+    assert!(!state.promises.contains_key("late"));
+    assert_eq!(state.tasks["r"].state, "acquired");
+}
+
+#[tokio::test]
+async fn exhausted_task_versions_do_not_wrap_or_block_other_runs() {
+    install_policy();
+    let io = Io::new(1_048_576);
+    let mut cache = Cache::new();
+    send(&io, &mut cache, 1_000, create("r")).await;
+    cache.clear();
+    {
+        let mut store = io.store.lock().unwrap();
+        let state = &mut store.get_mut(ORIGIN).unwrap().0;
+        state.tasks.get_mut("r").unwrap().version = i32::MAX;
+    }
+    let acquire = request(
+        "task.acquire",
+        serde_json::json!({"id": "r", "version": i32::MAX, "pid": "worker", "ttl": 60_000}),
+    );
+    let tags = serde_json::json!({"workflow:target": "nats://workers.main"});
+    for req in [acquire, task_create("r", tags.clone())] {
+        let denied = send(&io, &mut cache, 1_001, req).await;
+        assert_eq!(status(&denied), 409, "{denied}");
+    }
+    let state = io.stored();
+    assert_eq!(state.tasks["r"].state, "pending");
+    assert_eq!(state.tasks["r"].version, i32::MAX);
+    send(&io, &mut cache, 1_002, settle("r", "dg==")).await;
+    later_write(&io, &mut cache).await;
+    assert_eq!(io.stored().tasks["r"].state, "fulfilled");
+    let other = send(&io, &mut cache, 50_001, task_create("other", tags)).await;
+    assert_eq!(other["data"]["task"]["state"], "acquired", "{other}");
 }

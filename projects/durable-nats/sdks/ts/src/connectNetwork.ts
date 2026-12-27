@@ -232,10 +232,9 @@ const CONNECT_CODE_TO_STATUS: Record<string, number> = {
 };
 
 /**
- * HTTP statuses the Connect protocol assigns to each error code. SignalService
- * follows the protocol mapping, unlike the legacy services above.
+ * HTTP statuses for Connect errors carrying engine-specific details.
  */
-const SIGNAL_CONNECT_CODE_TO_HTTP: Record<string, number> = {
+const CONNECT_CODE_TO_HTTP: Record<string, number> = {
   canceled: 499,
   invalid_argument: 400,
   failed_precondition: 400,
@@ -275,18 +274,25 @@ function isSignalKind(kind: string): boolean {
 }
 
 const SIGNAL_ERROR_DETAIL_TYPE = "durable_nats.v1.SignalErrorDetail";
+const GONE_ERROR_DETAIL_TYPE = "durable_nats.v1.GoneErrorDetail";
 
-/**
- * The Connect bridge includes the engine's data.code in the error message.
- * New engines also attach a typed detail; prefer it and fall back to the
- * message so older engines stay compatible.
- */
-function signalEngineStatus(
+function detailedEngineStatus(
   kind: string,
   body: Record<string, unknown> | undefined,
   httpStatus: number,
 ): number | undefined {
-  if (!isSignalKind(kind) || body === undefined) return undefined;
+  if (body === undefined) return undefined;
+  if (!isSignalKind(kind)) {
+    if (httpStatus !== 400 || body["code"] !== "failed_precondition") return undefined;
+    const details = body["details"];
+    const gone = Array.isArray(details) && details.some((entry) =>
+      isRecord(entry) && entry["value"] === "" &&
+      (entry["type"] === GONE_ERROR_DETAIL_TYPE ||
+        entry["type"] === `type.googleapis.com/${GONE_ERROR_DETAIL_TYPE}`)
+    );
+    return gone ? 410 : undefined;
+  }
+  // Older signal engines included data.code only in the error message.
   const data = signalErrorDataForResponse(body, httpStatus);
   const dataCode = data?.["code"];
   const code = typeof dataCode === "string"
@@ -1146,7 +1152,7 @@ export function reconstructResponse(
   if (httpStatus !== 200) {
     const code = body["code"] as string | undefined;
     const message = body["message"] as string | undefined;
-    const status = signalEngineStatus(kind, body, httpStatus)
+    const status = detailedEngineStatus(kind, body, httpStatus)
       ?? responseStatus(kind, code, httpStatus);
     const signalData = isSignalKind(kind)
       ? signalErrorDataForResponse(body, httpStatus)
@@ -1410,7 +1416,7 @@ export class ConnectNetwork implements Network {
             data: errBody,
           });
         }
-        const engineStatus = signalEngineStatus(stamped.kind, errBody, res.status);
+        const engineStatus = detailedEngineStatus(stamped.kind, errBody, res.status);
         const rawSignalData = isSignalKind(stamped.kind)
           ? signalErrorDataFromDetails(errBody["details"])
           : undefined;
@@ -1429,7 +1435,7 @@ export class ConnectNetwork implements Network {
         }
         const mapped = CONNECT_CODE_TO_STATUS[code];
         if (engineStatus !== undefined) {
-          const expectedHttp = SIGNAL_CONNECT_CODE_TO_HTTP[code];
+          const expectedHttp = CONNECT_CODE_TO_HTTP[code];
           if (expectedHttp !== res.status) {
             throw new UnrecognizedReplyError({
               transport: "http",
