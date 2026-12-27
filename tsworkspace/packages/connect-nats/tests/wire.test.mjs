@@ -33,46 +33,54 @@ test('the same descriptor accepts empty binary protobuf and canonical protobuf J
   assert.throws(() => decode(EmptySchema, Uint8Array.of(255), json));
 });
 
-test('only explicitly allowed application metadata crosses in either direction', () => {
-  const blocked = [
-    'Authorization',
-    'Cookie',
-    'Set-Cookie',
-    'X-Api-Key',
-    'X-ApiKey',
-    'X_API.Key',
-    'X.Api_Key',
-    'X.Auth_Id',
-    'X-User-Id',
-    'Nats-Request-Info',
+test('application metadata is opt-in by exact name in both directions', () => {
+  const names = ['authorization', 'x-user-id', 'x-token-count', 'content-language', 'grpc-status-label', 'connect-id'];
+  const options = { allowedHeaders: names.map((name) => name.toUpperCase()) };
+  const source = new Headers({ 'x-user-id-extra': 'unlisted' });
+  const incoming = headers();
+  incoming.set('X-User-Id-Extra', 'unlisted');
+  for (const name of names) {
+    source.set(name, 'example');
+    incoming.append(name, 'example');
+    incoming.append(name.toUpperCase(), 'second');
+  }
+
+  assert.deepEqual([...filterHeaders(source, {})], []);
+  assert.equal(toNatsHeaders(source, {}).size(), 0);
+  assert.deepEqual([...fromNatsHeaders(incoming, {})], []);
+  const filtered = filterHeaders(source, options);
+  const outgoing = toNatsHeaders(source, options);
+  const received = fromNatsHeaders(incoming, options);
+  for (const name of names) {
+    assert.equal(filtered.get(name), 'example', name);
+    assert.equal(outgoing.get(name), 'example', name);
+    assert.equal(received.get(name), 'example, second', name);
+  }
+  assert.equal(filtered.has('x-user-id-extra'), false);
+  assert.equal(outgoing.has('x-user-id-extra'), false);
+  assert.equal(received.has('x-user-id-extra'), false);
+});
+
+test('transport headers stay reserved even when explicitly allowed', () => {
+  const names = [
     'Content-Type',
     'Grpc-Status',
     'Grpc-Timeout',
-    'Connect-Timeout-Ms',
-    'Reply-To',
-    'X-Principal',
-    'X-Subject',
+    'Nats-Request-Info',
     codeHeader,
     messageHeader,
-    'Trailer-X-Author',
-    'Location',
-    'Host',
+    'Trailer-X-Trace',
   ];
-  const options = { allowedHeaders: [...blocked, 'X-Author'] };
-  const source = new Headers({ 'x-author': '123', unlisted: 'ignored' });
+  const options = { allowedHeaders: names };
+  const source = new Headers();
   const incoming = headers();
-  incoming.append('X-Author', '123');
-  incoming.append('x-author', '456');
-  incoming.set('Unlisted', 'ignored');
-  for (const name of blocked) {
+  for (const name of names) {
     source.set(name, 'ignored');
-    incoming.set(name, 'ignored');
+    incoming.set(name.toUpperCase(), 'ignored');
   }
-  assert.equal(toNatsHeaders(source, {}).size(), 0);
-  assert.deepEqual([...fromNatsHeaders(incoming, {})], []);
-  assert.deepEqual([...filterHeaders(source, options)], [['x-author', '123']]);
-  assert.deepEqual([...toNatsHeaders(source, options)], [['x-author', ['123']]]);
-  assert.deepEqual([...fromNatsHeaders(incoming, options)], [['x-author', '123, 456']]);
+  assert.deepEqual([...filterHeaders(source, options)], []);
+  assert.equal(toNatsHeaders(source, options).size(), 0);
+  assert.deepEqual([...fromNatsHeaders(incoming, options)], []);
 });
 
 for (const encoding of [protobuf, json]) {

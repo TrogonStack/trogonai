@@ -18,14 +18,17 @@ A protobuf `registry` resolves `google.protobuf.Any` in JSON messages and error 
 ## Metadata
 
 `WireOptions.allowedHeaders` selects application metadata in both directions.
-By default, no application headers cross the boundary. Names match exactly,
-ignoring case. Values must contain only printable ASCII characters.
+The default forwards none. Names match exactly, ignoring case. Values must
+contain only printable ASCII characters.
 
-For example, `allowedHeaders: ['X-Request-Id']` forwards `x-request-id`.
-The binding drops reserved protocol, routing, credential and identity names
-such as `grpc-status` and `Authorization` even when listed. It cannot detect
-secrets in a custom field, so allow only values safe to share with the other
-endpoint.
+The binding reserves `Content-Type`, `grpc-timeout`, `grpc-status` and names
+starting with `Nats-` or `Trailer-`. Listing them cannot override the wire
+format, deadline, reply status or trailer framing.
+
+Every other valid name is eligible, including `Authorization` and `Cookie`.
+For example, `allowedHeaders: ['X-Request-Id']` forwards only `x-request-id`.
+Keep credentials at the authentication boundary and allow only fields that
+are safe to share in both directions.
 
 | Function                           | Result                             |
 | ---------------------------------- | ---------------------------------- |

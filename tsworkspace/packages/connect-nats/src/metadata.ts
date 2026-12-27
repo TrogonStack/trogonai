@@ -1,49 +1,16 @@
 import { headers, type MsgHdrs } from '@nats-io/nats-core';
 
-const reservedPrefixes = [
-  'nats-',
-  'grpc-',
-  'connect-',
-  'content-',
-  'trailer-',
-  'proxy-',
-  'sec-',
-  'access-control-',
-  'x-forwarded-',
-];
-const reservedHeaders = new Set([
-  'host',
-  'connection',
-  'keep-alive',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-  'location',
-  'forwarded',
-  'date',
-  'accept-encoding',
-]);
-const sensitiveParts = new Set([
-  'authorization',
-  'auth',
-  'cookie',
-  'token',
-  'apikey',
-  'principal',
-  'identity',
-  'user',
-  'reply',
-  'subject',
-]);
+const validName = /^[a-z0-9_.-]+$/;
 const printable = /^[ -~]*$/;
 
-function isApplicationHeader(name: string): boolean {
-  if (!/^[a-z0-9_.-]+$/.test(name) || reservedHeaders.has(name)) return false;
-  if (reservedPrefixes.some((prefix) => name.startsWith(prefix))) return false;
-
-  const parts = name.replaceAll('_', '-').replaceAll('.', '-').split('-');
-  return !parts.some((part, i) => sensitiveParts.has(part) || (part === 'api' && parts[i + 1] === 'key'));
+function isTransportHeader(name: string): boolean {
+  return (
+    name === 'content-type' ||
+    name === 'grpc-timeout' ||
+    name === 'grpc-status' ||
+    name.startsWith('nats-') ||
+    name.startsWith('trailer-')
+  );
 }
 
 export class Metadata {
@@ -52,7 +19,7 @@ export class Metadata {
   constructor(allowedHeaders: readonly string[] = []) {
     for (const key of allowedHeaders) {
       const name = key.toLowerCase();
-      if (isApplicationHeader(name)) this.allowed.add(name);
+      if (validName.test(name) && !isTransportHeader(name)) this.allowed.add(name);
     }
   }
 

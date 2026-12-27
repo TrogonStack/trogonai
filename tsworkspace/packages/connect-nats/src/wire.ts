@@ -21,7 +21,7 @@ export type Encoding = 'application/protobuf' | 'application/json';
 export interface WireOptions {
   /** Message descriptors for google.protobuf.Any in protobuf JSON, including error details. */
   registry?: Registry;
-  /** Application metadata allowed in both directions. Defaults to none. */
+  /** Exact, case-insensitive names to forward in both directions, including credentials if listed. Defaults to none. */
   allowedHeaders?: readonly string[];
 }
 
