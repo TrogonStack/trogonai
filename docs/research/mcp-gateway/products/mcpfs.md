@@ -39,4 +39,4 @@ revocation blocks the next call, and the host retains provider credentials.
 This follows the draft managed MCP design, which gives the trusted caller
 responsibility for the upstream session and tool allowlists. Consider projecting
 resources and skills into files when a consumer needs path-based access.
-[Draft trusted MCP boundary](../../../adr/0096-connection-use-by-agents.md#7-trusted-mcp-use-retains-its-protocol-aware-session-boundary)
+[Draft trusted MCP boundary](../../../adr/0096-connection-use-by-agents.md#_7-trusted-mcp-use-retains-its-protocol-aware-session-boundary)

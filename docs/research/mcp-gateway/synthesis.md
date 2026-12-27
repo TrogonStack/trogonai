@@ -14,6 +14,15 @@ dossier was added after this synthesis was written. The prose below does not
 draw on it; its evidence appears only in the evidence base and in table rows
 marked "(added post-synthesis)".
 
+## Current implementation evidence
+
+The [PayPal dossier](./products/paypal-mcp-gateway.md) and
+[gateway gap assessment](./gaps.md) update the implementation baseline for
+this earlier synthesis. The harness now checks captured tool identities,
+connector contracts pin reviewed definitions, and the relay has a journaled
+MCP executor. Read the open decisions below as historical research questions.
+The remaining integration work depends on which route a caller uses.
+
 ## Evidence base
 
 - [Uber MCP Gateway](./products/uber-mcp-gateway.md), the primary dossier of
