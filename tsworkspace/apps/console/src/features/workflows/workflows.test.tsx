@@ -147,6 +147,8 @@ it.each([
   await click(label);
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText('decision-1')).toBeVisible();
+  const warnings = dialog.queryAllByText('Check the failure and reconcile uncertain sessions before resuming.');
+  expect(warnings).toHaveLength(status === 'failed' ? 1 : 0);
   if (action === 'publish') {
     expect(dialog.getByText('Private draft')).toBeVisible();
     expect(dialog.getByText(run.subject)).toBeVisible();
