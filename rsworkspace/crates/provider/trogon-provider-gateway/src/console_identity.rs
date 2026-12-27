@@ -11,11 +11,12 @@ use std::{sync::Arc, time::Duration};
 use a2a_auth_callout::jwt::ExternalSubject;
 use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
-pub use oidc::OidcError;
+pub use oidc::{OidcError, direct_oidc_config};
 pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
+use trogon_oidc::DirectOidcConfig;
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
@@ -40,7 +41,8 @@ impl ConsoleIdentity {
             return Err(OidcError::Configuration);
         }
         let owner = ExternalSubject::new(owner_subject).map_err(|_| OidcError::Configuration)?;
-        Self::open(issuer, client_id, origin, tenant, Some(owner), ca_pem).await
+        let config = direct_oidc_config(issuer, client_id, origin)?;
+        Self::open(&config, origin, tenant, Some(owner), ca_pem).await
     }
 
     /// The hosted relay authorizes each signed-in person at the requested service.
@@ -51,18 +53,28 @@ impl ConsoleIdentity {
         tenant: &TenantAccount,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        Self::open(issuer, client_id, origin, tenant, None, ca_pem).await
+        let config = direct_oidc_config(issuer, client_id, origin)?;
+        Self::discover_with_config(&config, origin, tenant, ca_pem).await
+    }
+
+    /// Start a tenant's public-client sign-in with its configured Console callback.
+    pub async fn discover_with_config(
+        config: &DirectOidcConfig,
+        origin: &str,
+        tenant: &TenantAccount,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OidcError> {
+        Self::open(config, origin, tenant, None, ca_pem).await
     }
 
     async fn open(
-        issuer: &str,
-        client_id: &str,
+        config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
         owner: Option<ExternalSubject>,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let oidc = Oidc::discover(issuer, client_id, origin, tenant, owner, ca_pem).await?;
+        let oidc = Oidc::discover(config, origin, tenant, owner, ca_pem).await?;
         Ok(Self {
             oidc: Arc::new(oidc),
             sessions: Sessions::swept(),
@@ -70,7 +82,7 @@ impl ConsoleIdentity {
     }
 
     pub fn issuer(&self) -> &str {
-        self.oidc.issuer.as_str()
+        self.oidc.config.issuer.as_str()
     }
 
     pub fn authentication(&self) -> &PublicDashboardAuthentication {
@@ -79,13 +91,19 @@ impl ConsoleIdentity {
 
     pub fn begin(&self, headers: &HeaderMap) -> Option<(HeaderValue, Url)> {
         let login = self.sessions.begin(headers)?;
-        let url = self.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
+        let url = self
+            .oidc
+            .authorize_url(&login.state, &login.nonce, &login.verifier)
+            .ok()?;
         Some((login.cookie, url))
     }
 
     pub async fn finish(&self, headers: &HeaderMap, code: &str, state: &str) -> Result<HeaderValue, OidcError> {
         let pending = self.sessions.consume(headers, state).ok_or(OidcError::Rejected)?;
-        let (person, expiry, credential) = self.oidc.exchange(code, &pending.verifier, &pending.nonce).await?;
+        let (person, expiry, credential) = self
+            .oidc
+            .exchange(code, state, &pending.verifier, &pending.nonce)
+            .await?;
         self.sessions
             .establish(pending, person, expiry, credential)
             .ok_or(OidcError::Rejected)

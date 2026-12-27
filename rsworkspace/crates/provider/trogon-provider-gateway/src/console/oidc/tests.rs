@@ -89,12 +89,28 @@ async fn discovery_pins_the_issuer_and_rejects_cross_origin_endpoints_or_plain_p
             Err(OidcError::Discovery)
         ));
     }
-    let mut doc = service.metadata();
-    doc["code_challenge_methods_supported"] = json!(["plain"]);
-    assert!(matches!(
-        service.discover(doc, &tenant).await,
-        Err(OidcError::Discovery)
-    ));
+    for field in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+        for invalid in [
+            format!("{}/endpoint?tenant=other", service.issuer),
+            format!("{}/endpoint#fragment", service.issuer),
+            service.issuer.replace("https://", "https://person@"),
+        ] {
+            let mut doc = service.metadata();
+            doc[field] = json!(invalid);
+            assert!(
+                matches!(service.discover(doc, &tenant).await, Err(OidcError::Discovery)),
+                "{field}: {invalid}"
+            );
+        }
+    }
+    for methods in [json!(["plain"]), json!([])] {
+        let mut doc = service.metadata();
+        doc["code_challenge_methods_supported"] = methods;
+        assert!(matches!(
+            service.discover(doc, &tenant).await,
+            Err(OidcError::Discovery)
+        ));
+    }
     let (result, _) = tokio::join!(
         ConsoleIdentity::discover_for_tenant(&service.issuer, CLIENT, CONSOLE, &tenant, Some(service.ca.as_bytes())),
         service.respond(
@@ -165,6 +181,20 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
             Err(OidcError::Rejected)
         ));
     }
+}
+
+#[tokio::test]
+async fn first_login_with_a_new_signing_key_id_refreshes_cached_issuer_keys() {
+    let mut service = Issuer::new().await;
+    let (console, headers) = service.operator(&tenant(), "owner.example").await;
+    let owner = console.authenticate(&headers).unwrap();
+
+    service.signing_key = issuer::new_signing_key();
+    service.key_id = "rotated";
+    let active = complete(&service, &console, "owner.example", Proof::Signed, None)
+        .await
+        .unwrap();
+    assert_eq!(console.authenticate(&cookie_headers(&active)), Some(owner));
 }
 
 #[tokio::test]

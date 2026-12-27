@@ -38,12 +38,12 @@ fn establish(sessions: &Sessions, pending: Pending) -> HeaderValue {
 }
 
 #[test]
-fn login_binds_the_browser_nonce_and_s256_verifier_and_rotates_the_cookie() {
+fn login_binds_the_browser_nonce_and_pkce_verifier_and_rotates_the_cookie() {
     let sessions = Sessions::default();
     let login = sessions.begin(&HeaderMap::new()).unwrap();
     assert!(login.cookie.to_str().unwrap().ends_with("; Max-Age=300"));
     let browser = headers(&login.cookie);
-    for value in [&login.nonce, &login.state, &login.challenge] {
+    for value in [&login.nonce, &login.state, &login.verifier] {
         assert_eq!(URL_SAFE_NO_PAD.decode(value).unwrap().len(), RANDOM_BYTES);
     }
     assert!(login.nonce != login.state);
@@ -54,7 +54,7 @@ fn login_binds_the_browser_nonce_and_s256_verifier_and_rotates_the_cookie() {
     let pending = sessions.consume(&browser, &login.state).unwrap();
     assert!(pending.nonce == login.nonce);
     assert_eq!(pending.verifier.len(), 43);
-    assert!(URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes())) == login.challenge);
+    assert!(pending.verifier == login.verifier);
     assert!(sessions.consume(&browser, &login.state).is_none());
     assert!(sessions.authenticate(&browser).is_none());
     let mut authenticated = headers(&establish(&sessions, pending));
