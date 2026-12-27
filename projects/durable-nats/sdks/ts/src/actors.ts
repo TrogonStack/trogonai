@@ -42,6 +42,8 @@ export interface ActorWorkerOptions {
   leaseMs?: number;
   pollMs?: number;
   workflowTarget?: string;
+  /** Internal workflow root restriction inherited from Client.forWorkflow. */
+  workflowRoot?: string;
 }
 
 export interface ActorContext<S> {
@@ -181,6 +183,7 @@ export class ActorClient {
     readonly key: string,
     private readonly codec: Codec = defaultCodec,
     private readonly workflowTarget?: string,
+    private readonly workflowRoot?: string,
   ) {
     checkActor(name, codec);
     validateIdentifier(key, "key");
@@ -192,6 +195,9 @@ export class ActorClient {
     validateIdentifier(options.functionName, "functionName");
     if (options.version !== undefined) validateIdentifier(options.version, "version");
     if (!this.workflowTarget) throw new TypeError("workflowTarget is required for actor-to-workflow calls");
+    if (this.workflowRoot !== undefined && options.workflowId !== this.workflowRoot) {
+      throw new TypeError("Workflow start ID must match the scoped root ID");
+    }
     const fn = options.version === undefined ? options.functionName : `${options.functionName}@${options.version}`;
     const param = encodeObject(this.codec, { func: fn, args: options.args ?? [], kwargs: {} });
     await this.network.send({
@@ -293,6 +299,7 @@ export class ActorWorker<S> {
   private readonly leaseMs: number;
   private readonly pollMs: number;
   private readonly workflowTarget: string | undefined;
+  private readonly workflowRoot: string | undefined;
   private next = 0;
 
   constructor(
@@ -306,6 +313,7 @@ export class ActorWorker<S> {
     this.leaseMs = options.leaseMs ?? 30_000;
     this.pollMs = options.pollMs ?? 100;
     this.workflowTarget = options.workflowTarget;
+    this.workflowRoot = options.workflowRoot;
     if (!Number.isInteger(this.leaseMs) || this.leaseMs < 1000 || this.leaseMs > 300_000) {
       throw new RangeError("leaseMs must be an integer between 1000 and 300000");
     }
@@ -351,7 +359,7 @@ export class ActorWorker<S> {
   private async execute(grant: Grant, handler: Handler<S, unknown>, start: number, signal?: AbortSignal) {
     const { name, key, invocationId, turnToken, attempt } = grant;
     const owner = { name, key, invocationId, turnToken };
-    const { network, codec, leaseMs, workflowTarget } = this;
+    const { network, codec, leaseMs, workflowTarget, workflowRoot } = this;
     const lease = new TurnLease(leaseMs, start + leaseMs, async () => {
       await request(network, { ...owner, action: "renew", leaseMs });
     }, signal);
@@ -467,7 +475,7 @@ export class ActorWorker<S> {
           }
         },
         async callWorkflow(options) {
-          return new ActorClient(network, name, key, codec, workflowTarget).startWorkflow(options);
+          return new ActorClient(network, name, key, codec, workflowTarget, workflowRoot).startWorkflow(options);
         },
       };
       let result: Value;
