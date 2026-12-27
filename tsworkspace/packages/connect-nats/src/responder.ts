@@ -19,7 +19,7 @@ import {
 } from '@nats-io/nats-core';
 import { type Service, ServiceErrorCodeHeader, ServiceErrorHeader, type ServiceMsg, Svcm } from '@nats-io/services';
 
-import { readTimeout } from './deadline.js';
+import { maxTimerMs, readTimeout } from './deadline.js';
 import { Metadata } from './metadata.js';
 import {
   claimSubject,
@@ -54,7 +54,7 @@ export async function registerNatsService<S extends DescService>(
 ): Promise<Service> {
   const { connection, inboxPrefix = '_INBOX', maxTimeoutMs = 300_000 } = options;
   validateSubject(inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
-  if (!Number.isInteger(maxTimeoutMs) || maxTimeoutMs < 1 || maxTimeoutMs > 0x7fffffff) {
+  if (!Number.isInteger(maxTimeoutMs) || maxTimeoutMs < 1 || maxTimeoutMs > maxTimerMs) {
     throw new RangeError('maxTimeoutMs must be a positive 32-bit timer interval');
   }
   if (options.queue === '') throw new TypeError('RPC replicas require a nonempty queue group');

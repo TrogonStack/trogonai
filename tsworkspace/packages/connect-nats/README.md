@@ -1,9 +1,9 @@
 # @trogonstack/connect-nats
 
-**Call NATS micro endpoints with a typed Connect client.**
+**Use Connect RPCs over native NATS micro.**
 
-**Use your generated protobuf descriptors** for unary and server-streaming RPCs.
+**Call or serve unary and server-streaming RPCs** with generated protobuf descriptors.
 
-**Share one service definition** across HTTP and NATS.
+**Keep existing HTTP clients** by forwarding selected methods to NATS.
 
-**For TypeScript applications** · [Call a service](docs/how-to/call-a-service.md) · [Documentation](docs/README.md)
+**For TypeScript applications** · [Call a service](docs/how-to/call-a-service.md) · [Register handlers](docs/how-to/serve-a-service.md) · [Documentation](docs/README.md)
