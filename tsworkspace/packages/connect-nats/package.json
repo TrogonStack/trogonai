@@ -20,7 +20,7 @@
   },
   "scripts": {
     "build": "tsc -p .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.public-api.json",
     "test": "pnpm build && node --test tests/*.test.mjs",
     "lint": "oxlint --deny-warnings ."
   },
