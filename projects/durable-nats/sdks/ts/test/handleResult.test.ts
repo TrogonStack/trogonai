@@ -36,6 +36,7 @@ function storedPromise(state: DurablePromise["state"]): DurablePromise {
 class ControlledResultNetwork implements Network {
   readonly firstRead = deferred<DurablePromise>();
   readonly subscription = deferred<() => void>();
+  readState: DurablePromise["state"] = "pending";
   getCount = 0;
   registrationCount = 0;
   unsubscribeCount = 0;
@@ -45,7 +46,7 @@ class ControlledResultNetwork implements Network {
     let promise: DurablePromise;
     if (env.kind === "promise.get") {
       this.getCount++;
-      promise = this.getCount === 1 ? await this.firstRead.promise : storedPromise("pending");
+      promise = this.getCount === 1 ? await this.firstRead.promise : storedPromise(this.readState);
     } else if (env.kind === "promise.register_listener") {
       this.registrationCount++;
       promise = storedPromise("pending");
@@ -98,6 +99,30 @@ afterEach(() => {
 });
 
 describe("Handle.result resource retirement", () => {
+  it.each([undefined, 25])("recovers a lost push after the configured poll delay (%s)", async (pollIntervalMs) => {
+    const network = new ControlledResultNetwork();
+    const result = network.handle().result(pollIntervalMs === undefined ? {} : { pollIntervalMs });
+    network.finishSubscription();
+    network.firstRead.resolve(storedPromise("pending"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(network.registrationCount).toBe(1);
+    network.readState = "resolved";
+    await vi.advanceTimersByTimeAsync((pollIntervalMs ?? 500) - 1);
+    expect(network.getCount).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe("result");
+    expect(network.getCount).toBe(2);
+    expect(network.unsubscribeCount).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([0, -1, 0.5, NaN, Infinity, 2 ** 31])("rejects invalid poll delay %s before starting work", async (pollIntervalMs) => {
+    const network = new ControlledResultNetwork();
+    await expect(network.handle().result({ pollIntervalMs })).rejects.toThrow(RangeError);
+    expect(network.getCount).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("cleans up an established subscription when polling returns the result", async () => {
     const network = new ControlledResultNetwork();
     const result = network.handle().result();

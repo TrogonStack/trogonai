@@ -7,7 +7,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { defaultCodec } from "../src/codec.js";
-import { NetworkError } from "../src/errors.js";
+import { NetworkError, UnrecognizedReplyError } from "../src/errors.js";
 import { Context } from "../src/context.js";
 import { loadJournal } from "../src/coroutine.js";
 import { FunctionRegistry } from "../src/registry.js";
@@ -1115,6 +1115,32 @@ describe("transient journal errors", () => {
 });
 
 describe("batched journal recovery", () => {
+  it("preserves an unrecognized reply from the legacy fallback", async () => {
+    const network = new SpyNetwork();
+    const malformed = new UnrecognizedReplyError({ kind: "promise.get", transport: "nats", reason: "malformed_body" });
+    network.intercept(({ data }) => {
+      if ((data as { journalLimit?: number }).journalLimit) throw { status: 400 };
+      throw malformed;
+    });
+    await expect(loadJournal("root", network, new Map())).rejects.toBe(malformed);
+    expect(network.kinds).toEqual(["promise.get", "promise.get"]);
+  });
+
+  it.each([
+    { journalTail: null }, { journalTail: {} }, { journalTail: [null] },
+    { journalTail: [{ id: "root.1", state: "pending" }, null] },
+    { journalTail: [{ id: "other.1", state: "pending" }] },
+  ])("rejects malformed pages before caching the first record: %j", async ({ journalTail }) => {
+    const network = new SpyNetwork();
+    const promise = await createPromise(network, "root.0", {});
+    network.intercept(({ kind, head, data }) => (data as { id: string }).id === promise.id
+      ? { kind, head: { ...head, status: 200 }, data: { promise, journalTail, journalComplete: true } }
+      : undefined);
+    const cache = new Map();
+    await expect(loadJournal("root", network, cache)).rejects.toThrow(JournalLoadError);
+    expect(cache.size).toBe(0);
+  });
+
   it("keeps an interrupted non-idempotent step fenced when the broker reply lost its tail", async () => {
     const network = new SpyNetwork();
     await createPromise(network, "trimmed", { "workflow:fn": "wf" });

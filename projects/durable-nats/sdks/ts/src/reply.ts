@@ -11,7 +11,7 @@ import {
   UnrecognizedReplyError,
   type UnrecognizedReplyReason,
 } from "./errors.js";
-import { decodeRetryEnvelope, decodeTaskParking } from "./wire.js";
+import { decodeRetryEnvelope, decodeTaskParking, JOURNAL_LIMIT } from "./wire.js";
 
 /** Reply kinds the engine contract defines. */
 export const KNOWN_OPERATION_KINDS: ReadonlySet<string> = new Set([
@@ -342,7 +342,14 @@ export function assertSuccessReplyData(
       }
       return;
 
-    case "promise.get":
+    case "promise.get": {
+      requirePromise(requestKind, status, data, transport);
+      const tail = data["journalTail"];
+      if (tail !== undefined && (!Array.isArray(tail) || tail.length >= JOURNAL_LIMIT || !tail.every(isPromiseRecord))) {
+        reject({ transport, requestKind, status, reason: "malformed_body", data });
+      }
+      return;
+    }
     case "promise.create":
     case "promise.settle":
     case "promise.register_callback":

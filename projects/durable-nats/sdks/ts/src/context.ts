@@ -30,6 +30,8 @@ import type {
   RunEffect,
   BeginRunEffect,
   RpcEffect,
+  BeginRpcEffect,
+  AwaitFutureEffect,
   SleepEffect,
   DetachedEffect,
   VersionEffect,
@@ -105,6 +107,8 @@ export interface ContextInfo {
 }
 
 export interface ContextCallOptions {
+  /** Target worker group for remote children. The durable origin stays unchanged. */
+  group?: string;
   /** Deployment function version for child calls made through this context. */
   version?: string;
 }
@@ -187,16 +191,19 @@ export class Context {
   }
 
   /**
-   * Returns a context view that writes the given deployment version on child
-   * calls. The parent context and its sequence are shared, so derived views
-   * do not reuse child IDs. Omit the version for the legacy function name.
+   * Override the deployment version or remote worker group for child calls.
+   * Derived views share their parent's durable origin and child sequence.
    */
   with(options: ContextCallOptions): Context {
     this.assertNotCanceled();
     if (options.version !== undefined) validateFunctionVersion(options.version);
+    if (options.group !== undefined && (typeof options.group !== "string" || !options.group.trim())) {
+      throw new TypeError("ctx.with(): group must be a non-empty string");
+    }
     return new Context({
       ...this.info,
       callVersion: options.version,
+      group: options.group ?? this.group,
       sequenceState: this.sequenceState,
       cancellation: this.cancellation,
       cleanupRegistration: this.cleanupRegistration,
@@ -457,31 +464,42 @@ export class Context {
     fnOrDefinition: unknown,
     ...args: unknown[]
   ): Generator<RpcEffect, unknown, unknown> {
-    this.assertNotCanceled();
-    if (isWorkflowDefinition(fnOrDefinition)) {
-      return yield* this.rpcEffect(
-        fnOrDefinition.name,
-        [args[0]],
-        this.callVersion ?? fnOrDefinition.version,
-      );
-    }
-    if (typeof fnOrDefinition !== "string" && typeof fnOrDefinition !== "function") {
-      throw new TypeError("ctx.rpc() requires a function, name, or workflow definition");
-    }
-    const fn = fnOrDefinition;
-    const fnName = typeof fn === "string" ? fn : fn.name || undefined;
-    return yield* this.rpcEffect(
-      fnName,
-      args,
-      this.callVersion,
-    );
+    return yield this.rpcEffect(fnOrDefinition, args);
   }
 
-  private *rpcEffect(
-    fnName: string | undefined,
-    args: unknown[],
-    version: string | undefined,
-  ): Generator<RpcEffect, unknown, unknown> {
+  /** Start a remote child at a single journal position and continue dispatching. */
+  beginRpc<Input, Output>(
+    definition: WorkflowDefinition<Input, Output>,
+    input: Input,
+  ): Generator<BeginRpcEffect, Future<Output>, unknown>;
+  beginRpc<T>(fn: AnyFn | string, ...args: unknown[]): Generator<BeginRpcEffect, Future<T>, unknown>;
+  *beginRpc(
+    fnOrDefinition: unknown,
+    ...args: unknown[]
+  ): Generator<BeginRpcEffect, Future<unknown>, unknown> {
+    const call = this.rpcEffect(fnOrDefinition, args);
+    return (yield { kind: "begin-rpc", seq: call.seq, call }) as Future<unknown>;
+  }
+
+  /** Read a future created in this attempt, suspending for a pending durable child. */
+  *awaitFuture<T>(future: Future<T>): Generator<AwaitFutureEffect, T, unknown> {
+    this.assertNotCanceled();
+    return (yield { kind: "await-future", future }) as T;
+  }
+
+  private rpcEffect(fnOrDefinition: unknown, args: unknown[]): RpcEffect {
+    this.assertNotCanceled();
+    let fnName: string | undefined;
+    let version = this.callVersion;
+    if (isWorkflowDefinition(fnOrDefinition)) {
+      fnName = fnOrDefinition.name;
+      args = [args[0]];
+      version ??= fnOrDefinition.version;
+    } else if (typeof fnOrDefinition === "string" || typeof fnOrDefinition === "function") {
+      fnName = typeof fnOrDefinition === "string" ? fnOrDefinition : fnOrDefinition.name || undefined;
+    } else {
+      throw new TypeError("ctx.rpc() requires a function, name, or workflow definition");
+    }
     const { id, seq } = this.claimChild();
     this.lastChildIdValue = id;
     const resolvedName = fnName === undefined ? id : fnName;
@@ -505,7 +523,7 @@ export class Context {
       },
     };
 
-    const effect: RpcEffect = {
+    return {
       kind: "rpc",
       id,
       seq,
@@ -513,9 +531,6 @@ export class Context {
       args,
       createReq,
     };
-
-    const received = yield effect;
-    return received;
   }
 
   /**
