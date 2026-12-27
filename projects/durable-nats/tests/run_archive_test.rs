@@ -685,6 +685,62 @@ async fn a_live_run_can_still_use_a_promise_that_was_archived() {
 // ---- What must be retained ----
 
 #[tokio::test]
+async fn archive_lookup_finds_recorded_members_behind_a_live_prefix() {
+    let engine = Engine::default();
+    engine
+        .create("run", json!({"workflow:fn": "checkout"}))
+        .await;
+    for id in ["run/a", "run/version"] {
+        engine
+            .create(id, json!({"workflow:fn": "independent"}))
+            .await;
+    }
+    let mut records = Vec::new();
+    for (id, tags) in [
+        ("run/a/0", json!({"workflow:parent": "run"})),
+        ("run/version/change", json!({"workflow:version": "change"})),
+    ] {
+        engine.create(id, tags).await;
+        engine.resolve(id).await;
+        records.push((id, engine.ok("promise.get", json!({"id": id}), 2_000).await));
+    }
+    engine.resolve("run").await;
+    assert_eq!(engine.archive("run").await.0, 200);
+
+    for (id, original) in records {
+        let mut state = engine.state();
+        assert!(!state.promises.contains_key(id));
+        assert_eq!(
+            engine.ok("promise.get", json!({"id": id}), LATER).await,
+            original
+        );
+        archive::restore_any(&engine.objects, &mut state, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            state.promises[id].value.data.as_deref(),
+            original["promise"]["value"]["data"].as_str()
+        );
+        for independent in ["run/a", "run/version"] {
+            assert!(state.promises[independent].is_pending());
+        }
+    }
+    assert_eq!(
+        engine
+            .send("promise.get", json!({"id": "run/a/1"}), LATER)
+            .await
+            .0,
+        404
+    );
+    let mut state = engine.state();
+    assert!(matches!(
+        archive::restore_any(&engine.objects, &mut state, "run/a/1").await,
+        Err(archive::RestoreError::Unavailable)
+    ));
+    assert!(!state.promises.contains_key("run/a/0"));
+}
+
+#[tokio::test]
 async fn archive_lookup_skips_unavailable_ancestors_of_a_live_run() {
     let engine = Engine::default();
     engine.finished_run("order").await;

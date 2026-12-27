@@ -443,34 +443,90 @@ pub(crate) fn archived_run(req: &RawRequest) -> Option<String> {
     subjects(req).run
 }
 
+pub(crate) struct ArchiveLookup {
+    pub run_id: String,
+    pub reference: ArchiveRef,
+    pub required: bool,
+}
+
+/// A parent tag or marker can place a record in a shorter ancestor's archive
+/// even when another run owns the nearest prefix. Only the archived promise
+/// map can confirm membership. A missing ancestor must not block the live run.
+fn candidates(state: &OriginState, id: &str) -> Result<Vec<ArchiveLookup>, InvalidArchiveRef> {
+    let exact = state.promises.get(id);
+    let first = exact.or_else(|| nearest_owner(state, id));
+    let mut candidates = Vec::new();
+    for (depth, root) in std::iter::successors(first, |root| {
+        if exact.is_some() {
+            None
+        } else {
+            nearest_owner(state, &root.id)
+        }
+    })
+    .enumerate()
+    {
+        let required = depth == 0;
+        let Some(reference) = reference(root) else {
+            continue;
+        };
+        let reference = match reference {
+            Err(_) if !required => continue,
+            result => result?,
+        };
+        if required || reference.state == ArchiveState::Stored {
+            candidates.push(ArchiveLookup {
+                run_id: root.id.clone(),
+                reference,
+                required,
+            });
+        }
+    }
+    Ok(candidates)
+}
+
+pub(crate) fn lookups(
+    state: &OriginState,
+    req: &RawRequest,
+) -> Result<Vec<ArchiveLookup>, InvalidArchiveRef> {
+    if archived_roots(state).next().is_none() {
+        return Ok(Vec::new());
+    }
+    let subjects = subjects(req);
+    let ids = subjects
+        .primary
+        .iter()
+        .chain(&subjects.references)
+        .filter(|id| !state.promises.contains_key(*id))
+        .chain(
+            subjects
+                .run
+                .iter()
+                .filter(|id| state.promises.contains_key(*id)),
+        );
+    let mut selected = BTreeMap::new();
+    for id in ids {
+        for lookup in candidates(state, id)? {
+            if lookup.reference.state == ArchiveState::Stored {
+                // A direct request takes precedence over a probe for another record.
+                if lookup.required || !selected.contains_key(&lookup.run_id) {
+                    selected.insert(lookup.run_id.clone(), lookup);
+                }
+            }
+        }
+    }
+    Ok(selected.into_values().collect())
+}
+
 /// Archives that must be loaded before `req` is dispatched against `state`.
 pub fn required(
     state: &OriginState,
     req: &RawRequest,
 ) -> Result<Vec<(String, ArchiveRef)>, InvalidArchiveRef> {
-    if archived_roots(state).next().is_none() {
-        return Ok(Vec::new());
-    }
-    let subjects = subjects(req);
-    let owners: BTreeSet<&str> = subjects
-        .primary
-        .iter()
-        .chain(&subjects.references)
-        .filter(|id| !state.promises.contains_key(*id))
-        .filter_map(|id| nearest_owner(state, id).map(|owner| owner.id.as_str()))
-        .chain(subjects.run.as_deref())
-        .collect();
-    let mut needed = Vec::new();
-    for root in archived_roots(state) {
-        if !owners.contains(root.id.as_str()) {
-            continue;
-        }
-        let reference = reference(root).expect("archived roots carry a reference")?;
-        if reference.state == ArchiveState::Stored {
-            needed.push((root.id.clone(), reference));
-        }
-    }
-    Ok(needed)
+    Ok(lookups(state, req)?
+        .into_iter()
+        .filter(|lookup| lookup.required)
+        .map(|lookup| (lookup.run_id, lookup.reference))
+        .collect())
 }
 
 // ---- Fencing new work ----
@@ -1149,27 +1205,26 @@ pub async fn restore<IO: BlobKv + Sync>(
     state: &mut OriginState,
     id: &str,
 ) -> Result<(), RestoreError> {
-    let Some(root) = state.promises.get(id).or_else(|| nearest_owner(state, id)) else {
-        return Ok(());
-    };
-    let Some(reference) = reference(root) else {
-        return Ok(());
-    };
-    let reference = reference.map_err(|_| RestoreError::Unavailable)?;
-    if reference.state == ArchiveState::Deleted {
-        if root.id == id || reference.recorded(&root.id, id) {
-            return Err(RestoreError::Deleted);
+    for lookup in candidates(state, id).map_err(|_| RestoreError::Unavailable)? {
+        let reference = lookup.reference;
+        if reference.state == ArchiveState::Deleted {
+            if lookup.run_id == id || reference.recorded(&lookup.run_id, id) {
+                return Err(RestoreError::Deleted);
+            }
+            continue;
         }
-        return Ok(());
-    }
-    let encoded = load_objects(io, &reference)
-        .await
-        .map_err(|_| RestoreError::Unavailable)?
-        .ok_or(RestoreError::Unavailable)?;
-    let archive = RunArchive::decode(&encoded, &state.origin, &root.id)
-        .map_err(|_| RestoreError::Unavailable)?;
-    if root.id == id || archive.promises.contains_key(id) {
-        archive.restore_into(state);
+        let archive = load_objects(io, &reference)
+            .await
+            .map_err(|_| RestoreError::Unavailable)?
+            .and_then(|encoded| RunArchive::decode(&encoded, &state.origin, &lookup.run_id).ok());
+        match archive {
+            Some(archive) if lookup.run_id == id || archive.promises.contains_key(id) => {
+                archive.restore_into(state);
+                break;
+            }
+            None if lookup.required => return Err(RestoreError::Unavailable),
+            _ => {}
+        }
     }
     Ok(())
 }
