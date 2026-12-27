@@ -11,6 +11,7 @@
 !tsworkspace/apps/
 !tsworkspace/apps/console/
 !tsworkspace/apps/console/package.json
+!tsworkspace/apps/console/dashboard.toml
 !tsworkspace/apps/console/index.html
 !tsworkspace/apps/console/tsconfig.json
 !tsworkspace/apps/console/tsr.config.json

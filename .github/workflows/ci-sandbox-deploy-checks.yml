@@ -11,6 +11,7 @@ on:
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
       - '.config/mise/tasks/check/board-deployment'
       - '.config/mise/tasks/check/console-deployment'
+      - '.config/mise/tasks/console/verify-board-oidc'
       - '.config/mise/tasks/check/gateway-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
   pull_request:
@@ -20,6 +21,7 @@ on:
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
       - '.config/mise/tasks/check/board-deployment'
       - '.config/mise/tasks/check/console-deployment'
+      - '.config/mise/tasks/console/verify-board-oidc'
       - '.config/mise/tasks/check/gateway-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
 
@@ -52,7 +54,7 @@ jobs:
       - name: Install chart tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus kubeconform
+          install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus kubeconform python
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint, render and check the alert rules

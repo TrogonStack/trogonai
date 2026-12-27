@@ -4,7 +4,7 @@
 //! The suite itself is `tsworkspace/apps/console/src/features/board/acceptance`. This side only starts the services
 //! and says who should be able to do what.
 use super::*;
-use crate::console::proxy_router;
+use crate::console::{authentication::Authenticator, proxy_router};
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use axum::{Json, routing::put};
 use board_issuer::{BoardIssuer, Registration};
@@ -438,7 +438,7 @@ async fn acceptance() {
     let proxy_relay = proxy_router(
         public_origin(&proxied).unwrap(),
         config.public_view(),
-        proxy,
+        Authenticator::External(proxy),
         None,
         relay(),
     );
