@@ -29,6 +29,7 @@ impl SecretsService {
         }
         let broker = Box::pin(broker::prepare(&self.config, &self.sources)).await?;
         let connector = broker.connector_startup()?;
+        connector.require_onboarding_configuration()?;
         let effects = ProviderGrantEffects::new(
             ReqwestProviderHttp::new().map_err(BrokerStartupError::OAuthTransport)?,
             SystemTime::now,
