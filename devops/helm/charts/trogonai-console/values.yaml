@@ -12,11 +12,12 @@ imagePullSecrets: []
 console:
   # The HTTPS origin people open, such as https://console.example.com, without a trailing slash.
   publicUrl: ""
-  # HTTPS port on the pod for direct sign-in, on loopback behind a proxy.
   listenPort: 8443
   tls:
     # Existing kubernetes.io/tls Secret for the public host name.
     existingSecret: ""
+    # Only for proxyAudience. ca.crt must trust only the external proxy's client certificates.
+    proxyCASecret: ""
   board:
     # Board gateway origin, such as http://trogonai-board:8080. Empty leaves the Board area off.
     upstreamUrl: ""
@@ -37,7 +38,7 @@ relay:
   oidc:
     # Must be the issuer the Board trusts (board.oidc.issuer in the trogonai-board chart).
     issuer: ""
-    # Set clientId for direct Keycloak sign-in or proxyAudience for an authenticating proxy.
+    # Set clientId for direct Keycloak sign-in or proxyAudience for a separately deployed proxy.
     # Board must accept the selected audience.
     clientId: ""
     # Required client role in the verified ID token for direct sign-in.
@@ -67,47 +68,15 @@ natsTLS:
   existingSecret: ""
   mountPath: /var/run/console/nats-tls
 
-# Only for relay.oidc.proxyAudience. See values.proxy.example.yaml.
-authProxy:
-  image:
-    repository: ""
-    tag: ""
-    digest: ""
-  # Use oauth2-proxy with the relay's Keycloak issuer and client ID. Leave command,
-  # args, env and envFrom empty in this mode.
-  keycloak:
-    enabled: false
-    # Secret keys OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET.
-    existingSecret: ""
-    # Require this client role on the Keycloak client named by relay.oidc.proxyAudience.
-    clientRole: console-user
-  command: []
-  args: []
-  env: []
-  envFrom: []
-  volumeMounts: []
-  containerPort: 4180
-  # An unauthenticated path on the proxy that answers 200 when it serves.
-  healthPath: /ping
-  resources:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
-
 podAnnotations: {}
 podLabels: {}
 extraEnv: []
 extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []
-extraContainers: []
 
 service:
-  # Defaults to 443 for direct HTTPS or 80 for the authenticating proxy.
-  port: null
+  port: 443
 
 terminationGracePeriodSeconds: 30
 

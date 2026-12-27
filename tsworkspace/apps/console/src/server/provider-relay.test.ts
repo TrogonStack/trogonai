@@ -95,15 +95,18 @@ it('keeps local sign-in and the trusted-proxy listener on loopback', () => {
   }
 });
 
-it('requires explicit direct OIDC, an HTTPS public hostname and a separate listener port for hosted access', () => {
+it.each(['direct-oidc', 'trusted-proxy'])('requires a public HTTPS origin and separate port for hosted %s', (mode) => {
+  const proxyCAFile = mode === 'trusted-proxy' ? '/var/run/console/proxy/ca.crt' : undefined;
   const hosted = {
-    TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc',
+    TROGONAI_CONSOLE_AUTH_MODE: mode,
+    TROGONAI_CONSOLE_PROXY_CA_FILE: proxyCAFile,
     TROGONAI_PROVIDER_RELAY_PORT: '8316',
     TROGONAI_CONSOLE_LISTEN_PORT: '8443',
   };
   const publicOrigin = 'https://console.example';
   expect(consoleListener(publicOrigin, hosted)).toEqual({
-    authMode: 'direct-oidc',
+    authMode: mode,
+    proxyCAFile,
     relayPort: 8316,
     port: 8443,
     host: '0.0.0.0',
@@ -132,6 +135,24 @@ it('requires explicit direct OIDC, an HTTPS public hostname and a separate liste
     expect(() => consoleListener(publicOrigin, { ...hosted, TROGONAI_CONSOLE_LISTEN_PORT: port })).toThrow(
       'TROGONAI_CONSOLE_LISTEN_PORT',
     );
+  }
+});
+
+it('only accepts an explicit absolute proxy CA path in trusted proxy mode', () => {
+  for (const [mode, path] of [
+    ['trusted-proxy', ''],
+    ['trusted-proxy', 'relative.crt'],
+    ['oidc', '/ca.crt'],
+    ['direct-oidc', '/ca.crt'],
+  ]) {
+    expect(() =>
+      consoleListener('https://console.example', {
+        TROGONAI_CONSOLE_AUTH_MODE: mode,
+        TROGONAI_PROVIDER_RELAY_PORT: '8316',
+        TROGONAI_CONSOLE_LISTEN_PORT: '8443',
+        TROGONAI_CONSOLE_PROXY_CA_FILE: path,
+      }),
+    ).toThrow('TROGONAI_CONSOLE_PROXY_CA_FILE');
   }
 });
 

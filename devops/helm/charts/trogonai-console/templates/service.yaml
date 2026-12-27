@@ -1,5 +1,3 @@
-{{- $direct := not (empty .Values.relay.oidc.clientId) -}}
-{{- $protocol := ternary "https" "http" $direct -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -11,8 +9,8 @@ spec:
   selector:
     {{- include "trogonai-console.selectorLabels" . | nindent 4 }}
   ports:
-    - name: {{ $protocol }}
-      appProtocol: {{ $protocol }}
-      port: {{ default (ternary 443 80 $direct) .Values.service.port }}
-      targetPort: {{ $protocol }}
+    - name: https
+      appProtocol: https
+      port: {{ .Values.service.port }}
+      targetPort: https
       protocol: TCP

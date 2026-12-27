@@ -31,7 +31,7 @@ async function start() {
   const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const { authMode, relayPort, port, host } = consoleListener(origin, process.env);
+  const { authMode, relayPort, port, host, proxyCAFile } = consoleListener(origin, process.env);
   if (development) await checkProviderRelay(relayPort, origin);
   const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   const handler = providerConsole({
@@ -40,6 +40,7 @@ async function start() {
     origin,
     relayPort,
     authMode,
+    proxyCAFile,
     boardUpstream: board,
     workflowUpstream: process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),

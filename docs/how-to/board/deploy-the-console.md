@@ -6,19 +6,22 @@ callback, keeps the ID token in memory and gives the browser an opaque
 session cookie. Board verifies the token and checks project permissions
 on each request.
 
-This guide uses direct sign-in for a new installation. If a proxy already
-owns login, keep your existing values and follow
-[Use a trusted proxy](#use-a-trusted-proxy).
+The Console chart installs the web server and its relay from one image.
+Deploy Board, NATS and your identity provider separately. Direct sign-in
+needs no authentication proxy. If your organization runs one, follow
+[Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
 
 ## Prepare Board and Keycloak
 
 1. [Deploy Board](/how-to/board/deploy-on-kubernetes) behind its private
    Service. Use the same tenant and exact HTTPS issuer for Board and the
    Console. Both workloads must trust the issuer's certificate.
-1. In `devops/helm/charts/trogonai-console/keycloak-client.example.json`,
-   replace `https://console.example.com` with the Console origin. Keep the
-   exact `/auth/callback` path. In your Keycloak realm, choose **Clients**
-   → **Import client** and import the edited file.
+1. Register a public OpenID Connect client in your realm. Enable the
+   authorization code flow with S256 PKCE. Set the exact redirect URI to
+   `https://console.example.com/auth/callback` using your own hostname.
+   To start from an example, edit the redirect in the source file
+   `devops/helm/charts/trogonai-console/keycloak-client.example.json` and
+   choose **Clients** → **Import client** in Keycloak.
 1. On the `console` client, create the role `console-user` and assign it to
    the people or groups who can sign in. They need a verified email.
    Grant Board membership and project permissions separately.
@@ -26,8 +29,8 @@ owns login, keep your existing values and follow
    and existing grants. Leave `board.signIn.mode` empty. For a new release,
    see `devops/helm/charts/trogonai-board/values.console-keycloak.example.yaml`.
 
-The import creates a public authorization-code client with S256 PKCE.
-The relay checks the ID token's issuer, audience, authorized party
+Include the email scope by default and map the client roles into the ID
+token. The example includes these settings. The relay checks the ID token's issuer, audience, authorized party
 (`azp`), subject, expiry and nonce. It requires a verified email and the
 client role in `resource_access.console.roles`. If you rename the client,
 update its ID in the client definition, the role mapper, the Console
@@ -74,7 +77,7 @@ relay:
   `relay.providerOAuth.existingSecret` to a Secret containing
   `provider-oauth.toml` and its callback keys.
 
-## Route HTTPS
+## Route HTTPS for direct sign-in
 
 Route the public hostname to the `https` port of the Console ClusterIP
 Service (443). The web server listens on 8443. The relay stays on
@@ -151,58 +154,39 @@ kubectl --namespace console rollout status deployment/console-trogonai-console -
 
 ## Use a trusted proxy
 
-Use `devops/helm/charts/trogonai-console/values.proxy.example.yaml` for
-an existing oauth2-proxy deployment. Set `relay.oidc.proxyAudience` in
-place of `relay.oidc.clientId`. The Service sends HTTP to the proxy on
-port 4180. Both the Console and relay listen on loopback.
+Deploy the proxy separately and point the public hostname at it. The
+proxy owns login, session renewal and logout. The Console accepts requests
+from the proxy over mutual TLS and verifies the forwarded token.
 
-Keep the confidential Keycloak client, its exact `/oauth2/callback` redirect,
-S256 PKCE, verified email and the client role in the access token. Set
-`authProxy.keycloak.existingSecret` to the Secret containing
-`OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`. The proxy
-checks the role and forwards the ID token. Board and the relay must
-accept that token's issuer and audience. Confirm `GET /auth/session`
-returns `external: true` after login.
+For an upgrade from the bundled proxy, move its configuration and credentials
+to its own release first. Remove `authProxy` and `extraContainers` from
+the Console values. Keep your existing issuer and audience. Replace
+`relay.oidc.clientId` with `relay.oidc.proxyAudience` and add the proxy CA.
+The following fields change in the example above.
 
-### Restrict proxy logout at the ingress
-
-Keep `ingress.enabled` false for oauth2-proxy. Route the public host through
-your HTTPS ingress to the `http` port of the Console ClusterIP Service.
-Restrict access to the Service to that ingress.
-
-The browser signs out at `/oauth/logout`. Allow only a same-origin GET
-without a query string and forward it internally to `/oauth2/sign_out`.
-Block direct requests to both `/oauth2/sign_out` and `/oauth2/sign_in`.
-Both can clear the session cookie before the Console sees the request.
-The sign-in form at `/` uses `/oauth2/start`.
-
-For an existing NGINX ingress, add these locations to the Console host's
-HTTPS server. Adjust the origin and Service name for your release. Keep the
-usual route for all other traffic, including the callback and WebSockets.
-
-```nginx
-location ^~ /oauth2/sign_ { return 403; }
-
-location = /oauth/logout {
-    if ($request_method != GET) { return 403; }
-    if ($request_uri != /oauth/logout) { return 403; }
-    if ($http_sec_fetch_site != same-origin) { return 403; }
-    if ($http_origin !~ "^(https://console[.]example[.]com)?$") { return 403; }
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Auth-Request-Redirect /;
-    proxy_pass http://console-trogonai-console.console.svc.cluster.local/oauth2/sign_out;
-}
+```yaml
+console:
+  tls:
+    proxyCASecret: console-proxy-ca
+relay:
+  oidc:
+    proxyAudience: console
 ```
 
-### Use a custom proxy
-
-Leave `authProxy.keycloak.enabled` off to supply your own pinned image,
-arguments and environment. The proxy must verify the user,
-replace incoming credentials with one signed bearer token,
-preserve the public Host and Origin, and forward HTTP and WebSocket traffic
-to `https://127.0.0.1:8443`. Restrict `GET /oauth/logout` and any other
-logout route to same-origin requests. Expose an unauthenticated health
-endpoint (`/ping` by default). The loopback certificate can use a private CA.
+- Put the CA certificate in `ca.crt` in that Secret. Use a CA dedicated
+  to the proxy's client certificates. Keep the client private key on the
+  proxy. The Console still needs its own `console.tls.existingSecret`.
+- Leave the Console ingress disabled. Route the proxy to the Console's
+  private HTTPS Service on port 443. Present the proxy client certificate,
+  verify the server certificate against the public hostname and preserve
+  the original Host and Origin for HTTP and WebSockets.
+- Require a verified email and the client role at the proxy. Strip incoming
+  authorization headers and forward one signed bearer token that the relay
+  and Board both accept. Keep discovery public and credential-free.
+- Restrict `GET /oauth/logout` and any native proxy sign-out endpoints to
+  same-origin requests. After signing in, check that `GET /auth/session`
+  returns `external: true`. A request to that endpoint without the proxy
+  certificate must fail even with a valid bearer token.
 
 ## Operate and upgrade
 

@@ -1,20 +1,23 @@
 import { request } from 'node:http';
+import { isAbsolute } from 'node:path';
 
 export class RelayStartupError extends Error {}
 
 export type ConsoleAuthMode = 'oidc' | 'direct-oidc' | 'trusted-proxy';
 
-export function consoleOrigin(value: string, mode: ConsoleAuthMode = 'oidc') {
+export function consoleOrigin(value: string, mode: ConsoleAuthMode = 'oidc', proxyCAFile?: string) {
+  if (proxyCAFile !== undefined && (mode !== 'trusted-proxy' || !isAbsolute(proxyCAFile)))
+    throw new RelayStartupError('TROGONAI_CONSOLE_PROXY_CA_FILE requires trusted-proxy mode and an absolute path.');
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.origin !== value || url.port === '0')
     throw new RelayStartupError('Expected a canonical HTTPS Console origin.');
-  if (mode === 'direct-oidc') {
+  if (mode === 'direct-oidc' || proxyCAFile) {
     if (
       !/\.[a-z][a-z0-9-]*$/.test(url.hostname) ||
       url.hostname.endsWith('.localhost') ||
       !url.hostname.split('.').every((label) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     )
-      throw new RelayStartupError('Hosted direct OIDC requires an HTTPS origin with a non-loopback DNS name.');
+      throw new RelayStartupError('Hosted sign-in requires an HTTPS origin with a non-loopback DNS name.');
   } else if (mode !== 'trusted-proxy' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
     throw new RelayStartupError('Local sign-in requires a loopback origin.');
   }
@@ -26,10 +29,11 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
   if (authMode !== 'oidc' && authMode !== 'direct-oidc' && authMode !== 'trusted-proxy') {
     throw new RelayStartupError('Set TROGONAI_CONSOLE_AUTH_MODE to oidc, direct-oidc or trusted-proxy.');
   }
-  const url = consoleOrigin(origin, authMode);
+  const proxyCAFile = env.TROGONAI_CONSOLE_PROXY_CA_FILE;
+  const url = consoleOrigin(origin, authMode, proxyCAFile);
   const relay = relayPort(env.TROGONAI_PROVIDER_RELAY_PORT, origin);
   const listen = env.TROGONAI_CONSOLE_LISTEN_PORT;
-  const hosted = authMode === 'direct-oidc';
+  const hosted = authMode === 'direct-oidc' || proxyCAFile !== undefined;
   if (hosted && env.TROGONAI_SANDBOX_API_KEY_FILE)
     throw new RelayStartupError('TROGONAI_SANDBOX_API_KEY_FILE is only for local sign-in.');
   if (
@@ -43,6 +47,7 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
   }
   return {
     authMode,
+    proxyCAFile,
     relayPort: relay,
     port: Number(listen ?? (url.port || 443)),
     host: hosted ? '0.0.0.0' : '127.0.0.1',

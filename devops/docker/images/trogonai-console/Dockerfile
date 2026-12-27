@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 #
 # The chart runs this image once for the HTTPS web server and once for the loopback relay.
-# In trusted-proxy mode only the proxy listens on the pod address.
 #
 #   docker build -f devops/docker/images/trogonai-console/Dockerfile --target runtime -t trogonai-console:dev .
 

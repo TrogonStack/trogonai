@@ -1971,8 +1971,12 @@ trogon-provider-gateway serve-provider-console \
 2. Set `TROGONAI_CONSOLE_AUTH_MODE=trusted-proxy` for the Console server and
    the `pnpm run serve:relay` wrapper if used. Set `VITE_PROVIDER_CONSOLE_ORIGIN`
    to the public HTTPS origin, `TROGONAI_PROVIDER_RELAY_PORT` to the Rust
-   listener port and `TROGONAI_CONSOLE_LISTEN_PORT` to a separate loopback
-   HTTPS port. Keep both listeners private. Set `OIDC_PROXY_AUDIENCE` only
+   listener port and `TROGONAI_CONSOLE_LISTEN_PORT` to a separate HTTPS port.
+   By default the web server accepts only loopback connections. For a
+   separately deployed proxy, set `TROGONAI_CONSOLE_PROXY_CA_FILE` to the
+   absolute path of a PEM CA dedicated to that proxy's client certificates.
+   This enables a network listener with mutual TLS. Keep the relay on
+   loopback. Set `OIDC_PROXY_AUDIENCE` only
    for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
    keep the provider policy and workers from the
    [direct setup](#serve-signed-in-provider-settings-locally).

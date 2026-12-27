@@ -26,7 +26,6 @@ reject_oidc() {
 verify_oidc "${console_values}" "${values}"
 direct_values="devops/helm/charts/trogonai-console/values.example.yaml"
 verify_oidc "${direct_values}" "${chart}/values.console-keycloak.example.yaml"
-verify_oidc devops/helm/charts/trogonai-console/values.proxy.example.yaml "${chart}/values.console-keycloak.example.yaml"
 yq '.relay.oidc.clientId = "different"' "${direct_values}" >"${work}/direct.yaml"
 reject_oidc "${work}/direct.yaml" "${chart}/values.console-keycloak.example.yaml" "Board must accept the Console audience"
 yq '.relay.oidc.clientId = "wrong,client"' "${direct_values}" >"${work}/direct.yaml"

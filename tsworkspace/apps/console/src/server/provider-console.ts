@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
+import { TLSSocket } from 'node:tls';
 
 import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
 import { isBoardPath } from '../lib/dashboard-path.ts';
@@ -341,6 +342,7 @@ type Backend =
   | {
       relayPort: number;
       authMode?: ConsoleAuthMode;
+      proxyCAFile?: string;
       boardUpstream?: URL;
       workflowUpstream?: string;
       boardTerminalUpstream?: URL;
@@ -360,12 +362,13 @@ type ConsoleHandler = (req: ConsoleRequest, res: ConsoleResponse) => void;
 
 export function providerConsole(
   options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
-): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler } {
+): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler; proxyCAFile?: string } {
   const { origin, dist } = options;
   const local = 'localOAuth' in options;
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const mode = local ? 'oidc' : (options.authMode ?? 'oidc');
-  const url = consoleOrigin(origin, mode);
+  const proxyCAFile = local ? undefined : options.proxyCAFile;
+  const url = consoleOrigin(origin, mode, proxyCAFile);
   const proxy = !local && mode === 'trusted-proxy';
   const hosted = mode === 'direct-oidc';
   if ('relayPort' in options) {
@@ -375,8 +378,12 @@ export function providerConsole(
     }
   }
   const compose = local && !!options.gateway;
-  const allowedPeer = (req: ConsoleRequest) =>
-    hosted || req.socket.remoteAddress === '127.0.0.1' || (compose && req.socket.remoteAddress === options.gateway);
+  const allowedPeer = (req: ConsoleRequest) => {
+    if (proxyCAFile) return req.socket instanceof TLSSocket && req.socket.authorized;
+    return (
+      hosted || req.socket.remoteAddress === '127.0.0.1' || (compose && req.socket.remoteAddress === options.gateway)
+    );
+  };
   const boardConfigured = local
     ? compose && ('boardConfigured' in options ? options.boardConfigured === true : options.board !== undefined)
     : options.boardUpstream !== undefined || options.boardTerminalUpstream !== undefined;
@@ -571,5 +578,5 @@ export function providerConsole(
       () => refuse('503 Service Unavailable'),
     );
   };
-  return Object.assign(withConsoleHealth(listener), { upgrade });
+  return Object.assign(withConsoleHealth(listener), { upgrade, proxyCAFile });
 }

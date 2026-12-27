@@ -85,10 +85,16 @@
               "type": "string",
               "maxLength": 253,
               "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            },
+            "proxyCASecret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
             }
           },
           "required": [
-            "existingSecret"
+            "existingSecret",
+            "proxyCASecret"
           ]
         },
         "board": {
@@ -309,137 +315,6 @@
         "mountPath"
       ]
     },
-    "authProxy": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "keycloak": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "existingSecret": {
-              "type": "string",
-              "maxLength": 253,
-              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-            },
-            "clientRole": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
-            }
-          },
-          "required": [
-            "enabled",
-            "existingSecret",
-            "clientRole"
-          ]
-        },
-        "image": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "repository": {
-              "type": "string",
-              "pattern": "^$|^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
-            },
-            "tag": {
-              "type": "string",
-              "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
-            },
-            "digest": {
-              "type": "string",
-              "pattern": "^$|^sha256:[0-9a-f]{64}$"
-            }
-          },
-          "required": [
-            "repository",
-            "tag",
-            "digest"
-          ]
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "env": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "envFrom": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "volumeMounts": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "containerPort": {
-          "type": "integer",
-          "minimum": 1024,
-          "maximum": 65535
-        },
-        "healthPath": {
-          "type": "string",
-          "pattern": "^/[^\\s]*$"
-        },
-        "resources": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "requests": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number"
-                ]
-              }
-            },
-            "limits": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number"
-                ]
-              }
-            }
-          },
-          "required": [
-            "requests",
-            "limits"
-          ]
-        }
-      },
-      "required": [
-        "image",
-        "keycloak",
-        "command",
-        "args",
-        "env",
-        "envFrom",
-        "volumeMounts",
-        "containerPort",
-        "healthPath",
-        "resources"
-      ]
-    },
     "podAnnotations": {
       "type": "object",
       "additionalProperties": {
@@ -467,7 +342,8 @@
                 "TROGONAI_CONSOLE_AUTH_MODE",
                 "VITE_PROVIDER_CONSOLE_ORIGIN",
                 "TROGONAI_CONSOLE_LISTEN_PORT",
-                "TROGONAI_PROVIDER_RELAY_PORT"
+                "TROGONAI_PROVIDER_RELAY_PORT",
+                "TROGONAI_CONSOLE_PROXY_CA_FILE"
               ]
             }
           }
@@ -492,25 +368,19 @@
         "type": "object"
       }
     },
-    "extraContainers": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
     "service": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "port": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 1,
           "maximum": 65535
         }
-      }
+      },
+      "required": [
+        "port"
+      ]
     },
     "terminationGracePeriodSeconds": {
       "type": "integer",
@@ -647,14 +517,12 @@
     "console",
     "relay",
     "natsTLS",
-    "authProxy",
     "podAnnotations",
     "podLabels",
     "extraEnv",
     "extraEnvFrom",
     "extraVolumes",
     "extraVolumeMounts",
-    "extraContainers",
     "service",
     "terminationGracePeriodSeconds",
     "serviceAccount",
