@@ -404,6 +404,41 @@ struct ScopedHistoryLocation {
 }
 
 impl ConnectorAuthorityConfig {
+    /// Checks the configuration that every onboarding composition must have
+    /// before it opens a protected history or starts a route.
+    ///
+    /// This is intentionally structural. Per-tenant files and key material
+    /// are still opened by their scoped constructors, which keeps a caller
+    /// from accidentally treating an unselected tenant as configured.
+    pub(super) fn require_onboarding_configuration(&self) -> Result<(), ConnectorAuthoritiesError> {
+        let callbacks = self.oauth_callbacks()?;
+        if callbacks.probe_workers.is_empty() {
+            return Err(ConnectorAuthoritiesError::InvalidIdentityProbeWorker);
+        }
+        if self.locations.authorization_attempts.is_none() {
+            return Err(ConnectorAuthoritiesError::MissingAuthorizationAttempts);
+        }
+        if self.locations.connections.is_none()
+            || self.locations.provider_account_claims.is_none()
+            || self.locations.credential_history.is_none()
+        {
+            return Err(ConnectorAuthoritiesError::MissingStageAuthorities);
+        }
+        if self.locations.live_token_set_owners_bucket.is_none() {
+            return Err(ConnectorAuthoritiesError::MissingLiveTokenSetOwners);
+        }
+        if self.token_set_material.is_none() {
+            return Err(ConnectorAuthoritiesError::MissingStageAuthorities);
+        }
+        if self.key_custody.is_none() {
+            return Err(ConnectorAuthoritiesError::MissingKeyCustodyNats);
+        }
+        if self.account_identity_keys.is_empty() {
+            return Err(ConnectorAuthoritiesError::MissingAccountIdentityKeys);
+        }
+        Ok(())
+    }
+
     pub(super) fn load(path: &Path, fs: &impl ReadFile, env: &impl ReadEnv) -> Result<Self, ConnectorAuthoritiesError> {
         let document = fs.read_to_string(path).map_err(ConnectorAuthoritiesError::ReadFile)?;
         let wire: AuthorityWire = toml::from_str(&document).map_err(|_| ConnectorAuthoritiesError::Parse)?;
