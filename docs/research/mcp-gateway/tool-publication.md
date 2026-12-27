@@ -56,6 +56,9 @@ replace B with C using an approval based on A. Require a fresh diff against
 B. A withdrawal concurrent with approval must survive until an explicit
 exposure decision against the new state.
 
+See [catalog drift](./catalog-drift.md) for how existing sessions react to
+withdrawal, replacement and incomplete discovery.
+
 ## What still needs a decision?
 
 The wire types identify a reviewed definition. They leave the publisher's
