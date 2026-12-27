@@ -2,6 +2,7 @@
 // Accept only raw pathnames, never an encoded path, query, fragment or origin.
 const sections = new Set([
   'gateway',
+  'workflows',
   'setup',
   'teams',
   'environments',

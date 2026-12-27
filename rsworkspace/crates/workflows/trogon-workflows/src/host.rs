@@ -37,6 +37,7 @@ impl Host {
     pub fn admit(&self, nodes: &[Node]) -> Result<()> {
         for node in nodes {
             match node {
+                Node::Watch(_) | Node::Approval { .. } => {}
                 Node::Step(step) => {
                     self.select(&step.agent, step.model_id.as_deref())?;
                 }
@@ -54,6 +55,13 @@ pub(crate) struct AgentDispatch<'a> {
 }
 
 impl<'a> AgentDispatch<'a> {
+    pub(crate) fn for_resume(host: &'a Host, use_local_context: bool) -> Self {
+        Self {
+            host,
+            use_local_context,
+        }
+    }
+
     pub(crate) fn for_start(host: &'a Host, start: &Start<'_>) -> Self {
         Self {
             host,
@@ -64,18 +72,57 @@ impl<'a> AgentDispatch<'a> {
 
 impl Dispatch for AgentDispatch<'_> {
     fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError> {
-        let (profile, model) = self
-            .host
-            .select(&request.agent, request.model.as_deref())
-            .map_err(DispatchError::NotStarted)?;
-        let sink = stdout
-            .try_clone()
-            .context("clone result file")
-            .map_err(DispatchError::NotStarted)?;
         let mut cmd = Command::new("trogonai-agent");
+        cmd.args(["ask", "--no-save"]);
+        self.host
+            .configure(&mut cmd, request)
+            .map_err(DispatchError::NotStarted)?;
+        if !self.use_local_context {
+            cmd.args(["--config=context=false", "--no-skills"]);
+        }
+        launch(cmd, request, stdout)
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SessionResult {
+    pub session_id: String,
+    pub final_output: String,
+}
+
+impl Host {
+    /// Run a fresh saved Session with only the tenant's private agent configuration.
+    pub fn session(
+        &self,
+        request: &Request,
+        stdout: File,
+        home: &std::path::Path,
+        binary: &std::path::Path,
+    ) -> Result<SessionResult, DispatchError> {
+        let mut isolated = Command::new(binary);
+        isolated.arg("ask");
+        self.configure(&mut isolated, request)
+            .map_err(DispatchError::NotStarted)?;
+        isolated
+            .args(["--json", "--config=context=false", "--no-skills"])
+            .env_clear()
+            .env("HOME", home)
+            .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
+            .env("TROGONAI_AGENT_HOME", home.join(".trogonai-agent"))
+            .current_dir(home);
+        let result = launch(isolated, request, stdout)?;
+        let session: SessionResult = serde_json::from_str(&result)
+            .context("invalid session receipt")
+            .map_err(DispatchError::Uncertain)?;
+        if session.session_id.trim().is_empty() {
+            return Err(DispatchError::Uncertain(anyhow::anyhow!("session was not saved")));
+        }
+        Ok(session)
+    }
+
+    fn configure(&self, cmd: &mut Command, request: &Request) -> Result<()> {
+        let (profile, model) = self.select(&request.agent, request.model.as_deref())?;
         cmd.args([
-            "ask",
-            "--no-save",
             "--no-color",
             "--max-duration=600",
             "--permission-mode=ask",
@@ -87,22 +134,26 @@ impl Dispatch for AgentDispatch<'_> {
             "--model",
             model,
         ]);
-        if !self.use_local_context {
-            cmd.arg("--config=context=false");
-            cmd.arg("--no-skills");
-        }
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
         }
-        let child = cmd
-            .stdin(Stdio::piped())
-            .stdout(sink)
-            .stderr(Stdio::null())
-            .spawn()
-            .context("start trogonai-agent ask")
-            .map_err(DispatchError::NotStarted)?;
-        collect(child, request, stdout).map_err(DispatchError::Uncertain)
+        Ok(())
     }
+}
+
+fn launch(mut cmd: Command, request: &Request, stdout: File) -> Result<String, DispatchError> {
+    let sink = stdout
+        .try_clone()
+        .context("clone result file")
+        .map_err(DispatchError::NotStarted)?;
+    let child = cmd
+        .stdin(Stdio::piped())
+        .stdout(sink)
+        .stderr(Stdio::null())
+        .spawn()
+        .context("start trogonai-agent ask")
+        .map_err(DispatchError::NotStarted)?;
+    collect(child, request, stdout).map_err(DispatchError::Uncertain)
 }
 
 fn collect(mut child: std::process::Child, request: &Request, mut stdout: File) -> Result<String> {
