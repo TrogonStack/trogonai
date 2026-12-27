@@ -161,3 +161,65 @@ fn assert_uncertain_dispatch(script: &str, expected: &str) -> Result<()> {
     assert!(String::from_utf8_lossy(&retry.stderr).contains("/draft attempt 1 is running or requires reconciliation"));
     Ok(())
 }
+
+#[test]
+fn cli_resumes_a_verified_watch_and_approves_its_exact_result() -> Result<()> {
+    let dir = tempdir()?;
+    let recipe = dir.path().join("review.yaml");
+    let agents = dir.path().join("profiles.json");
+    let journal = dir.path().join("journal");
+    fs::write(&agents, "{}")?;
+    fs::write(
+        &recipe,
+        r#"
+name: review
+steps:
+  - {type: watch, id: wait, handler: command, config: {command: "exit 1"}}
+  - {type: approval, id: gate, prompt: "Approve {{wait.output}}?"}
+"#,
+    )?;
+    let invoke = |action: &str, args: &[&str], input: &str| -> Result<serde_json::Value> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-workflows"));
+        command.arg(action);
+        if matches!(action, "run" | "resume" | "approve") {
+            command.arg(&recipe).arg("--agents").arg(&agents);
+        }
+        let mut child = command
+            .arg("--journal")
+            .arg(&journal)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .context("missing input")?
+            .write_all(input.as_bytes())?;
+        let result = child.wait_with_output()?;
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    let waiting = invoke("run", &["--id", "review"], "")?;
+    let id = waiting["run_id"].as_str().context("missing ID")?;
+    let args = ["--run-id", id];
+    assert_eq!(invoke("inspect", &args, "")?, waiting);
+    let rev = waiting["pending"][0]["revision"].as_str().context("watch revision")?;
+    invoke(
+        "signal",
+        &["--run-id", id, "--occurrence", "/wait", "--revision", rev],
+        r#"{"source":"command","id":"one","payload":{"outcome":"terminal-state","payload":"draft"}}"#,
+    )?;
+    let gate = invoke("resume", &args, "")?;
+    assert_eq!(gate["pending"][0]["kind"]["prompt"], "Approve draft?");
+    let rev = gate["pending"][0]["revision"].as_str().context("gate revision")?;
+    let result = invoke(
+        "approve",
+        &["--run-id", id, "--occurrence", "/gate", "--revision", rev],
+        "",
+    )?;
+    assert_eq!(result["output"], "draft");
+    assert_eq!(result["status"], "completed");
+    Ok(())
+}

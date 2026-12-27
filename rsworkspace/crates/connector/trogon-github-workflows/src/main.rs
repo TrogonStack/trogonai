@@ -1,27 +1,26 @@
-mod api;
-
-#[cfg(test)]
-mod tests;
-
+use std::io::Write;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, ensure};
-use async_nats::HeaderMap;
-use clap::Parser;
+use anyhow::{Context, Result};
+use clap::{Args, CommandFactory, FromArgMatches, Parser};
+use serde::Serialize;
 use serde_json::Value;
-use trogon_workflows::activation::{Approval, Connector, Event};
+use trogon_github_workflows::{GitHub, Review, ReviewDecision, draft_sha256};
 use trogon_workflows::cli::Cli;
-
-use api::{GitHubApi, Transport};
-
-use constants::SOURCE;
-
-mod constants;
+use trogon_workflows::journal::Journal;
 
 #[derive(Parser)]
 struct Options {
-    #[arg(long, value_parser = repository_name)]
+    #[command(flatten)]
+    config: Config,
+    #[command(flatten)]
+    cli: Cli,
+}
+
+#[derive(Args)]
+struct Config {
+    #[arg(long)]
     repository: String,
     #[arg(long)]
     repository_id: NonZeroU64,
@@ -29,126 +28,146 @@ struct Options {
     token_file: PathBuf,
     #[arg(long)]
     allow_fork_approval: bool,
-    #[command(flatten)]
-    cli: Cli,
 }
 
-fn repository_name(raw: &str) -> Result<String> {
-    let (owner, name) = raw.split_once('/').context("expected owner/repository")?;
-    ensure!(
-        !owner.is_empty()
-            && owner.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            && !matches!(name, "" | "." | "..")
-            && name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_')),
-        "invalid repository name"
-    );
-    Ok(raw.to_ascii_lowercase())
+#[derive(Args)]
+struct ReviewArgs {
+    #[arg(long)]
+    journal: PathBuf,
+    #[arg(long)]
+    run_id: String,
+    /// Omit to inspect the private draft. Publishing requires a prior approval.
+    #[arg(long, value_enum, requires_all = ["head_sha", "draft_sha256"])]
+    decision: Option<ReviewDecision>,
+    #[arg(long, requires = "decision")]
+    head_sha: Option<String>,
+    #[arg(long, requires = "decision")]
+    draft_sha256: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Inspection<'a> {
+    run_id: &'a str,
+    repository: &'a Value,
+    number: &'a Value,
+    head_sha: &'a str,
+    draft_sha256: &'a str,
+    draft: &'a str,
+    decision: Option<trogon_github_workflows::ReviewStatus>,
+}
+
+impl ReviewArgs {
+    fn run(self, connector: GitHub) -> Result<()> {
+        let journal = Journal::open(&self.journal)?;
+        let event = journal.completed_event(&self.run_id)?;
+        let draft = journal.output(&self.run_id)?.context("run incomplete")?;
+        let head = event.payload["pull_request"]["head"]["sha"]
+            .as_str()
+            .context("missing pull request head")?;
+        let digest = draft_sha256(&draft);
+        let review = Review {
+            run_id: &self.run_id,
+            event: &event,
+            draft: &draft,
+            head_sha: head,
+            draft_sha256: &digest,
+        };
+        let result = match self.decision {
+            Some(decision) => {
+                let confirmed = Review {
+                    head_sha: self.head_sha.as_deref().context("missing head confirmation")?,
+                    draft_sha256: self.draft_sha256.as_deref().context("missing draft confirmation")?,
+                    ..review
+                };
+                serde_json::to_value(connector.decide_review(&self.journal, confirmed, decision)?)?
+            }
+            None => serde_json::to_value(Inspection {
+                run_id: &self.run_id,
+                repository: &event.payload["repository"]["full_name"],
+                number: &event.payload["number"],
+                head_sha: head,
+                draft_sha256: &digest,
+                draft: &draft,
+                decision: connector.review_status(&self.journal, review)?,
+            })?,
+        };
+        writeln!(std::io::stdout(), "{result}")?;
+        Ok(())
+    }
+}
+
+fn command() -> clap::Command {
+    Options::command().subcommand(ReviewArgs::augment_args(
+        clap::Command::new("review").about("Inspect or decide a completed private GitHub review"),
+    ))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let options = Options::parse();
-    let connector = GitHub {
-        repository: options.repository,
-        repository_id: options.repository_id,
-        allow_fork_approval: options.allow_fork_approval,
-        transport: GitHubApi::new(options.token_file),
-    };
-    options.cli.run(connector).await
-}
-
-struct GitHub<T> {
-    repository: String,
-    repository_id: NonZeroU64,
-    allow_fork_approval: bool,
-    transport: T,
-}
-
-fn commit(value: &Value) -> Result<&str> {
-    value
-        .as_str()
-        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .context("missing or invalid commit SHA")
-}
-
-fn positive(value: &Value) -> Result<NonZeroU64> {
-    value
-        .as_u64()
-        .and_then(NonZeroU64::new)
-        .context("missing or invalid numeric identifier")
-}
-
-impl<T: Transport> Connector for GitHub<T> {
-    fn identity(&self) -> Value {
-        Value::Object(serde_json::Map::from_iter([
-            ("source".into(), SOURCE.into()),
-            ("repository".into(), self.repository.clone().into()),
-            ("repository_id".into(), self.repository_id.get().into()),
-            ("allow_fork_approval".into(), self.allow_fork_approval.into()),
-        ]))
+    let matches = command().get_matches();
+    let config = Config::from_arg_matches(&matches)?;
+    let connector = GitHub::new(
+        &config.repository,
+        config.repository_id,
+        config.allow_fork_approval,
+        config.token_file,
+    )?;
+    if let Some(args) = matches.subcommand_matches("review") {
+        return ReviewArgs::from_arg_matches(args)?.run(connector);
     }
+    Cli::from_arg_matches(&matches)?.run(connector).await
+}
 
-    fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>> {
-        ensure!(!id.trim().is_empty() && id != "unknown", "missing delivery identity");
-        if !headers.is_empty() {
-            let mut names = headers
-                .iter()
-                .filter(|(key, _)| AsRef::<str>::as_ref(*key).eq_ignore_ascii_case("X-GitHub-Event"))
-                .flat_map(|(_, values)| values);
-            ensure!(
-                names.next().is_some_and(|v| v.as_str() == "pull_request") && names.next().is_none(),
-                "invalid GitHub event header"
-            );
-        }
-        let payload: Value = serde_json::from_slice(body).map_err(|_| anyhow::anyhow!("invalid webhook body"))?;
-        let repository = &payload["repository"];
-        let name = repository["full_name"].as_str().context("missing repository name")?;
-        if !name.eq_ignore_ascii_case(&self.repository) || positive(&repository["id"])? != self.repository_id {
-            return Ok(None);
-        }
-        ensure!(
-            payload["action"].as_str().is_some_and(|v| !v.is_empty()),
-            "missing action"
-        );
-        let number = positive(&payload["number"])?;
-        let pr = &payload["pull_request"];
-        let base = &pr["base"];
-        ensure!(
-            positive(&base["repo"]["id"])? == self.repository_id,
-            "pull request base repository mismatch"
-        );
-        commit(&base["sha"])?;
-        let head = &pr["head"];
-        let sha = commit(&head["sha"])?;
-        if matches!(head.get("repo"), Some(Value::Null)) {
-            return Ok(None);
-        }
-        let approval = if positive(&head["repo"]["id"])? != self.repository_id {
-            if !self.allow_fork_approval {
-                return Ok(None);
-            }
-            Some(Approval {
-                revision: sha.to_owned(),
-                subject: format!("https://github.com/{}/pull/{number}", self.repository),
-            })
-        } else {
-            None
-        };
-        Ok(Some(Event {
-            source: SOURCE.into(),
-            id: id.into(),
-            payload,
-            approval,
-        }))
+#[test]
+fn decisions_require_explicit_head_and_draft_but_inspection_does_not() -> Result<()> {
+    let args = [
+        "trogon-github-workflows",
+        "--repository",
+        "example/demo",
+        "--repository-id",
+        "42",
+        "--token-file",
+        "credentials",
+        "review",
+        "--journal",
+        "state",
+        "--run-id",
+        "run",
+    ];
+    let inspect = command().try_get_matches_from(args)?;
+    let inspect = ReviewArgs::from_arg_matches(inspect.subcommand_matches("review").context("missing command")?)?;
+    assert!(inspect.decision.is_none());
+    for decision in ["approve", "reject", "publish"] {
+        let mut options = args.to_vec();
+        options.extend(["--decision", decision]);
+        assert!(command().try_get_matches_from(&options).is_err());
+        options.extend(["--head-sha", "revision"]);
+        assert!(command().try_get_matches_from(&options).is_err());
+        options.extend(["--draft-sha256", "digest"]);
+        command().try_get_matches_from(&options)?;
     }
+    Ok(())
+}
 
-    fn resolve(&self, event: &Event, key: &str) -> Result<Value> {
-        ensure!(event.source == SOURCE && key == "diff", "unsupported GitHub context");
-        let pr = &event.payload["pull_request"];
-        let base = commit(&pr["base"]["sha"])?;
-        let head = commit(&pr["head"]["sha"])?;
-        api::diff(&self.transport, &self.repository, base, head).map(Value::String)
-    }
+#[test]
+fn cli_requires_a_pinned_repository_and_opts_out_of_forks_by_default() -> Result<()> {
+    let args = [
+        "trogon-github-workflows",
+        "--repository",
+        "Example/Demo",
+        "--repository-id",
+        "42",
+        "--token-file",
+        "credentials",
+        "validate",
+        "review.workflow.yaml",
+    ];
+    let options = Options::try_parse_from(args)?;
+    assert_eq!(options.config.repository, "Example/Demo");
+    assert_eq!(options.config.repository_id.get(), 42);
+    assert!(!options.config.allow_fork_approval);
+    let mut invalid = args;
+    invalid[4] = "0";
+    assert!(Options::try_parse_from(invalid).is_err());
+    Ok(())
 }

@@ -107,7 +107,7 @@ fn only_supported_nodes_and_fields_are_admitted() -> Result<()> {
         json!([step, step]),
         json!([{"type":"step","id":"a","agent":"reviewer","prompt":"start","completion":{}}]),
         json!([{"type":"watch","id":"a","handler":"command","config":{}}]),
-        json!([{"type":"parallel","id":"a","joinPolicy":"any","branches":[step]}]),
+        json!([{"type":"parallel","id":"a","joinPolicy":"unknown","branches":[step]}]),
         json!([{"type":"repeat","id":"a","maxIterations":0,"onMaxIterations":"abort","steps":[step]}]),
     ] {
         fs::write(&path, json!({"name":"test","steps":steps}).to_string())?;
