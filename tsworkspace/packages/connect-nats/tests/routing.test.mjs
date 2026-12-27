@@ -12,16 +12,28 @@ import { echo, fixture } from './fixture.mjs';
 
 const invalid = { code: Code.InvalidArgument };
 
-test('original RPC case survives either convention and literal remapping', () => {
-  assert.equal(resolveSubject(echo.method.say), 'echo.say');
-  assert.equal(resolveSubject(echo.method.watch), 'example.echo.v1.Watch');
+test('an unannotated service uses its protobuf package as the default prefix', () => {
+  const plain = fixture({ annotated: false });
+  const services = [plain, fixture({ annotated: false, pkg: 'other.v2' })];
+  validateRoutes(services);
+  assert.throws(() => validateRoutes(services, { subjectPrefix: 'shared' }), invalid);
+  assert.equal(resolveSubject(plain.method.say), 'example.echo.v1.EchoService.Say');
+  assert.equal(resolveSubject(plain.method.say, { defaultLayout: 'package-method' }), 'example.echo.v1.Say');
+  assert.throws(() => resolveSubject(plain.method.say, { subjectPrefix: '' }), invalid);
+});
+
+test('prefix-based routes use the service package unless a prefix is supplied', () => {
   for (const layouts of [[], [SubjectLayout.UNSPECIFIED], [SubjectLayout.PREFIX_SERVICE_METHOD]]) {
-    const rpc = fixture({ layouts, subjects: [] }).method.say;
-    assert.throws(() => resolveSubject(rpc), invalid);
+    const rpc = fixture({ layouts, subjects: [], pkg: 'other.v2' }).method.say;
+    assert.equal(resolveSubject(rpc), 'other.v2.EchoService.Say');
     assert.equal(resolveSubject(rpc, { subjectPrefix: 'api.v1' }), 'api.v1.EchoService.Say');
   }
-  const plain = fixture({ annotated: false });
-  assert.equal(resolveSubject(plain.method.say, { defaultLayout: 'package-method' }), 'example.echo.v1.Say');
+});
+
+test('a service without a package needs a prefix or an explicit subject', () => {
+  const rpc = fixture({ annotated: false, pkg: '' }).method.say;
+  assert.throws(() => resolveSubject(rpc), invalid);
+  assert.equal(resolveSubject(rpc, { subjectPrefix: 'api.v1' }), 'api.v1.EchoService.Say');
   assert.equal(resolveSubject(fixture({ layouts: [], pkg: '' }).method.say), 'echo.say');
   assert.throws(() => resolveSubject(fixture({ pkg: '' }).method.watch), invalid);
 });
@@ -30,6 +42,8 @@ test('the grpc-nats-micro Echo prefix applies only to prefix-based routes', () =
   const options = { subjectPrefix: 'echo.v1' };
   const derived = fixture({ layouts: [], subjects: [] });
   assert.equal(resolveSubject(derived.method.say, options), 'echo.v1.EchoService.Say');
+  assert.equal(resolveSubject(echo.method.say), 'echo.say');
+  assert.equal(resolveSubject(echo.method.watch), 'example.echo.v1.Watch');
   assert.equal(resolveSubject(echo.method.say, options), 'echo.say');
   assert.equal(resolveSubject(echo.method.watch, options), 'example.echo.v1.Watch');
 });

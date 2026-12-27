@@ -26,9 +26,8 @@ import { fixture } from './tests/fixture.mjs';
 
 const EchoService = fixture({ annotated: false });
 const say = EchoService.method.say;
-const routing = { subjectPrefix: 'example.echo.v1' };
-validateRoutes([EchoService], routing);
-console.log(resolveSubject(say, routing));
+validateRoutes([EchoService]);
+console.log(resolveSubject(say));
 console.log(resolveSubject(say, { subjectPrefix: 'api.v1' }));
 console.log(resolveSubject(say, { defaultLayout: 'package-method' }));
 console.log(selectEncoding(EchoService));
@@ -44,7 +43,8 @@ example.echo.v1.Say
 application/protobuf
 ```
 
-Changing the prefix keeps `EchoService` in the subject. Switching to the
+The first call uses the protobuf package as the prefix. Overriding the
+prefix keeps `EchoService` in the subject. Switching to the
 package layout gives you `example.echo.v1.Say`. The method keeps its
 original spelling in both layouts.
 

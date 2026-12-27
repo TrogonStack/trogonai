@@ -10,7 +10,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import type { Encoding } from './wire.js';
 
 export interface RoutingOptions {
-  /** Required only for prefix-service-method routes. May contain multiple tokens. */
+  /** Overrides the protobuf package for prefix-service-method routes. Required if the service has no package. */
   subjectPrefix?: string;
   /** Used when no explicit layout or subject is present. */
   defaultLayout?: 'prefix-service-method' | 'package-method';
@@ -75,8 +75,9 @@ export function resolveSubject(rpc: DescMethod, options: RoutingOptions = {}): s
       if (!rpc.parent.file.proto.package) invalid('Package-method routing requires a protobuf package');
       subject = `${rpc.parent.file.proto.package}.${rpc.name}`;
     } else if (convention === 'prefix-service-method') {
-      if (!options.subjectPrefix) invalid('Prefix-service-method routing requires subjectPrefix');
-      subject = `${options.subjectPrefix}.${rpc.parent.name}.${rpc.name}`;
+      const prefix = options.subjectPrefix ?? rpc.parent.file.proto.package;
+      if (!prefix) invalid('Prefix-service-method routing requires a protobuf package or a nonempty subjectPrefix');
+      subject = `${prefix}.${rpc.parent.name}.${rpc.name}`;
     } else {
       invalid('Unknown default subject layout');
     }

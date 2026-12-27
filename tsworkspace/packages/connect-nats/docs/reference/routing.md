@@ -8,15 +8,17 @@ Both functions are exported by `@trogonstack/connect-nats`.
 
 The examples use protobuf package `example.echo.v1`, service `EchoService` and method `Say`.
 
-| Layout or override      | Input                              | NATS publish subject              |
-| ----------------------- | ---------------------------------- | --------------------------------- |
-| `PREFIX_SERVICE_METHOD` | `subjectPrefix: 'example.echo.v1'` | `example.echo.v1.EchoService.Say` |
-| `PREFIX_SERVICE_METHOD` | `subjectPrefix: 'api.v1'`          | `api.v1.EchoService.Say`          |
-| `PACKAGE_METHOD`        | Package from the descriptor        | `example.echo.v1.Say`             |
-| Method override         | `endpoint_subjects: ["echo.say"]`  | `echo.say`                        |
+| Layout or override      | Input                             | NATS publish subject              |
+| ----------------------- | --------------------------------- | --------------------------------- |
+| `PREFIX_SERVICE_METHOD` | No routing options                | `example.echo.v1.EchoService.Say` |
+| `PREFIX_SERVICE_METHOD` | `subjectPrefix: 'api.v1'`         | `api.v1.EchoService.Say`          |
+| `PACKAGE_METHOD`        | Package from the descriptor       | `example.echo.v1.Say`             |
+| Method override         | `endpoint_subjects: ["echo.say"]` | `echo.say`                        |
 
 The service and method names retain their protobuf case.
-`PREFIX_SERVICE_METHOD` joins the configured prefix, short service name and method name.
+`PREFIX_SERVICE_METHOD` joins the prefix, short service name and method name.
+The prefix defaults to the service's protobuf package. An explicit
+`subjectPrefix` replaces the package and must be nonempty.
 `PACKAGE_METHOD` joins the protobuf package and method name. It requires a package.
 
 ## Selection rules
@@ -40,13 +42,13 @@ subject mapping. Changing the prefix has no effect on either route.
 
 ## RoutingOptions
 
-| Option                    | Default                   | Constraint                                                                  |
-| ------------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `subjectPrefix`           | None                      | Required when deriving a prefix-based subject. May contain multiple tokens. |
-| `defaultLayout`           | `'prefix-service-method'` | Also accepts `'package-method'`.                                            |
-| `subjectLimits.minTokens` | `2`                       | Positive safe integer no greater than `maxTokens`.                          |
-| `subjectLimits.maxTokens` | `16`                      | Positive safe integer.                                                      |
-| `subjectLimits.maxBytes`  | `256`                     | Positive safe integer. Counts UTF-8 bytes.                                  |
+| Option                    | Default                   | Constraint                                                                       |
+| ------------------------- | ------------------------- | -------------------------------------------------------------------------------- |
+| `subjectPrefix`           | Protobuf package          | Required for prefix-based routes without a package. May contain multiple tokens. |
+| `defaultLayout`           | `'prefix-service-method'` | Also accepts `'package-method'`.                                                 |
+| `subjectLimits.minTokens` | `2`                       | Positive safe integer no greater than `maxTokens`.                               |
+| `subjectLimits.maxTokens` | `16`                      | Positive safe integer.                                                           |
+| `subjectLimits.maxBytes`  | `256`                     | Positive safe integer. Counts UTF-8 bytes.                                       |
 
 These limits apply locally. Broker limits apply separately. Empty tokens, whitespace, control characters and wildcards (`*` or `>`) are invalid.
 Invalid routes and collisions raise `ConnectError` with `Code.InvalidArgument`.

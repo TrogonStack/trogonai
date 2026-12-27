@@ -28,10 +28,15 @@ method.
 
 ## Who chooses the namespace
 
-With `PREFIX_SERVICE_METHOD`, the application supplies the namespace. A prefix
-of `api.v1` produces `api.v1.EchoService.Say` because the resolver uses the
-short service name. A prefix of `example.echo.v1` keeps the full protobuf
-name visible in `example.echo.v1.EchoService.Say`.
+With `PREFIX_SERVICE_METHOD`, the resolver uses each service's protobuf
+package as the default prefix. This gives `example.echo.v1.EchoService.Say`
+without extra configuration. Services with the same name in different
+packages keep distinct subjects.
+
+If a deployment uses a different namespace, set `subjectPrefix` on both
+sides. For example, `api.v1` replaces the package and produces
+`api.v1.EchoService.Say`. A service without a protobuf package needs an
+explicit prefix for this layout.
 
 With `PACKAGE_METHOD`, the package supplies the namespace. The subject is
 `example.echo.v1.Say`. If two services in that package both define `Say`,
