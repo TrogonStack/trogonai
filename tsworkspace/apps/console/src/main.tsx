@@ -2,8 +2,9 @@ import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { ConsoleSession } from './components/console-session';
+import { DashboardCapabilities } from './components/dashboard-capabilities';
 import { sampleData } from './lib/console-mode';
-import { dashboardFeature } from './lib/dashboard-features';
+import { dashboardFeature, parseDashboardFeatures } from './lib/dashboard-features';
 
 import './styles.css';
 
@@ -13,7 +14,7 @@ const BoardConsole = lazy(() => import('./board-console'));
 const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
 const AccountLauncher = lazy(() => import('./features/gateway-dashboard/account-launcher'));
 
-// Sample data stays in the local demo; a deployed build serves only the Board.
+// Sample data stays in the local demo; hosted routes use real services.
 function Console() {
   return sampleData ? <Demo /> : <BoardConsole />;
 }
@@ -30,15 +31,19 @@ function App() {
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const legacyWorkers = marker('trogonai-worker-access');
-  // The relay serves Provider Settings and Board pages when their configured upstreams are present.
   if (
-    (page === 'provider-settings' || page === 'board') &&
+    (page === 'provider-settings' || page === 'board' || page === 'workflows') &&
     backend === 'relay' &&
     local === undefined &&
     legacyWorkers === undefined
   ) {
-    if (signIn === 'trusted-proxy')
-      return page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : <Console />;
+    if (signIn === 'trusted-proxy') {
+      const modules = marker('trogonai-modules');
+      const content = page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : <Console />;
+      if (!modules) return content;
+      const features = parseDashboardFeatures({ kind: 'DashboardFeatures', spec: { enabled: modules.split(',') } });
+      return <DashboardCapabilities value={features}>{content}</DashboardCapabilities>;
+    }
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
@@ -53,7 +58,8 @@ function App() {
     signIn !== 'required' ||
     legacyWorkers !== undefined ||
     !page ||
-    page === 'board'
+    page === 'board' ||
+    page === 'workflows'
   ) {
     return (
       <p className="p-6 text-sm" role="alert">

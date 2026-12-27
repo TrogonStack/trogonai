@@ -23,12 +23,15 @@ const assets: Record<string, DashboardFeature> = {
   'src/features/provider-settings/request-traces.tsx': 'request-history',
   'src/board-console.tsx': 'board',
 };
-for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) assets[key] = 'board';
+for (const key of Object.keys(manifest)) {
+  if (key.startsWith('src/routes/boards')) assets[key] = 'board';
+  if (key.startsWith('src/routes/workflows')) assets[key] = 'workflows';
+}
 const demo = manifest['src/demo.tsx'];
 if (demo?.dynamicImports?.length) {
   optional.push('sample-dashboard');
   assets['src/demo.tsx'] = 'sample-dashboard';
-  for (const key of demo.dynamicImports) assets[key] = 'sample-dashboard';
+  for (const key of demo.dynamicImports) if (!key.startsWith('src/routes/workflows')) assets[key] = 'sample-dashboard';
 }
 
 // Request only names listed on disk, so manifest contents never choose a request target.
@@ -39,6 +42,10 @@ const chunks = Object.entries(assets).map(([key, feature]) => {
   return { key, feature, file };
 });
 
+assert(
+  chunks.some(({ feature }) => feature === 'workflows'),
+  'Missing Workflows route chunk',
+);
 const cases = [new Set<DashboardFeature>(), new Set<DashboardFeature>(['provider-settings', 'board'])];
 for (let mask = 0; mask < 2 ** optional.length; ++mask) {
   cases.push(new Set<DashboardFeature>(['provider-settings', ...optional.filter((_, index) => mask & (1 << index))]));
@@ -82,5 +89,32 @@ for (const features of cases) {
     server.closeAllConnections();
     server.close();
   }
+}
+// Hosted routes must resolve to protected chunks even when no other module is installed.
+const hosted = createServer().listen(0, '127.0.0.1');
+try {
+  await once(hosted, 'listening');
+  const address = hosted.address();
+  assert(address && typeof address === 'object');
+  const host = '127.0.0.1:' + address.port;
+  hosted.on(
+    'request',
+    providerConsole({
+      dist,
+      origin: 'https://' + host,
+      features: new Set(['workflows']),
+      authMode: 'trusted-proxy',
+      relayPort: address.port === 8316 ? 8317 : 8316,
+      workflowUpstream: 'http://127.0.0.1:1',
+    }),
+  );
+  for (const { key, feature, file } of chunks) {
+    const reply = await fetch('http://' + host + '/' + file, { redirect: 'error' });
+    await reply.body?.cancel();
+    assert.equal(reply.status, feature === 'workflows' || key === 'src/board-console.tsx' ? 401 : 404, key);
+  }
+} finally {
+  hosted.closeAllConnections();
+  hosted.close();
 }
 console.log('Verified production dashboard chunks across all Console feature combinations.');

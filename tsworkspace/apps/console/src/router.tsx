@@ -4,8 +4,8 @@ import { createRouter as createTanStackRouter, type RouterHistory } from '@tanst
 import { routeTree } from './routeTree.gen';
 
 export interface RouterOptions {
-  // Serve only the Board routes, for a Console that has no backend for the other areas.
-  readonly boardOnly?: boolean;
+  // Limit hosted navigation to routes backed by real services.
+  readonly hosted?: boolean;
 }
 
 export function getRouter(queryClient: QueryClient, history?: RouterHistory, options: RouterOptions = {}) {
@@ -15,7 +15,7 @@ export function getRouter(queryClient: QueryClient, history?: RouterHistory, opt
     scrollRestoration: true,
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
-    context: { queryClient, boardOnly: options.boardOnly ?? false },
+    context: { queryClient, hosted: options.hosted ?? false },
   });
 
   return router;

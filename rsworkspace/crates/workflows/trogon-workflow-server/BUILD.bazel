@@ -1,0 +1,23 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "workflow-server_bs",
+    srcs = [
+        "build.rs",
+        "descriptor/constants.rs",
+        "descriptor/mod.rs",
+    ],
+    build_script_env = {"WORKFLOW_PROTO_DESCRIPTOR": "$(execpath //proto:workflow_descriptor_set)"},
+    crate_root = "build.rs",
+    data = ["//proto:workflow_descriptor_set"],
+    edition = "2024",
+    deps = [
+        "@crates//:connectrpc-build",
+    ],
+)
+
+workspace_crate(
+    build_script = ":workflow-server_bs",
+    compile_data = ["src/schema.sql"],
+)
