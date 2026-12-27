@@ -10,7 +10,9 @@ The journal layout they read is defined in [`replay-semantics.md`](./replay-sema
 
 ## Inspect an actor queue
 
-For a durable actor, use the [inspection command](../sdks/ts/docs/samples/inspect-actor.ts)
+Use the [actor client's inspection API](durable-actors.md#compose-actor-work-with-other-durable-operations)
+in Rust, Python, TypeScript or Elixir. To inspect a queue from the terminal,
+run the [inspection command](../sdks/ts/docs/samples/inspect-actor.ts)
 from `projects/durable-nats/sdks/ts` after installing dependencies. Supply
 the origin, actor name and key. The optional trailing arguments are the last
 sequence you saw and a page size from 1 to 100 (default 50).

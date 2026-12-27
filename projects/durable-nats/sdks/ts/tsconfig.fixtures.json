@@ -6,6 +6,7 @@
     "allowImportingTsExtensions": true
   },
   "include": [
+    "test/helpers/actorInterop.ts",
     "test/helpers/natsFixture.ts",
     "test/helpers/liveHarness.ts",
     "test/helpers/liveSnapshot.ts",

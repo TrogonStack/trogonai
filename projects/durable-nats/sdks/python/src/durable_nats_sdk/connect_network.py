@@ -688,6 +688,11 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
 
     elif kind in ("object.turn", "object.invoke"):
         data = dict(http_body)
+        # Protobuf JSON omits empty repeated fields.
+        if kind == "object.invoke" and request_data.get("action") == "inspect":
+            data.setdefault("entries", [])
+        if kind == "object.invoke" and request_data.get("action") == "readsteering":
+            data.setdefault("instructions", [])
 
     elif kind in ("object.get", "object.commit", "object.turn.commit"):
         data = dict(http_body)
