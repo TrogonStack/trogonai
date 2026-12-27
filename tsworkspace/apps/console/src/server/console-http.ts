@@ -10,6 +10,7 @@ import type { Writable } from 'node:stream';
 export type ConsoleRequest = IncomingMessage | Http2ServerRequest;
 export interface ConsoleResponse extends Writable {
   readonly headersSent: boolean;
+  statusCode: number;
   setHeader(name: string, value: string | string[]): void;
   writeHead(status: number, headers?: OutgoingHttpHeaders): this;
 }

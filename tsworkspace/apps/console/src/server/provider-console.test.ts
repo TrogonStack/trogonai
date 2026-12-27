@@ -986,10 +986,15 @@ async function workflowProxy(upstream: RequestListener) {
 
 it.each([
   { type: 'application/json; charset=utf-8', upstream: 400, expected: 'application/json', status: 400 },
+  { type: 'application/json', upstream: 503, expected: 'application/json', status: 503 },
+  { type: 'application/json', upstream: 200, expected: undefined, status: 502 },
+  { type: 'application/proto', upstream: 400, expected: undefined, status: 502 },
+  { type: 'application/json', upstream: 302, expected: undefined, status: 502 },
+  { type: 'application/json', upstream: 600, expected: undefined, status: 502 },
   { type: 'application/proto', upstream: 200, expected: 'application/proto', status: 200 },
   { type: 'text/html', upstream: 200, expected: undefined, status: 502 },
   { type: ['application/proto', 'text/html'], upstream: 200, expected: undefined, status: 502 },
-])('limits workflow response headers for $type', async ({ type, upstream, expected, status }) => {
+])('limits workflow responses for $upstream $type', async ({ type, upstream, expected, status }) => {
   const call = await workflowProxy((_, res) => {
     res.setHeader('content-type', type);
     res.writeHead(upstream, { 'x-upstream': 'private' }).end('reply');

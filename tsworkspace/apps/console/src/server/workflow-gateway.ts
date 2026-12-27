@@ -67,13 +67,16 @@ export async function forwardWorkflow(
     reply.once('error', fail);
     const types = reply.headersDistinct['content-type'];
     const type = types?.length === 1 ? types[0].split(';', 1)[0] : undefined;
-    if (type === 'application/proto') res.setHeader('Content-Type', 'application/proto');
-    else if (type === 'application/json') res.setHeader('Content-Type', 'application/json');
-    else {
+    const status = reply.statusCode;
+    if (status === 200 && type === 'application/proto') {
+      res.setHeader('Content-Type', 'application/proto');
+    } else if (status !== undefined && status >= 400 && status < 600 && type === 'application/json') {
+      res.setHeader('Content-Type', 'application/json');
+    } else {
       reply.resume();
       return fail();
     }
-    res.writeHead(reply.statusCode ?? 502);
+    res.statusCode = status;
     reply.pipe(res);
   });
   req.pipe(call);
