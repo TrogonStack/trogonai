@@ -123,6 +123,9 @@ case "$check" in
         # The Pi check builds the SDK declarations used by all samples.
         pnpm run typecheck:pi
         node --test examples/pi/session.test.ts
+        pnpm --dir examples/opencode install --frozen-lockfile
+        pnpm --dir examples/opencode run typecheck
+        pnpm --dir examples/opencode test
         pnpm run typecheck:samples
         node docs/samples/approval.ts approve
         node docs/samples/approval.ts deny
