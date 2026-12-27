@@ -13,6 +13,11 @@ and method annotations, checks the subject and stores the subject, URL and
 encoding. Later calls reuse that entry. Changing these settings requires a
 new transport.
 
+The responder knows all its methods at registration. It prepares the
+endpoints and the service's encoding policy then, so incoming requests
+need only a content-type check against that policy. A missing request
+content type means binary protobuf.
+
 ## Per call
 
 A prepared route can be shared by concurrent calls. Each call still needs
