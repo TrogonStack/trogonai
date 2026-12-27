@@ -451,15 +451,15 @@ export async function loadJournal(
 ): Promise<Journal> {
   const ids = new Set<string>();
   let batch = true;
-  let complete = false;
   for (let seq = 0; ; ) {
-    let hit: string | undefined;
-    let pageLength = 0;
+    let pageSize = 0;
+    let complete = false;
     for (const id of [`${parentId}.${seq}`, `${parentId}.d${seq}`]) {
       let page: PromisePage | undefined;
       try {
         const cached = cache.get(id);
         if (cached) {
+          // Consume one preloaded position, then page from the first cache miss.
           page = { promise: cached };
         } else if (batch) {
           try {
@@ -499,20 +499,19 @@ export async function loadJournal(
           if (isProtectionError(err)) throw err;
           throw new JournalLoadError(id, err);
         }
-        // Older servers can trim the tail to fit a broker limit but leave the flag set.
+        pageSize = children.length;
+        // A missing flag still leaves the whole page usable. Older servers can
+        // trim the tail to fit a broker limit but leave the flag set.
         complete = page.journalComplete === true && tail.length > 0;
-        pageLength = tail.length;
         for (const child of children) {
           cache.set(child.id, child);
           ids.add(child.id);
         }
-        hit = id;
         break;
       }
     }
-    if (!hit) break;
-    if (complete) break;
-    seq += 1 + pageLength;
+    if (pageSize === 0 || complete) break;
+    seq += pageSize;
   }
   return { length: ids.size, ids };
 }
