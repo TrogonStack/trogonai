@@ -1,0 +1,26 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// The owner submitted a new capture for an active card. The card in use stays
+// usable until the replacement is tokenized. A handle, never card material.
+message PaymentCardReplacementRequested {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The opaque reference to the new capture the Card Capture Processor holds.
+  string capture_ref = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // 1 for the first replacement of the card, then one more for each. Part of the
+  // idempotency key of the replacement's outward calls.
+  uint32 replacement_number = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gte = 1
+  ];
+}

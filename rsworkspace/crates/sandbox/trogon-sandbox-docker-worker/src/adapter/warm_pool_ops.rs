@@ -196,15 +196,21 @@ impl DockerWorkerProvider {
                 let claim = self
                     .publish_warm_native(lease_id, active, digest.clone(), image_ref)
                     .await?;
-                let evicted = {
+                // Decide whether a refill is still needed while the pool lock that
+                // inserted this claim is held: another lease must not claim it in
+                // between, or a stale refill would later evict this same container.
+                let (evicted, needs_refill) = {
                     let mut pool = self.warm_pool.lock().await;
-                    pool.insert(claim)
+                    let evicted = pool.insert(claim);
+                    let needs_refill = pool.needs_refill(&digest);
+                    (evicted, needs_refill)
                 };
                 self.kill_evicted(evicted).await;
                 // The returned container covers one slot; a cold first lease
                 // leaves the rest of the digest's pool empty.
-                self.request_warm_pool_refill_if_needed(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                if needs_refill {
+                    self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
+                }
                 Ok(())
             }
             Err(e) => {
@@ -314,11 +320,32 @@ impl DockerWorkerProvider {
                 .await
             {
                 Ok(warm) => {
-                    let evicted = {
+                    // A release can fill the slot while the new container starts.
+                    // Keep the pooled container the release already returned and
+                    // dispose this unused one instead of evicting it.
+                    let admitted = {
                         let mut pool = self.warm_pool.lock().await;
-                        pool.insert(warm)
+                        if pool.needs_refill(&digest) {
+                            Ok(pool.insert(warm))
+                        } else {
+                            Err(warm)
+                        }
                     };
-                    self.kill_evicted(evicted).await;
+                    match admitted {
+                        Ok(evicted) => self.kill_evicted(evicted).await,
+                        Err(warm) => {
+                            if let Err(error) = self.dispose_pooled_native(&warm.container_id).await {
+                                warn!(
+                                    digest = %digest,
+                                    container_id = %warm.container_id,
+                                    error = %error,
+                                    "unused warm refill could not be disposed"
+                                );
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                 }
                 Err(e) => {
                     warn!(digest = %digest, error = %e, "warm pool refill stopped");

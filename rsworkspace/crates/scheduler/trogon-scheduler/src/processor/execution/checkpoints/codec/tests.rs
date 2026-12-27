@@ -8,7 +8,7 @@ use super::*;
 use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleMessage};
 
 fn record(schedule: Schedule, status: ScheduleStatus, outcome: ReconcileOutcome) -> ScheduleCheckpointRecord {
-    let schedule_id = crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap();
+    let schedule_id = crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01").unwrap();
     ScheduleCheckpointRecord {
         schedule_id,
         status,

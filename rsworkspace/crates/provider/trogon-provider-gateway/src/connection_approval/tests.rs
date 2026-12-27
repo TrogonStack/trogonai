@@ -24,6 +24,50 @@ catalog_definition_sha256 = "{}"
     )
 }
 
+fn anthropic_policy_row() -> String {
+    format!(
+        r#"
+tenant = "{}"
+person = "alice"
+project = "project-a"
+connection_id = "anthropic-main"
+binding_id = "binding-anthropic"
+secret_ref = "{}"
+served_model = "claude-sonnet-4-5-20250929"
+endpoint = "anthropic-messages"
+display_name = "Anthropic production"
+catalog_model_id = "claude-3-7-sonnet"
+catalog_version = "v1"
+catalog_definition_sha256 = "{}"
+"#,
+        KeyPair::new_account().public_key(),
+        URL_SAFE_NO_PAD.encode([255u8; 32]),
+        hex::encode(digest_for(b"catalog definition").value)
+    )
+}
+
+fn google_policy_row() -> String {
+    format!(
+        r#"
+tenant = "{}"
+person = "alice"
+project = "project-a"
+connection_id = "google-gemini-main"
+binding_id = "binding-google-gemini"
+secret_ref = "{}"
+served_model = "gemini-2.5-flash"
+endpoint = "google-gemini"
+display_name = "Google Gemini production"
+catalog_model_id = "gemini-2.5-flash"
+catalog_version = "v1"
+catalog_definition_sha256 = "{}"
+"#,
+        KeyPair::new_account().public_key(),
+        URL_SAFE_NO_PAD.encode([255u8; 32]),
+        hex::encode(digest_for(b"catalog definition").value)
+    )
+}
+
 #[test]
 fn strict_flat_policy_rejects_invalid_scope_references_and_catalog_approvals() {
     let row = policy_row();
@@ -161,7 +205,7 @@ fn substitutions_change_the_exact_approval_and_the_corresponding_registration_by
 }
 
 #[test]
-fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
+fn bedrock_requires_the_reviewed_region_protocol_and_model_catalog() {
     let row = policy_row().replace("gpt-4.1-2025-04-14", bedrock::MODEL);
     let parse = |extra: &str| toml::from_str::<Approval>(&format!("{row}{extra}"));
     assert!(parse("").unwrap().validate().is_err());
@@ -183,4 +227,98 @@ fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
     assert!(approval.command().is_err());
     approval.served_model = "gpt-4.1-2025-04-14".into();
     assert!(approval.command().is_err());
+
+    let mut invoke = parse("endpoint = 'bedrock-us-east-1-invoke-model'").unwrap();
+    let command = invoke.command().unwrap();
+    assert_eq!(
+        command.registration().configuration.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::BedrockModelInvoke)
+    );
+    invoke.served_model = "amazon.nova-lite-v1:0".into();
+    assert!(invoke.command().is_ok());
+
+    for endpoint in ["bedrock-us-east-1", "bedrock-us-east-1-invoke-model"] {
+        let mut approval = parse(&format!("endpoint = '{endpoint}'")).unwrap();
+        for model in ["amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0"] {
+            approval.served_model = model.into();
+            assert!(approval.command().is_ok(), "{endpoint} {model}");
+        }
+        approval.served_model = "us.amazon.nova-micro-v1:0".into();
+        assert!(approval.command().is_err(), "{endpoint} partitioned model");
+    }
+    for endpoint in [
+        "bedrock-us-west-2",
+        "bedrock-us-west-2-invoke-model",
+        "bedrock-eu-west-2",
+    ] {
+        assert!(parse(&format!("endpoint = '{endpoint}'")).is_err(), "{endpoint}");
+    }
+}
+
+#[test]
+fn anthropic_approval_emits_messages_and_x_api_key_static_fields() {
+    let approval: Approval = toml::from_str(&anthropic_policy_row()).unwrap();
+    approval.validate().unwrap();
+    let command = approval.command().unwrap();
+    let registration = command.registration();
+    assert_eq!(registration.profile.display_name.as_deref(), Some("Anthropic"));
+    assert_eq!(registration.configuration.provider.value, "anthropic");
+    assert_eq!(
+        registration.configuration.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::AnthropicMessages)
+    );
+    let Some(wire::provider_endpoint::Endpoint::Network(endpoint)) =
+        registration.configuration.endpoint.endpoint.as_ref()
+    else {
+        panic!("expected a network endpoint")
+    };
+    assert_eq!(endpoint.base_url, "https://api.anthropic.com");
+    let Some(wire::credential_binding_configuration::Authentication::StoredApiKey(auth)) =
+        registration.initial_binding.configuration.authentication.as_ref()
+    else {
+        panic!("expected a stored API key")
+    };
+    assert_eq!(auth.authorization.as_known(), Some(wire::AuthorizationScheme::XApiKey));
+    assert_eq!(auth.secret_ref.value, approval.secret_ref);
+}
+
+#[test]
+fn google_approval_emits_generate_content_and_x_goog_api_key_static_fields() {
+    let approval: Approval = toml::from_str(&google_policy_row()).unwrap();
+    approval.validate().unwrap();
+    let command = approval.command().unwrap();
+    let registration = command.registration();
+    assert_eq!(registration.profile.display_name.as_deref(), Some("Google Gemini"));
+    assert_eq!(registration.configuration.provider.value, "google-gemini");
+    assert_eq!(
+        registration.configuration.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::GeminiGenerateContent)
+    );
+    let Some(wire::provider_endpoint::Endpoint::Network(endpoint)) =
+        registration.configuration.endpoint.endpoint.as_ref()
+    else {
+        panic!("expected a network endpoint")
+    };
+    assert_eq!(endpoint.base_url, "https://generativelanguage.googleapis.com/v1beta");
+    let Some(wire::credential_binding_configuration::Authentication::StoredApiKey(auth)) =
+        registration.initial_binding.configuration.authentication.as_ref()
+    else {
+        panic!("expected a stored API key")
+    };
+    assert_eq!(
+        auth.authorization.as_known(),
+        Some(wire::AuthorizationScheme::XGoogApiKey)
+    );
+    assert_eq!(auth.secret_ref.value, approval.secret_ref);
+}
+
+#[test]
+fn a_google_policy_row_naming_a_moving_alias_does_not_load() {
+    let row = google_policy_row().replace(
+        "served_model = \"gemini-2.5-flash\"",
+        "served_model = \"gemini-flash-latest\"",
+    );
+    let approval: Approval = toml::from_str(&row).unwrap();
+
+    assert!(matches!(approval.validate(), Err(SettingsError::Policy)));
 }

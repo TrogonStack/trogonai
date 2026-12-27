@@ -15,12 +15,12 @@ fn position(value: u64) -> StreamPosition {
     StreamPosition::try_new(value).expect("test stream position must be non-zero")
 }
 fn command_schedule_id(id: &str) -> command_domain::ScheduleId {
-    command_domain::ScheduleId::parse(id).unwrap()
+    command_domain::ScheduleId::from_recorded(id).unwrap()
 }
 
 fn base_schedule(id: &str) -> Schedule {
     Schedule {
-        id: crate::queries::ScheduleId::parse(id).unwrap().to_string(),
+        id: crate::queries::ScheduleId::from_recorded(id).unwrap().to_string(),
         status: ScheduleEventStatus::Scheduled,
         completed: false,
         next_occurrence_at: None,
@@ -72,7 +72,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
 
     let seeded = store
         .get_schedule(GetSchedule::new(
-            crate::queries::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c12").unwrap(),
+            crate::queries::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c12").unwrap(),
         ))
         .await
         .unwrap()
@@ -85,7 +85,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         .unwrap();
     let alpha = store
         .get_schedule(GetSchedule::new(
-            crate::queries::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c11").unwrap(),
+            crate::queries::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11").unwrap(),
         ))
         .await
         .unwrap()
@@ -104,7 +104,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
     assert_eq!(
         store
             .get_schedule(GetSchedule::new(
-                crate::queries::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c11").unwrap()
+                crate::queries::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11").unwrap()
             ))
             .await
             .unwrap()
@@ -128,7 +128,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
     assert!(
         store
             .get_schedule(GetSchedule::new(
-                crate::queries::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c11").unwrap()
+                crate::queries::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11").unwrap()
             ))
             .await
             .unwrap()
@@ -333,7 +333,7 @@ async fn append_round_trips_every_schedule_kind() {
         .await
         .unwrap();
         let got = store
-            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::parse(id).unwrap()))
+            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::from_recorded(id).unwrap()))
             .await
             .unwrap()
             .unwrap();
@@ -420,7 +420,7 @@ async fn append_projects_full_lifecycle_and_reads_stream() {
     .unwrap();
 
     let completed = store
-        .get_schedule(GetSchedule::new(crate::queries::ScheduleId::parse(id).unwrap()))
+        .get_schedule(GetSchedule::new(crate::queries::ScheduleId::from_recorded(id).unwrap()))
         .await
         .unwrap()
         .unwrap();
@@ -459,7 +459,7 @@ async fn append_projects_full_lifecycle_and_reads_stream() {
     .unwrap();
     assert!(
         store
-            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::parse(id).unwrap()))
+            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::from_recorded(id).unwrap()))
             .await
             .unwrap()
             .is_none()
@@ -686,7 +686,7 @@ async fn resume_without_a_created_schedule_is_rejected() {
     assert!(matches!(error, SchedulerError::Event { .. }));
     assert!(
         store
-            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::parse(id).unwrap()))
+            .get_schedule(GetSchedule::new(crate::queries::ScheduleId::from_recorded(id).unwrap()))
             .await
             .unwrap()
             .is_none()

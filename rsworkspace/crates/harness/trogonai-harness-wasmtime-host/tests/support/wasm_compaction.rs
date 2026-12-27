@@ -382,7 +382,7 @@ impl Guest {
             return Ok(receipt);
         }
         tokio::time::timeout(
-            Duration::from_secs(30),
+            crate::support::HANG_GUARD,
             self.guest.run_concurrent(async |a| {
                 loop {
                     let receipt = agent.session().call_command_status(a, session, id.into()).await?;

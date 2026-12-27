@@ -170,7 +170,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     assert_eq!(mismatched.code, ErrorCode::InvalidArgument);
     for action in [
         json!({"setParent":{"parentIssueId":"1"}}),
-        json!({"addBlockedBy":{"blocker":"1"}}),
+        json!({"addBlockedBy":{"blockerIssueId":"1"}}),
         json!({"addRelated":{"issueId":"1"}}),
     ] {
         http.post(format!("{base}/2/relationships:change"))
@@ -185,12 +185,12 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
             board_id: board.clone(),
             issue_id: "2".into(),
             reason: api::IssueCloseReason::Duplicate.into(),
-            duplicate_of: Some("1".into()),
+            duplicate_of_issue_id: Some("1".into()),
             ..Default::default()
         })
         .await?
         .into_owned();
-    assert_eq!(closed.duplicate_of.as_deref(), Some(id));
+    assert_eq!(closed.duplicate_of_issue_id.as_deref(), Some(id));
     assert_eq!(closed.state_reason.as_deref(), Some("duplicate"));
     let active = owner
         .search_issues(serde_json::from_value(json!({
@@ -239,10 +239,10 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
         .await?
         .into_owned();
     for edges in [
-        &related.children,
-        &related.blocks,
-        &related.duplicates,
-        &related.related,
+        &related.child_issue_ids,
+        &related.blocks_issue_ids,
+        &related.duplicate_issue_ids,
+        &related.related_issue_ids,
     ] {
         assert_eq!(edges.as_slice(), std::slice::from_ref(&other.id));
     }
@@ -296,7 +296,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
         .await?
         .into_owned();
     assert_eq!(reopened.state, api::IssueState::Open);
-    assert!(reopened.duplicate_of.is_none());
+    assert!(reopened.duplicate_of_issue_id.is_none());
     assert_eq!(reopened.state_reason.as_deref(), Some("reopened"));
     Box::pin(collaboration_workflow(
         &http,

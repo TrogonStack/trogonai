@@ -58,7 +58,12 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
         ))
     }
 
-    pub(super) async fn forward(&self, parts: Parts, body: Body) -> Result<HttpResponse, StatusCode> {
+    pub(super) async fn forward(
+        &self,
+        parts: Parts,
+        body: Body,
+        decision_pin: Option<&str>,
+    ) -> Result<HttpResponse, StatusCode> {
         let auth = &self.identity;
         let (slot, target) = self.account(&parts)?;
         let permit = auth.readers.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
@@ -67,6 +72,7 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
             .await
             .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
             .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        let capture = decision_pin.map(|pin| (pin, bytes.clone()));
         let request = native_input::parse(&parts, &auth.authority, bytes)?;
         drop(parts);
         drop(permit);
@@ -87,6 +93,7 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
             return Err(StatusCode::FORBIDDEN);
         }
         let request_id = target.id;
+        let capture = capture.map(|(pin, body)| (pin, body, request.model.clone()));
         let reply = lifetime
             .run(worker.native(&auth.caller, target, request))
             .await?
@@ -95,16 +102,17 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
                 TurnError::Invalid => StatusCode::BAD_REQUEST,
                 _ => StatusCode::BAD_GATEWAY,
             })?;
-        let (status, content_type, body) = match reply {
+        let (status, content_type, body, decision) = match reply {
             NativeReply::Finite {
                 status,
                 content_type,
                 body,
-            } => (status, content_type, Body::from(body)),
+            } => (status, content_type, Body::from(body), None),
             NativeReply::Stream(stream) => (
                 StatusCode::OK,
                 HeaderValue::from_static("text/event-stream"),
                 forward_stream(stream, worker, lifetime),
+                capture.map(|(pin, body, model)| DecisionRequest::new(body, model, request_id, pin, &auth.caller)),
             ),
         };
         let mut response = (
@@ -115,6 +123,9 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
         )
             .into_response();
         if matches!(auth.standalone, Some((PersonalProtocol::Responses, _))) {
+            if let Some(decision) = decision {
+                response.extensions_mut().insert(decision);
+            }
             let invocation = crate::provider_connection::validation::session::responses_invocation_id(request_id);
             response
                 .extensions_mut()

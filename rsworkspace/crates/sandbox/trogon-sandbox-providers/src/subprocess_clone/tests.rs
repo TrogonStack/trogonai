@@ -29,6 +29,7 @@ fn spec(url: &str, auth: CloneAuth) -> Result<SandboxSpec, Box<dyn std::error::E
         artifact_sink: Arc::new(NoopArtifactSink),
         egress_policy: EgressPolicy::DenyAll,
         network_policy: None,
+        vault_binding: None,
         clone: Some(CloneCredentials {
             clone_url: url.to_string(),
             auth,

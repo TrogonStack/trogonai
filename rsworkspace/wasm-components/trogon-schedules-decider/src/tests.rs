@@ -79,12 +79,14 @@ fn create_envelope(id: &str) -> CommandEnvelope {
 fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), DecideError> {
     let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     let stream_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
-    for either_form in [id, stream_id] {
-        assert_eq!(
-            Component::stream_id(create_envelope(either_form)).map_err(DecideError::Faulted)?,
-            stream_id
-        );
-    }
+    assert_eq!(
+        Component::stream_id(create_envelope(id)).map_err(DecideError::Faulted)?,
+        stream_id
+    );
+    assert!(
+        Component::stream_id(create_envelope(stream_id)).is_err(),
+        "a stream id is not a schedule id"
+    );
     let session = Session::new(None);
     let initial = session.snapshot();
     let created = session.decide(create_envelope(id))?;

@@ -23,7 +23,8 @@ fn create_schedule(id: &str) -> CreateSchedule {
 }
 
 fn resume_job_command(id: &str) -> ResumeSchedule {
-    ResumeSchedule::new(ScheduleId::parse(id).unwrap())
+    // The verification platform's oracle, whose text is signed, passes a bare UUID here.
+    ResumeSchedule::new(ScheduleId::from_recorded(id).unwrap())
 }
 
 fn added(id: &str) -> v1::ScheduleEvent {

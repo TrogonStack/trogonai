@@ -24,6 +24,8 @@ pub enum InstaboxProviderError {
     SandboxId(#[from] SandboxIdError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
     #[error("lease already active or worker full")]
     Capacity,
     #[error("lease is not held by this worker")]

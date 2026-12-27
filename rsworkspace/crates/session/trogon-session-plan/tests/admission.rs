@@ -26,6 +26,7 @@ use trogon_session_store::{
     SessionStreamProfile, SessionSubjectResolver,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
+use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
 #[derive(Clone)]
 struct FixtureLease {
@@ -37,6 +38,7 @@ struct FixtureLease {
     execution: agent::ConfigurationContractRef,
     effective: agent::NativeConfiguration,
     implementation: agent::AgentImplementation,
+    primary_protocol: ProviderProtocol,
     configuration_readable: bool,
     enforce_deadline: bool,
 }
@@ -195,6 +197,7 @@ fn fixture_material() -> (FixtureLease, session::CreateSession, tokio::sync::wat
         execution: plan.execution_contract.as_option().unwrap().clone(),
         effective: plan.effective_runtime_configuration.as_option().unwrap().clone(),
         implementation: plan.implementation.as_option().unwrap().clone(),
+        primary_protocol: ProviderProtocol::OpenaiResponses,
         configuration_readable: true,
         enforce_deadline: true,
     };

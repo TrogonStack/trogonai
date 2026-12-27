@@ -194,16 +194,10 @@ async fn signed_model_requests_require_live_person_delegation_and_each_exact_pat
                 acceptance,
             )
             .unwrap();
-        let mut revalidate = RevalidationRequest::for_test(
-            TENANT.into(),
-            grant.clone(),
-            claimed.invocation_id().clone(),
-            binding.binding_id().clone(),
-            1,
-        )
-        .with_workload_use(invocation.workload_use())
-        .with_request_facts(Some(HttpRequestFacts::new("POST", signed.url())));
-        revalidate.model_grant_revision = binding.model_grant_revision();
+        let mut revalidate = RevalidationRequest::new(TENANT.into(), claimed.invocation_id().clone(), binding)
+            .with_workload_use(invocation.workload_use())
+            .with_request_facts(Some(HttpRequestFacts::new("POST", signed.url())));
+        assert_eq!(revalidate.model_grant_revision, binding.model_grant_revision());
         live.revalidate(revalidate.clone()).await.unwrap();
         let other = if path == MESSAGES { COUNT } else { MESSAGES };
         for denied in [

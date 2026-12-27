@@ -22,6 +22,7 @@ export const providerKindSchema = z.enum([
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
+  'wasmkernel',
   'darwin_vm',
   'kube_virt',
   'azure_container_apps',
@@ -321,6 +322,12 @@ export const guestTargetSchema = z
 
 export type GuestTarget = z.infer<typeof guestTargetSchema>;
 
+/** Owner-controlled runtime credential destinations on a lease. */
+export interface VaultBinding {
+  session_id: string;
+  inject_hosts: string[];
+}
+
 export interface SandboxSpec {
   platform?: { guest?: GuestTarget } & Record<string, unknown>;
   image: SandboxImage;
@@ -341,6 +348,7 @@ export interface SandboxSpec {
   exposed_ports?: number[];
   /** Credentials masked or withheld from the sandbox. Up to 64. */
   secret_bindings?: SecretBinding[];
+  vault_binding?: VaultBinding;
   working_dir?: string;
   user?: string;
   privileged?: boolean;

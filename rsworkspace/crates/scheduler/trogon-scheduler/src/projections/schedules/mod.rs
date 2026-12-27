@@ -247,7 +247,8 @@ fn validate_event_payload_schedule_id(
     let Some(schedule_id) = event_schedule_id(event) else {
         return Ok(());
     };
-    if schedule_id == stream_id || ScheduleId::parse(schedule_id).is_ok_and(|id| id.storage_key() == stream_id) {
+    if schedule_id == stream_id || ScheduleId::from_recorded(schedule_id).is_ok_and(|id| id.storage_key() == stream_id)
+    {
         Ok(())
     } else {
         Err(ScheduleTransitionError::MismatchedEventScheduleId {
@@ -261,7 +262,7 @@ fn validate_event_payload_schedule_id(
 /// their resource type name the schedule by its bare UUID.
 pub(crate) fn event_names_schedule(event: &v1::ScheduleEvent, schedule_id: &ScheduleId) -> bool {
     event_schedule_id(event)
-        .and_then(|raw| ScheduleId::parse(raw).ok())
+        .and_then(|raw| ScheduleId::from_recorded(raw).ok())
         .is_some_and(|named| named == *schedule_id)
 }
 
@@ -704,7 +705,7 @@ pub(crate) fn schedule_id_from_event_subject(subject: &str) -> Result<ScheduleId
             std::io::Error::other(subject.to_string()),
         ));
     }
-    ScheduleId::parse(token)
+    ScheduleId::from_recorded(token)
         .map_err(|source| SchedulerError::event_source("schedule event subject has an invalid schedule id", source))
 }
 

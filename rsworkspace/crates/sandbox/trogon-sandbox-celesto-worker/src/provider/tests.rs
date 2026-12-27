@@ -48,7 +48,7 @@ fn provider_with(server: &MockServer, path: &Path, max_leases: u32, key: &str) -
     )
 }
 
-fn provider(server: &MockServer, path: &Path) -> anyhow::Result<Provider> {
+pub(super) fn provider(server: &MockServer, path: &Path) -> anyhow::Result<Provider> {
     provider_with(server, path, 1, "test-credential")
 }
 
@@ -77,7 +77,7 @@ fn dispatch_for(provider: &Provider, lease_id: &str, attempt_id: &str) -> anyhow
     }))?)
 }
 
-fn dispatch(provider: &Provider) -> anyhow::Result<ProviderDispatchPayload> {
+pub(super) fn dispatch(provider: &Provider) -> anyhow::Result<ProviderDispatchPayload> {
     dispatch_for(provider, "lease-celesto", "attempt-celesto")
 }
 

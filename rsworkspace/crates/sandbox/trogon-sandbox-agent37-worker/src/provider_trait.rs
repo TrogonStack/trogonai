@@ -3,6 +3,7 @@ use trogon_sandbox_contract::{LeaseId, LeaseRequest, ProviderKind, ProviderLease
 use trogon_sandbox_protocol::{Provider, ProviderError};
 
 use crate::Agent37Provider;
+use crate::Agent37ProviderError;
 
 #[async_trait]
 impl Provider for Agent37Provider {
@@ -13,7 +14,12 @@ impl Provider for Agent37Provider {
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         self.lease_inner(request, lease_id, None)
             .await
-            .map_err(ProviderError::backend)
+            .map_err(|error| match error {
+                Agent37ProviderError::VaultBindingUnsupported(refused) => {
+                    ProviderError::VaultBindingUnsupported(refused)
+                }
+                other => ProviderError::backend(other),
+            })
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {

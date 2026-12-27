@@ -10,8 +10,9 @@ and SDK behavior across languages.
 ### Durable actor recovery
 
 The [mixed-language crash test](interop.md#durable-actors) verifies accepted
-calls, checkpoint recovery and FIFO across worker replacement using both
-transports and all four SDKs. Run it separately with `--actors-only`.
+calls, checkpoint recovery and FIFO across worker replacement. It also
+checks child wake-up, steering and queue inspection using both transports
+and all four SDKs. Run it separately with `--actors-only`.
 
 ### [object_fingerprints.json](object_fingerprints.json)
 

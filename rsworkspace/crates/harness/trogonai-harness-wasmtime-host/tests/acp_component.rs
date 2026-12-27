@@ -110,7 +110,7 @@ async fn built_core_without_workspace_metadata_persists_in_the_default_store_sco
         control.close();
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(Duration::from_secs(30), async { tokio::try_join!(run, client) })
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, client) })
         .await
         .map_err(|error| {
             anyhow::anyhow!(
@@ -561,7 +561,7 @@ async fn built_core_cancels_a_pending_provider_stream() -> anyhow::Result<()> {
             .expect("session id")
             .to_owned();
         control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":"wait"}]}}));
-        tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while backend.stream_calls.load(Ordering::SeqCst) == 0 {
                 control.send(serde_json::json!({"jsonrpc":"2.0","method":"test/tick"}));
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -892,7 +892,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
         wait_for_output(&output, |frames| has_response(frames, "mode")).await?;
         control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":"Run the workspace control, then request the unavailable persistent shell."}]}}));
         let mut answered = Vec::new();
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             loop {
                 let frames = parse_output(&output)?;
                 let pending: Vec<_> = frames.iter().filter(|frame| {
@@ -927,7 +927,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
         control.close();
         Ok::<(), anyhow::Error>(())
     };
-    let (run, client) = tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(run, client) })
+    let (run, client) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, client) })
         .await
         .map_err(|_| {
             anyhow::anyhow!(
@@ -1294,7 +1294,7 @@ async fn file_search_built_core_records_absent_search_with_an_approved_native_re
         wait_for_output(&output, |frames| has_response(frames, "mode")).await?;
         control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session,"prompt":[{"type":"text","text":"Read the approved control, then request the unavailable file searches."}]}}));
         let mut answered = Vec::new();
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             loop {
                 let frames = parse_output(&output)?;
                 let pending: Vec<_> = frames.iter().filter(|frame| frame["method"] == "session/request_permission" && !answered.contains(&frame["id"])).cloned().collect();
@@ -1314,7 +1314,7 @@ async fn file_search_built_core_records_absent_search_with_an_approved_native_re
         assert_eq!(answered.len(), 1, "the imported read is approved once");
         Ok::<_, anyhow::Error>(())
     };
-    let (run, client) = tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(run, client) })
+    let (run, client) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, client) })
         .await
         .map_err(|_| anyhow::anyhow!("core file-search lifecycle did not settle"))?;
     client?;
@@ -1366,7 +1366,7 @@ async fn file_search_built_embed_records_absent_search_with_an_approved_native_r
     let backend = Arc::new(ScenarioBackend::with_scenario(Scenario::FileReadThenUnsupportedSearch));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let state = fixture.state(calls.clone(), backend.clone()).await;
-    tokio::time::timeout(Duration::from_secs(60), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         let mut store = store(&engine, state);
         let linker = trogonai_harness_wasmtime_host::embed_linker(&engine)?;
         let instance =
@@ -1402,7 +1402,7 @@ async fn file_search_built_embed_records_absent_search_with_an_approved_native_r
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         stream.pipe(&mut store, FileSearchForward(send))?;
         let events = tokio::time::timeout(
-            Duration::from_secs(30),
+            support::HANG_GUARD,
             store.run_concurrent(async |accessor| {
                 let mut events = Vec::new();
                 let mut answered = false;
@@ -1527,7 +1527,7 @@ async fn built_core_matches_native_instruction_text_and_later_targets() -> anyho
         control.send(serde_json::json!({"jsonrpc":"2.0","id":"mode","method":"session/set_mode","params":{"sessionId":session_id,"modeId":"ask"}}));
         wait_for_output(&output, |frames| has_response(frames, "mode")).await?;
         control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":"edit src"}]}}));
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             let mut answered: Vec<serde_json::Value> = Vec::new();
             loop {
                 if let Ok(frames) = parse_output(&output) {
@@ -1915,7 +1915,7 @@ async fn wait_for_output(
     output: &MemoryOutputPipe,
     ready: impl Fn(&[serde_json::Value]) -> bool,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             let frames = parse_output(output)?;
             if ready(&frames) {
@@ -1953,7 +1953,7 @@ async fn drive_until_output(
     output: &MemoryOutputPipe,
     ready: impl Fn(&[serde_json::Value]) -> bool,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             let frames = parse_output(output)?;
             if ready(&frames) {
@@ -2492,7 +2492,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
                 })
                 .await??;
             tokio::time::timeout(
-                Duration::from_secs(90),
+                support::HANG_GUARD,
                 guest.run_concurrent(async |a| {
                     loop {
                         let result = agent.session().call_command_status(a, resource, "image".into()).await?;
@@ -2553,7 +2553,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
                 serde_json::json!([{"type":"text","text":"describe PNG"},{"type":"image","mimeType":"image/png","data":png}])
             };
             control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session,"prompt":prompt}}));
-            let frames = tokio::time::timeout(Duration::from_secs(60), async {
+            let frames = tokio::time::timeout(support::HANG_GUARD, async {
                 loop {
                     let frames = parse_output(&output)?;
                     if has_response(&frames, "prompt") {
@@ -2569,7 +2569,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
             control.close();
             Ok::<_, anyhow::Error>(())
         };
-        tokio::time::timeout(Duration::from_secs(180), async { tokio::try_join!(run, client) }).await??;
+        tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, client) }).await??;
         assert!(weak_backend.upgrade().is_none());
         assert!(weak_provider.upgrade().is_none());
         let requests = requests.lock().unwrap();
@@ -2742,7 +2742,7 @@ async fn core_native_child_with_fragment(action: &str, fragmented: bool) -> anyh
         }
         let mut approvals = 0;
         let mut answered = Vec::new();
-        let frames = tokio::time::timeout(Duration::from_secs(20), async {
+        let frames = tokio::time::timeout(support::HANG_GUARD, async {
             loop {
                 let frames = parse_output(&output)?;
                 for permission in frames.iter().filter(|f| f["method"] == "session/request_permission") {
@@ -2792,7 +2792,7 @@ async fn core_native_child_with_fragment(action: &str, fragmented: bool) -> anyh
         control.close();
         Ok::<_, anyhow::Error>(())
     };
-    tokio::time::timeout(Duration::from_secs(30), async { tokio::try_join!(run, client) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, client) }).await??;
     assert_eq!(
         calls.load(Ordering::SeqCst),
         if action == "plain" {

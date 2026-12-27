@@ -453,6 +453,7 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::Virtax
                 | trogon_sandbox_contract::ProviderKind::DockerSandboxes
                 | trogon_sandbox_contract::ProviderKind::Wasmcloud
+                | trogon_sandbox_contract::ProviderKind::Wasmkernel
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)

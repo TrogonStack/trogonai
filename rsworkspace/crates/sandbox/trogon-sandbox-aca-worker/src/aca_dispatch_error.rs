@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::SandboxIdError;
-use trogon_sandbox_protocol::{AttemptLedgerError, GuestUnsupportedError, PrivilegedUnsupportedError};
+use trogon_sandbox_protocol::{
+    AttemptLedgerError, GuestUnsupportedError, PrivilegedUnsupportedError, VaultBindingUnsupportedError,
+};
 
 use crate::{AcaError, WorkerBindingError};
 
@@ -26,6 +28,8 @@ pub enum AcaDispatchError {
     Refused(#[from] PrivilegedUnsupportedError),
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] VaultBindingUnsupportedError),
     #[error(transparent)]
     SandboxId(#[from] SandboxIdError),
     #[error(transparent)]

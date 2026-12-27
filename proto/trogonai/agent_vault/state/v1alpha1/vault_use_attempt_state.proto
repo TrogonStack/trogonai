@@ -1,0 +1,36 @@
+edition = "2024";
+
+package trogonai.agent_vault.state.v1alpha1;
+
+import "trogonai/agent_vault/state/v1alpha1/vault_use_attempt_status.proto";
+import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/money.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/session_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto";
+
+// The folded state of one VaultUseAttempt stream. An unset attempt_id means the
+// attempt never started.
+message VaultUseAttemptState {
+  trogonai.agent_vault.types.v1alpha1.AttemptId attempt_id = 1;
+  trogonai.agent_vault.types.v1alpha1.GrantId grant_id = 2;
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 3;
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 4;
+  trogonai.agent_vault.types.v1alpha1.AgentId agent_id = 5;
+  trogonai.agent_vault.types.v1alpha1.SessionId session_id = 6;
+  trogonai.agent_vault.types.v1alpha1.VaultUseKind use_kind = 7;
+  VaultUseAttemptStatus status = 8;
+  // The amount of a card charge; unset for every other use.
+  trogonai.agent_vault.types.v1alpha1.Money charge = 9;
+  // The claim number of the latest dispatch; unset until the attempt is claimed.
+  uint32 claim_number = 10;
+  // The processor instance that holds the latest claim.
+  string dispatch_id = 11;
+  // The origin the request named; unset when it named none.
+  string origin = 12;
+  // Whether the request asked for the filled form to be submitted.
+  bool submit = 13;
+}
