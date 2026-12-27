@@ -18,6 +18,10 @@ The [invocation policy](./invocation-policy.md) proposes how permissions
 combine. [Authorized discovery](./authorized-discovery.md) applies those
 checks to listings, search and pagination.
 
+[Runtime guardrails](./runtime-guardrails.md) cover which provider results
+may reach an agent. [Invocation audit](./invocation-audit.md) explains how
+to investigate a missing result without repeating an action.
+
 ## Method
 
 Each dossier quotes its primary source, dates the retrieval, and marks every
