@@ -13,6 +13,7 @@ anyhow.workspace = true
 async-nats = { workspace = true, features = ["jetstream"] }
 axum.workspace = true
 buffa.workspace = true
+cap-std.workspace = true
 chrono.workspace = true
 clap = { workspace = true, features = ["derive"] }
 connectrpc = { workspace = true, features = ["server", "axum"] }
@@ -23,7 +24,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process", "io-util"] }
 trogon-dashboard-auth.workspace = true
 trogon-github-workflows = { path = "../../connector/trogon-github-workflows" }
 trogon-nats.workspace = true
@@ -31,13 +32,19 @@ trogon-std.workspace = true
 trogon-workflows = { path = "../trogon-workflows" }
 ulid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+
 [build-dependencies]
 connectrpc-build.workspace = true
 
 [dev-dependencies]
 a2a-auth-callout.workspace = true
 base64.workspace = true
+hmac.workspace = true
 jsonwebtoken.workspace = true
+reqwest.workspace = true
+trogon-nats = { workspace = true, features = ["test-support"] }
 rand_core.workspace = true
 rsa.workspace = true
 tower = { workspace = true, features = ["util"] }

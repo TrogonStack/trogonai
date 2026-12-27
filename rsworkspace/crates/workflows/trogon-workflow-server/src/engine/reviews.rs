@@ -4,7 +4,6 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::params;
 use serde::Deserialize;
 use trogon_github_workflows::{GitHub, Review, ReviewDecision, ReviewStatus, draft_sha256};
-use trogon_workflows::activation::Connector;
 
 use super::Engine;
 use crate::catalog::{self, Job, Trigger};
@@ -21,12 +20,12 @@ pub struct GitHubSettings {
 }
 
 pub(super) struct Reviews {
-    client: Arc<GitHub>,
-    workflow: String,
+    pub(super) client: Arc<GitHub>,
+    pub(super) workflow: Option<String>,
 }
 
 impl GitHubSettings {
-    pub(super) fn connect(self) -> Result<(Arc<dyn Connector + Send + Sync>, Option<Reviews>)> {
+    pub(super) fn connect(self) -> Result<Reviews> {
         ensure!(self.token_file.is_absolute(), "expected absolute token file path");
         let client = Arc::new(GitHub::new(
             &self.repository,
@@ -34,17 +33,19 @@ impl GitHubSettings {
             self.allow_fork_approval,
             self.token_file,
         )?);
-        let reviews = self.review_workflow.map(|workflow| Reviews {
-            client: client.clone(),
-            workflow,
-        });
-        Ok((client, reviews))
+        Ok(Reviews {
+            client,
+            workflow: self.review_workflow,
+        })
     }
 }
 
 impl Engine {
     pub(super) fn completion(&self, job: &Job, output: &str) -> Result<(&'static str, String)> {
-        if self.reviews.as_ref().is_some_and(|r| r.workflow == job.plan.name)
+        if self
+            .reviews
+            .as_ref()
+            .is_some_and(|r| r.workflow.as_ref() == Some(&job.plan.name))
             && let Trigger::Delivery(event) = &job.trigger
             && !output.trim().is_empty()
         {
@@ -69,7 +70,10 @@ impl Engine {
 
     pub(super) fn publish(&self, job: &Job, accepted: bool) -> Result<()> {
         let reviews = self.reviews.as_ref().context("publication disabled")?;
-        ensure!(reviews.workflow == job.plan.name, "not a review workflow");
+        ensure!(
+            reviews.workflow.as_ref() == Some(&job.plan.name),
+            "not a review workflow"
+        );
         let event = self.journal.completed_event(&job.id)?;
         let draft = self.journal.output(&job.id)?.context("missing draft")?;
         let stored = self.catalog.read(&job.id)?;
@@ -91,7 +95,27 @@ impl Engine {
         let path = self.catalog.home.join("reviews.sqlite");
         let status = if accepted {
             reviews.client.decide_review(&path, review, ReviewDecision::Approve)?;
-            reviews.client.decide_review(&path, review, ReviewDecision::Publish)?
+            match reviews.client.decide_review(&path, review, ReviewDecision::Publish) {
+                Ok(result) => result,
+                Err(error) => {
+                    if reviews.client.review_status(&path, review)? != Some(ReviewStatus::Approved) {
+                        return Err(error);
+                    }
+                    let (_, subject) = self.completion(job, &draft)?;
+                    let mut db = self.catalog.lock()?;
+                    let tx = db.transaction()?;
+                    let version = catalog::revision();
+                    tx.execute(
+                        "UPDATE jobs SET status='publication',subject=?2,decision=?3,
+                         error='No review was sent. Check the current head and repository access before approving again.'
+                         WHERE id=?1",
+                        params![job.id, subject, version],
+                    )?;
+                    catalog::audit(&tx, "worker", "publication_blocked", &job.id, &version)?;
+                    tx.commit()?;
+                    return Ok(());
+                }
+            }
         } else {
             reviews.client.decide_review(&path, review, ReviewDecision::Reject)?
         };

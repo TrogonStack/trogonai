@@ -4,7 +4,8 @@
 The runner accepts normalized events from any authenticated producer. A
 connector can also decode native deliveries and supply additional context.
 See the [GitHub connector](../../connector/trogon-github-workflows/README.md)
-for a working example.
+for a working example. For the Console, saved Sessions and automatic watch
+polling, use the [managed server](../trogon-workflow-server/README.md).
 
 ## Try a recipe
 

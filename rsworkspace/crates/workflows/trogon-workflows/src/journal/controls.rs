@@ -170,6 +170,15 @@ impl Journal {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn watch_expired(&self, run_id: &str, occurrence: &str, revision: &str) -> Result<bool> {
+        Ok(self.lock()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM interactions WHERE run=?1 AND occurrence=?2
+             AND revision=?3 AND deadline<=unixepoch() AND response IS NULL)",
+            params![run_id, occurrence, revision],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn inspect(&self, run_id: &str) -> Result<RunState> {
         let mut connection = self.lock()?;
         let db = connection.transaction()?;

@@ -25,3 +25,13 @@ CREATE TABLE IF NOT EXISTS deliveries (
     PRIMARY KEY(source, delivery)
 );
 UPDATE jobs SET status='queued' WHERE status='running';
+CREATE TABLE IF NOT EXISTS polls (
+    run TEXT REFERENCES jobs(id), occurrence TEXT NOT NULL, revision TEXT NOT NULL,
+    handler TEXT NOT NULL, config TEXT NOT NULL, due INTEGER NOT NULL,
+    PRIMARY KEY(run, occurrence)
+);
+CREATE INDEX IF NOT EXISTS poll_deadlines ON polls(due);
+CREATE TABLE IF NOT EXISTS cursors (
+    run TEXT REFERENCES jobs(id), watch TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY(run, watch)
+);

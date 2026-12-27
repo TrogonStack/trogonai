@@ -134,6 +134,7 @@ it('checks inputs, retries a manual start with one request ID and opens run deta
 it.each([
   ['running', 'Pause', 'pause'],
   ['paused', 'Resume', 'resume'],
+  ['failed', 'Resume', 'resume'],
   ['approval', 'Approve', 'approve'],
   ['approval', 'Reject', 'reject'],
   ['publication', 'Approve and publish', 'publish'],

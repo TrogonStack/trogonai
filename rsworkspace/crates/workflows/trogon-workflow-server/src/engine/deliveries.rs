@@ -1,10 +1,14 @@
 use super::{Engine, controls};
 use crate::catalog::{self, Trigger, Work, digest};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
-use trogon_workflows::{activation::Event, journal::InteractionKind, recipe::Recipe};
+use trogon_workflows::{
+    activation::{ContextRejected, Event},
+    journal::InteractionKind,
+    recipe::Recipe,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,14 +16,18 @@ struct Signal {
     run_id: String,
     occurrence: String,
     revision: String,
-    #[serde(flatten)]
-    activity: Activity,
+    outcome: String,
+    payload: Value,
 }
 
 #[derive(Deserialize, serde::Serialize)]
 struct Activity {
     outcome: String,
     payload: Value,
+}
+
+fn invalid(reason: &'static str) -> anyhow::Error {
+    anyhow::Error::msg(ContextRejected(reason))
 }
 
 impl Engine {
@@ -35,7 +43,7 @@ impl Engine {
             )
             .optional()?;
         if let Some(saved) = saved {
-            ensure!(saved == fingerprint, "conflicting event");
+            ensure!(saved == fingerprint, invalid("conflicting event"));
             return Ok(());
         }
         db.execute(
@@ -44,40 +52,57 @@ impl Engine {
         )?;
         let producer = format!("event:{}", event.source);
         if let Some(handler) = event.source.strip_prefix("watch.") {
-            ensure!(event.approval.is_none(), "watch signals cannot bypass approval");
-            let signal: Signal = serde_json::from_value(event.payload)?;
             ensure!(
-                matches!(signal.activity.outcome.as_str(), "new-activity" | "terminal-state"),
-                "invalid watch outcome"
+                event.approval.is_none(),
+                invalid("watch signals cannot bypass approval")
             );
-            let run = catalog::get(&db, &signal.run_id)?;
-            ensure!(run.status == "waiting", "run is not waiting");
-            let state = self.journal.inspect(&run.id)?;
+            let signal: Signal = serde_json::from_value(event.payload).map_err(|_| invalid("malformed signal"))?;
+            ensure!(
+                matches!(signal.outcome.as_str(), "new-activity" | "terminal-state")
+                    && serde_json::to_vec(&signal.payload)?.len() <= 1_048_576,
+                invalid("invalid watch activity")
+            );
+            let (status, decision): (String, String) = db
+                .query_row(
+                    "SELECT status,decision FROM jobs WHERE id=?1",
+                    [&signal.run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| invalid("unknown run"))?;
+            ensure!(
+                matches!(status.as_str(), "waiting" | "approval"),
+                invalid("run is not waiting")
+            );
+            let state = self.journal.inspect(&signal.run_id)?;
             let item = state
                 .pending
                 .iter()
                 .find(|i| i.occurrence == signal.occurrence && i.revision == signal.revision)
-                .context("stale signal")?;
+                .ok_or_else(|| invalid("stale signal"))?;
             ensure!(
                 matches!(&item.kind,InteractionKind::Watch{handler:expected,..} if expected==handler),
-                "wrong handler"
+                invalid("wrong handler")
             );
             let event = Event {
                 source: handler.into(),
                 id: event.id,
-                payload: serde_json::to_value(signal.activity)?,
+                payload: serde_json::to_value(Activity {
+                    outcome: signal.outcome,
+                    payload: signal.payload,
+                })?,
                 approval: None,
             };
             controls::queue(
                 &db,
-                &run.id,
+                &signal.run_id,
                 &Work::Signal {
                     occurrence: signal.occurrence,
                     revision: signal.revision,
                     event,
                 },
             )?;
-            catalog::audit(&db, &producer, "signal", &run.id, &run.decision_revision)?;
+            catalog::audit(&db, &producer, "signal", &signal.run_id, &decision)?;
         } else {
             let mut query = db.prepare("SELECT version,plan FROM definitions WHERE enabled=1")?;
             let mut rows = query.query([])?;

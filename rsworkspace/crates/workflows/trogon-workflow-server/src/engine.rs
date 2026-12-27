@@ -7,7 +7,9 @@ use trogon_workflows::{
     host::Host,
     journal::Journal,
 };
+mod polling;
 mod reviews;
+pub use polling::Commands;
 pub use reviews::GitHubSettings;
 
 pub struct Engine {
@@ -16,6 +18,7 @@ pub struct Engine {
     reviews: Option<reviews::Reviews>,
     journal: Journal,
     binary: PathBuf,
+    commands: Commands,
 }
 
 impl Engine {
@@ -26,12 +29,19 @@ impl Engine {
         binary: PathBuf,
         github: Option<GitHubSettings>,
     ) -> Result<Self> {
-        let (connector, reviews) = match github {
-            Some(settings) => settings.connect()?,
-            None => (Arc::new(Envelope) as Arc<dyn Connector + Send + Sync>, None),
+        let reviews = github.map(GitHubSettings::connect).transpose()?;
+        let connector: Arc<dyn Connector + Send + Sync> = match &reviews {
+            Some(github) => github.client.clone(),
+            None => Arc::new(Envelope),
         };
-        let catalog = Catalog::open(root, tenant, host, connector.identity())?;
+        let identity = serde_json::to_value((
+            connector.identity(),
+            reviews.as_ref().and_then(|r| r.workflow.as_ref()),
+            &binary,
+        ))?;
+        let catalog = Catalog::open(root, tenant, host, identity)?;
         std::fs::create_dir_all(catalog.home.join("agent"))?;
+        std::fs::create_dir_all(catalog.home.join("watch"))?;
         let journal = Journal::open(&catalog.home.join("runs.sqlite"))?;
         Ok(Self {
             catalog,
@@ -39,6 +49,7 @@ impl Engine {
             reviews,
             journal,
             binary,
+            commands: Commands::default(),
         })
     }
 }
@@ -63,7 +74,30 @@ impl Engine {
             return Ok(false);
         };
         if self.execute(&job).is_err() {
-            self.catalog.lock()?.execute("UPDATE jobs SET status='failed',decision=?2,error='Execution failed. Check the worker profile and reconcile uncertain sessions before resuming.' WHERE id=?1",params![job.id,catalog::revision()])?;
+            let (revision, message) = if matches!(job.work, Work::Publish(_)) {
+                (
+                    String::new(),
+                    "Review decision failed. Check the durable receipt and GitHub before taking further action.",
+                )
+            } else if job.profile != self.catalog.profile {
+                (
+                    catalog::revision(),
+                    "Restore the original execution profile before resuming.",
+                )
+            } else {
+                (
+                    catalog::revision(),
+                    "Execution failed. Check the worker configuration and reconcile uncertain sessions before resuming.",
+                )
+            };
+            let mut db = self.catalog.lock()?;
+            let tx = db.transaction()?;
+            tx.execute(
+                "UPDATE jobs SET status='failed',decision=?2,error=?3 WHERE id=?1",
+                params![job.id, revision, message],
+            )?;
+            catalog::audit(&tx, "worker", "failed", &job.id, &revision)?;
+            tx.commit()?;
         }
         Ok(true)
     }
@@ -132,7 +166,13 @@ impl Engine {
                         occurrence,
                         revision,
                         event,
-                    } => self.journal.signal(&job.id, occurrence, revision, event)?,
+                    } => {
+                        if let Err(error) = self.journal.signal(&job.id, occurrence, revision, event)
+                            && !self.journal.watch_expired(&job.id, occurrence, revision)?
+                        {
+                            return Err(error);
+                        }
+                    }
                     _ => {}
                 }
                 self.journal.rerun(&job.id, &job.plan, &job.profile, &sessions)?
@@ -183,6 +223,7 @@ impl Engine {
                 serde_json::to_string(&Work::Continue)?
             ],
         )?;
+        self.schedule(&tx, &job.id, &state.pending)?;
         catalog::audit(&tx, "worker", status, &job.id, &revision)?;
         tx.commit()?;
         Ok(())

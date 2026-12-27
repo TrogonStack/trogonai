@@ -1,3 +1,5 @@
+mod gateway;
+
 use super::{Engine, GitHubSettings};
 use crate::api::{ControlRunRequest, Run, SaveWorkflowRequest, StartRunRequest, Workflow};
 use anyhow::Result;
@@ -189,11 +191,19 @@ fn watch_signal_targets_one_pending_occurrence_and_is_idempotent() -> Result<()>
                 source: "watch.github-pr".into(),
                 ..event.clone()
             })
-            .is_err()
+            .unwrap_err()
+            .is::<trogon_workflows::activation::ContextRejected>()
     );
     engine.deliver(event.clone())?;
     engine.tick()?;
-    engine.deliver(event)?;
+    engine.deliver(event.clone())?;
+    let stale = engine
+        .deliver(Event {
+            id: "late-delivery".into(),
+            ..event
+        })
+        .unwrap_err();
+    assert!(stale.is::<trogon_workflows::activation::ContextRejected>());
     assert!(!engine.tick()?);
     let result = engine.catalog.read(&run.id)?;
     assert_eq!(result.status, "completed");
@@ -226,7 +236,11 @@ steps:
         &json!({"repository":{"id":42,"full_name":"example/demo"},"number":9,"action":"opened","pull_request":{"base":{"sha":"a".repeat(40),"repo":{"id":42}},"head":{"sha":"b".repeat(40),"repo":{"id":58}}}}),
     )?;
     let event = engine.connector.decode("fork", &Default::default(), &body)?.unwrap();
-    engine.deliver(event.clone())?;
+    if let Ok(binary) = SystemEnv.var("TROGON_WORKFLOW_TEST_GATEWAY") {
+        gateway::deliver(&binary, &engine, &body).await?;
+    } else {
+        engine.deliver(event.clone())?;
+    }
     engine.tick()?;
     let run = engine.catalog.history("")?.remove(0);
     assert_eq!(run.status, "approval");
@@ -244,7 +258,17 @@ steps:
     }
     assert!(draft.subject.contains(&"b".repeat(40)));
     assert!(control(&engine, &run, "publish").is_err());
-    control(&engine, &draft, "reject")?;
+    // The fixture has no token file, so preflight fails before any network call.
+    control(&engine, &draft, "publish")?;
+    let copy = engine.clone();
+    tokio::task::spawn_blocking(move || copy.tick()).await??;
+    let blocked = engine.catalog.read(&run.id)?;
+    assert_eq!(blocked.status, "publication");
+    assert_eq!(blocked.subject, draft.subject);
+    assert!(blocked.error.contains("No review was sent"));
+    assert!(control(&engine, &draft, "publish").is_err());
+    assert!(control(&engine, &blocked, "resume").is_err());
+    control(&engine, &blocked, "reject")?;
     engine.tick()?;
     engine.deliver(event)?;
     assert_eq!(engine.catalog.read(&run.id)?.status, "rejected");
@@ -273,5 +297,111 @@ async fn configure_loopback(engine: &Engine) -> Result<()> {
         )?,
     )?;
     fs::set_permissions(settings, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn registered_command_keeps_idle_cursor_across_restart_and_never_runs_recipe_text() -> Result<()> {
+    let root = tempdir()?;
+    let program = root.path().join("watcher");
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+set -eu
+data=$(/bin/cat)
+case "$data" in
+  *'"command":'*) exit 1 ;;
+  *'"cursor":null'*) printf '{"outcome":"idle","cursor":"previous"}' ;;
+  *'"cursor":"previous"'*) printf '{"outcome":"terminal-state","cursor":"done","payload":"settled"}' ;;
+  *) exit 1 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+    let open = || {
+        worker(root.path(), "alpha", None)?.with_commands(super::Commands::from([(
+            "observe".into(),
+            vec![program.display().to_string()],
+        )]))
+    };
+    let engine = open()?;
+    let workflow = save(
+        &engine,
+        r#"steps:
+  - {type: watch, id: poll, handler: command, config: {command: observe, pollIntervalSec: 10}}
+"#,
+        "",
+        false,
+    )?;
+    let run = start(&engine, &workflow)?;
+    assert!(engine.tick()?);
+    assert!(engine.poll_once().await?);
+    assert!(!engine.poll_once().await?);
+    assert_eq!(engine.catalog.read(&run.id)?.status, "waiting");
+    drop(engine);
+    let engine = open()?;
+    engine.catalog.lock()?.execute("UPDATE polls SET due=unixepoch()", [])?;
+    assert!(engine.poll_once().await?);
+    assert!(engine.tick()?);
+    let result = engine.catalog.read(&run.id)?;
+    assert_eq!(result.output, "settled");
+    assert_eq!(result.status, "completed");
+    assert!(result.steps.is_empty());
+    Ok(())
+}
+
+#[test]
+fn profile_changes_block_already_queued_dispatch() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        "steps: [{type: step, id: task, agent: reviewer, prompt: Check}]",
+        "",
+        false,
+    )?;
+    let run = start(&engine, &workflow)?;
+    drop(engine);
+    let other = Engine::open(
+        root.path(),
+        "alpha",
+        serde_json::from_value(json!({"reviewer":{"system":"Changed","model":"wire/model"}}))?,
+        root.path().join("fixture-agent"),
+        None,
+    )?;
+    assert!(other.tick()?);
+    assert_eq!(other.catalog.read(&run.id)?.status, "failed");
+    assert!(!other.catalog.home.join("agent/calls").exists());
+    Ok(())
+}
+
+#[test]
+fn signal_queued_before_idle_deadline_cannot_override_timeout_on_dispatch() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    let workflow = save(
+        &engine,
+        r#"steps:
+  - {type: watch, id: build, handler: command, idleTimeoutSec: 60, config: {command: external}}
+"#,
+        "",
+        false,
+    )?;
+    let run = start(&engine, &workflow)?;
+    engine.tick()?;
+    let pending = engine.journal.inspect(&run.id)?.pending.remove(0);
+    engine.deliver(Event {
+        source: "watch.command".into(),
+        id: "delayed".into(),
+        approval: None,
+        payload: json!({"run_id":run.id,"occurrence":pending.occurrence,"revision":pending.revision,"outcome":"terminal-state","payload":"late"}),
+    })?;
+    rusqlite::Connection::open(engine.catalog.home.join("runs.sqlite"))?
+        .execute("UPDATE interactions SET deadline=unixepoch()-1", [])?;
+    engine.tick()?;
+    let result = engine.catalog.read(&run.id)?;
+    assert_eq!(result.status, "completed");
+    assert!(result.output.contains("idle-timeout"));
+    assert!(!engine.tick()?);
     Ok(())
 }

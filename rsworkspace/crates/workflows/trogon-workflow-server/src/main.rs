@@ -43,6 +43,8 @@ struct Settings {
     members: BTreeMap<String, rpc::Role>,
     subscription: Option<Subscription>,
     github: Option<engine::GitHubSettings>,
+    #[serde(default)]
+    watch_commands: engine::Commands,
 }
 
 #[derive(Deserialize)]
@@ -105,13 +107,16 @@ async fn main() -> Result<()> {
         config.origin.clone(),
     )?;
     let proxy = TrustedProxy::discover(&auth, &config.tenant).await?;
-    let engine = Arc::new(engine::Engine::open(
-        &config.state,
-        &config.tenant,
-        config.agents,
-        config.agent_binary,
-        config.github,
-    )?);
+    let engine = Arc::new(
+        engine::Engine::open(
+            &config.state,
+            &config.tenant,
+            config.agents,
+            config.agent_binary,
+            config.github,
+        )?
+        .with_commands(config.watch_commands)?,
+    );
     let gateway = Arc::new(rpc::Gateway {
         engine: engine.clone(),
         proxy,
@@ -123,7 +128,8 @@ async fn main() -> Result<()> {
     tokio::select! {
         result=axum::serve(listener,app)=>Ok(result?),
         result=worker(engine.clone())=>result,
-        result=ingress(engine,config.subscription)=>result,
+        result=engine.poll_watches()=>result,
+        result=ingress(engine.clone(),config.subscription)=>result,
     }
 }
 

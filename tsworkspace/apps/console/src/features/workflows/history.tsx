@@ -33,6 +33,7 @@ function actions(run: Run): Action[] {
     case 'queued':
     case 'running':
       return ['pause'];
+    case 'failed':
     case 'paused':
       return ['resume'];
     case 'approval':
@@ -104,6 +105,9 @@ function Controls({ run, client }: { run: Run; client: WorkflowClient }) {
               <p>
                 Decision revision <code>{run.decisionRevision}</code>
               </p>
+              {run.status === 'failed' && (
+                <p className="text-warning-ink">Check the failure and reconcile uncertain sessions before resuming.</p>
+              )}
               {action === 'publish' && (
                 <p className="text-warning-ink">
                   This posts the review externally. Verify the destination, revision and exact text before publishing.
@@ -111,6 +115,9 @@ function Controls({ run, client }: { run: Run; client: WorkflowClient }) {
               )}
               {(action === 'publish' || action === 'approve') && run.output && (
                 <pre className={codeStyle}>{run.output}</pre>
+              )}
+              {run.status === 'failed' && (
+                <p className="text-warning-ink">Check the failure and reconcile uncertain sessions before resuming.</p>
               )}
               {action === 'publish' && (!run.subject || !run.output.trim()) && (
                 <p role="alert">The review destination or text is missing. Refresh the run before publishing.</p>
