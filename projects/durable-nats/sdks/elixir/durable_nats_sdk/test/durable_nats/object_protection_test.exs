@@ -13,6 +13,16 @@ defmodule DurableNats.ObjectProtectionTest do
   @claim %{"action" => "claim", "name" => "account", "method" => "run", "leaseMs" => 1000}
   @acquire Map.merge(@address, %{"action" => "acquire", "leaseMs" => 1000})
   @commit Map.merge(@address, %{"expectedVersion" => 0, "state" => @clear})
+  @key Jason.encode!(["local", "account", "alice"])
+  @message_key Jason.encode!(["local", "m"])
+  @empty %{
+    now: 0,
+    objects: %{},
+    object_turns: %{},
+    object_waiters: %{},
+    actor_inboxes: %{},
+    actor_messages: %{}
+  }
 
   setup do
     {:ok, local} = Local.start_link()
@@ -43,6 +53,7 @@ defmodule DurableNats.ObjectProtectionTest do
     denied(local, @acquire, "object.turn")
     waiter = Map.merge(@acquire, %{"action" => "enqueue", "waiterId" => "w"})
     denied(local, waiter, "object.turn")
+    denied(local, %{waiter | "action" => "poll"}, "object.turn")
     withdraw = Map.merge(@address, %{"action" => "withdraw", "waiterId" => "w"})
     assert %{"granted" => false} = request(local, withdraw, "object.turn")
     release = Map.merge(@address, %{"action" => "release", "turnToken" => "stale"})
@@ -144,25 +155,66 @@ defmodule DurableNats.ObjectProtectionTest do
              request(local, %{@claim | "method" => "message"})
   end
 
-  test "delivery rechecks retained messages against the current queue head" do
+  defp claimed(input) do
+    assert {:ok, _, queued} = Inbox.dispatch(@empty, %{@submit | "input" => input})
+    assert {:ok, grant, active} = Inbox.dispatch(queued, @claim)
+    {active, Map.take(grant, ~w(name key invocationId turnToken checkpointIndex))}
+  end
+
+  test "checkpoint and completion reject stored state incompatible with the claimed input" do
+    for {input, stored} <- [{@clear, @sealed}, {@sealed, @clear}] do
+      {active, grant} = claimed(input)
+      # Simulate a restored object whose format disagrees with the pending invocation.
+      restored = put_in(active.objects[@key], %{version: 1, state: stored, receipts: %{}})
+
+      for {action, field} <- [{"checkpoint", "progress"}, {"complete", "result"}] do
+        write = Map.merge(grant, %{"action" => action, "state" => input, field => input})
+
+        assert {:error, {409, "object.invoke", %{"code" => "state_protection_conflict"}},
+                ^restored} =
+                 Inbox.dispatch(restored, write)
+
+        assert {:ok, _, _} = Inbox.dispatch(put_in(restored.objects[@key].state, input), write)
+      end
+    end
+  end
+
+  defp with_retained_message(state, payload) do
     intent = %{
       "origin" => "local",
       "messageId" => "m",
       "targetName" => "account",
       "targetKey" => "alice",
-      "payload" => @clear,
+      "payload" => payload,
       "delivered" => false
     }
 
-    state = %{
-      now: 0,
-      objects: %{},
-      object_turns: %{},
-      object_waiters: %{},
-      actor_inboxes: %{},
-      actor_messages: %{Jason.encode!(["local", "m"]) => intent}
-    }
+    put_in(state.actor_messages[@message_key], intent)
+  end
 
+  test "retained delivery checks stored state after the recipient queue drains" do
+    for {stored, wrong, matching} <- [{@clear, @sealed, @clear}, {@sealed, @clear, @rotated}] do
+      {active, grant} = claimed(stored)
+
+      complete =
+        Map.merge(grant, %{"action" => "complete", "state" => stored, "result" => stored})
+
+      assert {:ok, %{"status" => "succeeded"}, done} = Inbox.dispatch(active, complete)
+      refute Inbox.blocks?(done, @key)
+
+      blocked = with_retained_message(done, wrong)
+      assert ^blocked = Inbox.dispatch_messages(blocked)
+
+      delivered = done |> with_retained_message(matching) |> Inbox.dispatch_messages()
+      assert delivered.actor_messages[@message_key]["delivered"]
+
+      assert {:ok, %{"invocationId" => "m", "sequence" => 2, "state" => ^stored}, _} =
+               Inbox.dispatch(delivered, %{@claim | "method" => "message"})
+    end
+  end
+
+  test "delivery rechecks retained messages against the current queue head" do
+    state = with_retained_message(@empty, @clear)
     assert {:ok, _, blocked} = Inbox.dispatch(state, @submit)
     assert Inbox.dispatch_messages(blocked) == blocked
     assert {:ok, _, ready} = Inbox.dispatch(blocked, Map.put(@job, "action", "cancel"))
