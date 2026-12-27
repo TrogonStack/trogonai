@@ -22,11 +22,11 @@ mod run_deadline;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -89,14 +89,14 @@ use trogonai_harness_skills::{
 
 use super::skill_call::RetainedStartupSkills;
 use rustix::termios;
-use trogonai_harness_tooling::Registry as ToolRegistry;
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::web_search_runtime::WebSearchRuntime;
+use trogonai_harness_tooling::{CAPABILITY_SEARCH, Registry as ToolRegistry};
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::config::{CredentialSource, ReasoningEffort};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::recovery::RouteRecoveryStatus;
-use trogonai_harness_types::{ModelId, ProviderId, ProviderUsage, SessionId};
+use trogonai_harness_types::{ModelId, ProviderId, ProviderUsage, SessionId, ToolName};
 use trogonai_harness_workspace::ChangeTracker;
 use trogonai_harness_workspace::StatuslineIdentityRuntime;
 use trogonai_harness_workspace::access::{DirectoryIdentities, WorkspaceAccess};
@@ -246,6 +246,7 @@ pub(crate) struct AskOptions {
     pub(crate) quiet: bool,
     pub(crate) verbose: bool,
     pub(crate) no_save: bool,
+    pub(crate) no_skills: bool,
     pub(crate) no_color: bool,
     pub(crate) continue_recovery: bool,
 }
@@ -899,6 +900,7 @@ pub(crate) struct RunOptions<T: HttpTransport + Clone + 'static> {
     pub(crate) images: Vec<ImageAttachment>,
     pub(crate) command_timeout_ms: Option<usize>,
     pub(crate) save_session: bool,
+    pub(crate) no_skills: bool,
     pub(crate) resume_target: Option<ResumeTarget>,
     pub(crate) color_enabled: bool,
     pub(crate) continue_recovery: bool,
@@ -2290,6 +2292,7 @@ fn live_run_options<T: HttpTransport + Clone + 'static>(queued: &QueuedPrompt, d
         images: queued.images.clone(),
         command_timeout_ms: None,
         save_session: true,
+        no_skills: false,
         resume_target: None,
         color_enabled: true,
         continue_recovery: queued.recovery.is_some(),
@@ -2331,7 +2334,7 @@ pub(crate) fn run_prompt_capture(
 pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
     args: &[String],
     cfg: Config<'_, T>,
-    deps: RunDeps<T>,
+    mut deps: RunDeps<T>,
 ) -> io::Result<u8> {
     let interrupt_scope = headless_interrupt::Scope::install(deps.install_headless_interrupt)
         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -2395,6 +2398,18 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         );
     }
 
+    let raw_stdout_failed = Arc::new(AtomicBool::new(false));
+    if output_mode == OutputMode::Raw {
+        let failed = Arc::clone(&raw_stdout_failed);
+        let write = Arc::clone(&write_stdout);
+        deps.write_stdout = Arc::new(move |text| {
+            let result = write(text);
+            if result.is_err() {
+                failed.store(true, Ordering::Relaxed);
+            }
+            result
+        });
+    }
     let run_options = RunOptions {
         offered_tools: parsed.offered_tools,
         provider_override: parsed.provider_override,
@@ -2403,6 +2418,7 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         images: parsed.images,
         command_timeout_ms: parsed.timeout_ms,
         save_session: !parsed.no_save,
+        no_skills: parsed.no_skills,
         resume_target: parsed.resume_target,
         color_enabled: !parsed.no_color,
         continue_recovery: parsed.continue_recovery,
@@ -2448,6 +2464,9 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
             }
             if interrupt_scope.requested() {
                 return Ok(interrupt_scope.exit_code());
+            }
+            if result.exit_code == 0 && raw_stdout_failed.load(Ordering::Relaxed) {
+                return Err(io::Error::other("failed to write complete stdout"));
             }
             Ok(result.exit_code)
         }
@@ -2559,6 +2578,7 @@ fn run_prompt_common(
         images: Vec::new(),
         command_timeout_ms: None,
         save_session: true,
+        no_skills: false,
         resume_target: None,
         color_enabled: true,
         continue_recovery: false,
@@ -2788,7 +2808,11 @@ fn build_native_run_deps(
         Box::pin(async move { real_read_permission_approval(input.as_ref()).await })
     });
     Ok(RunDeps {
-        write_stdout: Arc::new(crate::surface::run::write_real_stdout),
+        write_stdout: Arc::new(|text| {
+            let mut out = io::stdout().lock();
+            out.write_all(text.as_bytes())?;
+            out.flush()
+        }),
         write_stderr: Arc::new(crate::surface::run::write_real_stderr),
         write_permission_prompt: Rc::new(real_write_permission_prompt),
         read_permission_approval,
@@ -3349,7 +3373,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.cfg
             .skill_symlink_authorities
             .replace(startup.skill_symlink_authorities.clone());
-        let mut loaded = (ctx.deps.load_skills)(startup_workspace.as_path(), &startup.skill_symlink_authorities).await;
+        let mut loaded = if options.no_skills {
+            LoadedSkills::default()
+        } else {
+            (ctx.deps.load_skills)(startup_workspace.as_path(), &startup.skill_symlink_authorities).await
+        };
         ctx.check_cancellation()
             .map_err(|error| io::Error::other(error.to_string()))?;
         trogonai_harness_skills::trace_diagnostics(ctx.tracer.as_ref(), "ask_startup", &loaded.diagnostics);
@@ -3498,6 +3526,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.check_cancellation()
             .map_err(|error| io::Error::other(error.to_string()))?;
         ctx.prune_mcp_tools_without_servers(skills_section.omitted_count > 0);
+        if options.no_skills {
+            for name in [CAPABILITY_SEARCH, "skill", "install_skill"] {
+                ctx.deps.tool_registry.remove(&ToolName::from_static(name));
+            }
+        }
         ctx.offer_script_tool();
         let offered = options.offered_tools.apply(&mut ctx.deps.tool_registry);
         ctx.redescribe_script_tool();
