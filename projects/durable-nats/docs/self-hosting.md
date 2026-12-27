@@ -9,7 +9,8 @@ The [release gate](release-gate.md) remains the release acceptance runbook. Use
 it for artifact identity, compatibility evidence, failure rehearsals, and
 sign-off. The [timer recovery guide](timer-recovery.md) covers upgrades from
 older timer subjects. The restore procedure below covers custody of the
-broker's durable state.
+broker's durable state. Use the [source-pinned artifact guide](self-hosting/artifacts.md)
+when building the server image or SDK package for a benchmark deployment.
 
 ## Deployment boundary
 
