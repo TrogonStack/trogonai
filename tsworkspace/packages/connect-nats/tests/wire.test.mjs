@@ -83,6 +83,21 @@ test('transport headers stay reserved even when explicitly allowed', () => {
   assert.deepEqual([...fromNatsHeaders(incoming, options)], []);
 });
 
+test('allowed names still require printable values on every message', () => {
+  const options = { allowedHeaders: ['X-Trace', 'x-trace'] };
+  const incoming = headers();
+  incoming.append('X-Trace', 'first');
+  incoming.append('X-Trace', 'café');
+  incoming.append('x-trace', 'last');
+  assert.deepEqual([...fromNatsHeaders(incoming, options)], [['x-trace', 'first, last']]);
+
+  const outgoing = new Headers({ 'x-trace': 'a\tb' });
+  assert.deepEqual([...filterHeaders(outgoing, options)], []);
+  assert.equal(toNatsHeaders(outgoing, options).size(), 0);
+  outgoing.set('x-trace', 'next');
+  assert.deepEqual([...toNatsHeaders(outgoing, options)], [['x-trace', ['next']]]);
+});
+
 for (const encoding of [protobuf, json]) {
   test(`a declared ${encoding} Status overrides the request encoding`, () => {
     const options = { registry: createRegistry(ErrorInfoSchema) };
