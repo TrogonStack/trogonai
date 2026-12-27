@@ -14,6 +14,16 @@ use crate::activation::{Connector, ContextRejected, Event};
 #[cfg(test)]
 mod tests;
 
+/// A valid delivery that cannot be accepted until earlier work finishes.
+#[derive(Debug)]
+pub struct DeliveryBusy;
+
+impl std::fmt::Display for DeliveryBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("workflow is busy")
+    }
+}
+
 pub struct Subscription<'a> {
     pub stream: &'a str,
     pub consumer: &'a str,
@@ -110,6 +120,7 @@ fn decode_delivery(
             ensure!(event.id == id, "connector changed the delivery ID");
             match handle(event) {
                 Ok(()) => Ok(AckKind::Ack),
+                Err(error) if error.is::<DeliveryBusy>() => Ok(AckKind::Nak(Some(std::time::Duration::from_secs(5)))),
                 Err(error) if error.is::<ContextRejected>() => {
                     report_rejection(output, id, "required context unavailable");
                     Ok(AckKind::Term)

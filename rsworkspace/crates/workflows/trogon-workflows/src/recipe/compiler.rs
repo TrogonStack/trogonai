@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::resolution::{Location, Sources};
+use super::{RecipePaths, Watch};
 use anyhow::{Context, Result, ensure};
-use cap_std::fs::Dir;
 use serde::Deserialize;
 
 use super::{JoinPolicy, Node, On, OnMaxIterations, Recipe, Step};
@@ -33,6 +34,11 @@ struct Source {
 )]
 enum SourceNode {
     Step(Step),
+    Watch(Watch),
+    Approval {
+        id: String,
+        prompt: String,
+    },
     Sequence {
         id: String,
         steps: Vec<SourceNode>,
@@ -73,27 +79,24 @@ fn inherit(own: Option<String>, parent: &Option<String>) -> Option<String> {
 }
 
 struct Compiler {
-    root: Dir,
+    sources: Sources,
     remaining_bytes: u64,
     ids: BTreeSet<String>,
     inputs: BTreeMap<String, String>,
     step_count: usize,
 }
 
-pub(super) fn compile(path: &Path) -> Result<Recipe> {
+pub(super) fn compile(path: &Path, paths: &RecipePaths) -> Result<Recipe> {
     let path = path.canonicalize()?;
     let mut compiler = Compiler {
-        root: Dir::open_ambient_dir(
-            path.parent().context("recipe requires a directory")?,
-            cap_std::ambient_authority(),
-        )?,
+        sources: Sources::open(path.parent().context("recipe requires a directory")?, paths)?,
         remaining_bytes: MAX_BYTES as u64,
         ids: BTreeSet::new(),
         inputs: BTreeMap::new(),
         step_count: 0,
     };
     let file = Path::new(path.file_name().context("missing recipe filename")?);
-    let (name, on, nodes) = compiler.file(file, 1, &Defaults::default())?;
+    let (name, on, nodes) = compiler.file(&Location::root(file), 1, &Defaults::default())?;
     if let Some(rule) = &on {
         rule.validate()?;
         let mapped = rule.input_names().collect::<BTreeSet<_>>();
@@ -111,7 +114,13 @@ pub(super) fn compile(path: &Path) -> Result<Recipe> {
 }
 
 impl Compiler {
-    fn file(&mut self, file: &Path, depth: usize, defaults: &Defaults) -> Result<(String, Option<On>, Vec<Node>)> {
+    fn file(
+        &mut self,
+        location: &Location,
+        depth: usize,
+        defaults: &Defaults,
+    ) -> Result<(String, Option<On>, Vec<Node>)> {
+        let file = &location.path;
         let name = file
             .file_name()
             .and_then(|s| s.to_str())
@@ -130,9 +139,13 @@ impl Compiler {
                 "expected relative *.workflow.json, *.workflow.yaml or *.workflow.yml include"
             );
         }
-        ensure!(self.root.metadata(file)?.is_file(), "expected a regular recipe file");
+        ensure!(
+            self.sources.dir(location).metadata(file)?.is_file(),
+            "expected a regular recipe file"
+        );
         let mut bytes = Vec::new();
-        self.root
+        self.sources
+            .dir(location)
             .open(file)?
             .take(self.remaining_bytes + 1)
             .read_to_end(&mut bytes)?;
@@ -164,11 +177,17 @@ impl Compiler {
             model: inherit(source.model_id, &defaults.model),
             effort: source.effort_level.or_else(|| defaults.effort.clone()),
         };
-        let nodes = self.nodes(source.steps, file.parent().unwrap_or(Path::new("")), depth, &defaults)?;
+        let nodes = self.nodes(source.steps, location, depth, &defaults)?;
         Ok((source.name, source.on, nodes))
     }
 
-    fn nodes(&mut self, children: Vec<SourceNode>, dir: &Path, depth: usize, defaults: &Defaults) -> Result<Vec<Node>> {
+    fn nodes(
+        &mut self,
+        children: Vec<SourceNode>,
+        dir: &Location,
+        depth: usize,
+        defaults: &Defaults,
+    ) -> Result<Vec<Node>> {
         ensure!(depth <= MAX_DEPTH, "recipe nesting exceeds {MAX_DEPTH} levels");
         ensure!(!children.is_empty(), "empty workflow container");
         children
@@ -177,10 +196,12 @@ impl Compiler {
             .collect()
     }
 
-    fn node(&mut self, child: SourceNode, dir: &Path, depth: usize, defaults: &Defaults) -> Result<Node> {
+    fn node(&mut self, child: SourceNode, dir: &Location, depth: usize, defaults: &Defaults) -> Result<Node> {
         let id = match &child {
             SourceNode::Step(step) => &step.id,
-            SourceNode::Sequence { id, .. }
+            SourceNode::Watch(watch) => &watch.id,
+            SourceNode::Approval { id, .. }
+            | SourceNode::Sequence { id, .. }
             | SourceNode::Parallel { id, .. }
             | SourceNode::Repeat { id, .. }
             | SourceNode::Include { id, .. } => id,
@@ -192,6 +213,8 @@ impl Compiler {
             "duplicate workflow node {id}, IDs must be unique across all branches and includes"
         );
         Ok(match child {
+            SourceNode::Watch(watch) => Node::Watch(watch),
+            SourceNode::Approval { id, prompt } => Node::Approval { id, prompt },
             SourceNode::Step(mut step) => {
                 self.step_count += 1;
                 ensure!(
@@ -253,8 +276,9 @@ impl Compiler {
                 }
             }
             SourceNode::Include { id, path } => {
+                let location = self.sources.resolve(dir, &path)?;
                 let (_, _, steps) = self
-                    .file(&dir.join(path), depth + 1, defaults)
+                    .file(&location, depth + 1, defaults)
                     .with_context(|| format!("invalid include {id}"))?;
                 Node::Sequence { id, steps }
             }
