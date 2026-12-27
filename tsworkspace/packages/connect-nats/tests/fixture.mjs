@@ -68,3 +68,18 @@ export function fixture({
 }
 
 export const echo = fixture();
+
+export function trackOptionReads(descriptor) {
+  const reads = [];
+  for (const { name, proto } of [descriptor, ...descriptor.methods]) {
+    const { options } = proto;
+    Object.defineProperty(proto, 'options', {
+      configurable: true,
+      get() {
+        reads.push(name);
+        return options;
+      },
+    });
+  }
+  return reads;
+}
