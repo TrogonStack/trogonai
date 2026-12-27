@@ -37,14 +37,17 @@ trimmed, single-line copy of the message.
 When forwarding received details as JSON, supply their schemas in
 `WireOptions.registry`. Binary forwarding preserves the raw details without
 a registry. If encoding fails, `writeError` throws a `ConnectError` with
-`Code.Internal` and the original cause.
+`Code.Internal` and the original cause. A custom responder should catch this
+error and send a fresh `Code.Internal` status without details in the requested
+encoding so the caller receives a terminal reply.
 
 `readError(headers, data, fallbackEncoding, options)` checks the service error
 code before the caller decodes a data message. It returns `undefined` when the
 code header is absent. Otherwise it returns a `ConnectError`.
 
 - A single code from `1` through `16` takes precedence over conflicting body fields.
-- The original message survives a matching single-line copy. A conflicting header takes precedence.
+- A missing or matching message header preserves the body message. Conflicting headers take precedence.
+- The comparison trims both copies and accepts one space per CR or LF or one per run. For example, a CRLF pair can appear as one or two spaces.
 - The error reply's `Content-Type` selects the decoder. Only a missing header uses the fallback encoding.
 - Unknown or repeated content types and invalid or repeated codes yield `Code.DataLoss`.
 - An unreadable status preserves the service error code and header message when present.

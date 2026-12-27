@@ -116,7 +116,7 @@ export function readError(
   const [message] = source.values(errorMessage, Match.IgnoreCase);
   try {
     const status = decode(StatusSchema, data, encoding, options.registry);
-    const conflict = message !== undefined && message !== headerMessage(status.message);
+    const conflict = message !== undefined && !isMessageMirror(message, status.message);
     const error = new ConnectError(conflict ? message : status.message, code, metadata);
     error.details = status.details.map(({ typeUrl, value }) => ({
       type: typeUrl.slice(typeUrl.lastIndexOf('/') + 1),
@@ -131,6 +131,13 @@ export function readError(
 
 function headerMessage(message: string): string {
   return message.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function isMessageMirror(header: string, message: string): boolean {
+  if (header === message) return true;
+  const value = header.trim();
+  // Producers replace either each line-break character or a whole run with one space.
+  return value === headerMessage(message) || value === message.replace(/[\r\n]/g, ' ').trim();
 }
 
 export function writeError(

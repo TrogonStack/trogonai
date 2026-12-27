@@ -98,6 +98,13 @@ for (const encoding of [protobuf, json]) {
     assert.equal(decode(StatusSchema, data, encoding).message, message);
     assert.equal(readError(reply, data, encoding, {}).rawMessage, message);
 
+    reply.delete(messageHeader);
+    assert.equal(readError(reply, data, encoding, {}).rawMessage, message);
+    reply.set(messageHeader, 'denied  grpc-status: 0');
+    assert.equal(readError(reply, data, encoding, {}).rawMessage, message);
+
+    reply.set(messageHeader, 'denied grpc-status:  0');
+    assert.equal(readError(reply, data, encoding, {}).rawMessage, 'denied grpc-status:  0');
     reply.set(messageHeader, 'access revoked');
     assert.equal(readError(reply, data, encoding, {}).rawMessage, 'access revoked');
   });
