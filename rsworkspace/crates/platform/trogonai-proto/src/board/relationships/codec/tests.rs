@@ -50,33 +50,33 @@ fn every_relationship_event_case_round_trips_with_its_public_kind() {
     );
     assert_case(
         v1::Relocated {
-            previous: "board/issue-1".into(),
-            current: "board/issue-2".into(),
+            previous_issue_id: "board/issue-1".into(),
+            current_issue_id: "board/issue-2".into(),
         }
         .into(),
         "issue.relocated",
     );
     assert_case(
         v1::RelatedAdded {
-            issue: "board/issue-1".into(),
-            other: "board/issue-2".into(),
+            issue_id: "board/issue-1".into(),
+            other_issue_id: "board/issue-2".into(),
         }
         .into(),
         "issue.related_added",
     );
     assert_case(
         v1::RelatedRemoved {
-            issue: "board/issue-1".into(),
-            other: "board/issue-2".into(),
+            issue_id: "board/issue-1".into(),
+            other_issue_id: "board/issue-2".into(),
         }
         .into(),
         "issue.related_removed",
     );
     assert_case(
         v1::ChildPlaced {
-            child: "board/child".into(),
+            child_issue_id: "board/child".into(),
             parent_issue_id: "board/parent".into(),
-            before: Some("board/sibling".into()),
+            before_issue_id: Some("board/sibling".into()),
             previous_parent_issue_id: Some("board/old-parent".into()),
         }
         .into(),
@@ -84,7 +84,7 @@ fn every_relationship_event_case_round_trips_with_its_public_kind() {
     );
     assert_case(
         v1::ChildRemoved {
-            child: "board/child".into(),
+            child_issue_id: "board/child".into(),
             parent_issue_id: "board/parent".into(),
         }
         .into(),
@@ -92,16 +92,16 @@ fn every_relationship_event_case_round_trips_with_its_public_kind() {
     );
     assert_case(
         v1::DependencyAdded {
-            blocked: "board/blocked".into(),
-            blocker: "board/blocker".into(),
+            blocked_issue_id: "board/blocked".into(),
+            blocker_issue_id: "board/blocker".into(),
         }
         .into(),
         "issue.dependency_added",
     );
     assert_case(
         v1::DependencyRemoved {
-            blocked: "board/blocked".into(),
-            blocker: "board/blocker".into(),
+            blocked_issue_id: "board/blocked".into(),
+            blocker_issue_id: "board/blocker".into(),
         }
         .into(),
         "issue.dependency_removed",
@@ -146,9 +146,9 @@ fn child_placement_exposes_all_affected_endpoints() {
     let event = v1::RelationshipEvent {
         event: Some(
             v1::ChildPlaced {
-                child: "board/child".into(),
+                child_issue_id: "board/child".into(),
                 parent_issue_id: "board/parent".into(),
-                before: Some("board/sibling".into()),
+                before_issue_id: Some("board/sibling".into()),
                 previous_parent_issue_id: Some("board/old-parent".into()),
             }
             .into(),
@@ -166,20 +166,20 @@ fn full_state() -> state_v1::IssueGraphSnapshot {
     state_v1::IssueGraphSnapshot {
         transfers: Vec::new(),
         parents: vec![state_v1::ParentEntry {
-            child: "board/child".into(),
+            child_issue_id: "board/child".into(),
             parent_issue_id: "board/parent".into(),
         }],
         children: vec![state_v1::ChildrenEntry {
             parent_issue_id: "board/parent".into(),
-            children: vec!["board/child".into(), "board/sibling".into()],
+            child_issue_ids: vec!["board/child".into(), "board/sibling".into()],
         }],
         blockers: vec![state_v1::BlockerEntry {
-            blocked: "board/blocked".into(),
-            blockers: vec!["board/blocker-a".into(), "board/blocker-b".into()],
+            blocked_issue_id: "board/blocked".into(),
+            blocker_issue_ids: vec!["board/blocker-a".into(), "board/blocker-b".into()],
         }],
         related: vec![state_v1::RelatedEntry {
-            issue: "board/issue-1".into(),
-            other: "board/issue-2".into(),
+            issue_id: "board/issue-1".into(),
+            other_issue_id: "board/issue-2".into(),
         }],
     }
 }

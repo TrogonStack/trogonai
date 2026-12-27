@@ -323,6 +323,24 @@ fn prepare_carries_the_exact_signed_request() {
 }
 
 #[test]
+fn prepare_preserves_percent_encoded_signed_query_data() {
+    let transport = reviewed_transport();
+    let binding = binding(UPSTREAM_HOST, 443, RELAY_ORIGIN);
+    let profile = profile(UPSTREAM_HOST, 443);
+    let headers = signed_headers(b"", &[]);
+    let target = format!("{RELAY_ORIGIN}/v1/connection-proxy/assets/file?sig=abc%2Fdef%3D");
+
+    let prepared = transport
+        .prepare(&binding, &profile, &[], &request("GET", &target, &headers, b""))
+        .unwrap();
+
+    assert_eq!(
+        prepared.url().as_str(),
+        "https://api.linear.app/assets/file?sig=abc%2Fdef%3D"
+    );
+}
+
+#[test]
 fn prepare_rejects_caller_credentials_and_routing_headers() {
     let transport = reviewed_transport();
     let binding = binding(UPSTREAM_HOST, 443, RELAY_ORIGIN);
@@ -476,9 +494,8 @@ fn workload_request_must_match_the_pinned_destinations_file_import_rules() {
             path_prefix: path.to_owned(),
         }],
     };
-    let workload = session
-        .clone()
-        .with_workload(true)
+    let workload = AdmittedHttpBinding::new_file_import(session.binding().clone(), grant_ref(), 1)
+        .unwrap()
         .with_restrictions(vec![rules("/api")]);
     let mut release = profile(UPSTREAM_HOST, 443);
     let headers = signed_headers(b"", &[]);

@@ -55,6 +55,7 @@ fn spec_parts() -> anyhow::Result<SandboxSpecParts> {
         wasi_capabilities: None,
         fs_policy: None,
         secret_bindings: Default::default(),
+        vault_binding: None,
         platform: Default::default(),
         idle_timeout_seconds: None,
         no_ttl: Default::default(),
@@ -447,6 +448,23 @@ fn secret_binding_security_requirements_are_not_ignored() -> anyhow::Result<()> 
     let error = refusal(&networked_config()?, &req)?;
     assert!(matches!(error, ProviderError::InvalidSpec(_)), "{error}");
     assert!(format!("{error:?}").contains("secret_bindings"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_vault_binding_request_is_refused_with_a_typed_error_and_no_value() -> anyhow::Result<()> {
+    let req = request(|parts| {
+        parts.vault_binding = Some(serde_json::from_value(
+            serde_json::json!({"session_id": "value-under-test", "inject_hosts": ["api.example.com"]}),
+        )?);
+        parts.network_policy = Some(serde_json::from_value(
+            serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}}),
+        )?);
+        Ok(())
+    })?;
+    let error = refusal(&networked_config()?, &req)?;
+    assert!(matches!(error, ProviderError::VaultBindingUnsupported(_)), "{error}");
+    assert!(!format!("{error} {error:?}").contains("value-under-test"));
     Ok(())
 }
 

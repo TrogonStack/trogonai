@@ -186,11 +186,10 @@ current one. The worker therefore resolves the connection's current
 `ConnectionRef` from connection state at fetch time, for every attempt, and
 uses a grant issued for that reference (section 6).
 
-A GitHub release asset download redirects to a storage host, which is fetched
-under the custody project's anonymous connection instead. There is one
-anonymous connection per custody project, and the worker resolves it from the
-credentialed connection's project at fetch time, so the import records only
-the credentialed connection ([ADR#0109](./0109-workload-held-connection-grants.md), section 4).
+GitHub can redirect a release asset download to a signed storage URL.
+At fetch time the worker uses the API connection's custody project to
+resolve its single `Authentication.none` connection for storage. The import
+therefore records only the credentialed connection ([ADR#0109](./0109-workload-held-connection-grants.md), section 4).
 
 The Files stream is a sensitive stream in [ADR#0083](./0083-sealed-content-envelope.md)'s sense: `declared.file_name`
 and the location hint describe customer content, so the stream is sealed for
@@ -1065,8 +1064,8 @@ seals whole objects.
    (stale or gone) replies, and `RetryAttachment` with its floor query.
 9. Reads: `IssueFileDownload`, tenant ticket keys, the download origin with
    nonce consumption, Board read path and UI states.
-10. GitHub release assets, with the anonymous connection for their storage
-    redirects ([ADR#0109](./0109-workload-held-connection-grants.md), section 4).
+10. GitHub release assets, with a separate connection for redirects to
+    signed storage URLs ([ADR#0109](./0109-workload-held-connection-grants.md), section 4).
 11. [ADR#0110](./0110-bounded-download-relay-transport-profile.md): the bounded download profile in the relay, the chunked sealed
     object layout, and the larger caps.
 12. `FileExpunged` and garbage collection of stored files, then `FileUpload`.

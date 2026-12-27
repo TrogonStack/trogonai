@@ -142,11 +142,11 @@ impl TransferProcess {
                 }
             }
             Event::EdgeQuarantined(edge) => {
-                if let Some(prior) = self
-                    .quarantined_edges
-                    .iter()
-                    .find(|e| e.edge_kind == edge.edge_kind && e.from_id == edge.from_id && e.to_id == edge.to_id)
-                {
+                if let Some(prior) = self.quarantined_edges.iter().find(|e| {
+                    e.edge_kind == edge.edge_kind
+                        && e.from_issue_id == edge.from_issue_id
+                        && e.to_issue_id == edge.to_issue_id
+                }) {
                     return Err(if prior == edge.as_ref() {
                         ProcessError::AlreadyRecorded
                     } else {
@@ -161,8 +161,8 @@ impl TransferProcess {
                 {
                     return Err(ProcessError::OutOfOrder);
                 }
-                if edge.from_id.is_empty()
-                    || edge.to_id.is_empty()
+                if edge.from_issue_id.is_empty()
+                    || edge.to_issue_id.is_empty()
                     || edge.edge_kind.is_empty()
                     || edge.reason
                         == trogonai_proto::board::relationships::v1::transfer_edge_quarantined::Reason::Unspecified

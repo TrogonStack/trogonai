@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 mod egress_probe_support;
+mod teardown_docker_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;

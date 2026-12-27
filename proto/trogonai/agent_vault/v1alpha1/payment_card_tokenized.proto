@@ -1,0 +1,24 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/card_expiry.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// The processor tokenized the card. Display metadata only; no PAN.
+message PaymentCardTokenized {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string processor_token_ref = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string last_four = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[0-9]{4}$"
+  ];
+  trogonai.agent_vault.types.v1alpha1.CardExpiry expiry = 4 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -9,7 +9,7 @@ use trogon_decider_runtime::CommandId;
 use trogon_model_access::provider_connection::{
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     management::{ProviderConnectionManagement, ProviderConnectionManagementError as Error},
-    validator::is_dated_model,
+    validator::is_supported_registration_model,
 };
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -64,8 +64,7 @@ pub(crate) fn parse(request: &Request) -> Option<CommandId> {
     if !valid_scope(&request.parent_node_id, &request.connection_id)
         || !valid_reference(&request.secret_ref)
         || request.served_model.len() > 256
-        || !(is_dated_model(&request.served_model)
-            || request.served_model == trogon_model_access::provider_connection::bedrock::MODEL)
+        || !is_supported_registration_model(&request.served_model)
     {
         return None;
     }

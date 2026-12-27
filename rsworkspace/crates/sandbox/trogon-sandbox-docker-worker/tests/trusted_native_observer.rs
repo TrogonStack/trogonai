@@ -9,14 +9,14 @@ use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::exec::{CreateExecOptions, StartExecOptions};
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder, RestartContainerOptionsBuilder,
-};
+use bollard::query_parameters::{CreateContainerOptionsBuilder, RestartContainerOptionsBuilder};
 use futures::FutureExt;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use trogon_nats::test_support::kill_then_remove;
 
 mod image_support;
+mod teardown_docker_support;
 mod trusted_observer_support;
 use trusted_observer_support::{
     Binding, Identity, Native, Observer, Operation, Proof, Refusal, Request, Response, Rpc, TrackedState, absent,
@@ -178,12 +178,7 @@ impl Workload {
                     ),
             "preflight cleanup ownership changed"
         );
-        self.docker
-            .remove_container(
-                &self.id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
+        kill_then_remove(&self.docker, &self.id).await?;
         ensure!(
             absent(&self.docker, &self.id).await?,
             "exact preflight workload absence unconfirmed"
@@ -386,3 +381,7 @@ print('stopped')
         Err(_) => anyhow::bail!("trusted observer preflight panicked after exact cleanup"),
     }
 }
+
+#[cfg(test)]
+#[path = "trusted_native_observer/teardown_tests.rs"]
+mod teardown_tests;

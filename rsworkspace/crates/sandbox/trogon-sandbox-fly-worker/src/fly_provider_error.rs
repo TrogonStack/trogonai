@@ -37,6 +37,8 @@ pub enum FlyProviderError {
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
     #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
+    #[error(transparent)]
     Resource(#[from] ResourceUnsupportedError),
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),

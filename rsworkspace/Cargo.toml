@@ -59,6 +59,8 @@ jsonrpc-nats = { path = "crates/platform/jsonrpc-nats" }
 trogon-nats = { path = "crates/platform/trogon-nats" }
 trogon-aauth-sdk = { path = "crates/aauth/trogon-aauth-sdk" }
 trogon-aauth-verify = { path = "crates/aauth/trogon-aauth-verify" }
+trogon-agent-vault-domain = { path = "crates/agent-vault/trogon-agent-vault-domain" }
+trogon-agent-vault-service = { path = "crates/agent-vault/trogon-agent-vault-service" }
 trogon-audit = { path = "crates/platform/trogon-audit" }
 trogon-decider = { path = "crates/decider/trogon-decider" }
 trogon-decider-nats = { path = "crates/decider/trogon-decider-nats" }
@@ -132,6 +134,8 @@ trogon-sandbox-subprocess-worker = { path = "crates/sandbox/trogon-sandbox-subpr
 trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substrate-worker" }
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
 trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
+trogon-sandbox-wasmkernel-protocol = { path = "crates/sandbox/trogon-sandbox-wasmkernel-protocol" }
+trogon-sandbox-wasmkernel-worker = { path = "crates/sandbox/trogon-sandbox-wasmkernel-worker" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
 trogon-sandbox-virtax-control = { path = "crates/sandbox/trogon-sandbox-virtax-control" }
 trogon-sandbox-virtax-worker = { path = "crates/sandbox/trogon-sandbox-virtax-worker" }
@@ -146,6 +150,8 @@ trogon-workload-registration = { path = "crates/platform/trogon-workload-registr
 trogon-webhooks = { path = "crates/platform/trogon-webhooks" }
 trogon-policy-eval = { path = "crates/policy/trogon-policy-eval" }
 trogon-policy-cel = { path = "crates/policy/trogon-policy-cel" }
+trogon-project-membership-domain = { path = "crates/policy/trogon-project-membership-domain" }
+trogon-project-membership-service = { path = "crates/policy/trogon-project-membership-service" }
 trogon-channel = { path = "crates/channel/trogon-channel" }
 channel-acp-port = { path = "crates/channel/channel-acp-port" }
 channel-bridge-telegram = { path = "crates/channel/channel-bridge-telegram" }
@@ -360,7 +366,7 @@ getrandom = "=0.4.4"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
 httpmock = "=0.9.0"
 libc = "=0.2.191"
-ssh-key = { version = "=0.7.0-rc.10", default-features = false, features = ["std", "ed25519"] }
+ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["std", "ed25519"] }
 signal-hook-registry = "=1.4.9"
 nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
@@ -397,7 +403,7 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["json", 
 otlp-reqwest = { package = "reqwest", version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
 rrule = "=0.14.0"
 rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
-russh = { version = "=0.61.2", default-features = false, features = ["aws-lc-rs", "flate2"] }
+russh = { version = "=0.65.1", default-features = false, features = ["aws-lc-rs", "flate2"] }
 sha2 = "=0.11.3"
 which = "=8.0.7"
 landlock = "=0.4.8"

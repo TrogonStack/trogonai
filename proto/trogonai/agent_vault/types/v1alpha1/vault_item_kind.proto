@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// The kind of a vault item. Fixed when the item is admitted; it never changes.
+enum VaultItemKind {
+  VAULT_ITEM_KIND_UNSPECIFIED = 0;
+  // A website login: a profile reference, the websites it applies to, and a stored
+  // password.
+  VAULT_ITEM_KIND_LOGIN = 1;
+  // A payment card held as a processor token reference.
+  VAULT_ITEM_KIND_PAYMENT_CARD = 2;
+  // Contact information held only in the mutable profile.
+  VAULT_ITEM_KIND_CONTACT = 3;
+  // A named secret bound into a sandbox as a masked environment variable.
+  VAULT_ITEM_KIND_ENVIRONMENT_SECRET = 4;
+}

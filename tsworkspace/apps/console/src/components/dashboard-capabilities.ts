@@ -8,7 +8,10 @@ export function useDashboardCapabilities() {
   return useContext(DashboardCapabilities);
 }
 
-export async function readConsoleCapabilities(signal: AbortSignal) {
+export async function readConsoleCapabilities(
+  signal: AbortSignal,
+  entryModules: readonly DashboardFeature[] = ['provider-settings'],
+) {
   const response = await fetch(capabilitiesPath, {
     credentials: 'same-origin',
     mode: 'same-origin',
@@ -18,6 +21,6 @@ export async function readConsoleCapabilities(signal: AbortSignal) {
   });
   if (response.status !== 200) throw new Error('Console capabilities unavailable');
   const features = parseDashboardFeatures(await response.json());
-  if (!features.has('provider-settings')) throw new Error('Console disabled');
+  if (!entryModules.some((module) => features.has(module))) throw new Error('Console disabled');
   return features;
 }

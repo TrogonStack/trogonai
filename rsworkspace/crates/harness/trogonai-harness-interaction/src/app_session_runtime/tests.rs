@@ -155,7 +155,7 @@ fn saved_turns(persistence: &Persistence, host: &SessionHost<'_>) -> usize {
 /// The prompts of the turns a session's log on disk reads back with, in order.
 fn saved_prompts(persistence: &Persistence, host: &SessionHost<'_>) -> Vec<String> {
     let session_id = &persistence.writable().expect("an open session").state().id;
-    prompts_of(&saved_state(persistence, session_id, host).history.turns())
+    prompts_of(saved_state(persistence, session_id, host).history.turns())
 }
 
 /// The durable state a session's log on disk reads back with.

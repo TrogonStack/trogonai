@@ -256,6 +256,12 @@ impl DockerTerminals {
             });
         };
         let spawn_failed = |reason: String| TerminalResponse::Failed(TerminalError::SpawnFailed { reason });
+        let mut env = env.clone();
+        trogon_sandbox_protocol::layer_under_command_env(
+            &mut env,
+            provider.runtime_environment.current(lease_id).await,
+        );
+        let env = &env;
         let exec = match docker
             .bounded_create_exec(
                 &container_id,

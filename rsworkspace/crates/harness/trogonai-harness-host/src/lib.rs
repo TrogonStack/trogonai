@@ -158,9 +158,10 @@ pub use private_state::{
     PrivateFileLock, PrivateStore, Stat, UnsafeLeafNameError,
 };
 pub use process::{
-    Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents, PipelineSpawn,
-    PipelineStream, ProcessError, ProcessOutput, ProcessSpawn, RetainedProcess, TERMINATION_GRACE,
-    TERMINATION_SETTLE_TIMEOUT, TerminationSource, reconcile_foreground_termination_source, termination_settle_expired,
+    Command, DetachedProcesses, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent,
+    PipelineEvents, PipelineSpawn, PipelineStream, ProcessError, ProcessOutput, ProcessSpawn, RetainedProcess,
+    TERMINATION_GRACE, TERMINATION_SETTLE_TIMEOUT, TerminationSource, reconcile_foreground_termination_source,
+    termination_settle_expired,
 };
 pub use process_lineage::{
     CompletionStanding, LineageError, NoProcessLineage, ProcessEntry, ProcessGroupId, ProcessGroupState, ProcessId,
@@ -168,9 +169,9 @@ pub use process_lineage::{
 };
 pub use profile::{Capability, RuntimeProfile};
 pub use script_sandbox::{
-    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptConsoleBuffer, ScriptInputs, ScriptLimits,
-    ScriptRequest, ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest,
-    ToolSearch, WaitingOn, WaitingRun, ZeroLimitError,
+    BUILTIN_TOOL_PREFIX, DeferrableRun, Deferred, PausedRun, PendingRequest, RequestedTool, ScriptConsole,
+    ScriptConsoleBuffer, ScriptInputs, ScriptLimits, ScriptRequest, ScriptSandbox, ScriptStartError, ScriptStep,
+    ScriptStopError, SearchDetail, ToolAnswer, ToolRequest, ToolSearch, WaitingOn, WaitingRun, ZeroLimitError,
 };
 pub use secrets::{
     LaunchOutcome, NoSecretStore, NoUrlOpener, SecretError, SecretStore, SecretStorePresence, UrlOpener,

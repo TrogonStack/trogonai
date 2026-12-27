@@ -1,0 +1,249 @@
+use std::ops::Deref;
+
+use buffa::MessageField;
+use trogon_decider::{Evolve, StateSnapshot};
+use trogonai_proto::agent_vault::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
+
+use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
+
+/// Replayed state of one `AgentVault` stream: whether the vault is open, who
+/// owns it and which items it admitted. The membership and uniqueness boundary
+/// of ADR#0119, section 4.
+#[repr(transparent)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VaultState(state::AgentVaultState);
+
+impl VaultState {
+    /// Whether an `AgentVaultOpened` exists on this stream.
+    pub fn exists(&self) -> bool {
+        self.0.vault_id.is_set()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.open.unwrap_or(false)
+    }
+
+    pub fn vault_id(&self) -> Option<VaultId> {
+        self.0.vault_id.as_option().and_then(|id| VaultId::try_from(id).ok())
+    }
+
+    pub fn project_id(&self) -> Option<ProjectId> {
+        self.0
+            .project_id
+            .as_option()
+            .and_then(|id| ProjectId::try_from(id).ok())
+    }
+
+    pub fn is_owned_by(&self, principal: &PrincipalId) -> bool {
+        self.0
+            .owner_principal_id
+            .as_option()
+            .is_some_and(|owner| principal.matches(owner))
+    }
+
+    /// How many items the vault has admitted and not released.
+    pub fn admitted_count(&self) -> usize {
+        self.0.items.len()
+    }
+
+    pub fn admits(&self, item_id: &ItemId) -> bool {
+        self.admitted(item_id).is_some()
+    }
+
+    /// The kind an admitted item was admitted as.
+    pub fn admitted_kind(&self, item_id: &ItemId) -> Option<ItemKind> {
+        self.admitted(item_id)
+            .and_then(|item| ItemKind::try_from(&item.item_kind).ok())
+    }
+
+    /// The variable name an admitted environment secret holds.
+    pub fn admitted_variable_name(&self, item_id: &ItemId) -> Option<VariableName> {
+        self.admitted(item_id)
+            .and_then(|item| item.variable_name.clone())
+            .and_then(|name| VariableName::parse(name).ok())
+    }
+
+    /// Whether a live (admitted, not released) item already holds `name`.
+    pub fn holds_variable_name(&self, name: &VariableName) -> bool {
+        self.0
+            .items
+            .iter()
+            .any(|item| item.variable_name.as_deref() == Some(name.as_str()))
+    }
+
+    fn admitted(&self, item_id: &ItemId) -> Option<&state::AdmittedItem> {
+        self.0
+            .items
+            .iter()
+            .find(|item| item.item_id.as_option().is_some_and(|id| item_id.matches(id)))
+    }
+}
+
+impl Deref for VaultState {
+    type Target = state::AgentVaultState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<state::AgentVaultState> for VaultState {
+    fn from(value: state::AgentVaultState) -> Self {
+        Self(value)
+    }
+}
+
+impl From<VaultState> for state::AgentVaultState {
+    fn from(value: VaultState) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<state::AgentVaultState> for VaultState {
+    fn as_ref(&self) -> &state::AgentVaultState {
+        &self.0
+    }
+}
+
+impl StateSnapshot for VaultState {
+    type Payload = state::AgentVaultState;
+}
+
+/// A history no valid command could have produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EvolveError {
+    #[error("agent vault event carries no event case")]
+    MissingEvent,
+    #[error("agent vault event is missing {0}")]
+    MissingField(&'static str),
+    #[error("agent vault is already open")]
+    AlreadyOpen,
+    #[error("agent vault event arrived before AgentVaultOpened")]
+    NotOpened,
+    #[error("agent vault event arrived after AgentVaultClosed")]
+    Closed,
+    #[error("agent vault event names another vault")]
+    ForeignVault,
+    #[error("agent vault was reopened under another owner or project")]
+    ReopenedUnderAnotherIdentity,
+    #[error("agent vault closed with items still admitted")]
+    ClosedWithItems,
+    #[error("item is already admitted")]
+    DuplicateItem,
+    #[error("item is not admitted")]
+    UnknownItem,
+}
+
+impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {
+    type Error = EvolveError;
+
+    fn evolve(self, event: &v1alpha1::AgentVaultEvent) -> Result<Self, Self::Error> {
+        evolve(self.0, event).map(Self)
+    }
+}
+
+macro_rules! req {
+    ($field:expr, $name:literal) => {
+        $field.as_option().ok_or(EvolveError::MissingField($name))?
+    };
+}
+
+pub fn evolve(
+    mut state: state::AgentVaultState,
+    event: &v1alpha1::AgentVaultEvent,
+) -> Result<state::AgentVaultState, EvolveError> {
+    let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
+    if let AgentVaultEventCase::AgentVaultOpened(opened) = case {
+        if state.open.unwrap_or(false) {
+            return Err(EvolveError::AlreadyOpen);
+        }
+        let vault_id = req!(opened.vault_id, "vault_id");
+        let project_id = req!(opened.project_id, "project_id");
+        let owner = req!(opened.owner_principal_id, "owner_principal_id");
+        if state.vault_id.is_set()
+            && (state.project_id.as_option() != Some(project_id)
+                || state.owner_principal_id.as_option() != Some(owner)
+                || !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                    state
+                        .vault_id
+                        .as_option()
+                        .is_some_and(|stored| vault_id.matches(stored))
+                }))
+        {
+            return Err(EvolveError::ReopenedUnderAnotherIdentity);
+        }
+        state.vault_id = MessageField::some(vault_id.clone());
+        state.project_id = MessageField::some(project_id.clone());
+        state.owner_principal_id = MessageField::some(owner.clone());
+        state.open = Some(true);
+        return Ok(state);
+    }
+    if !state.vault_id.is_set() {
+        return Err(EvolveError::NotOpened);
+    }
+    if !state.open.unwrap_or(false) {
+        return Err(EvolveError::Closed);
+    }
+    match case {
+        AgentVaultEventCase::AgentVaultOpened(_) => return Err(EvolveError::AlreadyOpen),
+        AgentVaultEventCase::AgentVaultClosed(closed) => {
+            let vault_id = req!(closed.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
+                return Err(EvolveError::ForeignVault);
+            }
+            if !state.items.is_empty() {
+                return Err(EvolveError::ClosedWithItems);
+            }
+            state.open = Some(false);
+        }
+        AgentVaultEventCase::VaultItemAdmitted(admitted) => {
+            let vault_id = req!(admitted.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
+                return Err(EvolveError::ForeignVault);
+            }
+            let item_id = req!(admitted.item_id, "item_id");
+            if state.items.iter().any(|item| {
+                ItemId::try_from(item_id)
+                    .is_ok_and(|item_id| item.item_id.as_option().is_some_and(|stored| item_id.matches(stored)))
+            }) {
+                return Err(EvolveError::DuplicateItem);
+            }
+            state.items.push(state::AdmittedItem {
+                item_id: MessageField::some(item_id.clone()),
+                item_kind: admitted.item_kind,
+                variable_name: admitted.variable_name.clone(),
+            });
+        }
+        AgentVaultEventCase::VaultItemReleased(released) => {
+            let vault_id = req!(released.vault_id, "vault_id");
+            if !VaultId::try_from(vault_id).is_ok_and(|vault_id| {
+                state
+                    .vault_id
+                    .as_option()
+                    .is_some_and(|stored| vault_id.matches(stored))
+            }) {
+                return Err(EvolveError::ForeignVault);
+            }
+            let item_id = req!(released.item_id, "item_id");
+            let before = state.items.len();
+            state.items.retain(|item| {
+                !ItemId::try_from(item_id)
+                    .is_ok_and(|item_id| item.item_id.as_option().is_some_and(|stored| item_id.matches(stored)))
+            });
+            if state.items.len() == before {
+                return Err(EvolveError::UnknownItem);
+            }
+        }
+    }
+    Ok(state)
+}

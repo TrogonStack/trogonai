@@ -1,0 +1,40 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.service.v1alpha1;
+
+import "trogonai/policy/project_memberships/v1alpha1/project_role.proto";
+
+// Sent by the service that applies ProjectCreated. Only a service principal may
+// send it, and only once per project.
+message EstablishProjectMembershipRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string administrator_principal_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Sent by a project administrator, who is the principal the request subject
+// names; the request never says who is asking.
+message GrantProjectRoleRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string principal_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.policy.project_memberships.v1alpha1.ProjectRole role = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Sent by a project administrator, who is the principal the request subject
+// names. The last administrator of a project cannot be revoked.
+message RevokeProjectRoleRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string principal_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ProjectMembershipRequest {
+  oneof command {
+    EstablishProjectMembershipRequest establish_membership = 1;
+    GrantProjectRoleRequest grant_role = 2;
+    RevokeProjectRoleRequest revoke_role = 3;
+  }
+}
+
+// The project a command acted on. Never anything else.
+message ProjectMembershipAccepted {
+  string project_id = 1;
+}
