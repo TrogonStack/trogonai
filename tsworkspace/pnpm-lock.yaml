@@ -234,6 +234,37 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  packages/connect-nats:
+    dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es':
+        specifier: 2.16.0-20260414192239-c17df5b2beca.1
+        version: 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
+      '@buf/trogonstack_trogon-proto.bufbuild_es':
+        specifier: 2.16.0-00000000000000-3d9d1cf818cd.1
+        version: 2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)
+      '@nats-io/services':
+        specifier: 3.5.0
+        version: 3.5.0
+    devDependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-node':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
+      '@nats-io/nats-core':
+        specifier: 3.5.0
+        version: 3.5.0
+      '@nats-io/transport-node':
+        specifier: 3.5.0
+        version: 3.5.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   packages/decisions:
     dependencies:
       zod:
@@ -730,8 +761,23 @@ packages:
     resolution: {integrity: sha512-ctxtJ/eA+t+6q2++vj5j7FYX3nRu311q1wfYH3xjlLOsczhlhxAg2FWNUXhpGvAw3BWo1xBcvOV6/YLc2r5FJw==}
     hasBin: true
 
+  '@buf/elixir-protobuf_protobuf.bufbuild_es@2.16.0-20260114033128-d590dff383e9.1':
+    resolution: {integrity: sha512-JjZk5zQPCfWx0MF4WYCVf0cogUBaf0S5IF8a+RgxWat34T71wUwcoVkVeKU2YNrDDR2Jutqmpa++ZMbBu6GaQA==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
   '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1':
     resolution: {integrity: sha512-ITQdP2btucIkgtyZowFvqsq3tAXuNXlAvLrI3ZCjkUYspY4y2iGujdTxudk8OXZcQhcHSzu2qcKg1ksagH1JFA==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
+  '@buf/protocolbuffers_wellknowntypes.bufbuild_es@2.16.0-20251208205745-4e1ccfa68279.1':
+    resolution: {integrity: sha512-jPtK22yaoqDJ44p6YMetFlyHYHh/8sDLFY/vuqI/L49CHfyM478WIp/QUBY05peHsf6H7WtUI6s1OiLnvvSfTg==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
+  '@buf/trogonstack_trogon-proto.bufbuild_es@2.16.0-00000000000000-3d9d1cf818cd.1':
+    resolution: {integrity: sha512-FQjyWCPc4fYgXGF20Z9OlA0bbNyF5XB4YBKI8tBEH3Onj1y5Myh/x/V/M4jGC22LNhUUAtUqAxGS7lkJWsdtOQ==}
     peerDependencies:
       '@bufbuild/protobuf': ^2.16.0
 
@@ -776,6 +822,13 @@ packages:
   '@chat-adapter/slack@4.41.1':
     resolution: {integrity: sha512-aq8sETBNrlrD13tB0pwMNf4jILRbrnc9TiDRP/Z9rVDejqDEImOrHVZgpX8ZHIJlT9cPXmJidgUPIE5iz45HLA==}
     engines: {node: '>=20'}
+
+  '@connectrpc/connect-node@2.4.1':
+    resolution: {integrity: sha512-5fq5fnDwO/MK5geNMqPm3pGw3Ayumz6mBqkucqAhSV9rxC2ZMvQOXLLl3jRAikGW3juZl3HV2ll1UXCaTRklWA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.7.0
+      '@connectrpc/connect': 2.4.1
 
   '@connectrpc/connect-web@2.4.1':
     resolution: {integrity: sha512-qN6zu6WfL4rGUf+1EoMzU+TwV8UlBq2HDhXw/5DKAzmTQn1uLcPWBH29gi1wfB7Q17Yu3Lj+fAPXkjw6dsvD2Q==}
@@ -1093,6 +1146,10 @@ packages:
   '@nats-io/nuid@3.1.0':
     resolution: {integrity: sha512-NC+JksVZl0zwpwsO6aIvsivqcqzgI2db0gCris/bSdZx56CdyniphijTfcjieUpR4HwZEiiid67NEviQ16sveA==}
     engines: {node: '>= 20'}
+
+  '@nats-io/services@3.5.0':
+    resolution: {integrity: sha512-2fb8iwC03pF9sLwMq998fqslomZ9T2GZqHTCDsw4hCBuJAd/Jb/1HsiHPSqDtSPf/gokMSr2kubjv8uxSbvHIA==}
+    engines: {node: '>= 22'}
 
   '@nats-io/transport-node@3.5.0':
     resolution: {integrity: sha512-5Ebt62tnQsrrb3p+aHJt0+zRHAkxbUhhD+8HnHNBTYRgXJ2X2LgvOD19EiiAISdW7yR4IQSmsdvpfX+I5oG5ew==}
@@ -4813,8 +4870,22 @@ snapshots:
     dependencies:
       css-tree: 3.2.1
 
+  '@buf/elixir-protobuf_protobuf.bufbuild_es@2.16.0-20260114033128-d590dff383e9.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
   '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)':
     dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
+  '@buf/protocolbuffers_wellknowntypes.bufbuild_es@2.16.0-20251208205745-4e1ccfa68279.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
+  '@buf/trogonstack_trogon-proto.bufbuild_es@2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@buf/elixir-protobuf_protobuf.bufbuild_es': 2.16.0-20260114033128-d590dff383e9.1(@bufbuild/protobuf@2.16.0)
+      '@buf/protocolbuffers_wellknowntypes.bufbuild_es': 2.16.0-20251208205745-4e1ccfa68279.1(@bufbuild/protobuf@2.16.0)
       '@bufbuild/protobuf': 2.16.0
 
   '@bufbuild/cel-spec@0.6.1(@bufbuild/protobuf@2.16.0)':
@@ -4876,6 +4947,11 @@ snapshots:
       - utf-8-validate
       - workflow
       - zod
+
+  '@connectrpc/connect-node@2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+      '@connectrpc/connect': 2.4.1(@bufbuild/protobuf@2.16.0)
 
   '@connectrpc/connect-web@2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))':
     dependencies:
@@ -5170,6 +5246,10 @@ snapshots:
       tweetnacl: 1.0.3
 
   '@nats-io/nuid@3.1.0': {}
+
+  '@nats-io/services@3.5.0':
+    dependencies:
+      '@nats-io/nats-core': 3.5.0
 
   '@nats-io/transport-node@3.5.0':
     dependencies:
