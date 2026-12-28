@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check durable-nats lifecycle, history and outbox models and replay the stale read"
+#MISE description="Check durable-nats lifecycle, history, outbox and conflict models and replay the stale read"
 set -euo pipefail
 
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -96,6 +96,11 @@ check Mutant_Forget NoLostIntent
 check Mutant_Strand liveness
 check Witness_Duplicate NoDuplicateAfterLoss
 check Witness_AckLoss NoRecoveryAfterAckLoss
+check Replicated pass
+check Mutant_UnknownCode ConflictNeverFailsRequest
+check Mutant_StrandedClear ConflictNeverStrandsOutbox
+check Mutant_Unconditional EveryCommitExtendsHead
+check Witness_InFlight NoInFlightRecovery
 
 cd "$root/projects/durable-nats"
 mise exec protoc@36.2 -- cargo test --locked --test tlc_history_test

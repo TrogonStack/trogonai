@@ -1,16 +1,17 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "956b3882b51c19680e3f7d6ed6cac7ed35d668ed"
+REVISION = "0f4b6c551a2b1ac6ec2efeddb93b278dd795fab0"
 
 SOURCES = {
     "store": "75427fb4bb16590d2e5d6602892c552c246af6c73991cd89102615fcdf25dbf9",
     "promises": "dfaeb68c7225168ee44b7952f3679d951a2bd071c8906fafa89646a4adc4e0d8",
     "tasks": "c97231066f21c12cd192d66e33581de246f7e951ee1bbe3530319af00c082901",
     "handler": "e66acc77ff6df5796fc708a7d59fde3c956847fe15bbfc64171461ca519f6232",
-    "protocol": "614d26f15b466658166531fa2b03e1a11418d58f7094b1040469e687816f288f",
+    "protocol": "807d49419416a422f87fbd0088e78493b143b846bcd49421d46a2d1d10e667df",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
     "pipeline": "0e9b506d597fb518551c1cc3678366dcbf2508ba0a86ebb1829c6b5aa7bbea79",
+    "state_blob": "fba75db40b19f9558c31c4ad07d17d39588191eb808fd37dfa3647bae1338ed7",
     "retention": "45828848a042ede5fcbbdf628d5c1f2378cc7cf51d0c94f3dc4e29305f942575",
 }
 
@@ -82,6 +83,15 @@ GROUPS = {
             "handler.dispatch_with_schedule_limit promises.apply_timeouts"
         ),
     ),
+    "conflict": (
+        "Conflict",
+        "recognized unrelated retried bounded",
+        (
+            "state_blob.is_revision_conflict "
+            "pipeline.execute_request_with_io_and_limit_on_transport "
+            "pipeline.publish_claimed pipeline.clear_published"
+        ),
+    ),
 }
 
 REQUIRED_CONTROLS = {
@@ -95,4 +105,5 @@ REQUIRED_CONTROLS = {
     "availability": "ageLimit stale future rttLimit excess negativeRtt losePrior receiptAge",
     "installation": "suspend authority discardStable",
     "retry": "exclusive cachedTime fallbackTime",
+    "conflict": "forgetInFlight widenConflict shortBudget endlessRetry",
 }
