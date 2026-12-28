@@ -6,26 +6,121 @@ use agent_client_protocol::v1::schema::{
 
 use super::*;
 
-#[tokio::test]
-async fn never_auto_approves_tools() {
-    let client = TurnClient::new("session-a");
-    let options = vec![
-        PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
-        PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
-    ];
-    let response = client
+fn tool_call(id: impl Into<String>) -> ToolCallUpdate {
+    ToolCallUpdate::new(id.into(), ToolCallUpdateFields::new())
+}
+
+async fn ask(
+    client: &TurnClient,
+    session: impl Into<String>,
+    options: Vec<PermissionOption>,
+) -> RequestPermissionOutcome {
+    client
         .request_permission(RequestPermissionRequest::new(
-            "session-a",
-            ToolCallUpdate::new("tool-1", ToolCallUpdateFields::new()),
+            session.into(),
+            tool_call("tool-1"),
             options,
         ))
         .await
-        .expect("permission answer");
-    match response.outcome {
-        RequestPermissionOutcome::Selected(selected) => {
-            assert_eq!(selected.option_id.0.as_ref(), "reject");
-        }
-        other => panic!("expected reject, got {other:?}"),
+        .expect("permission answer")
+        .outcome
+}
+
+fn selected_id(outcome: &RequestPermissionOutcome) -> Option<&str> {
+    match outcome {
+        RequestPermissionOutcome::Selected(selected) => Some(selected.option_id.0.as_ref()),
+        RequestPermissionOutcome::Cancelled => None,
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn never_auto_approves_tools() {
+    let client = TurnClient::new("session-a");
+    let outcome = ask(
+        &client,
+        "session-a",
+        vec![
+            PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    )
+    .await;
+    assert_eq!(selected_id(&outcome), Some("reject"));
+}
+
+#[tokio::test]
+async fn selects_reject_once_despite_misleading_allow_labels() {
+    let client = TurnClient::new("session-a");
+    let outcome = ask(
+        &client,
+        "session-a",
+        vec![
+            PermissionOption::new("approve", "Reject forever", PermissionOptionKind::AllowAlways),
+            PermissionOption::new("deny", "Allow once", PermissionOptionKind::RejectOnce),
+        ],
+    )
+    .await;
+    assert_eq!(selected_id(&outcome), Some("deny"));
+}
+
+#[tokio::test]
+async fn cancels_when_no_reject_once_option_exists() {
+    let client = TurnClient::new("session-a");
+    let outcome = ask(
+        &client,
+        "session-a",
+        vec![
+            PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("always", "Always", PermissionOptionKind::AllowAlways),
+        ],
+    )
+    .await;
+    assert!(matches!(outcome, RequestPermissionOutcome::Cancelled));
+}
+
+#[tokio::test]
+async fn cancels_mismatched_session_instead_of_selecting_allow() {
+    let client = TurnClient::new("session-a");
+    let outcome = ask(
+        &client,
+        "session-b",
+        vec![
+            PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    )
+    .await;
+    assert!(matches!(outcome, RequestPermissionOutcome::Cancelled));
+}
+
+#[tokio::test]
+async fn cancels_when_reject_option_id_also_labels_an_allow_choice() {
+    let client = TurnClient::new("session-a");
+    let outcome = ask(
+        &client,
+        "session-a",
+        vec![
+            PermissionOption::new("shared", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("shared", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    )
+    .await;
+    assert!(matches!(outcome, RequestPermissionOutcome::Cancelled));
+}
+
+#[tokio::test]
+async fn rejects_blank_and_duplicate_rejection_ids() {
+    let client = TurnClient::new("session-a");
+    for ids in [vec![" "], vec!["shared", "shared"]] {
+        let options = ids
+            .into_iter()
+            .map(|id| PermissionOption::new(id, "Reject", PermissionOptionKind::RejectOnce))
+            .collect();
+        assert!(matches!(
+            ask(&client, "session-a", options).await,
+            RequestPermissionOutcome::Cancelled
+        ));
     }
 }
 

@@ -10,6 +10,8 @@ mod constants;
 mod error;
 mod prompt_text;
 mod review_focus;
+mod review_form;
+mod review_slot;
 
 #[cfg(test)]
 mod live_tests;
@@ -108,7 +110,44 @@ impl AcpTurn {
             .await
     }
 
-    async fn prompt_framed(&mut self, message_id: &str, body: String) -> Result<String> {
+    /// Permit the bound Session to ask once for a signed review focus during
+    /// this prompt. The answer future is polled only for the exact closed form.
+    /// An agent may finish without asking. Use pre-prompt review for a required decision.
+    pub async fn prompt_with_elicitation(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        review: impl Future<Output = Result<Option<ReviewFocus>>>,
+    ) -> Result<String> {
+        let message_id = self.start(message_id)?;
+        let mut window = self.client.review.open();
+        let respond = async {
+            let answer = (&mut window.requested).await.map_err(|_| AcpTurnError::ClientStopped)?;
+            let focus = review.await?;
+            answer.send(focus).map_err(|_| AcpTurnError::ClientStopped)?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let outcome = {
+            let prompt = self.run_prompt(&message_id, frame_prompt(text), Some(&window.nonce));
+            tokio::pin!(prompt);
+            tokio::select! {
+                biased;
+                result = &mut prompt => window.finish_without_answer(result),
+                result = respond => match result {
+                    Ok(()) => prompt.await,
+                    Err(error) => {
+                        self.cleanup_failed_turn().await;
+                        Err(error)
+                    }
+                }
+            }
+        };
+        drop(window);
+        self.busy = false;
+        outcome
+    }
+
+    fn start(&mut self, message_id: &str) -> Result<MessageId> {
         if self.busy {
             bail!(AcpTurnError::Busy);
         }
@@ -117,18 +156,30 @@ impl AcpTurn {
             bail!(AcpTurnError::ClientStopped);
         }
         self.busy = true;
-        let outcome = self.run_prompt(&message_id, body).await;
+        Ok(message_id)
+    }
+
+    async fn prompt_framed(&mut self, message_id: &str, body: String) -> Result<String> {
+        let message_id = self.start(message_id)?;
+        let outcome = self.run_prompt(&message_id, body, None).await;
         self.busy = false;
         outcome
     }
 
-    async fn run_prompt(&self, message_id: &MessageId, body: String) -> Result<String> {
+    async fn run_prompt(&self, message_id: &MessageId, body: String, nonce: Option<&str>) -> Result<String> {
         self.client.begin_turn();
+        let mut meta = prompt_meta(message_id);
+        if let Some(value) = nonce {
+            meta.insert(
+                constants::META_REVIEW_NONCE.to_owned(),
+                serde_json::Value::String(value.to_owned()),
+            );
+        }
         let request = PromptRequest::new(
             self.session_id.as_str().to_owned(),
             vec![ContentBlock::Text(TextContent::new(body))],
         )
-        .meta(prompt_meta(message_id));
+        .meta(meta);
 
         let response = match self.bridge.prompt(request).await {
             Ok(response) => response,

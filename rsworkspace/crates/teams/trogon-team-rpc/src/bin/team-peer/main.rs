@@ -112,6 +112,9 @@ enum Operation {
         /// Opt-in Team ID paired with `--review-project`.
         #[arg(long, requires = "review_project")]
         review_team: Option<String>,
+        /// Let ACP request one review during the prompt instead of requiring it up front.
+        #[arg(long, requires_all = ["review_project", "review_team"])]
+        review_on_demand: bool,
     },
     /// Complete a specific role claim with the reply to its private request.
     RunClaimed {
@@ -398,6 +401,7 @@ async fn execute(
             max_turns,
             review_project,
             review_team,
+            review_on_demand,
         } => {
             let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
             let review = match (review_project, review_team) {
@@ -416,6 +420,23 @@ async fn execute(
                 None => {
                     run_attached(rpc, reference, max_turns, async |id, prompt| {
                         turn.prompt(id, prompt).await
+                    })
+                    .await?;
+                }
+                Some(scope) if review_on_demand => {
+                    let input = trogon_team_rpc::InputRpcClient::new(client, config);
+                    run_attached(rpc, reference, max_turns, async |id, prompt| {
+                        turn.prompt_with_elicitation(id, prompt, async {
+                            match review_input::await_review_choice(&input, &scope, reference, id).await? {
+                                review_input::ReviewDecision::Focus(focus, deadline)
+                                    if review_input::now_ms()? < deadline =>
+                                {
+                                    Ok(Some(focus))
+                                }
+                                _ => Ok(None),
+                            }
+                        })
+                        .await
                     })
                     .await?;
                 }

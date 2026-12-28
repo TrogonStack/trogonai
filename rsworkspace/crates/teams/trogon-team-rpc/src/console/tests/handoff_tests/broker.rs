@@ -63,6 +63,9 @@ impl Broker {
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
             let prefix = acp_prefix(caller);
+            if caller == "remy" {
+                publish.push(format!("_INBOX.demo.acp.{prefix}.>"));
+            }
             let stream_prefix = prefix.to_ascii_uppercase();
             publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
             publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
@@ -112,6 +115,16 @@ impl Broker {
         let client = options.connect(self.server.address()).await?;
         assert!(client.server_info().tls_required);
         Ok(client)
+    }
+    pub async fn review_agent(&self) -> Result<async_nats::Client> {
+        let seed = NKeySeed::parse(&self.service.seed()?).ok_or_else(|| anyhow::anyhow!("invalid credential"))?;
+        let options = self
+            .server
+            .connect_options(NatsAuth::NKey(seed))
+            .await
+            .map_err(|_| anyhow::anyhow!("TLS setup failed"))?
+            .custom_inbox_prefix("_INBOX.demo.acp.checkout_reviewer");
+        Ok(options.connect(self.server.address()).await?)
     }
     pub async fn lead(&self) -> Result<async_nats::Client> {
         self.connect(&self.agents[0].1).await

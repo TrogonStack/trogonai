@@ -59,6 +59,11 @@ impl Authority {
             .get_info()
             .await
             .map_err(|_| TeamServiceError::Unavailable)?;
+        // Pin the stream opened by this handle. A replacement may reuse
+        // the same key, revision and payload as a previously issued grant.
+        if current.created != self.bucket().stream.cached_info().created {
+            return Err(TeamServiceError::Unavailable);
+        }
         self.validate(&current.config)?;
         let entry = self
             .0
