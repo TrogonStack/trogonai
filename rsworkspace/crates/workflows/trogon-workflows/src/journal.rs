@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::activation::{Connector, Event};
+use crate::activation::{Connector, ContextRejected, Event};
 use crate::recipe::Recipe;
 use crate::runtime::{self, Reply, Request, Runner, Suspended};
 mod controls;
@@ -300,16 +300,32 @@ impl Journal {
         };
         if saved_inputs.is_none() {
             let resolved = match start {
-                Start::Manual { inputs, .. } => inputs,
+                Start::Manual { inputs, .. } => Ok(inputs),
                 Start::Delivery { event, .. } => recipe
                     .on
                     .as_ref()
                     .context("workflow has no event binding")?
-                    .inputs(event, connector)?,
+                    .inputs(event, connector),
+            };
+            // Resolution runs outside the lock. Only the first durable outcome may win.
+            let inputs = match resolved {
+                Err(error) if error.is::<ContextRejected>() => {
+                    let changed = self.lock()?.execute(
+                        "INSERT INTO rejected(run, occurrence, revision)
+                         SELECT id, '/', fingerprint FROM runs WHERE id=?1 AND output IS NULL
+                         AND NOT EXISTS(SELECT 1 FROM run_inputs WHERE run=?1)
+                         ON CONFLICT(run) DO NOTHING",
+                        [&run_id],
+                    )?;
+                    ensure!(changed == 1, "delivery already settled");
+                    return Err(error);
+                }
+                other => other?,
             };
             self.lock()?.execute(
-                "INSERT INTO run_inputs VALUES (?1,?2) ON CONFLICT(run) DO NOTHING",
-                params![run_id, serde_json::to_string(&resolved)?],
+                "INSERT INTO run_inputs SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM rejected WHERE run=?1)
+                 ON CONFLICT(run) DO NOTHING",
+                params![run_id, serde_json::to_string(&inputs)?],
             )?;
         }
         self.rerun(&run_id, recipe, host_revision, runner).map(Some)
