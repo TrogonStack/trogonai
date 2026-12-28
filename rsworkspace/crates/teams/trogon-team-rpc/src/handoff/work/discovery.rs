@@ -6,6 +6,27 @@ use trogonai_proto::teams::{EligibleWork, ListEligibleWorkRequest, ListEligibleW
 
 use super::super::constants::WORK_SCAN_LIMIT;
 
+fn scan_error(err: WorkListError) -> Error {
+    match err {
+        WorkListError::InvalidScope => Error::Denied,
+        WorkListError::Overflow | WorkListError::HistoryLimit => Error::HistoryLimit,
+        WorkListError::Subject | WorkListError::UnsafeHistory(_) | WorkListError::InvalidHistory => {
+            Error::InvalidHistory
+        }
+        WorkListError::StreamInfo(_) | WorkListError::Unavailable => Error::Unavailable,
+    }
+}
+
+pub(in crate::handoff) async fn reserved_budget(
+    api: &WorkApi<WorkJetStreamStore>,
+    grant: &RoleAssignment,
+    now: u64,
+) -> Result<u64, Error> {
+    api.reserved_budget(grant, now, super::super::constants::RESERVATION_SCAN_LIMIT)
+        .await
+        .map_err(scan_error)
+}
+
 pub(in crate::handoff) async fn list_eligible(
     api: &WorkApi<WorkJetStreamStore>,
     grant: &RoleAssignment,
@@ -21,14 +42,7 @@ pub(in crate::handoff) async fn list_eligible(
     let offers = api
         .list_eligible(grant, now, WORK_SCAN_LIMIT)
         .await
-        .map_err(|err| match err {
-            WorkListError::InvalidScope => Error::Denied,
-            WorkListError::Overflow | WorkListError::HistoryLimit => Error::HistoryLimit,
-            WorkListError::Subject | WorkListError::UnsafeHistory(_) | WorkListError::InvalidHistory => {
-                Error::InvalidHistory
-            }
-            WorkListError::StreamInfo(_) | WorkListError::Unavailable => Error::Unavailable,
-        })?
+        .map_err(scan_error)?
         .iter()
         .map(summary)
         .collect::<Result<_, _>>()?;

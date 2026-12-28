@@ -3,7 +3,7 @@ use trogon_decider_runtime::{
     StreamAppend, StreamRead, read_stream_for_execution,
 };
 use trogon_team::{
-    Budget, CancelWork, CapabilityId, ClaimWork, CompleteWork, FencingToken, OfferWork, RenewWork, RoleId, TaskId,
+    CancelWork, CapabilityId, ClaimWork, CompleteWork, FencingToken, OfferWork, RenewWork, RoleId, TaskId,
     WORK_HISTORY_LIMIT, WorkError, WorkEvent, WorkPhase, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
 };
 
@@ -192,11 +192,27 @@ where
 }
 
 impl WorkApi<WorkJetStreamStore> {
+    /// Sum of claim budgets held by `assignment.agent_id` under this team scope.
+    ///
+    /// Counts every unexpired claimed task for that agent in the exact
+    /// tenant/project/team, regardless of the roles on those claims. Completed,
+    /// cancelled, and expired claims contribute nothing.
+    pub async fn reserved_budget(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+    ) -> Result<u64, WorkListError> {
+        self.inspect_team_work(assignment, now_ms, max_tasks, |_| {}).await
+    }
+
     /// Bounded eligible offers for one already-resolved role assignment.
     ///
     /// Enumerates team-scoped work subjects with a hard scan cap, then returns only
-    /// claimable [`WorkView`]s. Never mutates work and never trusts caller-supplied
-    /// task IDs. Fails closed when more subjects exist than `max_tasks`.
+    /// claimable [`WorkView`]s whose offer budget fits the remaining
+    /// `claim_capacity` after subtracting this agent's reserved claims. Never
+    /// mutates work and never trusts caller-supplied task IDs. Fails closed when
+    /// more subjects exist than `max_tasks` or reserved budgets overflow.
     pub async fn list_eligible(
         &self,
         assignment: &RoleAssignment,
@@ -209,11 +225,36 @@ impl WorkApi<WorkJetStreamStore> {
         if assignment.expires_at <= now_ms {
             return Ok(Vec::new());
         }
+        let mut offers = Vec::new();
+        let reserved = self
+            .inspect_team_work(assignment, now_ms, max_tasks, |view| {
+                if is_role_eligible(&view, assignment, now_ms) {
+                    offers.push(view);
+                }
+            })
+            .await?;
+        let remaining = assignment.claim_capacity.saturating_sub(reserved);
+        offers.retain(|view| offer_fits_capacity(view, remaining));
+        Ok(offers)
+    }
+
+    // Visiting offers during the reservation scan avoids a second replay.
+    // Direct claims need only the total, so they retain no other task data.
+    async fn inspect_team_work(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+        mut visit: impl FnMut(WorkView),
+    ) -> Result<u64, WorkListError> {
+        if assignment.tenant_id != self.store.tenant().value {
+            return Err(WorkListError::InvalidScope);
+        }
         let tasks = self
             .store
             .list_tasks(&assignment.project_id, &assignment.team_id, max_tasks)
             .await?;
-        let mut eligible = Vec::new();
+        let mut reserved_budget = 0u64;
         for task in tasks {
             let stream = WorkStreamId::try_from(
                 WorkScope::new(
@@ -226,11 +267,15 @@ impl WorkApi<WorkJetStreamStore> {
             )
             .map_err(|_| WorkListError::Subject)?;
             let view = self.get(&stream).await.map_err(work_list_read_error)?;
-            if is_eligible(&view, assignment, now_ms) {
-                eligible.push(view);
+            if !same_team_scope(&view, assignment) {
+                return Err(WorkListError::InvalidHistory);
             }
+            if let Some(budget) = active_reservation(&view, &assignment.agent_id, now_ms) {
+                reserved_budget = reserved_budget.checked_add(budget).ok_or(WorkListError::Overflow)?;
+            }
+            visit(view);
         }
-        Ok(eligible)
+        Ok(reserved_budget)
     }
 }
 
@@ -246,43 +291,58 @@ fn work_list_read_error(error: WorkDispatchError) -> WorkListError {
     }
 }
 
-fn is_eligible(view: &WorkView, assignment: &RoleAssignment, now_ms: u64) -> bool {
+fn same_team_scope(view: &WorkView, assignment: &RoleAssignment) -> bool {
     let scope = view.stream.scope();
-    if scope.tenant_id != assignment.tenant_id
-        || scope.project_id != assignment.project_id
-        || scope.team_id != assignment.team_id
-    {
-        return false;
+    scope.tenant_id == assignment.tenant_id
+        && scope.project_id == assignment.project_id
+        && scope.team_id == assignment.team_id
+}
+
+fn active_reservation(view: &WorkView, agent_id: &str, now_ms: u64) -> Option<u64> {
+    match view.phase() {
+        WorkPhase::Claimed {
+            caller,
+            budget,
+            expires_at,
+            ..
+        } if caller.as_str() == agent_id && expires_at.get() > now_ms => Some(budget.get()),
+        WorkPhase::Missing
+        | WorkPhase::Offered { .. }
+        | WorkPhase::Claimed { .. }
+        | WorkPhase::Completed { .. }
+        | WorkPhase::Cancelled { .. } => None,
     }
+}
+
+fn is_role_eligible(view: &WorkView, assignment: &RoleAssignment, now_ms: u64) -> bool {
     match view.phase() {
         WorkPhase::Offered {
             role,
             required_capabilities,
-            budget,
             ..
-        } => matches_offer(role, required_capabilities, *budget, assignment),
+        } => matches_offer_roles(role, required_capabilities, assignment),
         WorkPhase::Claimed {
             role,
             required_capabilities,
-            offer_budget,
             expires_at,
             ..
-        } if expires_at.get() <= now_ms => matches_offer(role, required_capabilities, *offer_budget, assignment),
+        } if expires_at.get() <= now_ms => matches_offer_roles(role, required_capabilities, assignment),
         WorkPhase::Missing | WorkPhase::Claimed { .. } | WorkPhase::Completed { .. } | WorkPhase::Cancelled { .. } => {
             false
         }
     }
 }
 
-fn matches_offer(
-    role: &RoleId,
-    required_capabilities: &[CapabilityId],
-    budget: Budget,
-    assignment: &RoleAssignment,
-) -> bool {
-    if budget.get() == 0 || budget.get() > assignment.claim_capacity {
-        return false;
-    }
+fn offer_fits_capacity(view: &WorkView, available_capacity: u64) -> bool {
+    let budget = match view.phase() {
+        WorkPhase::Offered { budget, .. } => budget.get(),
+        WorkPhase::Claimed { offer_budget, .. } => offer_budget.get(),
+        WorkPhase::Missing | WorkPhase::Completed { .. } | WorkPhase::Cancelled { .. } => return false,
+    };
+    budget > 0 && budget <= available_capacity
+}
+
+fn matches_offer_roles(role: &RoleId, required_capabilities: &[CapabilityId], assignment: &RoleAssignment) -> bool {
     if !assignment.roles.iter().any(|held| held == role.as_str()) {
         return false;
     }

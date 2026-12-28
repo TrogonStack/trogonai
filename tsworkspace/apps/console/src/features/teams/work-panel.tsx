@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label';
 
 import type { JobClient, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
 import { dependencyLabel, PlanDependencyEdges, prerequisiteChoices, removePlanNode } from './job-plan-dependencies';
+import { WorkClaimLease } from './work-claim-lease';
 import type { WorkClient, WorkSnapshot } from './work-client';
 
 export const workRefresh = { intervalMs: 5_000 };
@@ -358,7 +359,7 @@ function WorkSection({
                 ? 'A blank or zero budget limits this offer to Agents who know the task ID.'
                 : budget === undefined
                   ? 'Enter a whole number for the budget.'
-                  : 'Agents can discover this offer when their role, capabilities and capacity cover it.'}
+                  : 'Agents can discover this offer when their role and capabilities match and the full budget fits their remaining capacity.'}
             </p>
             <div className="flex flex-wrap gap-3">
               <Field
@@ -560,7 +561,7 @@ function WorkDetails({
   }
   return (
     <div className="grid gap-4">
-      <dl className="bg-muted/40 grid gap-4 rounded-md border p-3 sm:grid-cols-3">
+      <dl className="bg-muted/40 grid gap-4 rounded-md border p-3 sm:grid-cols-3" aria-live="polite">
         {[
           ['Task', snapshot.taskId],
           ['Offer', snapshot.offerId],
@@ -569,12 +570,6 @@ function WorkDetails({
           ['Evidence', snapshot.evidenceRef],
           ...(snapshot.status === 'offered' || snapshot.status === 'claimed'
             ? [['Budget', snapshot.offerBudget.toString()]]
-            : []),
-          ...(snapshot.status === 'claimed'
-            ? [
-                ['Claim budget', snapshot.claimBudget.toString()],
-                ['Lease expires', new Date(Number(snapshot.claimExpiresAtMs)).toISOString()],
-              ]
             : []),
           ...(snapshot.status === 'completed'
             ? [
@@ -593,6 +588,9 @@ function WorkDetails({
             </dd>
           </div>
         ))}
+        {snapshot.status === 'claimed' ? (
+          <WorkClaimLease claimBudget={snapshot.claimBudget} claimExpiresAtMs={snapshot.claimExpiresAtMs} />
+        ) : null}
       </dl>
       {snapshot.requiredCapabilities.length ? (
         <p className="text-muted-foreground font-mono text-xs wrap-anywhere">

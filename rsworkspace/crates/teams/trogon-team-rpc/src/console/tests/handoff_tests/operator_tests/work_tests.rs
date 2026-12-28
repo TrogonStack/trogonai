@@ -1,3 +1,4 @@
+mod capacity_tests;
 mod hybrid_tests;
 mod packaged_tests;
 mod recovery_tests;

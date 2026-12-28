@@ -136,6 +136,7 @@ async function viewJob(jobs: JobClient, id = jobId) {
 
 afterEach(() => {
   workRefresh.intervalMs = 5_000;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
@@ -185,7 +186,7 @@ it('offers work with a stable offer id across retries and structured capabilitie
   fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
   expect(screen.getByText(/blank or zero budget/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '30' } });
-  expect(screen.getByText(/Agents can discover this offer/)).toBeVisible();
+  expect(screen.getByText(/full budget fits their remaining capacity/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Required capability'), { target: { value: 'payments.test' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add capability' }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
@@ -226,6 +227,8 @@ it('cancels claimed work with the observed revision and fencing token', async ()
       .mockResolvedValueOnce(workSnapshot({ status: 'cancelled', revision: 9007199254740994n })),
   });
   await viewWork(work);
+  expect(screen.getByText('Reserved against Agent capacity')).toBeVisible();
+  expect(screen.getByText('3')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel work' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText(/agent:kit/)).toBeVisible();
@@ -239,6 +242,70 @@ it('cancels claimed work with the observed revision and fencing token', async ()
       }),
     ),
   );
+});
+
+it('shows claimed reservation and releases it when the lease expires during a stalled refresh', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  workRefresh.intervalMs = 1_000;
+  const expiresAtMs = BigInt(Date.now() + 5_000);
+  const snapshot = workSnapshot({
+    status: 'claimed',
+    claimExpiresAtMs: expiresAtMs,
+    offerBudget: 9007199254740994n,
+    claimBudget: 9007199254740993n,
+    fencingToken: 9n,
+    holderId: 'agent:kit',
+  });
+  const work = mockWork({
+    getWork: vi
+      .fn<WorkClient['getWork']>()
+      .mockResolvedValueOnce(snapshot)
+      .mockImplementation(() => new Promise<WorkSnapshot>(() => {})),
+  });
+  await viewWork(work);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_050);
+  });
+  expect(work.getWork).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('claimed')).toBeVisible();
+  expect(screen.getByText('9007199254740993')).toBeVisible();
+  expect(screen.getByText('Reserved against Agent capacity')).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(screen.getByText('claimed')).toBeVisible();
+  expect(screen.getByText('Observed lease expired. Refresh to check for renewal.')).toBeVisible();
+  expect(screen.getByText('Lease expired')).toBeVisible();
+  expect(screen.queryByText('Reserved against Agent capacity')).toBeNull();
+});
+
+it('restores reservation display after a renewed claim deadline', async () => {
+  let claimExpiresAtMs = BigInt(Date.now() - 1_000);
+  let claimBudget = 3n;
+  const work = mockWork({
+    getWork: vi.fn(async () =>
+      workSnapshot({
+        status: 'claimed',
+        claimExpiresAtMs,
+        claimBudget,
+        fencingToken: 9n,
+        holderId: 'agent:kit',
+      }),
+    ),
+  });
+  await viewWork(work);
+  expect(screen.getByText('claimed')).toBeVisible();
+  expect(screen.getByText('Observed lease expired. Refresh to check for renewal.')).toBeVisible();
+  expect(screen.getByText('3')).toBeVisible();
+
+  claimExpiresAtMs = BigInt(Date.now() + 60_000);
+  claimBudget = 4n;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh work' }));
+  expect(await screen.findByText('Reserved against Agent capacity')).toBeVisible();
+  expect(screen.getByText('4')).toBeVisible();
+  expect(screen.queryByText('Observed lease expired. Refresh to check for renewal.')).toBeNull();
+  expect(screen.getByText('Lease expires')).toBeVisible();
 });
 
 it('opens a job from structured steps and panels without raw JSON input', async () => {
