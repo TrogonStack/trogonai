@@ -20,7 +20,7 @@ use trogonai_proto::teams::{
 use crate::{
     LiveTeamHierarchy, ManagedTeamAccess, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore,
     TeamStoreConfig,
-    constants::{RESOURCE_HIERARCHY, TEAM_SESSIONS},
+    constants::{RESOURCE_HIERARCHY, TEAM_SESSION_ASSIGNMENTS, TEAM_SESSIONS},
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -339,8 +339,6 @@ async fn strict_mode_denies_unpinned_v1_owners_even_without_an_assignment_bucket
 
 #[tokio::test]
 async fn assignment_bucket_replacement_cannot_restore_a_revoked_session() -> TestResult {
-    use crate::constants::TEAM_SESSION_ASSIGNMENTS;
-
     let fixture = Fixture::open().await?;
     let access = fixture.access.with_required_session_assignments();
     let assignments = bucket(&fixture.js, TEAM_SESSION_ASSIGNMENTS).await?;
