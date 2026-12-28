@@ -9,7 +9,7 @@ use trogon_team::{
     ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId, PostToChannel,
     filter_visible_events,
 };
-use trogon_team_nats::ChannelReadError;
+use trogon_team_nats::{ChannelReadError, ChannelVaultError};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams as wire;
 
@@ -37,6 +37,16 @@ fn unavailable(reason: ChannelReadError) -> Error {
         ChannelReadError::Channel(_) => Error::InvalidHistory,
         ChannelReadError::Store(_) => Error::Unavailable,
     }
+}
+
+macro_rules! commit {
+    ($host:ident, $actor:ident, $response:ident, $command:expr) => {{
+        let revision = $host.commit($actor, $command).await?;
+        wire::$response {
+            revision: Some(revision),
+        }
+        .encode_to_vec()
+    }};
 }
 
 impl Channels {
@@ -73,27 +83,29 @@ impl Channels {
         stream: ChannelStreamId,
         action: Action,
     ) -> Result<Vec<u8>, Error> {
-        macro_rules! commit {
-            ($response:ident, $command:expr) => {{
-                let revision = self.commit(actor, $command).await?;
-                wire::$response {
-                    revision: Some(revision),
-                }
-                .encode_to_vec()
-            }};
-        }
         Ok(match action {
-            Action::Create => commit!(CreateChannelResponse, CreateChannel::new(stream)),
+            Action::Create => commit!(self, actor, CreateChannelResponse, CreateChannel::new(stream)),
             Action::Join(expected) => commit!(
+                self,
+                actor,
                 JoinChannelResponse,
                 JoinChannel::new(stream, expected, actor.member.clone())
             ),
             Action::Leave(expected) => commit!(
+                self,
+                actor,
                 LeaveChannelResponse,
                 LeaveChannel::new(stream, expected, actor.member.clone())
             ),
-            Action::Archive(expected) => commit!(ArchiveChannelResponse, ArchiveChannel::new(stream, expected)),
+            Action::Archive(expected) => commit!(
+                self,
+                actor,
+                ArchiveChannelResponse,
+                ArchiveChannel::new(stream, expected)
+            ),
             Action::Advance(expected, cursor) => commit!(
+                self,
+                actor,
                 AdvanceReaderCursorResponse,
                 AdvanceReaderCursor::new(stream, expected, actor.member.clone(), cursor)
             ),
@@ -212,7 +224,10 @@ impl Channels {
             .vault
             .seal(&stream, member, &message, &text)
             .await
-            .map_err(|_| Error::Unavailable)?;
+            .map_err(|e| match e {
+                ChannelVaultError::Conflict => Error::Conflict,
+                _ => Error::Unavailable,
+            })?;
         let command = PostToChannel::new(stream, expected, member.clone(), message, key, payload, reply, mentions);
         let revision = self.commit(actor, command).await?;
         Ok(wire::PostToChannelResponse {

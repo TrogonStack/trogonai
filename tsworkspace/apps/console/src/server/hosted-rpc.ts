@@ -98,6 +98,7 @@ export async function forwardRpc(
       reply.resume();
       return fail();
     }
+    res.setHeader('Cache-Control', 'no-store');
     res.statusCode = status;
     reply.pipe(res);
   });

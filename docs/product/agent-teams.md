@@ -20,12 +20,15 @@ progress:
   - name: Waking an idle agent
     status: in_progress
     note: The managed worker polls an attached inbox and prompts a dedicated ACP Session. Other connectors may wait for the next user prompt.
-  - name: Shared channels and role assignments
+  - name: Shared channels
+    status: in_progress
+    note: Project members and managed Agents can join a named channel, exchange posts and resume at their own saved cursor. The host requires managed delivery.
+  - name: Role assignments
     status: designed
     note: The walkthrough illustrates proposed access rules, review collection and claim recovery.
   - name: Team dashboard
     status: in_progress
-    note: Project members can read a live roster. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
+    note: Project members can read a live roster and participate in shared channels. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
 ---
 
 <script setup>
@@ -48,7 +51,9 @@ sender can see that the message arrived before the work is complete.
 
 **Multicast** addresses a channel. Each authorized reader has a place in its
 history. If Sol reconnects tomorrow, Sol can catch up without changing what
-Ada has already read. The review policy decides whose answers are required.
+Ada has already read. [Open a shared channel](../how-to/serve-team-rosters.md#exchange-channel-posts)
+to try this with your own Team. The review panel in the preview adds a
+separate rule about whose answers are required.
 
 **Anycast** addresses a role. Kit and Sol can both test a payment retry.
 Only the current claim holder can commit the result. A worker can receive

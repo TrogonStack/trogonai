@@ -30,6 +30,26 @@ fn revision(value: Option<u64>) -> Result<NonZeroU64, Error> {
     value.and_then(NonZeroU64::new).ok_or(Error::InvalidInput)
 }
 
+macro_rules! decode {
+    ($body:ident, $tenant:ident, $project:ident, $name:ident, $r:ident, $action:expr) => {{
+        let $r = wire::$name::decode_from_slice($body).map_err(|_| Error::InvalidInput)?;
+        if $r.project_id.as_option() != Some($project) {
+            return Err(Error::Denied);
+        }
+        let scope = ChannelScope::new(
+            $tenant.as_str(),
+            &$project.value,
+            $r.team_id.value.as_deref().ok_or(Error::InvalidInput)?,
+            $r.channel_id.as_deref().ok_or(Error::InvalidInput)?,
+        )
+        .map_err(|_| Error::InvalidInput)?;
+        Self {
+            stream: ChannelStreamId::try_from(scope).map_err(|_| Error::InvalidInput)?,
+            action: $action,
+        }
+    }};
+}
+
 impl Request {
     pub(super) fn query(&self) -> wire::GetTeamRequest {
         let scope = self.stream.scope();
@@ -54,41 +74,52 @@ impl Request {
         if body.len() > 64 * 1024 {
             return Err(Error::InvalidInput);
         }
-        macro_rules! decode {
-            ($name:ident, $r:ident, $action:expr) => {{
-                let $r = wire::$name::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;
-                if $r.project_id.as_option() != Some(project) {
-                    return Err(Error::Denied);
-                }
-                let scope = ChannelScope::new(
-                    tenant.as_str(),
-                    &project.value,
-                    $r.team_id.value.as_deref().ok_or(Error::InvalidInput)?,
-                    $r.channel_id.as_deref().ok_or(Error::InvalidInput)?,
-                )
-                .map_err(|_| Error::InvalidInput)?;
-                Self {
-                    stream: ChannelStreamId::try_from(scope).map_err(|_| Error::InvalidInput)?,
-                    action: $action,
-                }
-            }};
-        }
         Ok(match method {
-            "CreateChannel" => decode!(CreateChannelRequest, r, Action::Create),
-            "JoinChannel" => decode!(JoinChannelRequest, r, Action::Join(revision(r.expected_revision)?)),
-            "LeaveChannel" => decode!(LeaveChannelRequest, r, Action::Leave(revision(r.expected_revision)?)),
+            "CreateChannel" => decode!(body, tenant, project, CreateChannelRequest, r, Action::Create),
+            "JoinChannel" => decode!(
+                body,
+                tenant,
+                project,
+                JoinChannelRequest,
+                r,
+                Action::Join(revision(r.expected_revision)?)
+            ),
+            "LeaveChannel" => decode!(
+                body,
+                tenant,
+                project,
+                LeaveChannelRequest,
+                r,
+                Action::Leave(revision(r.expected_revision)?)
+            ),
             "ArchiveChannel" => decode!(
+                body,
+                tenant,
+                project,
                 ArchiveChannelRequest,
                 r,
                 Action::Archive(revision(r.expected_revision)?)
             ),
-            "PostToChannel" => decode!(PostToChannelRequest, r, Action::Post(revision(r.expected_revision)?, r)),
+            "PostToChannel" => decode!(
+                body,
+                tenant,
+                project,
+                PostToChannelRequest,
+                r,
+                Action::Post(revision(r.expected_revision)?, r)
+            ),
             "AdvanceReaderCursor" => decode!(
+                body,
+                tenant,
+                project,
                 AdvanceReaderCursorRequest,
                 r,
                 Action::Advance(revision(r.expected_revision)?, r.cursor.ok_or(Error::InvalidInput)?)
             ),
             "ReadChannel" => decode!(
+                body,
+                tenant,
+                project,
                 ReadChannelRequest,
                 r,
                 Action::Read(match r.limit {

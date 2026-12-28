@@ -3,6 +3,7 @@
 mod agent_directory;
 mod authority;
 mod channel;
+mod channel_vault;
 mod config;
 mod constants;
 mod control;
@@ -20,6 +21,7 @@ pub use channel::{
     ChannelJetStreamStore, ChannelReadError, ChannelStoreConfig, ChannelStoreError, ChannelSubjectError,
     VisibleChannelPage,
 };
+pub use channel_vault::{ChannelVault, ChannelVaultError};
 pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlError, ControlState, HandoffControls};
 pub use error::TeamStoreError;

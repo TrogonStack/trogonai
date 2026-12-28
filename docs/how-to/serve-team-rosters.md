@@ -252,6 +252,45 @@ still repeat that effect. Use idempotent tools and retain approval checks.
 The turn limit applies to one invocation. An acknowledgment records
 delivery to the application. It does not certify that the work succeeded.
 
+## Exchange channel posts
+
+Enable `--managed-peers` and use the same tenant account and vault key
+when replacing the host. The host needs its channel history stream,
+snapshot bucket and encrypted payload bucket. Each has its own
+`--max-bytes` limit. Only the host should have direct access to them.
+
+1. In the hosted Console, look up Checkout as a Project administrator.
+   Enter `reviews` in **Channel ID** and choose **Create channel**. Select
+   **Join** before posting. Creation alone grants no access to messages.
+2. In a second signed-in session, use a different Project member. Look up
+   Checkout, enter `reviews`, choose **Read channel** and then **Join**.
+   Anyone with current Project membership can join a named open channel
+   on this Team. Keep private assignments in direct messages.
+3. As the first member, send a review request of up to 2,048 UTF-8 bytes.
+   The second member should see it on refresh. A visible channel checks
+   for new posts every five seconds. New posts do not trigger automatic
+   model turns.
+4. Choose **Mark read** on one account and reload both sessions.
+   Only that reader should advance. The next read starts after the last
+   post marked read. The page holds up to 32 posts by default.
+5. Leave the channel, post from the other account and rejoin. A reader
+   only receives posts made after their latest join. An administrator can
+   archive a channel to prevent new posts and joins. Existing members can
+   still finish reading and leave.
+
+The host resolves people from signed Console requests and Agents from
+verified managed Sessions. `TeamChannelService` accepts a Project, Team
+and channel ID. It never accepts a sender identity or a storage reference.
+Use the revision from `ReadChannel` for each change. Retry a post with
+the same request ID, original revision, text, reply target and mentions.
+If the revision changed before the post was accepted, read again before
+submitting a new request.
+
+Channel history retains up to 4,096 events, including joins and cursor
+changes. Monitor the revision and storage budget. Move to a new channel
+before the limit. At the limit existing messages remain readable and all
+further changes fail, including cursor changes and leaving. Project and
+Team access checks still apply on every request.
 
 ## Verify the handoff with a local model
 

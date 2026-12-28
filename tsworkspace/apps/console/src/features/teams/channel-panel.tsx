@@ -74,6 +74,7 @@ function ChannelView({
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [reply, setReply] = useState<{ id: string; sender: string }>();
   const [compose, setCompose] = useState('');
   const [pending, setPending] = useState<{ requestId: string; expectedRevision: bigint }>();
   const key = useMemo(() => channelKey(tag, project, teamId, channelId), [tag, project, teamId, channelId]);
@@ -110,6 +111,9 @@ function ChannelView({
       return true;
     }
     if (code === Code.PermissionDenied) {
+      setReply(undefined);
+      setCompose('');
+      setPending(undefined);
       setDenied(true);
       queries.removeQueries({ queryKey: key });
       return true;
@@ -142,6 +146,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: async (_result, nextChannelId) => {
+      setReply(undefined);
       setCompose('');
       setPending(undefined);
       setChannelId(nextChannelId);
@@ -167,6 +172,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
+      setReply(undefined);
       setCompose('');
       setPending(undefined);
       queries.removeQueries({ queryKey: key });
@@ -202,12 +208,14 @@ function ChannelView({
         expectedRevision,
         requestId,
         text,
+        replyTo: reply?.id,
       }),
     onError: (err) => {
       if (ConnectError.from(err).code === Code.Aborted) setPending(undefined);
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
+      setReply(undefined);
       setCompose('');
       setPending(undefined);
       void queries.invalidateQueries({ queryKey: key });
@@ -280,6 +288,7 @@ function ChannelView({
             archive.reset();
             post.reset();
             markRead.reset();
+            setReply(undefined);
             setCompose('');
             setPending(undefined);
             setDenied(false);
@@ -420,6 +429,21 @@ function ChannelView({
                         <bdi className="text-muted-foreground font-mono text-xs wrap-anywhere">{item.messageId}</bdi>
                       </div>
                       <p className="text-sm wrap-anywhere whitespace-pre-wrap">{item.text}</p>
+                      {!snapshot.archived && (
+                        <Button
+                          className="justify-self-start"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => {
+                            post.reset();
+                            setPending(undefined);
+                            setReply({ id: item.messageId, sender: item.sender });
+                          }}
+                        >
+                          Reply to {item.sender}
+                        </Button>
+                      )}
                       {item.replyTo ? (
                         <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
                           Reply to <bdi>{item.replyTo}</bdi>
@@ -439,6 +463,25 @@ function ChannelView({
 
               {snapshot.joined && !snapshot.archived ? (
                 <div className="grid gap-3">
+                  {reply && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <span>
+                        Replying to <bdi>{reply.sender}</bdi> in this channel
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          setReply(undefined);
+                          post.reset();
+                          setPending(undefined);
+                        }}
+                      >
+                        Cancel reply
+                      </Button>
+                    </div>
+                  )}
                   <Label className="grid gap-2 text-sm">
                     Message
                     <Textarea
@@ -478,16 +521,6 @@ function ChannelView({
               <p role="alert" className="text-danger-ink">
                 {failure(Code.NotFound)}
               </p>
-              <Button
-                type="button"
-                disabled={create.isPending}
-                onClick={() => {
-                  create.reset();
-                  create.mutate(channelId);
-                }}
-              >
-                Create channel
-              </Button>
             </div>
           ) : null}
         </div>

@@ -80,13 +80,13 @@ afterEach(() => {
   expect(window.sessionStorage.length).toBe(0);
 });
 
-it('reads the selected channel through the injected client seam', async () => {
+it('shows the selected channel and its sender, message ID and mentions', async () => {
   const client = mockClient();
   await openChannel(client);
   expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ project: projectId, teamId, channelId }));
   const list = screen.getByRole('list', { name: 'Channel posts' });
   expect(within(list).getByText('Ship the patch')).toBeVisible();
-  expect(within(list).getByText(/agent:quinn/)).toBeVisible();
+  expect(within(list).getByText('agent:quinn')).toBeVisible();
   expect(within(list).getByText(/msg-1/)).toBeVisible();
   expect(screen.getByText(/Joined/)).toBeVisible();
 });
@@ -294,4 +294,22 @@ it('reuses the original revision after a lost response and a refresh', async () 
   await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
   const calls = vi.mocked(client.postToChannel).mock.calls;
   expect(calls[1][0]).toEqual(calls[0][0]);
+});
+
+it('links a public reply to the displayed post without changing its audience', async () => {
+  const client = mockClient();
+  await openChannel(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Reply to agent:quinn' }));
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Ready to test' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(client.postToChannel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId,
+        replyTo: 'msg-1',
+        text: 'Ready to test',
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel reply' })).toBeNull());
 });
