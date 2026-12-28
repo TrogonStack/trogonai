@@ -1,0 +1,7 @@
+pub const CHANNEL_HISTORY_LIMIT: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(4095);
+pub(super) const CREATED: &str = "trogonai.teams.channel.v1.ChannelCreated";
+pub(super) const JOINED: &str = "trogonai.teams.channel.v1.MemberJoined";
+pub(super) const LEFT: &str = "trogonai.teams.channel.v1.MemberLeft";
+pub(super) const ARCHIVED: &str = "trogonai.teams.channel.v1.ChannelArchived";
+pub(super) const POSTED: &str = "trogonai.teams.channel.v1.MessagePosted";
+pub(super) const CURSOR: &str = "trogonai.teams.channel.v1.ReaderCursorAdvanced";

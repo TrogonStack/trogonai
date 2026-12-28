@@ -90,7 +90,6 @@ impl Decider for PostToChannel {
 
     fn decide(state: &ChannelState, command: &Self) -> Result<Decision<Self>, ChannelError> {
         state.require_open(&command.channel)?;
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
         state.prepare_post(
             &command.sender,
             &command.message_id,
@@ -99,6 +98,7 @@ impl Decider for PostToChannel {
             command.reply_to.as_ref(),
             &command.mentions,
         )?;
+        let revision = state.next_revision(&command.channel, command.expected_revision)?;
         Ok(Decision::event(ChannelEvent::Posted(MessagePosted {
             scope: command.channel.scope().clone(),
             revision,

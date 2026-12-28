@@ -156,8 +156,13 @@ async fn concurrent_posts_serialize_and_restart_preserves_cursors() -> TestResul
         .read_visible(&channel, &principal("ada"), NonZeroU64::new(16).unwrap())
         .await?;
     assert!(page.posts.is_empty(), "cursor advanced through the tip hides posts");
-    assert_eq!(page.state.cursor(&principal("ada")), Some(5));
-    assert_eq!(page.state.snapshot().revision, Some(6));
+    assert_eq!(page.cursor, 5);
+    assert_eq!(page.revision, 6);
+    let other = reopened
+        .read_visible(&channel, &principal("sol"), NonZeroU64::MIN)
+        .await?;
+    assert_eq!(other.posts.len(), 1);
+    assert_eq!((other.cursor, other.posts[0].revision), (3, 4));
     Ok(())
 }
 
@@ -253,5 +258,50 @@ async fn rejoin_never_sees_pre_join_or_absence_gap() -> TestResult {
     );
     assert_eq!(page.posts[0].sender.as_str(), "sol");
     assert_eq!(page.posts[0].mentions, [principal("ada")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_size_never_limits_membership_replay() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    let channel = stream();
+    let reader = principal("ada");
+    CommandExecution::new(&store, &CreateChannel::new(channel.clone()))
+        .execute()
+        .await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(channel.clone(), NonZeroU64::MIN, reader.clone()),
+    )
+    .execute()
+    .await?;
+    for revision in 2..67 {
+        let post = PostToChannel::new(
+            channel.clone(),
+            NonZeroU64::new(revision).unwrap(),
+            reader.clone(),
+            MessageId::new(format!("message-{revision}"))?,
+            IdempotencyKey::new(format!("key-{revision}"))?,
+            payload(revision as u8),
+            None,
+            vec![],
+        );
+        CommandExecution::new(&store, &post).execute().await?;
+    }
+    let first = store.read_visible(&channel, &reader, NonZeroU64::MIN).await?;
+    assert_eq!((first.revision, first.posts.len()), (67, 1));
+    CommandExecution::new(
+        &store,
+        &LeaveChannel::new(channel.clone(), NonZeroU64::new(67).unwrap(), reader.clone()),
+    )
+    .execute()
+    .await?;
+    assert!(matches!(
+        store.read_visible(&channel, &reader, NonZeroU64::MIN).await,
+        Err(trogon_team_nats::ChannelReadError::Channel(
+            trogon_team::ChannelError::NotMember
+        ))
+    ));
     Ok(())
 }

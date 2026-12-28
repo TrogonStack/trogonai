@@ -31,10 +31,12 @@ pub enum ChannelError {
     InvalidPayloadRef,
     #[error("reply targets an unknown or invisible message")]
     InvalidReply,
-    #[error("mention list contains an empty principal")]
+    #[error("mentions must name distinct current members within the channel limit")]
     InvalidMention,
     #[error("reader cursor is outside the visible range")]
     InvalidCursor,
+    #[error("channel replay budget exhausted")]
+    HistoryLimit,
     #[error("channel revision changed")]
     StaleRevision,
     #[error("invalid channel revision")]

@@ -21,7 +21,7 @@ pub struct ChannelStateSnapshot {
     /// Accepted posts keyed by message id.
     pub posts: BTreeMap<MessageId, PostedMeta>,
     /// Dedup keys to the accepted message id and payload digest.
-    pub dedup: BTreeMap<IdempotencyKey, DedupRecord>,
+    pub dedup: BTreeMap<ChannelPrincipal, BTreeMap<IdempotencyKey, DedupRecord>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +127,10 @@ impl ChannelState {
         if self.revision(stream.scope())? != expected.get() {
             return Err(ChannelError::StaleRevision);
         }
-        expected.get().checked_add(1).ok_or(ChannelError::InvalidRevision)
+        if expected >= super::CHANNEL_HISTORY_LIMIT {
+            return Err(ChannelError::HistoryLimit);
+        }
+        Ok(expected.get() + 1)
     }
 
     fn require_next(&self, scope: &ChannelScope, revision: u64) -> Result<(), ChannelError> {
@@ -135,6 +138,9 @@ impl ChannelState {
             .revision(scope)?
             .checked_add(1)
             .ok_or(ChannelError::InvalidRevision)?;
+        if revision > super::CHANNEL_HISTORY_LIMIT.get() {
+            return Err(ChannelError::HistoryLimit);
+        }
         if revision != next {
             return Err(ChannelError::InvalidRevision);
         }
@@ -163,7 +169,10 @@ impl ChannelState {
         mentions: &[ChannelPrincipal],
     ) -> Result<(), ChannelError> {
         self.require_member(sender)?;
-        if let Some(existing) = self.0.dedup.get(dedup_key) {
+        if payload.locator().trim().is_empty() || payload.locator().len() > 1024 {
+            return Err(ChannelError::InvalidPayloadRef);
+        }
+        if let Some(existing) = self.0.dedup.get(sender).and_then(|keys| keys.get(dedup_key)) {
             let same = existing.message_id == *message_id
                 && existing.payload == *payload
                 && existing.reply_to.as_ref() == reply_to
@@ -177,7 +186,12 @@ impl ChannelState {
         if self.0.posts.contains_key(message_id) {
             return Err(ChannelError::DuplicateMessageId);
         }
-        if mentions.iter().any(|mention| mention.as_str().is_empty()) {
+        if mentions.len() > 128
+            || mentions
+                .iter()
+                .enumerate()
+                .any(|(i, mention)| !self.is_member(mention) || mentions[..i].contains(mention))
+        {
             return Err(ChannelError::InvalidMention);
         }
         if let Some(reply) = reply_to {
@@ -260,7 +274,7 @@ impl Evolve<ChannelEvent> for ChannelState {
                         payload: posted.payload.clone(),
                     },
                 );
-                self.0.dedup.insert(
+                self.0.dedup.entry(posted.sender.clone()).or_default().insert(
                     posted.dedup_key.clone(),
                     DedupRecord {
                         message_id: posted.message_id.clone(),
@@ -291,7 +305,12 @@ pub fn filter_visible_events<'a>(
     limit: usize,
 ) -> Result<Vec<&'a MessagePosted>, ChannelError> {
     let joined = state.require_member(principal)?;
-    let cursor = after_cursor.unwrap_or_else(|| state.cursor(principal).unwrap_or(joined));
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let cursor = after_cursor
+        .unwrap_or(joined)
+        .max(state.cursor(principal).unwrap_or(joined));
     let mut out = Vec::new();
     for event in events {
         let Some(posted) = event.as_posted() else {
@@ -299,6 +318,13 @@ pub fn filter_visible_events<'a>(
         };
         if posted.revision <= joined || posted.revision <= cursor {
             continue;
+        }
+        if state.snapshot().scope.as_ref() != Some(&posted.scope)
+            || !state.posted(&posted.message_id).is_some_and(|meta| {
+                meta.revision == posted.revision && meta.sender == posted.sender && meta.payload == posted.payload
+            })
+        {
+            return Err(ChannelError::WrongStream);
         }
         if !state.is_visible_to(principal, posted.revision) {
             continue;

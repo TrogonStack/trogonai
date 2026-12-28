@@ -2,6 +2,7 @@
 
 mod advance_cursor;
 mod archive;
+mod constants;
 mod create;
 mod domain;
 mod error;
@@ -13,6 +14,7 @@ mod state;
 
 pub use advance_cursor::AdvanceReaderCursor;
 pub use archive::ArchiveChannel;
+pub use constants::CHANNEL_HISTORY_LIMIT;
 pub use create::CreateChannel;
 pub use domain::{ChannelPrincipal, ChannelScope, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
 pub use error::ChannelError;

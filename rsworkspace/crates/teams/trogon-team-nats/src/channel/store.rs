@@ -26,11 +26,15 @@ pub struct ChannelJetStreamStore {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleChannelPage {
     pub posts: Vec<MessagePosted>,
-    pub state: ChannelState,
+    pub revision: u64,
+    pub cursor: u64,
+    pub archived: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelReadError {
+    #[error("channel history exceeds the replay budget")]
+    HistoryLimit,
     #[error(transparent)]
     Store(#[from] JetStreamStoreError<ChannelSubjectError>),
     #[error(transparent)]
@@ -61,28 +65,54 @@ impl ChannelJetStreamStore {
         principal: &ChannelPrincipal,
         limit: NonZeroU64,
     ) -> Result<VisibleChannelPage, ChannelReadError> {
+        let (state, events) = self.history(channel).await?;
+        let cursor = state.cursor(principal).ok_or(ChannelError::NotMember)?;
+        let posts = filter_visible_events(&state, principal, &events, None, limit.get().min(128) as usize)?
+            .into_iter()
+            .cloned()
+            .collect();
+        Ok(VisibleChannelPage {
+            posts,
+            cursor,
+            revision: state.snapshot().revision.ok_or(ChannelError::MissingChannel)?,
+            archived: state.snapshot().archived,
+        })
+    }
+
+    /// Authoritative current membership and history for use inside the trusted host.
+    pub async fn history(
+        &self,
+        channel: &ChannelStreamId,
+    ) -> Result<(ChannelState, Vec<ChannelEvent>), ChannelReadError> {
         let response = self
             .read_stream_bounded(
                 ReadStreamRequest {
                     stream_id: channel,
                     from: ReadFrom::Beginning,
                 },
-                limit.get().saturating_mul(8).max(64),
+                trogon_team::CHANNEL_HISTORY_LIMIT.get() + 1,
             )
             .await?;
+        if response.events.len() as u64 > trogon_team::CHANNEL_HISTORY_LIMIT.get() {
+            return Err(ChannelReadError::HistoryLimit);
+        }
+        let mut previous = None;
         let mut events = Vec::with_capacity(response.events.len());
         for event in &response.events {
+            if event.stream_id() != channel.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
+                return Err(ChannelError::WrongStream.into());
+            }
+            previous = Some(event.stream_position);
             match event.decode::<ChannelEvent>()? {
                 EventDecodeOutcome::Decoded(decoded) => events.push(decoded),
                 EventDecodeOutcome::Skipped => return Err(ChannelError::CorruptPayload.into()),
             }
         }
+        if previous != response.current_position {
+            return Err(ChannelError::CorruptPayload.into());
+        }
         let state = ChannelState::replay(channel, &events)?;
-        let posts = filter_visible_events(&state, principal, &events, None, limit.get() as usize)?
-            .into_iter()
-            .cloned()
-            .collect();
-        Ok(VisibleChannelPage { posts, state })
+        Ok((state, events))
     }
 }
 

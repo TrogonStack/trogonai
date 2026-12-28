@@ -5,13 +5,7 @@ use trogon_decider_runtime::EventIdentity;
 use super::ChannelError;
 use super::domain::{ChannelPrincipal, ChannelScope, IdempotencyKey, MessageId, SealedPayloadRef};
 
-const CREATED: &str = "trogonai.teams.channel.v1.ChannelCreated";
-const JOINED: &str = "trogonai.teams.channel.v1.MemberJoined";
-const LEFT: &str = "trogonai.teams.channel.v1.MemberLeft";
-const ARCHIVED: &str = "trogonai.teams.channel.v1.ChannelArchived";
-const POSTED: &str = "trogonai.teams.channel.v1.MessagePosted";
-const CURSOR: &str = "trogonai.teams.channel.v1.ReaderCursorAdvanced";
-
+use super::constants::{ARCHIVED, CREATED, CURSOR, JOINED, LEFT, POSTED};
 /// Ordered history for one multicast channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body")]
@@ -137,7 +131,7 @@ impl EventDecode for ChannelEvent {
                 }
                 Ok(EventDecodeOutcome::Decoded(decoded))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Err(ChannelError::CorruptPayload),
         }
     }
 }

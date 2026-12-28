@@ -83,7 +83,7 @@ fn create_join_post_and_cursor_round_trip() {
         IdempotencyKey::new("dedup-m1").unwrap(),
         payload(3),
         None,
-        vec![principal("sol")],
+        vec![],
     );
     let expected = MessagePosted {
         scope: scope(),
@@ -92,7 +92,7 @@ fn create_join_post_and_cursor_round_trip() {
         sender: principal("ada"),
         payload: payload(3),
         reply_to: None,
-        mentions: vec![principal("sol")],
+        mentions: vec![],
         dedup_key: IdempotencyKey::new("dedup-m1").unwrap(),
     };
     TestCase::<PostToChannel>::new()
@@ -222,4 +222,63 @@ fn opaque_channel_scopes_stay_independent() {
             revision: 1,
         })]);
     assert_ne!(stream().as_ref(), other_stream.as_ref());
+}
+
+#[test]
+fn retry_matches_original_sender_and_mentions_require_current_membership() {
+    let base = [created(), joined("ada", 2), joined("sol", 3), posted("ada", "m1", 4)];
+    let post = |sender: &str, id: &str, rev: u64, mentions| {
+        PostToChannel::new(
+            stream(),
+            NonZeroU64::new(rev).unwrap(),
+            principal(sender),
+            MessageId::new(id).unwrap(),
+            IdempotencyKey::new("dedup-m1").unwrap(),
+            payload(4),
+            None,
+            mentions,
+        )
+    };
+    let state = ChannelState::replay(&stream(), &base).unwrap();
+    assert_eq!(
+        PostToChannel::decide(&state, &post("ada", "m1", 3, vec![])).err(),
+        Some(ChannelError::AlreadyAccepted)
+    );
+    assert!(PostToChannel::decide(&state, &post("sol", "m2", 4, vec![principal("ada")])).is_ok());
+    for mentions in [vec![principal("unknown")], vec![principal("ada"), principal("ada")]] {
+        assert_eq!(
+            PostToChannel::decide(&state, &post("sol", "m2", 4, mentions)).err(),
+            Some(ChannelError::InvalidMention)
+        );
+    }
+    assert!(
+        filter_visible_events(&state, &principal("sol"), &base, None, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn bounded_history_never_commits_an_unreadable_revision() {
+    let max = trogon_team::CHANNEL_HISTORY_LIMIT;
+    let mut history = vec![created()];
+    for revision in 2..=max.get() {
+        history.push(joined(&format!("reader-{revision}"), revision));
+    }
+    let state = ChannelState::replay(&stream(), &history).unwrap();
+    assert!(matches!(
+        ArchiveChannel::decide(&state, &ArchiveChannel::new(stream(), max)),
+        Err(ChannelError::HistoryLimit)
+    ));
+    history.push(joined("overflow", max.get() + 1));
+    assert_eq!(
+        ChannelState::replay(&stream(), &history),
+        Err(ChannelError::HistoryLimit)
+    );
+    for id in [" ", " reviews", "reviews\n", &"x".repeat(129)] {
+        assert_eq!(
+            ChannelScope::new("tenant", "project", "team", id),
+            Err(ChannelError::InvalidScope)
+        );
+    }
 }

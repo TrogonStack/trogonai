@@ -29,10 +29,11 @@ impl ChannelScope {
     }
 
     pub(crate) fn validate(&self) -> Result<(), ChannelError> {
-        if self.tenant_id.is_empty()
-            || self.project_id.is_empty()
-            || self.team_id.is_empty()
-            || self.channel_id.is_empty()
+        if [&self.tenant_id, &self.project_id, &self.team_id, &self.channel_id]
+            .iter()
+            .any(|id| {
+                id.trim().is_empty() || id.trim() != id.as_str() || id.len() > 128 || id.chars().any(char::is_control)
+            })
         {
             return Err(ChannelError::InvalidScope);
         }
