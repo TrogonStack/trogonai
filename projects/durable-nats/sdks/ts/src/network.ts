@@ -873,6 +873,11 @@ function cloneCompensation(record: CompensationRecord): CompensationRecord {
   return JSON.parse(JSON.stringify(record)) as CompensationRecord;
 }
 
+interface LocalSubscription {
+  readonly queueGroup: string | undefined;
+  readonly receive: (raw: Uint8Array) => void;
+}
+
 interface LocalObject {
   readonly version: number;
   readonly state: Value;
@@ -899,8 +904,7 @@ export class LocalNetwork implements Network {
   private listeners: Map<string, string[]> = new Map();
   /** Callback awaiter lists: awaitedId -> awaiterIds[] */
   private callbacks: Map<string, string[]> = new Map();
-  /** Subject -> subscriber callbacks (for subscribe/publish) */
-  private subscriptions: Map<string, Array<(raw: Uint8Array) => void>> = new Map();
+  private readonly subscriptions = new Map<string, LocalSubscription[]>();
 
   private readonly clockNow: () => number;
   private readonly autoTimers: boolean;
@@ -966,7 +970,7 @@ export class LocalNetwork implements Network {
     let callbackRegistrations = 0;
     for (const awaiters of this.callbacks.values()) callbackRegistrations += awaiters.length;
     let subscriptions = 0;
-    for (const callbacks of this.subscriptions.values()) subscriptions += callbacks.length;
+    for (const subs of this.subscriptions.values()) subscriptions += subs.length;
     let retainedPromisePayloads = 0;
     for (const promise of this.promises.values()) {
       if (Object.keys(promise.param).length > 0 || Object.keys(promise.value).length > 0) {
@@ -2934,14 +2938,15 @@ export class LocalNetwork implements Network {
   async subscribe(
     subject: string,
     cb: (raw: Uint8Array) => void,
-    _options: NetworkSubscribeOptions = {},
+    { queueGroup }: NetworkSubscribeOptions = {},
   ): Promise<() => void> {
+    const subscription = { queueGroup, receive: cb };
     const subs = this.subscriptions.get(subject) ?? [];
-    subs.push(cb);
+    subs.push(subscription);
     this.subscriptions.set(subject, subs);
     return () => {
       const current = this.subscriptions.get(subject) ?? [];
-      const filtered = current.filter((s) => s !== cb);
+      const filtered = current.filter((s) => s !== subscription);
       if (filtered.length === 0) {
         this.subscriptions.delete(subject);
       } else {
@@ -2951,10 +2956,29 @@ export class LocalNetwork implements Network {
   }
 
   async publish(subject: string, data: Uint8Array): Promise<void> {
-    const subs = this.subscriptions.get(subject) ?? [];
+    this.#deliver(subject, data);
+  }
+
+  #deliver(subject: string, data: Uint8Array): void {
+    const subs = this.subscriptions.get(subject);
+    if (!subs) return;
+
+    const queues = new Set<string>();
+    const recipients: LocalSubscription[] = [];
+    const waiting: LocalSubscription[] = [];
     for (const sub of subs) {
-      sub(data);
+      if (sub.queueGroup !== undefined) {
+        if (queues.has(sub.queueGroup)) {
+          waiting.push(sub);
+          continue;
+        }
+        queues.add(sub.queueGroup);
+      }
+      recipients.push(sub);
     }
+    // Rotate before callbacks can publish again or unsubscribe.
+    if (waiting.length > 0) this.subscriptions.set(subject, waiting.concat(recipients));
+    for (const { receive } of recipients) receive(data);
   }
 
   async close(): Promise<void> {
@@ -3245,10 +3269,7 @@ export class LocalNetwork implements Network {
       data: { promise: toWirePromise(sp) },
     };
     const raw = this.te.encode(JSON.stringify(msg));
-    const subs = this.subscriptions.get(address) ?? [];
-    for (const sub of subs) {
-      sub(raw);
-    }
+    this.#deliver(address, raw);
   }
 
   private notifyWorkerExecute(taskId: string, _version: number): void {
@@ -3271,10 +3292,7 @@ export class LocalNetwork implements Network {
       data: { task: { id: taskId, version: st.version } },
     };
     const raw = this.te.encode(JSON.stringify(executeMsg));
-    const subs = this.subscriptions.get(target) ?? [];
-    for (const sub of subs) {
-      sub(raw);
-    }
+    this.#deliver(target, raw);
   }
 
   private ok<R>(kind: string, data: R): ResponseEnvelope<R> {
