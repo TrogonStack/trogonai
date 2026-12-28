@@ -157,9 +157,14 @@ pub async fn run_claimed(
                 Ok(response)
             };
             let mut remaining = 1;
-            let reply = deliver(rpc, attachment, batch, message, &mut remaining, &mut guarded)
-                .await?
-                .ok_or_else(|| anyhow!("missing reply evidence"))?;
+            let reply = match deliver(rpc, attachment, batch, message, &mut remaining, &mut guarded).await {
+                Err(error) if error.is::<super::HandoffCapacityError>() => {
+                    // Re-read the claim before retrying. It may expire or be cancelled while waiting.
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
+                result => result?.ok_or_else(|| anyhow!("missing reply evidence"))?,
+            };
             claim.complete(work, &request, &reply).await?;
             return acknowledge(rpc, attachment, batch).await;
         }

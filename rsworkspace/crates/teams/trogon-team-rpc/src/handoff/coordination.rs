@@ -37,6 +37,7 @@ pub(super) struct Coordination {
     private_offers: Option<trogon_team_nats::PrivateOfferPolicies>,
     limits: Option<trogon_team_nats::WorkLimits>,
     pub(super) direct_limits: bool,
+    pub(super) handoff_limits: bool,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
@@ -94,6 +95,7 @@ impl Host {
             private_offers: None,
             limits: None,
             direct_limits: false,
+            handoff_limits: false,
             pending,
             // Restart starts with a clean cursor and no terminal hints.
             pending_scheduler: std::sync::Mutex::new(PendingRoleScheduler::default()),
@@ -120,6 +122,16 @@ impl Host {
             .filter(|owner| owner.limits.is_some())
             .ok_or(Error::InvalidInput)?;
         owner.direct_limits = true;
+        Ok(self)
+    }
+
+    pub(crate) fn with_handoff_limits(mut self) -> Result<Self, Error> {
+        let owner = self
+            .coordination
+            .as_mut()
+            .filter(|owner| owner.limits.is_some())
+            .ok_or(Error::InvalidInput)?;
+        owner.handoff_limits = true;
         Ok(self)
     }
 

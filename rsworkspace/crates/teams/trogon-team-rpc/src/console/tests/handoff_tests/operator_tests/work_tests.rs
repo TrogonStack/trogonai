@@ -4,6 +4,7 @@ mod caller_binding_tests;
 mod capacity_tests;
 mod claimed_cancel_tests;
 mod claimed_fixture;
+mod claimed_freeze_tests;
 mod claimed_peer_tests;
 mod claimed_recovery_tests;
 mod collaboration_tests;
@@ -12,6 +13,7 @@ mod delegation_tests;
 mod direct_limits_tests;
 use team_limits_tests::limited_delegation_host;
 mod discovery_pages_tests;
+mod handoff_limits_tests;
 mod hybrid_review_tests;
 mod hybrid_tests;
 mod packaged_job_tests;
@@ -54,7 +56,7 @@ async fn send(
     Ok(to_bytes(response.into_body(), 65536).await?.to_vec())
 }
 
-async fn read_role_grant(app: &Router, operator: &Operator, agent: &str) -> Result<GetRoleGrantResponse> {
+pub(super) async fn read_role_grant(app: &Router, operator: &Operator, agent: &str) -> Result<GetRoleGrantResponse> {
     let request = GetRoleGrantRequest {
         project_id: setup::project().into(),
         team_id: setup::team().into(),

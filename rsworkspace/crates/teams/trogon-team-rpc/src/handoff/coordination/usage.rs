@@ -89,6 +89,15 @@ impl Host {
                     .ok()
                     .map(|count| (count, limit))
             });
+        let handoffs = policy
+            .active_handoffs_per_agent
+            .filter(|_| self.coordination.as_ref().is_some_and(|owner| owner.handoff_limits))
+            .and_then(|limit| {
+                directory
+                    .active_handoffs(team, &grant.agent_id)
+                    .ok()
+                    .map(|count| (count, limit))
+            });
         Some(TeamWorkUsage {
             policy_revision: Some(policy.revision),
             expires_at_ms: Some(policy.expires_at),
@@ -102,6 +111,8 @@ impl Host {
             delegation_limit: Some(policy.delegations_per_agent),
             outstanding_direct_messages: direct.map(|(count, _)| count),
             direct_message_limit: direct.map(|(_, limit)| limit),
+            active_handoffs: handoffs.map(|(count, _)| count),
+            active_handoff_limit: handoffs.map(|(_, limit)| limit),
         })
     }
 

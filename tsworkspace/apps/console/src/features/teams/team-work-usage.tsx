@@ -68,10 +68,19 @@ export function TeamLimitsObservation({ grant }: { grant: RoleGrantRead }) {
             limit={usage.directMessages.limit}
           />
         )}
+        {usage.activeHandoffs && (
+          <LimitLine
+            label="Active handoffs for this Agent"
+            used={usage.activeHandoffs.active}
+            limit={usage.activeHandoffs.limit}
+          />
+        )}
       </ul>
       <p className="wrap-anywhere">
         Observed as of {formatExpiry(reservations.observedAtMs)}. Provider charges are excluded.
         {usage.directMessages && ' Direct messages count until settlement. Managed replies are excluded.'}
+        {usage.activeHandoffs &&
+          ' Active handoffs are counted from the first automatic turn reservation until acknowledgment or retirement.'}
       </p>
     </section>
   );

@@ -354,6 +354,13 @@ impl Setup {
         Ok(Arc::new(host))
     }
 
+    pub async fn handoff_host(&self) -> Result<Arc<Host>> {
+        let host = Arc::into_inner(self.direct_host().await?)
+            .ok_or_else(|| anyhow::anyhow!("direct host still shared"))?
+            .with_handoff_limits()?;
+        Ok(Arc::new(host))
+    }
+
     pub async fn work_host(&self) -> Result<Arc<Host>> {
         self.configured_work_host(false).await
     }

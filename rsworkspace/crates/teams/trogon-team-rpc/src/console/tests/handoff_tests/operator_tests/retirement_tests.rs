@@ -1,10 +1,12 @@
 use super::super::fail_one_turn;
+use super::work_tests::read_role_grant;
 use super::{
     Broker, CONTROL, ControlHandoffRequest, ControlHandoffResponse, GetHandoffHistoryRequest,
     GetHandoffHistoryResponse, HISTORY, Message, Operator, ProjectRole, Result, ServiceExt, Setup, StatusCode,
     assignment, enrollment, header, jetstream, membership_key_for, setup, to_bytes,
 };
 use crate::console::constants::WORK;
+use anyhow::Context as _;
 use trogonai_proto::peers::v1alpha1 as peer;
 use trogonai_proto::teams::{OfferPrivateWorkRequest, OfferWorkRequest};
 
@@ -29,7 +31,25 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
-    let host = setup.work_host().await?;
+    let host = if offer_before_confirmation {
+        setup.work_host().await?
+    } else {
+        let ceilings = trogon_team_nats::WorkCeilings {
+            team_units: 10,
+            team_claims: 3,
+            cumulative_units: 100,
+            delegations_per_agent: 1,
+        };
+        let deadline = u64::try_from(chrono::Utc::now().timestamp_millis() + 600_000)?;
+        setup
+            .provision_work_limits()
+            .await?
+            .publish_with_handoff_limit("checkout", ceilings, 10, 1, deadline, 0)
+            .await?;
+        let host = setup.handoff_host().await?;
+        setup.grant("remy").await?;
+        host
+    };
     let server = host.register(&service).await?;
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
@@ -137,6 +157,8 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
         return Ok(());
     }
 
+    let detached = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(detached.work_usage.active_handoffs, Some(1));
     setup
         .roles
         .put(&operator.key, ProjectRole::Member.as_str().into())
@@ -221,6 +243,8 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
     );
     assert!(page.decisions[0].timestamp_ms.is_some_and(|value| value > 0));
 
+    let released = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(released.work_usage.active_handoffs, Some(0));
     let retired = operator.activity(&setup, &host).await?;
     assert_eq!(retired.entries.len(), 1);
     assert_eq!(retired.entries[0].status.as_deref(), Some("retired"));
@@ -244,7 +268,7 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
 
     let replacement = broker.service().await?;
     let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
-    let host = setup.work_host().await?;
+    let host = setup.handoff_host().await?;
     let server = host.register(&replacement).await?;
     setup.js.query_account().await?;
     let quinn = broker.rpc("quinn").await?;
@@ -280,7 +304,13 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
     assert_eq!((sender.reserved_turns, sender.turn_limit), (Some(3), Some(3)));
     assert!(sender.managed_reply_id.is_none());
 
-    let next = quinn.send(&assignment(&lead, &restarted, "retire-2")).await?;
+    // Operator inspection can outlast an attachment lease on a busy broker.
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let restarted = remy.enroll(&enrollment("remy", "two")).await?;
+    let next = quinn
+        .send(&assignment(&lead, &restarted, "retire-2"))
+        .await
+        .context("send after retirement")?;
     host.reconcile(0).await?;
     let delivered = remy
         .prepare_batch(&peer::PrepareBatchRequest {
@@ -289,7 +319,8 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
             expected_request_id: None,
             reserve_turn_for: None,
         })
-        .await?;
+        .await
+        .context("prepare after retirement")?;
     assert!(delivered.batch.is_set());
     assert_eq!(delivered.messages.len(), 1);
     assert_eq!(delivered.messages[0].metadata, next.message);
@@ -298,6 +329,15 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
         [next.message.message_id.as_deref().unwrap_or_default()]
     );
     assert_ne!(delivered.batch.message_ids, [handoff_id.as_str()]);
+    let reserved = remy
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: restarted.attachment.attachment_ref.clone(),
+            reserve_turn_for: next.message.message_id.clone(),
+            ..Default::default()
+        })
+        .await
+        .context("reserve after retirement")?;
+    assert_eq!(reserved.reserved_turn_attempt, Some(1));
 
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     Ok(())

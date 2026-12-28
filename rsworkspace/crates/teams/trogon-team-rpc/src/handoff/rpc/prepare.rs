@@ -18,6 +18,16 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::PrepareBatchRequest,
     ) -> Result<Self::Response, ServiceFault> {
+        // Only a reservation can increase usage. Serialize it across recipient
+        // streams before taking preparation, through the Decider append.
+        let limits = self
+            .coordination
+            .as_ref()
+            .filter(|c| c.handoff_limits && request.reserve_turn_for.is_some());
+        let _admission = match limits {
+            Some(c) => Some(c.admission.lock().await),
+            None => None,
+        };
         let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
         let member = directory
@@ -48,6 +58,9 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
                 return Err(fault(Error::Denied));
             }
             self.active(&binding.team, id).await?;
+            if let Some(coordination) = limits {
+                self.admit_handoff(coordination, &binding, id).await?;
+            }
             // Reservation is a distinct write on the recipient stream. A lost
             // response may consume a slot, but cannot authorize a prompt.
             return application
@@ -137,5 +150,47 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
             }
         }
         Ok(reply)
+    }
+}
+
+impl Host {
+    async fn admit_handoff(
+        &self,
+        coordination: &super::super::coordination::Coordination,
+        binding: &super::Binding,
+        id: &str,
+    ) -> Result<(), ServiceFault> {
+        let policy = coordination
+            .limit(&binding.team)
+            .await
+            .map_err(fault)?
+            .ok_or_else(|| fault(Error::Denied))?;
+        let maximum = policy.active_handoffs_per_agent.ok_or_else(|| fault(Error::Denied))?;
+        // Include offline and route-hidden Sessions. Only this exact recipient
+        // and message can reuse a slot, never another Session of the Agent.
+        let directory = self.directory(Some(&binding.team)).await.map_err(fault)?;
+        let member = directory
+            .target(binding.identity.peer_id().as_str())
+            .filter(|m| &m.binding == binding)
+            .ok_or_else(|| fault(Error::Denied))?;
+        let state = member.history.state();
+        let retry = state.turn_attempts(id) > 0
+            && state
+                .batches
+                .iter()
+                .any(|b| state.batch_pending(b) && b.message_ids.as_slice() == [id]);
+        let active = directory
+            .active_handoffs(&binding.team, &binding.agent)
+            .map_err(fault)?;
+        if maximum == 0 || (!retry && active >= maximum) {
+            return Err(super::service_fault(
+                super::Code::RESOURCE_EXHAUSTED,
+                "active handoff capacity reached",
+            ));
+        }
+        if coordination.limit(&binding.team).await.map_err(fault)? != Some(policy) {
+            return Err(fault(Error::Denied));
+        }
+        Ok(())
     }
 }

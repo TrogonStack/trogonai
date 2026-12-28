@@ -116,6 +116,8 @@ async fn named_direct_limit_spans_sessions_restart_and_settlement_over_tls() -> 
 
     let app = operator.router(&setup, &host);
     assert_direct(&app, &operator, "quinn", 1, 1).await?;
+    // Renew the recipient independently of the time spent migrating the host.
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     let sender = winner_from
         .peer_id
         .as_deref()

@@ -27,7 +27,11 @@ export type ClaimReservationsObservation = {
   observedAtMs: bigint;
 };
 
-/** Work totals cover the Team. Delegations and direct messages cover the selected Agent. */
+/**
+ * Work totals cover the Team. Delegations, direct messages, and active handoffs
+ * cover the selected Agent. Direct-message and handoff counters are optional
+ * presence pairs: both set when that limit is observable, otherwise omitted.
+ */
 export type TeamWorkUsage = {
   policyRevision: bigint;
   expiresAtMs: bigint;
@@ -40,6 +44,7 @@ export type TeamWorkUsage = {
   outstandingDelegations: bigint;
   delegationLimit: bigint;
   directMessages?: { outstanding: bigint; limit: bigint };
+  activeHandoffs?: { active: bigint; limit: bigint };
 };
 
 export type RoleGrantRead = RoleGrant & {
@@ -146,8 +151,9 @@ function reservations(response: teamRole.GetRoleGrantResponse): ClaimReservation
 
 // Shared Work counters must be present, even when a ceiling is zero. A policy
 // reduction can leave a valid observation above the new ceiling. Direct-message
-// fields are optional on older hosts. A partial or
-// absent pair keeps the shared observation and omits the direct line.
+// and active-handoff fields are optional on older hosts. A partial or absent
+// pair keeps the shared observation and omits that line; the other pair is
+// independent.
 function workUsage(
   response: teamRole.GetRoleGrantResponse,
   observed: ClaimReservationsObservation | undefined,
@@ -175,6 +181,7 @@ function workUsage(
   if (usage.expiresAtMs <= observed.observedAtMs) invalid();
   if (usage.reservedUnits < observed.reservedClaimBudget) invalid();
   const direct = isFieldSet(usage, fields.outstandingDirectMessages) && isFieldSet(usage, fields.directMessageLimit);
+  const handoffs = isFieldSet(usage, fields.activeHandoffs) && isFieldSet(usage, fields.activeHandoffLimit);
   return {
     policyRevision: usage.policyRevision,
     expiresAtMs: usage.expiresAtMs,
@@ -188,6 +195,9 @@ function workUsage(
     delegationLimit: usage.delegationLimit,
     ...(direct && {
       directMessages: { outstanding: usage.outstandingDirectMessages, limit: usage.directMessageLimit },
+    }),
+    ...(handoffs && {
+      activeHandoffs: { active: usage.activeHandoffs, limit: usage.activeHandoffLimit },
     }),
   };
 }
