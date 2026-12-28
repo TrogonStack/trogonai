@@ -250,9 +250,7 @@ fn peer_reference_and_observation_reject_invalid_boundary_values() {
             Err(PeerObservationError::InvalidActivity)
         ));
     }
-    assert!(
-        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_UNSPECIFIED, None, None, None).is_err()
-    );
+    assert!(PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_UNSPECIFIED, None, None, None).is_err());
     assert!(
         PeerObservation::new(
             proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED,
