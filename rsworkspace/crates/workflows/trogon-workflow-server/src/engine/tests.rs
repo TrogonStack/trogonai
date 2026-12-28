@@ -7,7 +7,7 @@ use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use tempfile::tempdir;
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogon_workflows::activation::Event;
+use trogon_workflows::activation::{Approval, Event};
 
 fn worker(root: &Path, tenant: &str, github: Option<GitHubSettings>) -> Result<Engine> {
     let binary = root.join("fixture-agent");
@@ -161,6 +161,75 @@ steps:
     assert!(!engine.tick()?);
     assert_eq!(engine.catalog.history("")?.len(), 1);
     assert!(!engine.catalog.home.join("agent/calls").exists());
+    Ok(())
+}
+
+fn deliver_missing_title(engine: &Engine, mapping: &str, approval: bool) -> Result<Event> {
+    let recipe = r#"inputs: {title: prompt}
+on: {source: tracker.issue, MAPPING: {title: issue.title}}
+steps:
+  - {type: step, id: draft, agent: reviewer, prompt: "Review {{title}}"}
+"#;
+    save(engine, &recipe.replace("MAPPING", mapping), "", true)?;
+    let event = Event {
+        source: "tracker.issue".into(),
+        id: "missing-title".into(),
+        approval: approval.then(|| Approval {
+            revision: "v1".into(),
+            subject: "Review issue".into(),
+        }),
+        payload: json!({"issue": {}}),
+    };
+    engine.deliver(event.clone())?;
+    Ok(event)
+}
+
+#[test]
+fn rejected_inputs_stay_terminal_across_approval_and_restart() -> Result<()> {
+    for (approval, restart) in [(false, false), (true, false), (false, true), (true, true)] {
+        let root = tempdir()?;
+        let mut engine = worker(root.path(), "alpha", None)?;
+        let event = deliver_missing_title(&engine, "inputs", approval)?;
+        let id = engine.catalog.history("review")?.remove(0).id;
+        if approval {
+            assert!(engine.tick()?);
+            let gate = engine.catalog.read(&id)?;
+            assert_eq!(gate.status, "approval");
+            control(&engine, &gate, "approve")?;
+        }
+        if restart {
+            // Lose the catalog write after the journal has rejected the delivery.
+            engine.catalog.lock()?.execute_batch(
+                "CREATE TEMP TRIGGER fail_projection BEFORE UPDATE ON jobs
+                 WHEN NEW.status IN ('rejected','failed')
+                 BEGIN SELECT RAISE(ABORT,'projection unavailable'); END;",
+            )?;
+            assert!(engine.tick().is_err());
+            assert_eq!(engine.journal.inspect(&id)?.status, super::RunStatus::Rejected);
+            drop(engine);
+            engine = worker(root.path(), "alpha", None)?;
+        }
+        assert!(engine.tick()?);
+        let run = engine.catalog.read(&id)?;
+        assert_eq!(run.status, "rejected");
+        assert!(run.steps.is_empty());
+        assert!(control(&engine, &run, "resume").is_err());
+        engine.deliver(event)?;
+        assert!(!engine.tick()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn unresolved_delivery_context_can_still_be_retried() -> Result<()> {
+    let root = tempdir()?;
+    let engine = worker(root.path(), "alpha", None)?;
+    // The envelope connector cannot resolve external context.
+    deliver_missing_title(&engine, "context", false)?;
+    assert!(engine.tick()?);
+    let run = engine.catalog.history("review")?.remove(0);
+    assert_eq!(run.status, "failed");
+    assert_eq!(control(&engine, &run, "resume")?.status, "queued");
     Ok(())
 }
 
