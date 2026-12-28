@@ -35,6 +35,9 @@ pub trait WorkerRegistry: Send + Sync {
     /// currently has at least one non-stale heartbeat, one entry per
     /// distinct [`ProviderKind`].
     async fn list_capability_profiles(&self) -> Vec<ProviderCapabilityProfile>;
+
+    /// Every fresh worker that may take new leases, including one that is full right now.
+    async fn live_workers(&self) -> Vec<WorkerHeartbeat>;
 }
 
 mod drop_known_unfit;

@@ -82,6 +82,7 @@ Leases are the unit of identity: there is no separate sandbox name and no accoun
 | `sandbox login`                                             | No prompts, no OAuth; writes a named profile with gateway URLs + bearer API key + tenant.                                                                                         |
 | `sandbox logout`                                            | Removes one profile from the config file.                                                                                                                                         |
 | `sandbox status`                                            | Checks gateway connectivity and reports provider worker heartbeats without listing or changing sandbox resources.                                                                 |
+| `sandbox describe`                                          | Reports what the connected workers of each provider offer, without creating resources.                                                                                            |
 | `sandbox list` / `ls`                                       | Table of live leases via `listLeases()`.                                                                                                                                          |
 | `sandbox create`                                            | Creates a lease from an OCI image ref; no persistent "sandbox name" identity beyond the lease id (an optional `--name` tag is supported by the wire protocol and passed through). |
 | `sandbox fork <lease-id>`                                   | Forks an existing lease into a new one.                                                                                                                                           |
@@ -121,6 +122,51 @@ The versioned JSON receipt contains `version`, `connection`, and provider entrie
 success. Worker counts report presence from recent heartbeats, not available capacity
 or proof that provisioning succeeds. Configuration, connection, and unsupported-protocol
 failures return a safe receipt and a nonzero exit code without raw server diagnostics.
+
+## Describe what is available
+
+```sh
+sandbox --profile default --json describe
+```
+
+`describe` lists every provider with at least one live worker, so a client can present
+the choices without a built-in provider list.
+
+```json
+{
+  "version": 1,
+  "connection": "connected",
+  "offerings": [
+    {
+      "provider": "firecracker",
+      "live_workers": 1,
+      "display_name": "Firecracker",
+      "isolation_tier": "micro_vm",
+      "image": { "kinds": ["container"], "default": null },
+      "network": { "deny_all": true, "enforcement": "mandatory" },
+      "limits": { "max_lifetime_seconds": null },
+      "actions": {
+        "shell": true,
+        "files": false,
+        "terminal": true,
+        "pause": false,
+        "snapshot": true,
+        "expose_ports": false
+      }
+    }
+  ]
+}
+```
+
+A lease request can name a provider but not a worker, so each value holds for every live
+worker of that provider. [Sandbox offerings](../../../docs/reference/sandbox/sandbox-offerings.md)
+defines each field and action.
+
+A missing action means `false`. Consumers ignore unknown fields, actions and enum values,
+and reject only a different `version`. A connected gateway exits zero. Any other
+`connection` value (`configuration-error`, `unreachable` or `unsupported`, which includes
+a gateway too old to report offerings) exits nonzero with empty `offerings`. A gateway
+that has just started knows only the workers whose heartbeats it has received.
 
 ## Limitations
 

@@ -51,6 +51,7 @@ impl KubeVirtProvider {
         let source: Arc<dyn WarmDiskSource> = snapshots.clone();
         let mut profile = profile();
         profile.placement.guest = config.guest_architecture.map(GuestRuntime::native_linux);
+        profile.placement.default_image = Some(config.default_image.clone());
         let warm_pool = Arc::new(WarmPoolManager::new(config.warm_pool, ops.clone(), source));
         Ok(Self {
             ops,

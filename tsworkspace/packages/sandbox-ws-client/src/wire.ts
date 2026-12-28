@@ -509,11 +509,42 @@ export interface LeaseGranted {
   operation_id?: string;
 }
 
+const openWireValue = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+const printableText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^\P{Cc}+$/u);
+
+/** What a lease request targeting one provider can rely on, merged over all its live workers. */
+export const providerOfferingSchema = z.object({
+  display_name: printableText(64),
+  isolation_tier: openWireValue,
+  image: z.object({ kinds: z.array(openWireValue).max(64), default: printableText(512).nullable() }),
+  network: z.object({ deny_all: z.boolean(), enforcement: openWireValue }),
+  limits: z.object({ max_lifetime_seconds: z.number().int().nonnegative().nullable() }),
+  actions: z.object({
+    shell: z.boolean(),
+    files: z.boolean(),
+    terminal: z.boolean(),
+    pause: z.boolean(),
+    snapshot: z.boolean(),
+    expose_ports: z.boolean(),
+  }),
+  /** Passed through: a client copies it into a lease request without reading it. */
+  create_spec: z.record(z.string(), z.unknown()).nullable().optional(),
+});
+
+export type ProviderOffering = z.infer<typeof providerOfferingSchema>;
+
 export interface ProviderCapabilityEntry {
   kind: ProviderKind;
   isolation_tiers: IsolationTier[];
   live_workers: number;
   worker_capabilities: number;
+  /** `null` without a live worker, and absent from gateways that predate offerings. */
+  offering?: ProviderOffering | null;
 }
 
 export interface CapabilitiesResponse {

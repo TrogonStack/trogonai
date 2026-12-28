@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::BootMode;
+
 /// Provider identity carried in sandbox wire messages.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +88,67 @@ impl IsolationTier {
 }
 
 impl ProviderKind {
+    /// The name clients show for this provider.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::K8sMicroVm => "Kubernetes",
+            Self::Subprocess => "Subprocess",
+            Self::LocalDocker => "Local Docker",
+            Self::DockerSandboxes => "Docker Sandboxes",
+            Self::Daytona => "Daytona",
+            Self::Modal => "Modal",
+            Self::Hyperlight => "Hyperlight",
+            Self::V8Wasm => "V8 / Wasmtime",
+            Self::DarwinVm => "Native Darwin",
+            Self::KubeVirt => "KubeVirt",
+            Self::AzureContainerApps => "Azure Container Apps",
+            Self::Substrate => "Agent Substrate",
+            Self::Firecracker => "Firecracker",
+            Self::Proxmox => "Proxmox",
+            Self::Fly => "Fly.io",
+            Self::E2b => "E2B",
+            Self::Vercel => "Vercel",
+            Self::Space => "SPACE",
+            Self::Agent37 => "Agent37",
+            Self::Instabox => "InstaBox",
+            Self::Celesto => "Celesto",
+            Self::Virtax => "Virtax",
+            Self::Wasmcloud => "wasmCloud",
+            Self::Wasmkernel => "wasmkernel",
+            Self::Mock => "Memory",
+        }
+    }
+
+    /// The boot mode a new lease uses. A worker that runs only the image's own entrypoint refuses
+    /// a bare boot.
+    pub fn boot_mode(self) -> BootMode {
+        match self {
+            Self::Celesto | Self::Virtax | Self::Wasmcloud => BootMode::EntrypointDefault,
+            Self::K8sMicroVm
+            | Self::Subprocess
+            | Self::LocalDocker
+            | Self::DockerSandboxes
+            | Self::Daytona
+            | Self::Modal
+            | Self::Hyperlight
+            | Self::V8Wasm
+            | Self::DarwinVm
+            | Self::KubeVirt
+            | Self::AzureContainerApps
+            | Self::Substrate
+            | Self::Firecracker
+            | Self::Proxmox
+            | Self::Fly
+            | Self::E2b
+            | Self::Vercel
+            | Self::Space
+            | Self::Agent37
+            | Self::Instabox
+            | Self::Wasmkernel
+            | Self::Mock => BootMode::Bare,
+        }
+    }
+
     pub fn isolation_tiers(self) -> &'static [IsolationTier] {
         match self {
             Self::Subprocess => &[IsolationTier::Container, IsolationTier::Bwrap],

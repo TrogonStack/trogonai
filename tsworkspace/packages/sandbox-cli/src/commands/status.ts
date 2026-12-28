@@ -9,7 +9,7 @@ import { Command } from 'commander';
 import { connectClient, resolveConnection, type GlobalOptions } from '../context.js';
 import { printJson, printTable } from '../output.js';
 
-type Connection = 'connected' | 'configuration-error' | 'unreachable' | 'unsupported';
+export type Connection = 'connected' | 'configuration-error' | 'unreachable' | 'unsupported';
 type ProviderPresence = { kind: ProviderKind; live_workers: number };
 type ServiceStatus = { version: 1; connection: Connection; providers: ProviderPresence[] };
 
@@ -17,7 +17,7 @@ function failedStatus(connection: Exclude<Connection, 'connected'>): ServiceStat
   return { version: 1, connection, providers: [] };
 }
 
-function validConnection(global: GlobalOptions): boolean {
+export function validConnection(global: GlobalOptions): boolean {
   try {
     const connection = resolveConnection(global);
     const http = new URL(connection.gatewayHttp);
@@ -32,6 +32,12 @@ function validConnection(global: GlobalOptions): boolean {
   } catch {
     return false;
   }
+}
+
+export function failedConnection(error: unknown): 'unsupported' | 'unreachable' {
+  return error instanceof SandboxWsError && ['unknown_tool', 'unsupported'].includes(error.code)
+    ? 'unsupported'
+    : 'unreachable';
 }
 
 function readProviders(value: unknown): ProviderPresence[] | undefined {
@@ -65,11 +71,7 @@ async function readStatus(global: GlobalOptions): Promise<ServiceStatus> {
     const providers = readProviders(await client.listCapabilities());
     return providers === undefined ? failedStatus('unsupported') : { version: 1, connection: 'connected', providers };
   } catch (error) {
-    return failedStatus(
-      error instanceof SandboxWsError && ['unknown_tool', 'unsupported'].includes(error.code)
-        ? 'unsupported'
-        : 'unreachable',
-    );
+    return failedStatus(failedConnection(error));
   } finally {
     client?.close();
   }
