@@ -1,0 +1,157 @@
+import { Code, ConnectError, createClient } from '@connectrpc/connect';
+import { teamRole } from '@trogonai/proto';
+
+import { teamTransport } from './team-transport';
+
+const maxTimestampMs = 8640000000000000n;
+
+export type RoleGrant = {
+  agentId: string;
+  agentRevision: bigint;
+  revision: bigint;
+  roles: string[];
+  capabilities: string[];
+  claimCapacity: bigint;
+  expiresAtMs: bigint;
+};
+
+export type RoleGrantRef = {
+  projectId: string;
+  teamId: string;
+  agentId: string;
+  agentRevision: bigint;
+};
+
+export type RoleGrantClient = {
+  getRoleGrant(input: RoleGrantRef & { signal?: AbortSignal }): Promise<RoleGrant>;
+  reduceRoleGrant(
+    input: RoleGrantRef & {
+      expectedRevision: bigint;
+      roles: string[];
+      capabilities: string[];
+      claimCapacity: bigint;
+      expiresAtMs: bigint;
+      signal?: AbortSignal;
+    },
+  ): Promise<RoleGrant>;
+  revokeRoleGrant(
+    input: RoleGrantRef & {
+      expectedRevision: bigint;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ revision: bigint }>;
+};
+
+function invalid(message = 'Invalid role grant response.'): never {
+  throw new ConnectError(message, Code.DataLoss);
+}
+
+function invalidRequest(message = 'Invalid role grant request.'): never {
+  throw new ConnectError(message, Code.InvalidArgument);
+}
+
+function scope(input: RoleGrantRef) {
+  return {
+    projectId: { value: input.projectId },
+    teamId: { value: input.teamId },
+    agentId: { value: input.agentId },
+    agentRevision: input.agentRevision,
+  };
+}
+
+function normalized(values: readonly string[]): string[] | undefined {
+  if (values.some((value) => !value.trim() || value !== value.trim())) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  return [...values].sort();
+}
+
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function grant(view: teamRole.RoleGrantView | undefined, expected: RoleGrantRef): RoleGrant {
+  if (!view?.agentId?.value.trim()) invalid();
+  if (view.agentId.value !== expected.agentId) invalid();
+  if (view.agentRevision !== expected.agentRevision) invalid();
+  if (view.revision <= 0n) invalid();
+  if (view.expiresAtMs <= 0n || view.expiresAtMs > maxTimestampMs) invalid();
+  const roles = normalized(view.roles);
+  const capabilities = normalized(view.capabilities);
+  if (!roles?.length || !capabilities) invalid();
+  return {
+    agentId: view.agentId.value,
+    agentRevision: view.agentRevision,
+    revision: view.revision,
+    roles,
+    capabilities,
+    claimCapacity: view.claimCapacity,
+    expiresAtMs: view.expiresAtMs,
+  };
+}
+
+export function roleGrantClient(tag: string): RoleGrantClient {
+  const client = createClient(teamRole.TeamRoleService, teamTransport(tag));
+  return {
+    async getRoleGrant(input) {
+      if (!input.projectId.trim() || !input.teamId.trim() || !input.agentId.trim()) invalidRequest();
+      if (input.agentRevision <= 0n) invalidRequest();
+      const response = await client.getRoleGrant(scope(input), { signal: input.signal });
+      return grant(response.grant, input);
+    },
+
+    async reduceRoleGrant(input) {
+      if (!input.projectId.trim() || !input.teamId.trim() || !input.agentId.trim()) invalidRequest();
+      if (input.agentRevision <= 0n || input.expectedRevision <= 0n) invalidRequest();
+      if (input.claimCapacity < 0n || input.claimCapacity > 0xffffffffffffffffn) invalidRequest();
+      if (input.expiresAtMs <= 0n || input.expiresAtMs > maxTimestampMs) invalidRequest();
+      const roles = normalized(input.roles);
+      const capabilities = normalized(input.capabilities);
+      if (!roles || !capabilities || roles.length === 0) invalidRequest();
+      const response = await client.reduceRoleGrant(
+        {
+          ...scope(input),
+          expectedRevision: input.expectedRevision,
+          roles,
+          capabilities,
+          claimCapacity: input.claimCapacity,
+          expiresAtMs: input.expiresAtMs,
+        },
+        { signal: input.signal },
+      );
+      // JetStream revisions are shared across keys in the bucket.
+      const verified = grant(response.grant, input);
+      if (verified.revision <= input.expectedRevision) {
+        throw new ConnectError('Role grant changed.', Code.Aborted);
+      }
+      if (
+        !sameStrings(verified.roles, roles) ||
+        !sameStrings(verified.capabilities, capabilities) ||
+        verified.claimCapacity !== input.claimCapacity ||
+        verified.expiresAtMs !== input.expiresAtMs
+      ) {
+        invalid();
+      }
+      return verified;
+    },
+
+    async revokeRoleGrant(input) {
+      if (!input.projectId.trim() || !input.teamId.trim() || !input.agentId.trim()) invalidRequest();
+      if (input.agentRevision <= 0n || input.expectedRevision <= 0n) invalidRequest();
+      const response = await client.revokeRoleGrant(
+        {
+          ...scope(input),
+          expectedRevision: input.expectedRevision,
+        },
+        { signal: input.signal },
+      );
+      if (response.revision !== input.expectedRevision) {
+        throw new ConnectError('Role grant changed.', Code.Aborted);
+      }
+      return { revision: response.revision };
+    },
+  };
+}

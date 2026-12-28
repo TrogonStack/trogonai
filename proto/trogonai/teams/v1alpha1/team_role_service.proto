@@ -1,0 +1,72 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Signed human-admin operations for versioned Agent role grants.
+// The authenticated context supplies the caller, tenant and trusted time.
+// Requests never carry authority or caller identity. Reduction and revoke
+// only: the service never creates or elevates a grant from these RPCs.
+service TeamRoleService {
+  rpc GetRoleGrant(GetRoleGrantRequest) returns (GetRoleGrantResponse);
+  rpc ReduceRoleGrant(ReduceRoleGrantRequest) returns (ReduceRoleGrantResponse);
+  rpc RevokeRoleGrant(RevokeRoleGrantRequest) returns (RevokeRoleGrantResponse);
+}
+
+// Safe view of one Agent's live grant. Roles and capabilities are sorted.
+message RoleGrantView {
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 1 [(buf.validate.field).required = true];
+  uint64 agent_revision = 2 [(buf.validate.field).uint64.gt = 0];
+  uint64 revision = 3 [(buf.validate.field).uint64.gt = 0];
+  repeated string roles = 4;
+  repeated string capabilities = 5;
+  uint64 claim_capacity = 6;
+  // Exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 7;
+}
+
+message GetRoleGrantRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message GetRoleGrantResponse {
+  RoleGrantView grant = 1 [(buf.validate.field).required = true];
+}
+
+message ReduceRoleGrantRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+  // Desired effective set. Must be a subset of the current grant.
+  repeated string roles = 6;
+  repeated string capabilities = 7;
+  uint64 claim_capacity = 8;
+  // Exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 9;
+}
+
+message ReduceRoleGrantResponse {
+  RoleGrantView grant = 1 [(buf.validate.field).required = true];
+}
+
+message RevokeRoleGrantRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RevokeRoleGrantResponse {
+  // Revision of the removed grant. This is not the deletion marker sequence.
+  uint64 revision = 1;
+}

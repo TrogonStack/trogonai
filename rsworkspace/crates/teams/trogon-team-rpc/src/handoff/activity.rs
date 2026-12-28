@@ -134,6 +134,7 @@ impl Host {
             entries,
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),
+            can_manage_roles: Some(self.manages_roles()),
         })
     }
 

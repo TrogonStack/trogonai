@@ -2,7 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { teamCollaboration } from '@trogonai/proto';
+import { teamCollaboration, teamRole } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { ActivityClient, HandoffDecision, HandoffEntry, HandoffHistory } from './activity-client';
@@ -14,6 +14,10 @@ const projectId = 'shop.eu';
 const teamId = 'checkout.*';
 const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
 const controlRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/ControlHandoff';
+const roleGrantRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamRoleService/GetRoleGrant';
+const agentRevision = 9007199254740993n;
+const grantRevision = 9007199254740993n;
+const grantExpiresAtMs = 4_102_444_800_000n;
 
 function entry({
   handoffId = 'handoff-1',
@@ -27,18 +31,69 @@ function entry({
   return { handoffId, senderAgentId, recipientAgentId, status, replyTo, revision, timestampMs };
 }
 
+function presenceAgent({
+  agentId = 'agent:remy',
+  revision = agentRevision,
+}: {
+  agentId?: string;
+  revision?: bigint;
+} = {}) {
+  return {
+    agentId,
+    agentRevision: revision,
+    availability: 'ready' as const,
+    condition: '',
+    deliveryCapability: 'on_user_prompt',
+    expiresAtMs: BigInt(Date.now() + 60_000),
+  };
+}
+
 function activityReply({
   entries = [entry()],
+  agents = [],
   canControl = true,
   canManageWork = false,
+  canManageRoles = false,
 }: {
   entries?: ReturnType<typeof entry>[];
+  agents?: ReturnType<typeof presenceAgent>[];
   canControl?: boolean;
   canManageWork?: boolean;
+  canManageRoles?: boolean;
 } = {}) {
   const body = toBinary(
     teamCollaboration.GetActivityResponseSchema,
-    create(teamCollaboration.GetActivityResponseSchema, { entries, canControl, canManageWork }),
+    create(teamCollaboration.GetActivityResponseSchema, {
+      entries,
+      agents,
+      canControl,
+      canManageWork,
+      canManageRoles,
+    }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
+
+function roleGrantReply({
+  agentId = 'agent:remy',
+  revision = grantRevision,
+}: {
+  agentId?: string;
+  revision?: bigint;
+} = {}) {
+  const body = toBinary(
+    teamRole.GetRoleGrantResponseSchema,
+    create(teamRole.GetRoleGrantResponseSchema, {
+      grant: {
+        agentId: { value: agentId },
+        agentRevision,
+        revision,
+        roles: ['author', 'reviewer'],
+        capabilities: ['verify', 'ship'],
+        claimCapacity: 8n,
+        expiresAtMs: grantExpiresAtMs,
+      },
+    }),
   );
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
@@ -487,6 +542,89 @@ it('shows work and job controls only while the signed host allows them', async (
   await screen.findByText('handoff-1');
   expect(screen.queryByText('Work offers')).toBeNull();
   expect(screen.queryByText('Job progress')).toBeNull();
+});
+
+it('shows role grant administration only while the signed host allows work and role management', async () => {
+  const agents = [presenceAgent()];
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ canManageWork: true, canManageRoles: true, agents }))
+    .mockResolvedValueOnce(activityReply({ canManageWork: true, agents }))
+    .mockResolvedValueOnce(activityReply({ canManageRoles: true, agents }))
+    .mockResolvedValueOnce(activityReply({ canManageWork: true, canManageRoles: true, agents }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Role grants')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Load current grant' })).toBeVisible();
+  expect(screen.getByRole('option', { name: /agent:remy · revision 9007199254740993/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Role grants')).toBeNull());
+  expect(screen.getByText('Work offers')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Work offers')).toBeNull());
+  expect(screen.queryByText('Role grants')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Role grants')).toBeVisible();
+  expect(screen.getByText('Work offers')).toBeVisible();
+});
+
+it('clears a loaded role grant when role administration access is revoked', async () => {
+  const agents = [presenceAgent()];
+  let activityLoads = 0;
+  const request = vi.fn<typeof fetch>(async (input) => {
+    const path = String(input);
+    if (path === roleGrantRoute) return roleGrantReply();
+    activityLoads += 1;
+    if (activityLoads === 1) {
+      return activityReply({ canManageWork: true, canManageRoles: true, agents });
+    }
+    return activityReply({ canManageWork: true, agents });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Role grants')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByRole('region', { name: 'Current role grant' })).toBeVisible();
+  expect(screen.getByText('Current grant')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Role grants')).toBeNull());
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+  expect(screen.queryByText('Current grant')).toBeNull();
+  expect(screen.getByText('Work offers')).toBeVisible();
+});
+
+it('clears a loaded role grant when the selected team changes', async () => {
+  const agents = [presenceAgent()];
+  const request = vi.fn<typeof fetch>(async (input) => {
+    const path = String(input);
+    if (path === roleGrantRoute) return roleGrantReply();
+    return activityReply({ canManageWork: true, canManageRoles: true, agents });
+  });
+  vi.stubGlobal('fetch', request);
+  const client = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Role grants')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByRole('region', { name: 'Current role grant' })).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Role grants')).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull());
+  expect(screen.getByLabelText('Agent revision')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Load current grant' })).toBeDisabled();
 });
 
 it('lets an authorized operator choose a pending private request as the work correlation id', async () => {

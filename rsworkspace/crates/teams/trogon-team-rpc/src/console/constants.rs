@@ -4,6 +4,7 @@ pub(super) const HISTORY: &str = "/trogonai.teams.v1alpha1.TeamCollaborationServ
 pub(super) const GET_ROUTES: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetDirectRoutes";
 pub(super) const SET_ROUTES: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/SetDirectRoutes";
 pub(super) const CONTROL: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/ControlHandoff";
+pub(super) const ROLE: &str = "/trogonai.teams.v1alpha1.TeamRoleService/";
 pub(super) const WORK: &str = "/trogonai.teams.v1alpha1.TeamWorkService/";
 pub(super) const JOB: &str = "/trogonai.teams.v1alpha1.TeamJobService/";
 pub(super) const CHANNEL: &str = "/trogonai.teams.v1alpha1.TeamChannelService/";

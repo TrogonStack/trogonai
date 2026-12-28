@@ -11,6 +11,7 @@ mod pipeline_tests;
 mod recovery_tests;
 mod review_panel_tests;
 mod revocation_tests;
+mod role_admin_tests;
 
 use super::super::denied;
 use super::*;

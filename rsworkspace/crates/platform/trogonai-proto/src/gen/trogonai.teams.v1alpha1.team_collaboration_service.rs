@@ -202,6 +202,15 @@ pub struct GetActivityResponse {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub agents: ::buffa::alloc::vec::Vec<ManagedAgentPresence>,
+    /// An administrator can inspect, reduce or revoke existing grants on this host.
+    ///
+    /// Field 5: `can_manage_roles`
+    #[serde(
+        rename = "canManageRoles",
+        alias = "can_manage_roles",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub can_manage_roles: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for GetActivityResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -210,6 +219,7 @@ impl ::core::fmt::Debug for GetActivityResponse {
             .field("can_control", &self.can_control)
             .field("can_manage_work", &self.can_manage_work)
             .field("agents", &self.agents)
+            .field("can_manage_roles", &self.can_manage_roles)
             .finish()
     }
 }
@@ -233,6 +243,13 @@ impl GetActivityResponse {
     ///Sets [`Self::can_manage_work`] to `Some(value)`, consuming and returning `self`.
     pub fn with_can_manage_work(mut self, value: bool) -> Self {
         self.can_manage_work = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::can_manage_roles`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_can_manage_roles(mut self, value: bool) -> Self {
+        self.can_manage_roles = Some(value);
         self
     }
 }
@@ -278,6 +295,9 @@ impl ::buffa::Message for GetActivityResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.can_manage_roles.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -308,6 +328,9 @@ impl ::buffa::Message for GetActivityResponse {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(v) = self.can_manage_roles {
+            ::buffa::types::put_bool_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -363,6 +386,15 @@ impl ::buffa::Message for GetActivityResponse {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.agents.push(elem);
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.can_manage_roles = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -374,6 +406,7 @@ impl ::buffa::Message for GetActivityResponse {
         self.can_control = ::core::option::Option::None;
         self.can_manage_work = ::core::option::Option::None;
         self.agents.clear();
+        self.can_manage_roles = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetActivityResponse {

@@ -34,7 +34,8 @@ pub use managed::{ManagedSession, ManagedTeamAccess};
 pub use policy::{ProjectTeamPolicy, TeamHierarchy};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 pub use role_authority::{
-    ManagedRoleAccess, RoleAssignment, TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
+    ManagedRoleAccess, ReduceRoleGrant, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamRoleGrantApi,
+    TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
 };
 pub use routes::{RouteCommand, RouteError, RouteState, TeamRoutes};
 pub use store::TeamJetStreamStore;

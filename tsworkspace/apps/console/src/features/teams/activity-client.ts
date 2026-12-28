@@ -61,6 +61,7 @@ export type HandoffActivity = {
   entries: HandoffEntry[];
   canControl: boolean;
   canManageWork: boolean;
+  canManageRoles?: boolean;
 };
 
 export type HandoffAction = 'pause' | 'resume' | 'cancel';
@@ -176,7 +177,13 @@ export function activityClient(tag: string): ActivityClient {
         throw new ConnectError('Invalid activity response.', Code.DataLoss);
       const agents = observations.safeParse(response.agents);
       if (!agents.success) throw new ConnectError('Invalid Agent presence.', Code.DataLoss);
-      return { agents: agents.data, entries, canControl: response.canControl, canManageWork: response.canManageWork };
+      return {
+        agents: agents.data,
+        entries,
+        canControl: response.canControl,
+        canManageWork: response.canManageWork,
+        ...(response.canManageRoles && { canManageRoles: true }),
+      };
     },
 
     async controlHandoff(input: {

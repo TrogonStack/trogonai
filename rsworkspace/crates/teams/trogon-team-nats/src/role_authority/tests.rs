@@ -1,3 +1,5 @@
+mod management_tests;
+
 use std::num::NonZeroU32;
 
 use async_nats::jetstream::{self, kv};
@@ -18,8 +20,9 @@ use trogonai_proto::teams::{
 };
 
 use crate::{
-    LiveTeamHierarchy, ManagedRoleAccess, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore,
-    TeamRolePublisher, TeamStoreConfig, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
+    LiveTeamHierarchy, ManagedRoleAccess, ProjectAgentDirectory, ProjectTeamPolicy, ReduceRoleGrant, RevokeRoleGrant,
+    RoleGrantView, TeamJetStreamStore, TeamRoleGrantApi, TeamRolePublisher, TeamStoreConfig, TrustedTeamRoleGrant,
+    VerifiedTeamRolePlan,
     constants::{RESOURCE_HIERARCHY, TEAM_ROLE_ASSIGNMENTS, VALUE_LIMIT},
 };
 
@@ -181,11 +184,17 @@ struct AccessFixture {
     js: jetstream::Context,
     registry: AgentRevisionHistoryConfig,
     hierarchy: kv::Store,
+    grants: kv::Store,
     publisher: TeamRolePublisher,
     access: ManagedRoleAccess,
+    policy: ProjectTeamPolicy<LiveTeamHierarchy>,
 }
 
 impl AccessFixture {
+    fn management(&self) -> TeamRoleGrantApi<'_, ProjectTeamPolicy<LiveTeamHierarchy>> {
+        TeamRoleGrantApi::new(&self.access, &self.policy)
+    }
+
     async fn open() -> TestResult<Self> {
         let broker = JetStreamTestServer::start_with_atomic_batches().await;
         let js = broker.jetstream().await;
@@ -193,7 +202,7 @@ impl AccessFixture {
         provision_agent_revision_history_stream(&js, &registry).await?;
 
         let hierarchy = bucket(&js, RESOURCE_HIERARCHY).await?;
-        let _grants = bucket(&js, TEAM_ROLE_ASSIGNMENTS).await?;
+        let grants = bucket(&js, TEAM_ROLE_ASSIGNMENTS).await?;
         let roles = bucket(&js, PROJECT_MEMBERSHIP_BUCKET).await?;
         hierarchy
             .put(
@@ -246,13 +255,17 @@ impl AccessFixture {
 
         let publisher = TeamRolePublisher::open(&js).await?;
         let access = ManagedRoleAccess::open(js.clone(), tenant(), project(), registry.clone(), capacity()).await?;
+        let policy_hierarchy = LiveTeamHierarchy::open(&js, tenant(), project()).await?;
+        let policy = ProjectTeamPolicy::open(tenant(), &js, policy_hierarchy).await?;
         Ok(Self {
             _broker: broker,
             js,
             registry,
             hierarchy,
+            grants,
             publisher,
             access,
+            policy,
         })
     }
 

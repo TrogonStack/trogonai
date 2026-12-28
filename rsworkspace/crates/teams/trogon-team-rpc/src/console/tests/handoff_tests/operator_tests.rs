@@ -1,6 +1,7 @@
 mod channel_tests;
 mod group_tests;
 mod host_process_tests;
+mod outage_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
 mod presence_tests;

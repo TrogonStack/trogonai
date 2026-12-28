@@ -30,6 +30,8 @@ message GetActivityResponse {
   bool can_manage_work = 3;
   // Observation-only managed Agent presence. Never grants authority.
   repeated ManagedAgentPresence agents = 4;
+  // An administrator can inspect, reduce or revoke existing grants on this host.
+  bool can_manage_roles = 5;
 }
 
 // Live observation of one managed Team member. Pins the Agent revision.

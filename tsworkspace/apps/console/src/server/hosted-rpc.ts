@@ -23,6 +23,10 @@ export const teamChannelPaths: ReadonlySet<string> = new Set(
     'ListChannels',
   ].map((method) => '/' + teamChannelService + '/' + method),
 );
+export const teamRoleService = 'trogonai.teams.v1alpha1.TeamRoleService';
+export const teamRolePaths: ReadonlySet<string> = new Set(
+  ['GetRoleGrant', 'ReduceRoleGrant', 'RevokeRoleGrant'].map((method) => '/' + teamRoleService + '/' + method),
+);
 export const teamWorkService = 'trogonai.teams.v1alpha1.TeamWorkService';
 export const teamWorkPaths: ReadonlySet<string> = new Set(
   ['OfferWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method),
@@ -51,6 +55,7 @@ export function rpcPort(target: string, workflows?: number, teams?: number) {
     target === getTeamPath ||
     teamCollaborationPaths.has(target) ||
     teamChannelPaths.has(target) ||
+    teamRolePaths.has(target) ||
     teamWorkPaths.has(target) ||
     teamJobPaths.has(target)
   )

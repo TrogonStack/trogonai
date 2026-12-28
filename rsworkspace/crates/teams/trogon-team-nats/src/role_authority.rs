@@ -2,10 +2,11 @@
 //!
 //! A host-owned policy publisher writes verified effective roles into a protected
 //! KV bucket. Claim admission rechecks the live grant, placement, membership and
-//! pinned Agent revision. Assign and revoke stay on the trusted owner path; there
-//! is no client request surface for mutations.
+//! pinned Agent revision. Only the trusted policy owner can add authority.
+//! Administrators can reduce or revoke grants through a revision check.
 
 mod grant;
+mod management;
 mod plan;
 mod record;
 
@@ -27,6 +28,7 @@ use crate::{
 };
 
 pub use grant::TrustedTeamRoleGrant;
+pub use management::{ReduceRoleGrant, RevokeRoleGrant, RoleGrantView, TeamRoleGrantApi};
 pub use plan::VerifiedTeamRolePlan;
 use record::RoleAssignmentRecord;
 
@@ -171,7 +173,7 @@ impl TeamRolePublisher {
 pub struct ManagedRoleAccess {
     tenant: TenantId,
     project: ProjectId,
-    grants: Authority,
+    grants: TeamRolePublisher,
     hierarchy: LiveTeamHierarchy,
     store: TeamJetStreamStore,
     revisions: AgentRevisionReader,
@@ -199,7 +201,7 @@ impl ManagedRoleAccess {
         Ok(Self {
             tenant,
             project,
-            grants: Authority::open(&js, TEAM_ROLE_ASSIGNMENTS).await?,
+            grants: TeamRolePublisher::open(&js).await?,
             hierarchy,
             store,
             revisions,
@@ -212,7 +214,7 @@ impl ManagedRoleAccess {
         self.recheck_standing(&record).await?;
         // Revocation during the registry and membership reads must take effect too.
         let key = assignment_key(&self.tenant.value, &self.project.value, team_id, agent_id);
-        if self.grants.read(&key).await?.map(|e| e.revision) != Some(entry.revision) {
+        if self.grants.store.read(&key).await?.map(|e| e.revision) != Some(entry.revision) {
             return Err(TeamServiceError::Denied);
         }
         Ok(RoleAssignment {
@@ -256,20 +258,35 @@ impl ManagedRoleAccess {
         agent_id: &str,
         now: u64,
     ) -> Result<(kv::Entry, RoleAssignmentRecord), TeamServiceError> {
+        let (entry, record) = self
+            .stored_grant(team_id, agent_id)
+            .await
+            .map_err(|error| match error {
+                TeamServiceError::NotFound => TeamServiceError::Denied,
+                other => other,
+            })?;
+        if record.expires_at <= now {
+            return Err(TeamServiceError::Denied);
+        }
+        Ok((entry, record))
+    }
+
+    async fn stored_grant(
+        &self,
+        team_id: &str,
+        agent_id: &str,
+    ) -> Result<(kv::Entry, RoleAssignmentRecord), TeamServiceError> {
         if team_id.is_empty() || agent_id.is_empty() {
             return Err(TeamServiceError::InvalidInput);
         }
         let key = assignment_key(&self.tenant.value, &self.project.value, team_id, agent_id);
-        let entry = self.grants.read(&key).await?.ok_or(TeamServiceError::Denied)?;
+        let entry = self.grants.store.read(&key).await?.ok_or(TeamServiceError::NotFound)?;
         let record = RoleAssignmentRecord::parse(&entry.value)?;
         if record.tenant_id != self.tenant.value
             || record.project_id != self.project.value
             || record.team_id != team_id
             || record.agent_id != agent_id
         {
-            return Err(TeamServiceError::Denied);
-        }
-        if record.expires_at <= now {
             return Err(TeamServiceError::Denied);
         }
         Ok((entry, record))

@@ -27,6 +27,7 @@ import { AgentPresenceList } from './agent-presence';
 import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
+import { RoleGrantPanel } from './role-grant-panel';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
 
@@ -582,6 +583,16 @@ export function HandoffActivityPanel({
           project={project}
           teamId={teamId}
           memberIds={memberIds}
+          onUnauthenticated={onUnauthenticated}
+        />
+      )}
+      {activity?.canManageRoles && activity.canManageWork && (
+        <RoleGrantPanel
+          key={JSON.stringify([tag, project, teamId])}
+          tag={tag}
+          project={project}
+          teamId={teamId}
+          agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
           onUnauthenticated={onUnauthenticated}
         />
       )}

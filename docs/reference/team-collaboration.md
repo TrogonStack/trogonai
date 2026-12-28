@@ -47,7 +47,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | Store | Writer | Host use |
 | --- | --- | --- |
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
-| `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
+| `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |

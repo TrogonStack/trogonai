@@ -1,0 +1,400 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { KeyRoundIcon, RefreshCwIcon } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+
+import { NativeSelect } from '@/components/field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+import type { AgentPresence } from './activity-client';
+import { roleGrantClient, type RoleGrant, type RoleGrantClient, type RoleGrantRef } from './role-grant-client';
+
+type AgentChoice = {
+  agentId: string;
+  agentRevision: bigint;
+};
+
+function grantKey(tag: string, project: string, teamId: string, agentId: string, agentRevision: bigint) {
+  return ['team-role-grant', tag, project, teamId, agentId, agentRevision.toString()] as const;
+}
+
+function failure(code: Code) {
+  switch (code) {
+    case Code.PermissionDenied:
+      return 'You do not have access to role grants for this team.';
+    case Code.NotFound:
+      return 'No role grant found for that Agent revision.';
+    case Code.InvalidArgument:
+      return 'Check the selected Agent and the proposed reduction.';
+    case Code.FailedPrecondition:
+    case Code.Aborted:
+      return 'This role grant changed. Load it again before trying again.';
+    case Code.DataLoss:
+      return 'The role grant response could not be verified.';
+    default:
+      return 'Role grants are unavailable. Try again.';
+  }
+}
+
+function choiceKey(choice: AgentChoice) {
+  return JSON.stringify([choice.agentId, choice.agentRevision.toString()]);
+}
+
+function listedAgents(agents: readonly AgentPresence[]): AgentChoice[] {
+  const seen = new Set<string>();
+  const listed: AgentChoice[] = [];
+  for (const agent of agents) {
+    if (!agent.agentId.trim() || agent.agentRevision <= 0n) continue;
+    const key = choiceKey(agent);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    listed.push({ agentId: agent.agentId, agentRevision: agent.agentRevision });
+  }
+  return listed;
+}
+
+function formatExpiry(expiresAtMs: bigint): string {
+  if (expiresAtMs > BigInt(Number.MAX_SAFE_INTEGER)) return `${expiresAtMs.toString()} ms UTC`;
+  const date = new Date(Number(expiresAtMs));
+  if (Number.isNaN(date.getTime())) return `${expiresAtMs.toString()} ms UTC`;
+  return date.toISOString();
+}
+
+type PanelProps = {
+  project: string;
+  teamId: string;
+  tag: string;
+  agents: readonly AgentPresence[];
+  onUnauthenticated: () => void;
+  client?: RoleGrantClient;
+};
+
+export function RoleGrantPanel(props: PanelProps) {
+  return <RoleGrantView key={JSON.stringify([props.tag, props.project, props.teamId])} {...props} />;
+}
+
+function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, client }: PanelProps) {
+  const transport = useMemo(() => client ?? roleGrantClient(tag), [client, tag]);
+  const choices = listedAgents(agents);
+  const [selection, select] = useState('');
+  const selected = choices.find((agent) => choiceKey(agent) === selection);
+  const [loaded, setLoaded] = useState(false);
+  const [denied, setDenied] = useState<Code>();
+  useEffect(() => {
+    if (!selected) {
+      select('');
+      setLoaded(false);
+    }
+  }, [selected]);
+  function refuse(code: Code) {
+    setDenied(code);
+    if (code === Code.Unauthenticated) onUnauthenticated();
+  }
+  if (denied === Code.Unauthenticated) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <KeyRoundIcon aria-hidden className="text-primary-ink size-4" />
+          Role grants
+        </CardTitle>
+      </CardHeader>
+      <div className="grid gap-4 p-4">
+        {denied ? (
+          <p role="alert">{failure(denied)}</p>
+        ) : !choices.length ? (
+          <p role="status">No current Agent revisions are listed for this team.</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-end gap-3">
+              <Label className="grid gap-2">
+                Agent revision
+                <NativeSelect
+                  label="Agent revision"
+                  value={selected ? selection : ''}
+                  options={[
+                    { value: '', label: 'Select an Agent revision' },
+                    ...choices.map((agent) => ({
+                      value: choiceKey(agent),
+                      label: agent.agentId + ' · revision ' + agent.agentRevision.toString(),
+                    })),
+                  ]}
+                  onChange={(value) => {
+                    select(value);
+                    setLoaded(false);
+                  }}
+                />
+              </Label>
+              <Button type="button" disabled={!selected || loaded} onClick={() => setLoaded(true)}>
+                Load current grant
+              </Button>
+            </div>
+            {selected && loaded && (
+              <GrantReader
+                key={selection}
+                tag={tag}
+                scope={{ projectId: project, teamId, ...selected }}
+                client={transport}
+                refuse={refuse}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+type ReaderProps = {
+  tag: string;
+  scope: RoleGrantRef;
+  client: RoleGrantClient;
+  refuse: (code: Code) => void;
+};
+
+function GrantReader({ tag, scope, client, refuse }: ReaderProps) {
+  const [revoked, setRevoked] = useState<bigint>();
+  const [conflict, setConflict] = useState(false);
+  const query = useQuery({
+    queryKey: grantKey(tag, scope.projectId, scope.teamId, scope.agentId, scope.agentRevision),
+    queryFn: ({ signal }) => client.getRoleGrant({ ...scope, signal }),
+    retry: false,
+    gcTime: 0,
+    networkMode: 'always',
+    refetchOnWindowFocus: false,
+    enabled: revoked === undefined,
+  });
+  const code = query.error && ConnectError.from(query.error).code;
+  useEffect(() => {
+    if (code === Code.Unauthenticated || code === Code.PermissionDenied) refuse(code);
+  }, [code, refuse]);
+  if (revoked !== undefined) return <p role="status">Revoked grant revision {revoked.toString()}.</p>;
+  if (query.isFetching) return <p role="status">Loading role grant…</p>;
+  const refresh = (changed: boolean) => {
+    setConflict(changed);
+    void query.refetch();
+  };
+  if (code || !query.data)
+    return (
+      <>
+        <p role="alert">{failure(code || Code.Unavailable)}</p>
+        <Button type="button" onClick={() => refresh(false)}>
+          Refresh grant
+        </Button>
+      </>
+    );
+  return (
+    <>
+      {conflict && <p role="alert">This role grant changed. Review the current grant before trying again.</p>}
+      <GrantEditor
+        key={query.data.revision.toString()}
+        current={query.data}
+        client={client}
+        scope={scope}
+        refresh={refresh}
+        refuse={refuse}
+        revoked={setRevoked}
+      />
+    </>
+  );
+}
+
+type EditorProps = Omit<ReaderProps, 'tag'> & {
+  current: RoleGrant;
+  refresh: (changed: boolean) => void;
+  revoked: (revision: bigint) => void;
+};
+
+function GrantEditor({ current, client, scope, refresh, refuse, revoked }: EditorProps) {
+  const [roles, setRoles] = useState(current.roles);
+  const [capabilities, setCapabilities] = useState(current.capabilities);
+  const [capacity, setCapacity] = useState(current.claimCapacity.toString());
+  const [action, setAction] = useState<'reduce' | 'revoke'>();
+  const parsed = /^\d{1,20}$/.test(capacity) ? BigInt(capacity) : undefined;
+  const canReduce =
+    roles.length > 0 &&
+    parsed !== undefined &&
+    parsed <= current.claimCapacity &&
+    (roles.length < current.roles.length ||
+      capabilities.length < current.capabilities.length ||
+      parsed < current.claimCapacity);
+  const command = useMutation({
+    mutationFn: async (operation: 'reduce' | 'revoke') => {
+      const input = { ...scope, expectedRevision: current.revision };
+      if (operation === 'revoke') return client.revokeRoleGrant(input);
+      if (!canReduce || parsed === undefined) throw new ConnectError('Invalid reduction.', Code.InvalidArgument);
+      return client.reduceRoleGrant({
+        ...input,
+        roles,
+        capabilities,
+        claimCapacity: parsed,
+        expiresAtMs: current.expiresAtMs,
+      });
+    },
+  });
+  function confirm() {
+    if (!action || command.isPending) return;
+    command.mutate(action, {
+      onSuccess: (result, operation) => {
+        setAction(undefined);
+        if (operation === 'revoke') revoked(result.revision);
+        else refresh(false);
+      },
+      onError: (error) => {
+        const code = ConnectError.from(error).code;
+        if (code === Code.PermissionDenied || code === Code.Unauthenticated) refuse(code);
+        else if (code === Code.Aborted || code === Code.FailedPrecondition) {
+          setAction(undefined);
+          refresh(true);
+        }
+      },
+    });
+  }
+  const revoking = action === 'revoke';
+  return (
+    <>
+      <section aria-label="Current role grant" className="bg-muted/40 grid gap-2 rounded-md border p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">Current grant</span>
+          <bdi className="font-mono text-xs wrap-anywhere">{current.agentId}</bdi>
+          <Badge variant="outline">Revision {current.revision.toString()}</Badge>
+          <Button type="button" variant="outline" size="sm" disabled={command.isPending} onClick={() => refresh(false)}>
+            <RefreshCwIcon aria-hidden /> Refresh grant
+          </Button>
+        </div>
+        <p className="text-muted-foreground text-xs">
+          Expires {formatExpiry(current.expiresAtMs)}. Claim capacity {current.claimCapacity.toString()}.
+        </p>
+      </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <GrantedList label="Roles" values={roles} change={setRoles} />
+        <GrantedList label="Capabilities" values={capabilities} change={setCapabilities} />
+      </div>
+      <Label className="grid max-w-xs gap-2">
+        Claim capacity
+        <Input
+          inputMode="numeric"
+          value={capacity}
+          maxLength={20}
+          aria-invalid={parsed === undefined || parsed > current.claimCapacity}
+          onChange={(e) => setCapacity(e.target.value)}
+        />
+      </Label>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          disabled={!canReduce || command.isPending}
+          onClick={() => {
+            command.reset();
+            setAction('reduce');
+          }}
+        >
+          Review reduction
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          disabled={command.isPending}
+          onClick={() => {
+            command.reset();
+            setAction('revoke');
+          }}
+        >
+          Revoke grant
+        </Button>
+      </div>
+      {action && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !command.isPending) setAction(undefined);
+          }}
+        >
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!command.isPending}>
+            <DialogHeader>
+              <DialogTitle>{revoking ? 'Revoke role grant?' : 'Reduce role grant?'}</DialogTitle>
+              <DialogDescription>
+                {scope.agentId} · Agent revision {scope.agentRevision.toString()} · Grant revision{' '}
+                {current.revision.toString()}
+              </DialogDescription>
+            </DialogHeader>
+            {revoking ? (
+              <p>
+                Revoke removes every role and capability for this Agent revision. The Agent may lose access to active
+                claims.
+              </p>
+            ) : (
+              <p>
+                The Agent keeps {roles.join(', ')} with{' '}
+                {capabilities.length ? 'capabilities ' + capabilities.join(', ') : 'no capabilities'} and claim capacity{' '}
+                {capacity}. Expiry stays {formatExpiry(current.expiresAtMs)}.
+              </p>
+            )}
+            {command.error && <p role="alert">{failure(ConnectError.from(command.error).code)}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={command.isPending} onClick={() => setAction(undefined)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant={revoking ? 'destructive' : 'default'}
+                disabled={command.isPending}
+                onClick={confirm}
+              >
+                {revoking ? 'Confirm revoke' : 'Confirm reduce'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function GrantedList({
+  label,
+  values,
+  change,
+}: {
+  label: 'Roles' | 'Capabilities';
+  values: string[];
+  change: (values: string[]) => void;
+}) {
+  return (
+    <div className="grid content-start gap-2">
+      <span className="text-sm font-medium">{label}</span>
+      {values.length ? (
+        <ul aria-label={label} className="flex flex-wrap gap-2">
+          {values.map((value) => (
+            <li key={value}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => change(values.filter((item) => item !== value))}
+              >
+                Remove {value}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status">
+          {label === 'Roles' ? 'No roles remain. Keep one role or revoke the grant.' : 'No capabilities remain.'}
+        </p>
+      )}
+    </div>
+  );
+}
