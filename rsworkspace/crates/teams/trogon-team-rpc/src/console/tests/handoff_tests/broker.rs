@@ -6,6 +6,7 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
     PeerRequesterConfig, PeerRpcClient, PeerTenant,
 };
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 pub(super) struct Broker {
     server: TlsTestServer,
@@ -117,6 +118,66 @@ impl Broker {
             .ok_or_else(|| anyhow::anyhow!("sage is not in this broker"))?;
         self.connect(key).await
     }
+    fn process(&self, name: &str, executable: &str) -> Result<Option<tokio::process::Command>> {
+        let Some(path) = SystemEnv.var_os(executable) else {
+            // Cargo unit tests do not receive sibling binaries. Bazel supplies
+            // the packaged worker as an explicit test dependency.
+            anyhow::ensure!(
+                SystemEnv.var_os("TEST_SRCDIR").is_none(),
+                "missing packaged executable in Bazel runfiles"
+            );
+            return Ok(None);
+        };
+        let (_, key) = self
+            .agents
+            .iter()
+            .find(|(id, _)| id == name)
+            .ok_or_else(|| anyhow::anyhow!("missing broker principal"))?;
+        let mut command = tokio::process::Command::new(path);
+        command
+            .env_clear()
+            .envs(
+                SystemEnv
+                    .var_os("LLVM_PROFILE_FILE")
+                    .map(|profile| ("LLVM_PROFILE_FILE", profile)),
+            )
+            .env("NATS_CA", self.server.ca())
+            .env("NATS_URL", self.server.address())
+            .env("NATS_NKEY", key.seed()?)
+            .args(["--tenant", "demo", "--caller", name, "--connection", "conn"])
+            .kill_on_drop(true);
+        Ok(Some(command))
+    }
+
+    pub fn peer_process(&self, name: &str) -> Result<Option<tokio::process::Command>> {
+        let Some(mut command) = self.process(name, "TROGONAI_TEAM_TEST_PEER")? else {
+            return Ok(None);
+        };
+        command
+            .args(["--collaboration", "checkout"])
+            .arg("--installation")
+            .arg(format!("installation-{name}"))
+            .arg("--session")
+            .arg(format!("session-{name}"));
+        Ok(Some(command))
+    }
+
+    fn team_process(&self, name: &str, executable: &str) -> Result<Option<tokio::process::Command>> {
+        let Some(mut command) = self.process(name, executable)? else {
+            return Ok(None);
+        };
+        command.args(["--project", "shop", "--team", "checkout"]);
+        Ok(Some(command))
+    }
+
+    pub fn work_process(&self, name: &str) -> Result<Option<tokio::process::Command>> {
+        self.team_process(name, "TROGONAI_TEAM_TEST_WORK")
+    }
+
+    pub fn channel_process(&self, name: &str) -> Result<Option<tokio::process::Command>> {
+        self.team_process(name, "TROGONAI_TEAM_TEST_CHANNEL")
+    }
+
     pub async fn service(&self) -> Result<async_nats::Client> {
         self.connect(&self.service).await
     }

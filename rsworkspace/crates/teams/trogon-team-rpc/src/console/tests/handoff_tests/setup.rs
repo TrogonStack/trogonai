@@ -8,6 +8,10 @@ use std::{num::NonZeroU32, sync::Arc};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_peer_nats::{
+    PeerTenant,
+    peer::{PeerJetStreamStore, PeerStorageBudget, PeerStoreConfig},
+};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
     AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionStreamId, provision_agent_revision_history_stream,
@@ -176,6 +180,14 @@ impl Setup {
             roles,
             ..self
         })
+    }
+
+    pub async fn peer_store(&self) -> Result<PeerJetStreamStore> {
+        let config = PeerStoreConfig::new(
+            PeerTenant::new(tenant().value)?,
+            PeerStorageBudget::new(u64::from(self.capacity.get()))?,
+        );
+        Ok(PeerJetStreamStore::open(self.js.clone(), &config).await?)
     }
 
     pub async fn host(&self) -> Result<Arc<Host>> {

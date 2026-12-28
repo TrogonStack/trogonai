@@ -1,4 +1,5 @@
 mod hybrid_tests;
+mod packaged_tests;
 mod recovery_tests;
 
 use super::super::denied;

@@ -2,7 +2,7 @@
 mod model;
 
 pub(super) use model::assignment_text;
-use std::time::Duration;
+use std::{process::Stdio, time::Duration};
 
 use acp_nats::{
     AcpPrefix, AcpSessionId, ClientHandler, NatsClientProxy, NatsJetStreamClient, ResponseSubject,
@@ -19,8 +19,36 @@ use futures::StreamExt;
 use tokio::task::JoinHandle;
 use trogon_team_rpc::AcpTurn;
 
-pub(super) async fn start(client: Client, agent: Client) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
-    reviewer(client, agent, "Review the payment retry after a timeout".into()).await
+pub(super) async fn review_prompt(agent: Client) -> Result<JoinHandle<Result<String>>> {
+    responder(
+        agent,
+        "checkout_reviewer",
+        "session-remy",
+        "Review the payment retry after a timeout".into(),
+    )
+    .await
+}
+
+pub(super) async fn interrupt_worker(agent: Client, command: &mut tokio::process::Command) -> Result<()> {
+    let prefix = AcpPrefix::new("checkout_reviewer")?;
+    let session = AcpSessionId::new("session-remy")?;
+    provision_streams(&NatsJetStreamClient::new(jetstream::new(agent.clone())), &prefix).await?;
+    let mut prompts = agent.subscribe(PromptSubject::new(&prefix, &session)).await?;
+    agent.flush().await?;
+    // Withhold the ACP answer so the first worker dies after presentation,
+    // before it can commit a reply or acknowledge the assignment.
+    let mut worker = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    tokio::time::timeout(Duration::from_secs(15), prompts.next())
+        .await?
+        .ok_or_else(|| anyhow!("prompt subscription closed"))?;
+    worker.kill().await?;
+    prompts.unsubscribe().await?;
+    agent.flush().await?;
+    Ok(())
 }
 
 pub(super) async fn reviewer(
@@ -54,14 +82,24 @@ async fn participant(
     native_id: &'static str,
     expected: String,
 ) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
+    let task = responder(agent, namespace, native_id, expected).await?;
+    let turn = AcpTurn::connect(client, namespace, native_id).await?;
+    Ok((turn, task))
+}
+
+pub(super) async fn responder(
+    agent: Client,
+    namespace: &'static str,
+    native_id: &'static str,
+    expected: String,
+) -> Result<JoinHandle<Result<String>>> {
     let js = jetstream::new(agent.clone());
     let prefix = AcpPrefix::new(namespace)?;
     let session = AcpSessionId::new(native_id)?;
     provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
     let mut prompts = agent.subscribe(PromptSubject::new(&prefix, &session)).await?;
     agent.flush().await?;
-    let turn = AcpTurn::connect(client, namespace, native_id).await?;
-    let task = tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         let request = tokio::time::timeout(Duration::from_secs(15), prompts.next())
             .await?
             .ok_or_else(|| anyhow!("participant disconnected"))?;
@@ -99,6 +137,5 @@ async fn participant(
             .await?
             .await?;
         Ok(reply)
-    });
-    Ok((turn, task))
+    }))
 }
