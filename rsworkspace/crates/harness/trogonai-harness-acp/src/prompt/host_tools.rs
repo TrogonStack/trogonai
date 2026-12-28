@@ -183,7 +183,12 @@ where
     let rules = trogonai_harness_permissions::RuleProjection::new(settings.permission_rules.clone());
     let reach = trogonai_harness_tools::run_script::ScriptReach::of(
         registry,
-        |spec| trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, settings.permission_mode),
+        |spec| {
+            trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, settings.permission_mode)
+                && registry
+                    .get(&spec.name)
+                    .is_some_and(|tool| tool.is_available(&handles.host.platform))
+        },
         mcp,
     );
     trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach)

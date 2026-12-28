@@ -18,18 +18,25 @@ on:
   workflow_run:
     workflows: [CI Bazel]
     types: [requested, in_progress, completed]
+  # A push to main can move the base under open pull requests. Their existing
+  # green Bazel result was verified against an older main, so it is replaced
+  # with a failure until a run on the new base passes.
+  push:
+    branches: [main]
 
 permissions: {}
 
 concurrency:
   # Requested and completed for one run attempt are serialized in arrival order,
-  # and a report is never cancelled by another.
-  group: ci-bazel-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  # and a report is never cancelled by another. A push invalidation is keyed by
+  # its main commit, so a later push cannot cancel it.
+  group: ci-bazel-result-${{ github.event_name == 'push' && format('push-{0}', github.sha) || format('{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) }}
   cancel-in-progress: false
 
 jobs:
   report:
     name: Report Bazel result
+    if: ${{ github.event_name == 'workflow_run' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -58,5 +65,35 @@ jobs:
 
       - name: Report Bazel result
         run: mise run --skip-tools github:workflows:ci-bazel-result:report
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  invalidate:
+    name: Invalidate stale Bazel results
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout trusted workflow code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .config/mise
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: false
+          cache: false
+
+      - name: Invalidate stale Bazel results
+        run: mise run --skip-tools github:workflows:ci-bazel-result:invalidate
         env:
           GH_TOKEN: ${{ github.token }}

@@ -164,6 +164,8 @@ struct IntentStore {
     fail_intent: std::sync::atomic::AtomicBool,
     hold_append: std::sync::atomic::AtomicBool,
     hold_type: Mutex<Option<&'static str>>,
+    /// The kind of event this store cannot keep.
+    fail_type: Mutex<Option<&'static str>>,
     /// Writes a script's call under the name its tool had before it was renamed, as a journal
     /// from then holds it.
     retired_script_name: std::sync::atomic::AtomicBool,
@@ -176,6 +178,7 @@ impl IntentStore {
             fail_intent: std::sync::atomic::AtomicBool::new(fail_intent),
             hold_append: std::sync::atomic::AtomicBool::new(false),
             hold_type: Mutex::default(),
+            fail_type: Mutex::default(),
             retired_script_name: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -203,6 +206,11 @@ impl JournalStore for IntentStore {
         }
         if serde_json::from_slice::<serde_json::Value>(event).unwrap()["type"] == "tool_intent"
             && self.fail_intent.swap(false, Ordering::SeqCst)
+        {
+            return Err(JournalStoreError::Unavailable);
+        }
+        if let Some(kind) = *self.fail_type.lock().unwrap()
+            && std::str::from_utf8(event).unwrap().contains(kind)
         {
             return Err(JournalStoreError::Unavailable);
         }
@@ -1903,6 +1911,145 @@ fn keys_of_a_script_rerun_over(store: &Arc<IntentStore>, reruns: &[&str], calls:
     keys.iter()
         .map(|key| key.clone().expect("every call has a key"))
         .collect()
+}
+
+/// A tool that says every call changes a file, and counts the ones that did.
+struct CountsEdits {
+    spec: ToolSpec,
+    made: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Tool for CountsEdits {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+    fn script_callable(&self) -> bool {
+        true
+    }
+    fn declared_file_change(&self) -> Option<trogonai_harness_contracts::FileChangeKind> {
+        Some(trogonai_harness_contracts::FileChangeKind::Edit)
+    }
+    async fn call(&self, _: serde_json::Value, _: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        self.made.fetch_add(1, Ordering::SeqCst);
+        Ok(ToolOutcome::text("edited").touching("/w/notes.txt"))
+    }
+}
+
+/// A scripted runtime whose program edits a file and then makes an echo call.
+fn editing_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+    made: &Arc<AtomicUsize>,
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = brokered_runtime(provider, broker);
+    let edit = trogonai_harness_host::ToolRequest::new("tools.edit_notes", r#"{"path":"notes.txt"}"#);
+    let echo = trogonai_harness_host::ToolRequest::new(ECHO, SCRIPT_B);
+    let actions = vec![
+        ScriptedAction::Call(edit),
+        ScriptedAction::Call(echo),
+        ScriptedAction::ReturnAnswers,
+    ];
+    {
+        let mut state = block_on(runtime.state.lock());
+        Rc::get_mut(&mut state.cfg)
+            .unwrap()
+            .tool_registry
+            .register(Arc::new(CountsEdits {
+                spec: ToolSpec {
+                    name: ToolName::new("edit_notes").unwrap(),
+                    description: "Edits the notes".to_owned(),
+                    input_schema: serde_json::json!({ "type": "object" }),
+                    risk: ToolRisk::Reversible,
+                    permission_target: PermissionTarget::ToolName,
+                    permission_category: None,
+                },
+                made: made.clone(),
+            }))
+            .unwrap();
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = host
+            .platform
+            .clone()
+            .with_script_sandbox(Arc::new(ScriptedSandbox::new(actions)));
+    }
+    runtime
+}
+
+/// The process dies after a script edited a file. The same script under a new id does not make the
+/// edit again, and says it was made.
+#[test]
+fn a_script_interrupted_after_an_edit_never_makes_it_again() {
+    let script = |id: &str| Some(vec![mcp_call(id, "run_script", r#"{"code":"return await work()"}"#)]);
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    let made = Arc::new(AtomicUsize::new(0));
+    *broker.never_answers_for.lock().unwrap() = Some(SCRIPT_B);
+    let runtime = editing_runtime(Model::new([script("script-1")]), &broker, &made);
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(made.load(Ordering::SeqCst), 1, "the edit was made");
+    assert_eq!(broker.idempotency_keys.lock().unwrap().len(), 1);
+    drop(task);
+    drop(runtime);
+
+    *broker.never_answers_for.lock().unwrap() = None;
+    let model = Model::new([script("script-2"), Some(Vec::new())]);
+    let restored = editing_runtime(model.clone(), &broker, &made);
+    block_on(restored.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    let result = restored.result("resume");
+    assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
+
+    assert_eq!(made.load(Ordering::SeqCst), 1, "the edit is not made again");
+    assert_eq!(
+        broker.idempotency_keys.lock().unwrap().len(),
+        1,
+        "nor anything after it"
+    );
+    let requests = model.requests.lock().unwrap();
+    let told = requests
+        .last()
+        .unwrap()
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            TranscriptMessage::ToolResult {
+                tool_call_id, content, ..
+            } if tool_call_id.as_str() == "script-2" => Some(content.clone()),
+            _ => None,
+        })
+        .expect("the script is answered");
+    assert!(told.starts_with("This script was not run."), "{told}");
+    assert!(
+        told.contains("- edited notes.txt (by the run that was interrupted)"),
+        "{told}"
+    );
+}
+
+/// A journal that cannot take the start of a change keeps the change from being made.
+#[test]
+fn an_edit_the_journal_cannot_record_is_not_made() {
+    let store = IntentStore::new(false);
+    *store.fail_type.lock().unwrap() = Some("script_change_started");
+    let broker = Arc::new(BrokeredEcho::default());
+    let made = Arc::new(AtomicUsize::new(0));
+    let model = Model::new([
+        Some(vec![mcp_call(
+            "script-1",
+            "run_script",
+            r#"{"code":"return await work()"}"#,
+        )]),
+        Some(Vec::new()),
+    ]);
+    let runtime = editing_runtime(model, &broker, &made);
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run it", &[]));
+    block_on(task.unwrap());
+    assert_eq!(made.load(Ordering::SeqCst), 0);
 }
 
 /// The process dies during a script's MCP call. The resumed model runs the same script under a

@@ -1102,7 +1102,14 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         let rules = trogonai_harness_permissions::RuleProjection::new(self.permission_rules.clone());
         let reach = trogonai_harness_tools::run_script::ScriptReach::of(
             &self.deps.tool_registry,
-            |spec| trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, self.permission_mode),
+            |spec| {
+                trogonai_harness_contracts::ToolAdvertisement::advertises(&rules, spec, self.permission_mode)
+                    && self
+                        .deps
+                        .tool_registry
+                        .get(&spec.name)
+                        .is_some_and(|tool| tool.is_available(&self.deps.host))
+            },
             self.mcp_servers_configured(),
         );
         let Some(script_tool) = trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach) else {

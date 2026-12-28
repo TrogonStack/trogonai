@@ -6,9 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { RelayStartupError, consoleListener, relayPort } from './provider-relay.ts';
 
-// Both Console processes listen on loopback only, so an orchestrator checks them from inside the
-// container: `node src/server/healthcheck.ts console` or `... relay`.
-
 export type HealthTarget = 'console' | 'relay';
 
 export type HealthProbe = (
@@ -36,7 +33,6 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
   if (target !== undefined && target !== 'console') {
     throw new RelayStartupError('Expected the health check target console or relay.');
   }
-  // The Console answers only requests addressed to its public origin, as its proxy sends them.
   const certFile = env.TROGONAI_PROVIDER_TLS_CERT_FILE;
   if (!certFile || !isAbsolute(certFile)) {
     throw new RelayStartupError('Set TROGONAI_PROVIDER_TLS_CERT_FILE to an absolute certificate path.');
@@ -45,8 +41,8 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
     tls: true,
     certFile,
     servername: origin.hostname,
-    port: consoleListener(origin.origin, env).port,
-    path: '/provider-settings',
+    port: consoleListener(env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin, env).port,
+    path: '/-/liveness',
     host: origin.host,
   };
 }

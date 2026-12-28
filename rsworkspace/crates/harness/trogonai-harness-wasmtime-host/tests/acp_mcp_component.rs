@@ -152,7 +152,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
         let prompt_id = if setup_probe.is_some() { "setup-prompt" } else { "prompt" };
         control.send(serde_json::json!({"jsonrpc":"2.0","id":prompt_id,"method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":"use docs"}]}}));
         if let Some(setup) = &setup_probe {
-            tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::time::timeout(support::HANG_GUARD, async {
                 while setup.held.lock().expect("held B admission").is_none() {
                     control.send(serde_json::json!({"jsonrpc":"2.0","method":"test/tick"}));
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -176,7 +176,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
             assert!(response(&frames, "cancel-setup").get("error").is_none());
             assert_eq!(response(&frames, "cancel-setup")["result"], serde_json::Value::Null);
             setup.cancel_acknowledged.store(true, Ordering::SeqCst);
-            let cancelled = tokio::time::timeout(Duration::from_secs(20), async {
+            let cancelled = tokio::time::timeout(support::HANG_GUARD, async {
                 loop {
                     let frames = parse_output(&output).expect("ACP output frames");
                     if has_response(&frames, "setup-prompt") {
@@ -204,7 +204,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
         // Every question is answered once: a code-mode program asks about
         // itself and then about the call it makes.
         let mut answered = std::collections::BTreeSet::new();
-        tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while !provider_backend.dynamic_started.load(Ordering::SeqCst) {
                 if let Ok(frames) = parse_output(&output) {
                     for request in frames
@@ -280,7 +280,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
                     owner.recv().await
                 }
             };
-            let command = tokio::time::timeout(Duration::from_secs(20), next)
+            let command = tokio::time::timeout(support::HANG_GUARD, next)
                 .await
                 .map_err(|_| {
                     if let Some(setup) = &setup_probe
@@ -509,7 +509,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
                             .try_send(Ok(OwnerOperationEvent::EngineRequest(ENGINE_HANDLE)))
                             .is_ok()
                     );
-                    tokio::time::timeout(Duration::from_secs(20), async {
+                    tokio::time::timeout(support::HANG_GUARD, async {
                         loop {
                             let bytes = owner_output.contents();
                             let text = String::from_utf8_lossy(&bytes);
@@ -563,7 +563,7 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
                                 .is_ok()
                         );
                     } else {
-                        tokio::time::timeout(Duration::from_secs(20), cancelled.cancelled())
+                        tokio::time::timeout(support::HANG_GUARD, cancelled.cancelled())
                             .await
                             .map_err(|_| anyhow::anyhow!("guest did not cancel the MCP call"))?;
                     }
@@ -779,7 +779,7 @@ async fn run_core(
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             } => {
-                tokio::time::timeout(Duration::from_secs(20), run).await
+                tokio::time::timeout(support::HANG_GUARD, run).await
                     .map_err(|_| anyhow::anyhow!("core run did not return after ACP EOF"))?
             }
         }
@@ -789,7 +789,7 @@ async fn run_core(
     run??.map_err(|error| anyhow::anyhow!("core run failed: {error:?}"))?;
     let shutdown = store.run_concurrent(async |accessor| lifecycle.call_shutdown(accessor).await);
     let shutdown = if watch_probe.is_some() {
-        tokio::time::timeout(Duration::from_secs(20), shutdown)
+        tokio::time::timeout(support::HANG_GUARD, shutdown)
             .await
             .map_err(|_| anyhow::anyhow!("core shutdown did not return after ACP EOF"))?
     } else {
@@ -834,7 +834,7 @@ async fn run_core(
             );
         }
         let cleanup = tokio::time::timeout(
-            Duration::from_secs(10),
+            support::HANG_GUARD,
             store.run_concurrent(async |_| {
                 for cancellation in &cancellations {
                     cancellation.cancelled().await;
@@ -1008,7 +1008,7 @@ async fn sibling_watch(broker: &McpBrokerHandle, owner: &mut McpBrokerOwner) -> 
         assert!(reply.send(Ok(BrokerReply::Accepted)).is_ok());
         events
     };
-    let (reader, events) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(watch, native) })
+    let (reader, events) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(watch, native) })
         .await
         .map_err(|_| anyhow::anyhow!("sibling watch was not admitted"))?;
     let reader = reader?.map_err(|error| anyhow::anyhow!("sibling watch failed: {error:?}"))?;
@@ -1044,7 +1044,7 @@ impl SiblingWatch {
         );
         let observed = self.observed.clone();
         tokio::time::timeout(
-            Duration::from_secs(10),
+            support::HANG_GUARD,
             self.store.run_concurrent(async |_| {
                 loop {
                     if observed.lock().expect("sibling changes").len() == expected {
@@ -1361,7 +1361,7 @@ async fn wait_for_output(
     output: &MemoryOutputPipe,
     ready: impl Fn(&[serde_json::Value]) -> bool,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             let frames = parse_output(output)?;
             if ready(&frames) {
@@ -1379,7 +1379,7 @@ async fn drive_until_output(
     output: &MemoryOutputPipe,
     ready: impl Fn(&[serde_json::Value]) -> bool,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             let frames = parse_output(output)?;
             if ready(&frames) {

@@ -24,8 +24,8 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use trogonai_harness_host::{
-    CancelToken, Command, Environment, ExitStatus, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents,
-    PipelineSpawn, PipelineStream, ProcessError,
+    CancelToken, Command, DetachedProcesses, Environment, ExitStatus, ParentEnvironment, Pipeline, PipelineEvent,
+    PipelineEvents, PipelineSpawn, PipelineStream, ProcessError,
 };
 use trogonai_harness_host_native::NativeProcessSpawn;
 use wasmtime::StoreContextMut;
@@ -345,6 +345,7 @@ impl ProcessService {
             parent_environment: ParentEnvironment::Cleared,
             timeout: None,
             stdin: None,
+            detached: DetachedProcesses::Kept,
         };
         let stop = CancelToken::new();
         let force = CancelToken::new();

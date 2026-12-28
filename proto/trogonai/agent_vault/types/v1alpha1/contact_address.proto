@@ -24,7 +24,5 @@ message ContactAddress {
   string postal_code = 4 [(buf.validate.field).string = {max_len: 32}];
   // The ISO 3166-1 alpha-2 country code in upper case, such as `US`
   // (`country`, or `country-name` for the English name).
-  string country_code = 5 [(buf.validate.field).string = {
-    pattern: "^([A-Z]{2})?$"
-  }];
+  string country_code = 5 [(buf.validate.field).string = {pattern: "^([A-Z]{2})?$"}];
 }

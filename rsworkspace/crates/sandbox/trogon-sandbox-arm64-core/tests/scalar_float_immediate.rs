@@ -100,6 +100,43 @@ fn baseline_fmov_s0_one_executes_through_public_machine() -> Result<(), Fault> {
 }
 
 #[test]
+fn vector_fmov_metal_quarter_fills_four_single_precision_lanes() -> Result<(), Fault> {
+    let value = execute(0x4f02_f606, 0, 0, 0xa000_0000)?;
+    assert_eq!(value, 0x3e80_0000_3e80_0000_3e80_0000_3e80_0000);
+    Ok(())
+}
+
+#[test]
+fn vector_fmov_expands_every_immediate_and_clears_unused_lanes() -> Result<(), Fault> {
+    for imm in 0..=255_u8 {
+        let encoded = (u32::from(imm >> 5) << 16) | (u32::from(imm & 31) << 5);
+        let single = expected(imm, false);
+        let pair = single | (single << 32);
+        let double = expected(imm, true);
+        for (base, value) in [
+            (0x0f00_f41f, pair),
+            (0x4f00_f41f, pair | (pair << 64)),
+            (0x6f00_f41f, double | (double << 64)),
+        ] {
+            let op = base | encoded;
+            assert_eq!(
+                execute(op, 0x00c0_0000, 0x0800_009f, 0xa000_0000)?,
+                value,
+                "op={op:08x}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn vector_fmov_rejects_reserved_single_doubleword_and_unsupported_half_precision() {
+    for op in [0x2f00_f400, 0x0f00_fc00, 0x4f00_fc00, 0x6f00_fc00] {
+        assert!(matches!(execute(op, 0, 0, 0), Err(Fault::Instruction { op: fault, .. }) if fault == op));
+    }
+}
+
+#[test]
 fn every_immediate_expands_exactly_for_s_d_and_v31_clearing_upper_q() -> Result<(), Fault> {
     for double in [false, true] {
         for imm in 0..=255_u8 {

@@ -36,6 +36,25 @@ fn test_memfs_not_found() {
 }
 
 #[test]
+fn test_memfs_limited_read_rejects_oversized_content() {
+    let fs = MemFs::new();
+    let path = Path::new("/oversized.txt");
+    fs.insert(path, "12345");
+
+    let error = fs.read_to_string_limited(path, 4).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+}
+
+#[test]
+fn test_memfs_limited_read_accepts_content_at_the_limit() {
+    let fs = MemFs::new();
+    let path = Path::new("/bounded.txt");
+    fs.insert(path, "1234");
+
+    assert_eq!(fs.read_to_string_limited(path, 4).unwrap(), "1234");
+}
+
+#[test]
 fn test_memfs_multiple_files() {
     let fs = MemFs::new();
 

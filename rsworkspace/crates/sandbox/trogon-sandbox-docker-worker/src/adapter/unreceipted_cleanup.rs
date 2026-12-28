@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::DockerWorkerProvider;
 use anyhow::{Context, ensure};
 use trogon_sandbox_contract::{LeaseAttemptIdentity, TenantId};
@@ -12,23 +14,47 @@ impl DockerWorkerProvider {
     /// removed, and the cleanup is confirmed only when a fresh listing finds none left. The startup sweep removes
     /// every container a previous run left, so after a restart the listing proves absence on its own.
     pub(super) async fn cleanup_unreceipted(
-        &self,
+        self: &Arc<Self>,
         identity: &LeaseAttemptIdentity,
         tenant: &TenantId,
+        gate: tokio::sync::OwnedMutexGuard<()>,
     ) -> anyhow::Result<()> {
         let lease = &identity.lease_id;
-        // The listing below must find the containers gone, so removal is waited for.
-        self.teardown_held_locked(lease, super::deferred_removal::Removal::Confirm, |held| {
-            if held.dispatch_target.as_ref() != Some(&identity.target) {
-                return Ok(false);
+        let deadline = super::disposal_deadline::cleanup_deadline();
+        let provider = Arc::clone(self);
+        let held_lease = lease.clone();
+        let target = identity.target.clone();
+        let expected_tenant = tenant.clone();
+        // Run the teardown as its own task: the reply deadline may stop waiting for it, but dropping the future would
+        // leave the tearing_down mark and FUSE handles without their cleanup. The task keeps the authority gate until
+        // it finishes, so a later cleanup waits for it instead of racing the same lease.
+        let teardown = tokio::spawn(async move {
+            let result = provider
+                .teardown_held_locked(&held_lease, super::deferred_removal::Removal::Confirm, |held| {
+                    if held.dispatch_target.as_ref() != Some(&target) {
+                        return Ok(false);
+                    }
+                    ensure!(
+                        held.request.tenant == expected_tenant,
+                        "Docker cleanup differs from its held tenant"
+                    );
+                    Ok(true)
+                })
+                .await;
+            (result, gate)
+        });
+        let (result, gate) = match tokio::time::timeout_at(deadline, teardown).await {
+            Ok(joined) => {
+                joined.map_err(|error| anyhow::anyhow!("unreceipted cleanup teardown task failed: {error}"))?
             }
-            ensure!(
-                held.request.tenant == *tenant,
-                "Docker cleanup differs from its held tenant"
-            );
-            Ok(true)
-        })
-        .await?;
+            Err(_) => {
+                return Err(anyhow::anyhow!(
+                    "tearing down an unreceipted attempt's held registration exceeded the cleanup budget"
+                ));
+            }
+        };
+        let _gate = gate;
+        result?;
         let owner = self
             .inner
             .owner()
@@ -39,10 +65,14 @@ impl DockerWorkerProvider {
             (DOCKER_LABEL_ATTEMPT_ID, identity.target.attempt_id.as_str()),
         ];
         let engine = self.inner.engine();
-        for container in engine.list_by_labels(&labels).await? {
-            engine.remove(&container).await?;
+        for container in engine.list_by_labels_until(&labels, deadline).await? {
+            tokio::time::timeout_at(deadline, engine.remove(&container))
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("removing unreceipted container {container} exceeded the cleanup budget")
+                })??;
         }
-        let left = engine.list_by_labels(&labels).await?;
+        let left = engine.list_by_labels_until(&labels, deadline).await?;
         ensure!(
             left.is_empty(),
             "{} Docker containers of an unreceipted attempt remain",

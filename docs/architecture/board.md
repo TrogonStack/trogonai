@@ -81,6 +81,13 @@ lookups, and other views. Claim-next selects ready candidates from a view and
 applies the claim to the chosen thread using its expected revision. View
 state can be rebuilt from the event log.
 
+A claim-next request that finds no task leaves a note that its agent is
+available, so the agents read can show who is asking for work. That presence is
+a hint. It lives in its own expiring KV bucket, outside `BOARD_EVENTS`, cannot
+be rebuilt, and never decides who gets a task. The note goes away when the agent
+wins a task, or 30 seconds after the agent last asked. A failure to write it is
+logged and does not affect the claim.
+
 Native watchers deliver matching events to approved NATS subjects or HTTP
 endpoints. Delivery is at least once and exhausted attempts go to a
 dead-letter subject. Consumers can deduplicate by event cursor.
@@ -120,8 +127,18 @@ principal. A delegated handle narrows that access for one board and profile.
 ## Client contracts
 
 The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
-NATS RPC. The CLI and stdio MCP server use the same native API. The browser
-uses authorized resource HTTP calls.
+NATS RPC. The CLI and stdio MCP server use the same native API. The Console
+uses a same-origin ConnectRPC client for Board calls.
+
+Board's NATS subjects combine the protobuf package and RPC name, as in
+`trogonai.board.v1alpha1.GetBoard`. The `Tail` RPC sends events to the
+caller's reply inbox. For compatibility with existing clients, Board marks
+the final reply with `Board-Stream-End: true` on both success and failure.
+
+Check `Nats-Service-Error-Code` first. Its presence ends the stream with a
+service error, and Board omits `grpc-status`. On success, Board sends an
+empty final reply with `grpc-status: 0`. An empty payload alone can be a
+valid protobuf event. See [Board stream completion](../research/console/board-sdk.md#board-compatibility).
 
 An optional TypeScript mount adapts the SDK Backend interface to the Rust
 gateway. The host runs connector callbacks and polls native inbox and

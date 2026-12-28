@@ -24,9 +24,9 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const HOST: &str = "api.example.com";
 const REAL: &str = "sk-live-0123456789abcdef";
-const ITEM: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
-const ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
-const OTHER_ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d70";
+const ITEM: &str = "itm_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6e";
+const ATTEMPT: &str = "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d6f";
+const OTHER_ATTEMPT: &str = "att_0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d70";
 
 #[tokio::test]
 async fn the_vault_binds_a_secret_into_a_running_lease_and_a_repeat_binds_once() -> TestResult<()> {

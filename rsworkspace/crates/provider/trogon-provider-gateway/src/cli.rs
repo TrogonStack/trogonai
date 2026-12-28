@@ -3,6 +3,85 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
+use trogon_oidc::{AuthConfig, ClaimMatcher, ClaimPolicy, TokenHeader};
+use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
+
+use crate::console::ConsoleError;
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
+pub(crate) enum ConsoleAuthMode {
+    /// The Console owns the browser authorization-code session.
+    DirectOidc,
+    /// An ingress owns the browser session and forwards a bearer JWT.
+    TrustedProxy,
+    /// The Console accepts a bearer JWT on every request and creates no session.
+    JwtOnly,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct ConsoleAuthArgs {
+    /// OIDC issuer URL used for discovery and token verification.
+    #[arg(long)]
+    issuer: String,
+    /// Authentication boundary for the Console.
+    #[arg(long, value_enum)]
+    auth_mode: ConsoleAuthMode,
+    /// Public OIDC client for login managed by the Console.
+    #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
+    client_id: Option<String>,
+    /// Match a top-level ID-token claim by exact string or string array membership.
+    /// Repeat to require every match in the same ID token.
+    #[arg(
+        long = "require-claim",
+        value_name = "NAME=VALUE",
+        requires = "client_id",
+        conflicts_with = "proxy_audience"
+    )]
+    claim_matchers: Vec<ClaimMatcher>,
+    /// Request the email scope and require a verified email in the ID token.
+    #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
+    require_verified_email: bool,
+    /// Expected bearer token audience for trusted-proxy or jwt-only.
+    #[arg(
+        long,
+        required_if_eq("auth_mode", "trusted-proxy"),
+        required_if_eq("auth_mode", "jwt-only")
+    )]
+    proxy_audience: Option<String>,
+}
+
+impl ConsoleAuthArgs {
+    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, ClaimPolicy), ConsoleError> {
+        let mut claim_policy = self
+            .claim_matchers
+            .into_iter()
+            .fold(ClaimPolicy::default(), ClaimPolicy::require);
+        if self.require_verified_email {
+            claim_policy = claim_policy.require_verified_email();
+        }
+        let issuer = &self.issuer;
+        let auth = match (
+            self.auth_mode,
+            self.client_id.as_deref(),
+            self.proxy_audience.as_deref(),
+        ) {
+            (ConsoleAuthMode::DirectOidc, Some(client), None) => {
+                direct_oidc_config_with_policy(issuer, client, origin, &claim_policy)
+                    .map(AuthConfig::from)
+                    .map_err(|_| ConsoleError::Configuration)
+            }
+            (ConsoleAuthMode::TrustedProxy, None, Some(audience)) => {
+                AuthConfig::trusted_proxy(issuer, audience, TokenHeader::Authorization.as_str(), ["127.0.0.1/32"])
+                    .map_err(|_| ConsoleError::Configuration)
+            }
+            (ConsoleAuthMode::JwtOnly, None, Some(audience)) => {
+                AuthConfig::jwt_only(issuer, [audience]).map_err(|_| ConsoleError::Configuration)
+            }
+            _ => Err(ConsoleError::Configuration),
+        }?;
+        Ok((auth, claim_policy))
+    }
+}
 
 #[derive(clap::Parser, Debug)]
 #[command(
@@ -39,26 +118,20 @@ pub(crate) enum Command {
         #[arg(long, default_value = "8318")]
         port: std::num::NonZeroU16,
     },
-    /// Serve signed-in Provider Settings behind a same-origin HTTPS proxy.
+    /// Run the Console relay for direct OIDC, trusted proxy or JWT authentication.
     ServeProviderConsole {
         /// Canonical public HTTPS origin, without a trailing slash.
         #[arg(long)]
         origin: String,
-        #[arg(long)]
-        issuer: String,
-        /// Public OIDC client for login managed by the Console.
-        #[arg(long, required_unless_present = "proxy_audience", conflicts_with = "proxy_audience")]
-        client_id: Option<String>,
-        /// Audience required on signed bearer tokens forwarded by the OIDC proxy.
-        #[arg(long)]
-        proxy_audience: Option<String>,
+        #[command(flatten)]
+        auth: ConsoleAuthArgs,
         /// Tenant pinned by this relay's NATS grant.
         #[arg(long)]
         tenant: String,
         /// Optional personal account policy and callback key file references.
         #[arg(long)]
         provider_oauth: Option<PathBuf>,
-        /// Loopback port for the HTTPS proxy.
+        /// Loopback port the Console web server connects to.
         #[arg(long)]
         port: u16,
     },

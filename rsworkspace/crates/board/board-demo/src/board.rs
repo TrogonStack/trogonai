@@ -15,7 +15,7 @@ use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::Store;
 use board_runtime::access::Caller;
 use board_server::Gateway;
-use board_server::auth::Authority;
+use board_server::auth::{Authority, valid_profile};
 use connectrpc::{ConnectError, ErrorCode};
 use serde::Serialize;
 
@@ -32,9 +32,12 @@ impl Authority for RunToken {
     async fn assignment_identity(&self, _: &Store, _: &str, _: &str) -> Result<Option<Caller>, ConnectError> {
         Ok(None)
     }
-    async fn caller(&self, _: &Store, _: &str, bearer: &str, _: Option<&str>) -> Result<Caller, ConnectError> {
+    async fn caller(&self, _: &Store, _: &str, bearer: &str, profile: Option<&str>) -> Result<Caller, ConnectError> {
         if self.0 != bearer {
             return Err(ConnectError::new(ErrorCode::Unauthenticated, "unrecognized credential"));
+        }
+        if profile.is_some_and(|profile| !valid_profile(profile)) {
+            return Err(ConnectError::new(ErrorCode::InvalidArgument, "invalid profile"));
         }
         let operator = "operator"
             .to_owned()
@@ -44,7 +47,7 @@ impl Authority for RunToken {
             profile_details: None,
             credential_until: None,
             can_create_board: true,
-            profile: None,
+            profile: profile.map(str::to_owned),
             access: AccessContext {
                 github: None,
                 principal: Principal::Person(operator),

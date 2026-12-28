@@ -392,7 +392,6 @@ pub fn contact_request(key: &str, session: &str, origin: &str, submit: bool) -> 
                         region: Some(REGION.into()),
                         postal_code: Some(POSTAL_CODE.into()),
                         country_code: Some(COUNTRY.into()),
-                        ..Default::default()
                     },
                 ),
                 session_id: session.into(),

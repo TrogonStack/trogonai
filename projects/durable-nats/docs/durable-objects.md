@@ -7,7 +7,8 @@ version and optional command receipts in the [origin record](../src/store.rs).
 It needs no workflow, task, active worker or replay history to read the balance.
 
 To submit a call while workers are offline, use a [durable actor](durable-actors.md).
-Its handlers share this object's state and commit checkpoints during a turn.
+On a clear origin, its handlers share this object's state and commit
+checkpoints during a turn.
 
 ## Use the same account in any SDK
 
@@ -263,7 +264,15 @@ applies to Rust objects. Rust workflow payloads retain their existing codec.
   with workflows. Receipts have no expiry or pruning API. Bound the lifetime
   and number of commands in each origin. There is no object deletion API.
 - All four object APIs refuse clients configured for payload protection.
-  Keep sensitive data out of object state and receipts.
+  Keep sensitive data out of object state and receipts. Use a separate
+  origin for protected actors. Upgrade all engine writers before using them.
+  A protected actor reserves its key while queued and after writing state.
+  The engine rejects ordinary reads, turns and writes on that key with
+  `409 state_protection_conflict`. The same conflict prevents a protected
+  submission or message from taking over clear state, a queued clear actor
+  or a live object turn or waiter. Rotating a key alias keeps the state
+  protected. The engine checks the envelope header. Only the SDK can
+  authenticate the value.
 - Callers with write access can supply replacement state directly. SDK
   handlers and views are application code. Restrict engine access to trusted
   clients and enforce business permissions in the application.

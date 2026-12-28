@@ -1,0 +1,5 @@
+import './routing.test.mjs';
+import './wire.test.mjs';
+import './transport.test.mjs';
+import './responder.test.mjs';
+import './router.test.mjs';

@@ -134,6 +134,15 @@ pub async fn run_one_sandboxed(
     settings: &WorkerSettings,
     stop: &CancellationToken,
 ) -> Result<Turn> {
+    Box::pin(run_one_sandboxed_inner(board, runtime, settings, stop)).await
+}
+
+async fn run_one_sandboxed_inner(
+    board: &BoardClient,
+    runtime: &SandboxRuntime,
+    settings: &WorkerSettings,
+    stop: &CancellationToken,
+) -> Result<Turn> {
     let Some((task, thread)) = claim(board, settings).await? else {
         return Ok(Turn::Idle);
     };
@@ -165,7 +174,7 @@ pub async fn run_one_sandboxed(
         Err(error) => return Err(error.context(format!("task {}", task.id))),
     };
     let thread_id = task.thread_id.clone();
-    let turn = Box::pin(run_in(board, runtime, settings, &mut sandbox, task, stop)).await;
+    let turn = run_in(board, runtime, settings, &mut sandbox, task, stop).await;
     // A claim lost mid-turn leaves the sandbox for the task's next claim,
     // which gets it back by the lease's name and resumes the turn there.
     let keep_lease = turn.is_err() && resumable(board, settings, &thread_id).await;
@@ -191,6 +200,17 @@ where
 
 /// Start the agent in `sandbox` and run the task there.
 async fn run_in(
+    board: &BoardClient,
+    runtime: &SandboxRuntime,
+    settings: &WorkerSettings,
+    sandbox: &mut TaskSandbox,
+    task: HeldTask,
+    stop: &CancellationToken,
+) -> Result<Turn> {
+    Box::pin(run_in_inner(board, runtime, settings, sandbox, task, stop)).await
+}
+
+async fn run_in_inner(
     board: &BoardClient,
     runtime: &SandboxRuntime,
     settings: &WorkerSettings,

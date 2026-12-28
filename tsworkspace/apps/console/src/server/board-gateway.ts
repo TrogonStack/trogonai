@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
 
+import type { BoardNats } from './board-nats-config.ts';
 import {
   boardTerminalTarget,
   forwardTerminalUpgrade,
@@ -145,6 +146,7 @@ export const boardMethods = [
   'ListThreads',
   'GetThread',
   'ListTasks',
+  'GetBoardAgents',
   'ChangeTask',
   'CompleteTaskWithArtifacts',
   'CreatePlan',
@@ -462,6 +464,7 @@ export function mintSandboxSession(upstream: URL, apiKey: string): Promise<Sandb
 
 export type BoardGatewayOptions = {
   upstream?: URL;
+  nats?: BoardNats;
   // Serves the terminal WebSocket only. Defaults to `upstream` when unset.
   terminalUpstream?: URL;
   credentials: BoardCredentials;
@@ -479,7 +482,7 @@ export type BoardGatewayOptions = {
   verifySession?: (req: IncomingMessage, tag: string) => Promise<SessionCheck>;
   // Direct sign-in only: the tag of the request's own session, which the status hands to the page.
   sessionTag?: (req: IncomingMessage) => string | undefined;
-  // Direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
+  // Local direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
   // freshly minted sandbox session attached server side. Without it the terminal answers 503.
   sandboxApiKey?: string;
   // The caller proves the request came from the Console page. Board calls are POST only.
@@ -628,6 +631,23 @@ export function boardGateway(options: BoardGatewayOptions) {
     route: BoardRoute,
     headers: Record<string, string>,
   ) {
+    function unauthorized() {
+      if (expired === undefined) return;
+      res.setHeader('TrogonAI-Board-State', expired);
+      if (credentials === 'oidc') refusedToken = headers.authorization?.slice('Bearer '.length);
+      if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
+    }
+    let refused = false;
+    const fail = () => {
+      if (refused || res.destroyed) return;
+      if (res.headersSent) res.destroy();
+      else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
+    };
+    const rpc = options.nats?.routes.get(route.path);
+    if (rpc) {
+      void rpc(req, res, headers, unauthorized).catch(fail);
+      return;
+    }
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     const call = send({
       hostname: target.hostname.replace(/^\[|\]$/g, ''),
@@ -638,12 +658,6 @@ export function boardGateway(options: BoardGatewayOptions) {
       agent: false,
       signal: route.longLived ? undefined : AbortSignal.timeout(75_000),
     });
-    let refused = false;
-    const fail = () => {
-      if (refused) return;
-      if (res.headersSent) res.destroy();
-      else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
-    };
     req.once('error', () => call.destroy());
     res.once('close', () => call.destroy());
     call.once('error', fail);
@@ -654,12 +668,7 @@ export function boardGateway(options: BoardGatewayOptions) {
         const value = reply.headers[name];
         if (value !== undefined) res.setHeader(name, value);
       }
-      if (reply.statusCode === 401 && expired !== undefined) {
-        res.setHeader('TrogonAI-Board-State', expired);
-        if (credentials === 'oidc') refusedToken = headers.authorization?.slice('Bearer '.length);
-        // A pasted token Board refuses is useless; drop it so the page asks for a new one.
-        if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
-      }
+      if (reply.statusCode === 401) unauthorized();
       // Relays the upstream status only; the response headers are the fixed set chosen above.
       res.statusCode = reply.statusCode ?? 502;
       reply.pipe(res);
@@ -816,8 +825,7 @@ export function isBoardRequest(target: string) {
 
 // A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming
 // the Console, and no Sec-Fetch-Site other than same-origin, so a cross-site page and a same-site page on
-// another origin are both refused. The Console server also checks the loopback peer and Host before a request
-// reaches the gateway; this guard repeats the Host check so it holds on its own.
+// another origin are both refused. The gateway checks Host independently of the Console listener.
 export function consolePageRequest(origin: string) {
   const { host } = new URL(origin);
   return (req: IncomingMessage) => {
@@ -833,7 +841,7 @@ export function consolePageRequest(origin: string) {
 
 // The local Compose Console forwards with one static token from its own environment. The token never reaches
 // the page, and the Console only calls this after its own session check and for same-origin requests.
-export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
+export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string, nats?: BoardNats) {
   const devToken = env.TROGONAI_BOARD_DEV_TOKEN || undefined;
   if (devToken !== undefined && !/^[\x21-\x7e]{16,}$/.test(devToken)) {
     throw new RelayStartupError('TROGONAI_BOARD_DEV_TOKEN must be at least 16 printable characters.');
@@ -847,6 +855,7 @@ export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
   }
   return boardGateway({
     upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
+    nats,
     terminalUpstream: boardTerminalUpstream(env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     credentials: entry === undefined ? 'dev-token' : 'token-entry',
     devToken,

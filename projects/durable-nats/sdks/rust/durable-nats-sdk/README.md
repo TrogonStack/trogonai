@@ -219,6 +219,30 @@ attempts. Set a limit from 1 to 100 with
 can cancel queued or running work. Failure and cancellation free the key
 and keep previously committed checkpoints.
 
+### Coordinate an actor with other workers
+
+Use `object.coordination.v1` for
+[child waits, ordered instructions and queue inspection](../../../docs/durable-actors.md#compose-actor-work-with-other-durable-operations).
+Inside a handler, submit the child with a stable ID on a different actor
+key and propagate `ctx.wait_for_child(&child).await?`. If the child is
+still running, the parent releases its lease and keeps its place in line.
+Repeat the submission and wait on re-entry, then check the returned
+`ActorStatus` before using the result.
+
+Before sending ordered instructions, deploy handlers that call
+`ctx.read_steering()` on every worker that can claim the method. The engine
+can accept an instruction even if a legacy handler takes the next turn.
+That handler gets `steering_pending` on completion and blocks the queue
+until the lease expires.
+
+Send `actor.enqueue_instruction("payment-1", "currency", "USD").await?`
+with a unique ID per instruction. Apply `ctx.read_steering().await?` in
+order and checkpoint the resulting state. A replacement receives any
+instructions left uncommitted. Use `steer` for a single replaceable value
+on the next claim. To inspect queue metadata, start with
+`actor.inspect(0, 50).await?` and pass each `next_sequence` as the cursor
+until it is `None`.
+
 ## Engine discovery and worker admission
 
 `client.engine_info().await?` returns the capability contract of the engine

@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions};
+use bollard::query_parameters::{CreateContainerOptionsBuilder, StartContainerOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use trogon_nats::test_support::kill_then_remove;
 
 use super::*;
 use crate::fresh_id::fresh_id;
@@ -177,9 +178,7 @@ impl Container {
     }
 
     async fn remove(self) -> anyhow::Result<()> {
-        self.docker
-            .bounded_remove_container(&self.id, Some(RemoveContainerOptionsBuilder::new().force(true).build()))
-            .await?;
+        kill_then_remove(&self.docker, &self.id).await?;
         Ok(())
     }
 }
@@ -282,3 +281,6 @@ async fn a_stopped_forward_refuses_connections_at_once() -> TestResult {
     assert!(TcpStream::connect(&endpoint).await.is_err());
     Ok(())
 }
+
+#[cfg(test)]
+mod teardown_tests;

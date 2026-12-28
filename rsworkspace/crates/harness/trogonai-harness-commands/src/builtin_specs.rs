@@ -66,6 +66,7 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
             "Do not save the session; incompatible with --resume and --resume-id",
         ),
         OptionDoc::new("--no-color", "Render TTY output without colors or hyperlinks"),
+        OptionDoc::new("--no-skills", "Disable local skill discovery, loading, and installation tools"),
         OptionDoc::new("--resume <last|id>", "Continue the last session or a session by id"),
         OptionDoc::new("--resume-id <id>", "Continue a session by exact id"),
         OptionDoc::new(
@@ -679,9 +680,11 @@ pub static SLASH_SPECS: [SlashSpec; 41] = [
         .shown_in_welcome()
         .with_args()
         .accepting_payload(),
-    // Typable but not offered: no session records the changes it makes to files,
-    // so all it can answer is that it is not supported.
-    SlashSpec::new(SlashKind::Undo, "/undo"),
+    SlashSpec::new(SlashKind::Undo, "/undo").listed(SlashCatalogEntry::new(
+        "/undo",
+        "undo the latest tracked file change",
+        SlashPresentationCategory::Session,
+    )),
     SlashSpec::new(SlashKind::Mcp, "/mcp")
         .listed(SlashCatalogEntry::new(
             "/mcp [list|resource|prompt|add|remove|path|reload|auth|logout]",

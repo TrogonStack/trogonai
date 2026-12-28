@@ -273,7 +273,7 @@ async fn settled(
 ) -> anyhow::Result<(Disposition, Option<String>)> {
     let agent = instance.trogonstack_trogonai_agent();
     tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let status = agent
@@ -308,7 +308,7 @@ async fn replay(
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
     stream.pipe(&mut *store, Forward(send))?;
     let events = tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |_| {
             let mut all = Vec::new();
             while let Some(event) = receive.recv().await {

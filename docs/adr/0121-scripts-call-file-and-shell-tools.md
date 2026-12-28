@@ -112,6 +112,16 @@ calls on pass rate, billed tokens and steps, as
 [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
 requires for guidance.
 
+The rule that decides both was written before the first run, in the
+[real-repo suite](../../experiments/harbor-openenv/realrepo/README.md#scripts-against-direct-calls).
+
+| Workload | Date | Pairs | Pass rate (direct → scripts) | Input tokens | Scripts at the limit | Meets the rule |
+| --- | --- | ---: | --- | --- | ---: | --- |
+| Real-repo bug fixes, DeepSeek V4.1 Flash | 2026-12-25 | 12 | 75% → 83%, no clear difference | 15% more, no clear difference | 0 of 143 | No |
+
+Scripts stay off by default and the limit stays at 20. The model ran one call in
+most of its scripts, so it combined little that a script could save.
+
 ## Alternatives Rejected
 
 ### One approval for the whole script
@@ -139,11 +149,15 @@ rules. A program uses the tools, which already have a gate.
 - `Tool::script_callable` no longer requires `ToolRisk::ReadOnly`. A tool that
   opts in must be one whose effects Decision 4 can report.
 - The script journal records when a change starts, which is a format change under
-  the session's documented codecs. Journals written before it still load.
-- The decision lands in steps: read-only file tools first, then file changes,
-  then the shell. Until file changes land, no script can hold a change as
-  Decision 5 defines it, so a stale read always continues live and the two stop
-  rules have nothing to apply to.
+  the session's documented codecs, and a command is recorded as one. Journals
+  written before either still load.
+- The decision landed in steps: read-only file tools first, then file changes,
+  then the shell.
+- A script waits for each command to end, so a command nobody gave a timeout gets
+  one, and nothing a command starts may outlive it. A direct call keeps the
+  freedom to leave a command running.
+- Commands run one at a time, in the order the program asked, because each is a
+  change. `Promise.all` over commands saves no time.
 - A rerun of a script that read a file and then edited it stops, because the
   script's own edit makes the read stale. The report tells the model what was
   done, and it continues with a new script.

@@ -104,6 +104,62 @@ Before any automated harness-tuning loop, a candidate must also pass the
 reshuffled-task check and be measured on tasks drawn from several sources;
 see the [harness tuning loop design](../../../docs/architecture/harness/tuning-loop.md).
 
+### Scripts against direct calls
+
+[ADR#0121](../../../docs/adr/0121-scripts-call-file-and-shell-tools.md) leaves
+two questions to a measurement: whether `run_script` is offered by default, and
+whether a script may make more than 20 calls. Both arms run the same archive in
+one run, so they share the model server and the clock, and differ in one option:
+
+```sh
+python realrepo/bench.py --harness trogonai-agent trogonai-agent-scripts \
+  --keep-sessions --attempts 3 ... --out runs/<name>
+python realrepo/summarize.py runs/<name>/results.jsonl
+python realrepo/script_use.py runs/<name>
+```
+
+The rule was written before the first run:
+
+- **Offer scripts by default** when, on at least two models, the scripts arm's
+  pass rate has no clear loss (its paired interval reaches zero or above), it
+  lists no more regressions than gains, and it uses fewer input tokens on the
+  same trials (median ratio at most 0.90, sign test under 0.05). One model that
+  meets this is a reason to turn it on in that model's profile
+  ([ADR#0103](../../../docs/adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)),
+  not for everyone.
+- **Raise the call limit** when more than 5% of scripts are stopped by it.
+- Anything else leaves both as they are. A run that is too small to tell counts
+  as no evidence, not as a tie.
+
+The token comparison needs the exported rows; see [Results](#results).
+
+#### 2026-12-25, DeepSeek-V4.1-Flash-1214
+
+Twelve tasks, one attempt each, drawn with a fixed seed before the run
+(`results/2026-12-25-scripts-deepseek`):
+
+| | Direct calls | With scripts |
+| --- | ---: | ---: |
+| Solved | 9/12 | 10/12 |
+| Input tokens, all trials | 47.5M | 54.5M |
+| Model calls, all trials | 1,017 | 1,030 |
+| Fewer input tokens on the same task | 7 tasks | 5 tasks |
+
+No difference is clear. The scripts arm solved one task more and lost none, its
+interval runs from 10 points worse to 27 better, and it used no fewer tokens
+(sign test p = 0.77). By the rule above, **both settings stay as they are**:
+scripts off by default, and 20 calls. None of the 143 scripts reached the limit,
+and the longest made 6 calls.
+
+The sessions say why there was nothing to save. The median script made one call,
+nearly always a single shell command the model could have run directly, and 85 of
+the 143 came from one task. A script that wraps one call saves no model call and
+costs the wrapping. Of the 10 scripts that failed, 8 were syntax errors in that
+one task, and 2 called `read_tool_result`, which a script cannot. So a larger run
+of the same setup is less useful next than getting the model to combine calls:
+this measures what one model does with the tool as described today, not what
+scripts could save.
+
 When comparing agents, one attempt per task cannot separate gaps of two
 tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
 time for the same agent. Token use between identical runs varied by up to
@@ -166,6 +222,7 @@ export adds a `dataset` block with the suite's manifest.
 | --- | --- |
 | `2026-12-09-qwen36` | The three agents on the sixteen-task suite of that commit, one attempt each, on qwen3.6-35b-a3b |
 | `2026-12-09-wiring` | One native trial checking the proxy wiring before that run; not a measurement |
+| `2026-12-25-scripts-deepseek` | The native agent with and without scripts on twelve tasks, one attempt each, on DeepSeek-V4.1-Flash-1214 |
 
 `2026-12-09-qwen36` predates the separate verifier container and the drop
 of `sqlglot-9330`; `summarize.py` leaves that task out, so its numbers differ

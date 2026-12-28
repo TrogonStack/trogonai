@@ -148,6 +148,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Celesto => "celesto",
         ProviderKind::Virtax => "virtax",
         ProviderKind::Wasmcloud => "wasmcloud",
+        ProviderKind::Wasmkernel => "wasmkernel",
         ProviderKind::Mock => "mock",
     }
 }
@@ -871,6 +872,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "celesto" => Ok(ProviderKind::Celesto),
         "virtax" => Ok(ProviderKind::Virtax),
         "wasmcloud" | "wasm-cloud" | "cosmonic" => Ok(ProviderKind::Wasmcloud),
+        "wasmkernel" => Ok(ProviderKind::Wasmkernel),
         "mock" => Ok(ProviderKind::Mock),
         other => Err(UnknownProviderKindError::new(other)),
     }

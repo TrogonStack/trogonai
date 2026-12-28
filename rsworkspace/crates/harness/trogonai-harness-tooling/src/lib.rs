@@ -85,6 +85,7 @@ pub mod revalidation;
 pub mod review_request;
 pub mod run_command;
 pub mod saved_output_sources;
+pub mod script_command;
 pub mod search_read_judge;
 pub mod shell_execution;
 pub mod shell_snapshot;

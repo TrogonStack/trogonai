@@ -655,6 +655,45 @@ fn a_result_is_bound_to_the_call_that_produced_it() {
 }
 
 #[test]
+fn a_declared_file_change_is_script_callable_only_when_the_application_admitted_the_tool() {
+    let registered = |runtime: HostToolRuntime| {
+        let mut registry = Registry::new();
+        runtime.register_into(&mut registry).expect("registration");
+        let tool = registry
+            .get(&ToolName::new("lookup").expect("name"))
+            .expect("registered");
+        (tool.script_callable(), tool.declared_file_change())
+    };
+    let executor = || Arc::new(RecordingExecutor);
+    for change in [
+        HostFileMutation::Write,
+        HostFileMutation::Edit,
+        HostFileMutation::CreateDirectory,
+        HostFileMutation::Remove,
+        HostFileMutation::Rename,
+        HostFileMutation::Copy,
+    ] {
+        let mut changes = typed_definition();
+        changes.file_mutation = Some(change);
+        let admitted = HostToolRuntime::from_admitted_definitions(vec![changes.clone()], executor()).expect("admitted");
+        assert_eq!(registered(admitted), (true, Some(change)));
+        let embedders = HostToolRuntime::from_definitions(vec![changes], executor()).expect("an embedder's");
+        assert_eq!(
+            registered(embedders),
+            (false, Some(change)),
+            "nobody checked that an embedder's tool does only what it declares"
+        );
+    }
+    let undeclared =
+        HostToolRuntime::from_admitted_definitions(vec![typed_definition()], executor()).expect("admitted");
+    assert_eq!(
+        registered(undeclared),
+        (false, None),
+        "it does something nothing can report"
+    );
+}
+
+#[test]
 fn only_a_reader_the_application_admitted_unattended_is_script_callable() {
     let registered = |runtime: HostToolRuntime| {
         let mut registry = Registry::new();

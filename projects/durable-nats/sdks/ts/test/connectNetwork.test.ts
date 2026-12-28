@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ConnectNetwork } from "../src/connectNetwork.js";
+import { ConnectNetwork, reconstructResponse } from "../src/connectNetwork.js";
 import { VERSION } from "../src/wire.js";
 import type { RequestEnvelope } from "../src/wire.js";
 
@@ -160,6 +160,16 @@ describe("ConnectNetwork", () => {
       expect(body.id).toBe("p1");
     });
 
+    it("rejects a malformed journal instead of silently dropping entries", async () => {
+      const promise = { id: "p1", state: "pending" };
+      const second = { id: "p2", state: "resolved" };
+      for (const journalTail of [null, {}, [null], [second, null], [{ ...second, value: "invalid" }]]) {
+        mockFetchOk({ promise, journalTail, journalComplete: true });
+        await expect(makeNetwork().send(env("promise.get", { id: "p1", journalLimit: 32 })))
+          .rejects.toMatchObject({ name: "UnrecognizedReplyError", transport: "http", reason: "malformed_body" });
+      }
+    });
+
     it("preserves journal paging fields over Connect", async () => {
       mockFetchOk({
         promise: { id: "p1", state: "pending", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 },
@@ -175,6 +185,18 @@ describe("ConnectNetwork", () => {
       expect(response.data.journalComplete).toBe(true);
       expect(response.data.journalTail).toHaveLength(1);
       expect((response.data.journalTail[0] as { id: string }).id).toBe("p2");
+    });
+
+    it("preserves the journal limit and decodes every Connect child", async () => {
+      const promise = { id: "root.0", state: "pending", timeoutAt: "10" };
+      mockFetchOk({ promise, journalTail: [{ ...promise, id: "root.1", settlementSeq: "12" }] });
+      const data = { id: "root.0", journalLimit: 32 };
+      const reply = await makeNetwork().send(env("promise.get", data));
+      expect(JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string)).toEqual({ ...data, origin: ORIGIN });
+      expect(reply.data).toMatchObject({
+        promise: { id: "root.0", timeoutAt: 10 },
+        journalTail: [{ id: "root.1", timeoutAt: 10, settlementSeq: 12 }],
+      });
     });
 
     it("maps task.create to TaskService/Create and remaps action fields", async () => {
@@ -480,6 +502,34 @@ describe("ConnectNetwork", () => {
   });
 
   describe("error mapping", () => {
+    it("restores 410 from the typed Gone detail on Connect HTTP 400", async () => {
+      const body = {
+        code: "failed_precondition",
+        message: "opaque",
+        details: [{ type: "durable_nats.v1.GoneErrorDetail", value: "" }],
+      };
+      expect(reconstructResponse("promise.get", "corr", 400, body)).toMatchObject({
+        head: { status: 410 }, data: "opaque",
+      });
+      mockFetchError(400, body);
+      await expect(makeNetwork().send(env("promise.get", { id: "p1" }))).rejects.toMatchObject({
+        response: { head: { status: 410 }, data: "opaque" },
+      });
+    });
+
+    it("ignores a malformed Gone detail even when the error says gone", async () => {
+      const body = {
+        code: "failed_precondition",
+        message: "gone",
+        details: [{ type: "durable_nats.v1.GoneErrorDetail", value: "bad" }],
+      };
+      expect(reconstructResponse("promise.get", "corr", 400, body).head.status).toBe(422);
+      mockFetchError(400, body);
+      await expect(makeNetwork().send(env("promise.get", { id: "p1" }))).rejects.toMatchObject({
+        name: "UnrecognizedReplyError", reason: "status",
+      });
+    });
+
     const cases: Array<[string, number]> = [
       ["invalid_argument", 400],
       ["not_found", 404],

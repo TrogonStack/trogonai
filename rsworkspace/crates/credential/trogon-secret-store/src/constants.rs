@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+pub const MAX_OPENBAO_CA_BUNDLE_BYTES: usize = 1024 * 1024;
+
 #[cfg(feature = "test-support")]
 pub(super) const LIVE_OPENBAO_IMAGE: &str = "openbao/openbao";
 #[cfg(feature = "test-support")]

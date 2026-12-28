@@ -1,9 +1,9 @@
-import { Client, type ActorClient } from "@durable-nats/sdk";
+import type { ActorClient } from "@durable-nats/sdk";
 import { z } from "zod";
 
 const id = z.string().min(1);
 const count = z.uint32();
-const page = z.object({
+export const page = z.object({
   name: id, key: id, nextSequence: count.optional(),
   entries: z.array(z.object({
     sequence: count, invocationId: id, method: id, status: id,
@@ -28,6 +28,7 @@ export async function inspectActor(actor: ActorClient) {
 }
 
 if (import.meta.main) {
+  const { Client } = await import("@durable-nats/sdk");
   const [origin, name, key, cursor, size] = z.tuple([
     id, id, id, z.string().optional(), z.string().optional(),
   ]).parse(process.argv.slice(2));

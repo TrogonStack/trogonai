@@ -2,6 +2,7 @@ use super::Cli;
 use clap::Parser;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, ClaimType, WellKnownClaim};
 
 #[test]
 fn serves_without_a_subcommand_or_implicit_overrides() {
@@ -127,19 +128,106 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         "--tenant",
         "account",
     ];
-    let direct = ["--client-id", "console"];
-    let proxy = ["--proxy-audience", "console-api"];
+    let direct = ["--auth-mode", "direct-oidc", "--client-id", "console"];
+    let proxy = ["--auth-mode", "trusted-proxy", "--proxy-audience", "console-api"];
+    let jwt = ["--auth-mode", "jwt-only", "--proxy-audience", "console-api"];
     assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
     assert!(Cli::try_parse_from(args).is_err());
     assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
-    assert!(matches!(
-        Cli::try_parse_from(args.into_iter().chain(direct)).unwrap().command,
-        Some(super::Command::ServeProviderConsole { port: 8081, client_id: Some(id), proxy_audience: None, .. }) if id == "console"
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(args.into_iter().chain(proxy)).unwrap().command,
-        Some(super::Command::ServeProviderConsole { client_id: None, proxy_audience: Some(aud), .. }) if aud == "console-api"
-    ));
+    let parse = |mode: [&str; 4], extra: &[&str]| {
+        Cli::try_parse_from(args.into_iter().chain(mode).chain(extra.iter().copied()))
+    };
+    for requirement in ["--require-claim=groups=console-users", "--require-verified-email"] {
+        assert!(parse(proxy, &[requirement]).is_err());
+        assert!(parse(jwt, &[requirement]).is_err());
+    }
+    let methods = ["--require-claim=amr=pwd", "--require-claim=amr=otp"];
+    assert!(parse(direct, &methods).is_ok());
+    assert!(parse(proxy, &methods).is_err());
+    assert!(parse(jwt, &methods).is_err());
+    for claim in [
+        "",
+        "groups",
+        "=member",
+        "groups=",
+        " groups=member",
+        "groups =member",
+        "\u{a0}groups=member",
+        "team\tgroups=member",
+        "groups= member",
+        "groups=member\n",
+    ] {
+        assert!(parse(direct, &["--require-claim", claim]).is_err());
+        assert!(parse(direct, &["--require-claim=amr=otp", "--require-claim", claim]).is_err());
+    }
+    let config = |flags: [&str; 4], extra: &[&str]| {
+        let cli = parse(flags, extra).unwrap();
+        let Some(super::Command::ServeProviderConsole {
+            origin,
+            auth,
+            port: 8081,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected a Console command");
+        };
+        auth.config(&origin)
+    };
+    let (scoped, claim_policy) = config(direct, &["--require-claim", "groups=console-users"]).unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
+    let console_users = ClaimMatcher::new(WellKnownClaim::Groups, "console-users");
+    assert_eq!(claim_policy, ClaimPolicy::default().require(console_users));
+
+    let (scoped, claim_policy) = config(direct, &["--require-verified-email"]).unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
+    assert_eq!(claim_policy, ClaimPolicy::default().require_verified_email());
+
+    let (scoped, claim_policy) = config(
+        direct,
+        &[
+            "--require-claim=team groups=Console role=member",
+            "--require-verified-email",
+            "--require-claim",
+            "amr=pwd",
+            "--require-claim=amr=otp",
+        ],
+    )
+    .unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
+    let team_groups = ClaimMatcher::new(ClaimType::try_new("team groups").unwrap(), "Console role=member");
+    let expected = ClaimPolicy::default()
+        .require(team_groups)
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "pwd"))
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "otp"))
+        .require_verified_email();
+    assert_eq!(claim_policy, expected);
+    let config = |flags| {
+        config(flags, &[]).map(|(auth, claim_policy)| {
+            assert_eq!(claim_policy, Default::default());
+            auth
+        })
+    };
+    let direct = config(direct).unwrap();
+    assert!(direct.bearer().is_none());
+    let client = direct.as_direct_oidc().unwrap();
+    assert_eq!(client.client_id.as_str(), "console");
+    assert_eq!(client.scopes.as_slice(), ["openid"]);
+    assert_eq!(client.redirect_uri.as_str(), "https://console.example/auth/callback");
+
+    let proxy = config(proxy).unwrap();
+    assert!(proxy.bearer().is_none());
+    assert_eq!(proxy.as_trusted_proxy().unwrap().audience.as_str(), "console-api");
+    assert_eq!(proxy.proxy_token_header(), Some("Authorization"));
+    assert!(proxy.trusts_proxy_peer("127.0.0.1".parse().unwrap()));
+    assert!(!proxy.trusts_proxy_peer("127.0.0.2".parse().unwrap()));
+
+    assert_eq!(
+        config(jwt).unwrap(),
+        trogon_oidc::AuthConfig::jwt_only("https://login.example", ["console-api"]).unwrap()
+    );
+    assert!(config(["--auth-mode", "jwt-only", "--proxy-audience", " "]).is_err());
+    assert!(config(["--auth-mode", "trusted-proxy", "--proxy-audience", " "]).is_err());
+    assert!(config(["--auth-mode", "direct-oidc", "--client-id", " "]).is_err());
 }
 
 #[test]

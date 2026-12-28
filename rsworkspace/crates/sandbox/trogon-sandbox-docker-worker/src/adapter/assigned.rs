@@ -233,7 +233,7 @@ impl DockerWorkerProvider {
     }
 
     pub async fn cleanup_targeted(
-        &self,
+        self: &Arc<Self>,
         request: &ProviderCleanupRequest,
         tenant: &TenantId,
     ) -> ProviderCleanupResponse {
@@ -247,46 +247,54 @@ impl DockerWorkerProvider {
         let Some(ledger) = self.dispatch_ledger() else {
             return failed(anyhow::anyhow!("Docker targeted cleanup is unavailable"));
         };
-        super::disposal_deadline::within_cleanup_budget(ledger.cleanup(request, Some(tenant), |state| async move {
-            let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
-            let Some(receipt) = state.receipt else {
-                return self.cleanup_unreceipted(&state.identity, tenant).await;
-            };
-            ensure!(
-                receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
-                    && receipt.attempt_id.as_ref() == Some(&state.identity.target.attempt_id)
-                    && receipt.epoch == state.identity.target.epoch,
-                "Docker cleanup receipt changed its exact assignment"
-            );
-            // Answer once the container and its sidecar have stopped; removal finishes in the background. The
-            // teardown confirms both before it releases the lease, so its answer stands without another inspection.
-            let held = self
-                .teardown_held_locked(&state.identity.lease_id, Removal::Defer, |held| {
+        super::disposal_deadline::within_cleanup_budget(async {
+            let deadline = super::disposal_deadline::cleanup_deadline();
+            ledger
+                .cleanup_until(deadline, request, Some(tenant), |state| async move {
+                    let _gate =
+                        acquire_cleanup_authority_gate(self.authority_gate(&state.identity.lease_id), deadline).await?;
+                    let Some(receipt) = state.receipt else {
+                        return self.cleanup_unreceipted(&state.identity, tenant, _gate).await;
+                    };
                     ensure!(
-                        held.request.tenant == *tenant
-                            && held.container_id == receipt.sandbox_id.as_str()
-                            && held.bound_target() == Some(&state.identity.target),
-                        "Docker cleanup differs from its held tenant, assignment or native receipt"
+                        receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
+                            && receipt.attempt_id.as_ref() == Some(&state.identity.target.attempt_id)
+                            && receipt.epoch == state.identity.target.epoch,
+                        "Docker cleanup receipt changed its exact assignment"
                     );
-                    Ok(true)
+                    // Answer once the container and its sidecar have stopped; removal finishes in the background. The
+                    // teardown confirms both before it releases the lease, so its answer stands without another inspection.
+                    let held = self
+                        .teardown_held_locked(&state.identity.lease_id, Removal::Defer, |held| {
+                            ensure!(
+                                held.request.tenant == *tenant
+                                    && held.container_id == receipt.sandbox_id.as_str()
+                                    && held.bound_target() == Some(&state.identity.target),
+                                "Docker cleanup differs from its held tenant, assignment or native receipt"
+                            );
+                            Ok(true)
+                        })
+                        .await?;
+                    if !held {
+                        // An earlier attempt may have released the lease after its
+                        // container stopped, with Docker still removing it.
+                        let stopped = match self
+                            .docker
+                            .bounded_inspect_container(receipt.sandbox_id.as_str(), None)
+                            .await
+                        {
+                            Err(error) if is_missing_container(&error, receipt.sandbox_id.as_str()) => true,
+                            Ok(inspected) => super::deferred_removal::stopped(receipt.sandbox_id.as_str(), &inspected)?,
+                            Err(error) => {
+                                return Err(anyhow::Error::new(error).context("unheld Docker cleanup inspection"));
+                            }
+                        };
+                        ensure!(stopped, "unheld Docker cleanup found its container still running");
+                    }
+                    Ok(())
                 })
-                .await?;
-            if !held {
-                // An earlier attempt may have released the lease after its
-                // container stopped, with Docker still removing it.
-                let stopped = match self
-                    .docker
-                    .bounded_inspect_container(receipt.sandbox_id.as_str(), None)
-                    .await
-                {
-                    Err(error) if is_missing_container(&error, receipt.sandbox_id.as_str()) => true,
-                    Ok(inspected) => super::deferred_removal::stopped(receipt.sandbox_id.as_str(), &inspected)?,
-                    Err(error) => return Err(anyhow::Error::new(error).context("unheld Docker cleanup inspection")),
-                };
-                ensure!(stopped, "unheld Docker cleanup found its container still running");
-            }
-            Ok(())
-        }))
+                .await
+        })
         .await
     }
 
@@ -325,3 +333,24 @@ impl DockerWorkerProvider {
         Ok(true)
     }
 }
+
+fn authority_gate_timeout_message(started: tokio::time::Instant, deadline: tokio::time::Instant) -> &'static str {
+    let mut message = "waiting for the lease authority gate exceeded the cleanup budget";
+    if started >= deadline {
+        message = "the cleanup budget was already spent before the lease authority gate wait";
+    }
+    message
+}
+
+async fn acquire_cleanup_authority_gate(
+    gate: Arc<tokio::sync::Mutex<()>>,
+    deadline: tokio::time::Instant,
+) -> anyhow::Result<tokio::sync::OwnedMutexGuard<()>> {
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout_at(deadline, gate.lock_owned())
+        .await
+        .map_err(|_| anyhow::anyhow!(authority_gate_timeout_message(started, deadline)))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,7 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-sandbox-wasmkernel-worker:trogon-sandbox-wasmkernel-worker",
+    "trogon-sandbox-wasmkernel-host:trogon-sandbox-wasmkernel-host"
+  ]
+}

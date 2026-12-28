@@ -356,19 +356,22 @@ async function runSignal(opts) {
 }
 
 async function runActor(opts) {
+  const { actorSteps, actorResults, delegate } = await import("../../../../sdks/ts/test/helpers/actorInterop.ts");
+  const steps = actorSteps.parse(JSON.parse(opts.steps));
   const nats = opts["request-transport"] === "nats";
   const connection = nats
     ? await NatsNetwork.connect({ url: opts.nats }, opts.group)
     : await Client.connect({ natsUrl: opts.nats, httpUrl: opts.http, group: opts.group });
   const results = [];
   try {
-    for (const step of JSON.parse(opts.steps)) {
-      if (step.op === "work") {
-        const options = { leaseMs: 2000 };
+    for (const step of steps) {
+      if (step.op === "work" || step.op === "delegate") {
+        const options = step.op === "work" ? { leaseMs: 2000 } : {};
         const worker = nats
           ? new ActorWorker(connection, "counter", 0, options)
           : connection.actorWorker("counter", 0, options);
-        worker.register("add", async (ctx, input) => {
+        if (step.op === "delegate") worker.register("delegate", delegate);
+        else worker.register("add", async (ctx, input) => {
           for (let i = (ctx.progress ?? 0) + 1; i <= input; i++) {
             await appendFile(step.ledger, [ctx.invocationId, ctx.attempt, i].join(" ") + "\n");
             ctx.state++;
@@ -386,15 +389,27 @@ async function runActor(opts) {
       const actor = nats
         ? new ActorClient(connection, "counter", step.key)
         : connection.actor("counter", step.key);
+      if (step.op === "inspect") {
+        const { entries: [entry], nextSequence } = await actor.inspect({ limit: 1 });
+        const { status, attempt, checkpointIndex, pendingInstructions, leaseExpirations, child } = entry;
+        results.push({
+          status, attempt, checkpointIndex, pendingInstructions, leaseExpirations,
+          child: child ? [child.name, child.key, child.invocationId] : null,
+          nextSequence: nextSequence ?? null,
+        });
+        continue;
+      }
       const { status, sequence, attempt, checkpointIndex, result } = step.op === "submit"
-        ? await actor.submit("add", step.input, { invocationId: step.id })
-        : await actor.get(step.id);
+        ? await actor.submit(step.method, step.input, { invocationId: step.id })
+        : step.op === "steer"
+          ? await actor.steer(step.id, step.value, { instructionId: step.instructionId })
+          : await actor.get(step.id);
       results.push({ status, sequence, attempt, checkpointIndex, result });
     }
   } finally {
     await connection.close();
   }
-  emit({ sdk: "typescript", steps: results });
+  emit({ sdk: "typescript", steps: actorResults.parse(results) });
 }
 
 async function runObject(opts, exclusive) {

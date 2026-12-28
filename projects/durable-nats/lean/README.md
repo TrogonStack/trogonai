@@ -86,9 +86,33 @@ Compare the [sequence tests](../tests/settlement_sequence_test.rs) and
   current version cannot be distinguished by identity here. This proves
   version fencing only. The commit orders assume atomic origin saves and
   re-evaluation of losing requests, with no external-effect guarantee.
+- **Handoff** takes one pending offer. The first acquisition wins it, whoever
+  asks, and every later acquisition at that version is refused until the
+  lease ends. So a caller that acquires a child it will not run blocks the
+  target worker for the whole lease. The
+  [handoff model](../../../tlaworkspace/durable-nats/Handoff.tla) shows no
+  caller does. Lean does not check the SDKs.
+- **ID reuse** models one [eviction](../src/retention.rs) and subsequent
+  acquisition from the new version floor. An old offer or lease at or below
+  the removed task's version cannot acquire or fulfill the new task. The
+  model assumes the floor survives storage and both increments fit. Rust
+  retains families too close to the version limit to allow both increments.
 
 Compare the [handlers](../src/tasks.rs) and
-[task state-machine tests](../tests/task_state_machine_test.rs).
+[task state-machine tests](../tests/task_state_machine_test.rs) with the
+[retention regressions](../tests/settled_run_retention_test.rs).
+
+### [Conflict](Conflict.lean)
+
+- **Conflict** covers the refusal of one conditional write. Codes 10071 and
+  10164 are conflicts and no other code is, so an unrelated refusal still
+  fails at once. A save that meets only conflicts commits when a write is
+  accepted within its budget, and otherwise ends exhausted. The model reads
+  the code directly, while [Rust](../src/state_blob.rs) finds it in the error's
+  source chain. The [broker test](../tests/replicated_conflict_live_test.rs)
+  covers that lookup. `clear_published` gets its first attempt outside the
+  counted loop, so its budget is one larger. Backoff, reload errors and
+  payload-limit retries are outside the projection.
 
 ### [Clock](Clock.lean)
 

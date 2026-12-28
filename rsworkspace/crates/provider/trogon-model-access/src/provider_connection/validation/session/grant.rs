@@ -7,6 +7,8 @@ mod proof;
 mod supervisor;
 
 pub use dispatch::{DispatchError, PrimaryStream};
+#[cfg(test)]
+pub(crate) use harness::CompletionGate;
 pub use harness::{PrimaryBackend, PrimaryHostOperation};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
@@ -277,12 +279,19 @@ where
             PrimaryTarget::Responses => {
                 invocation.check_profile(&self.route.identity.primary().route.provider_model.value, true)?
             }
+            PrimaryTarget::ChatCompletions(_, output_limit) => invocation
+                .check_chat_completions(&self.route.identity.primary().route.provider_model.value, output_limit)?,
+            PrimaryTarget::AnthropicMessages(_) => {
+                invocation.check_messages(&self.route.identity.primary().route.provider_model.value)?
+            }
+            PrimaryTarget::GoogleGemini(_) => invocation.check_google()?,
             PrimaryTarget::OAuth(protocol) | PrimaryTarget::OAuthStream(protocol) => invocation.check_oauth(
                 &self.route.identity.primary().route.provider_model.value,
                 protocol,
                 matches!(self.ticket.target, PrimaryTarget::OAuthStream(_)),
             )?,
             PrimaryTarget::Converse(_) => invocation.check_converse()?,
+            PrimaryTarget::InvokeModel(_) => invocation.check_invoke_model()?,
         };
         self.revalidate_invocation(invocation.id).await?;
         if !self.route.turns.matches_prompt(invocation.id, prompt) {

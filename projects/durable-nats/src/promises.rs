@@ -321,20 +321,21 @@ pub(crate) fn get_with_journal(
     limit: u32,
 ) -> Vec<u8> {
     let Some(first) = state.promises.get(&data.id) else {
-        return crate::protocol::response("promise.get", &head.corr_id, 404, "not found");
+        return crate::retention::receipt_response(state, "promise.get", &head.corr_id, &data.id)
+            .unwrap_or_else(|| {
+                crate::protocol::response("promise.get", &head.corr_id, 404, "not found")
+            });
     };
     let mut body = serde_json::json!({"promise": first.to_promise()});
     let ordinary = crate::protocol::response("promise.get", &head.corr_id, 200, &body);
     if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
         return ordinary;
     }
-    let (parent, separator, suffix) = if let Some((parent, suffix)) = data.id.rsplit_once('/') {
-        (parent, '/', suffix)
-    } else if let Some((parent, suffix)) = data.id.rsplit_once('.') {
-        (parent, '.', suffix)
-    } else {
+    let Some(split) = data.id.rfind(['/', '.']) else {
         return ordinary;
     };
+    let (parent, rest) = data.id.split_at(split);
+    let (separator, suffix) = rest.split_at(1);
     let (detached, numeric) = suffix
         .strip_prefix('d')
         .map_or((false, suffix), |numeric| (true, numeric));
@@ -587,7 +588,8 @@ pub fn apply_promise_create(
                 _ if versioned => now.saturating_add(crate::constants::VERSIONED_TASK_REOFFER_MS),
                 _ => now + state.retry_ttl,
             };
-            let st = StoredTask::pending(promise_id.clone(), Some(expires_at));
+            let mut st = StoredTask::pending(promise_id.clone(), Some(expires_at));
+            st.version = state.task_version_floor;
             state.tasks.insert(promise_id.clone(), st);
             append_task_timeout(state, &promise_id, TASK_TIMEOUT_TYPE_RETRY);
             return (promise_id.clone(), Some(promise_id), true);
@@ -698,6 +700,17 @@ pub fn handle_promise_create(
         return crate::protocol::response("promise.create", &head.corr_id, 400, "bad request");
     }
     if !state.promises.contains_key(&data.id) {
+        if let Some(evicted) = crate::retention::evicted_create(state, &data.id, &data.tags) {
+            return match evicted {
+                Ok(promise) => crate::protocol::response(
+                    "promise.create",
+                    &head.corr_id,
+                    200,
+                    serde_json::json!({"promise": promise}),
+                ),
+                Err(gone) => crate::protocol::response("promise.create", &head.corr_id, 410, gone),
+            };
+        }
         if let Some(parent) = crate::cancellation::canceled_parent(state, &data.id, &data.tags) {
             return crate::cancellation::parent_canceled_response(
                 "promise.create",
@@ -753,6 +766,11 @@ pub fn handle_promise_settle(
 ) -> Vec<u8> {
     let (status, promise_id) = apply_promise_settle(state, data, now);
     if status == 404 {
+        if let Some(resp) =
+            crate::retention::receipt_response(state, "promise.settle", &head.corr_id, &data.id)
+        {
+            return resp;
+        }
         return crate::protocol::response("promise.settle", &head.corr_id, 404, "not found");
     }
     if status == 409 {

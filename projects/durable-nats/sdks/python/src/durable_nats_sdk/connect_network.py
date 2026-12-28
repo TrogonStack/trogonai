@@ -133,6 +133,20 @@ _FENCE_KIND_MAP = {
     "promise.settle": "TASK_FENCE_KIND_PROMISE_SETTLE",
 }
 
+_GONE_ERROR_DETAIL_TYPE = "durable_nats.v1.GoneErrorDetail"
+
+
+def _has_gone_detail(details: object) -> bool:
+    return isinstance(details, list) and any(
+        isinstance(detail, dict)
+        and detail.get("value") == ""
+        and detail.get("type") in (
+            _GONE_ERROR_DETAIL_TYPE,
+            f"type.googleapis.com/{_GONE_ERROR_DETAIL_TYPE}",
+        )
+        for detail in details
+    )
+
 
 def _normalize_value(v: Any) -> Any:
     if not isinstance(v, dict):
@@ -688,6 +702,11 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
 
     elif kind in ("object.turn", "object.invoke"):
         data = dict(http_body)
+        # Protobuf JSON omits empty repeated fields.
+        if kind == "object.invoke" and request_data.get("action") == "inspect":
+            data.setdefault("entries", [])
+        if kind == "object.invoke" and request_data.get("action") == "readsteering":
+            data.setdefault("instructions", [])
 
     elif kind in ("object.get", "object.commit", "object.turn.commit"):
         data = dict(http_body)
@@ -898,6 +917,12 @@ class ConnectNetwork(Network):
                     response.status_code,
                     err.get("details"),
                 )
+            if (
+                response.status_code == 400
+                and code == "failed_precondition"
+                and _has_gone_detail(err.get("details"))
+            ):
+                raise ServerError(410, kind, message)
             compensation_status = _CONNECT_ERROR_CODE_TO_STATUS.get(
                 code, response.status_code
             )

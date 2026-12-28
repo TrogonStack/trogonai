@@ -1,16 +1,18 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "15523bceb1bd64063a4ac27e473dc6a994252c18"
+REVISION = "0f4b6c551a2b1ac6ec2efeddb93b278dd795fab0"
 
 SOURCES = {
-    "store": "aa107a22e8085b441a4551a859eb33db73a79aff98aad5a0c18c59eca7a86b2b",
-    "promises": "aef4eaca16128f7ef993a0ed8c78328bf4dd003e7cc5cb2b201dfc5ede216073",
-    "tasks": "046f1ae2c5dbf6ce418214e7dff67b4c14f8912933c101e6ac6f61362b378285",
-    "handler": "40edb67f719028eeb47f1745c597a73b62fc389540b9072bec7a6943e8c54f60",
-    "protocol": "339044bced08409e84f4c01fb298dc368666b241e13f7e2ef003ccc431f96863",
+    "store": "75427fb4bb16590d2e5d6602892c552c246af6c73991cd89102615fcdf25dbf9",
+    "promises": "dfaeb68c7225168ee44b7952f3679d951a2bd071c8906fafa89646a4adc4e0d8",
+    "tasks": "c97231066f21c12cd192d66e33581de246f7e951ee1bbe3530319af00c082901",
+    "handler": "e66acc77ff6df5796fc708a7d59fde3c956847fe15bbfc64171461ca519f6232",
+    "protocol": "807d49419416a422f87fbd0088e78493b143b846bcd49421d46a2d1d10e667df",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "9cbc331dd95501098c274c5543b97211aed24ed13e191c3265f71bf90245034f",
+    "pipeline": "0e9b506d597fb518551c1cc3678366dcbf2508ba0a86ebb1829c6b5aa7bbea79",
+    "state_blob": "fba75db40b19f9558c31c4ad07d17d39588191eb808fd37dfa3647bae1338ed7",
+    "retention": "45828848a042ede5fcbbdf628d5c1f2378cc7cf51d0c94f3dc4e29305f942575",
 }
 
 # Each key also names the assumptions in README.md.
@@ -47,6 +49,22 @@ GROUPS = {
             "handler.decode_task_fulfill protocol.TaskFulfillData"
         ),
     ),
+    "handoff": (
+        "Lease",
+        "offerTaken heldUntilExpiry",
+        (
+            "promises.apply_promise_create tasks.handle_task_create tasks.handle_task_acquire "
+            "tasks.acquire_task tasks.handle_task_timeout"
+        ),
+    ),
+    "id_reuse": (
+        "Lease",
+        "reusedId",
+        (
+            "retention.evict_settled_runs promises.apply_promise_create tasks.handle_task_create "
+            "tasks.handle_task_acquire tasks.acquire_task tasks.handle_task_fulfill"
+        ),
+    ),
     "receipt": (
         "Clock",
         "lowerBound safeReading roundingExample overflow",
@@ -73,6 +91,15 @@ GROUPS = {
             "handler.dispatch_with_schedule_limit promises.apply_timeouts"
         ),
     ),
+    "conflict": (
+        "Conflict",
+        "recognized unrelated retried bounded",
+        (
+            "state_blob.is_revision_conflict "
+            "pipeline.execute_request_with_io_and_limit_on_transport "
+            "pipeline.publish_claimed pipeline.clear_published"
+        ),
+    ),
 }
 
 REQUIRED_CONTROLS = {
@@ -81,8 +108,11 @@ REQUIRED_CONTROLS = {
     "expiry": "reverseDeadline reverseId inputOrder",
     "revocation": "earlyWake oldVersion oldDeadline lateWake pendingFulfill",
     "ownership": "revokeWinner reuseVersion staleFulfill expiredRoot",
+    "handoff": "stealLease earlyHandoff",
+    "id_reuse": "reuseOffer",
     "receipt": "fractionalTick overflow",
     "availability": "ageLimit stale future rttLimit excess negativeRtt losePrior receiptAge",
     "installation": "suspend authority discardStable",
     "retry": "exclusive cachedTime fallbackTime",
+    "conflict": "forgetInFlight widenConflict shortBudget endlessRetry",
 }

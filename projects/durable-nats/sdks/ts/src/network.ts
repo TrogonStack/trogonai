@@ -17,15 +17,18 @@ import {
   type NatsConnection,
   type Subscription,
 } from "@nats-io/transport-node";
-import { actorBarrier, dispatchActorMessages, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
+import {
+  actorBarrier, dispatchActorMessages, isProtectedValue, localActor, type ActorInbox, type ActorMessageIntent,
+} from "./localActors.js";
 import { createHash } from "node:crypto";
-import { decodeTaskRetryDecision, VERSION } from "./wire.js";
+import { decodeTaskRetryDecision, validateFunctionVersion, VERSION } from "./wire.js";
 import {
   KNOWN_ERROR_STATUSES,
   NetworkError,
   canonicalJson,
   PayloadTooLargeError,
   RETRY_POLICY_MISMATCH_CODE,
+  VERSION_MISMATCH_CODE,
   UnrecognizedReplyError,
   parseStatePayloadLimit,
 } from "./errors.js";
@@ -62,6 +65,7 @@ import type {
   TaskSuspendData,
   TaskFulfillData,
   TaskHeartbeatData,
+  TaskAcquireData,
   TaskCreateData,
   TaskReleaseData,
   ScheduleCreateData,
@@ -81,7 +85,11 @@ export interface NetworkOptions {
   url: string;
 }
 
+const scopedOrigin = Symbol("workflow origin");
+const deliveryNamespace = Symbol("delivery namespace");
+
 export interface NetworkRequestOptions {
+  readonly [scopedOrigin]?: string;
   /** Cancels the request and its transport listeners. */
   signal?: AbortSignal | undefined;
 }
@@ -102,6 +110,7 @@ export type NetworkStatus =
   | { readonly type: "close" };
 
 export interface Network {
+  readonly [deliveryNamespace]?: string;
   /** Send a request envelope and await the response. */
   send<D, R>(
     env: RequestEnvelope<D>,
@@ -141,6 +150,54 @@ export interface Network {
   onStatus?(listener: (status: NetworkStatus) => void): () => void;
 
   close(): Promise<void>;
+}
+
+export function requestOrigin(options: NetworkRequestOptions, fallback: string): string {
+  return options[scopedOrigin] ?? fallback;
+}
+
+// Keep origin selection out of user-controlled wire headers. Views borrow
+// subscriptions and connection lifetimes from the owning transport.
+export function forOrigin(network: Network, origin: string, namespace: string): Network {
+  const scoped = (options?: NetworkRequestOptions) => ({ ...options, [scopedOrigin]: origin });
+  const view: Network = {
+    [deliveryNamespace]: namespace,
+    send: (env, options) => network.send(env, scoped(options)),
+    subscribe: (subject, cb, options) => network.subscribe(subject, cb, options),
+    publish: (subject, data) => network.publish(subject, data),
+    close: async () => {},
+  };
+  if (network.sendViaNats) {
+    view.sendViaNats = (env, options) => network.sendViaNats!(env, scoped(options));
+  }
+  return view;
+}
+
+function validateOriginNamespace(namespace: string): void {
+  if (!namespace || namespace.includes("\0") || Buffer.byteLength(namespace) > 4096) {
+    throw new TypeError("Invalid workflow origin namespace");
+  }
+}
+
+export function workflowGroup(namespace: string, group: string): string {
+  validateOriginNamespace(namespace);
+  if (typeof group !== "string" || !group.trim()) throw new TypeError("Invalid workflow worker group");
+  const digest = createHash("sha256").update(JSON.stringify([namespace, group])).digest("base64url");
+  return `wg1-${digest}`;
+}
+
+export function deliverySubject(group: string, network: Network): string {
+  const namespace = network[deliveryNamespace];
+  return workerSubject(namespace === undefined ? group : workflowGroup(namespace, group));
+}
+
+export function workflowOrigin(namespace: string, rootId: string): string {
+  validateOriginNamespace(namespace);
+  if (typeof rootId !== "string" || !rootId || rootId.includes(".") || rootId.includes("\0")) {
+    throw new TypeError("Expected a nonempty workflow root ID without dots or null bytes");
+  }
+  const digest = createHash("sha256").update(JSON.stringify([namespace, rootId])).digest("base64url");
+  return `wf1-${digest}`;
 }
 
 /** Test-only snapshot of transport-side resources. */
@@ -289,19 +346,19 @@ export class NatsNetwork implements Network {
   ): Promise<ResponseEnvelope<R>> {
     if (options.signal?.aborted) throw abortReason(options.signal);
 
-    // Stamp corrId, version, origin into head before serializing.
+    const origin = requestOrigin(options, this.origin);
     const ready: RequestEnvelope<D> = {
       ...env,
       head: {
         ...env.head,
         corrId: newCorrId(),
         version: VERSION,
-        "workflow:origin": this.origin,
+        "workflow:origin": origin,
       },
     };
 
     const body = te.encode(JSON.stringify(ready));
-    const subject = publishSubject(this.origin);
+    const subject = publishSubject(origin);
 
     // Create inbox for reply; matches the Go/Rust client pattern.
     const inbox = createInbox();
@@ -579,6 +636,24 @@ interface StoredTask {
   nextRetryAt: number | undefined;
 }
 
+function pendingTask(id: string): StoredTask {
+  return {
+    id,
+    state: "pending",
+    version: 0,
+    resumes: [],
+    ttl: undefined,
+    pid: undefined,
+    leaseExpiresAt: undefined,
+    attempt: undefined,
+    attemptEnded: false,
+    attemptCount: undefined,
+    policyId: undefined,
+    failureClass: undefined,
+    nextRetryAt: undefined,
+  };
+}
+
 interface StoredSchedule {
   id: string;
   cron: string;
@@ -818,6 +893,24 @@ function cloneCompensation(record: CompensationRecord): CompensationRecord {
   return JSON.parse(JSON.stringify(record)) as CompensationRecord;
 }
 
+function localExecuteSubject(target: string, tags: Tags): string {
+  const subject = target.startsWith("nats://") ? target.slice(7) : target;
+  const version = tags["workflow:fn-version"];
+  if (!tags["workflow:fn"] || version === undefined ||
+      !subject.startsWith("workers.") || subject.endsWith(".")) return subject;
+  try {
+    validateFunctionVersion(version);
+  } catch {
+    return subject;
+  }
+  return `${subject}.${version}`;
+}
+
+interface LocalSubscription {
+  readonly queueGroup: string | undefined;
+  readonly receive: (raw: Uint8Array) => void;
+}
+
 interface LocalObject {
   readonly version: number;
   readonly state: Value;
@@ -844,8 +937,7 @@ export class LocalNetwork implements Network {
   private listeners: Map<string, string[]> = new Map();
   /** Callback awaiter lists: awaitedId -> awaiterIds[] */
   private callbacks: Map<string, string[]> = new Map();
-  /** Subject -> subscriber callbacks (for subscribe/publish) */
-  private subscriptions: Map<string, Array<(raw: Uint8Array) => void>> = new Map();
+  private readonly subscriptions = new Map<string, LocalSubscription[]>();
 
   private readonly clockNow: () => number;
   private readonly autoTimers: boolean;
@@ -911,7 +1003,7 @@ export class LocalNetwork implements Network {
     let callbackRegistrations = 0;
     for (const awaiters of this.callbacks.values()) callbackRegistrations += awaiters.length;
     let subscriptions = 0;
-    for (const callbacks of this.subscriptions.values()) subscriptions += callbacks.length;
+    for (const subs of this.subscriptions.values()) subscriptions += subs.length;
     let retainedPromisePayloads = 0;
     for (const promise of this.promises.values()) {
       if (Object.keys(promise.param).length > 0 || Object.keys(promise.value).length > 0) {
@@ -1044,6 +1136,11 @@ export class LocalNetwork implements Network {
         typeof leaseMs !== "number" || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000)
     ) throw this.statusError(400, "invalid object turn");
 
+    const { last, first, protectedInput } = actorBarrier(this.inboxes.get(address), now);
+    if (action !== "release" && action !== "withdraw" &&
+      (protectedInput || isProtectedValue(this.objects.get(address)?.state))) {
+      throw this.statusError(409, "state_protection_conflict");
+    }
     for (const [id, lease] of this.turns) if (lease.expiresAt <= now) this.turns.delete(id);
     for (const [id, entries] of this.turnQueues) {
       const live = entries.filter(entry => entry.expiresAt > now);
@@ -1052,7 +1149,6 @@ export class LocalNetwork implements Network {
     }
     const active = this.turns.get(address);
     const queue = this.turnQueues.get(address) ?? [];
-    const { last, first } = actorBarrier(this.inboxes.get(address), now);
     if (owner) {
       if (!active || active.token !== turnToken) return { granted: false };
       if (action === "release") {
@@ -1100,11 +1196,18 @@ export class LocalNetwork implements Network {
 
     switch (env.kind) {
       case "object.invoke": {
-        dispatchActorMessages(this.inboxes, this.actorMessages, now);
-        const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, (address, sequence) =>
+        const blocked = (address: string, sequence: number) =>
           (this.turns.get(address)?.expiresAt ?? -Infinity) > now ||
-          !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence));
-        dispatchActorMessages(this.inboxes, this.actorMessages, now);
+          !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence);
+        const canAdmit = (address: string, mode: boolean) => {
+          const current = this.objects.get(address);
+          const pending = actorBarrier(this.inboxes.get(address), now);
+          return (!current || isProtectedValue(current.state) === mode) &&
+            (pending.first === undefined || pending.protectedInput === mode) && !(mode && blocked(address, Infinity));
+        };
+        dispatchActorMessages(this.inboxes, this.actorMessages, now, canAdmit);
+        const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, blocked, canAdmit);
+        dispatchActorMessages(this.inboxes, this.actorMessages, now, canAdmit);
         return this.ok(env.kind, result as R);
       }
       case "object.get":
@@ -1126,6 +1229,10 @@ export class LocalNetwork implements Network {
           return this.ok(env.kind, this.objectTurn(address, data, now) as R);
         }
         const current = this.objects.get(address);
+        const barrier = actorBarrier(this.inboxes.get(address), env.kind === "object.get" ? undefined : now);
+        if (isProtectedValue(current?.state) || barrier.protectedInput) {
+          throw this.statusError(409, "state_protection_conflict");
+        }
         const version = current?.version ?? 0;
         const prior = current && commandId !== undefined && Object.hasOwn(current.receipts, commandId)
           ? current.receipts[commandId] : undefined;
@@ -1144,6 +1251,7 @@ export class LocalNetwork implements Network {
             ? fingerprint !== undefined || result !== undefined
             : typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
         ) throw this.statusError(400, "invalid object commit");
+        if (isProtectedValue(state)) throw this.statusError(409, "state_protection_conflict");
         if (prior) {
           if (prior.fingerprint !== fingerprint) throw this.statusError(409, "command_conflict");
           return this.ok(env.kind, {
@@ -1151,7 +1259,7 @@ export class LocalNetwork implements Network {
           } as R);
         }
         const queued = this.turnQueues.get(address)?.some(entry => entry.expiresAt > now);
-        const pending = actorBarrier(this.inboxes.get(address), now).first !== undefined;
+        const pending = barrier.first !== undefined;
         if ((active || queued || pending) && turnToken === undefined) throw this.statusError(409, "turn_busy");
         if (turnToken !== undefined && active?.token !== turnToken) throw this.statusError(409, "turn_lost");
         if (expectedVersion !== version) {
@@ -1216,7 +1324,10 @@ export class LocalNetwork implements Network {
         if (this.tagsTimerTargeted(req.tags ?? {})) {
           throw this.statusError(400, "bad request");
         }
-        return this.ok<R>("promise.create", { promise: this.applyPromiseCreate(req, now) } as unknown as R);
+        const created = !this.promises.has(req.id);
+        const promise = this.applyPromiseCreate(req, now);
+        if (created) this.offerChildTask(req.id);
+        return this.ok<R>("promise.create", { promise } as unknown as R);
       }
 
       case "promise.settle": {
@@ -1299,27 +1410,12 @@ export class LocalNetwork implements Network {
       }
 
       case "task.acquire": {
-        const req = data as { id: string; version: number; pid: string; ttl: number };
+        const req = data as TaskAcquireData;
         let st = this.tasks.get(req.id);
         if (!st) {
           const sp = this.promises.get(req.id);
           if (sp && sp.state === "pending" && sp.timeoutAt > now && this.hasTarget(sp)) {
-            st = {
-              id: sp.id,
-              state: "pending",
-              version: 0,
-              resumes: [],
-              ttl: undefined,
-              pid: undefined,
-              leaseExpiresAt: undefined,
-              attempt: undefined,
-              attemptEnded: false,
-              attemptCount: undefined,
-              policyId: undefined,
-              failureClass: undefined,
-              nextRetryAt: undefined,
-            };
-            this.tasks.set(st.id, st);
+            st = pendingTask(sp.id);
           }
         }
         if (!st) {
@@ -1338,6 +1434,9 @@ export class LocalNetwork implements Network {
         if (st.state !== "pending" || st.version !== req.version) {
           throw this.statusError(409, "conflict");
         }
+        const promise = this.promises.get(req.id)!;
+        this.checkTaskVersion(promise, (fn, version) =>
+          req.declaration?.some((pair) => pair.function === fn && pair.version === version) ?? false);
         st.state = "acquired";
         st.version += 1;
         st.resumes = [];
@@ -1345,10 +1444,10 @@ export class LocalNetwork implements Network {
         st.pid = req.pid;
         st.leaseExpiresAt = now + req.ttl;
         beginAttempt(st);
-        const sp2 = this.promises.get(req.id)!;
+        this.tasks.set(st.id, st);
         return this.ok<R>("task.acquire", {
           task: toWireTask(st),
-          promise: toWirePromise(sp2),
+          promise: toWirePromise(promise),
           preload: [],
         } as unknown as R);
       }
@@ -1539,6 +1638,7 @@ export class LocalNetwork implements Network {
           throw this.statusError(400, "bad request");
         }
 
+        const existing = this.promises.has(actionData.id);
         const spWire = this.applyPromiseCreate(actionData, now);
         const spStored = this.promises.get(spWire.id)!;
 
@@ -1578,6 +1678,10 @@ export class LocalNetwork implements Network {
 
         // Create or re-acquire pending task.
         let st = this.tasks.get(spWire.id);
+        if (existing && (!st || st.state === "pending")) {
+          this.checkTaskVersion(spStored, (fn, version) =>
+            actionData.tags?.["workflow:fn"] === fn && actionData.tags?.["workflow:fn-version"] === version);
+        }
         if (!st) {
           st = {
             id: spWire.id,
@@ -2863,14 +2967,15 @@ export class LocalNetwork implements Network {
   async subscribe(
     subject: string,
     cb: (raw: Uint8Array) => void,
-    _options: NetworkSubscribeOptions = {},
+    { queueGroup }: NetworkSubscribeOptions = {},
   ): Promise<() => void> {
+    const subscription = { queueGroup, receive: cb };
     const subs = this.subscriptions.get(subject) ?? [];
-    subs.push(cb);
+    subs.push(subscription);
     this.subscriptions.set(subject, subs);
     return () => {
       const current = this.subscriptions.get(subject) ?? [];
-      const filtered = current.filter((s) => s !== cb);
+      const filtered = current.filter((s) => s !== subscription);
       if (filtered.length === 0) {
         this.subscriptions.delete(subject);
       } else {
@@ -2880,10 +2985,29 @@ export class LocalNetwork implements Network {
   }
 
   async publish(subject: string, data: Uint8Array): Promise<void> {
-    const subs = this.subscriptions.get(subject) ?? [];
+    this.#deliver(subject, data);
+  }
+
+  #deliver(subject: string, data: Uint8Array): void {
+    const subs = this.subscriptions.get(subject);
+    if (!subs) return;
+
+    const queues = new Set<string>();
+    const recipients: LocalSubscription[] = [];
+    const waiting: LocalSubscription[] = [];
     for (const sub of subs) {
-      sub(data);
+      if (sub.queueGroup !== undefined) {
+        if (queues.has(sub.queueGroup)) {
+          waiting.push(sub);
+          continue;
+        }
+        queues.add(sub.queueGroup);
+      }
+      recipients.push(sub);
     }
+    // Rotate before callbacks can publish again or unsubscribe.
+    if (waiting.length > 0) this.subscriptions.set(subject, waiting.concat(recipients));
+    for (const { receive } of recipients) receive(data);
   }
 
   async close(): Promise<void> {
@@ -3047,6 +3171,18 @@ export class LocalNetwork implements Network {
     return toWirePromise(sp);
   }
 
+  /**
+   * Offers a new remote child to its target worker, as the engine does on
+   * `promise.create`. A root is not offered: `Client.local()` runs it inline.
+   */
+  private offerChildTask(id: string): void {
+    const sp = this.promises.get(id);
+    if (!sp || sp.state !== "pending" || !this.hasTarget(sp)) return;
+    if (sp.tags["workflow:parent"] === undefined) return;
+    this.tasks.set(id, pendingTask(id));
+    this.notifyWorkerExecute(id, 0);
+  }
+
   private nextSettlementSeq(): number {
     this.lastSettlementSeq += 1;
     return this.lastSettlementSeq;
@@ -3174,22 +3310,15 @@ export class LocalNetwork implements Network {
       data: { promise: toWirePromise(sp) },
     };
     const raw = this.te.encode(JSON.stringify(msg));
-    const subs = this.subscriptions.get(address) ?? [];
-    for (const sub of subs) {
-      sub(raw);
-    }
+    this.#deliver(address, raw);
   }
 
   private notifyWorkerExecute(taskId: string, _version: number): void {
-    // The task was suspended; it is now pending. If a worker is subscribed
-    // to the workers.<group> subject (via the promise's workflow:target tag),
-    // send it an execute message. We look up the target from the promise tags.
     const sp = this.promises.get(taskId);
     if (!sp) return;
     const rawTarget = sp.tags["workflow:target"];
     if (!rawTarget) return;
-    // Strip nats:// prefix if present; local subscriptions use plain subjects.
-    const target = rawTarget.startsWith("nats://") ? rawTarget.slice(7) : rawTarget;
+    const target = localExecuteSubject(rawTarget, sp.tags);
 
     const st = this.tasks.get(taskId);
     if (!st) return;
@@ -3200,10 +3329,7 @@ export class LocalNetwork implements Network {
       data: { task: { id: taskId, version: st.version } },
     };
     const raw = this.te.encode(JSON.stringify(executeMsg));
-    const subs = this.subscriptions.get(target) ?? [];
-    for (const sub of subs) {
-      sub(raw);
-    }
+    this.#deliver(target, raw);
   }
 
   private ok<R>(kind: string, data: R): ResponseEnvelope<R> {
@@ -3216,6 +3342,18 @@ export class LocalNetwork implements Network {
       head: { corrId: newCorrId(), status, version: VERSION },
       data,
     };
+  }
+
+  private checkTaskVersion(promise: StoredPromise, serves: (fn: string, version: string) => boolean): void {
+    const version = promise.tags["workflow:fn-version"];
+    if (version === undefined) return;
+    const fn = promise.tags["workflow:fn"] ?? "";
+    if (serves(fn, version)) return;
+    throw Object.assign(this.statusError(409, VERSION_MISMATCH_CODE), {
+      response: {
+        data: { code: VERSION_MISMATCH_CODE, reason: VERSION_MISMATCH_CODE, function: fn, version },
+      },
+    });
   }
 
   private statusError(status: number, message: string): Error {

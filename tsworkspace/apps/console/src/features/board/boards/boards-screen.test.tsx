@@ -93,6 +93,7 @@ describe('boards index', () => {
     expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
     for (const name of [
       'Issues',
+      'Agents',
       'Inbox',
       'Triage',
       'Projects',

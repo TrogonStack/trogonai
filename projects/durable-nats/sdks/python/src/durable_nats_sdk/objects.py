@@ -218,8 +218,6 @@ async def _while_owned(
 class _ObjectCodec:
     def __init__(self, codec: Codec | None) -> None:
         self._codec = codec if codec is not None else JsonCodec()
-        if self._codec.protected:
-            raise ValueError("durable objects do not support payload protection")
 
     def _encode(self, value: Any) -> Value:
         if type(self._codec) is JsonCodec:
@@ -257,6 +255,8 @@ class ObjectHandle(_ObjectCodec, Generic[S]):
         self._definition = definition
         self._network = network
         super().__init__(codec)
+        if self._codec.protected:
+            raise ValueError("durable objects do not support payload protection")
         self._initial = self._encode(definition.initial_state)
 
     async def _send(self, kind: str, data: dict[str, Any]) -> dict[str, Any]:

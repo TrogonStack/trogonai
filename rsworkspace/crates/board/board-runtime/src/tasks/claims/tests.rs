@@ -126,17 +126,21 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     queue.advance_claim(board, &id, pin.clone()).await.unwrap();
     let (_, seq) = queue.claim_state(board, &id).await.unwrap();
     let barrier = tokio::sync::Barrier::new(2);
+    let run_once = async |manage| {
+        let claimant = Claimant {
+            can_write_locked: manage,
+            ..Default::default()
+        };
+        queue.finish_pin(board, &id, &req, (&pin, seq), &claimant).await
+    };
     let run = async |manage| {
         barrier.wait().await;
-        queue.finish_pin(board, &id, &req, (&pin, seq), manage, false).await
+        run_once(manage).await
     };
     let (grant, close) = tokio::join!(run(true), run(false));
     grant.unwrap();
     close.unwrap();
-    queue
-        .finish_pin(board, &id, &req, (&pin, seq), true, false)
-        .await
-        .unwrap();
+    run_once(true).await.unwrap();
     let after = store.thread_state(board, thread).await.unwrap();
     let (state, _) = queue.claim_state(board, &id).await.unwrap();
     assert!(matches!(

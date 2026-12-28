@@ -40,9 +40,16 @@ pub const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS";
 /// its shepherd half instead of the outer driver half.
 pub const CHILD_MARKER_VAR: &str = "TROGONAI_AGENT_RELEASE_PTY_TEST_CHILD";
 
-/// How long the outer side gives a whole re-exec'd dance before it kills the
-/// shepherd's process group outright.
-pub const CHILD_TIMEOUT: Duration = Duration::from_secs(12);
+/// Hang guard for a whole re-exec'd scenario, startup included, before the
+/// outer side kills the shepherd's process group outright. Waits for a state
+/// run until the scenario's remaining time; only a test's own asserted budgets
+/// are timing claims.
+pub const SCENARIO_WATCHDOG: Duration = Duration::from_secs(45);
+
+/// Hang guard for one wait on something the child will produce, such as its
+/// exit or a readiness file. It proves nothing about speed, so it outlasts a
+/// loaded machine's startup and shutdown.
+pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
 /// Printed to the shepherd's own standard error once `run_launcher_tail` has
 /// handed the real agent binary the terminal, with its pid appended.
@@ -446,11 +453,11 @@ impl AcceptancePty {
         args: &[&str],
         environment: &[(&str, &str)],
     ) -> Self {
-        Self::start_with_watchdog(test_name, profile, args, environment, CHILD_TIMEOUT)
+        Self::start_with_watchdog(test_name, profile, args, environment, SCENARIO_WATCHDOG)
     }
 
     /// Like [`Self::start_with_environment`], for a scenario whose whole
-    /// dance legitimately outlasts [`CHILD_TIMEOUT`]: the watchdog kills
+    /// dance legitimately outlasts [`SCENARIO_WATCHDOG`]: the watchdog kills
     /// the shepherd's process group outright once `watchdog` elapses, which
     /// a driver would otherwise see as the TUI vanishing mid-scenario.
     pub fn start_with_watchdog(
@@ -616,9 +623,9 @@ impl AcceptancePty {
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
         // A clean exit is checked here; how fast it is, only by the tests
-        // that call `exit_within`. The old 5 s stays the floor so a scenario
-        // that reaches shutdown near its watchdog still gets time to exit.
-        let wait = self.remaining().max(Duration::from_secs(5));
+        // that call `exit_within`. A scenario that reaches shutdown near its
+        // watchdog still gets a full hang guard to exit.
+        let wait = self.remaining().max(HANG_GUARD);
         self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
         send_exit_gesture(&self.master);
         let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
@@ -657,14 +664,12 @@ impl AcceptancePty {
         let pid = rustix::process::Pid::from_raw(i32::try_from(self.pid).expect("a process id fits a pid"))
             .expect("a live process id");
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("the native TUI can be killed");
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, Duration::from_secs(5));
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, HANG_GUARD);
         if status.is_none() {
             self.shepherd.force_kill();
         }
         assert!(
-            wait_for_process_exit(self.pid, Duration::from_secs(5)),
+            wait_for_process_exit(self.pid, HANG_GUARD),
             "the killed native TUI must be gone"
         );
         started.elapsed()
@@ -726,7 +731,7 @@ pub fn kill_process(pid: u32) {
 }
 
 pub fn wait_for_owned_pid(path: &Path) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG_GUARD;
     loop {
         if let Some(pid) = std::fs::read_to_string(path)
             .ok()

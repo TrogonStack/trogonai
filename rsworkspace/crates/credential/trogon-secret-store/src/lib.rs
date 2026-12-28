@@ -68,6 +68,7 @@ mod secret_verifier;
 mod token_set;
 mod traits;
 
+pub use constants::MAX_OPENBAO_CA_BUNDLE_BYTES;
 pub use generated_value_error::GeneratedValueError;
 #[cfg(any(test, feature = "test-support"))]
 pub use in_memory_secret_store::InMemorySecretStore;

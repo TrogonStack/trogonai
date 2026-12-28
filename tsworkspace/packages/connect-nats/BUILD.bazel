@@ -1,0 +1,69 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+load("@aspect_rules_js//npm:defs.bzl", "npm_package")
+load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
+load("@npm_tsworkspace//:defs.bzl", "npm_link_all_packages")
+load("@npm_tsworkspace//tsworkspace:oxlint/package_json.bzl", oxlint_bin = "bin")
+
+npm_link_all_packages(name = "node_modules")
+
+js_library(name = "package_metadata", srcs = ["package.json"])
+
+filegroup(name = "sources", srcs = glob(["src/**/*.ts"]))
+
+ts_project(
+    name = "build",
+    srcs = [":sources"],
+    declaration = True,
+    declaration_map = True,
+    out_dir = "dist",
+    resolve_json_module = True,
+    root_dir = "src",
+    source_map = True,
+    transpiler = "tsc",
+    tsconfig = "tsconfig.json",
+    deps = [":node_modules", ":package_metadata"],
+)
+
+ts_project(
+    name = "typecheck",
+    srcs = [":sources", "tests/api.ts"],
+    declaration = True,
+    declaration_map = True,
+    extends = "tsconfig.json",
+    no_emit = True,
+    out_dir = "dist",
+    resolve_json_module = True,
+    root_dir = ".",
+    source_map = True,
+    tsconfig = "tsconfig.public-api.json",
+    deps = [":node_modules", ":package_metadata"],
+)
+
+js_test(
+    name = "test",
+    chdir = package_name(),
+    data = ["package.json", ":build", ":node_modules", "@mise//tools/nats-server"] + glob(["tests/*.mjs"]),
+    no_copy_to_bin = ["@mise//tools/nats-server"],
+    env = {"NATS_SERVER": "../../../$(rootpath @mise//tools/nats-server)"},
+    entry_point = "tests/suite.mjs",
+)
+
+oxlint_bin.oxlint_test(
+    name = "lint",
+    args = ["--deny-warnings", "."],
+    chdir = package_name(),
+    data = [":sources", "tests/api.ts", "//tsworkspace:oxlint_config"] + glob(["tests/*.mjs"]),
+)
+
+npm_package(
+    name = "pkg",
+    srcs = ["README.md", "package.json", ":build", ":build_types"] + glob(["docs/**"]),
+    package = "@trogonstack/connect-nats",
+    visibility = ["//visibility:public"],
+)
+
+js_library(
+    name = "fmt_inputs",
+    srcs = glob(["*.json", "tests/*.mjs", "tests/*.ts", "src/**/*.ts"]),
+    visibility = ["//tsworkspace:__pkg__"],
+)

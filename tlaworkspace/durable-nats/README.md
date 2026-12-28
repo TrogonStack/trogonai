@@ -39,6 +39,8 @@ counterexample demonstrates reachability in the unmodified model.
 | [Race](Race.cfg) | 321,170 | Conditional saves, deadline safety, takeover, immutable records and settlement sequences |
 | [History](History.cfg) | 29 | Terminal replies remain visible across a crash and replacement |
 | [Delivery](Delivery.cfg) | 142 | Commit before effect, single settlement, retained intent and eventual drainage |
+| [Replicated](Replicated.cfg) | 502 | Stale revisions are retried under both NATS refusal codes, for saves and outbox clears |
+| [Child](Child.cfg) | 53 | A remote child's lease goes to its target worker, and only a crash lets it expire |
 
 ### Origin races
 
@@ -122,6 +124,51 @@ workers and end-to-end listener delivery are outside that guarantee.
 Compare [outbox recovery](../../projects/durable-nats/src/recovery.rs) and
 [terminal race tests](../../projects/durable-nats/tests/terminal_outcome_race_test.rs).
 
+### Conflicts on a replicated stream
+
+[Lifecycle](Lifecycle.tla) assumes an engine recognizes every conflict.
+[Conflict](Conflict.tla) checks that assumption. Two engines each save a
+request and then clear their outbox entry on one origin. The stream holds one
+write in flight. While it does, NATS refuses another write to the key with
+code 10164. A revision behind the committed head gets 10071. When both apply,
+either code can come back.
+
+- A refused engine reloads the committed head, which can still be the
+  revision that was just refused. It gives up after 2 retries, standing in
+  for the engine's budget of 16.
+- A save may fail, and a clear may strand its entry until the outbox lease
+  expires, only when that budget is spent. `Mutant_UnknownCode` and
+  `Mutant_StrandedClear` recognize 10071 alone and break each rule on the
+  first refusal.
+- Recognizing the code must not relax the condition on the write.
+  `Mutant_Unconditional` retries without it and overwrites a commit.
+- Leader changes, lost acknowledgements and backoff times are outside these
+  bounds.
+
+Compare [error classification](../../projects/durable-nats/src/state_blob.rs),
+the [Lean proof](../../projects/durable-nats/lean/Conflict.lean) and the
+[broker test](../../projects/durable-nats/tests/replicated_conflict_live_test.rs).
+
+### Remote child handoff
+
+[Handoff](Handoff.tla) follows one child from a parent's `promise.create` to
+fulfillment by the worker its target names. Creation commits the child and its
+offer together. The parent can crash and replay, and the target can crash
+while it holds the lease, twice in total.
+
+- `HolderRunsChild` and `ExpiryNeedsCrash` say who may hold the lease and when
+  it may expire. `Mutant_CallerLease` and `Mutant_IdleLease` add a
+  `task.create` from the parent, which takes the lease and then suspends.
+- `Runs` alone does not catch that fault. Expiry returns the child to its
+  target, so the child still finishes, a full lease late. A liveness rule
+  accepts any finite delay.
+- `Mutant_Unoffered` commits the child without an offer. It shows that the
+  handoff depends on `promise.create` making the offer.
+- Offer redelivery, version routing and cancellation are outside these bounds.
+
+Compare [child creation](../../projects/durable-nats/src/promises.rs) and the
+[SDK handoff test](../../projects/durable-nats/sdks/ts/test/remoteHandoff.test.ts).
+
 ### Counterexample reference
 
 These counts are from the single-worker check with the version 1 bounds.
@@ -149,3 +196,11 @@ to replay.
 | [Mutant_Strand](Mutant_Strand.cfg) | 82 | A failed clear strands the intent forever after recovery. |
 | [Witness_Duplicate](Witness_Duplicate.cfg) | 118 | A lost reply and failed clear lead to a second send and successful clear. |
 | [Witness_AckLoss](Witness_AckLoss.cfg) | 51 | A duplicate wake and lost save acknowledgement still allow drainage. |
+| [Mutant_UnknownCode](Mutant_UnknownCode.cfg) | 11 | A save refused with 10164 fails without a retry. |
+| [Mutant_StrandedClear](Mutant_StrandedClear.cfg) | 53 | A clear refused with 10164 leaves its entry to the outbox lease. |
+| [Mutant_Unconditional](Mutant_Unconditional.cfg) | 59 | A retry without its revision overwrites the write that was in flight. |
+| [Witness_InFlight](Witness_InFlight.cfg) | 240 | A request refused with 10164 still commits and clears. |
+| [Mutant_CallerLease](Mutant_CallerLease.cfg) | 3 | The parent acquires the child it just offered. |
+| [Mutant_IdleLease](Mutant_IdleLease.cfg) | 10 | The child's lease expires with no crash. |
+| [Mutant_Unoffered](Mutant_Unoffered.cfg) | 9 | The child stays pending because nothing offers it. |
+| [Witness_Rescue](Witness_Rescue.cfg) | 35 | Expiry hands a crashed target's child to a new acquisition. |

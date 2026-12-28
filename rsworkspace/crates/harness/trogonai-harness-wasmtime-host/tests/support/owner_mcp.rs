@@ -23,7 +23,7 @@ use wasmtime::component::{HasSelf, Resource, Source, StreamConsumer, StreamResul
 type H = HasSelf<HostState>;
 type CallSink = EventSink<Result<OwnerOperationEvent, client::BrokerError>>;
 type WatchSink = EventSink<Result<OwnerChangeEvent, client::BrokerError>>;
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = crate::support::HANG_GUARD;
 
 fn capacity(value: usize) -> NonZeroUsize {
     NonZeroUsize::new(value).unwrap()

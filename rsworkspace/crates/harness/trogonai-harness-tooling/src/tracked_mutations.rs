@@ -1,6 +1,9 @@
 //! Recording the entry mutations a session can take back.
 
+use std::time::SystemTime;
+
 use trogonai_harness_contracts::ToolContext;
+use trogonai_harness_host::FileSystem;
 use trogonai_harness_types::{ToolCall, ToolName};
 use trogonai_harness_workspace::{
     ChangeTracker, FileChange, MovedEntry, PathResolver, Preimage, ResolveMode, ResolvedPath, WorkspaceRoot,
@@ -52,7 +55,7 @@ impl TrackedTool {
     /// not resolve, or that was made with no workspace to resolve against. All
     /// three are calls the tool is going to refuse, and a refused call leaves
     /// nothing on the tracker's stack either way.
-    async fn capture(self, call: &ToolCall, context: &ToolContext) -> Option<FileChange> {
+    pub async fn capture(self, call: &ToolCall, context: &ToolContext) -> Option<FileChange> {
         let root = WorkspaceRoot::new(context.primary_root()?).ok()?;
         let arguments = ToolArguments::parse(&call.arguments_json).ok()?;
         let files = context.host.files();
@@ -114,6 +117,19 @@ impl TrackedTool {
     }
 }
 
+/// Captures what a tracked entry call is about to change, before it runs.
+///
+/// Returns `None` for any other tool, so a caller can call this for every
+/// call it executes and only the three entry mutations leave a change.
+pub async fn capture(call: &ToolCall, context: &ToolContext) -> Option<FileChange> {
+    TrackedTool::of(&call.name)?.capture(call, context).await
+}
+
+/// Records a captured entry mutation and what it left behind.
+pub async fn record(tracker: &mut ChangeTracker, at: SystemTime, change: FileChange, files: &dyn FileSystem) {
+    tracker.record_observed(at, change, files).await;
+}
+
 /// Dispatch that writes down what the entry tools undid.
 ///
 /// Here the tracker is borrowed for the call, so a session that has one records and a session
@@ -146,7 +162,7 @@ impl<'a> TrackedMutations<'a> {
         if let Some(change) = captured
             && outcome.is_success()
         {
-            self.tracker.record(context.host.clock().now(), change);
+            record(self.tracker, context.host.clock().now(), change, context.host.files()).await;
         }
         outcome
     }

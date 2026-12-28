@@ -21,6 +21,8 @@ pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaun
 pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
+#[cfg(test)]
+pub(crate) use grant::CompletionGate;
 pub use grant::{
     AttemptConfirmationKey, DispatchError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
     PrimaryHostOperation, PrimaryProof, PrimaryStream, SupervisorReady,
@@ -43,14 +45,16 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
-    bedrock,
+    anthropic, bedrock, chat_completions,
     credential_release::{ModelCredentialBinding, ModelCredentialMappings},
-    custody_inventory::ProviderCustodyInventory,
+    custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
+    google,
     history::ProviderConnectionHistory,
 };
 use super::{
-    CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceipts, Sha256Digest,
-    TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel, responses_route, state_v1, v1alpha1,
+    CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceiptError,
+    ProviderValidationReceipts, Sha256Digest, TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel,
+    responses_route, state_v1, v1alpha1,
 };
 
 pub(crate) struct NativeRequest {
@@ -125,7 +129,11 @@ enum PrimaryTarget {
     OAuth(oauth::PersonalProtocol),
     OAuthStream(oauth::PersonalProtocol),
     Responses,
+    ChatCompletions(Uri, chat_completions::OutputLimitField),
+    AnthropicMessages(Uri),
+    GoogleGemini(Uri),
     Converse(Uri),
+    InvokeModel(Uri),
 }
 
 #[derive(PartialEq, Eq)]
@@ -213,6 +221,13 @@ pub enum GrantError {
     Exhausted,
     #[error("model access authority is unavailable")]
     Unavailable,
+}
+
+impl GrantError {
+    /// Authority could not be read, which neither confirms nor withdraws it.
+    fn is_outage(&self) -> bool {
+        matches!(self, Self::Unavailable | Self::Route(SessionRouteError::Unavailable))
+    }
 }
 
 impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
@@ -381,7 +396,12 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .receipts
             .active_credential_pin(&self.tenant, &state, &receipt)
             .await
-            .map_err(|_| SessionRouteError::Credential)?
+            .map_err(|error| match error {
+                ProviderValidationReceiptError::Inspect(_) | ProviderValidationReceiptError::Read(_) => {
+                    SessionRouteError::Unavailable
+                }
+                _ => SessionRouteError::Credential,
+            })?
             .ok_or(SessionRouteError::Credential)?;
         let key = ModelCredentialBinding::new(self.tenant.clone(), connection.clone(), binding);
         let mappings = self
@@ -389,7 +409,10 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .inventory
             .resolve(&key, &state)
             .await
-            .map_err(|_| SessionRouteError::Credential)?;
+            .map_err(|error| match error {
+                CustodyInventoryError::Unavailable => SessionRouteError::Unavailable,
+                _ => SessionRouteError::Credential,
+            })?;
         if !mappings.matches_credential(&key, pin.credential_digest()) {
             return Err(SessionRouteError::Credential);
         }
@@ -464,12 +487,47 @@ fn match_route(
             PrimaryTarget::Responses,
             ApprovedModel::new(model, catalog_id, version, definition),
         ),
+        Some(ProviderProtocol::OpenaiChatCompletions) => {
+            let output_limit_field = active.output_limit_field.ok_or(SessionRouteError::Route)?;
+            let uri = chat_completions::chat_completions_uri(active.base_url).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::ChatCompletions(uri, output_limit_field),
+                ApprovedModel::openai_chat(model, catalog_id, version, definition, output_limit_field),
+            )
+        }
+        Some(ProviderProtocol::AnthropicMessages) => {
+            let uri = anthropic::messages_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::AnthropicMessages(uri),
+                ApprovedModel::anthropic(model, catalog_id, version, definition),
+            )
+        }
+        Some(ProviderProtocol::GeminiGenerateContent) => {
+            let uri = google::generate_content_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::GoogleGemini(uri),
+                ApprovedModel::google_gemini(model, catalog_id, version, definition),
+            )
+        }
         Some(ProviderProtocol::BedrockConverse) => {
             let uri = bedrock::converse_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
             (
                 PrimaryTarget::Converse(uri),
                 ApprovedModel::bedrock("us-east-1", model, catalog_id, version, definition),
             )
+        }
+        Some(ProviderProtocol::BedrockModelInvoke) => {
+            let uri = bedrock::invoke_model_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::InvokeModel(uri),
+                ApprovedModel::bedrock_invoke_model("us-east-1", model, catalog_id, version, definition),
+            )
+        }
+        // The protobuf vocabulary names Vertex protocols, but this crate has
+        // no reviewed endpoint, model catalog or credential contract for
+        // them. Do not let them fall through to another provider driver.
+        Some(ProviderProtocol::GoogleGenerateContent | ProviderProtocol::GoogleRawPredict) => {
+            return Err(SessionRouteError::Route);
         }
         _ => return Err(SessionRouteError::Route),
     };

@@ -35,6 +35,11 @@ the event loop between task executions and stops at the `:max_runs` bound.
 `run_once/3` executes at most one pending task with a fresh worker identity.
 Neither function advances the clock.
 
+Actor messages are scoped to the client's group. In
+`DurableNats.Local.snapshot(local).actor_messages`, use
+`Jason.encode!([group, message_id])` as the lookup key. The recipient
+invocation ID remains `message_id`.
+
 ## Capability flags
 
 `DurableNats.Local.capabilities/0` returns feature flags keyed by atoms and
@@ -47,6 +52,7 @@ accepts either form.
 | `controllable_clock` | `now/1` and `advance/2` read and move the backend clock without a process-local sleep. |
 | `payload_limit` | Writes check a configurable payload bound before committing state. |
 | `object.invoke.v1`, `object_invoke` | [Actor invocations](objects.md#submit-a-durable-actor-invocation) share the local object state and queue. Use `ActorWorker.run_once/1` to claim one call and `Local.advance/2` to expire a lease. Stopping the backend discards the inbox. |
+| `object.coordination.v1`, `object_coordination` | [Child waits](objects.md#wait-for-a-child-without-holding-a-worker) release the lease until a child settles. Use `ActorWorker.read_steering/1` for ordered instructions and `ActorClient.inspect/2` for queue metadata. |
 | `object.turn.fifo.v1`, `object_turn_fifo` | Exclusive callers queue by group, name and key in registration order. Use `Local.advance/2` to expire abandoned tickets after 5,000 ms. |
 | `object.turn.v1`, `object_turn` | [Exclusive turns](objects.md#wait-for-an-exclusive-turn) use the local clock for lease expiry. Use `Local.advance/2` to simulate lost ownership. Polling and automatic renewal use elapsed time. |
 | `object.state.v1`, `object_state` | [Object state and command receipts](objects.md) persist in the local backend until you stop it. The group, name and key select the object. |

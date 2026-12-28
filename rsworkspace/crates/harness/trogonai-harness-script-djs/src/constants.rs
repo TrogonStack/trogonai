@@ -214,5 +214,5 @@ g.__run = (code, seedHigh, seedLow, startedAt) => {
 pub(crate) const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
 /// Fuel per [`Instance::step`]: how much a program runs between two checks
-/// that its turn was cancelled.
+/// that its turn was cancelled or its time is up.
 pub(crate) const SLICE_FUEL: u64 = 200_000;

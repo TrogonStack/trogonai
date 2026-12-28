@@ -29,7 +29,6 @@ use trogonai_harness_wasmtime_host::{
 use wasmtime_wasi::WasiCtx;
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 
-const WAIT: Duration = Duration::from_secs(60);
 const KEY: &str = "usage-fixture-private-key";
 
 struct Authority;
@@ -139,7 +138,7 @@ async fn built_terminal_refreshes_usage_and_keeps_reading_keys_while_the_host_wa
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(WAIT, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
     Ok(())
 }
 
@@ -227,7 +226,7 @@ impl Screen {
     }
 
     async fn wait_for(&self, ready: impl Fn(&str) -> bool) -> anyhow::Result<()> {
-        tokio::time::timeout(WAIT, async {
+        tokio::time::timeout(support::HANG_GUARD, async {
             while !ready(&self.text()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }

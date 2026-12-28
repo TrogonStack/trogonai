@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use trogonai_harness_contracts::schema::capped_description;
+use trogonai_harness_contracts::{FileChangeKind, ScriptCommand, ScriptCommands};
 
 use super::*;
 
@@ -9,6 +10,8 @@ struct Described {
     spec: ToolSpec,
     opted_in: bool,
     advertised: bool,
+    changes: Option<FileChangeKind>,
+    runs_commands: bool,
 }
 
 impl Described {
@@ -24,6 +27,34 @@ impl Described {
             },
             opted_in: true,
             advertised: true,
+            changes: None,
+            runs_commands: false,
+        }
+    }
+
+    fn commanding(name: &str) -> Self {
+        let mut tool = Self::reading(name);
+        tool.spec.risk = ToolRisk::Reversible;
+        tool.runs_commands = true;
+        tool
+    }
+
+    fn editing(name: &str) -> Self {
+        let mut tool = Self::reading(name);
+        tool.spec.risk = ToolRisk::Reversible;
+        tool.changes = Some(FileChangeKind::Edit);
+        tool
+    }
+
+    /// The tool a session offers as `name`, which edits or runs commands when
+    /// its name says so.
+    fn named(name: &str) -> Self {
+        if EDIT_TOOLS.contains(&name) {
+            Self::editing(name)
+        } else if COMMAND_TOOLS.contains(&name) {
+            Self::commanding(name)
+        } else {
+            Self::reading(name)
         }
     }
 }
@@ -42,8 +73,26 @@ impl Tool for Described {
         self.advertised
     }
 
+    fn declared_file_change(&self) -> Option<FileChangeKind> {
+        self.changes
+    }
+
+    fn script_commands(&self) -> Option<&dyn ScriptCommands> {
+        self.runs_commands.then_some(self)
+    }
+
     async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         Ok(ToolOutcome::text(""))
+    }
+}
+
+impl ScriptCommands for Described {
+    fn script_command(&self, _arguments: &serde_json::Value) -> Result<ScriptCommand, String> {
+        ScriptCommand::new("true", None)
+    }
+
+    fn running_to_the_end(&self) -> Arc<dyn Tool> {
+        Arc::new(Self::commanding(self.spec.name.as_str()))
     }
 }
 
@@ -56,7 +105,7 @@ fn registry(tools: impl IntoIterator<Item = Described>) -> Registry {
 
 fn reach(names: &[&str], mcp: bool) -> ScriptReach {
     ScriptReach::of(
-        &registry(names.iter().map(|name| Described::reading(name))),
+        &registry(names.iter().map(|name| Described::named(name))),
         |_| true,
         mcp,
     )
@@ -64,24 +113,40 @@ fn reach(names: &[&str], mcp: bool) -> ScriptReach {
 
 const FILE_TOOLS: [&str; 5] = ["file_info", "glob_files", "grep_files", "list_files", "read_file"];
 
+const EDIT_TOOLS: [&str; 6] = [
+    "write_file",
+    "edit_file",
+    "create_folder",
+    "delete_file",
+    "rename_file",
+    "copy_file",
+];
+
+const COMMAND_TOOLS: [&str; 2] = ["shell", "bash"];
+
 /// One session per combination of what a program can reach, with its tool.
 fn every_form() -> Vec<(ScriptReach, RunScriptTool)> {
     let mut forms = Vec::new();
     let many: Vec<String> = (0..80).map(|index| format!("workspace_reader_{index}")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
-    for files in [&[][..], &FILE_TOOLS[..], &many[..]] {
-        for lsp in [false, true] {
-            for mcp in [false, true] {
-                let mut names = files.to_vec();
-                names.extend(lsp.then_some("lsp"));
-                let reach = reach(&names, mcp);
-                if let Some(tool) = RunScriptTool::reaching(&reach) {
-                    forms.push((reach, tool));
+    let edits = [&FILE_TOOLS[..], &EDIT_TOOLS[..]].concat();
+    let many_edits = [&many[..], &EDIT_TOOLS[..]].concat();
+    for commands in [None, Some("shell"), Some("bash")] {
+        for files in [&[][..], &FILE_TOOLS[..], &edits[..], &many_edits[..], &many[..]] {
+            for lsp in [false, true] {
+                for mcp in [false, true] {
+                    let mut names = files.to_vec();
+                    names.extend(lsp.then_some("lsp"));
+                    names.extend(commands);
+                    let reach = reach(&names, mcp);
+                    if let Some(tool) = RunScriptTool::reaching(&reach) {
+                        forms.push((reach, tool));
+                    }
                 }
             }
         }
     }
-    assert_eq!(forms.len(), 11, "every combination but the empty one is offered");
+    assert_eq!(forms.len(), 59, "every combination but the empty one is offered");
     forms
 }
 
@@ -126,6 +191,63 @@ fn a_description_names_only_the_objects_its_session_has() {
 }
 
 #[test]
+fn a_model_is_told_a_script_can_change_files_only_where_one_can() {
+    for (reach, tool) in every_form() {
+        let edits = reach.tools.iter().any(|name| EDIT_TOOLS.contains(&name.as_str()));
+        let said = &tool.spec.description;
+        assert_eq!(
+            said.contains("Some change files; each change is approved as a direct one is"),
+            edits,
+            "{reach:?}: {said}"
+        );
+        assert_eq!(
+            said.contains("Read-only built-ins"),
+            !edits && !reach.tools.is_empty() && reach.commands.is_none(),
+            "{reach:?}: {said}"
+        );
+    }
+    // The rules that keep the edit tools from the model keep them from its scripts.
+    let offered = registry([Described::reading("read_file"), Described::editing("edit_file")]);
+    let reach = ScriptReach::of(&offered, |spec| spec.risk == ToolRisk::ReadOnly, false);
+    let tool = RunScriptTool::reaching(&reach).expect("a reader");
+    assert!(
+        !tool.spec.description.contains("change files"),
+        "{}",
+        tool.spec.description
+    );
+    assert!(!code_description(&tool).contains("edit_file"));
+}
+
+#[test]
+fn a_model_is_told_how_to_run_a_command_only_where_a_script_can() {
+    for (reach, tool) in every_form() {
+        let commands = reach
+            .tools
+            .iter()
+            .map(ToolName::as_str)
+            .find(|name| COMMAND_TOOLS.contains(name));
+        let code = code_description(&tool);
+        assert_eq!(
+            tool.spec.description.contains("One runs shell commands"),
+            commands.is_some(),
+            "{reach:?}"
+        );
+        assert_eq!(
+            code.contains("exitCode, output, truncated"),
+            commands.is_some(),
+            "{reach:?}"
+        );
+        if let Some(name) = commands {
+            assert!(
+                code.contains(&format!("`await tools.{name}({{ command }})` waits")),
+                "{code}"
+            );
+            assert!(code.contains("one at a time, in the order asked"), "{code}");
+        }
+    }
+}
+
+#[test]
 fn a_session_with_only_mcp_is_told_built_ins_cannot_be_called() {
     let refuses = "Only MCP tools can be called, not built-in tools";
     assert!(RunScriptTool::for_mcp().spec.description.contains(refuses));
@@ -154,13 +276,14 @@ fn the_built_ins_are_named_where_the_program_is_written() {
 #[test]
 fn names_that_do_not_fit_are_left_out_whole() {
     let (reach, tool) = every_form().pop().expect("the largest form");
-    assert_eq!(reach.tools.len(), 80);
+    assert_eq!(reach.tools.len(), 81);
     assert!(!code_description(&tool).contains("workspace_reader_"));
     assert!(code_description(&tool).contains("a wrong name throws with the ones there are"));
 }
 
 #[test]
 fn the_lookups_and_every_lsp_call_are_listed_where_the_program_is_written() {
+    let shorter = RunScriptTool::reaching(&reach(&["lsp", "shell"], true)).expect("something to call");
     let tool = RunScriptTool::reaching(&reach(&["lsp"], true)).expect("something to call");
     for call in [
         "mcp.servers()",
@@ -174,11 +297,15 @@ fn the_lookups_and_every_lsp_call_are_listed_where_the_program_is_written() {
         "lsp.workspaceSymbols(query)",
     ] {
         assert!(code_description(&tool).contains(call), "missing {call}");
+        assert!(
+            code_description(&shorter).contains(call),
+            "missing {call} beside a shell"
+        );
     }
 }
 
 #[test]
-fn a_tool_is_reached_only_when_it_opted_in_reads_and_is_offered() {
+fn a_tool_is_reached_only_when_it_opted_in_its_effects_can_be_told_and_it_is_offered() {
     let mut kept_out = Described::reading("not_opted_in");
     kept_out.opted_in = false;
     let mut changes = Described::reading("changes_things");
@@ -191,12 +318,14 @@ fn a_tool_is_reached_only_when_it_opted_in_reads_and_is_offered() {
         hidden,
         Described::reading("denied_by_a_rule"),
         Described::reading("read_file"),
+        Described::editing("edit_file"),
+        Described::commanding("shell"),
     ]);
 
     let reach = ScriptReach::of(&registry, |spec| spec.name.as_str() != "denied_by_a_rule", false);
 
     let names: Vec<&str> = reach.tools.iter().map(ToolName::as_str).collect();
-    assert_eq!(names, ["read_file"]);
+    assert_eq!(names, ["edit_file", "read_file", "shell"]);
 }
 
 #[test]

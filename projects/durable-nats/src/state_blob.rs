@@ -116,7 +116,7 @@ impl BlobKv for NatsBlobKv<'_> {
             .update(key, value.into(), revision)
             .await
             .map_err(|e| {
-                if e.kind() == async_nats::jetstream::kv::UpdateErrorKind::WrongLastRevision {
+                if is_revision_conflict(&e) {
                     StoreError::CasConflict
                 } else {
                     StoreError::Kv(e.to_string())
@@ -134,6 +134,21 @@ impl BlobKv for NatsBlobKv<'_> {
             .map(|_| ())
             .map_err(|e| StoreError::Kv(e.to_string()))
     }
+}
+
+/// `JSStreamWrongLastSequenceConstantErr`: a replicated stream refuses a stale
+/// revision with this code, not 10071, while another write to the key is in
+/// flight. async-nats has no constant for it and reports it as `Other`.
+const WRONG_LAST_SEQUENCE_IN_FLIGHT: u64 = 10164;
+
+fn is_revision_conflict(error: &async_nats::jetstream::kv::UpdateError) -> bool {
+    error.kind() == async_nats::jetstream::kv::UpdateErrorKind::WrongLastRevision
+        || std::iter::successors(std::error::Error::source(error), |cause| cause.source())
+            .filter_map(|cause| cause.downcast_ref::<async_nats::jetstream::Error>())
+            .any(|refusal| {
+                serde_json::to_value(refusal.error_code())
+                    .is_ok_and(|code| code == WRONG_LAST_SEQUENCE_IN_FLIGHT)
+            })
 }
 
 fn blob_entry(message: async_nats::jetstream::message::StreamMessage) -> BlobEntry {

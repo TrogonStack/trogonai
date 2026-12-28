@@ -7,7 +7,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { defaultCodec } from "../src/codec.js";
-import { NetworkError } from "../src/errors.js";
+import { NetworkError, UnrecognizedReplyError } from "../src/errors.js";
 import { Context } from "../src/context.js";
 import { loadJournal } from "../src/coroutine.js";
 import { FunctionRegistry } from "../src/registry.js";
@@ -610,7 +610,7 @@ describe("worker in-flight markers", () => {
       unsafeEffect();
       return yield* ctx.step(refund, 1);
     } as never, { idempotent: false }));
-    let replacement: Worker | undefined;
+    let replacement: typeof worker | undefined;
     try {
       network.publish("workers.divergent-payment", executeMessage("divergent-payment", 1));
       await releasing;
@@ -755,7 +755,7 @@ describe("ctx.version", () => {
 describe("replay debugger", () => {
   const checkout = (extra?: (ctx: Context) => Generator<never, void, unknown>) =>
     function* (ctx: Context, orderId: unknown) {
-      const charged: { charged: unknown } = yield* ctx.step(charge, orderId);
+      const charged = yield* ctx.step(charge, orderId);
       if (extra) yield* extra(ctx);
       return charged;
     } as unknown as Workflow;
@@ -1115,6 +1115,70 @@ describe("transient journal errors", () => {
 });
 
 describe("batched journal recovery", () => {
+  it("preserves an unrecognized reply from the legacy fallback", async () => {
+    const network = new SpyNetwork();
+    const malformed = new UnrecognizedReplyError({ kind: "promise.get", transport: "nats", reason: "malformed_body" });
+    network.intercept(({ data }) => {
+      if ((data as { journalLimit?: number }).journalLimit) throw { status: 400 };
+      throw malformed;
+    });
+    await expect(loadJournal("root", network, new Map())).rejects.toBe(malformed);
+    expect(network.kinds).toEqual(["promise.get", "promise.get"]);
+  });
+
+  it.each([
+    { journalTail: null }, { journalTail: {} }, { journalTail: [null] },
+    { journalTail: [{ id: "root.1", state: "pending" }, null] },
+    { journalTail: [{ id: "other.1", state: "pending" }] },
+  ])("rejects malformed pages before caching the first record: %j", async ({ journalTail }) => {
+    const network = new SpyNetwork();
+    const promise = await createPromise(network, "root.0", {});
+    network.intercept(({ kind, head, data }) => (data as { id: string }).id === promise.id
+      ? { kind, head: { ...head, status: 200 }, data: { promise, journalTail, journalComplete: true } }
+      : undefined);
+    const cache = new Map();
+    await expect(loadJournal("root", network, cache)).rejects.toThrow(JournalLoadError);
+    expect(cache.size).toBe(0);
+  });
+
+  it("keeps an interrupted non-idempotent step fenced when the broker reply lost its tail", async () => {
+    const network = new SpyNetwork();
+    await createPromise(network, "trimmed", { "workflow:fn": "wf" });
+    await createPromise(network, "trimmed.0", { "workflow:invoke": "quote" });
+    await settlePromise(network, "trimmed.0", "resolved", defaultCodec.encode(25));
+    await createPromise(network, "trimmed.1", { "workflow:invoke": "pay" });
+    const first = await getPromise(network, "trimmed.0");
+    network.intercept(env => {
+      if (env.kind === "promise.get" && (env.data as { id: string }).id === "trimmed.0") {
+        return {
+          kind: "promise.get", head: { status: 200, corrId: "", version: "" },
+          data: { promise: first, journalComplete: true },
+        };
+      }
+      return undefined;
+    });
+    const pay = vi.fn(async () => "paid");
+    const registry = registryWith({
+      quote: { fn: async () => 25 },
+      pay: { fn: pay, idempotent: false },
+      wf: {
+        fn: function* (ctx: Context) {
+          yield* ctx.step(function quote() {});
+          try {
+            return yield* ctx.step(function pay() {});
+          } catch (error) {
+            return error;
+          }
+        },
+      },
+    });
+
+    const result = await attempt(network, registry, "trimmed", "wf");
+    expect(pay).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ type: "done", value: expect.any(InterruptedError) });
+    expect((await getPromise(network, "trimmed.1"))?.state).toBe("rejected");
+  });
+
   it("uses a journal page and preserves detached child IDs", async () => {
     class PageNetwork extends SpyNetwork {
       pageRequests = 0;
@@ -1132,7 +1196,7 @@ describe("batched journal recovery", () => {
         const journalTail: import("../src/wire.js").DurablePromise[] = [];
         for (const childId of ["paged.1", "paged.d2", "paged.3"]) {
           try {
-            journalTail.push((await super.send({
+            journalTail.push((await super.send<{ id: string }, typeof first.data>({
               kind: "promise.get",
               head: { corrId: "", version: "" },
               data: { id: childId },

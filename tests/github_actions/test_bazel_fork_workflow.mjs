@@ -8,6 +8,7 @@ import yaml from 'js-yaml';
 import { Lexer, Parser, Evaluator, data } from '@actions/expressions';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const HEAD_SHA = 'a'.repeat(40);
 const workflows = fs.readdirSync(path.join(root, '.github/workflows'))
   .filter((file) => file.endsWith('.yml'))
   .map((file) => yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8')));
@@ -336,13 +337,18 @@ test('Bazel result is reported by a continuation outside the CI Bazel concurrenc
   // One report per completed attempt; it is never cancelled, and it is not in
   // the CI Bazel group, so a report waiting for a hosted runner cannot hold
   // the next CI Bazel run (#3856).
-  assert.equal(bazelResult.concurrency.group,
-    'ci-bazel-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}');
+  const group = (context) => bazelResult.concurrency.group.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, context));
+  assert.equal(group({ github: { event_name: 'workflow_run', event: { workflow_run: { id: 100, run_attempt: 2 } } } }),
+    'ci-bazel-result-100-2');
+  assert.equal(group({ github: { event_name: 'push', sha: HEAD_SHA } }),
+    'ci-bazel-result-push-' + HEAD_SHA);
   assert.equal(bazelResult.concurrency['cancel-in-progress'], false);
   const job = bazelResult.jobs.report;
   assert.equal(job.name, 'Report Bazel result');
   assert.equal(job['runs-on'], 'ubuntu-latest');
   assert.equal(job['timeout-minutes'], 10);
+  assert.equal(evaluate(job.if, { github: { event_name: 'workflow_run' } }), 'true');
+  assert.equal(evaluate(job.if, { github: { event_name: 'push' } }), 'false');
   assert.deepEqual(job.permissions, { actions: 'read', checks: 'write', contents: 'read' });
   const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.with.ref, '${{ github.workflow_sha }}');
@@ -352,6 +358,25 @@ test('Bazel result is reported by a continuation outside the CI Bazel concurrenc
   const report = job.steps.find((step) => step.run);
   assert.equal(report.run, 'mise run --skip-tools github:workflows:ci-bazel-result:report');
   assert.equal(report.env.GH_TOKEN, '${{ github.token }}');
+});
+
+test('a push to main invalidates green Bazel results verified against an older main', () => {
+  assert.deepEqual(bazelResult.on.push, { branches: ['main'] });
+  const job = bazelResult.jobs.invalidate;
+  assert.ok(job, 'CI Bazel Result must invalidate stale pull request checks on push to main');
+  assert.equal(job.name, 'Invalidate stale Bazel results');
+  assert.equal(evaluate(job.if, { github: { event_name: 'push' } }), 'true');
+  assert.equal(evaluate(job.if, { github: { event_name: 'workflow_run' } }), 'false');
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.equal(job['timeout-minutes'], 10);
+  assert.deepEqual(job.permissions, { actions: 'read', checks: 'write', contents: 'read', 'pull-requests': 'read' });
+  const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with.ref, '${{ github.sha }}');
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.match(checkout.with['sparse-checkout'], /\.config\/mise/);
+  const invalidate = job.steps.find((step) => step.run);
+  assert.equal(invalidate.run, 'mise run --skip-tools github:workflows:ci-bazel-result:invalidate');
+  assert.equal(invalidate.env.GH_TOKEN, '${{ github.token }}');
 });
 
 test('the original fork check stays read-only and the fork continuation only runs on full runs', () => {

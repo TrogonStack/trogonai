@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package trogonai.workflow_management.v1alpha1;
+
+// The authenticated principal determines the tenant for every operation.
+service WorkflowManagementService {
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse);
+  rpc DeleteWorkflow(DeleteWorkflowRequest) returns (DeleteWorkflowResponse);
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc ControlRun(ControlRunRequest) returns (ControlRunResponse);
+}
+
+message Workflow {
+  string name = 1;
+  string recipe = 2;
+  string revision = 3;
+  bool enabled = 4;
+}
+
+message Run {
+  string id = 1;
+  string workflow = 2;
+  string revision = 3;
+  string status = 4;
+  string output = 5;
+  string subject = 6;
+  string decision_revision = 7;
+  // UTC timestamp in RFC 3339 format.
+  string created_at = 8;
+  repeated Step steps = 9;
+  string error = 10;
+}
+
+message Step {
+  string key = 1;
+  string status = 2;
+  string output = 3;
+  string session_id = 4;
+}
+
+message ListWorkflowsRequest {}
+
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+}
+
+message SaveWorkflowRequest {
+  string name = 1;
+  string recipe = 2;
+  string expected_revision = 3;
+  bool enabled = 4;
+}
+
+message SaveWorkflowResponse {
+  Workflow workflow = 1;
+}
+
+message DeleteWorkflowRequest {
+  string name = 1;
+  string expected_revision = 2;
+}
+
+message DeleteWorkflowResponse {}
+
+message StartRunRequest {
+  string name = 1;
+  string revision = 2;
+  string request_id = 3;
+  string inputs_json = 4;
+}
+
+message StartRunResponse {
+  Run run = 1;
+}
+
+message ListRunsRequest {
+  // Leave empty to include runs for every workflow.
+  string workflow = 1;
+}
+
+message ListRunsResponse {
+  repeated Run runs = 1;
+}
+
+message GetRunRequest {
+  string id = 1;
+}
+
+message GetRunResponse {
+  Run run = 1;
+}
+
+message ControlRunRequest {
+  string id = 1;
+  // pause, resume, approve, reject, respond or publish.
+  string action = 2;
+  // The decision_revision of the run being acted on.
+  string revision = 3;
+  string value = 4;
+}
+
+message ControlRunResponse {
+  Run run = 1;
+}

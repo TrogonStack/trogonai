@@ -47,6 +47,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 | [Run the V8 and Wasm worker](../../how-to/sandbox/v8-wasm-worker.md) | Run JavaScript and Wasm guests in process |
 | [Run the Vercel Sandbox worker](../../how-to/sandbox/vercel-worker.md) | Run leases on Vercel Sandbox |
 | [Run the wasmCloud worker](../../how-to/sandbox/wasmcloud-worker.md) | Run Wasm guests on Cosmonic Desktop or a wash host |
+| [Run the wasmkernel worker](../../how-to/sandbox/wasmkernel-worker.md) | Run emulated Alpine Linux guests without KVM, root or a container engine |
 | [Run a sandbox on Agent Substrate v1](../../how-to/sandbox/run-a-substrate-sandbox.md) | Run leases through the Agent Substrate provider |
 | [Use native passthrough and region placement](../../how-to/sandbox/native-passthrough-and-regions.md) | Pass provider-specific options and pin leases to regions |
 

@@ -57,7 +57,7 @@ const existingPresets: readonly Preset[] = [
     values: {
       providerId: 'google-gemini',
       endpointKind: 'network',
-      baseUrl: 'https://generativelanguage.googleapis.com',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
       accessScope: ProviderAccessScope.MANAGED,
       models: [managedModel('gemini-2.0-flash')],
       protocols: [ProviderProtocol.GEMINI_GENERATE_CONTENT],
@@ -73,7 +73,7 @@ const existingPresets: readonly Preset[] = [
     key: 'bedrock',
     label: 'AWS Bedrock',
     values: {
-      providerId: 'aws-bedrock',
+      providerId: 'bedrock',
       endpointKind: 'network',
       baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com',
       accessScope: ProviderAccessScope.MANAGED,

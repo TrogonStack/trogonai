@@ -10,8 +10,16 @@ and SDK behavior across languages.
 ### Durable actor recovery
 
 The [mixed-language crash test](interop.md#durable-actors) verifies accepted
-calls, checkpoint recovery and FIFO across worker replacement using both
-transports and all four SDKs. Run it separately with `--actors-only`.
+calls, checkpoint recovery and FIFO across worker replacement. It also
+checks child wake-up, steering and queue inspection using both transports
+and all four SDKs. Run it separately with `--actors-only`.
+
+### [actor_state_ids.json](actor_state_ids.json)
+
+The TypeScript, Python and Elixir SDKs authenticate retained actor state
+with each vector's `stateId` and reject its `wrongId`. The vectors cover
+slashes in both parts of an actor address and literal percent escapes.
+See [payload protection](../docs/payload-protection.md).
 
 ### [object_fingerprints.json](object_fingerprints.json)
 

@@ -323,6 +323,9 @@ pub struct ToolExecutionResult {
     pub context_notices: Vec<String>,
     /// What to record about the command, when it was one.
     pub command_result_json: Option<String>,
+    /// What became of the command, for a call that ran one for a code-mode
+    /// program.
+    pub command_run: Option<trogonai_harness_contracts::CommandRun>,
     /// What a web search found.
     pub web_search_completion: Option<WebSearchCompletion>,
     /// What a web fetch found.
@@ -354,6 +357,9 @@ pub struct ToolExecutionResult {
     /// Calls a code-mode program made that were refused for what they asked,
     /// for the turn to hold against a repeat.
     pub script_refusals: Vec<crate::script_refusal::ScriptRefusal>,
+    /// What a code-mode program changed, for the turn to publish and to keep
+    /// when it is stopped.
+    pub script_changes: crate::script_run::ScriptChanges,
 }
 
 pub(crate) use crate::constants::CANCELLED_OUTPUT;
@@ -378,6 +384,7 @@ impl ToolExecutionResult {
             interactive_notice: None,
             context_notices: Vec::new(),
             command_result_json: None,
+            command_run: None,
             web_search_completion: None,
             web_fetch_completion: None,
             network_calls: Vec::new(),
@@ -393,6 +400,7 @@ impl ToolExecutionResult {
             command_replay_capture: None,
             model_content_kind: ModelContentKind::default(),
             script_refusals: Vec::new(),
+            script_changes: crate::script_run::ScriptChanges::default(),
         }
     }
 
@@ -504,12 +512,16 @@ pub struct NestedCallApprover<'a> {
     pub permission: &'a dyn crate::step_run::CallPermission,
     /// The live authority the outer call was admitted under, if any.
     pub authority: Option<&'a crate::runtime_deps::ResolvedLiveToolAuthority>,
+    /// What a call that changes a file is prepared and judged with, so it goes
+    /// through what a direct one does. Without it such a call is refused.
+    pub changes: Option<crate::change_admission::NestedChanges<'a>>,
 }
 
 impl std::fmt::Debug for NestedCallApprover<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NestedCallApprover")
             .field("live_authority", &self.authority.is_some())
+            .field("changes", &self.changes.is_some())
             .finish_non_exhaustive()
     }
 }

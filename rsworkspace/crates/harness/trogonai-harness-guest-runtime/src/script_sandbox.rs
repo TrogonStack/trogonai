@@ -43,6 +43,10 @@ impl ScriptSandbox for WitScriptSandbox {
 }
 
 /// A run paused on the host, waiting for the agent's answer.
+///
+/// Its deadline is the host's, and `script-runs` has no way to move it, so
+/// nothing is excused here. What the agent would excuse is time spent on
+/// commands, and a component has no process to run one in.
 struct WitPausedRun {
     run: wit::Run,
     cancel: CancelToken,

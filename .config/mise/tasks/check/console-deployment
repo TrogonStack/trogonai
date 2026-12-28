@@ -186,14 +186,14 @@ assert_manifest '
 ' "${work}/extras-rendered.yaml"
 assert_trusted_proxy "${work}/extras-rendered.yaml"
 
-assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
+assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "https")' "${work}/default.yaml"
 assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
 assert_manifest '
   select(.kind == "Ingress") | .spec | (
   .ingressClassName == "render-only" and
   .tls[0].secretName == "existing-console-ingress-tls" and .tls[0].hosts[0] == "console.example.invalid" and
   .rules[0].host == "console.example.invalid" and
-  .rules[0].http.paths[0].backend.service.port.name == "http")
+  .rules[0].http.paths[0].backend.service.port.name == "https")
 ' "${work}/default.yaml"
 if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' "${work}/default.yaml" >/dev/null 2>&1; then
   echo "The Console must consume existing credentials, without provisioning cluster access" >&2

@@ -461,12 +461,15 @@ already issued can finish after the local wait ends. Transport failures during
 the wait are remembered and do not end it early. Expiry raises
 `ResultWaitTimeoutError` with `promiseId`, `timeoutMs`, and `firstError`.
 
-Uses a hybrid strategy: a push notification via `promise.register_listener`
-races concurrently with polling every 500 ms. Polling is authoritative; a
-lost or missing push is not an error.
+The client reads immediately and races `promise.register_listener` against
+repeated reads. If a notification is lost, the next successful poll can
+observe completion. The default delay is 500 ms. A shorter delay increases
+engine reads while callers are waiting. Use an integer from 1 to 2,147,483,647
+milliseconds.
 
 ```ts
 interface ResultWaitOptions {
+  pollIntervalMs?: number;
   timeoutMs?: number; // caller-side budget, default 60_000
   signal?: AbortSignal; // local cancellation only
 }
@@ -802,7 +805,7 @@ never starts a request. The result is one of `startup`, `healthy`,
 `active`, or `closed` with `reason`. See
 [docs/readiness.md](readiness.md).
 
-### `worker.retryAttempt(taskId: string): number`
+### `worker.retryAttempt(taskId: string, origin?: string): number`
 
 Application failures charged to `taskId`. It is `0` on the first execution and
 increments only when an application failure is charged. Transport failures,
@@ -811,6 +814,11 @@ engine advertises `task.retry_accounting.v1`, the value is the retained
 run-wide count from the latest acquire reply; otherwise it is the worker-local
 count and a replacement worker starts at `0`. Read
 `worker.retryAccountingMode()` for the accounting mode.
+
+With [workflow origins](worker.md#workflow-origins), the worker uses the
+active delivery's origin inside a handler. Outside a handler it derives the
+origin from the root ID. For a scheduled task, pass the owning scoped
+client's origin explicitly, as in `worker.retryAttempt(taskId, scoped.origin)`.
 
 ### `worker.retryAccountingMode(): "run-wide" | "worker-local"`
 
@@ -927,19 +935,19 @@ Compatibility alias for `ctx.retryAttempt`, not a count of transport
 redeliveries or lease replacements. The determinism linter reports direct
 reads of both fields.
 
-### `ctx.with(options: { version?: string }): Context`
+### `ctx.with(options: { group?: string, version?: string }): Context`
 
-Returns a context view that writes `workflow:fn-version` on child calls made
-through it. The parent and derived view share sequence numbers. Use it with
-`step`, `beginStep`, `rpc`, and `detached`:
+Returns a context view sharing the parent's child sequence. A non-empty
+`group` changes the target of `rpc`, `beginRpc`, and `detached` calls. Both
+workers must use the same durable origin. An explicit `version` selects the
+deployment version for remote and local calls.
 
 ```ts
 const child = yield* ctx.with({ version: "v2" }).rpc("charge", orderId);
 ```
 
-Omitting `version` writes no tag, covered by
-`writes the version tag on every child start path through a derived context`
-and `omits the version tag on legacy child calls`.
+Omitting `version` uses the typed definition's version when present.
+Legacy calls omit the version tag.
 
 ### `*ctx.step(fn, ...args): Generator<RunEffect, T, unknown>`
 
@@ -952,7 +960,27 @@ result type come from the definition.
 
 ### `*ctx.beginStep(fn, ...args): Generator<BeginRunEffect, Future<T>, unknown>`
 
-Non-blocking fan-out. Returns a `Future<T>` immediately. Use with `yield*`.
+When the child starts in this attempt, `beginStep` returns a `Future<T>`.
+If the child fails, `yield* ctx.awaitFuture(future)` throws its error.
+
+If replay finds an already rejected child, the runtime throws the stored
+error into the generator while it is suspended at `yield* ctx.beginStep(...)`.
+That call never returns a future to join. Put both calls in the same `try`
+block to handle failures on either attempt.
+
+### `*ctx.beginRpc(fn, ...args): Generator<BeginRpcEffect, Future<T>, unknown>`
+
+Dispatches a remote child and returns its future. Accepts a name, function
+or typed definition with its input. A definition preserves the output type.
+On replay, a stored rejection throws at `yield* ctx.beginRpc(...)`, even
+when the parent never joins the future.
+
+### `*ctx.awaitFuture(future: Future<T>): Generator<AwaitFutureEffect, T, unknown>`
+
+Joins a local or remote future created in the current generator attempt.
+If a local child fails during this attempt, the join throws its error.
+A pending durable child suspends the task for replay.
+See [remote fan-out](workflows.md#dispatch-remote-children-before-joining).
 
 ### `*ctx.rpc(fn, ...args): Generator<RpcEffect, T, unknown>`
 
@@ -1737,6 +1765,8 @@ Exported for custom engine extensions. See `src/coroutine.ts`.
 - `Effect`: discriminated union of all effects
 - `RunEffect`: `ctx.step()` effect (kind `"run"`)
 - `RpcEffect`: `ctx.rpc()` effect
+- `BeginRpcEffect`: `ctx.beginRpc()` effect
+- `AwaitFutureEffect`: `ctx.awaitFuture()` effect
 - `SleepEffect`: `ctx.sleep()` effect
 - `DetachedEffect`: `ctx.detached()` effect
 - `VersionEffect`: `ctx.version()` effect
@@ -1771,21 +1801,15 @@ Internal sentinel; rarely used directly.
 
 ### `Future<T>`
 
-> Note: `Future<T>` is defined in `src/coroutine.ts` but is **not** re-exported
-> from the package index. It is the runtime type returned by `ctx.beginStep()`.
-> Let TypeScript infer its type from `yield* ctx.beginStep()`; the package does
-> not expose the internal class through a deep import.
+The package exports `Future`. Obtain a future from `ctx.beginStep()` or
+`ctx.beginRpc()` and join with `yield* ctx.awaitFuture(future)`. The
+`id` field names the durable child. The native `promise` is local to one
+attempt and can remain pending when the generator suspends.
 
-```ts
-class Future<T> {
-  readonly kind: "future";
-  readonly id: string;        // deterministic child promise ID
-  readonly promise: Promise<T>; // resolves when the child settles
-}
-```
+### `isNotFound(error: unknown): boolean`
 
-Returned by `ctx.beginStep()`. The generator receives this immediately without
-waiting for the child to complete.
+Returns true for an engine 404 on the error or its response envelope.
+Unrecognized replies and transport failures return false.
 
 ## Determinism lint (`@durable-nats/sdk/lint`)
 

@@ -12,6 +12,8 @@ use trogon_session_plan::{
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
 
+use super::super::ProviderProtocol;
+
 fn digest(bytes: &[u8]) -> agent::Digest {
     agent::Digest {
         algorithm: "sha256".into(),
@@ -35,20 +37,39 @@ fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
     }
 }
 
-pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
-    let name = if model == super::bedrock::MODEL {
-        "converse"
-    } else if model.starts_with("claude-") {
-        "messages"
-    } else {
-        "responses"
-    };
+fn named_driver(name: &str) -> plan::ModelDriverRef {
     plan::ModelDriverRef {
         driver_id: Some(name.into()),
         version: Some("1".into()),
         definition_digest: digest(name.as_bytes()).into(),
         translation_contract: contract("fixture.Translation").into(),
     }
+}
+
+/// The driver for a personal route, whose model family selects the protocol.
+pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
+    named_driver(if model.starts_with("claude-") {
+        "messages"
+    } else {
+        "responses"
+    })
+}
+
+/// A model ID alone does not name the API, so the route's protocol does.
+pub(super) fn driver_name(protocol: ProviderProtocol) -> &'static str {
+    match protocol {
+        ProviderProtocol::OpenaiResponses => "responses",
+        ProviderProtocol::OpenaiChatCompletions => "chat-completions",
+        ProviderProtocol::AnthropicMessages => "messages",
+        ProviderProtocol::GeminiGenerateContent => "generate-content",
+        ProviderProtocol::BedrockConverse => "converse",
+        ProviderProtocol::BedrockModelInvoke => "invoke-model",
+        other => panic!("no reviewed driver for {other:?}"),
+    }
+}
+
+pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDriverRef {
+    named_driver(driver_name(route.protocol.and_then(|value| value.as_known()).unwrap()))
 }
 
 pub(super) fn managed(
@@ -68,7 +89,7 @@ pub(super) fn managed(
     route.contract_version = Some(1);
     route.contract = contract(plan::ResolvedModelRoute::FULL_NAME).into();
     route.model_selection_digest = settings.configuration_digest.clone();
-    route.driver = driver(&route.provider_model.value).into();
+    route.driver = route_driver(&route).into();
 
     let implementation: agent::AgentImplementation = serde_json::from_value(json!({
         "registeredExtension":{"extensionId":"runtime","version":"1"},

@@ -11,10 +11,14 @@ mod cloning_tests;
 #[path = "sdk/comments.rs"]
 mod comments_tests;
 use board_runtime::test_support as common;
+#[path = "sdk/agents.rs"]
+mod agents_tests;
 #[path = "sdk/configured_identity.rs"]
 mod configured_identity_tests;
 #[path = "sdk/configured_projects.rs"]
 mod configured_projects_tests;
+#[path = "sdk/connect_nats.rs"]
+mod connect_nats_tests;
 #[path = "sdk/connector_sources.rs"]
 mod connector_sources_tests;
 #[path = "sdk/connector_sync_access.rs"]
@@ -59,6 +63,8 @@ mod slack_sdk_tests;
 mod source_import_tests;
 #[path = "sdk/suggestions.rs"]
 mod suggestions_tests;
+#[path = "sdk/task_lists.rs"]
+mod task_lists_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
 #[path = "sdk/triage.rs"]
@@ -194,7 +200,9 @@ impl Authority for TestAuthority {
         let project_environment = ["preview", "production"]
             .into_iter()
             .find(|env| token == self.project_credential(env));
-        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer) || profile.is_some() {
+        if (!is_owner && !is_machine && project_environment.is_none() && token != self.observer)
+            || (profile.is_some() && !is_machine)
+        {
             return Err(ConnectError::new(
                 ErrorCode::Unauthenticated,
                 "test principal unavailable",
@@ -225,7 +233,7 @@ impl Authority for TestAuthority {
             profile_details: None,
             credential_until: None,
             can_create_board: is_owner,
-            profile: None,
+            profile: profile.map(str::to_owned),
         })
     }
 }
@@ -446,8 +454,8 @@ async fn check_stream_transports(
     after: &str,
     expected: &str,
 ) {
+    const TAIL: &str = "trogonai.board.v1alpha1.Tail";
     let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Authorization", format!("Bearer {bearer}").as_str());
     headers.insert("Content-Type", grpc_nats_micro::ContentType::Protobuf.header_value());
     let request = api::TailRequest {
         board_id: board.into(),
@@ -458,22 +466,31 @@ async fn check_stream_transports(
         }),
         ..Default::default()
     };
+    let payload: bytes::Bytes = request.encode_to_vec().into();
+    let denied = nats
+        .request_with_headers(TAIL, headers.clone(), payload.clone())
+        .await
+        .unwrap();
+    let error = denied.headers.unwrap();
+    assert_eq!(error.get("Nats-Service-Error-Code").unwrap().as_str(), "16");
+    assert_eq!(error.get("Board-Stream-End").unwrap().as_str(), "true");
+    assert!(error.get("grpc-status").is_none());
+
+    headers.insert("Authorization", format!("Bearer {bearer}").as_str());
     let inbox = nats.new_inbox();
     let mut replies = nats.subscribe(inbox.clone()).await.unwrap();
-    nats.publish_with_reply_and_headers(
-        "trogonai.board.v1alpha1.Tail",
-        inbox,
-        headers,
-        request.encode_to_vec().into(),
-    )
-    .await
-    .unwrap();
+    nats.publish_with_reply_and_headers(TAIL, inbox, headers, payload)
+        .await
+        .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(10), replies.next())
         .await
         .unwrap()
         .unwrap();
     let received = api::Event::decode_from_slice(&message.payload).unwrap();
     assert_eq!(received.cursor, expected);
+    let item = message.headers.unwrap();
+    assert!(item.get("Board-Stream-End").is_none());
+    assert!(item.get("grpc-status").is_none());
 
     let mut response = reqwest::Client::new()
         .post(format!("{endpoint}/v1alpha1/boards/{board}/events:tail"))
@@ -492,6 +509,21 @@ async fn check_stream_transports(
     }
     let received: api::Event = serde_json::from_slice(line.split(|b| *b == b'\n').next().unwrap()).unwrap();
     assert_eq!(received.cursor, expected);
+    drop(response);
+
+    // Advance to the Tail deadline, then use real time for the NATS reply.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    let end = tokio::time::timeout(Duration::from_secs(10), replies.next())
+        .await
+        .expect("Tail did not send its final reply")
+        .expect("Tail inbox closed before completion");
+    assert!(end.payload.is_empty());
+    let success = end.headers.unwrap();
+    assert_eq!(success.get("Board-Stream-End").unwrap().as_str(), "true");
+    assert_eq!(success.get("grpc-status").unwrap().as_str(), "0");
+    assert!(success.get("Nats-Service-Error-Code").is_none());
 }
 
 async fn assert_schema_and_rest(

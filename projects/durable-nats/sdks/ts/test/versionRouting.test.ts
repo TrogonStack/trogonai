@@ -12,6 +12,7 @@ import {
   NatsNetwork,
   versionedQueueGroup,
   versionedWorkerSubject,
+  workerSubject,
   type Network,
   type NetworkRequestOptions,
   type NetworkSubscribeOptions,
@@ -42,10 +43,10 @@ class RecordingNetwork implements Network {
 
   async send<D, R>(
     env: RequestEnvelope<D>,
-    options?: NetworkRequestOptions,
+    _options?: NetworkRequestOptions,
   ): Promise<ResponseEnvelope<R>> {
     this.sent.push(env as RequestEnvelope);
-    return this.inner.send<D, R>(env, options);
+    return this.inner.send<D, R>(env);
   }
 
   async subscribe(
@@ -73,12 +74,7 @@ class RecordingNetwork implements Network {
   }
 }
 
-async function createReleasedTask(
-  network: Network,
-  id: string,
-  functionName: string,
-  group: string,
-): Promise<void> {
+function createTask(network: Network, id: string, tags: Record<string, string>) {
   const action = {
     kind: "promise.create",
     head: HEAD,
@@ -86,13 +82,27 @@ async function createReleasedTask(
       id,
       timeoutAt: Date.now() + 60_000,
       param: defaultCodec.encode([]),
-      tags: { "workflow:fn": functionName, "workflow:target": `workers.${group}` },
+      tags,
     },
   };
-  const response = await network.send<unknown, { task: { version: number } }>({
+  return network.send<unknown, { task: { version: number } }>({
     kind: "task.create",
     head: HEAD,
     data: { pid: "pid", ttl: 30_000, action },
+  });
+}
+
+async function createReleasedTask(
+  network: Network,
+  id: string,
+  functionName: string,
+  target: string,
+  version?: string,
+): Promise<void> {
+  const response = await createTask(network, id, {
+    "workflow:fn": functionName,
+    "workflow:target": target,
+    ...(version !== undefined ? { "workflow:fn-version": version } : {}),
   });
   await network.send({
     kind: "task.release",
@@ -331,10 +341,10 @@ describe("function version subscriptions and declaration", () => {
     const network = new RecordingNetwork();
     network.send = async <D, R>(
       env: RequestEnvelope<D>,
-      options?: NetworkRequestOptions,
+      _options?: NetworkRequestOptions,
     ): Promise<ResponseEnvelope<R>> => {
       if (env.kind === "worker.announce") throw new Error("announce unavailable");
-      return network.inner.send<D, R>(env, options);
+      return network.inner.send<D, R>(env);
     };
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
@@ -478,6 +488,204 @@ describe("version mismatch is not mine", () => {
   });
 });
 
+describe("local versioned delivery", () => {
+  it("requires the declared function and version before creating the first lease", async () => {
+    const network = new LocalNetwork();
+    const id = "first-claim";
+    const acquire = (declaration?: { function: string; version: string }[]) => network.send({
+      kind: "task.acquire", head: HEAD,
+      data: { id, pid: "worker", version: 0, ttl: 30_000, ...(declaration && { declaration }) },
+    });
+    try {
+      await network.send({
+        kind: "promise.create", head: HEAD,
+        data: {
+          id, timeoutAt: Date.now() + 60_000,
+          tags: { "workflow:target": "workers.orders", "workflow:fn": "work", "workflow:fn-version": "v2" },
+        },
+      });
+      await expect(acquire()).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([])).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([{ function: "other", version: "v2" }])).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([{ function: "work", version: "v1" }])).rejects.toSatisfy(isVersionMismatch);
+      await expect(network.send({ kind: "task.get", head: HEAD, data: { id } })).rejects.toMatchObject({ status: 404 });
+      await expect(acquire([{ function: "work", version: "v2" }])).resolves.toMatchObject({
+        data: { task: { state: "acquired", version: 1, attempt: 1 } },
+      });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it.each([undefined, "v2"])("runs inline compensation for registration %s", async (version) => {
+    const client = Client.local();
+    const send = vi.spyOn(LocalNetwork.prototype, "send");
+    const undo = vi.fn();
+    const id = "compensate";
+    try {
+      client.register("work", function* (ctx: Context) {
+        yield* ctx.step(() => "reserved");
+        return yield* ctx.compensate([
+          { actionKey: "release", targetChildId: `${id}.0`, run: undo },
+        ], { failure: new Error("charge failed") });
+      }, version === undefined ? {} : { version });
+      await client.workflows.start(id, "work", [], { version });
+      await vi.waitFor(async () => expect((await client.getCompensation(id)).record.outcome).toBe("completed"));
+      expect(undo).toHaveBeenCalledOnce();
+      const claim = send.mock.calls.find(([env]) => env.kind === "task.acquire")?.[0];
+      expect(claim).toBeDefined();
+      const data = claim?.data as { declaration?: unknown };
+      expect(data.declaration).toEqual(version === undefined ? undefined : [{ function: "work", version }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("leaves a pending versioned run for the matching inline handler", async () => {
+    const client = Client.local();
+    const wrong = vi.fn(() => "wrong");
+    try {
+      client.register("work", wrong, { version: "v1" });
+      client.register("work", () => "correct", { version: "v2" });
+      await client.promises.create("existing", {
+        timeoutAt: Date.now() + 60_000,
+        tags: { "workflow:target": "workers.local", "workflow:fn": "work", "workflow:fn-version": "v2" },
+      });
+      const handle = await client.workflows.start("existing", "work", [], { version: "v1" });
+      await client.workflows.start("existing", "work", [], { version: "v2" });
+      await expect(handle.result()).resolves.toBe("correct");
+      expect(wrong).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rotates released tasks between matching replicas on plain and NATS worker targets", async () => {
+    const network = new RecordingNetwork();
+    const group = "orders/eu";
+    const target = workerSubject(group);
+    const runs: string[] = [];
+    const legacy = Worker.createLocal(network, group, "legacy");
+    legacy.register("work", () => runs.push("legacy"));
+    const collision = Worker.createLocal(network, `${group}.v2`, "collision");
+    collision.register("work", () => runs.push("collision"));
+    const other = Worker.createLocal(network, group, "other");
+    other.register("other", () => runs.push("other"), { version: "v2" });
+    const replicas = ["one", "two"].map((pid) => {
+      const worker = Worker.createLocal(network, group, pid);
+      worker.register("work", () => runs.push(pid), { version: "v2" });
+      return worker;
+    });
+    const workers = [legacy, collision, other, ...replicas];
+    try {
+      for (const worker of workers) await worker.start();
+      await createReleasedTask(network, "first", "work", target, "v2");
+      await createReleasedTask(network, "second", "work", `nats://${target}`, "v2");
+      await vi.waitFor(() => expect(runs).toEqual(["one", "two"]));
+      const acquires = network.sent.filter((env) => env.kind === "task.acquire");
+      expect(acquires.map((env) => (env.data as { pid: string }).pid).sort())
+        .toEqual(["collision", "collision", "one", "other", "other", "two"]);
+    } finally {
+      await Promise.all(workers.map((worker) => worker.stop()));
+    }
+  });
+
+  it("refuses mismatched declarations without advancing the lease", async () => {
+    const network = new LocalNetwork();
+    const acquire = (fn?: string, version?: string) => network.send({
+      kind: "task.acquire",
+      head: HEAD,
+      data: {
+        id: "versioned", version: 1, pid: "replica", ttl: 30_000,
+        ...(fn ? { declaration: [{ function: fn, version }] } : {}),
+      },
+    });
+    try {
+      await createReleasedTask(network, "versioned", "work", "workers.orders", "v2");
+      await expect(acquire()).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("other", "v2")).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("work", "v1")).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("work", "v2")).resolves.toMatchObject({
+        data: { task: { state: "acquired", version: 2 } },
+      });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it("requires matching task.create action tags before re-acquiring a versioned task", async () => {
+    const network = new LocalNetwork();
+    const id = "reacquire";
+    const target = "workers.orders";
+    const read = async () => (await network.send({ kind: "task.get", head: HEAD, data: { id } })).data;
+    try {
+      await createReleasedTask(network, id, "work", target, "v2");
+      const pending = await read();
+      for (const tags of [
+        { "workflow:fn": "work" },
+        { "workflow:fn-version": "v2" },
+        { "workflow:fn": "work", "workflow:fn-version": "v1" },
+        { "workflow:fn": "other", "workflow:fn-version": "v2" },
+      ]) {
+        await expect(createTask(network, id, { "workflow:target": target, ...tags })).rejects.toMatchObject({
+          status: 409,
+          response: { data: { code: "version_mismatch", reason: "version_mismatch", function: "work", version: "v2" } },
+        });
+        expect(await read()).toEqual(pending);
+      }
+      await expect(createTask(network, id, {
+        "workflow:target": target, "workflow:fn": "work", "workflow:fn-version": "v2",
+      })).resolves.toMatchObject({ data: { task: { state: "acquired", version: 2, attempt: 2 } } });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it("checks task.create against a versioned promise before its first local lease", async () => {
+    const network = new LocalNetwork();
+    const id = "first-lease";
+    const tags = { "workflow:target": "workers.orders", "workflow:fn": "work", "workflow:fn-version": "v2" };
+    try {
+      await network.send({
+        kind: "promise.create", head: HEAD, data: { id, timeoutAt: Date.now() + 60_000, tags },
+      });
+      await expect(createTask(network, id, { ...tags, "workflow:fn-version": "v1" }))
+        .rejects.toSatisfy(isVersionMismatch);
+      await expect(createTask(network, id, tags)).resolves.toMatchObject({
+        data: { task: { state: "acquired", version: 1, attempt: 1 } },
+      });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it("allows versioned task.create actions to re-acquire legacy tasks", async () => {
+    const network = new LocalNetwork();
+    try {
+      await createReleasedTask(network, "legacy", "work", "workers.orders");
+      await expect(createTask(network, "legacy", {
+        "workflow:target": "workers.orders", "workflow:fn": "work", "workflow:fn-version": "v2",
+      })).resolves.toMatchObject({ data: { task: { state: "acquired", version: 2 } } });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it("preserves non-worker targets and malformed version tokens", async () => {
+    const network = new LocalNetwork();
+    const receive = vi.fn();
+    try {
+      await network.subscribe("custom.orders", receive);
+      await network.subscribe("workers.orders", receive);
+      await createReleasedTask(network, "custom", "work", "custom.orders", "v2");
+      await createReleasedTask(network, "invalid", "work", "workers.orders", "bad.token");
+      expect(receive).toHaveBeenCalledTimes(2);
+    } finally {
+      await network.close();
+    }
+  });
+});
+
 describe("duplicate delivery across subscriptions", () => {
   it("executes at most once per task id and lease version", async () => {
     const network = new RecordingNetwork();
@@ -492,7 +700,7 @@ describe("duplicate delivery across subscriptions", () => {
       target.register("work", handler, { version: "v1" });
     });
     await worker.start();
-    await createReleasedTask(network, "dup", "work", "dedup-version");
+    await createReleasedTask(network, "dup", "work", "workers.dedup-version");
 
     network.publish("workers.dedup-version", executeMessage("dup", 1));
     network.publish("workers.dedup-version.v1", executeMessage("dup", 1));
@@ -709,8 +917,8 @@ describe("function version child tags", () => {
     const ctx = context();
     const first = yielded(ctx.with({ version: "v2" }).rpc("a"));
     const second = yielded(ctx.with({ version: "v1" }).rpc("b"));
-    expect(first.id).toBe("root.0");
-    expect(second.id).toBe("root.1");
+    expect(first).toMatchObject({ id: "root.0" });
+    expect(second).toMatchObject({ id: "root.1" });
   });
 
   it("rejects an invalid version on a child call", () => {

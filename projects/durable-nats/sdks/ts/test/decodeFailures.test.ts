@@ -79,9 +79,6 @@ class AdmissionNetwork implements Network {
       }
     } else if (env.kind === "promise.settle" || env.kind === "task.heartbeat") {
       data = {};
-    } else if (env.kind === "task.create" && this.suspendPreload !== undefined) {
-      // A remote call reissues its create on every replay; the child already exists.
-      throw Object.assign(new Error("already exists"), { response: { head: { status: 409 } } });
     } else if (env.kind === "task.suspend" && this.suspendPreload !== undefined) {
       const preload = this.suspendPreload;
       return { kind: env.kind, head: { corrId: "", status: 300, version: "2026-04-01" }, data: { preload } as R };

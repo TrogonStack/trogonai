@@ -165,7 +165,7 @@ impl ConnectNetwork {
         }
 
         let timeout = self.request_timeout;
-        let (http_status, resp_body) = tokio::time::timeout(timeout, async {
+        let (http_status, mut resp_body) = tokio::time::timeout(timeout, async {
             let mut headers = reqwest::header::HeaderMap::new();
             inject(|name, value| {
                 if let Ok(value) = reqwest::header::HeaderValue::from_str(value) {
@@ -240,6 +240,20 @@ impl ConnectNetwork {
             validate_connect_error(&resp_body, http_status)?;
         }
 
+        // Protobuf JSON omits empty repeated fields. Only restore the
+        // collection promised by the requested actor operation.
+        if http_status == 200 && kind == "object.invoke" {
+            let collection = match body["action"].as_str() {
+                Some("inspect") => Some("entries"),
+                Some("readsteering") => Some("instructions"),
+                _ => None,
+            };
+            if let (Some(field), Some(object)) = (collection, resp_body.as_object_mut()) {
+                object
+                    .entry(field)
+                    .or_insert_with(|| Json::Array(Vec::new()));
+            }
+        }
         let envelope = reconstruct_response(&kind, &corr_id, http_status, resp_body);
         Ok(serde_json::to_string(&envelope)?)
     }
@@ -805,9 +819,29 @@ pub fn reconstruct_response(kind: &str, corr_id: &str, http_status: i32, body: J
     })
 }
 
+fn is_gone_error(body: &Json, http_status: i32) -> bool {
+    http_status == 400
+        && body["code"] == "failed_precondition"
+        && body["details"].as_array().is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail["value"] == ""
+                    && matches!(
+                        detail["type"].as_str(),
+                        Some(
+                            "durable_nats.v1.GoneErrorDetail"
+                                | "type.googleapis.com/durable_nats.v1.GoneErrorDetail"
+                        )
+                    )
+            })
+        })
+}
+
 /// Map a Connect-RPC JSON error body `{"code":"...","message":"..."}` to an
 /// internal status integer.
 fn connect_error_code_to_status(body: &Json, http_status: i32) -> i32 {
+    if is_gone_error(body, http_status) {
+        return 410;
+    }
     match body["code"].as_str().unwrap_or("") {
         "invalid_argument" => 400,
         "not_found" => 404,
@@ -1182,6 +1216,9 @@ fn connect_code_http_status(code: &str) -> Option<i32> {
 /// Reject a Connect error whose code is unknown to this SDK revision or whose
 /// HTTP status disagrees with the documented code mapping.
 fn validate_connect_error(body: &Json, http_status: i32) -> Result<()> {
+    if is_gone_error(body, http_status) {
+        return Ok(());
+    }
     let code = body["code"].as_str().unwrap_or("");
     let Some(expected) = connect_code_http_status(code) else {
         return Err(malformed_reply(format!(
@@ -2154,6 +2191,24 @@ mod tests {
         let env = reconstruct_response("promise.get", "corr-2", 404, body);
         assert_eq!(env["head"]["status"], 404);
         assert_eq!(env["data"], "not found");
+    }
+
+    #[test]
+    fn connect_gone_detail_restores_410_on_http_400() {
+        let mut body = serde_json::json!({
+            "code": "failed_precondition",
+            "message": "opaque",
+            "details": [{"type": "durable_nats.v1.GoneErrorDetail", "value": ""}],
+        });
+        validate_connect_error(&body, 400).expect("Connect failed_precondition is HTTP 400");
+        let env = reconstruct_response("promise.get", "c", 400, body.clone());
+        assert_eq!(env["head"]["status"], 410);
+        assert_eq!(env["data"], "opaque");
+
+        body["details"][0]["value"] = serde_json::json!("bad");
+        assert!(validate_connect_error(&body, 400).is_err());
+        let env = reconstruct_response("promise.get", "c", 400, body);
+        assert_eq!(env["head"]["status"], 422);
     }
 
     #[test]

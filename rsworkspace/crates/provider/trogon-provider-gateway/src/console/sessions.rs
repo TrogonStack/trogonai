@@ -67,7 +67,7 @@ pub(super) struct Login {
     pub(super) cookie: HeaderValue,
     pub(super) state: String,
     pub(super) nonce: String,
-    pub(super) challenge: String,
+    pub(super) verifier: String,
 }
 
 pub(super) struct Pending {
@@ -203,7 +203,7 @@ impl Sessions {
             cookie,
             state: random_value()?,
             nonce: random_value()?,
-            challenge: URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+            verifier: verifier.clone(),
         };
         let mut entries = self.lock()?;
         browser.revoke(&mut entries);

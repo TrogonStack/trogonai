@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check durable-nats lifecycle, history and outbox models and replay the stale read"
+#MISE description="Check durable-nats lifecycle, history, outbox, conflict and handoff models and replay the stale read"
 set -euo pipefail
 
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -42,8 +42,7 @@ check() {
   elif [[ $name == Mutant_* ]]; then
     local rule=$expected
     if [[ $expected == liveness ]]; then
-      rule=Drains
-      grep -Fxq "PROPERTY $rule" "$cfg"
+      rule=$(sed -n 's/^PROPERTY //p' "$cfg")
     fi
     if ! grep -Fxq "$rule" "$run/$module.rules"; then
       echo "Missing $rule in the passing $module configuration" >&2
@@ -96,6 +95,16 @@ check Mutant_Forget NoLostIntent
 check Mutant_Strand liveness
 check Witness_Duplicate NoDuplicateAfterLoss
 check Witness_AckLoss NoRecoveryAfterAckLoss
+check Replicated pass
+check Mutant_UnknownCode ConflictNeverFailsRequest
+check Mutant_StrandedClear ConflictNeverStrandsOutbox
+check Mutant_Unconditional EveryCommitExtendsHead
+check Witness_InFlight NoInFlightRecovery
+check Child pass
+check Mutant_CallerLease HolderRunsChild
+check Mutant_IdleLease ExpiryNeedsCrash
+check Mutant_Unoffered liveness
+check Witness_Rescue NoRescue
 
 cd "$root/projects/durable-nats"
 mise exec protoc@36.2 -- cargo test --locked --test tlc_history_test

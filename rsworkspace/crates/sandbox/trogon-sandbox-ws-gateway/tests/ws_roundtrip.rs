@@ -19,16 +19,17 @@ fn digest(fill: &str) -> String {
 #[tokio::test]
 async fn explicit_providers_are_discovered_with_their_isolation_tiers() -> TestResult {
     let capabilities = CapabilityRegistry::new().snapshot().await;
-    for (kind, tier) in [
-        (ProviderKind::Celesto, IsolationTier::MicroVm),
-        (ProviderKind::Virtax, IsolationTier::FullVm),
+    for (kind, tiers) in [
+        (ProviderKind::Celesto, &[IsolationTier::MicroVm][..]),
+        (ProviderKind::Virtax, &[IsolationTier::FullVm][..]),
+        (ProviderKind::Wasmkernel, &[][..]),
     ] {
         let entry = capabilities
             .providers
             .iter()
             .find(|entry| entry.kind == kind)
             .ok_or_else(|| format!("{kind:?} missing from gateway discovery"))?;
-        assert_eq!(entry.isolation_tiers, vec![tier]);
+        assert_eq!(entry.isolation_tiers, tiers);
     }
     Ok(())
 }

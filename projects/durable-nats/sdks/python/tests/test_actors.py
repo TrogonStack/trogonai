@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -20,12 +22,14 @@ from durable_nats_sdk import (
     ObjectHandle,
     ObjectTurnBusyError,
     ObjectTurnLostError,
+    PayloadProtection,
 )
+from durable_nats_sdk.codec import JsonCodec, ProtectedCodec
 from durable_nats_sdk.connect_network import _build_http_body, _reconstruct_response
-from durable_nats_sdk.errors import PayloadTooLargeError
+from durable_nats_sdk.errors import AuthenticationFailed, PayloadTooLargeError
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
 from durable_nats_sdk.network import MalformedReplyError, ServerError
-from durable_nats_sdk.wire import Envelope, Head
+from durable_nats_sdk.wire import Envelope, Head, Value
 from tests._timeouts import HANG_DEADLINE
 
 
@@ -124,6 +128,37 @@ async def test_worker_dispatch_preserves_fifo_during_checkpoint_retry() -> None:
         2,
     )
     assert (await worker.run_once()).result == 7
+
+
+async def test_clear_message_retries_preserve_legacy_json_key_order() -> None:
+    network = LocalNetwork()
+    sender = ActorClient(network, "counter")
+    await sender.submit("a", "run", None, invocation_id="job")
+    target = {"messageId": "m1", "targetName": "receiver", "targetKey": "b"}
+    # The earlier SDK persisted {"z":1,"a":2} in insertion order.
+    await _send(
+        network, "send", key="a", invocationId="job", **target,
+        payload={"data": "eyJ6IjoxLCJhIjoyfQ"},
+    )
+    payload = {"z": 1, "a": 2}
+    address = {"message_id": "m1", "target_name": "receiver", "target_key": "b"}
+    await sender.send("a", "job", **address, payload=payload)
+    with pytest.raises(ServerError) as conflict:
+        await sender.send("a", "job", **address, payload={"z": 1, "a": 3})
+    assert conflict.value.status == 409
+
+    async def retry(ctx, _value):
+        await ctx.send(**address, payload=payload)
+        await ctx.checkpoint("sent", messages=[{**target, "payload": payload}])
+        return "done"
+
+    worker = ActorWorker(network, "counter", 0)
+    worker.register("run", retry)
+    assert (await worker.run_once()).status == "succeeded"
+    receiver = ActorWorker(network, "receiver", 0)
+    receiver.register("message", lambda ctx, value: value)
+    assert (await receiver.run_once()).result == payload
+    assert await receiver.run_once() is None
 
 
 async def test_local_actor_messages_dispatch_to_recipient_and_deduplicate() -> None:
@@ -430,8 +465,7 @@ async def test_connect_preserves_invocation_status_and_rejects_invalid_record() 
 
 async def test_worker_registration_and_validation() -> None:
     network = LocalNetwork()
-    with pytest.raises(ValueError, match="protection"):
-        ActorClient(network, "counter", codec=Mock(protected=True))
+    ActorClient(network, "counter", codec=Mock(protected=True))
     with pytest.raises(ValueError, match="lease_ms"):
         ActorWorker(network, "counter", 0, lease_ms=999)
     with pytest.raises(ValueError, match="max_attempts"):
@@ -446,6 +480,149 @@ async def test_worker_registration_and_validation() -> None:
         worker.register("add", _add)
     with pytest.raises(ValueError, match="poll_interval"):
         await worker.run(poll_interval=0)
+
+
+def _actor_codecs() -> tuple[ProtectedCodec, ProtectedCodec]:
+    def config(current: str, rotated: bool = False) -> PayloadProtection:
+        keys: dict[str, dict[str, object]] = {
+            "k1": {"encryption_key": bytes([1]) * 32, "fingerprint_key": bytes([2]) * 32}
+        }
+        if rotated:
+            keys["k1"]["read_only"] = True
+            keys["k2"] = {"encryption_key": bytes([3]) * 32, "fingerprint_key": bytes([4]) * 32}
+        return PayloadProtection.from_mapping({"origins": {"actors": {"current": current, "keys": keys}}})
+
+    return ProtectedCodec("actors", config("k1")), ProtectedCodec("actors", config("k2", True))
+
+
+@pytest.mark.parametrize(
+    "vector",
+    json.loads(
+        (Path(__file__).resolve().parents[3] / "conformance" / "actor_state_ids.json").read_text()
+    ),
+)
+async def test_protected_actor_state_binding(vector: dict[str, str]) -> None:
+    network = LocalNetwork()
+    old, rotated = _actor_codecs()
+    name, key = vector["name"], vector["key"]
+    actor = ActorClient(network, name, codec=old)
+    worker = ActorWorker(network, name, 0, codec=old)
+    worker.register("add", _add)
+    await actor.submit(key, "add", 2, invocation_id="one")
+    assert (await worker.run_once()).result == 2
+    await actor.submit(key, "add", 3, invocation_id="two")
+    claim = await _send(network, "claim", name=name, method="add", leaseMs=1000)
+    state = Value.model_validate(claim["state"])
+    assert rotated.decode(state, promise_id=vector["stateId"], field="value") == 2
+    with pytest.raises(AuthenticationFailed):
+        rotated.decode(state, promise_id=vector["wrongId"], field="value")
+
+
+async def test_protected_actor_payloads_survive_key_rotation() -> None:
+    network = LocalNetwork()
+    old, rotated = _actor_codecs()
+    actor = ActorClient(network, "counter", codec=old)
+    worker = ActorWorker(network, "counter", 0, codec=old)
+
+    async def add(ctx: ActorContext[int], value: int) -> int:
+        ctx.state += value
+        await ctx.checkpoint(value)
+        return ctx.state
+
+    worker.register("add", add)
+    await actor.submit("a", "add", 2, invocation_id="one")
+    assert (await worker.run_once()).result == 2
+
+    rotated_actor = ActorClient(network, "counter", codec=rotated)
+    assert (await rotated_actor.get("a", "one")).result == 2
+    await rotated_actor.submit("a", "add", 3, invocation_id="two")
+    rotated_worker = ActorWorker(network, "counter", 0, codec=rotated)
+    rotated_worker.register("add", lambda ctx, value: ctx.state + value)
+    assert (await rotated_worker.run_once()).result == 5
+
+
+async def test_protected_actor_retries_across_rotation_and_recipient_delivery() -> None:
+    network = LocalNetwork()
+    old, rotated = _actor_codecs()
+    sender = ActorClient(network, "sender", codec=old)
+    replacement = ActorClient(network, "sender", codec=rotated)
+    first = await sender.submit("a", "run", {"z": 1, "a": None}, invocation_id="job")
+    assert await replacement.submit("a", "run", {"a": None, "z": 1}, invocation_id="job") == first
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "run", {"z": 2}, invocation_id="job")
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "other", first.input, invocation_id="job")
+    with pytest.raises(ActorInvocationConflictError):
+        await replacement.submit("a", "run", first.input, invocation_id="job", max_attempts=2)
+
+    message = dict(message_id="m1", target_name="receiver", target_key="b", payload=None)
+    await sender.send("a", "job", **message)
+    await replacement.send("a", "job", **message)
+    with pytest.raises(ServerError) as changed:
+        await replacement.send("a", "job", **{**message, "payload": False})
+    assert changed.value.status == 409
+    with pytest.raises(ServerError) as moved:
+        await replacement.send("a", "job", **{**message, "target_key": "other"})
+    assert moved.value.status == 409
+    await replacement.submit("other", "run", None, invocation_id="job")
+    with pytest.raises(ServerError) as different_sender:
+        await replacement.send("other", "job", **message)
+    assert different_sender.value.status == 409
+    await replacement.cancel("other", "job")
+
+    async def handle(ctx, _value):
+        await ctx.send(message_id="m2", target_name="receiver", target_key="b", payload=2)
+        if ctx.attempt == 1:
+            raise RuntimeError("restart")
+        instructions = await ctx.read_steering()
+        fresh = {"messageId": "m3", "targetName": "receiver", "targetKey": "b", "payload": 3}
+        await ctx.checkpoint("sent", messages=[
+            {"messageId": "m1", "targetName": "receiver", "targetKey": "b", "payload": None},
+            fresh, fresh.copy(),
+        ])
+        return [item.instruction for item in instructions]
+
+    worker = ActorWorker(network, "sender", 0, codec=old)
+    worker.register("run", handle)
+    assert (await worker.run_once()).status == "queued"
+    await sender.steer("a", "job", False, instruction_id="i1")
+    replacement_worker = ActorWorker(network, "sender", 0, codec=rotated)
+    replacement_worker.register("run", handle)
+    result = await replacement_worker.run_once()
+    assert (result.status, result.progress, result.result) == ("succeeded", "sent", [False])
+    receiver = ActorWorker(network, "receiver", 0, codec=rotated)
+    receiver.register("message", lambda _ctx, value: value)
+    for mid, value in [("m1", None), ("m2", 2), ("m3", 3)]:
+        record = await receiver.run_once()
+        assert (record.invocation_id, record.status, record.result) == (mid, "succeeded", value)
+    assert await receiver.run_once() is None
+
+
+async def test_custom_actor_codec_handles_input_progress_state_and_result() -> None:
+    class Wrapped(JsonCodec):
+        def encode(self, value, **kwargs):
+            return super().encode({"wrapped": value}, **kwargs)
+
+        def decode(self, value, **kwargs):
+            return super().decode(value, **kwargs)["wrapped"]
+
+    network = LocalNetwork()
+    codec = Wrapped()
+    actor = ActorClient(network, "counter", codec=codec)
+    worker = ActorWorker(network, "counter", 0, codec=codec)
+
+    async def add(ctx, value):
+        ctx.state += value
+        await ctx.checkpoint({"count": ctx.state})
+        return ctx.state
+
+    worker.register("add", add)
+    for index in (1, 2):
+        submitted = await actor.submit("a", "add", 3, invocation_id=str(index))
+        assert submitted.input == 3
+        record = await worker.run_once()
+        assert record.progress == {"count": 3 * index}
+        assert record.result == 3 * index
 
 
 async def test_run_polls_registered_handlers_and_stops_on_cancellation() -> None:
@@ -502,7 +679,7 @@ async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None
     assert (await actor.send(
         "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": True}
     )).status == "queued"
-    with pytest.raises(ServerError, match="message_conflict"):
+    with pytest.raises(ServerError, match="recipient_conflict"):
         await actor.send(
             "a", "send-parent", message_id="m1", target_name="counter", target_key="b", payload={"ok": False}
         )

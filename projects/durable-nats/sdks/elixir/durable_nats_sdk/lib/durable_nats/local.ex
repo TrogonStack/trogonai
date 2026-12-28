@@ -132,6 +132,7 @@ defmodule DurableNats.Local do
     object_turn: true,
     object_turn_fifo: true,
     object_invoke: true,
+    object_coordination: true,
     durable_timers: true,
     controllable_clock: true,
     payload_limit: true,
@@ -175,6 +176,7 @@ defmodule DurableNats.Local do
     "object.turn.v1" => true,
     "object.turn.fifo.v1" => true,
     "object.invoke.v1" => true,
+    "object.coordination.v1" => true,
     "promise.settlement_sequence.v1" => true,
     "task.attempt.v1" => true,
     "task.retry_accounting.v1" => false,
@@ -1567,8 +1569,10 @@ defmodule DurableNats.Local do
       start = String.to_integer(suffix)
 
       wrapper_bytes = byte_size(Jason.encode!(%{journal_tail: []})) + 1
+
       (start + 1)..(start + limit - 1)
-      |> Enum.reduce_while({[], byte_size(Jason.encode!(reply)) + wrapper_bytes}, fn seq, {tail, size} ->
+      |> Enum.reduce_while({[], byte_size(Jason.encode!(reply)) + wrapper_bytes}, fn seq,
+                                                                                     {tail, size} ->
         with {:ok, child} <- Map.fetch(state.promises, "#{parent}/#{seq}"),
              size = size + byte_size(Jason.encode!(child)) + 1,
              true <- size <= @journal_reply_bytes do

@@ -17,7 +17,9 @@ use crate::{
 };
 
 mod reaction_actor;
+mod task_timeline;
 use reaction_actor::ReactionActor;
+pub use task_timeline::{TaskTimeline, TaskWorker};
 
 pub struct MessageHistory {
     pub schedule: Option<crate::schedules::ScheduleOccurrence>,
@@ -51,6 +53,7 @@ fn recorded_at(record: &trogon_decider_runtime::StreamEvent) -> DateTime<Utc> {
 
 pub struct ThreadHistory {
     pub task_origin: Option<TaskOrigin>,
+    pub task_timeline: Option<TaskTimeline>,
     pub claim_actor_profile: Option<ActorProfile>,
     pub claim_actor_is_workload: Option<bool>,
     pub state: ThreadState,
@@ -162,6 +165,8 @@ impl Store {
         let mut reaction_actors = BTreeMap::new();
         let mut cursor = 0;
         let mut task_origin = None;
+        let mut task_timeline: Option<TaskTimeline> = None;
+        let mut profiles = BTreeMap::new();
         let mut claim_actor_profile = None;
         let mut claim_actor_is_workload = None;
         for record in history.events {
@@ -175,6 +180,9 @@ impl Store {
             };
             state = state.evolve(&event)?;
             track_reaction_actors(&mut reaction_actors, &event);
+            if let Some(profile) = event.actor_profile() {
+                profiles.insert(event.actor.clone(), profile.clone());
+            }
             let task_event = event
                 .change()
                 .and_then(|change| change.task_event())
@@ -206,6 +214,11 @@ impl Store {
                     actor_profile: event.actor_profile().cloned(),
                     position: version,
                 });
+                task_timeline = state
+                    .task()
+                    .map(|task| TaskTimeline::created(task, recorded_at(&record)));
+            } else if let Some((timeline, task)) = task_timeline.as_mut().zip(state.task()) {
+                timeline.observe(&event, task, recorded_at(&record));
             }
             let Some(event_message) = event.message() else {
                 continue;
@@ -244,8 +257,12 @@ impl Store {
         {
             return Err(AccessError::Denied.into());
         }
+        if let Some(worker) = task_timeline.as_mut().and_then(|timeline| timeline.worker.as_mut()) {
+            worker.profile = profiles.remove(&worker.id);
+        }
         Ok(ThreadHistory {
             task_origin,
+            task_timeline,
             claim_actor_profile,
             claim_actor_is_workload,
             state,

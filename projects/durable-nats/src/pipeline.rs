@@ -587,6 +587,9 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
     let mut written_archive: Option<ArchiveRef> = None;
     let mut migration_batch = crate::timer_migration::BATCH_SIZE;
     let mut schedule_batch = crate::schedules::CATCH_UP_BATCH_SIZE;
+    let mut pressure_bytes: usize = 0;
+    let mut pressure_rounds = 0;
+    let retention = crate::retention::policy();
     while attempts < MAX_CAS_RETRIES {
         attempts += 1;
         if conflicts > 0 {
@@ -619,6 +622,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         // Loaded archives belong to one attempt: a deletion committed since
         // then must be seen.
         entry.state.archives = ArchiveContext::new(io.archive_chunk_bytes());
+        let before = serde_json::to_vec(&entry.state).ok();
         // Keep settled roots as idempotency tombstones while allowing deleted
         // archive metadata to expire automatically. This maintenance runs in
         // the same CAS transaction as the request and therefore yields to
@@ -629,21 +633,21 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             archive::DEFAULT_TOMBSTONE_RETENTION_MS,
         );
         let needed =
-            archive::required(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
+            archive::lookups(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
         archive_missing = false;
-        for (run_id, reference) in needed {
+        for lookup in needed {
             let encoded = io
-                .load_archive(&reference)
+                .load_archive(&lookup.reference)
                 .await
                 .map_err(ExecuteError::Load)?;
             let inserted = encoded.is_some_and(|encoded| {
                 entry
                     .state
                     .archives
-                    .insert(origin, run_id, &encoded)
+                    .insert(origin, lookup.run_id, &encoded)
                     .is_ok()
             });
-            if !inserted {
+            if !inserted && lookup.required {
                 archive_missing = true;
                 break;
             }
@@ -654,7 +658,9 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             cache.remove(origin);
             continue;
         }
-        let before = serde_json::to_vec(&entry.state).ok();
+        crate::retention::maintain_receipts(&mut entry.state, now, &retention);
+        let protected = (retention.window_ms > 0)
+            .then(|| crate::retention::Protected::capture(&entry.state, req.data.get()));
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);
 
         events::begin_capture();
@@ -721,6 +727,17 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             }
         }
 
+        if let Some(protected) = protected {
+            crate::retention::prune(
+                &mut cache.get_mut(origin).expect("loaded above").state,
+                now,
+                &retention,
+                &protected,
+                (pressure_bytes > 0).then_some(crate::retention::Pressure {
+                    free_bytes: pressure_bytes,
+                }),
+            );
+        }
         let snapshot = cache[origin].state.clone();
         match durable_nats_tracing::operation(
             "save state",
@@ -736,6 +753,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             }
             Err(StoreError::CasConflict) => {
                 conflicts += 1;
+                pressure_bytes = 0;
                 cache.remove(origin);
                 continue;
             }
@@ -747,6 +765,14 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
                 }
                 if req.kind == "schedule.timeout" && schedule_batch > 1 {
                     schedule_batch /= 2;
+                    continue;
+                }
+                // Make room by evicting settled runs inside the retention
+                // window before refusing the request.
+                pressure_rounds += i32::from(pressure_bytes > 0);
+                if pressure_rounds < 4 && retention.window_ms > 0 {
+                    let short = size.saturating_sub(limit);
+                    pressure_bytes = (short + short / 4 + 1024).max(pressure_bytes * 2);
                     continue;
                 }
                 return Err(ExecuteError::StateTooLarge { size, limit });

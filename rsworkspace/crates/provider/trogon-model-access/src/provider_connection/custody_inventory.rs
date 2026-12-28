@@ -11,7 +11,7 @@ use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_EXPECTED_STRE
 use async_nats::jetstream::{
     Context,
     message::StreamMessage,
-    stream::{Config, RawMessageErrorKind, Stream},
+    stream::{Config, LastRawMessageErrorKind, RawMessageErrorKind, Stream},
 };
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
@@ -21,10 +21,12 @@ use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as stat
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use self::constants::MAX_TENANT_ENTRIES;
+use super::authentication::executable_authentication;
 use super::commands::domain::Sha256Digest;
 use super::commands::{ProviderConnectionState, validate_state};
 use super::constants::{CUSTODY_PREFIX, CUSTODY_STREAM, CUSTODY_SUBJECTS, MAX_CUSTODY_RECORD_BYTES};
 use super::credential_release::{ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings};
+use super::managed_route::configuration_supports_scheme;
 
 /// Non-secret metadata published by the workload administering existing custody keys.
 /// The stream's write permission belongs to that workload alone.
@@ -190,14 +192,9 @@ impl ProviderCustodyInventory {
                     .is_some_and(|id| id.value == binding.binding_id().as_str())
             })
             .ok_or(CustodyInventoryError::Denied)?;
-        let auth = candidate
-            .configuration
-            .as_option()
-            .and_then(|config| config.authentication.as_ref());
-        let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(key)) = auth else {
-            return Err(denied);
-        };
-        if key.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
+        let key = executable_authentication(candidate.configuration.as_option())
+            .map_err(|_| CustodyInventoryError::Denied)?;
+        if !configuration_supports_scheme(config, key.authorization.as_known()) {
             return Err(denied);
         }
         let secret_ref = &key.secret_ref.as_option().ok_or(CustodyInventoryError::Denied)?.value;
@@ -288,7 +285,10 @@ impl ProviderCustodyInventory {
             .stream
             .get_last_raw_message_by_subject(subject)
             .await
-            .map_err(|_| CustodyInventoryError::Denied)?;
+            .map_err(|error| match error.kind() {
+                LastRawMessageErrorKind::NoMessageFound => CustodyInventoryError::Denied,
+                _ => CustodyInventoryError::Unavailable,
+            })?;
         if message.subject.as_str() != subject {
             return Err(CustodyInventoryError::Denied);
         }

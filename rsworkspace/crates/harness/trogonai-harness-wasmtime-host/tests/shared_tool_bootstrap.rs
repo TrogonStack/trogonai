@@ -119,7 +119,7 @@ async fn shared_compiled_bootstrap_keeps_each_hosts_admission_after_artifact_rem
             .stderr(log)
             .spawn()?,
     );
-    let exit = tokio::time::timeout(Duration::from_secs(60), async {
+    let exit = tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             if let Some(exit) = child.0.try_wait()? {
                 return Ok::<_, std::io::Error>(exit);
@@ -257,7 +257,7 @@ async fn native_bootstrap_applies_independent_tool_role_budgets() -> anyhow::Res
             .stderr(log)
             .spawn()?,
     );
-    let exit = tokio::time::timeout(Duration::from_secs(60), async {
+    let exit = tokio::time::timeout(support::HANG_GUARD, async {
         loop {
             if let Some(exit) = child.0.try_wait()? {
                 return Ok::<_, std::io::Error>(exit);

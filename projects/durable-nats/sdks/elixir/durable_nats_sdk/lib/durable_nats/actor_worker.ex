@@ -10,7 +10,7 @@ defmodule DurableNats.ActorWorker do
 
   use GenServer
 
-  alias DurableNats.{ActorClient, ActorInvocation, Client, Object, StopExit}
+  alias DurableNats.{ActorClient, ActorInvocation, ActorPayload, Client, Object, StopExit}
   alias DurableNats.Object.Wire
 
   @enforce_keys [:client, :transport, :definition, :lease_ms, :poll_ms]
@@ -101,14 +101,19 @@ defmodule DurableNats.ActorWorker do
   the key. Call synchronously from the handler. Lease loss interrupts it.
   """
   @spec checkpoint(context(), term(), term(), keyword()) :: :ok
-  def checkpoint(%{coordinator: pid}, state, progress, opts \\ []) do
+  def checkpoint(
+        %{coordinator: pid, actor_client: actor, invocation_id: id},
+        state,
+        progress,
+        opts \\ []
+      ) do
     opts = Keyword.validate!(opts, messages: [])
 
     :ok =
       GenServer.call(
         pid,
-        {:checkpoint, Wire.encode(state), Wire.encode(progress),
-         encode_messages(opts[:messages])},
+        {:checkpoint, ActorPayload.encode(actor, state, ActorPayload.state_id(actor)),
+         ActorPayload.encode(actor, progress, id), encode_messages(actor, opts[:messages])},
         :infinity
       )
   end
@@ -119,19 +124,51 @@ defmodule DurableNats.ActorWorker do
     GenServer.call(pid, {:suspend, wait_id}, :infinity)
   end
 
-  @doc "Persist an in-turn steering instruction."
-  @spec steer(context(), term()) :: :ok | {:error, term()}
-  def steer(%{coordinator: pid}, instruction) do
-    GenServer.call(pid, {:steer, Wire.encode(instruction)}, :infinity)
+  @doc "Use :instruction_id to enqueue a durable instruction under the active lease."
+  @spec steer(context(), term(), keyword()) :: :ok | {:error, term()}
+  def steer(%{coordinator: pid, actor_client: actor, invocation_id: id}, instruction, opts \\ []) do
+    {action, fields} = ActorClient.steering(actor, id, instruction, opts)
+    GenServer.call(pid, {:steer, Map.put(fields, "action", action)}, :infinity)
+  end
+
+  @doc """
+  Read new instructions in order. Only the next checkpoint or completion
+  acknowledges this prefix. A lost turn redelivers uncommitted instructions.
+  """
+  @spec read_steering(context()) :: {:ok, [ActorInvocation.instruction()]} | {:error, term()}
+  def read_steering(%{coordinator: pid}), do: GenServer.call(pid, :read_steering, :infinity)
+
+  @doc """
+  Return a terminal child or release the current turn until it settles.
+  On release the handler stops here. Re-enter with the same child ID.
+  """
+  @spec wait_for_child(context(), ActorInvocation.address() | ActorInvocation.t()) ::
+          ActorClient.reply()
+  def wait_for_child(ctx, %{name: name, key: key, invocation_id: id}),
+    do: wait_for_child(ctx, name, key, id)
+
+  @spec wait_for_child(context(), String.t(), String.t(), String.t()) :: ActorClient.reply()
+  def wait_for_child(%{coordinator: pid}, name, key, id) do
+    unless Enum.all?([name, key, id], &Wire.identifier?/1),
+      do: raise(ArgumentError, "child name, key and invocation_id must be nonempty identifiers")
+
+    GenServer.call(pid, {:wait_for_child, name, key, id}, :infinity)
   end
 
   @doc "Persist an outgoing actor message intent with the current turn."
   @spec send_intent(context(), String.t(), String.t(), String.t(), term()) ::
           :ok | {:error, term()}
-  def send_intent(%{coordinator: pid}, message_id, target_name, target_key, payload) do
+  def send_intent(
+        %{coordinator: pid, actor_client: actor},
+        message_id,
+        target_name,
+        target_key,
+        payload
+      ) do
     GenServer.call(
       pid,
-      {:send, message_id, target_name, target_key, Wire.encode(payload)},
+      {:send, message_id, target_name, target_key,
+       ActorPayload.encode(actor, payload, message_id, :param)},
       :infinity
     )
   end
@@ -195,10 +232,59 @@ defmodule DurableNats.ActorWorker do
     end
   end
 
-  def handle_call({:steer, instruction}, {pid, _}, %{active: %{task: %{pid: pid}}} = state) do
-    case mutate(state, %{"action" => "steer", "instruction" => instruction}) do
+  def handle_call({:steer, fields}, {pid, _}, %{active: %{task: %{pid: pid}}} = state) do
+    case mutate(state, fields) do
       {:ok, _record} -> {:reply, :ok, state}
       error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call(:read_steering, {pid, _}, %{active: %{task: %{pid: pid}}} = state) do
+    case mutate(state, %{"action" => "readsteering"}) do
+      {:ok, record} ->
+        if valid_lease?(state) do
+          previous = state.active.read_through || 0
+          fresh = Enum.drop_while(record.instructions, &(&1.sequence <= previous))
+          through = if fresh == [], do: previous, else: List.last(fresh).sequence
+          {:reply, {:ok, fresh}, put_in(state.active.read_through, through)}
+        else
+          finish(state, {:error, :turn_lost})
+        end
+
+      error ->
+        finish(state, error)
+    end
+  end
+
+  def handle_call(
+        {:wait_for_child, name, key, id},
+        {pid, _},
+        %{active: %{task: %{pid: pid}}} = state
+      ) do
+    target = ActorClient.bind(state.worker.client, name, key, transport: state.worker.transport)
+    child = ActorClient.get(target, id)
+
+    case child do
+      {:ok, %{status: terminal}} when terminal in [:succeeded, :cancelled, :failed] ->
+        if valid_lease?(state),
+          do: {:reply, child, state},
+          else: finish(state, {:error, :turn_lost})
+
+      {:ok, _} ->
+        fields = %{
+          "action" => "waitchild",
+          "targetName" => name,
+          "targetKey" => key,
+          "childInvocationId" => id
+        }
+
+        case mutate(state, fields) do
+          {:error, {409, _, _}} = error -> {:reply, error, state}
+          outcome -> finish(state, outcome)
+        end
+
+      error ->
+        {:reply, error, state}
     end
   end
 
@@ -221,6 +307,8 @@ defmodule DurableNats.ActorWorker do
     end
   end
 
+  def handle_call(_, _, state), do: {:reply, {:error, :turn_lost}, state}
+
   defp checkpoint_call(
          %{active: %{task: %{pid: pid}} = active} = state,
          {pid, _},
@@ -241,7 +329,9 @@ defmodule DurableNats.ActorWorker do
     case mutate(state, fields) do
       {:ok, record} ->
         if valid_lease?(state) do
-          {:reply, :ok, put_in(state.active.index, record.checkpoint_index)}
+          cursor = if is_nil(active.read_through), do: nil, else: 0
+          active = %{active | index: record.checkpoint_index, read_through: cursor}
+          {:reply, :ok, %{state | active: active}}
         else
           finish(state, {:error, :turn_lost})
         end
@@ -337,6 +427,7 @@ defmodule DurableNats.ActorWorker do
             timer: nil,
             started: started,
             attempt: record.attempt,
+            read_through: nil,
             index: record.checkpoint_index
           }
 
@@ -351,6 +442,8 @@ defmodule DurableNats.ActorWorker do
   end
 
   defp execute(handler, context, input) do
+    actor = context.actor_client
+
     case handler.(context, input) do
       {:error, :terminal} ->
         :terminal
@@ -362,10 +455,13 @@ defmodule DurableNats.ActorWorker do
         {:suspend, wait_id}
 
       {state, result, messages} when is_list(messages) ->
-        {:complete, Wire.encode(state), Wire.encode(result), encode_messages(messages)}
+        {:complete, ActorPayload.encode(actor, state, ActorPayload.state_id(actor)),
+         ActorPayload.encode(actor, result, context.invocation_id),
+         encode_messages(actor, messages)}
 
       {state, result} ->
-        {:complete, Wire.encode(state), Wire.encode(result)}
+        {:complete, ActorPayload.encode(actor, state, ActorPayload.state_id(actor)),
+         ActorPayload.encode(actor, result, context.invocation_id)}
 
       _ ->
         :retry
@@ -408,6 +504,13 @@ defmodule DurableNats.ActorWorker do
   defp mutate(state, fields) do
     if valid_lease?(state) do
       request = Map.merge(state.active.owner, fields)
+
+      request =
+        if Map.has_key?(fields, "checkpointIndex") and not is_nil(state.active.read_through) do
+          Map.put(request, "ackSteeringThrough", state.active.read_through)
+        else
+          request
+        end
 
       case ActorClient.request(state.worker, request) do
         {:ok, record} when record.attempt != state.active.attempt ->
@@ -468,24 +571,35 @@ defmodule DurableNats.ActorWorker do
     end
   end
 
-  defp encode_messages(messages) when is_list(messages) do
-    Enum.map(messages, fn message ->
-      id = Map.get(message, :message_id, Map.get(message, "messageId"))
-      name = Map.get(message, :target_name, Map.get(message, "targetName"))
-      key = Map.get(message, :target_key, Map.get(message, "targetKey"))
-      payload = Map.get(message, :payload)
+  defp encode_messages(actor, messages) when is_list(messages) do
+    normalized =
+      Enum.map(messages, fn message ->
+        id = Map.get(message, :message_id, Map.get(message, "messageId"))
+        name = Map.get(message, :target_name, Map.get(message, "targetName"))
+        key = Map.get(message, :target_key, Map.get(message, "targetKey"))
+        payload = Map.get_lazy(message, :payload, fn -> Map.fetch!(message, "payload") end)
 
-      unless Wire.identifier?(id) and Wire.identifier?(name) and Wire.identifier?(key),
-        do: raise(ArgumentError, "actor messages require nonempty identifiers")
+        unless Wire.identifier?(id) and Wire.identifier?(name) and Wire.identifier?(key),
+          do: raise(ArgumentError, "actor messages require nonempty identifiers")
 
-      %{
-        "messageId" => id,
-        "targetName" => name,
-        "targetKey" => key,
-        "payload" => Wire.encode(payload)
-      }
+        Wire.validate_json!(payload)
+        %{"messageId" => id, "targetName" => name, "targetKey" => key, "payload" => payload}
+      end)
+
+    # Two independently sealed copies of a new message would conflict in one batch.
+    unique =
+      if actor.client.payload_protection,
+        do: Enum.uniq_by(normalized, &DurableNats.Protection.Canonical.encode/1),
+        else: normalized
+
+    Enum.map(unique, fn message ->
+      Map.update!(
+        message,
+        "payload",
+        &ActorPayload.encode(actor, &1, message["messageId"], :param)
+      )
     end)
   end
 
-  defp encode_messages(_), do: raise(ArgumentError, "actor messages must be a list")
+  defp encode_messages(_, _), do: raise(ArgumentError, "actor messages must be a list")
 end

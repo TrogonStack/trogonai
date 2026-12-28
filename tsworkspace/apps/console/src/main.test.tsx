@@ -183,7 +183,7 @@ it.each(['/projects', '/providers', '/teams', '/keys/backends/new', '/gateway', 
   async (path) => {
     const request = compose().mockResolvedValueOnce(new Response(null, { status: 401 }));
     await openConsole(path, async () => {
-      expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
       expect(screen.queryByRole('navigation')).toBeNull();
       expect(screen.queryByRole('link')).toBeNull();
       expect(loadBackend).not.toHaveBeenCalled();
@@ -236,7 +236,7 @@ it('loads sample data only after sign-in and discards it on session loss or feat
     request.mockResolvedValueOnce(new Response(null, { status: 204 }));
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(screen.queryByRole('navigation')).toBeNull();
-    expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
     expect(clear).toHaveBeenCalledTimes(2);
     expect(clear.mock.instances[0]).not.toBe(clear.mock.instances[1]);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -270,7 +270,7 @@ it('opens local provider settings with a link back to the authenticated dashboar
   });
 });
 
-it('opens the local dashboard with direct links to the Keycloak-backed Compose Console', async () => {
+it('opens the local dashboard with direct links to the Compose Console', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   compose()
     .mockResolvedValueOnce(signedIn())
@@ -479,13 +479,15 @@ it('keeps the trusted proxy directory closed when Console access is disabled', a
   });
 });
 describe('a deployed Console', () => {
-  function serveBoard() {
+  const boardOnly = () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['board'] } });
+
+  function serveBoard(discover = () => capabilities('board')) {
     configure(relay, signIn);
     const fetch = vi.fn(async (path: RequestInfo | URL) =>
       String(path) === '/auth/session'
         ? signedIn()
         : String(path) === '/api/capabilities'
-          ? capabilities('board')
+          ? discover()
           : new Response(JSON.stringify({ state: 'not-configured', credentials: 'none' }), {
               headers: { 'Content-Type': 'application/json' },
             }),
@@ -515,6 +517,24 @@ describe('a deployed Console', () => {
       );
       expect(within(nav).getAllByRole('link')).toHaveLength(2);
       expect(screen.queryByText('In-memory fake')).not.toBeInTheDocument();
+    });
+  });
+
+  it('serves the Board when it is the only enabled module', async () => {
+    const fetch = serveBoard(boardOnly);
+    await openConsole('/boards', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Board is not configured for this Console');
+      expect(fetch).toHaveBeenCalledWith('/board/status', expect.anything());
+    });
+  });
+
+  it('points from disabled Provider Settings to the Board without loading accounts', async () => {
+    const fetch = serveBoard(boardOnly);
+    await openConsole('/provider-settings', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('This page is unavailable');
+      expect(screen.getByRole('link', { name: 'Board' })).toHaveAttribute('href', '/boards');
+      expect(screen.queryByRole('link', { name: 'Provider settings' })).toBeNull();
+      expect(fetch.mock.calls.map(([path]) => String(path))).toEqual(['/auth/session', '/api/capabilities']);
     });
   });
 });

@@ -71,6 +71,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $url -}}
 {{- end -}}
 
+{{- define "trogonai-console.host" -}}
+{{- $host := (urlParse (include "trogonai-console.publicUrl" .)).hostname -}}
+{{- if and .Values.ingress.enabled .Values.ingress.host (ne $host .Values.ingress.host) -}}
+{{- fail "ingress.host must be the host of console.publicUrl" -}}
+{{- end -}}
+{{- $host -}}
+{{- end -}}
+
 {{- define "trogonai-console.ports" -}}
 {{- $console := int .Values.console.listenPort -}}
 {{- $relay := int .Values.relay.port -}}

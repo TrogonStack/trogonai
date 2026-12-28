@@ -9,7 +9,6 @@ mod terminal_tools_ui;
 use async_trait::async_trait;
 use futures_util::stream;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -22,8 +21,6 @@ use trogonai_harness_wasmtime_host::{
     HostProviderBackend, HostState, HostStores, NativeCapabilityOptions, run_terminal_with_state,
 };
 use wasmtime_wasi::WasiCtx;
-
-const WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy)]
 enum Journey {
@@ -328,7 +325,7 @@ async fn journey(journey: Journey) -> anyhow::Result<()> {
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (ran, person) = tokio::time::timeout(WAIT * 2, async { tokio::join!(run, person) })
+    let (ran, person) = tokio::time::timeout(support::HANG_GUARD, async { tokio::join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("terminal journey timed out: {}", screen.text()))?;
     person.map_err(|error| anyhow::anyhow!("{error}: {}", screen.text()))?;

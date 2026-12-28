@@ -55,6 +55,17 @@ pub(crate) struct Outcome {
 }
 
 impl RawFloat {
+    pub(crate) fn from_immediate(immediate: u8, double: bool) -> Self {
+        let sign = immediate >> 7;
+        let exponent = ((immediate >> 4) & 7) ^ 4;
+        let fraction = immediate & 15;
+        if double {
+            Self::Double((u64::from(sign) << 63) | ((u64::from(exponent) + 1020) << 52) | (u64::from(fraction) << 48))
+        } else {
+            Self::Single((u32::from(sign) << 31) | ((u32::from(exponent) + 124) << 23) | (u32::from(fraction) << 19))
+        }
+    }
+
     pub(crate) fn bits(self) -> u64 {
         match self {
             Self::Single(bits) => u64::from(bits),

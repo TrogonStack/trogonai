@@ -1,96 +1,196 @@
 # Deploy the Console with Board
 
-Deploy the Console as the browser home of Board using the `trogonai-console`
-Helm chart. People open one hostname, such as `https://console.example.com`,
-and reach Board under `/boards`. The Console server forwards Board requests and
-the terminal WebSocket to a Board gateway deployed with the `trogonai-board`
-chart, as [ADR#0117](../../adr/0117-board-ui-is-a-console-feature-area.md)
-describes.
+People sign in to the Console once and open Board at `/boards`. The
+Console web server accepts HTTPS. Its Rust relay handles the OIDC
+callback, keeps the ID token in memory and gives the browser an opaque
+session cookie. Board verifies the token and checks project permissions
+on each request.
 
-A deployed Console shows only the areas a real service backs: Board and
-Provider settings. The other Console areas run on sample data and appear only
-in local development and the local provider demo.
+The Console chart installs the web server and its relay from one image.
+Deploy Board, NATS and your identity provider separately. Direct sign-in
+needs no authentication proxy. If your organization runs one, follow
+[Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
 
-## Before you start
+## Prepare Board and the OIDC client
 
-- Deploy Board by following [Deploy Board on Kubernetes](/how-to/board/deploy-on-kubernetes).
-  The Console reaches it through its in-cluster Service, so Board does not need
-  its own ingress.
-- Prepare the OIDC issuer Board trusts. The Console must use the same issuer.
-- Choose the public origin, such as `https://console.example.com`.
-- Choose an authenticating proxy image, such as oauth2-proxy, and register an
-  OIDC client for it at the issuer.
+1. [Deploy Board](/how-to/board/deploy-on-kubernetes) behind its private
+   Service. Use the same tenant and exact HTTPS issuer for Board and the
+   Console. Both workloads must trust the issuer's certificate.
+1. Register a public OpenID Connect client. Set its only redirect URI to
+   `https://console.example.com/auth/callback`, using your own hostname.
+   The issuer must advertise authorization code flow and S256 PKCE.
+   The authorization, token and JWKS endpoints must share its HTTPS origin.
+1. Restrict access to the client at your identity provider. By default,
+   anyone who can obtain a valid ID token through this client can sign in.
+   Grant Board membership and project permissions separately.
+1. For a new Board dedicated to the Console, set `board.oidc.audience`
+   to the Console client ID and leave `board.signIn.mode` empty. This
+   works with single-audience ID tokens that omit the authorized party
+   (`azp`). See
+   `devops/helm/charts/trogonai-board/values.console-oidc.example.yaml`.
 
-## How the pod fits together
+On an existing Board, keep the primary audience and add the Console client
+ID to `board.oidc.acceptedAudiences`. When Board accepts a token solely
+through an additional audience, it also requires a matching `azp`.
+Check that your issuer includes it before upgrading.
 
-The chart runs one pod with three containers from two images:
+Changing the issuer on an existing Board changes caller IDs. Migrate
+memberships and permissions before any such change. Test new issuers on
+an isolated Board.
 
-| Container | Image | Listens on | Role |
-| --- | --- | --- | --- |
-| `auth-proxy` | The proxy you choose | Pod address, `authProxy.containerPort` (4180) | Signs people in and forwards to the Console |
-| `console` | `trogonai-console` | `https://127.0.0.1:8443` | Serves the web app and forwards Board requests |
-| `relay` | `trogonai-console` | `http://127.0.0.1:8316` | Serves provider settings over the tenant's NATS account |
+## Configure the Console
 
-The Console server accepts only loopback requests whose `Host` matches the
-public origin, so the proxy is the only way in. The Console runs in
-`trusted-proxy` mode: it trusts the bearer token the proxy forwards and sends
-that same token to Board. The chart sets this mode on the container and
-refuses to change it through `extraEnv`. Direct sign-in in the Console server
-works only for loopback origins and is not a deployment option.
-
-## Prepare the proxy
-
-Any proxy works when it:
-
-- verifies the person with the shared issuer,
-- forwards every path to `https://127.0.0.1:8443`, keeping the public `Host`
-  and `Origin` headers,
-- sends the person's token as `Authorization: Bearer <token>`,
-- forwards WebSocket upgrades, so the Board terminal at `/v1/ws` works,
-- answers an unauthenticated health path, `/ping` by default.
-
-The loopback certificate may come from a private CA, so the proxy may skip
-verifying it. Traffic never leaves the pod.
-
-Note the audience of the token the proxy forwards. With oauth2-proxy and
-`--pass-authorization-header`, that is the proxy's OIDC client id.
-
-## Let Board accept the Console token
-
-Board must accept the token the proxy forwards. In the Board release values,
-add the proxy audience to `board.oidc.acceptedAudiences`, keeping Board's
-issuer the same as the Console's:
+Copy `devops/helm/charts/trogonai-console/values.example.yaml` to
+`console-values.yaml`. Replace the example endpoints, the tenant's NATS
+account public key and the names of the existing Secrets.
 
 ```yaml
-board:
+console:
+  publicUrl: https://console.example.com
+  tls:
+    existingSecret: console-tls
+  board:
+    upstreamUrl: http://trogonai-board:8080
+relay:
+  tenant: TENANT_ACCOUNT
   oidc:
     issuer: https://identity.example.com
-    audience: board
-    acceptedAudiences:
-      - console
+    clientId: console
+  nats:
+    url: tls://nats.example.com:4222
+    credentialsSecret:
+      name: console-nats-credentials
 ```
 
-Upgrade the Board release before installing the Console. Neither chart checks
-that the two issuers match, so compare `board.oidc.issuer` with
-`relay.oidc.issuer` yourself.
+- `console-tls` holds `tls.crt` and `tls.key` for the public DNS name.
+- `console-nats-credentials` holds `credentials.creds` for the tenant relay.
+  For mutual TLS instead, omit the credentials Secret and set
+  `natsTLS.existingSecret` to a Secret with `ca.crt`, `tls.crt` and `tls.key`.
+- `relay.oidc.clientId` selects direct sign-in. Set it to the public client ID.
+- `console.board.upstreamUrl` enables Board alongside Provider settings.
+  Hosted direct sign-in leaves the sandbox terminal off. It never grants
+  a shared sandbox key to everyone who can sign in.
+- To enable personal provider connections, set
+  `relay.providerOAuth.existingSecret` to a Secret containing
+  `provider-oauth.toml` and its callback keys.
 
-## Provision Secrets
+### Restrict direct sign-in
 
-Create these Secrets through your secret manager before installing. The chart
-references them and creates no credentials.
+The relay verifies the ID token's signature, issuer, audience, subject,
+expiry and nonce. It checks `azp` when present and requires it for multiple
+audiences. By default it requests only the `openid` scope.
 
-| Secret | Key | Content |
-| --- | --- | --- |
-| `console-loopback-tls` | `tls.crt`, `tls.key` | Certificate for the public host name, served on loopback only |
-| `console-nats-credentials` | `credentials.creds` | Tenant NATS credentials for the relay, when NATS authenticates with credentials |
-| `console-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS client certificate, when NATS authenticates with mutual TLS |
-| `console-auth-proxy` | Proxy specific | The proxy's client secret and cookie secret |
-| `console-provider-oauth` | `provider-oauth.toml` and its key files | Optional personal provider OAuth policy |
-| `console-tls` | `tls.crt`, `tls.key` | Ingress certificate, when ingress is enabled |
+To restrict sign-in to members of `console-users` who used a one-time
+password and have a verified email, add these settings to `relay.oidc`.
 
-A self-signed certificate is enough for `console-loopback-tls`, because only
-the proxy in the same pod connects to it. Its subject should name the public
-host, for example with cert-manager and a self-signed issuer.
+```yaml
+relay:
+  oidc:
+    requiredClaims:
+      - groups=console-users
+      - amr=otp
+    requireVerifiedEmail: true
+```
+
+Every rule must match the same verified ID token. Each `NAME=VALUE` matches
+a top-level string or an entry in a flat string array exactly. To require
+membership in multiple groups, add a separate `groups=...` entry for each
+group. Configure your issuer to include these claims in the ID token and
+restrict who can change them.
+
+`requireVerifiedEmail` is independent. It requests the `email` scope and
+requires a nonblank `email` and the boolean `email_verified: true`.
+If you upgrade with an existing `requiredClaim`, the chart enforces that
+rule as well. You can move it into `requiredClaims` and remove the old key.
+
+### Example with Keycloak
+
+To restrict sign-in by client role and verified email, download the
+[example client](/oidc/keycloak-client.example.json), change the redirect
+URI and select **Clients** → **Import client** in your realm. Create the
+`console-user` role on the `console` client and assign it to the people or
+groups who should have access. The example maps client roles to the
+`console_roles` ID token claim. Use your realm's issuer in both releases
+and set these Console values.
+
+```yaml
+relay:
+  oidc:
+    issuer: https://identity.example.com/realms/trogonai
+    clientId: console
+    requiredClaims:
+      - console_roles=console-user
+    requireVerifiedEmail: true
+```
+
+### Optionally route Board RPCs over NATS
+
+The browser keeps using same-origin ConnectRPC over HTTPS. To route unary
+Board RPCs over NATS, configure the Console web server as shown below.
+Keep `console.board.upstreamUrl` set for REST calls. The Console never
+retries a NATS call over HTTP because a timed-out write may already have
+succeeded.
+
+Use a trusted NATS account where only Board responders can receive these
+requests. Each request carries the caller's bearer token. Give the Console
+its own credentials, separate from the relay. Allow publishing only to
+approved Board subjects such as `trogonai.board.v1alpha1.GetBoard`. Never
+grant `trogonai.board.v1alpha1.NarrowHandle`. Choose a private inbox prefix
+of the form `_INBOX.<principal>` and allow subscriptions only to
+`<prefix>.>`.
+
+Create a Secret named `console-board-nats` with a `credentials.creds` key.
+Add these top-level values to `console-values.yaml`. Use your own inbox
+prefix and a `tls://host:port` URL without credentials or a path.
+
+```yaml
+extraEnv:
+  - name: TROGONAI_BOARD_NATS_URL
+    value: tls://nats.example.com:4222
+  - name: TROGONAI_BOARD_NATS_CREDS_FILE
+    value: /var/run/console/board-nats/credentials.creds
+  - name: TROGONAI_BOARD_NATS_INBOX_PREFIX
+    value: _INBOX.console-board
+extraVolumes:
+  - name: board-nats
+    secret:
+      secretName: console-board-nats
+      defaultMode: 0440
+extraVolumeMounts:
+  - name: board-nats
+    mountPath: /var/run/console/board-nats
+    readOnly: true
+```
+
+Use absolute file paths. For a private CA, add `ca.crt` to the Secret and
+set `TROGONAI_BOARD_NATS_CA_FILE` to `/var/run/console/board-nats/ca.crt`.
+
+By default, `Tail` still uses `console.board.upstreamUrl`. Run
+`mise run check:board-connect-nats` from the repository root to test the
+TypeScript client against the Rust responder on a disposable NATS server.
+Upgrade every Board responder to send `grpc-status: 0` on successful
+stream completion before enabling NATS for `Tail`. Then allow publishing
+to `trogonai.board.v1alpha1.Tail` and set `TROGONAI_BOARD_NATS_TAIL` to
+`"true"` in `extraEnv`.
+
+To return all Board RPCs to the HTTP upstream, remove the
+`TROGONAI_BOARD_NATS_*` entries and the `board-nats` volume and mount,
+then upgrade the Console release. Partial configuration prevents the
+Console from starting.
+
+## Route HTTPS for direct sign-in
+
+Route the public hostname to the `https` port of the Console ClusterIP
+Service (443). The web server listens on 8443. The relay stays on
+`127.0.0.1:8316`. Preserve the public Host and Origin. Keep callback query
+strings, cookies and authorization headers out of access logs.
+
+For the chart's Ingress, set `ingress.enabled: true` and
+`ingress.className`. The chart derives the host and reuses the Console TLS
+Secret. Configure your controller to use HTTPS and verify the upstream
+certificate against the public host name. If it cannot do that, use TLS
+passthrough to the Service. Restrict pod access to the ingress and allow
+egress to the identity provider, Board and NATS.
 
 ## Select published artifacts
 
@@ -110,101 +210,20 @@ The published chart pins
 for the same commit. When rendering a source checkout, supply
 `serviceImage.tag` and `serviceImage.digest` yourself.
 
-## Configure
-
-Copy `devops/helm/charts/trogonai-console/values.example.yaml` into an operator
-values file, such as `console-values.yaml`, and replace the example values:
-
-```yaml
-console:
-  publicUrl: https://console.example.com
-  tls:
-    existingSecret: console-loopback-tls
-  board:
-    upstreamUrl: http://board-trogonai-board.board.svc:8080
-relay:
-  tenant: TENANT_ACCOUNT
-  oidc:
-    issuer: https://identity.example.com
-    proxyAudience: console
-  nats:
-    url: tls://nats.example.com:4222
-    credentialsSecret:
-      name: console-nats-credentials
-      key: credentials.creds
-authProxy:
-  image:
-    repository: quay.io/oauth2-proxy/oauth2-proxy
-    tag: v7.12.0
-    digest: sha256:<published digest>
-  args:
-    - --http-address=0.0.0.0:4180
-    - --provider=oidc
-    - --oidc-issuer-url=https://identity.example.com
-    - --client-id=console
-    - --redirect-url=https://console.example.com/oauth2/callback
-    - --upstream=https://127.0.0.1:8443/
-    - --ssl-upstream-insecure-skip-verify
-    - --pass-host-header=true
-    - --pass-authorization-header=true
-    - --email-domain=*
-  envFrom:
-    - secretRef:
-        name: console-auth-proxy
-ingress:
-  enabled: true
-  className: nginx
-  host: console.example.com
-  tlsSecretName: console-tls
-```
-
-The chart enforces these rules and refuses to render otherwise:
-
-- `console.publicUrl` is an `https` origin with no path or trailing slash, and
-  `ingress.host` is its host.
-- `authProxy.image` is pinned by digest.
-- `console.listenPort`, `relay.port` and `authProxy.containerPort` differ.
-- Exactly one NATS identity is set: `relay.nats.credentialsSecret.name` or
-  `natsTLS.existingSecret`.
-- `relay.oidc.issuer` is an `https` URL.
-
-### Point the Console at Board
-
-`console.board.upstreamUrl` is the Board gateway origin. Plain `http` is
-allowed for in-cluster Service names. When another origin serves the terminal
-WebSocket, set `console.board.terminalUpstreamUrl`; otherwise the Console uses
-`upstreamUrl` for it. Leaving `upstreamUrl` empty keeps the Board area off, and
-the Console says Board is not configured.
-
-### Authenticate to NATS with a client certificate
-
-Clear the credentials Secret name and name a Secret holding `ca.crt`,
-`tls.crt` and `tls.key`:
-
-```yaml
-relay:
-  nats:
-    credentialsSecret:
-      name: ""
-natsTLS:
-  existingSecret: console-nats-tls
-  mountPath: /var/run/console/nats-tls
-```
-
-### Enable personal provider sign-in
-
-To let people connect their own provider accounts in Provider settings, name a
-Secret holding the provider OAuth policy. The chart mounts the whole Secret at
-`relay.providerOAuth.mountPath`, so the policy can name its key files there:
-
-```yaml
-relay:
-  providerOAuth:
-    existingSecret: console-provider-oauth
-    key: provider-oauth.toml
-```
-
 ## Install
+
+From the repository root, check the final Helm values before upgrading
+either release. Pass one merged values file per release. The command checks
+the exact issuer and accepted audience without contacting the issuer or the
+cluster. It rejects Board `extraEnv` entries that conflict with `board.oidc`
+or read those settings from external sources. Give unrelated `extraEnvFrom`
+imports a prefix such as `OTEL_` so they cannot override `BOARD_OIDC_*`.
+
+```sh
+mise run console:verify-board-oidc --console-values console-values.yaml --board-values board-values.yaml
+```
+
+Upgrade Board first, then install the Console.
 
 ```sh
 helm template console "${CONSOLE_CHART_REF}" --namespace console \
@@ -216,22 +235,59 @@ helm upgrade --install console "${CONSOLE_CHART_REF}" --namespace console \
 kubectl --namespace console rollout status deployment/console-trogonai-console --timeout=10m
 ```
 
-Every container runs as UID and GID 65532 with a read-only root filesystem,
-dropped capabilities and no Kubernetes API token. The `console` and `relay`
-containers have exec probes that call each process on loopback. Network
-policies must allow the pod to reach the issuer, NATS and the Board Service.
+## Verify direct sign-in
 
-## Verify
+1. Open `https://console.example.com/boards` in a new browser session.
+   Select **Sign in**. An account with access should return to Board.
+   In the browser's network panel, check that
+   `POST /auth/session` returns `204`.
+1. Check that the person can open a permitted board and cannot open a
+   project without a grant. For a Board `401`, check the issuer, audience
+   and `azp`.
+1. The session ends when the ID token expires or after one hour, whichever
+   comes first. Sign in again to start a new session.
+1. Sign out. The Console revokes its session and `POST /auth/session`
+   returns `401`. Sign out of your identity provider separately before
+   leaving a shared device.
+1. For each sign-in restriction you enabled, try an account that fails
+   that check. It should return to sign-in without a Console session.
 
-1. Open `https://console.example.com`. The proxy asks you to sign in, then the
-   Console opens Board at `/boards`.
-2. Open a board and an issue. A `401` from Board means Board does not accept
-   the proxy audience; check `board.oidc.acceptedAudiences` and the issuer.
-3. Open a worker terminal. It connects through `/v1/ws`.
-4. Open Provider settings from the header. It loads through the relay.
+## Use a trusted proxy
 
-If the Console shows "Board is not configured for this Console", set
-`console.board.upstreamUrl`.
+Deploy the proxy separately and point the public hostname at it. The
+proxy owns login, session renewal and logout. The Console accepts requests
+from the proxy over mutual TLS and verifies the forwarded token.
+
+For an upgrade from the bundled proxy, move its configuration and credentials
+to its own release first. Remove `authProxy` and `extraContainers` from
+the Console values. Keep your existing issuer and audience. Replace
+`relay.oidc.clientId` with `relay.oidc.proxyAudience` and add the proxy CA.
+Move any sign-in restrictions to the proxy and remove `requiredClaims`,
+`requiredClaim` and `requireVerifiedEmail` from the Console values.
+
+```yaml
+console:
+  tls:
+    proxyCASecret: console-proxy-ca
+relay:
+  oidc:
+    proxyAudience: console
+```
+
+- Put the CA certificate in `ca.crt` in that Secret. Use a CA dedicated
+  to the proxy's client certificates. Keep the client private key on the
+  proxy. The Console still needs its own `console.tls.existingSecret`.
+- Leave the Console ingress disabled. Route the proxy to the Console's
+  private HTTPS Service on port 443. Present the proxy client certificate,
+  verify the server certificate against the public hostname and preserve
+  the original Host and Origin for HTTP and WebSockets.
+- Enforce your access policy at the proxy. Strip incoming
+  authorization headers and forward one signed bearer token that the relay
+  and Board both accept. Keep discovery public and credential-free.
+- Restrict `GET /oauth/logout` and any native proxy sign-out endpoints to
+  same-origin requests. After signing in, check that `GET /auth/session`
+  returns `external: true`. A request to that endpoint without the proxy
+  certificate must fail even with a valid bearer token.
 
 ## Operate and upgrade
 
@@ -245,3 +301,8 @@ kubectl --namespace console rollout restart deployment/console-trogonai-console
 
 Upgrade Board and the Console from the same published commit when a release
 changes the Board API the Console forwards.
+
+When rotating issuer keys, publish each new signing key under a unique
+key ID (`kid`) before signing tokens with it. Keep the previous public key
+available until all tokens signed with it have expired. Reusing a key ID
+can cause verifiers with a cached public key to reject new tokens.

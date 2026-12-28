@@ -25,6 +25,7 @@ pub enum ConfigSetting {
     BrokerRestoreNatsUrl,
     BrokerRestoreNatsCreds,
     OpenBaoAddress,
+    OpenBaoCa,
     OpenBaoTlsDisabled,
     OpenBaoMount,
     OpenBaoRoleId,
@@ -45,7 +46,7 @@ pub enum ConfigSetting {
 
 impl ConfigSetting {
     /// Every setting, in the order they are declared.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::NatsUrl,
         Self::NatsCreds,
         Self::NatsNkey,
@@ -64,6 +65,7 @@ impl ConfigSetting {
         Self::BrokerRestoreNatsUrl,
         Self::BrokerRestoreNatsCreds,
         Self::OpenBaoAddress,
+        Self::OpenBaoCa,
         Self::OpenBaoTlsDisabled,
         Self::OpenBaoMount,
         Self::OpenBaoRoleId,
@@ -105,6 +107,7 @@ impl ConfigSetting {
             Self::BrokerRestoreNatsCreds => "broker.restore_nats_creds",
             Self::BrokerConnectorAuthoritiesFile => "broker.connector_authorities_file",
             Self::OpenBaoAddress => "openbao.address",
+            Self::OpenBaoCa => "openbao.ca",
             Self::OpenBaoMount => "openbao.mount",
             Self::OpenBaoRoleId => "openbao.role_id",
             Self::OpenBaoSecretIdFile => "openbao.secret_id_file",
@@ -144,6 +147,7 @@ impl ConfigSetting {
             Self::BrokerRestoreNatsCreds => "TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS",
             Self::BrokerConnectorAuthoritiesFile => "TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE",
             Self::OpenBaoAddress => "OPENBAO_ADDR",
+            Self::OpenBaoCa => "OPENBAO_CA",
             Self::OpenBaoTlsDisabled => "OPENBAO_TLS_DISABLED",
             Self::OpenBaoMount => "OPENBAO_MOUNT",
             Self::OpenBaoRoleId => "OPENBAO_ROLE_ID",

@@ -19,7 +19,6 @@ use super::bridge::{
     signal_receipt_to_proto, stored_promise_to_proto, stored_schedule_to_proto,
     stored_task_to_proto,
 };
-use super::proto::durable_nats::v1::ObjectServiceExt;
 use super::proto::durable_nats::v1::{
     CancelService, CancelServiceAckRequest, CancelServiceAckResponse, CancelServiceExt,
     CancelServiceGetRequest, CancelServiceGetResponse, CancelServiceReconcileRequest,
@@ -54,6 +53,7 @@ use super::proto::durable_nats::v1::{
     TaskServiceSuspendResponse, WorkerService, WorkerServiceAnnounceRequest,
     WorkerServiceAnnounceResponse, WorkerServiceExt,
 };
+use super::proto::durable_nats::v1::{GoneErrorDetail, ObjectServiceExt};
 
 // ---- Shared application state ----
 
@@ -126,20 +126,28 @@ async fn cas_dispatch(
     resp.ok_or_else(|| ConnectError::new(ErrorCode::Internal, "no response".to_owned()))
 }
 
-/// Maps the internal status code (200/400/404/409/500) to Connect error codes.
-fn status_to_rpc_error(status: i32, msg: &str) -> ConnectError {
-    let code = match status {
+fn rpc_error_code(status: i32) -> ErrorCode {
+    match status {
         400 => ErrorCode::InvalidArgument,
         404 => ErrorCode::NotFound,
         409 => ErrorCode::AlreadyExists,
-        422 => ErrorCode::FailedPrecondition,
+        410 | 422 => ErrorCode::FailedPrecondition,
         403 => ErrorCode::PermissionDenied,
         501 => ErrorCode::Unimplemented,
-        410 => ErrorCode::FailedPrecondition,
         429 => ErrorCode::ResourceExhausted,
         _ => ErrorCode::Internal,
-    };
-    ConnectError::new(code, msg.to_owned())
+    }
+}
+
+fn status_to_rpc_error(status: i32, msg: &str) -> ConnectError {
+    let error = ConnectError::new(rpc_error_code(status), msg.to_owned());
+    if status == 410 {
+        return error.with_detail(ErrorDetail::from_message(
+            "durable_nats.v1.GoneErrorDetail",
+            &GoneErrorDetail::default(),
+        ));
+    }
+    error
 }
 
 const SIGNAL_ERROR_DETAIL_TYPE: &str = "durable_nats.v1.SignalErrorDetail";
@@ -149,9 +157,9 @@ const SIGNAL_ERROR_DETAIL_TYPE: &str = "durable_nats.v1.SignalErrorDetail";
 /// typed detail carries the same structured fields as the NATS reply.
 fn signal_to_rpc_error(resp: &[u8], operation: &str) -> ConnectError {
     let status = extract_status(resp);
-    let mut error = status_to_rpc_error(
-        status,
-        &extract_error_message(resp, &format!("{operation} failed")),
+    let mut error = ConnectError::new(
+        rpc_error_code(status),
+        extract_error_message(resp, &format!("{operation} failed")),
     );
     if let Some(detail) = signal_error_detail(resp) {
         error = error.with_detail(detail);
@@ -2170,6 +2178,32 @@ mod tests {
             Some("signal.receipt failed: not found")
         );
         assert!(error.details.is_empty());
+    }
+
+    #[test]
+    fn connect_distinguishes_gone_from_other_failed_preconditions() {
+        let gone = status_to_rpc_error(410, "opaque");
+        assert_eq!(gone.http_status().as_u16(), 400);
+        let wire: serde_json::Value = serde_json::from_slice(&gone.to_json()).unwrap();
+        assert_eq!(wire["code"], "failed_precondition");
+        assert_eq!(wire["message"], "opaque");
+        assert_eq!(
+            wire["details"],
+            json!([{"type": "durable_nats.v1.GoneErrorDetail", "value": ""}])
+        );
+
+        let other = status_to_rpc_error(422, "opaque");
+        assert_eq!(other.code, ErrorCode::FailedPrecondition);
+        assert!(other.details.is_empty());
+
+        let response = crate::protocol::response(
+            "signal.send",
+            "corr",
+            410,
+            json!({"code": "expired", "message": "opaque"}),
+        );
+        let signal = signal_to_rpc_error(&response, "signal.send");
+        assert_eq!(decode_detail(&signal).code, "expired");
     }
 
     #[test]

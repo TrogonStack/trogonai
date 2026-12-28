@@ -481,13 +481,66 @@ defmodule InteropElixirHarness do
     %{worked: result != :idle}
   end
 
+  defp actor_step(client, transport, %{"op" => "delegate"}) do
+    delegate = fn ctx, input ->
+      {:ok, items} = ActorWorker.read_steering(ctx)
+      fresh = Enum.map(items, fn item -> [item.sequence, item.instruction_id, item.instruction] end)
+      instructions = (ctx.progress || []) ++ fresh
+
+      if ctx.checkpoint_index == 0 do
+        :ok = ActorWorker.checkpoint(ctx, ctx.state, instructions)
+      end
+
+      {:ok, child} =
+        ActorWorker.call_actor(ctx, "counter", "child", "add", input,
+          invocation_id: ctx.invocation_id
+        )
+
+      {:ok, settled} = ActorWorker.wait_for_child(ctx, child)
+      {ctx.state, %{"child" => settled.result, "instructions" => instructions}}
+    end
+
+    worker =
+      ActorWorker.new(client,
+        name: "counter",
+        initial_state: 0,
+        handlers: %{"delegate" => delegate},
+        transport: transport
+      )
+
+    {:ok, result} = ActorWorker.run_once(worker)
+    %{worked: result != :idle}
+  end
+
+  defp actor_step(client, transport, %{"op" => "inspect", "key" => key}) do
+    actor = Client.actor(client, "counter", key, transport: transport)
+    {:ok, %{entries: [entry], next_sequence: cursor}} = ActorClient.inspect(actor, limit: 1)
+    child = entry.child
+
+    %{
+      status: entry.status,
+      attempt: entry.attempt,
+      checkpointIndex: entry.checkpoint_index,
+      pendingInstructions: entry.pending_instructions,
+      leaseExpirations: entry.lease_expirations,
+      child: child && [child.name, child.key, child.invocation_id],
+      nextSequence: cursor
+    }
+  end
+
   defp actor_step(client, transport, step) do
     actor = Client.actor(client, "counter", step["key"], transport: transport)
 
     {:ok, record} =
       case step["op"] do
-        "submit" -> ActorClient.submit(actor, "add", step["input"], invocation_id: step["id"])
-        "get" -> ActorClient.get(actor, step["id"])
+        "submit" ->
+          ActorClient.submit(actor, step["method"] || "add", step["input"], invocation_id: step["id"])
+
+        "steer" ->
+          ActorClient.steer(actor, step["id"], step["value"], instruction_id: step["instructionId"])
+
+        "get" ->
+          ActorClient.get(actor, step["id"])
       end
 
     result = %{

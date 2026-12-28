@@ -37,6 +37,7 @@ fn a_committed_write() -> CommittedFileHandoff {
             operation: MutationOperation::Write,
             raw_path: "src/main.rs".to_owned(),
             previous_content: None,
+            committed_content: trogonai_harness_types::ContentHash::of(b"fn main() {}\n"),
             committed_at: UnixMillis::new(1_700_000_000_000),
         },
     )
@@ -567,5 +568,79 @@ fn a_tool_s_own_model_spend_counts_toward_the_turn() {
         );
         let usage = ctx.turn_usage.get();
         assert_eq!((usage.input_tokens, usage.output_tokens), (Some(50), Some(37)));
+    });
+}
+
+fn a_tracked_session_tracker() -> (
+    std::sync::Arc<futures_util::lock::Mutex<trogonai_harness_workspace::ChangeTracker>>,
+    std::sync::Arc<std::sync::atomic::AtomicU64>,
+) {
+    (
+        std::sync::Arc::new(futures_util::lock::Mutex::new(
+            trogonai_harness_workspace::ChangeTracker::new(),
+        )),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(3)),
+    )
+}
+
+#[test]
+fn a_turn_whose_session_was_replaced_records_nothing_on_the_next_sessions_tracker() {
+    with_ask_context(|ctx| {
+        let (tracker, publication) = a_tracked_session_tracker();
+        ctx.tracker = Some(crate::ask::run::TurnChangeTracker::new(
+            std::sync::Arc::clone(&tracker),
+            std::sync::Arc::clone(&publication),
+            3,
+        ));
+        let report = block_on(CommittedFilePublisher::publish(&*ctx, &a_committed_write()));
+        assert_eq!(report.tracker, SecondarySinkOutcome::Published);
+        assert_eq!(block_on(tracker.lock()).len(), 1, "the turn's own session records it");
+
+        // A fresh session replaced the one this turn started in, and cleared its history.
+        publication.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        block_on(tracker.lock()).clear();
+
+        let report = block_on(CommittedFilePublisher::publish(&*ctx, &a_committed_write()));
+        assert_eq!(report.tracker, SecondarySinkOutcome::Skipped);
+        assert!(
+            block_on(tracker.lock()).is_empty(),
+            "an old turn's change is not undoable from the new session"
+        );
+    });
+}
+
+fn a_committed_write_of(previous: &str, written: &str) -> CommittedFileHandoff {
+    let mut handoff = a_committed_write();
+    handoff.tracker.raw_path = "/w/note.txt".to_owned();
+    handoff.tracker.previous_content = Some(previous.to_owned());
+    handoff.tracker.committed_content = trogonai_harness_types::ContentHash::of(written.as_bytes());
+    handoff
+}
+
+#[test]
+fn two_writes_to_one_path_published_after_both_committed_are_each_undone() {
+    with_ask_context(|ctx| {
+        // A program wrote the file twice, and both commits are published only once it ends.
+        let files = trogonai_harness_host::memory::MemoryFileSystem::new().with_file("/w/note.txt", "second");
+        ctx.files = std::sync::Arc::new(files.clone());
+        let (tracker, publication) = a_tracked_session_tracker();
+        ctx.tracker = Some(crate::ask::run::TurnChangeTracker::new(
+            std::sync::Arc::clone(&tracker),
+            publication,
+            3,
+        ));
+        block_on(CommittedFilePublisher::publish(
+            &*ctx,
+            &a_committed_write_of("original", "first"),
+        ));
+        block_on(CommittedFilePublisher::publish(
+            &*ctx,
+            &a_committed_write_of("first", "second"),
+        ));
+
+        let mut tracker = block_on(tracker.lock());
+        block_on(tracker.undo_last(&files)).expect("the second write is undone");
+        block_on(tracker.undo_last(&files)).expect("the first write is undone");
+        assert_eq!(files.snapshot("/w/note.txt").as_deref(), Some("original"));
     });
 }

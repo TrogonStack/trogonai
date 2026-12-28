@@ -231,6 +231,14 @@ const providers: Provider[] = [
     icon: "boxes",
   },
   {
+    kind: "wasmkernel",
+    name: "wasmkernel",
+    environment: "Infrastructure",
+    guide: "/how-to/sandbox/wasmkernel-worker",
+    summary: "Emulate an Alpine Linux guest in WebAssembly on a machine without KVM, with no network.",
+    icon: "server",
+  },
+  {
     kind: "hyperlight",
     name: "Hyperlight",
     environment: "Embedded & test",

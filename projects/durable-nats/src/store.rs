@@ -176,6 +176,10 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
 impl StoredTask {
     pub(crate) fn pending(id: String, timeout_at: Option<i64>) -> Self {
         Self {
@@ -724,6 +728,17 @@ pub struct OriginState {
     pub promises: HashMap<String, StoredPromise>,
     #[serde(default)]
     pub tasks: HashMap<String, StoredTask>,
+    /// First offer version for new tasks. It exceeds every version removed
+    /// by retention, even after the corresponding receipts expire.
+    #[serde(
+        default,
+        rename = "taskVersionFloor",
+        skip_serializing_if = "is_zero_i32"
+    )]
+    pub task_version_floor: i32,
+    /// Compact outcomes of settled root runs evicted by retention.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub receipts: HashMap<String, crate::retention::SettledReceipt>,
     /// Last settlement sequence assigned in this origin. Zero means no
     /// settlement has been numbered yet, and is not stored, so a record
     /// written before this field existed does not grow when it is saved again.
@@ -801,6 +816,8 @@ impl OriginState {
             timeout_namespace: crate::timer_migration::TimeoutNamespace::Scoped,
             promises: HashMap::new(),
             tasks: HashMap::new(),
+            task_version_floor: 0,
+            receipts: HashMap::new(),
             last_settlement_seq: 0,
             task_acquired_at: HashMap::new(),
             schedules: HashMap::new(),

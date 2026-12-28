@@ -17,6 +17,12 @@ use crate::network::{worker_subject, Transport};
 use crate::promises::{CreateOptions, Handle, PromiseClient};
 use crate::wire::Value;
 
+mod coordination;
+pub use coordination::{
+    ActorAddress, ActorInspection, ActorInspectionEntry, ActorInstruction,
+    OBJECT_COORDINATION_CAPABILITY,
+};
+
 pub const OBJECT_INVOKE_CAPABILITY: &str = "object.invoke.v1";
 const KIND: &str = "object.invoke";
 
@@ -58,6 +64,8 @@ pub struct ActorInvocation {
     pub result: Option<Json>,
     #[serde(default)]
     pub wait_id: Option<String>,
+    #[serde(default)]
+    pub child: Option<ActorAddress>,
     #[serde(default, deserialize_with = "optional_payload")]
     pub steering: Option<Json>,
     #[serde(default, deserialize_with = "optional_payload")]
@@ -117,6 +125,7 @@ impl ActorInvocation {
         ]
         .iter()
         .any(|s| s.is_empty() || s.contains('\0'))
+            || !coordination::valid_wait(record.status, record.wait_id.as_deref(), record.child.as_ref())
             || record.sequence == 0
             || !(1..=100).contains(&record.max_attempts)
             // A resumed invocation queues again within its current attempt,
@@ -285,12 +294,20 @@ impl ActorClient {
         Ok(handle)
     }
 
-    async fn request(&self, id: &str, mut fields: Json) -> Result<ActorInvocation> {
+    async fn request(&self, id: &str, fields: Json) -> Result<ActorInvocation> {
+        Ok(self.request_data(id, fields).await?.0)
+    }
+
+    async fn request_data(&self, id: &str, mut fields: Json) -> Result<(ActorInvocation, Json)> {
         identifier(id, "invocationId")?;
         fields["name"] = json!(self.name);
         fields["key"] = json!(self.key);
         fields["invocationId"] = json!(id);
-        let data = self.transport.send(KIND, fields).await?.data;
+        let mut data = self.transport.send(KIND, fields).await?.data;
+        let instructions = data
+            .get_mut("instructions")
+            .map(Json::take)
+            .unwrap_or(Json::Null);
         if data.get("turnToken").is_some() || data.get("state").is_some() {
             return Err(malformed_reply("unexpected actor lease"));
         }
@@ -298,7 +315,7 @@ impl ActorClient {
         if record.name != self.name || record.key != self.key || record.invocation_id != id {
             return Err(malformed_reply("wrong actor invocation"));
         }
-        Ok(record)
+        Ok((record, instructions))
     }
 }
 
@@ -310,13 +327,17 @@ struct Lease {
 }
 
 impl Lease {
-    async fn send(&self, mut fields: Json) -> Result<ActorInvocation> {
+    async fn send(&self, fields: Json) -> Result<ActorInvocation> {
+        Ok(self.request(fields).await?.0)
+    }
+
+    async fn request(&self, mut fields: Json) -> Result<(ActorInvocation, Json)> {
         fields["turnToken"] = json!(self.token);
-        let record = self.actor.request(&self.id, fields).await?;
+        let (record, instructions) = self.actor.request_data(&self.id, fields).await?;
         if record.attempt != self.attempt {
             return Err(malformed_reply("wrong actor attempt"));
         }
-        Ok(record)
+        Ok((record, instructions))
     }
 
     async fn maintain<T>(
@@ -362,9 +383,17 @@ pub struct ActorContext<S> {
     invocation: ActorInvocation,
     lease: Arc<Lease>,
     uncertain: bool,
+    read_through: Option<u32>,
 }
 
 impl<S: Serialize + DeserializeOwned> ActorContext<S> {
+    fn active(&self) -> Result<()> {
+        if self.uncertain || self.invocation.status != ActorStatus::Running {
+            return Err(ClientError::ObjectTurnLost);
+        }
+        Ok(())
+    }
+
     /// The current attempt's invocation, including the last acknowledged progress.
     pub fn invocation(&self) -> &ActorInvocation {
         &self.invocation
@@ -381,13 +410,12 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
         progress: P,
         messages: &[ActorMessage],
     ) -> Result<()> {
-        if self.uncertain {
-            return Err(ClientError::ObjectTurnLost);
-        }
+        self.active()?;
         let progress = serde_json::to_value(progress)?;
         let index = self.invocation.checkpoint_index;
-        let request = json!({"action":"checkpoint","checkpointIndex":index,
+        let mut request = json!({"action":"checkpoint","checkpointIndex":index,
             "state":encode(&self.state)?,"progress":encode(&progress)?,"messages":messages});
+        self.acknowledge(&mut request);
         // Even dropping the checkpoint future can leave a committed update with no reply.
         self.uncertain = true;
         let record = self.lease.send(request).await?;
@@ -398,6 +426,7 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
             return Err(malformed_reply("inconsistent actor checkpoint"));
         }
         self.invocation = record;
+        self.read_through = self.read_through.map(|_| 0);
         self.uncertain = false;
         Ok(())
     }
@@ -405,17 +434,24 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
     /// Suspend the invocation and release its lease. The returned error is a
     /// control signal for the worker and must be propagated by the handler.
     pub async fn suspend(&mut self, wait_id: &str) -> Result<()> {
+        self.active()?;
         identifier(wait_id, "waitId")?;
+        self.uncertain = true;
         let record = self
             .lease
             .send(json!({"action":"suspend", "waitId":wait_id}))
             .await?;
+        if record.status != ActorStatus::Suspended || record.wait_id.as_deref() != Some(wait_id) {
+            return Err(malformed_reply("inconsistent actor suspension"));
+        }
         self.invocation = record;
+        self.uncertain = false;
         Err(ClientError::ActorSuspended)
     }
 
     /// Add an in-turn steering instruction while retaining ownership.
     pub async fn steer<T: Serialize>(&mut self, instruction: T) -> Result<()> {
+        self.active()?;
         let record = self
             .lease
             .send(json!({
@@ -437,6 +473,7 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
         target_key: &str,
         payload: T,
     ) -> Result<()> {
+        self.active()?;
         identifier(message_id, "messageId")?;
         identifier(target_name, "targetName")?;
         identifier(target_key, "targetKey")?;
@@ -460,6 +497,7 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
         child_invocation_id: &str,
         input: I,
     ) -> Result<ActorInvocation> {
+        self.active()?;
         self.lease
             .actor
             .call_actor(target_name, target_key, method, child_invocation_id, input)
@@ -473,6 +511,7 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
         function: &str,
         args: &T,
     ) -> Result<Handle> {
+        self.active()?;
         self.lease
             .actor
             .start_workflow(workflow_id, function, args)
@@ -592,6 +631,7 @@ impl<S: Serialize + DeserializeOwned + Send + 'static> ActorWorker<S> {
                 invocation,
                 lease: lease.clone(),
                 uncertain: false,
+                read_through: None,
             };
             let result = lease
                 .maintain(self.lease, started, async {
@@ -601,11 +641,12 @@ impl<S: Serialize + DeserializeOwned + Send + 'static> ActorWorker<S> {
             if ctx.uncertain {
                 return Err(result.err().unwrap_or(ClientError::ObjectTurnLost));
             }
+            if ctx.invocation.status != ActorStatus::Running {
+                return Ok(Some(ctx.invocation));
+            }
             let index = ctx.invocation.checkpoint_index;
-            let (request, expected) = match result {
-                Err(ClientError::ActorSuspended) => {
-                    return Ok(Some(ctx.invocation.clone()));
-                }
+            let (mut request, expected) = match result {
+                Err(ClientError::ActorSuspended) => return Err(ClientError::ActorSuspended),
                 Ok(value) => (
                     json!({"action":"complete","checkpointIndex":index,
                     "state":encode(&ctx.state)?,"result":value}),
@@ -623,8 +664,14 @@ impl<S: Serialize + DeserializeOwned + Send + 'static> ActorWorker<S> {
                     (json!({"action":"fail","retryable":retry}), expected)
                 }
             };
+            if expected == ActorStatus::Succeeded {
+                ctx.acknowledge(&mut request);
+            }
             let settled = lease.send(request).await?;
-            if settled.status != expected || settled.checkpoint_index != index {
+            let raced = expected == ActorStatus::Succeeded
+                && ctx.read_through.is_some()
+                && settled.status == ActorStatus::Queued;
+            if (!raced && settled.status != expected) || settled.checkpoint_index != index {
                 return Err(malformed_reply("inconsistent actor outcome"));
             }
             return Ok(Some(settled));

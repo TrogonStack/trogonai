@@ -158,7 +158,7 @@ async def start_vm_engine(stack, guest, broker_port, skew):
             "-c",
             (
                 f"nohup ./durable-nats connect-serve --nats-url nats://host.lima.internal:{broker_port} "
-                f"--http-addr 127.0.0.1:{port} --partitions 1 --debug >engine.log 2>&1 </dev/null &"
+                f"--http-addr 127.0.0.1:{port} --partitions 1 --replicas 3 --debug >engine.log 2>&1 </dev/null &"
             ),
         ],
         check=True,
@@ -195,6 +195,8 @@ async def start_engine(stack, network, image, volume, skew):
                 "nats://anchor:4222",
                 "--partitions",
                 "1",
+                "--replicas",
+                "3",
                 "--debug",
             ]
         )

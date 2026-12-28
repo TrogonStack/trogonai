@@ -21,6 +21,9 @@
 import { createHash } from "node:crypto";
 import {
   LocalNetwork,
+  deliverySubject,
+  forOrigin,
+  workflowOrigin,
   workerSubject,
   type LocalNetworkResourceCounts,
 } from "./network.js";
@@ -261,6 +264,8 @@ interface ResultWaitFailure {
 }
 
 export interface ResultWaitOptions {
+  /** Delay between authoritative reads when no completion arrives. Defaults to 500 ms. */
+  pollIntervalMs?: number;
   /** Total caller-side wait budget. Defaults to 60 seconds. */
   timeoutMs?: number;
   /** Cancels only the local wait. The durable run is not changed. */
@@ -384,6 +389,10 @@ export class Handle<T> {
    */
   async result(options: ResultWaitOptions = {}): Promise<T> {
     const timeoutMs = normalizeWaitMs(options.timeoutMs, RESULT_WAIT_MS, "Handle.result()");
+    const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+    if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1 || pollIntervalMs > 2_147_483_647) {
+      throw new RangeError("Handle.result(): pollIntervalMs must be a positive 32-bit timer interval");
+    }
     if (options.signal?.aborted) throw abortError("Handle.result()");
 
     const resources = waitState(this.promises);
@@ -408,10 +417,9 @@ export class Handle<T> {
       signal.addEventListener("abort", onAbort, { once: true });
       removeAbortListener = () => signal.removeEventListener("abort", onAbort);
     });
-    const pollAttempts = Math.max(1, Math.ceil(timeoutMs / POLL_INTERVAL_MS));
     const pollingPromise = this.resultViaPolling(
       retirement.signal,
-      pollAttempts,
+      pollIntervalMs,
       timeoutMs,
       failure,
       resources,
@@ -549,11 +557,12 @@ export class Handle<T> {
 
   private async resultViaPolling(
     signal: AbortSignal,
-    pollAttempts: number,
+    pollIntervalMs: number,
     timeoutMs: number,
     failure: ResultWaitFailure,
     resources: WaitResourceState,
   ): Promise<T> {
+    const pollAttempts = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
     for (let i = 0; i < pollAttempts; i++) {
       signal.throwIfAborted();
       let p: DurablePromise;
@@ -563,7 +572,7 @@ export class Handle<T> {
         if (signal.aborted) throw abortError("Handle.result()");
         if (!isCallerWaitTransportError(error)) throw error;
         failure.firstError ??= error;
-        await waitForPoll(signal, resources);
+        await waitForPoll(signal, resources, pollIntervalMs);
         continue;
       }
       signal.throwIfAborted();
@@ -572,7 +581,7 @@ export class Handle<T> {
         return this.decodeSettled(p);
       }
 
-      await waitForPoll(signal, resources);
+      await waitForPoll(signal, resources, pollIntervalMs);
     }
 
     signal.throwIfAborted();
@@ -869,6 +878,7 @@ export class Client {
     trace: TraceCollector,
     origin: string,
     payloadProtection?: PayloadProtection,
+    private readonly scopedRoot?: string,
   ) {
     if (payloadProtection !== undefined) {
       assertTransportOrigin(network, origin);
@@ -944,14 +954,43 @@ export class Client {
     return new Client(network, codec, group, pid, trace, group, protection);
   }
 
+  /** Encode an application key as a stable, dot-free workflow root ID. */
+  static workflowId(key: string): string {
+    if (typeof key !== "string" || !key) throw new TypeError("Expected a nonempty application key");
+    return `id1-${createHash("sha256").update(JSON.stringify(key)).digest("base64url")}`;
+  }
+
+  /** Borrow this connection for one root and its descendants. Close the original client. */
+  forWorkflow(rootId: string): Client {
+    if (this.codec.protected || this.payloadProtection) {
+      throw new TypeError("Workflow origins do not support protected codecs");
+    }
+    if (!(this.network instanceof ConnectNetwork)) {
+      throw new TypeError("Workflow origins require an unscoped connected client");
+    }
+    const origin = workflowOrigin(this.origin, rootId);
+    return new Client(
+      forOrigin(this.network, origin, this.origin), this.codec, this.group, this.pid,
+      this.trace, origin, undefined, rootId,
+    );
+  }
+
   actor(name: string, key: string): ActorClient {
-    return new ActorClient(this.network, name, key, this.codec, `nats://${workerSubject(this.group)}`);
+    return new ActorClient(
+      this.network,
+      name,
+      key,
+      this.codec,
+      `nats://${deliverySubject(this.group, this.network)}`,
+      this.scopedRoot,
+    );
   }
 
   actorWorker<S>(name: string, initialState: S, options?: ActorWorkerOptions): ActorWorker<S> {
     return new ActorWorker(this.network, name, initialState, {
       ...options,
-      workflowTarget: options?.workflowTarget ?? `nats://${workerSubject(this.group)}`,
+      workflowTarget: options?.workflowTarget ?? `nats://${deliverySubject(this.group, this.network)}`,
+      ...(this.scopedRoot === undefined ? {} : { workflowRoot: this.scopedRoot }),
     }, this.codec);
   }
 
@@ -1127,6 +1166,9 @@ export class Client {
     args: unknown[] = [],
     opts: RunOptions = {},
   ): Promise<Handle<T>> {
+    if (this.scopedRoot !== undefined && id !== this.scopedRoot) {
+      throw new TypeError("Workflow start ID must match the scoped root ID");
+    }
     if (opts.version !== undefined) validateFunctionVersion(opts.version);
     const version = opts.version;
     const registered = this.registry.get(name, version);
@@ -1171,7 +1213,10 @@ export class Client {
         data,
       };
       const { data: { promise } } = await this.network.send<PromiseCreateData, { promise: DurablePromise }>(createEnv);
-      if (promise.state === "pending" && !this.activeLocalRuns.has(promise.id)) {
+      const requiredVersion = promise.tags["workflow:fn-version"];
+      const serves = requiredVersion === undefined ||
+        (promise.tags["workflow:fn"] === name && requiredVersion === version);
+      if (promise.state === "pending" && serves && !this.activeLocalRuns.has(promise.id)) {
         this.activeLocalRuns.add(promise.id);
         void (async () => {
           try {
@@ -1197,7 +1242,7 @@ export class Client {
         tags: protectedTags({
           "workflow:fn": name,
           ...(version !== undefined ? { "workflow:fn-version": version } : {}),
-          "workflow:target": `nats://${workerSubject(this.group)}`,
+          "workflow:target": `nats://${deliverySubject(this.group, this.network)}`,
           "workflow:branch": id,
           "workflow:origin": this.origin,
         }),
@@ -1226,7 +1271,7 @@ export class Client {
 
     const promiseId = promise.id;
     const { Context } = await import("./context.js");
-    const { runCoroutine } = await import("./coroutine.js");
+    const { runCoroutineWithRegistration } = await import("./coroutine.js");
     const contextFor = (retryAttempt: number): Context => new Context({
       corrId: promiseId,
       attempt: retryAttempt,
@@ -1286,10 +1331,10 @@ export class Client {
         }
         const ctx = contextFor(retryAttempt);
         const gen = (fn as (ctx: unknown, ...args: unknown[]) => Generator<unknown, unknown, unknown>)(ctx, ...inputArgs);
-        let result: Awaited<ReturnType<typeof runCoroutine>>;
+        let result: Awaited<ReturnType<typeof runCoroutineWithRegistration>>;
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- dynamic import
-          result = await runCoroutine(promiseId, gen as any, {
+          result = await runCoroutineWithRegistration(promiseId, gen as any, {
             network: this.network,
             codec: this.codec,
             pid: this.pid,
@@ -1298,7 +1343,7 @@ export class Client {
             registry: this.registry,
             preload: [],
             trace: this.trace,
-          });
+          }, registered);
         } catch (err) {
           if (err instanceof ValueDecodeError) {
             state = "rejected";
@@ -1461,9 +1506,9 @@ function isCallerWaitTransportError(error: unknown): boolean {
   return status === 401 || status === 403 || status === 408 || status === 429;
 }
 
-function waitForPoll(signal: AbortSignal, resources: WaitResourceState): Promise<void> {
+function waitForPoll(signal: AbortSignal, resources: WaitResourceState, pollIntervalMs: number): Promise<void> {
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(finish, POLL_INTERVAL_MS);
+    const timer = setTimeout(finish, pollIntervalMs);
     resources.pollTimers++;
     signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();

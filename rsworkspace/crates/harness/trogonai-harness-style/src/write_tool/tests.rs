@@ -123,3 +123,13 @@ fn the_tool_is_named_write_and_takes_a_path_and_content() {
     assert!(tool.requires_approval());
     assert_eq!(tool.spec().input_schema["required"], json!(["path", "content"]));
 }
+
+#[test]
+fn a_program_may_call_it_because_it_declares_the_change_it_makes() {
+    let tool = WriteTool::new();
+    assert!(tool.script_callable());
+    assert_eq!(
+        tool.declared_file_change(),
+        Some(trogonai_harness_contracts::FileChangeKind::Write)
+    );
+}

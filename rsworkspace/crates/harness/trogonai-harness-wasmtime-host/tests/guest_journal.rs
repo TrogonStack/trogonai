@@ -506,7 +506,7 @@ async fn finished(
 ) -> anyhow::Result<()> {
     let agent = instance.trogonstack_trogonai_agent();
     tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         guest.run_concurrent(async |accessor| {
             loop {
                 let receipt = agent
@@ -918,7 +918,7 @@ async fn projection_failure(after_write: bool) -> anyhow::Result<()> {
         .await??;
     assert_eq!(drain.disposition, Disposition::Pending);
     let terminal = tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         guest.run_concurrent(async |accessor| {
             loop {
                 let receipt = agent

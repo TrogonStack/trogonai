@@ -247,6 +247,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>, Option<OutputF
         quiet: false,
         verbose: false,
         no_save: false,
+        no_skills: false,
         no_color: false,
         continue_recovery: false,
     };
@@ -529,6 +530,8 @@ fn read_flags<'a>(unread: &mut std::slice::Iter<'a, String>, flags: &mut FlagsRe
             opts.verbose = true;
         } else if arg == "--no-save" {
             opts.no_save = true;
+        } else if arg == "--no-skills" {
+            opts.no_skills = true;
         } else if arg == "--no-color" {
             opts.no_color = true;
         } else if arg == "--continue-recovery" {

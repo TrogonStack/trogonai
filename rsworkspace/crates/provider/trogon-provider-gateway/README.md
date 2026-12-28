@@ -23,6 +23,91 @@ route or debug port. Deployments must authenticate calling workloads through mes
 mTLS or workload identity before application routes are introduced. The process
 does not provide workload authentication itself.
 
+### Console authentication modes
+
+`serve-provider-console` has one explicit authentication boundary. The mode
+determines who owns browser login and which credential reaches each request.
+
+| Mode | Required flags | Browser session | Accepted credential |
+| --- | --- | --- | --- |
+| `direct-oidc` | `--client-id` | The Console owns the PKCE, nonce, callback and opaque session cookie | The ID token obtained by the Console |
+| `trusted-proxy` | `--proxy-audience` | The ingress owns login and the Console exposes the verified external session | `Authorization: Bearer` from the trusted OIDC ingress |
+| `jwt-only` | `--proxy-audience` | None. Login, logout and session discovery are absent | `Authorization: Bearer` on every protected request |
+
+All modes require `--issuer`, `--origin` and `--tenant`. `--client-id` and
+`--proxy-audience` are mutually exclusive. The Console never accepts identity
+headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
+`jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
+expiry and tenant binding before a request reaches the relay.
+
+In `direct-oidc` mode, restrict client access at the identity provider.
+By default the relay requests only `openid`. Repeat `--require-claim` to
+require every rule on the same verified ID token. For example, to require
+group membership and a one-time password, pass
+`--require-claim groups=console-users --require-claim amr=otp`.
+Each value must match a top-level string or an entry in a flat string array
+exactly. Repeating the same claim name requires every listed value.
+
+Quote rules with internal spaces, such as `--require-claim 'team groups=Console Operators'`.
+The first `=` separates the name from the value. Both must be nonempty and
+free of surrounding whitespace and control characters.
+
+To request the `email` scope and require a verified email, use `--require-verified-email`.
+The [Console deployment guide](../../../../docs/how-to/board/deploy-the-console.md)
+covers client registration and Board audience checks.
+
+Outside Helm, set `TROGONAI_CONSOLE_AUTH_MODE=direct-oidc` for the web
+server and `pnpm run serve:relay`. Set `VITE_PROVIDER_CONSOLE_ORIGIN` to
+the public HTTPS origin and `TROGONAI_CONSOLE_LISTEN_PORT` to the web
+server's port, such as `8443`. The web server listens on all IPv4 interfaces.
+The relay stays on loopback. Set `OIDC_ISSUER` and `OIDC_CLIENT_ID` for the
+wrapper. Pass multiple rules with
+`pnpm run serve:relay --require-claim groups=console-users --require-claim amr=otp`.
+The wrapper also enforces any rule set in `OIDC_REQUIRED_CLAIM`.
+Use `OIDC_REQUIRE_VERIFIED_EMAIL=true` for the optional email check.
+Hosted deployments need
+`PROVIDER_OAUTH_POLICY` only for personal provider connections.
+
+In `trusted-proxy` mode, the relay accepts application requests only from
+`127.0.0.1`. It checks the TCP peer address and ignores forwarding headers
+when deciding whether to trust the connection. Run the Console web server
+in the same network namespace as the relay.
+
+For `direct-oidc`, the verifier caches signing keys for five minutes and
+refreshes on an unfamiliar key ID (`kid`). It rate-limits these on-demand
+refreshes to one per ten seconds. Publish a new key with a distinct ID
+before using it and keep the old key available until its tokens expire.
+
+Examples:
+
+```sh
+# The Console performs the authorization-code flow.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode direct-oidc --origin https://console.example \
+  --issuer https://login.example --client-id console \
+  --tenant <tenant-account> --port 8081
+
+# An ingress performs login and forwards a bearer token.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode trusted-proxy --origin https://console.example \
+  --issuer https://login.example --proxy-audience console-api \
+  --tenant <tenant-account> --port 8081
+
+# A non-browser client presents a bearer token on every request.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode jwt-only --origin https://console.example \
+  --issuer https://login.example --proxy-audience console-api \
+  --tenant <tenant-account> --port 8081
+```
+
+The public `/.well-known/trogonai-authentication` document reports `oidc`,
+`trusted-proxy` or `jwt-only` so clients can select the matching flow without
+guessing from unrelated flags.
+
+The Console web app signs people in, so it works only with `direct-oidc` and
+`trusted-proxy`. Use `jwt-only` for a standalone relay that serves API clients.
+The `pnpm run serve:relay` wrapper does not start that mode.
+
 HTTP/1.1 and plaintext HTTP/2 (h2c) share the same listener. The native default is
 `127.0.0.1:8317`. Deployments that need a network listener must set
 `TROGON_PROVIDER_GATEWAY_HOST=0.0.0.0` (or an appropriate IPv6 address). Name the
@@ -433,7 +518,7 @@ mise exec -- pnpm exec vite dev --host 127.0.0.1 --port 3017 --strictPort
 ```
 
 Open the [local Console](https://localhost:8444/) over HTTPS and choose
-**Continue with Keycloak**. The Console checks the backend session before
+**Sign in**. The Console checks the backend session before
 serving provider settings, the LLM Gateway dashboard, sample-data routes,
 route chunks or gateway status. Anonymous deep links redirect to Provider
 Settings and retain only the validated pathname in the current tab.
@@ -463,7 +548,7 @@ mise run provider-demo:up
 ```
 
 Open the [LLM Gateway dashboard](https://localhost:8444/) and choose
-**Continue with Keycloak**. Keycloak reuses an active session in the same
+**Sign in**. Keycloak reuses an active session in the same
 browser profile. The dashboard checks your access before loading accounts,
 worker permissions or request history.
 
@@ -815,8 +900,8 @@ ends the Console session only. Anyone with access to the same browser
 profile can sign back in while the Keycloak session is active. Sign out
 of Keycloak too before leaving a shared computer.
 
-Choose **Continue with Keycloak** to start a new Console session. After a
-denial or sign-out, **Use a different Keycloak account** requests a fresh
+Choose **Sign in** to start a new Console session. After a
+denial or sign-out, **Use a different account** requests a fresh
 login. Both paths verify the issuer, subject and tenant membership. Neither
 requires new ChatGPT consent. Authorized workers can continue using the
 saved account while you are signed out.
@@ -1113,7 +1198,7 @@ Console relay. Sign-in still requires a configured issuer, tenant and
    ```sh
    trogon-provider-gateway serve-provider-console \
      --origin https://localhost:8443 --issuer "$OIDC_ISSUER" \
-     --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
+     --auth-mode direct-oidc --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
      --provider-oauth "$PROVIDER_OAUTH_POLICY" --port 8316
    ```
 
@@ -1158,13 +1243,15 @@ serves only Provider Settings.
 
 With direct OIDC, the Console server calls Board with the signed-in person's
 ID token, which the relay holds and the page never sees. Its audience is the
-Console client ID, so add that ID to `BOARD_OIDC_ACCEPTED_AUDIENCES` on Board.
-Board then resolves the person to the same caller as its own sign-in: same
-issuer, subject and tenant. When nobody is signed in, or the token has expired
+Console client ID. Use it as `BOARD_OIDC_AUDIENCE` for a new Board dedicated
+to the Console. For a shared Board, add it to `BOARD_OIDC_ACCEPTED_AUDIENCES`
+and ensure the issuer sets `azp` to that client ID. Board identifies each
+caller by issuer, subject and tenant. When nobody is signed in, or the token has expired
 or Board refuses it, the Board pages ask the person to sign in to the Console
 again, which returns them to the page they were on.
 
-The Board terminal in this mode is off until you set
+The hosted direct listener keeps the Board terminal off. For a local
+loopback Console, the terminal is off until you set
 `TROGONAI_SANDBOX_API_KEY_FILE` to the absolute path of a file holding the
 sandbox gateway API key. The Console server then opens a short sandbox session
 for each signed-in person and closes the socket when that session or the
@@ -1339,10 +1426,12 @@ Settings. Keep the key in custody throughout this workflow.
 
 ### Set up Amazon Bedrock in Provider Settings
 
-The managed Session route accepts one text prompt for Amazon Nova Micro
-(`amazon.nova-micro-v1:0`) through Converse in `us-east-1`. The
-[AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html)
-distinguishes in-region inference from geographic inference. This route
+The managed Session route accepts one text prompt for Amazon Nova Micro, Nova
+Lite or Nova Pro (`amazon.nova-micro-v1:0`, `amazon.nova-lite-v1:0` or
+`amazon.nova-pro-v1:0`) through Converse in `us-east-1`. The [Nova Micro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html),
+[Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html)
+and [Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html)
+model cards distinguish in-region inference from geographic inference. This route
 does not send requests to a cross-region inference profile.
 
 1. If the project already has an enrolled Bedrock key for this endpoint,
@@ -1404,6 +1493,32 @@ does not send requests to a cross-region inference profile.
    `bedrock/amazon.nova-micro-v1:0`. Verify a caller without a grant cannot
    dispatch. The operator's streaming `model-request` command only accepts
    OpenAI Responses.
+
+#### Use InvokeModel instead of Converse
+
+The same Nova Micro model is also reachable through
+[InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html).
+It is a separate connection with its own validation, activation and Session
+grant. A Converse approval, receipt or grant does not admit it.
+
+- Set `endpoint = "bedrock-us-east-1-invoke-model"` in the `[[registrations]]`
+  and `[[validations]]` rows.
+- Enroll the key with `--endpoint bedrock-us-east-1`. Both APIs use the same
+  host and the same
+  [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html)
+  bearer authorization.
+- Pin the InvokeModel driver in the plan.
+- Replace the Converse `[[registrations]]` row, or enroll a second key under its
+  own `secret_ref`. The registration file fails to load when one person and
+  project repeat a reference.
+- The role or user behind the key needs `bedrock:InvokeModel`.
+
+The request body is the Nova
+[`messages-v1` schema](https://docs.aws.amazon.com/nova/latest/userguide/using-invoke-api.html).
+InvokeModel bodies differ between model families, so no other model is admitted.
+AWS access keys, SigV4 signing and workload identity are not implemented for
+either API. The operator's streaming `model-request` command refuses both,
+because they reply with one finite JSON document.
 
 ### Enroll a new OpenAI key
 
@@ -1847,32 +1962,36 @@ Keep custody writes, stream access and secret exchange on separate identities.
 ```sh
 trogon-provider-gateway serve-provider-console \
   --origin https://console.example --issuer "$OIDC_ISSUER" \
-  --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
+  --auth-mode direct-oidc --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
 
 #### Let the ingress handle Console login
 
 Use this mode when an ingress such as Envoy already signs users in with
-Keycloak. Keep the tenant and NATS permissions above. Run the relay with
+OIDC. Keep the tenant and NATS permissions above. Run the relay with
 one expected access token audience in place of the direct client ID.
 
 ```sh
 trogon-provider-gateway serve-provider-console \
   --origin https://console.example --issuer "$OIDC_ISSUER" \
-  --proxy-audience "$OIDC_PROXY_AUDIENCE" --tenant "$TENANT_ACCOUNT" --port 8081
+  --auth-mode trusted-proxy --proxy-audience "$OIDC_PROXY_AUDIENCE" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
 
 1. Register the ingress callback with the issuer. Use authorization code
    flow with PKCE and a Secure, HttpOnly, SameSite session cookie.
-   In Keycloak, include the relay's audience in the signed access token.
+   Configure the issuer to include the relay's audience in the signed access token.
    In Envoy's OAuth2 filter,
    enable `forward_bearer_token` and handle `GET /oauth/logout` at the edge.
    The ingress owns login, refresh and logout.
 2. Set `TROGONAI_CONSOLE_AUTH_MODE=trusted-proxy` for the Console server and
    the `pnpm run serve:relay` wrapper if used. Set `VITE_PROVIDER_CONSOLE_ORIGIN`
    to the public HTTPS origin, `TROGONAI_PROVIDER_RELAY_PORT` to the Rust
-   listener port and `TROGONAI_CONSOLE_LISTEN_PORT` to a separate loopback
-   HTTPS port. Keep both listeners private. Set `OIDC_PROXY_AUDIENCE` only
+   listener port and `TROGONAI_CONSOLE_LISTEN_PORT` to a separate HTTPS port.
+   By default the web server accepts only loopback connections. For a
+   separately deployed proxy, set `TROGONAI_CONSOLE_PROXY_CA_FILE` to the
+   absolute path of a PEM CA dedicated to that proxy's client certificates.
+   This enables a network listener with mutual TLS. Keep the relay on
+   loopback. Set `OIDC_PROXY_AUDIENCE` only
    for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
    keep the provider policy and workers from the
    [direct setup](#serve-signed-in-provider-settings-locally).
@@ -2423,8 +2542,9 @@ still apply.
    the live route after policy lookup.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
    Convert the request once. For Bedrock, the host uses the canonical
-   Converse request with a single user text block and
-   `inferenceConfig.maxTokens` set to 4096. The proof includes the exact
+   request of the pinned API with a single user text block and
+   `inferenceConfig.maxTokens` set to 4096. InvokeModel adds
+   `schemaVersion: "messages-v1"`. The proof names the API and includes the exact
    regional URI, including the model path. For Responses, use exactly
    the pinned `model`, nonempty string `input`, `stream: true`, `store: false`
    and `max_output_tokens: 4096`. The decoded `input` must match the exact
@@ -2442,7 +2562,7 @@ still apply.
    `admit`. Calling it separately consumes the invocation ID. Reuse the
    original ID across redeliveries. Never restart an earlier turn on a
    replacement attempt when the outcome is uncertain.
-1. Pass `PrimaryStream::chunk()` to the approved driver. Converse buffers up
+1. Pass `PrimaryStream::chunk()` to the approved driver. Both Bedrock APIs buffer up
    to 512 KiB and requires one complete assistant text block, `end_turn`
    and consistent token usage. Responses requires a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
@@ -2457,14 +2577,14 @@ or a new grant cannot reuse the ID. An unconfirmed claim stops dispatch.
 An existing claim cannot tell you whether the provider received the request.
 
 Dispatch checks the current Session, provider and leases, pins public DNS
-results for the approved regional Converse or Responses URL, then resolves the active
+results for the approved regional Bedrock or Responses URL, then resolves the active
 binding again. Custody must release the exact validated key and version with
 the invocation UUID as the audit correlation ID. After release the service
 rechecks the Session and provider before sending the signed bytes. These
 history reads cannot make a network write atomic with revocation. The
 transport checks the credential hold and both leases on outbound writes.
 It rejects redirects. HTTP 200 must carry one content type matching the route,
-`application/json` for Converse or `text/event-stream` for Responses.
+`application/json` for Bedrock or `text/event-stream` for Responses.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
 The service can revoke it earlier with `revoke()`. Expiry and withdrawal
@@ -2576,10 +2696,14 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    stream cancels local reads. Never retry uncertain delivery automatically.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
-   and output token counts. A failed write yields `OutcomeUnknown`.
+   and output token counts. It first rechecks the Session and the provider
+   connection. A disconnect during the reply yields `OutcomeUnknown` and
+   nothing is sealed. If that check is unavailable, a stored-key reply is not
+   sent to the Session and is sealed for recovery only when the journal write
+   succeeds. A failed write yields `OutcomeUnknown`.
    Call `reconcile_completion()` on the retained backend to retry
    persistence of its original command. This can also retry an interrupted
-   journal write.
+   journal write. It rechecks access and refuses after a disconnect.
 1. After a restart, check the authenticated Session outcome first. If the
    same generation is still pending, issue a fresh grant for the original
    attempt, reader and audience. Bind the same turn and writer, then call

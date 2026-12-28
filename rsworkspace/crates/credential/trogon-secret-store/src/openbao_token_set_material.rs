@@ -84,7 +84,16 @@ impl OpenBaoTokenSetMaterial {
         approle: OpenBaoAppRole,
         child_tokens: OpenBaoChildTokens,
     ) -> Result<Self, OpenBaoLoginError> {
-        Self::login_with_scopes(address, transport, mount, approle, child_tokens.clone(), child_tokens).await
+        Self::login_with_scopes_and_ca(
+            address,
+            transport,
+            mount,
+            approle,
+            child_tokens.clone(),
+            child_tokens,
+            None,
+        )
+        .await
     }
 
     pub async fn login_with_scopes(
@@ -95,18 +104,32 @@ impl OpenBaoTokenSetMaterial {
         read_tokens: OpenBaoChildTokens,
         write_tokens: OpenBaoChildTokens,
     ) -> Result<Self, OpenBaoLoginError> {
-        Self::login_with_clock(
+        Self::login_with_scopes_and_ca(address, transport, mount, approle, read_tokens, write_tokens, None).await
+    }
+
+    pub async fn login_with_scopes_and_ca(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+        read_tokens: OpenBaoChildTokens,
+        write_tokens: OpenBaoChildTokens,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OpenBaoLoginError> {
+        Self::login_with_clock_and_ca(
             address,
             transport,
             mount,
             approle,
             read_tokens,
             write_tokens,
+            ca_pem,
             Arc::new(SystemClock),
         )
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn login_with_clock(
         address: impl AsRef<str>,
         transport: OpenBaoTransport,
@@ -116,7 +139,32 @@ impl OpenBaoTokenSetMaterial {
         write_tokens: OpenBaoChildTokens,
         clock: OpenBaoClock,
     ) -> Result<Self, OpenBaoLoginError> {
-        let store = OpenBaoSecretStore::login_with_clock(address, transport, mount, approle, clock).await?;
+        Self::login_with_clock_and_ca(
+            address,
+            transport,
+            mount,
+            approle,
+            read_tokens,
+            write_tokens,
+            None,
+            clock,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn login_with_clock_and_ca(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+        read_tokens: OpenBaoChildTokens,
+        write_tokens: OpenBaoChildTokens,
+        ca_pem: Option<&[u8]>,
+        clock: OpenBaoClock,
+    ) -> Result<Self, OpenBaoLoginError> {
+        let store =
+            OpenBaoSecretStore::login_with_clock_and_ca(address, transport, mount, approle, ca_pem, clock).await?;
         Ok(Self {
             store,
             read_tokens,

@@ -246,7 +246,7 @@ async fn drive_turn(choice: PermissionChoice) -> anyhow::Result<Turn> {
         ))
         .with_provider_service(host_provider_service(backend.clone()));
 
-    let (permissions, _events) = tokio::time::timeout(Duration::from_secs(60), async {
+    let (permissions, _events) = tokio::time::timeout(support::HANG_GUARD, async {
         let mut store = store(&engine, state);
         let linker = embed_linker(&engine)?;
         let instance = embed::Embed::instantiate_async(&mut store, &component, &linker).await?;

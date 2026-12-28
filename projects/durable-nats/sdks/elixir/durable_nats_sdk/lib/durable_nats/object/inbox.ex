@@ -1,7 +1,9 @@
 defmodule DurableNats.Object.Inbox do
   @moduledoc false
 
+  alias DurableNats.Object.Inbox.Steering
   alias DurableNats.Object.Wire
+  alias DurableNats.Protection.Envelope
 
   @kind "object.invoke"
   @max_u32 4_294_967_295
@@ -12,6 +14,10 @@ defmodule DurableNats.Object.Inbox do
     "suspend" => ~w(key invocationId waitId),
     "resume" => ~w(key invocationId),
     "steer" => ~w(key invocationId instruction),
+    "inspect" => ~w(key),
+    "waitchild" => ~w(key invocationId targetName targetKey childInvocationId turnToken),
+    "enqueueinstruction" => ~w(key invocationId instructionId instruction),
+    "readsteering" => ~w(key invocationId turnToken),
     "send" => ~w(key invocationId messageId targetName targetKey payload),
     "claim" => ~w(method leaseMs),
     "renew" => ~w(key invocationId turnToken leaseMs),
@@ -23,9 +29,11 @@ defmodule DurableNats.Object.Inbox do
     "suspend" => ~w(turnToken),
     "resume" => ~w(waitId value),
     "steer" => ~w(turnToken),
+    "enqueueinstruction" => ~w(turnToken),
+    "inspect" => ~w(afterSequence limit),
     "send" => ~w(turnToken),
-    "checkpoint" => ~w(messages),
-    "complete" => ~w(messages)
+    "checkpoint" => ~w(messages ackSteeringThrough),
+    "complete" => ~w(messages ackSteeringThrough)
   }
 
   def dispatch(state, data) do
@@ -41,6 +49,9 @@ defmodule DurableNats.Object.Inbox do
       request["action"] == "claim" ->
         claim(state, origin, request)
 
+      code = recipient_conflict(state, origin, request) ->
+        error(state, 409, code)
+
       true ->
         key = Jason.encode!([origin, request["name"], request["key"]])
 
@@ -51,6 +62,7 @@ defmodule DurableNats.Object.Inbox do
             last: 0,
             order: [],
             records: %{},
+            sequences: %{},
             owner: nil
           })
 
@@ -69,8 +81,8 @@ defmodule DurableNats.Object.Inbox do
 
     state.actor_messages
     |> Enum.filter(fn {_id, intent} -> not intent["delivered"] end)
-    |> Enum.sort_by(fn {id, _intent} -> id end)
-    |> Enum.reduce(state, fn {id, intent}, current -> dispatch_message(current, id, intent) end)
+    |> Enum.sort_by(fn {_, intent} -> {intent["origin"], intent["messageId"]} end)
+    |> Enum.reduce(state, fn {key, intent}, current -> dispatch_message(current, key, intent) end)
   end
 
   defp valid?(%{"action" => action, "name" => name} = request)
@@ -96,6 +108,8 @@ defmodule DurableNats.Object.Inbox do
               "method",
               "turnToken",
               "waitId",
+              "childInvocationId",
+              "instructionId",
               "messageId",
               "targetName",
               "targetKey",
@@ -111,7 +125,12 @@ defmodule DurableNats.Object.Inbox do
     do: Enum.all?(messages, &valid_message?/1)
 
   defp valid_field?("leaseMs", value), do: is_integer(value) and value in 1_000..300_000
-  defp valid_field?("checkpointIndex", value), do: is_integer(value) and value in 0..@max_u32
+
+  defp valid_field?(field, value)
+       when field in ~w(checkpointIndex ackSteeringThrough afterSequence),
+       do: value in 0..@max_u32
+
+  defp valid_field?("limit", value), do: value in 1..100
   defp valid_field?("maxAttempts", value), do: is_integer(value) and value in 1..100
   defp valid_field?("retryable", value), do: is_boolean(value)
   defp valid_field?("action", value), do: is_binary(value)
@@ -129,6 +148,58 @@ defmodule DurableNats.Object.Inbox do
 
   defp valid_message?(_), do: false
 
+  def protected?(%{"headers" => headers}) when is_map(headers),
+    do: Map.has_key?(headers, Envelope.alias_header())
+
+  def protected?(_), do: false
+
+  # The queue head reserves the state format before the first checkpoint.
+  # Local.advance/2 removes expired ordinary turns and waiter tickets.
+  def incompatible?(state, key, sealed) do
+    stored = state.objects[key][:state]
+    pending = head(state.actor_inboxes[key])["input"]
+
+    (stored != nil and protected?(stored) != sealed) or
+      (pending != nil and protected?(pending) != sealed) or
+      (sealed and (state.object_turns[key] != nil or state.object_waiters[key] != nil))
+  end
+
+  defp recipient_conflict(state, origin, %{"action" => "send"} = message),
+    do: recipient_conflict(state, origin, [message], %{})
+
+  defp recipient_conflict(state, origin, %{"messages" => messages}),
+    do: recipient_conflict(state, origin, messages, %{})
+
+  defp recipient_conflict(_, _, _), do: nil
+  defp recipient_conflict(_, _, [], _), do: nil
+
+  defp recipient_conflict(state, origin, [message | rest], modes) do
+    key = Jason.encode!([origin, message["targetName"], message["targetKey"]])
+    payload = message["payload"]
+    sealed = protected?(payload)
+    existing = state.actor_inboxes[key][:records][message["messageId"]]
+
+    cond do
+      existing &&
+          (existing["method"] != "message" or not same_payload?(existing["input"], payload)) ->
+        "recipient_conflict"
+
+      existing ->
+        recipient_conflict(state, origin, rest, modes)
+
+      incompatible?(state, key, sealed) or Map.get(modes, key, sealed) != sealed ->
+        "state_protection_conflict"
+
+      true ->
+        recipient_conflict(state, origin, rest, Map.put(modes, key, sealed))
+    end
+  end
+
+  defp same_payload?(left, right) do
+    left["data"] == right["data"] and
+      Map.get(left, "headers", %{}) == Map.get(right, "headers", %{})
+  end
+
   def last_sequence(state, key), do: state.actor_inboxes[key][:last] || 0
 
   def blocks?(state, key, sequence \\ @max_u32) do
@@ -142,19 +213,52 @@ defmodule DurableNats.Object.Inbox do
     inboxes =
       Map.new(state.actor_inboxes, fn
         {key, %{owner: %{until: until}} = inbox} when until <= state.now ->
-          {key, fail(inbox, head(inbox), true)}
+          record = Map.update(head(inbox), :expirations, 1, &(&1 + 1))
+          {key, fail(inbox, record, true)}
 
         entry ->
           entry
       end)
 
-    %{state | actor_inboxes: inboxes}
+    # Expire all child leases before projecting their terminal states onto waiting heads.
+    refreshed =
+      Map.new(inboxes, fn {key, inbox} ->
+        parent = head(inbox)
+        child = parent["child"]
+
+        if child && terminal?(lookup(inboxes, inbox.origin, child)) do
+          queued = parent |> Map.delete("child") |> Map.put("status", "queued")
+          {key, save(inbox, queued)}
+        else
+          {key, inbox}
+        end
+      end)
+
+    %{state | actor_inboxes: refreshed}
   end
 
   defp head(%{order: [%{id: id} | _], records: records}), do: records[id]
   defp head(_), do: nil
 
-  defp public(record), do: Map.drop(record, [:continue_attempt, :resume_value])
+  defp public(record),
+    do:
+      Map.drop(record, [:continue_attempt, :resume_value, :expirations, :pending, :accepted, :ack])
+
+  defp terminal?(record), do: record["status"] in ["failed", "succeeded", "cancelled"]
+  defp inbox_key(origin, child), do: Jason.encode!([origin, child["name"], child["key"]])
+
+  defp lookup(inboxes, origin, child),
+    do: inboxes[inbox_key(origin, child)][:records][child["invocationId"]]
+
+  # A queued follower also depends on the head of its key.
+  defp cycle?(_, _, nil, _), do: false
+
+  defp cycle?(inboxes, origin, child, seen) do
+    key = inbox_key(origin, child)
+
+    MapSet.member?(seen, key) or
+      cycle?(inboxes, origin, head(inboxes[key])["child"], MapSet.put(seen, key))
+  end
 
   defp claim(state, origin, request) do
     eligible =
@@ -176,7 +280,7 @@ defmodule DurableNats.Object.Inbox do
 
       {key, inbox} ->
         token = Integer.to_string(System.unique_integer([:positive, :monotonic]))
-        owner = %{token: token, until: state.now + request["leaseMs"]}
+        owner = %{token: token, until: state.now + request["leaseMs"], read_through: 0}
         {continuing, record} = Map.pop(head(inbox), :continue_attempt, false)
         attempt = if continuing, do: record["attempt"], else: record["attempt"] + 1
         record = %{record | "status" => "running", "attempt" => attempt}
@@ -217,6 +321,9 @@ defmodule DurableNats.Object.Inbox do
       record ->
         {:ok, record, state}
 
+      incompatible?(state, key, protected?(intent["input"])) ->
+        error(state, 409, "state_protection_conflict")
+
       inbox.last == @max_u32 ->
         error(state, 409, "sequence_exhausted")
 
@@ -240,6 +347,33 @@ defmodule DurableNats.Object.Inbox do
 
         reply(state, key, updated, id)
     end
+  end
+
+  defp apply_request(state, _, inbox, _, %{"action" => "inspect"} = request) do
+    after_sequence = Map.get(request, "afterSequence", 0)
+    last = min(inbox.last, after_sequence + Map.get(request, "limit", 50))
+
+    entries =
+      for n <- (after_sequence + 1)..last//1 do
+        record = inbox.records[inbox.sequences[n]]
+
+        record
+        |> Map.take(
+          ~w(invocationId method status attempt sequence maxAttempts checkpointIndex waitId child)
+        )
+        |> Map.put("leaseExpirations", Map.get(record, :expirations, 0))
+        |> Map.put("pendingInstructions", length(Steering.pending(record)))
+      end
+
+    page = %{
+      "name" => request["name"],
+      "key" => request["key"],
+      "status" => "inspected",
+      "entries" => entries
+    }
+
+    page = if last < inbox.last, do: Map.put(page, "nextSequence", last), else: page
+    {:ok, page, state}
   end
 
   defp apply_request(state, _, _, nil, _), do: error(state, 404, "invocation_not_found")
@@ -270,9 +404,22 @@ defmodule DurableNats.Object.Inbox do
       request["action"] == "suspend" ->
         suspend(state, key, inbox, record, request)
 
-      request["action"] in ["renew", "fail", "checkpoint", "complete"] and
+      Map.has_key?(request, "turnToken") and
           (record["status"] != "running" or inbox.owner[:token] != request["turnToken"]) ->
         error(state, 409, "turn_lost")
+
+      request["action"] == "waitchild" ->
+        wait_child(state, key, inbox, record, request)
+
+      request["action"] == "enqueueinstruction" ->
+        case Steering.enqueue(record, request["instructionId"], request["instruction"]) do
+          {:ok, updated} -> reply(state, key, save(inbox, updated), id)
+          {:error, code} -> error(state, 409, code)
+        end
+
+      request["action"] == "readsteering" ->
+        {inbox, response} = Steering.read(inbox, record)
+        {:ok, response, put_in(state, [:actor_inboxes, key], inbox)}
 
       request["action"] == "renew" ->
         updated = put_in(inbox.owner.until, state.now + request["leaseMs"])
@@ -289,14 +436,53 @@ defmodule DurableNats.Object.Inbox do
       request["checkpointIndex"] != record["checkpointIndex"] ->
         error(state, 409, "turn_lost")
 
+      protected?(request["state"]) != protected?(record["input"]) or
+          incompatible?(state, key, protected?(request["state"])) ->
+        error(state, 409, "state_protection_conflict")
+
       true ->
-        publish(state, key, inbox, record, request)
+        case Steering.prepare(inbox, record, request) do
+          {:ok, updated} -> publish(state, key, inbox, updated, request)
+          {:error, code} -> error(state, 409, code)
+          :requeue -> release(state, key, inbox, record, "queued")
+        end
     end
+  end
+
+  defp wait_child(state, key, inbox, record, request) do
+    child = %{
+      "name" => request["targetName"],
+      "key" => request["targetKey"],
+      "invocationId" => request["childInvocationId"]
+    }
+
+    target = lookup(state.actor_inboxes, inbox.origin, child)
+    record = Map.delete(record, :resume_value)
+
+    cond do
+      is_nil(target) ->
+        error(state, 404, "invocation_not_found")
+
+      terminal?(target) ->
+        release(state, key, inbox, record, "queued")
+
+      cycle?(state.actor_inboxes, inbox.origin, child, MapSet.new([key])) ->
+        error(state, 409, "child_cycle")
+
+      true ->
+        release(state, key, inbox, Map.put(record, "child", child), "suspended")
+    end
+  end
+
+  defp release(state, key, inbox, record, status) do
+    updated = record |> Map.put(:continue_attempt, true) |> Map.put("status", status)
+    reply(state, key, save(%{inbox | owner: nil}, updated), record["invocationId"])
   end
 
   defp resume(state, key, inbox, record, request) do
     cond do
-      record["status"] != "suspended" or request["waitId"] != record["waitId"] ->
+      record["status"] != "suspended" or is_nil(request["waitId"]) or
+          request["waitId"] != record["waitId"] ->
         error(state, 409, "not_suspended")
 
       Map.has_key?(record, :resume_value) and Map.has_key?(request, "value") ->
@@ -436,7 +622,9 @@ defmodule DurableNats.Object.Inbox do
 
     save(
       %{inbox | owner: owner, order: Enum.reject(inbox.order, &(&1.id == id))},
-      record |> public() |> Map.delete("waitId") |> Map.put("status", status)
+      record
+      |> Map.drop([:resume_value, :continue_attempt, "child", "waitId"])
+      |> Map.put("status", status)
     )
   end
 
@@ -475,14 +663,18 @@ defmodule DurableNats.Object.Inbox do
         "delivered" => false
       }
 
-      case current.actor_messages[actor_intent["messageId"]] do
+      message_key = Jason.encode!([origin, actor_intent["messageId"]])
+
+      case current.actor_messages[message_key] do
         nil ->
-          {:cont, {:ok, put_in(current.actor_messages[actor_intent["messageId"]], actor_intent)}}
+          {:cont, {:ok, put_in(current.actor_messages[message_key], actor_intent)}}
 
         existing ->
-          if existing["targetName"] == actor_intent["targetName"] and
+          if existing["sourceName"] == actor_intent["sourceName"] and
+               existing["sourceKey"] == actor_intent["sourceKey"] and
+               existing["targetName"] == actor_intent["targetName"] and
                existing["targetKey"] == actor_intent["targetKey"] and
-               existing["payload"] == actor_intent["payload"] do
+               same_payload?(existing["payload"], actor_intent["payload"]) do
             {:cont, {:ok, current}}
           else
             {:halt, {:error, "message_conflict"}}
@@ -491,7 +683,8 @@ defmodule DurableNats.Object.Inbox do
     end)
   end
 
-  defp dispatch_message(state, id, intent) do
+  defp dispatch_message(state, message_key, intent) do
+    id = intent["messageId"]
     key = Jason.encode!([intent["origin"], intent["targetName"], intent["targetKey"]])
 
     inbox =
@@ -501,6 +694,7 @@ defmodule DurableNats.Object.Inbox do
         last: 0,
         order: [],
         records: %{},
+        sequences: %{},
         owner: nil
       })
 
@@ -508,10 +702,11 @@ defmodule DurableNats.Object.Inbox do
 
     cond do
       is_map(existing) and existing["method"] == "message" and
-          existing["input"] == intent["payload"] ->
-        put_in(state.actor_messages[id]["delivered"], true)
+          same_payload?(existing["input"], intent["payload"]) ->
+        put_in(state.actor_messages[message_key]["delivered"], true)
 
-      is_nil(existing) and inbox.last < @max_u32 ->
+      is_nil(existing) and inbox.last < @max_u32 and
+          not incompatible?(state, key, protected?(intent["payload"])) ->
         sequence = inbox.last + 1
 
         record = %{
@@ -535,14 +730,18 @@ defmodule DurableNats.Object.Inbox do
 
         state
         |> put_in([:actor_inboxes, key], updated)
-        |> put_in([:actor_messages, id, "delivered"], true)
+        |> put_in([:actor_messages, message_key, "delivered"], true)
 
       true ->
         state
     end
   end
 
-  defp save(inbox, record), do: put_in(inbox, [:records, record["invocationId"]], record)
+  defp save(inbox, record) do
+    inbox
+    |> put_in([:records, record["invocationId"]], record)
+    |> put_in([:sequences, record["sequence"]], record["invocationId"])
+  end
 
   defp reply(state, key, inbox, id),
     do: {:ok, inbox.records[id], put_in(state, [:actor_inboxes, key], inbox)}

@@ -1,0 +1,10 @@
+# Only for a new Board dedicated to the Console. Keep existing issuers and audiences on upgrade.
+board:
+  oidc:
+    issuer: https://identity.example.com
+    # Use the Console client ID so a single-audience ID token needs no azp.
+    audience: console
+    acceptedAudiences: []
+  signIn:
+    mode: ""
+    publicUrl: ""

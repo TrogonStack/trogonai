@@ -146,3 +146,15 @@ pub(crate) const SPACE_TEMPLATE: &str = "seed:latest";
 
 /// The space worker's default lease capacity (`--max-leases`).
 pub(crate) const SPACE_MAX_LEASES: u32 = 4;
+
+/// The wasmkernel worker's default template (`--template`).
+pub(crate) const WASMKERNEL_TEMPLATE: &str = "alpine";
+
+/// The wasmkernel worker's default sandbox size (`--cpus`).
+pub(crate) const WASMKERNEL_CPUS: u32 = 2;
+
+/// The wasmkernel worker's default sandbox size (`--memory-mib`).
+pub(crate) const WASMKERNEL_MEMORY_MIB: u32 = 512;
+
+/// The wasmkernel worker's default lease capacity (`--max-leases`).
+pub(crate) const WASMKERNEL_MAX_LEASES: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);

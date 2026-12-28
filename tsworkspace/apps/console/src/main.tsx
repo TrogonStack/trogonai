@@ -2,12 +2,12 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { DashboardCapabilities, readConsoleCapabilities } from './components/dashboard-capabilities';
 import { ConsoleSession } from './components/console-session';
+import { DashboardCapabilities, readConsoleCapabilities } from './components/dashboard-capabilities';
 import { createNatsAdministrationClient } from './features/nats-administration/client';
 import { NatsAdministrationClientProvider } from './features/nats-administration/context';
 import { sampleData } from './lib/console-mode';
-import { dashboardFeature, type DashboardFeature } from './lib/dashboard-features';
+import { dashboardFeature, parseDashboardFeatures, type DashboardFeature } from './lib/dashboard-features';
 
 import './styles.css';
 
@@ -25,21 +25,17 @@ const natsAdministrationQueryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 10_000 } },
 });
 
-// Sample data stays in the local demo; a deployed build serves only the Board.
+// Sample data stays in the local demo; hosted routes use real services.
 function Console() {
   return sampleData ? <Demo /> : <BoardConsole />;
 }
 
-function natsEnvironmentId() {
-  const value = new URLSearchParams(window.location.search).get('environmentId');
-  return value && value.trim() !== '' ? value : 'production';
-}
-
 function NatsAdministrationPage() {
+  const environmentId = new URLSearchParams(window.location.search).get('environmentId')?.trim() || 'production';
   return (
     <QueryClientProvider client={natsAdministrationQueryClient}>
       <NatsAdministrationClientProvider client={natsAdministrationClient}>
-        <NatsAdministration environmentId={natsEnvironmentId()} />
+        <NatsAdministration environmentId={environmentId} />
       </NatsAdministrationClientProvider>
     </QueryClientProvider>
   );
@@ -54,31 +50,20 @@ function TrustedProxyCapabilities({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void readConsoleCapabilities(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
-      .then((features) => {
+    void readConsoleCapabilities(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(
+      (features) => {
         if (!controller.signal.aborted) setState({ kind: 'ready', features });
-      })
-      .catch(() => {
+      },
+      () => {
         if (!controller.signal.aborted) setState({ kind: 'error' });
-      });
+      },
+    );
     return () => controller.abort();
   }, []);
 
   if (state.kind === 'loading') return <p role="status">Checking your Console capabilities…</p>;
   if (state.kind === 'error') return <p role="alert">Could not verify your Console capabilities. Reload to try again.</p>;
-  return <DashboardCapabilities value={state.features}>{children}</DashboardCapabilities>;
-}
-
-function HostedPage({
-  page,
-  expectedSession,
-}: {
-  page: 'provider-settings' | 'board' | 'nats-administration';
-  expectedSession: 'external' | 'gateway';
-}) {
-  if (page === 'provider-settings') return <ProviderSettings expectedSession={expectedSession} />;
-  if (page === 'nats-administration') return <NatsAdministrationPage />;
-  return <Console />;
+  return <DashboardCapabilities.Provider value={state.features}>{children}</DashboardCapabilities.Provider>;
 }
 
 function marker(name: string) {
@@ -93,26 +78,26 @@ function App() {
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const legacyWorkers = marker('trogonai-worker-access');
-  // The relay serves pages whose configured Console-owned upstreams are present.
   if (
-    (page === 'provider-settings' || page === 'board' || page === 'nats-administration') &&
+    (page === 'provider-settings' || page === 'board' || page === 'workflows' || page === 'nats-administration') &&
     backend === 'relay' &&
     local === undefined &&
     legacyWorkers === undefined
   ) {
     if (signIn === 'trusted-proxy') {
-      return page === 'nats-administration' ? (
-        <TrustedProxyCapabilities>
-          <HostedPage page={page} expectedSession="external" />
-        </TrustedProxyCapabilities>
-      ) : (
-        <HostedPage page={page} expectedSession="external" />
-      );
+      const modules = marker('trogonai-modules');
+      const content =
+        page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> :
+        page === 'nats-administration' ? <NatsAdministrationPage /> : <Console />;
+      if (!modules) return content;
+      const features = parseDashboardFeatures({ kind: 'DashboardFeatures', spec: { enabled: modules.split(',') } });
+      const wrapped = <DashboardCapabilities.Provider value={features}>{content}</DashboardCapabilities.Provider>;
+      return page === 'nats-administration' ? <TrustedProxyCapabilities>{wrapped}</TrustedProxyCapabilities> : wrapped;
     }
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
-          <HostedPage page={page} expectedSession="gateway" />
+          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : page === 'nats-administration' ? <NatsAdministrationPage /> : <Console />}
         </ConsoleSession>
       );
     }
@@ -123,7 +108,8 @@ function App() {
     signIn !== 'required' ||
     legacyWorkers !== undefined ||
     !page ||
-    page === 'board'
+    page === 'board' ||
+    page === 'workflows'
   ) {
     return (
       <p className="p-6 text-sm" role="alert">

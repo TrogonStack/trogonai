@@ -137,6 +137,12 @@ a `workflow:archive` tag, which SDKs with payload protection reject. Once
 the newer engine is back, reads recover for every child the older one did not
 create again. See [run retention](run-retention.md).
 
+For [settled run eviction](settled-run-retention.md#upgrade-every-writer-before-enabling-eviction),
+set `--settled-run-retention 0s` on upgraded engines until every writer
+preserves receipts and the task version floor. Once eviction starts, an
+older writer can lose replay protection on any update. Keep incompatible
+writers off these origins during rollback.
+
 The SDK APIs accept other capability names. Such a name is not an available
 engine capability until an engine actually reports it.
 

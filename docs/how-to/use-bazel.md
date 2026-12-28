@@ -8,10 +8,13 @@ manifests changed. The required `Bazel result` check is reported by the
 size and ignored-test ratchets succeed. It is pending while a newer CI Bazel run
 for the same commit is queued or running. A cancelled run reports failure, and a
 superseded run's handler reports the newest eligible run's state, which may be
-success. If the continuation could not report (for example its runner failed),
-re-run the `CI Bazel Result` workflow run or the CI Bazel run to reconcile the
-check. Other source compilation, workspace tests, Rust lint and coverage run on
-pushes to `main`.
+success. A successful pull request run only passes when the `main` base it
+verified is still the current `main`; a push to `main` replaces an open pull
+request's green check with a failure until a run on the new base passes. If the
+continuation could not report (for example its runner failed), re-run the `CI
+Bazel Result` workflow run or the CI Bazel run to reconcile the check. Other
+source compilation, workspace tests, Rust lint and coverage run on pushes to
+`main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
 starts full verification of the current PR merge commit. Opening a PR that
@@ -34,7 +37,7 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
 | `CI Automation` | CI selection tests, the canary helper tests, and `bash -n` over the mise tasks | `.bazelignore` leaves `.config/mise/tasks` out of Bazel. |
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
-| `CI Bazel Result` | Reports the required `Bazel result` check from the completed run's job results | A `workflow_run` continuation outside the CI Bazel concurrency group, so a cancelled run releases the group without waiting for a runner. |
+| `CI Bazel Result` | Reports the required `Bazel result` check from the completed run's job results, and invalidates open pull request results when `main` advances | A `workflow_run` continuation outside the CI Bazel concurrency group, so a cancelled run releases the group without waiting for a runner; its push job marks checks verified against an older `main` stale. |
 | `CI FOSSA` | Dependency license and vulnerability scan | It uploads dependency metadata to the hosted FOSSA service, which cannot run inside a Bazel target. |
 
 `CI FOSSA` uploads one dependency report per revision to the TrogonAI

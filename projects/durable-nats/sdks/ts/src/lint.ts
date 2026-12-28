@@ -21,7 +21,7 @@ export interface LintFinding {
   replacement: string;
 }
 
-const STEP_METHODS = new Set(["step", "run", "beginStep", "beginRun", "rpc", "detached"]);
+const STEP_METHODS = new Set(["step", "run", "beginStep", "beginRun", "rpc", "beginRpc", "detached"]);
 const FS_MODULE = /^(node:)?fs(\/promises)?$/;
 const NET_MODULE = /^(node:)?(http|https|http2|net|tls|dgram)$/;
 const CRYPTO_MODULE = /^(node:)?crypto$/;

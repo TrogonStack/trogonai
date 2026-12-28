@@ -27,6 +27,7 @@ pub enum ProviderKind {
     Celesto,
     Virtax,
     Wasmcloud,
+    Wasmkernel,
     Mock,
 }
 
@@ -108,6 +109,8 @@ impl ProviderKind {
             // In-process Wasm on the operator's host, always leased by explicit provider
             // target; it advertises no tier for placement.
             Self::Wasmcloud => &[],
+            // CPU emulation backs no hardware tier, and `EmulatedVm` callers expect a Darwin guest.
+            Self::Wasmkernel => &[],
             Self::Mock => &[
                 IsolationTier::Container,
                 IsolationTier::Bwrap,

@@ -149,6 +149,7 @@ async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
     for (live, expected) in [
         (vec!["celesto", "local_docker"], json!(["local_docker"])),
         (vec!["virtax", "local_docker"], json!(["local_docker"])),
+        (vec!["wasmkernel", "local_docker"], json!(["local_docker"])),
         (vec!["celesto"], json!(["celesto"])),
     ] {
         let outcome = call_with(
@@ -165,6 +166,27 @@ async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
         let lease = outcome.sent.get(1).ok_or("no lease request")?;
         assert_eq!(lease.json()?["provider_pref"], expected);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn wasmkernel_is_leased_only_when_named() -> TestResult {
+    let implicit = call(
+        "sandbox_lease",
+        json!({"image":"alpine"}),
+        &live_workers(&["wasmkernel"]),
+    )
+    .await?;
+    assert!(implicit.is_error());
+    assert!(implicit.text()?.contains("provider_pref"));
+
+    let args = json!({"image":"alpine", "provider_pref":["wasmkernel"]});
+    let explicit = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+    assert!(!explicit.is_error(), "{}", explicit.text()?);
+    let [lease] = explicit.sent.as_slice() else {
+        return Err("expected one explicit lease".into());
+    };
+    assert_eq!(lease.json()?["provider_pref"], json!(["wasmkernel"]));
     Ok(())
 }
 

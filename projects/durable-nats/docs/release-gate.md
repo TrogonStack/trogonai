@@ -30,7 +30,7 @@ Replace `NAME` with one of the following targets.
 | Target | Required evidence |
 | --- | --- |
 | `conformance` | Offline engine cases with locked dependencies, followed by the Docker wire vectors. Record the exact revision, effective seeds, bounds, both trace digests, fault counters, replayed fixtures and ignored cases. |
-| `broker` | Docker drift comparisons, clock synchronization and unavailability, replacement, redelivery and the mixed NATS and Connect race. Record transport observations and published obligations separately from final state. |
+| `broker` | Docker drift comparisons, clock synchronization and unavailability, replacement, redelivery, writes refused while another is in flight, and the mixed NATS and Connect race. Record transport observations and published obligations separately from final state. |
 | `replicated` | Three replicas per stream, one partition, two container engines. Retain the executable digest, broker version, measured skew, leader identities before and after each cut, no-quorum response, recovery observations and cleanup status. |
 | `tlc` | [Versioned bounds, fairness, distinct states, expected violations and replay trace](../../../tlaworkspace/durable-nats/README.md). Use `TLC_VERBOSE=1` to retain full counterexamples. |
 | `lean` | [Theorem and source inventory](../lean/README.md), compiler identity, axiom checks, mutations and remaining correspondence gaps. |

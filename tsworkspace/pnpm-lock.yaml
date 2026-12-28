@@ -29,6 +29,9 @@ importers:
       '@connectrpc/connect':
         specifier: 2.4.1
         version: 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-node':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
       '@connectrpc/connect-web':
         specifier: 2.4.1
         version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
@@ -38,6 +41,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@nats-io/nats-core':
+        specifier: 3.5.0
+        version: 3.5.0
       '@nats-io/transport-node':
         specifier: 3.5.0
         version: 3.5.0
@@ -58,7 +64,7 @@ importers:
         version: 10.5.0
       '@tailwindcss/vite':
         specifier: 4.3.2
-        version: 4.3.2(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 4.3.2(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       '@tanstack/react-devtools':
         specifier: 0.10.8
         version: 0.10.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(csstype@3.2.3)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(solid-js@1.9.14)
@@ -79,10 +85,13 @@ importers:
         version: 8.21.3(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tanstack/router-plugin':
         specifier: 1.168.19
-        version: 1.168.19(@tanstack/react-router@1.170.17(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 1.168.19(@tanstack/react-router@1.170.17(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       '@trogonai/proto':
         specifier: workspace:*
         version: link:../../packages/proto
+      '@trogonstack/connect-nats':
+        specifier: workspace:*
+        version: file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -134,13 +143,19 @@ importers:
       tw-animate-css:
         specifier: 1.4.0
         version: 1.4.0
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    dependenciesMeta:
+      '@trogonstack/connect-nats':
+        injected: true
     devDependencies:
       '@tanstack/devtools-vite':
         specifier: 0.8.1
-        version: 0.8.1(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 0.8.1(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       '@tanstack/router-cli':
         specifier: 1.167.18
         version: 1.167.18
@@ -170,7 +185,10 @@ importers:
         version: 19.2.3(@types/react@19.2.17)
       '@vitejs/plugin-react':
         specifier: 6.0.3
-        version: 6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
+      jiti:
+        specifier: 2.7.0
+        version: 2.7.0
       jsdom:
         specifier: 28.1.0
         version: 28.1.0
@@ -182,10 +200,10 @@ importers:
         version: 6.0.3
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+        version: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 5.0.0
-        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/board-acceptance:
     dependencies:
@@ -230,6 +248,37 @@ importers:
       '@vercel/board':
         specifier: 0.57.0
         version: 0.57.0(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@vercel/connect@2.3.4(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(ai@6.0.322(zod@4.6.7)))(chat@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/connect-nats:
+    dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es':
+        specifier: 2.16.0-20260414192239-c17df5b2beca.1
+        version: 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
+      '@buf/trogonstack_trogon-proto.bufbuild_es':
+        specifier: 2.16.0-00000000000000-3d9d1cf818cd.1
+        version: 2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)
+      '@nats-io/services':
+        specifier: 3.5.0
+        version: 3.5.0
+    devDependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-node':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
+      '@nats-io/nats-core':
+        specifier: 3.5.0
+        version: 3.5.0
+      '@nats-io/transport-node':
+        specifier: 3.5.0
+        version: 3.5.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -292,7 +341,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.0
-        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/sandbox-cli:
     dependencies:
@@ -317,7 +366,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.0
-        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       ws:
         specifier: 8.23.0
         version: 8.23.0
@@ -369,13 +418,13 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 2.1.9
-        version: 2.1.9(hono@4.13.19)
+        version: 2.1.9(hono@4.13.26)
       '@trogonai/sandbox-ws-client':
         specifier: workspace:*
         version: link:../sandbox-ws-client
       hono:
-        specifier: 4.13.19
-        version: 4.13.19
+        specifier: 4.13.26
+        version: 4.13.26
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -472,7 +521,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.0
-        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/slack-bolt-fixtures:
     dependencies:
@@ -494,7 +543,7 @@ importers:
         version: 1.0.2
       vitest:
         specifier: 5.0.0
-        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
 
@@ -730,8 +779,23 @@ packages:
     resolution: {integrity: sha512-ctxtJ/eA+t+6q2++vj5j7FYX3nRu311q1wfYH3xjlLOsczhlhxAg2FWNUXhpGvAw3BWo1xBcvOV6/YLc2r5FJw==}
     hasBin: true
 
+  '@buf/elixir-protobuf_protobuf.bufbuild_es@2.16.0-20260114033128-d590dff383e9.1':
+    resolution: {integrity: sha512-JjZk5zQPCfWx0MF4WYCVf0cogUBaf0S5IF8a+RgxWat34T71wUwcoVkVeKU2YNrDDR2Jutqmpa++ZMbBu6GaQA==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
   '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1':
     resolution: {integrity: sha512-ITQdP2btucIkgtyZowFvqsq3tAXuNXlAvLrI3ZCjkUYspY4y2iGujdTxudk8OXZcQhcHSzu2qcKg1ksagH1JFA==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
+  '@buf/protocolbuffers_wellknowntypes.bufbuild_es@2.16.0-20251208205745-4e1ccfa68279.1':
+    resolution: {integrity: sha512-jPtK22yaoqDJ44p6YMetFlyHYHh/8sDLFY/vuqI/L49CHfyM478WIp/QUBY05peHsf6H7WtUI6s1OiLnvvSfTg==}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+
+  '@buf/trogonstack_trogon-proto.bufbuild_es@2.16.0-00000000000000-3d9d1cf818cd.1':
+    resolution: {integrity: sha512-FQjyWCPc4fYgXGF20Z9OlA0bbNyF5XB4YBKI8tBEH3Onj1y5Myh/x/V/M4jGC22LNhUUAtUqAxGS7lkJWsdtOQ==}
     peerDependencies:
       '@bufbuild/protobuf': ^2.16.0
 
@@ -776,6 +840,13 @@ packages:
   '@chat-adapter/slack@4.41.1':
     resolution: {integrity: sha512-aq8sETBNrlrD13tB0pwMNf4jILRbrnc9TiDRP/Z9rVDejqDEImOrHVZgpX8ZHIJlT9cPXmJidgUPIE5iz45HLA==}
     engines: {node: '>=20'}
+
+  '@connectrpc/connect-node@2.4.1':
+    resolution: {integrity: sha512-5fq5fnDwO/MK5geNMqPm3pGw3Ayumz6mBqkucqAhSV9rxC2ZMvQOXLLl3jRAikGW3juZl3HV2ll1UXCaTRklWA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.7.0
+      '@connectrpc/connect': 2.4.1
 
   '@connectrpc/connect-web@2.4.1':
     resolution: {integrity: sha512-qN6zu6WfL4rGUf+1EoMzU+TwV8UlBq2HDhXw/5DKAzmTQn1uLcPWBH29gi1wfB7Q17Yu3Lj+fAPXkjw6dsvD2Q==}
@@ -1093,6 +1164,10 @@ packages:
   '@nats-io/nuid@3.1.0':
     resolution: {integrity: sha512-NC+JksVZl0zwpwsO6aIvsivqcqzgI2db0gCris/bSdZx56CdyniphijTfcjieUpR4HwZEiiid67NEviQ16sveA==}
     engines: {node: '>= 20'}
+
+  '@nats-io/services@3.5.0':
+    resolution: {integrity: sha512-2fb8iwC03pF9sLwMq998fqslomZ9T2GZqHTCDsw4hCBuJAd/Jb/1HsiHPSqDtSPf/gokMSr2kubjv8uxSbvHIA==}
+    engines: {node: '>= 22'}
 
   '@nats-io/transport-node@3.5.0':
     resolution: {integrity: sha512-5Ebt62tnQsrrb3p+aHJt0+zRHAkxbUhhD+8HnHNBTYRgXJ2X2LgvOD19EiiAISdW7yR4IQSmsdvpfX+I5oG5ew==}
@@ -2076,6 +2151,13 @@ packages:
     peerDependencies:
       '@vercel/board': 0.57.0
 
+  '@trogonstack/connect-nats@file:packages/connect-nats':
+    resolution: {directory: packages/connect-nats, type: directory}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+      '@connectrpc/connect': ^2.4.1
+      '@nats-io/nats-core': ^3.5.0
+
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
 
@@ -2940,8 +3022,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.19:
-    resolution: {integrity: sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   html-encoding-sniffer@6.0.0:
@@ -4481,6 +4563,11 @@ packages:
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   yargs-parser@21.1.1:
     resolution: {integrity: sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==}
     engines: {node: '>=12'}
@@ -4813,8 +4900,22 @@ snapshots:
     dependencies:
       css-tree: 3.2.1
 
+  '@buf/elixir-protobuf_protobuf.bufbuild_es@2.16.0-20260114033128-d590dff383e9.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
   '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)':
     dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
+  '@buf/protocolbuffers_wellknowntypes.bufbuild_es@2.16.0-20251208205745-4e1ccfa68279.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+
+  '@buf/trogonstack_trogon-proto.bufbuild_es@2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@buf/elixir-protobuf_protobuf.bufbuild_es': 2.16.0-20260114033128-d590dff383e9.1(@bufbuild/protobuf@2.16.0)
+      '@buf/protocolbuffers_wellknowntypes.bufbuild_es': 2.16.0-20251208205745-4e1ccfa68279.1(@bufbuild/protobuf@2.16.0)
       '@bufbuild/protobuf': 2.16.0
 
   '@bufbuild/cel-spec@0.6.1(@bufbuild/protobuf@2.16.0)':
@@ -4876,6 +4977,11 @@ snapshots:
       - utf-8-validate
       - workflow
       - zod
+
+  '@connectrpc/connect-node@2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
+      '@connectrpc/connect': 2.4.1(@bufbuild/protobuf@2.16.0)
 
   '@connectrpc/connect-web@2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))':
     dependencies:
@@ -4972,13 +5078,13 @@ snapshots:
 
   '@fontsource-variable/geist@5.3.0': {}
 
-  '@hono/node-server@1.19.19(hono@4.13.19)':
+  '@hono/node-server@1.19.19(hono@4.13.26)':
     dependencies:
-      hono: 4.13.19
+      hono: 4.13.26
 
-  '@hono/node-server@2.1.9(hono@4.13.19)':
+  '@hono/node-server@2.1.9(hono@4.13.26)':
     dependencies:
-      hono: 4.13.19
+      hono: 4.13.26
 
   '@img/colour@1.1.0':
     optional: true
@@ -5110,7 +5216,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.29.0(zod@3.25.76)':
     dependencies:
-      '@hono/node-server': 1.19.19(hono@4.13.19)
+      '@hono/node-server': 1.19.19(hono@4.13.26)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -5120,7 +5226,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.19
+      hono: 4.13.26
       jose: 6.2.19
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -5132,7 +5238,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.29.0(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 1.19.19(hono@4.13.19)
+      '@hono/node-server': 1.19.19(hono@4.13.26)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -5142,7 +5248,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.19
+      hono: 4.13.26
       jose: 6.2.19
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -5170,6 +5276,10 @@ snapshots:
       tweetnacl: 1.0.3
 
   '@nats-io/nuid@3.1.0': {}
+
+  '@nats-io/services@3.5.0':
+    dependencies:
+      '@nats-io/nats-core': 3.5.0
 
   '@nats-io/transport-node@3.5.0':
     dependencies:
@@ -5656,12 +5766,12 @@ snapshots:
       '@tailwindcss/oxide-win32-arm64-msvc': 4.3.2
       '@tailwindcss/oxide-win32-x64-msvc': 4.3.2
 
-  '@tailwindcss/vite@4.3.2(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))':
+  '@tailwindcss/vite@4.3.2(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@tailwindcss/node': 4.3.2
       '@tailwindcss/oxide': 4.3.2
       tailwindcss: 4.3.2
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
 
   '@tanstack/devtools-client@0.0.8':
     dependencies:
@@ -5687,7 +5797,7 @@ snapshots:
     transitivePeerDependencies:
       - csstype
 
-  '@tanstack/devtools-vite@0.8.1(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))':
+  '@tanstack/devtools-vite@0.8.1(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@tanstack/devtools-client': 0.0.8
       '@tanstack/devtools-event-bus': 0.4.2
@@ -5696,7 +5806,7 @@ snapshots:
       magic-string: 0.30.21
       oxc-parser: 0.120.0(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)
       picomatch: 4.0.5
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -5833,7 +5943,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/router-plugin@1.168.19(@tanstack/react-router@1.170.17(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))':
+  '@tanstack/router-plugin@1.168.19(@tanstack/react-router@1.170.17(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/template': 7.29.7
@@ -5842,11 +5952,11 @@ snapshots:
       '@tanstack/router-generator': 1.167.18
       '@tanstack/router-utils': 1.162.2
       chokidar: 5.0.0
-      unplugin: 3.3.0(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+      unplugin: 3.3.0(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       zod: 4.6.7
     optionalDependencies:
       '@tanstack/react-router': 1.170.17(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rspack/core'
@@ -5916,6 +6026,15 @@ snapshots:
     dependencies:
       '@vercel/board': 0.57.0(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@vercel/connect@2.3.4(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(ai@6.0.322(zod@4.6.7)))(chat@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))
       zod: 4.6.7
+
+  '@trogonstack/connect-nats@file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)':
+    dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es': 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
+      '@buf/trogonstack_trogon-proto.bufbuild_es': 2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)
+      '@bufbuild/protobuf': 2.16.0
+      '@connectrpc/connect': 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@nats-io/nats-core': 3.5.0
+      '@nats-io/services': 3.5.0
 
   '@ts-morph/common@0.27.0':
     dependencies:
@@ -6044,10 +6163,10 @@ snapshots:
       '@vercel/cli-exec': 1.0.1
       jose: 5.10.0
 
-  '@vitejs/plugin-react@6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))':
+  '@vitejs/plugin-react@6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@rolldown/pluginutils': 1.0.1
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
 
   '@vitest/coverage-v8@5.0.0(vitest@5.0.0)':
     dependencies:
@@ -6059,7 +6178,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.2.0
       tinyrainbow: 3.2.0
-      vitest: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+      vitest: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
 
   '@vitest/istanbul-lib-coverage@1.0.2': {}
 
@@ -6067,14 +6186,14 @@ snapshots:
     dependencies:
       '@vitest/istanbul-lib-coverage': 1.0.2
 
-  '@vitest/mocker@5.0.0(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))':
+  '@vitest/mocker@5.0.0(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.0.0
       estree-walker: 3.0.3
       magic-string: 1.3.1
     optionalDependencies:
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
 
   '@vitest/spy@5.0.0': {}
 
@@ -6703,7 +6822,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.19: {}
+  hono@4.13.26: {}
 
   html-encoding-sniffer@6.0.0:
     dependencies:
@@ -8174,14 +8293,14 @@ snapshots:
 
   unpipe@1.0.0: {}
 
-  unplugin@3.3.0(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)):
+  unplugin@3.3.0(rolldown@1.4.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
       rolldown: 1.4.0
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
 
   update-browserslist-db@1.2.3(browserslist@4.28.5):
     dependencies:
@@ -8209,7 +8328,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0):
+  vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -8221,11 +8340,12 @@ snapshots:
       fsevents: 2.3.3
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
+      yaml: 2.9.1
 
-  vitest@5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)):
+  vitest@5.0.0(@opentelemetry/api@1.10.0)(@types/node@22.20.0)(@vitest/coverage-v8@5.0.0)(jsdom@28.1.0)(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.0.0(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0))
+      '@vitest/mocker': 5.0.0(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
       chai: 6.2.2
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -8236,7 +8356,7 @@ snapshots:
       tinybench: 6.1.4
       tinyexec: 1.3.0
       tinyglobby: 0.2.17
-      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)
+      vite: 8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
@@ -8308,6 +8428,8 @@ snapshots:
   y18n@5.0.8: {}
 
   yallist@3.1.1: {}
+
+  yaml@2.9.1: {}
 
   yargs-parser@21.1.1: {}
 

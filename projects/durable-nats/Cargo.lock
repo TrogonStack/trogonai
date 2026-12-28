@@ -4107,6 +4107,7 @@ dependencies = [
  "bytes",
  "futures",
  "hex",
+ "libc",
  "log",
  "nkeys",
  "opentelemetry",
@@ -4146,6 +4147,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

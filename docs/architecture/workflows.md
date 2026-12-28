@@ -1,12 +1,41 @@
 # Workflows
 
-Inspired by Kiro.
+The [managed workflow server](../../rsworkspace/crates/workflows/trogon-workflow-server/README.md)
+and the local runner implement a subset of Kiro recipes. Both persist
+decisions, watch responses, pauses and first-success joins. A trigger belongs
+to a workflow definition. Matching an event starts a new run, while a watch
+response resumes an existing one.
 
-This is a proposal for durable agent workflow contracts. The protobuf packages
-remain `v1alpha1` and are excluded from Rust code generation while their design
-is reviewed. They describe definitions, commands, events, replay state, faults,
-and read requests. There is no workflow executor, coordinator, watcher service,
-or query handler in this change.
+The Console uses the generated [workflow management API](../../proto/trogonai/workflow_management/v1alpha1/workflow_management.proto).
+One server per tenant authenticates dashboard members, snapshots compiled
+recipes, queues work and records saved local harness Sessions. It can poll
+registered commands and GitHub pull requests. A reviewer must authorize
+publication of the exact draft separately from any fork approval.
+
+The broader event-sourced contracts described below remain proposals.
+Their protobuf packages stay excluded from Rust code generation. The
+local worker uses SQLite and per-tenant profiles. Platform Session admission,
+the Agent registry and the distributed coordinator remain open design work.
+
+## Local execution
+
+The `trogon-workflows` CLI runs a subset of Kiro JSON and YAML recipes.
+Start with the README in `rsworkspace/crates/workflows/trogon-workflows`.
+A workflow can run manually or match an event by source and payload fields.
+The default listener reads normalized envelopes from a dedicated JetStream
+consumer. A connector can instead translate verified provider deliveries,
+specify whether a revision needs approval and resolve named context values.
+
+For example, `trogon-github-workflows` in `rsworkspace/crates/connector`
+checks repository identity and fork policy. The review recipe requests
+a diff from this connector. It uses the GitHub compare API after approval.
+
+The local runner binds each delivery to its recipe, connector and agent
+configuration. It saves resolved inputs and step results in SQLite so a
+restart can reuse them. It invokes `trogonai-agent ask`. A missing
+result after dispatch requires reconciliation. The runner assumes one trusted
+operator and one private journal. It does not implement the proposed
+`v1alpha1` service contracts, Agent registry or platform Session admission.
 
 ## Why workflow state needs its own owner
 

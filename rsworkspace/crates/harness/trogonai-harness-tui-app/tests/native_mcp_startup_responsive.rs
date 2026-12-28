@@ -41,13 +41,17 @@ fn native_required_startup_failure_remains_fatal() {
         slave,
         Some(&["tui"]),
         &[],
-        Duration::from_secs(10),
+        pty_harness::SCENARIO_WATCHDOG,
     );
-    let output = pty_harness::read_master_until(&master, Duration::from_secs(8), |bytes| {
+    let output = pty_harness::read_master_until(&master, pty_harness::HANG_GUARD, |bytes| {
         pty_harness::contains(bytes, b"required MCP server failed before publication: wire")
     });
+    // The expected error is the assertion target. Keep the shepherd watchdog
+    // out of the subsequent drain so a watchdog kill cannot masquerade as a
+    // clean startup failure.
+    shepherd.hold_watchdog(pty_harness::HANG_GUARD);
     let status = shepherd
-        .wait_for_exit_while_draining(&master, Duration::from_secs(8))
+        .wait_for_exit_while_draining(&master, pty_harness::HANG_GUARD)
         .expect("required failure must end startup");
     assert!(!status.success());
     let stderr = shepherd.stderr_buffer.lock().unwrap();
@@ -88,11 +92,9 @@ fn native_optional_startup_failure_keeps_the_menu_usable() {
 fn require_frame_and_menu(pty: &mut pty_harness::AcceptancePty, home: &std::path::Path, expected_status: Option<&str>) {
     let mut bytes = pty.startup.clone();
     if !pty_harness::contains(&bytes, b"\x1b[?2026l") {
-        bytes.extend(pty_harness::read_master_until(
-            &pty.master,
-            Duration::from_secs(5),
-            |more| pty_harness::contains(more, b"\x1b[?2026l"),
-        ));
+        bytes.extend(pty_harness::read_master_until(&pty.master, pty.remaining(), |more| {
+            pty_harness::contains(more, b"\x1b[?2026l")
+        }));
     }
     std::fs::write(home.join("startup-frame.internal.trogonai.md"), &bytes).unwrap();
     assert!(
@@ -104,11 +106,9 @@ fn require_frame_and_menu(pty: &mut pty_harness::AcceptancePty, home: &std::path
     let mut menu = pty.until("wire");
     if let Some(expected) = expected_status {
         if !pty_harness::contains(&menu, expected.as_bytes()) {
-            menu.extend(pty_harness::read_master_until(
-                &pty.master,
-                Duration::from_secs(5),
-                |bytes| pty_harness::contains(bytes, expected.as_bytes()),
-            ));
+            menu.extend(pty_harness::read_master_until(&pty.master, pty.remaining(), |bytes| {
+                pty_harness::contains(bytes, expected.as_bytes())
+            }));
         }
         assert!(
             pty_harness::contains(&menu, expected.as_bytes()),
@@ -124,7 +124,7 @@ fn require_frame_and_menu(pty: &mut pty_harness::AcceptancePty, home: &std::path
     pty.submit("/quit");
     assert!(
         pty.shepherd
-            .wait_for_exit_while_draining(&pty.master, Duration::from_secs(8))
+            .wait_for_exit_while_draining(&pty.master, pty_harness::HANG_GUARD)
             .is_some_and(|s| s.success()),
         "/quit must complete while gate remains held"
     );
@@ -157,7 +157,7 @@ fn native_startup_remains_responsive_during_held_initialize() {
     BufReader::new(server.stdout.take().unwrap())
         .read_line(&mut port)
         .unwrap();
-    std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"type":"http","url":format!("http://127.0.0.1:{}/mcp",port.trim()),"startup_timeout_ms":30000}}}).to_string()).unwrap();
+    std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"type":"http","url":format!("http://127.0.0.1:{}/mcp",port.trim()),"startup_timeout_ms":300000}}}).to_string()).unwrap();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let trace = profile.home().join("startup-trace.internal.trogonai.md");
         let mut pty = pty_harness::AcceptancePty::start_with_environment(
@@ -169,7 +169,7 @@ fn native_startup_remains_responsive_during_held_initialize() {
                 ("TROGONAI_AGENT_TRACE_SCOPES", "mcp"),
             ],
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = pty.deadline();
         while !marker.is_file() {
             let output = pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
             assert!(

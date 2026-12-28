@@ -321,7 +321,8 @@ fn without_side_effects(execution: ToolExecutionResult) -> ToolExecutionResult {
         || execution.prepared_result_memory.is_some()
         || execution.committed_file_handoff.is_some()
         || execution.deferred_tool_completion.is_some()
-        || !execution.script_refusals.is_empty();
+        || !execution.script_refusals.is_empty()
+        || !execution.script_changes.is_empty();
     if carries_side_effect {
         ToolExecutionResult::failure(UNSUPPORTED_SIDE_EFFECT)
     } else {
