@@ -1,6 +1,6 @@
 use super::super::super::{agent, denied, receive};
 use super::*;
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use std::{
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
@@ -82,7 +82,8 @@ async fn claim_bound(
 ) -> Result<ClaimedAssignment> {
     let held = work
         .claim_private_work(&private_claim(claim_for(task, revision), attachment))
-        .await?;
+        .await
+        .with_context(|| format!("claim {task}"))?;
     assert_eq!(held.work.status.as_deref(), Some("claimed"));
     assert_eq!(held.work.holder_id.as_deref(), Some(holder));
     assert_eq!(held.work.fencing_token, Some(1));
@@ -121,6 +122,22 @@ async fn complete_synthetic(
     assert_eq!(ack.work.status.as_deref(), Some("completed"));
     assert_eq!(work.complete_work(&complete).await?, ack);
     Ok(())
+}
+
+// Re-enrollment can return the previous attachment with only a fraction
+// of its lease left after another Agent's model turn. Renew before the
+// next stage, just as a connected worker does while idle.
+async fn resume(client: &PeerRpcClient, agent: &str) -> Result<peer::EnrollResponse> {
+    let session = client.enroll(&enrollment(agent, "one")).await?;
+    client
+        .heartbeat(&peer::HeartbeatRequest {
+            attachment_ref: session.attachment.attachment_ref.clone(),
+            availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+            delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT.into()),
+            ..Default::default()
+        })
+        .await?;
+    Ok(session)
 }
 
 async fn ack_inbox(client: &PeerRpcClient, enrollment: &peer::EnrollResponse) -> Result<()> {
@@ -204,7 +221,7 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
     host.reconcile(1).await?;
 
     // 2. Private implementation: only Remy may claim the secret assignment.
-    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let reviewer = resume(&remy, "remy").await?;
     let mut implement = assignment(&lead, &reviewer, "collab-impl");
     implement.text = Some(private.clone());
     let accepted = quinn.send(&implement).await?;
@@ -275,12 +292,12 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
     assert_eq!(read.work.result_correlation_id.as_deref(), Some(impl_id.as_str()));
     assert_eq!(read.work.holder_id.as_deref(), Some("remy"));
     host.reconcile(3).await?;
-    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let lead = resume(&quinn, "quinn").await?;
     ack_inbox(&quinn, &lead).await?;
 
     // 3. Review: Remy escalates a synthetic question. Sage never sees the private text.
-    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
-    let helper = sage.enroll(&enrollment("sage", "one")).await?;
+    let reviewer = resume(&remy, "remy").await?;
+    let helper = resume(&sage, "sage").await?;
     let mut review = assignment(&reviewer, &helper, "collab-review");
     review.text = Some(REVIEW.into());
     let reviewed = remy.send(&review).await?;
@@ -330,11 +347,11 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
     without_secret(&body, &implementation_reply);
     without_secret(&body, &review_reply);
     host.reconcile(5).await?;
-    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let reviewer = resume(&remy, "remy").await?;
     ack_inbox(&remy, &reviewer).await?;
 
     // 4. Revision: Quinn asks Remy to revise using only the independent review receipt.
-    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let lead = resume(&quinn, "quinn").await?;
     let mut revise = assignment(&lead, &reviewer, "collab-revision");
     revise.text = Some(REVISION.into());
     let revision = quinn.send(&revise).await?;
@@ -424,7 +441,7 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
     );
     assert_eq!(final_read.work.result_evidence_ref.as_deref(), Some(FINAL_EVIDENCE));
 
-    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let lead = resume(&quinn, "quinn").await?;
     let (mut receive_turn, received) =
         agent::lead(broker.lead().await?, broker.service().await?, revision_reply.clone()).await?;
     let quinn_worker = run_attached(

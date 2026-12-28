@@ -391,7 +391,17 @@ impl Setup {
         self.task_actors("task-1").await
     }
 
-    pub async fn task_actors(&self, task: &str) -> Result<Vec<(String, String)>> {
+    pub async fn task_policy_revision(&self, task: &str) -> Result<u64> {
+        self.task_headers(task)
+            .await?
+            .first()
+            .and_then(|headers| headers.get_str("policy-revision"))
+            .ok_or_else(|| anyhow::anyhow!("missing policy revision"))?
+            .parse()
+            .map_err(Into::into)
+    }
+
+    async fn task_headers(&self, task: &str) -> Result<Vec<Headers>> {
         let config = WorkStoreConfig::new(tenant(), self.capacity)?;
         let history = WorkJetStreamStore::open(self.js.clone(), &config).await?;
         let scope = WorkScope::new("demo", "shop", "checkout", TaskId::new(task)?)?;
@@ -405,13 +415,16 @@ impl Setup {
                 4,
             )
             .await?;
-        events
-            .events
+        Ok(events.events.into_iter().map(|row| row.event.headers).collect())
+    }
+
+    pub async fn task_actors(&self, task: &str) -> Result<Vec<(String, String)>> {
+        self.task_headers(task)
+            .await?
             .into_iter()
-            .map(|row| {
+            .map(|headers| {
                 let field = |key| {
-                    row.event
-                        .headers
+                    headers
                         .get_str(key)
                         .map(str::to_owned)
                         .ok_or_else(|| anyhow::anyhow!("missing audit field {key}"))

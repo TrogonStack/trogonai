@@ -53,7 +53,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
-Retain delete markers on Session and role keys while corresponding Peer
+Retain delete markers on Session, private offer policy and role keys while corresponding Peer
 or Work history can still exist. A delayed write must not recreate a
 revoked binding.
 
@@ -143,6 +143,13 @@ An exact retry rechecks access to that Peer. A changed selector conflicts
 with the original request ID. By default a new Work offer requires a
 signed administrator command. The optional [standing policy](../how-to/serve-team-rosters.md#authorize-private-offers-in-advance)
 can authorize the host to make that offer before delivery.
+
+The host compares the original acceptance timestamp with both the policy
+window and the current JetStream write timestamp. Keep the Team host and
+broker clocks synchronized. A request that predates the current policy
+write needs manual approval even if its terms still match. Rotating a
+policy does not modify previously issued tasks or change the revision
+recorded on their first event.
 
 For an opt-in role send, `SendRequest.queue_for_seconds` sets a maximum
 wait of 1 to 300 seconds when the first selection finds no worker.
