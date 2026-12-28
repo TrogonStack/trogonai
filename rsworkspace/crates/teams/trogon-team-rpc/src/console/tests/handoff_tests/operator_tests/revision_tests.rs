@@ -50,6 +50,7 @@ async fn newer_active_revision_keeps_session_pin_and_archive_denies_use() -> Res
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert_eq!(
@@ -75,6 +76,7 @@ async fn newer_active_revision_keeps_session_pin_and_archive_denies_use() -> Res
         remy.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)

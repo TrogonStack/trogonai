@@ -148,6 +148,7 @@ async fn removing_remy_denies_connected_collaboration_while_quinn_keeps_access()
         remy.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)
@@ -181,6 +182,7 @@ async fn removing_remy_denies_connected_collaboration_while_quinn_keeps_access()
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert!(!quinn_batch.batch.is_set());

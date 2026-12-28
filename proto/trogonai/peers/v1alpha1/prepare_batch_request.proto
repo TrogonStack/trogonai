@@ -10,4 +10,8 @@ message PrepareBatchRequest {
 
   AttachmentRef attachment_ref = 1;
   string prompt_id = 2;
+  // When set, preparation may only return a singleton batch of this exact
+  // non-reply inbox message. Empty inbox stays idle; any other message or
+  // mixed prepared batch is left untouched.
+  string expected_request_id = 3;
 }

@@ -53,6 +53,7 @@ async fn prepared_batch_survives_host_restart_with_identical_content_and_one_ack
         remy.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: stale.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err()

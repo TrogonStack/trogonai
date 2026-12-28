@@ -1052,6 +1052,141 @@ async fn optional_prompt_correlation_delivers_and_replays_the_same_assignment() 
 }
 
 #[tokio::test]
+async fn expected_request_id_cannot_skip_the_fifo_head_or_replay_a_mixed_batch() -> TestResult {
+    let f = Fixture::new().await?;
+    let first = f.intake("first_request", "first").await?;
+    let second = f.intake("second_request", "second").await?;
+    let mut request = f.prepare();
+    request.expected_request_id = second.message.message_id.clone();
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let blocked = f.app().prepare_batch(&f.bob, request.clone()).await?;
+    assert!(!blocked.batch.is_set());
+    assert!(blocked.messages.is_empty());
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    let mixed = f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    assert_eq!(mixed.messages.len(), 2);
+    request.expected_request_id = first.message.message_id.clone();
+    let blocked = f.app().prepare_batch(&f.bob, request).await?;
+    assert!(!blocked.batch.is_set());
+    assert!(blocked.messages.is_empty());
+    assert_eq!(f.app().prepare_batch(&f.bob, f.prepare()).await?, mixed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expected_request_id_cannot_turn_a_reply_into_an_assignment() -> TestResult {
+    let f = Fixture::new().await?;
+    let parent = f.intake("parent", "review").await?;
+    let reply = f
+        .app()
+        .send(
+            &f.bob,
+            proto::SendRequest {
+                attachment_ref: f.b.clone().into(),
+                recipient_peer_id: f.a.peer_id.clone(),
+                idempotency_key: Some("answer".into()),
+                text: Some("reviewed".into()),
+                reply_to_message_id: parent.message.message_id.clone(),
+            },
+        )
+        .await?;
+    let id = MessageId::new(reply.message.message_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let sender = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    f.app().reconcile(&f.bob, &sender, &[id], WorkLimit::new(1)?).await?;
+    let mut request = proto::PrepareBatchRequest {
+        attachment_ref: f.a.clone().into(),
+        expected_request_id: reply.message.message_id.clone(),
+        prompt_id: None,
+    };
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let blocked = f.app().prepare_batch(&f.alice, request.clone()).await?;
+    assert!(!blocked.batch.is_set());
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    request.expected_request_id = None;
+    let prepared = f.app().prepare_batch(&f.alice, request).await?;
+    assert_eq!(prepared.messages[0].metadata.message_id, reply.message.message_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expected_request_id_preserves_idle_when_inbox_is_empty() -> TestResult {
+    let f = Fixture::new().await?;
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let mut request = f.prepare();
+    request.expected_request_id = Some("message_expected".into());
+    let response = f.app().prepare_batch(&f.bob, request).await?;
+    assert!(!response.batch.is_set());
+    assert!(response.messages.is_empty());
+    assert_eq!(
+        response.content_availability.and_then(|value| value.as_known()),
+        Some(proto::ContentAvailability::CONTENT_AVAILABILITY_AVAILABLE)
+    );
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expected_request_id_mismatch_leaves_other_request_unprepared() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("other_request", "not the expected request").await?;
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let mut mismatched = f.prepare();
+    mismatched.expected_request_id = Some("message_expected".into());
+    let response = f.app().prepare_batch(&f.bob, mismatched).await?;
+    assert!(!response.batch.is_set());
+    assert!(response.messages.is_empty());
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    let prepared = f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    assert_eq!(
+        prepared.batch.message_ids.as_slice(),
+        &[sent
+            .message
+            .message_id
+            .clone()
+            .ok_or(trogon_peer_service::PeerPortError::Integrity)?]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn expected_request_id_prepares_the_matching_non_reply_request() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("matched_request", "expected request body").await?;
+    let request_id = sent
+        .message
+        .message_id
+        .clone()
+        .ok_or(trogon_peer_service::PeerPortError::Integrity)?;
+    let mut request = f.prepare();
+    request.expected_request_id = Some(request_id.clone());
+    let prepared = f.app().prepare_batch(&f.bob, request).await?;
+    assert_eq!(prepared.batch.message_ids.as_slice(), &[request_id]);
+    assert_eq!(prepared.messages.len(), 1);
+    assert_eq!(prepared.messages[0].text.as_deref(), Some("expected request body"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn expected_request_id_mismatch_leaves_outstanding_replay_untouched() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("prepared_request", "already prepared").await?;
+    let prepared = f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    assert!(prepared.batch.is_set());
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let mut mismatched = f.prepare();
+    mismatched.expected_request_id = Some("message_expected".into());
+    let response = f.app().prepare_batch(&f.bob, mismatched).await?;
+    assert!(!response.batch.is_set());
+    assert!(response.messages.is_empty());
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    assert_eq!(f.app().prepare_batch(&f.bob, f.prepare()).await?, prepared);
+    let mut matched = f.prepare();
+    matched.expected_request_id = sent.message.message_id.clone();
+    assert_eq!(f.app().prepare_batch(&f.bob, matched).await?, prepared);
+    Ok(())
+}
+
+#[tokio::test]
 async fn present_prompt_correlation_uses_existing_128_byte_and_control_boundaries() -> TestResult {
     let f = Fixture::new().await?;
     f.intake("prompt_boundary", "bounded correlation").await?;

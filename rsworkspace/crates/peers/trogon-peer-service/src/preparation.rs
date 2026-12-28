@@ -19,7 +19,9 @@ use crate::{
 use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
 use trogon_peer::PeerState;
-use trogon_peer::{BatchId, MessageError, MessageId, PeerId, PrepareBatch, TrustedBatchPlan, TrustedPeerOwner};
+use trogon_peer::{
+    BatchId, IntakenMessage, MessageError, MessageId, PeerId, PrepareBatch, TrustedBatchPlan, TrustedPeerOwner,
+};
 use trogon_peer_context::{PeerContext, PeerContextError};
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
@@ -36,6 +38,7 @@ where
         owner: &TrustedPeerOwner,
         request: proto::PrepareBatchRequest,
     ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
+        let expected = request.expected_request_id.as_deref().map(MessageId::new).transpose()?;
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         loop {
             let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
@@ -49,7 +52,9 @@ where
             let (state, candidate_position) = self.load_with_position(owner, reference.peer_id()).await?;
             self.live(owner, &reference, &state)?;
             if let Some(batch) = state.batches.iter().find(|b| !b.acknowledged_at.is_set()) {
-                return self.replay(owner, reference.peer_id(), &state, batch).await;
+                return self
+                    .replay(owner, reference.peer_id(), &state, batch, expected.as_ref())
+                    .await;
             }
             let now = self.clock.now();
             let mut eligible = Vec::new();
@@ -59,12 +64,19 @@ where
                 }
             }
             eligible.sort_by_key(|record| record.entry().intake_ordinal);
+            if let Some(expected) = &expected {
+                // A claim constrains the FIFO head. Never skip an earlier request
+                // whose controls the managed host checked before entering here.
+                if !eligible
+                    .first()
+                    .is_some_and(|record| is_expected_non_reply(record, expected))
+                {
+                    return Ok(idle());
+                }
+                eligible.truncate(1);
+            }
             if eligible.is_empty() {
-                return Ok(response(
-                    None,
-                    Vec::new(),
-                    proto::ContentAvailability::CONTENT_AVAILABILITY_AVAILABLE,
-                ));
+                return Ok(idle());
             }
             if now.timestamp_subsec_nanos() >= 1_000_000_000 {
                 return Err(PeerApplicationError::Evidence(MessageError::InvalidState(
@@ -128,7 +140,8 @@ where
                         .iter()
                         .find(|b| !b.acknowledged_at.is_set())
                         .ok_or(PeerApplicationError::Scope)?;
-                    self.replay(owner, reference.peer_id(), &winner, batch).await
+                    self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
+                        .await
                 }
                 Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyPrepared(prepared)))) => {
                     let winning_key = PresentationKey::new(
@@ -146,7 +159,8 @@ where
                         .iter()
                         .find(|b| !b.acknowledged_at.is_set())
                         .ok_or(PeerApplicationError::Scope)?;
-                    self.replay(owner, reference.peer_id(), &winner, batch).await
+                    self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
+                        .await
                 }
                 Err(error)
                     if matches!(&error, PeerApplicationError::Message(CommandError::Append(source))
@@ -174,7 +188,8 @@ where
                     }
                     if let Some(batch) = winner.batches.iter().find(|batch| !batch.acknowledged_at.is_set()) {
                         self.live(owner, &reference, &winner)?;
-                        self.replay(owner, reference.peer_id(), &winner, batch).await
+                        self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
+                            .await
                     } else if retries_left > 0 {
                         retries_left -= 1;
                         continue;
@@ -196,7 +211,18 @@ where
         peer: &PeerId,
         state: &PeerState,
         batch: &proto::PeerBatch,
+        expected: Option<&MessageId>,
     ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
+        // A competing writer may have won between selection and append.
+        if let Some(id) = expected
+            && (batch.message_ids != [id.as_str()]
+                || !state.inbox.iter().any(|entry| {
+                    entry.message.message_id.as_deref() == Some(id.as_str())
+                        && entry.message.reply_to_message_id.is_none()
+                }))
+        {
+            return Ok(idle());
+        }
         let key = PresentationKey::new(
             owner.tenant().clone(),
             peer.clone(),
@@ -231,6 +257,14 @@ where
         ))
     }
 }
+fn idle() -> proto::PrepareBatchResponse {
+    response(
+        None,
+        Vec::new(),
+        proto::ContentAvailability::CONTENT_AVAILABILITY_AVAILABLE,
+    )
+}
+
 fn response(
     batch: Option<proto::PeerBatch>,
     messages: Vec<proto::PreparedMessage>,
@@ -241,4 +275,8 @@ fn response(
         messages,
         content_availability: Some(availability.into()),
     }
+}
+
+fn is_expected_non_reply(record: &IntakenMessage, expected: &MessageId) -> bool {
+    record.message_id() == expected && record.metadata().reply_to_message_id.is_none()
 }

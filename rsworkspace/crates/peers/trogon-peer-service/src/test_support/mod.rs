@@ -512,6 +512,7 @@ impl Fixture {
         proto::PrepareBatchRequest {
             attachment_ref: self.b.clone().into(),
             prompt_id: Some("prompt".into()),
+            expected_request_id: None,
         }
     }
     pub async fn intake(&self, key: &str, text: &str) -> TestResult<proto::SendResponse> {

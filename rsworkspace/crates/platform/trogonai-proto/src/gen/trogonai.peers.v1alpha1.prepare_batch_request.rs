@@ -23,12 +23,24 @@ pub struct PrepareBatchRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub prompt_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// When set, preparation may only return a singleton batch of this exact
+    /// non-reply inbox message. Empty inbox stays idle; any other message or
+    /// mixed prepared batch is left untouched.
+    ///
+    /// Field 3: `expected_request_id`
+    #[serde(
+        rename = "expectedRequestId",
+        alias = "expected_request_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_request_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for PrepareBatchRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("PrepareBatchRequest")
             .field("attachment_ref", &self.attachment_ref)
             .field("prompt_id", &self.prompt_id)
+            .field("expected_request_id", &self.expected_request_id)
             .finish()
     }
 }
@@ -48,6 +60,16 @@ impl PrepareBatchRequest {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.prompt_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_request_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_request_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.expected_request_id = Some(value.into());
         self
     }
 }
@@ -82,6 +104,9 @@ impl ::buffa::Message for PrepareBatchRequest {
         if let Some(ref v) = self.prompt_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.expected_request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -101,6 +126,9 @@ impl ::buffa::Message for PrepareBatchRequest {
         }
         if let Some(ref v) = self.prompt_id {
             ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        if let Some(ref v) = self.expected_request_id {
+            ::buffa::types::put_string_field(3u32, v, buf);
         }
     }
     fn merge_field(
@@ -137,6 +165,18 @@ impl ::buffa::Message for PrepareBatchRequest {
                     buf,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .expected_request_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -146,6 +186,7 @@ impl ::buffa::Message for PrepareBatchRequest {
     fn clear(&mut self) {
         self.attachment_ref = ::buffa::MessageField::none();
         self.prompt_id = ::core::option::Option::None;
+        self.expected_request_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PrepareBatchRequest {

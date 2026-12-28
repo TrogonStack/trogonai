@@ -3,6 +3,7 @@ mod claimed_cancel_tests;
 mod claimed_fixture;
 mod claimed_peer_tests;
 mod claimed_recovery_tests;
+mod hybrid_review_tests;
 mod hybrid_tests;
 mod packaged_job_tests;
 mod packaged_tests;

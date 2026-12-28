@@ -178,7 +178,8 @@ async fn route_change_blocks_cached_batches_status_replies_and_new_intake_until_
     assert!(
         sage.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: to.attachment.attachment_ref.clone(),
-            prompt_id: None
+            prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)
@@ -229,6 +230,7 @@ async fn administrator_can_cancel_a_queued_lateral_message_after_narrowing_route
         sage.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: recipient.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)

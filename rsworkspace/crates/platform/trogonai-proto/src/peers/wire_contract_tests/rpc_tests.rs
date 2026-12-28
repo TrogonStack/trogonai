@@ -46,14 +46,14 @@ fn send_and_status_pairs_preserve_original_message_and_retry_key() {
         json!({"attachmentRef": fixtures::attachment_ref(), "idempotencyKey": "send_outgoing"}),
     );
     assert_json_codec::<proto::StatusResponse>(
-        json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED}),
+        json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED, "requestBatch": fixtures::batch()}),
     );
 }
 
 #[test]
 fn delivery_pairs_keep_preparation_and_application_acknowledgment_distinct() {
     assert_json_codec::<proto::PrepareBatchRequest>(
-        json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha"}),
+        json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha", "expectedRequestId": "message_incoming_one"}),
     );
     assert_json_codec::<proto::PrepareBatchResponse>(
         json!({"batch": fixtures::batch(), "messages": [fixtures::prepared_message("message_incoming_one"), fixtures::prepared_message("message_incoming_two")], "contentAvailability": "CONTENT_AVAILABILITY_AVAILABLE"}),

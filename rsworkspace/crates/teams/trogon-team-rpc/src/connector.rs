@@ -34,7 +34,7 @@ pub async fn run_attached(
         let mut remaining = budget.get();
         loop {
             ticks.tick().await;
-            let Some(reply) = prepare(rpc, attachment).await? else {
+            let Some(reply) = prepare(rpc, attachment, None).await? else {
                 continue;
             };
             let Some(batch) = reply.batch.as_option() else {
@@ -58,11 +58,16 @@ pub async fn run_attached(
 }
 
 // None means a temporary hold. An empty response is an available, idle inbox.
-async fn prepare(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef) -> Result<Option<peer::PrepareBatchResponse>> {
+async fn prepare(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    expected: Option<&trogon_peer::MessageId>,
+) -> Result<Option<peer::PrepareBatchResponse>> {
     let reply = rpc
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: attachment.clone().into(),
             prompt_id: None,
+            expected_request_id: expected.map(|id| id.as_str().to_owned()),
         })
         .await
         .map_err(|_| anyhow!("managed preparation failed"))?;

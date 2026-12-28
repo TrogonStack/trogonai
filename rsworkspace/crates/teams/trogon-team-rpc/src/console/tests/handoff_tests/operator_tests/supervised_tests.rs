@@ -67,6 +67,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
         remy.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)
@@ -81,6 +82,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
         sage.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)
@@ -139,6 +141,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert!(!empty.batch.is_set());

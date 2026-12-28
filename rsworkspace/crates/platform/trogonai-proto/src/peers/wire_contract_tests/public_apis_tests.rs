@@ -306,8 +306,8 @@ fn registered_rpc_pairs_keep_correlation_and_application_evidence_in_proto_json(
     );
     public_contract::<proto::PrepareBatchRequest>(
         &registry,
-        json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha"}),
-        &["peer_alpha", "prompt_alpha"],
+        json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha", "expectedRequestId": "message_incoming_one"}),
+        &["peer_alpha", "prompt_alpha", "message_incoming_one"],
     );
     public_contract::<proto::PrepareBatchResponse>(
         &registry,

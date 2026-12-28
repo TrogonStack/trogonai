@@ -131,7 +131,7 @@ pub async fn run_claimed(
                 }
                 return Ok(());
             }
-            let Some(prepared) = prepare(rpc, attachment).await? else {
+            let Some(prepared) = prepare(rpc, attachment, Some(&request)).await? else {
                 tokio::time::sleep(POLL).await;
                 continue;
             };
