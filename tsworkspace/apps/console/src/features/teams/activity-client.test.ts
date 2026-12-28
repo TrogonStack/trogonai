@@ -9,6 +9,7 @@ import {
   eligiblePendingPrivateRequests,
   handoffStatusLabel,
   opaqueId,
+  turnRetryAction,
   type AutomaticWorkStatus,
   type HandoffEntry,
   type HandoffRequestedWork,
@@ -134,7 +135,7 @@ it('discards duplicate, overlapping, oversized and misordered pages and invalid 
   }
 });
 
-it.each(['request_review', 'approve_delivery', 'retire'] as const)(
+it.each(['request_review', 'approve_delivery', 'retire', 'approve_turn_2', 'approve_turn_3'] as const)(
   'preserves verified %s decisions in handoff history',
   async (action) => {
     const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
@@ -501,6 +502,16 @@ it('labels retirement-ready and retired distinctly from acknowledgment and cance
   expect(handoffStatusLabel('turns_exhausted')).toBe('No automatic turns remaining');
 });
 
+it('labels turn-retry statuses distinctly from exhaustion and retirement', () => {
+  expect(handoffStatusLabel('turn_retry_ready')).toBe('Waiting for retry approval');
+  expect(handoffStatusLabel('turn_retry_approved')).toBe('Next attempt authorized');
+  expect(handoffStatusLabel('turn_reserved')).toBe('Turn reserved');
+  expect(handoffStatusLabel('turn_retry_ready')).not.toBe(handoffStatusLabel('turns_exhausted'));
+  expect(handoffStatusLabel('turn_retry_ready')).not.toBe(handoffStatusLabel('retirement_ready'));
+  expect(handoffStatusLabel('turn_retry_approved')).not.toBe(handoffStatusLabel('turn_retry_ready'));
+  expect(handoffStatusLabel('turn_reserved')).not.toBe(handoffStatusLabel('queued'));
+});
+
 it('allows retire only for an exhausted original retirement_ready handoff without Work', () => {
   const eligible = privateRequest({
     status: 'retirement_ready',
@@ -518,6 +529,55 @@ it('allows retire only for an exhausted original retirement_ready handoff withou
   expect(canRetireHandoff({ ...eligible, automaticTaskId, requestedWork: workRequest() })).toBe(false);
   const { reservedTurns: _reserved, turnLimit: _limit, ...withoutTurns } = eligible;
   expect(canRetireHandoff(withoutTurns)).toBe(false);
+});
+
+it.each([
+  { reservedTurns: 1, action: 'approve_turn_2' as const },
+  { reservedTurns: 2, action: 'approve_turn_3' as const },
+])(
+  'maps turn_retry_ready with reservedTurns $reservedTurns of 3 to $action for any message',
+  ({ reservedTurns, action }) => {
+    const original = privateRequest({
+      status: 'turn_retry_ready',
+      replyTo: '',
+      reservedTurns,
+      turnLimit: 3,
+    });
+    const reply = privateRequest({
+      status: 'turn_retry_ready',
+      replyTo: 'msg-prior',
+      reservedTurns,
+      turnLimit: 3,
+    });
+    const role = privateRequest({
+      status: 'turn_retry_ready',
+      replyTo: '',
+      reservedTurns,
+      turnLimit: 3,
+      requestedWork: workRequest(),
+    });
+    expect(turnRetryAction(original)).toBe(action);
+    expect(turnRetryAction(reply)).toBe(action);
+    expect(turnRetryAction(role)).toBe(action);
+  },
+);
+
+it.each([
+  { name: 'wrong status', status: 'turn_retry_approved', reservedTurns: 1, turnLimit: 3 },
+  { name: 'turn reserved', status: 'turn_reserved', reservedTurns: 1, turnLimit: 3 },
+  { name: 'exhausted', status: 'turns_exhausted', reservedTurns: 1, turnLimit: 3 },
+  { name: 'zero reserved', status: 'turn_retry_ready', reservedTurns: 0, turnLimit: 3 },
+  { name: 'fully reserved', status: 'turn_retry_ready', reservedTurns: 3, turnLimit: 3 },
+  { name: 'other limit', status: 'turn_retry_ready', reservedTurns: 1, turnLimit: 2 },
+] as const)('refuses turn retry approval for $name', ({ name: _name, ...fields }) => {
+  const entry = privateRequest({ replyTo: 'msg-prior', ...fields });
+  expect(turnRetryAction(entry)).toBeUndefined();
+});
+
+it('refuses turn retry approval when the turn pair is missing', () => {
+  const entry = privateRequest({ status: 'turn_retry_ready', replyTo: 'msg-prior' });
+  const { reservedTurns: _reserved, turnLimit: _limit, ...withoutTurns } = entry;
+  expect(turnRetryAction(withoutTurns)).toBeUndefined();
 });
 
 function activityEntries(count: number, id = (i: number) => `msg-${i}`) {

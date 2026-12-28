@@ -11,6 +11,7 @@ use super::{ControlError, action};
 pub(crate) struct ControlAggregate {
     pub revision: u64,
     pub status: String,
+    pub approved_turn: Option<u32>,
     pub decisions: HashMap<String, ControlCommand>,
     /// Durable decisions in append order (oldest first).
     pub history: Vec<ControlDecision>,
@@ -21,6 +22,7 @@ impl Default for ControlAggregate {
         Self {
             revision: 1,
             status: super::constants::ACTIVE.into(),
+            approved_turn: None,
             decisions: HashMap::new(),
             history: Vec::new(),
         }
@@ -39,6 +41,7 @@ impl ControlAggregate {
         ControlState {
             revision: self.revision,
             status: self.status.clone(),
+            approved_turn: self.approved_turn,
         }
     }
 }
@@ -57,6 +60,10 @@ impl Evolve<ControlEvent> for ControlAggregate {
         // Replay rejects a same-actor approval the same way decide refuses to write one.
         action::require_distinct_approver(&event.action, &event.actor, self.review_requester())
             .map_err(|_| ControlError::Invalid)?;
+        if let Some(turn) = action::approval_turn(&event.action) {
+            // Replay rejects non-increasing turn approvals the same way decide refuses them.
+            action::require_turn_approval(self.approved_turn, turn).map_err(|_| ControlError::Invalid)?;
+        }
         let command = ControlCommand {
             expected_revision: self.revision,
             request_id: event.request_id.clone(),
@@ -77,6 +84,9 @@ impl Evolve<ControlEvent> for ControlAggregate {
         });
         self.revision = event.revision;
         self.status = event.status.clone();
+        if let Some(turn) = action::approval_turn(&event.action) {
+            self.approved_turn = Some(turn);
+        }
         Ok(self)
     }
 }

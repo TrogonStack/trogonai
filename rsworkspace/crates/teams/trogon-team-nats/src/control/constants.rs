@@ -5,6 +5,8 @@ pub(crate) const RESUME: &str = "resume";
 pub(crate) const CANCEL: &str = "cancel";
 pub(crate) const REQUEST_REVIEW: &str = "request_review";
 pub(crate) const APPROVE_DELIVERY: &str = "approve_delivery";
+pub(crate) const APPROVE_TURN_2: &str = "approve_turn_2";
+pub(crate) const APPROVE_TURN_3: &str = "approve_turn_3";
 
 pub(crate) const ACTIVE: &str = "active";
 pub(crate) const PAUSED: &str = "paused";

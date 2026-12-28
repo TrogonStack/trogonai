@@ -22,6 +22,24 @@ where
         owner: &TrustedPeerOwner,
         request: proto::PrepareBatchRequest,
     ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
+        self.reserve_turn_inner(owner, request, None).await
+    }
+
+    pub async fn reserve_turn_for_attempt(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::PrepareBatchRequest,
+        attempt: u32,
+    ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
+        self.reserve_turn_inner(owner, request, Some(attempt)).await
+    }
+
+    async fn reserve_turn_inner(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::PrepareBatchRequest,
+        attempt: Option<u32>,
+    ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
         let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
         let message_id = MessageId::new(
             request
@@ -35,12 +53,11 @@ where
         self.authorize(owner, reference.peer_id(), PeerOperation::Prepare)?;
         let state = self
             .execute_message_with_builder(owner, self.clock.now(), |now| {
-                Ok(ReserveTurn::new(
-                    owner.clone(),
-                    reference.clone(),
-                    message_id.clone(),
-                    now,
-                ))
+                let command = ReserveTurn::new(owner.clone(), reference.clone(), message_id.clone(), now);
+                Ok(match attempt {
+                    Some(attempt) => command.for_attempt(attempt),
+                    None => command,
+                })
             })
             .await?;
         Ok(proto::PrepareBatchResponse {

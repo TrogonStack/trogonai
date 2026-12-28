@@ -57,30 +57,36 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
             if sender.binding.collaboration != binding.collaboration || state.awaiting_human() {
                 return Err(fault(Error::Denied));
             }
-            self.active(&binding.team, id).await?;
+            let control = self.active(&binding.team, id).await?;
             if let Some(coordination) = limits {
                 self.admit_handoff(coordination, &binding, id).await?;
             }
             // Reservation is a distinct write on the recipient stream. A lost
             // response may consume a slot, but cannot authorize a prompt.
-            return application
-                .application()
-                .reserve_turn(owner, request)
-                .await
-                .map_err(|error| match error {
-                    PeerApplicationError::Message(CommandError::Decide(trogon_peer::MessageError::TurnLimit)) => {
-                        super::service_fault(super::Code::RESOURCE_EXHAUSTED, "managed turn budget exhausted")
-                    }
-                    PeerApplicationError::Input | PeerApplicationError::Value(_) => {
-                        super::service_fault(super::Code::INVALID_ARGUMENT, "invalid turn reservation")
-                    }
-                    PeerApplicationError::Denied(_)
-                    | PeerApplicationError::Scope
-                    | PeerApplicationError::Message(CommandError::Unauthorized(_) | CommandError::Decide(_)) => {
-                        fault(Error::Denied)
-                    }
-                    _ => fault(Error::Unavailable),
-                });
+            let service = application.application();
+            let result = if self.require_turn_retry_approval {
+                // The approval is an absolute attempt number. A competing
+                // append or a lost receipt must never advance it implicitly.
+                service
+                    .reserve_turn_for_attempt(owner, request, control.approved_turn.unwrap_or(1))
+                    .await
+            } else {
+                service.reserve_turn(owner, request).await
+            };
+            return result.map_err(|error| match error {
+                PeerApplicationError::Message(CommandError::Decide(trogon_peer::MessageError::TurnLimit)) => {
+                    super::service_fault(super::Code::RESOURCE_EXHAUSTED, "managed turn budget exhausted")
+                }
+                PeerApplicationError::Input | PeerApplicationError::Value(_) => {
+                    super::service_fault(super::Code::INVALID_ARGUMENT, "invalid turn reservation")
+                }
+                PeerApplicationError::Denied(_)
+                | PeerApplicationError::Scope
+                | PeerApplicationError::Message(CommandError::Unauthorized(_) | CommandError::Decide(_)) => {
+                    fault(Error::Denied)
+                }
+                _ => fault(Error::Unavailable),
+            });
         }
         // A pause after intake must not create an undisplayable prepared batch.
         // Preserve FIFO until the operator resumes or cancellation is settled.

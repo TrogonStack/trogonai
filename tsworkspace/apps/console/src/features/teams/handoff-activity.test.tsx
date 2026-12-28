@@ -192,6 +192,9 @@ it.each([
   ['turns_exhausted', []],
   ['retirement_ready', []],
   ['retired', []],
+  ['turn_retry_ready', []],
+  ['turn_retry_approved', []],
+  ['turn_reserved', []],
   ['acknowledged', []],
   ['completed', []],
   ['cancelled', []],
@@ -200,7 +203,16 @@ it.each([
   render(page());
   await screen.findByText('handoff-1');
   const offered = new Set<string>(labels);
-  for (const label of ['Pause', 'Resume', 'Cancel', 'Request review', 'Approve delivery', 'Retire']) {
+  for (const label of [
+    'Pause',
+    'Resume',
+    'Cancel',
+    'Request review',
+    'Approve delivery',
+    'Retire',
+    'Approve turn 2',
+    'Approve turn 3',
+  ]) {
     if (offered.has(label)) expect(screen.getByRole('button', { name: label })).toBeVisible();
     else expect(screen.queryByRole('button', { name: label })).toBeNull();
   }
@@ -316,6 +328,188 @@ it('hides retire when the viewer cannot control handoffs', async () => {
   render(panel({ client }));
   await screen.findByLabelText('Ready to retire');
   expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+});
+
+function turnRetryReady(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    ...entry({
+      handoffId: 'msg-retry',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:remy',
+      status: 'turn_retry_ready',
+      replyTo: 'msg-prior',
+    }),
+    reservedTurns: 1,
+    turnLimit: 3,
+    ...overrides,
+  };
+}
+
+it.each([
+  { reservedTurns: 1, label: 'Approve turn 2', action: 'approve_turn_2' as const },
+  { reservedTurns: 2, label: 'Approve turn 3', action: 'approve_turn_3' as const },
+])(
+  'offers $label for turn_retry_ready with reservedTurns $reservedTurns of 3, including replies',
+  async ({ reservedTurns, label }) => {
+    const client = mockActivity({
+      getActivity: vi.fn(async () => ({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [turnRetryReady({ reservedTurns })],
+      })),
+    });
+    render(panel({ client }));
+    const list = await screen.findByRole('list', { name: 'Handoff activity' });
+    expect(within(list).getByLabelText('Waiting for retry approval')).toHaveTextContent('Waiting for retry approval');
+    expect(within(list).getByText(/previous provider outcome may be unknown/i)).toBeVisible();
+    expect(within(list).getByLabelText('Automatic turns reserved')).toHaveTextContent(`${reservedTurns} of 3`);
+    expect(screen.getByRole('button', { name: label })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByText('turn_retry_ready')).toBeNull();
+  },
+);
+
+it.each([
+  {
+    name: 'turn_retry_approved',
+    entry: turnRetryReady({ status: 'turn_retry_approved', reservedTurns: 1 }),
+    aria: 'Next attempt authorized',
+    copy: /authorized one more automatic attempt/i,
+  },
+  {
+    name: 'turn_reserved',
+    entry: turnRetryReady({ status: 'turn_reserved', reservedTurns: 1 }),
+    aria: 'Turn reserved',
+    copy: /provider call may still be outstanding/i,
+  },
+  {
+    name: 'wrong reserved count',
+    entry: turnRetryReady({ reservedTurns: 3 }),
+    aria: 'Waiting for retry approval',
+    copy: /previous provider outcome may be unknown/i,
+  },
+  {
+    name: 'other turn limit',
+    entry: turnRetryReady({ turnLimit: 2 }),
+    aria: 'Waiting for retry approval',
+    copy: /previous provider outcome may be unknown/i,
+  },
+] as const)('keeps turn retry approval disabled for $name', async ({ entry: row, aria, copy }) => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [row],
+    })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getByLabelText(aria)).toBeVisible();
+  expect(within(list).getByText(copy)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve turn 2' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Approve turn 3' })).toBeNull();
+});
+
+it('offers turn retry approval for a role-addressed original without reply metadata', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [
+        turnRetryReady({
+          replyTo: '',
+          reservedTurns: 2,
+          requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+        }),
+      ],
+    })),
+  });
+  render(panel({ client }));
+  expect(await screen.findByRole('button', { name: 'Approve turn 3' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve turn 2' })).toBeNull();
+});
+
+it('hides turn retry approval when the viewer cannot control handoffs', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: false,
+      entries: [turnRetryReady()],
+    })),
+  });
+  render(panel({ client }));
+  await screen.findByLabelText('Waiting for retry approval');
+  expect(screen.queryByRole('button', { name: 'Approve turn 2' })).toBeNull();
+});
+
+it('requires a reason and warns before approving a turn retry with the observed revision', async () => {
+  const approved = turnRetryReady({ status: 'turn_retry_approved', revision: 9007199254740994n });
+  const client = mockActivity({
+    getActivity: vi
+      .fn()
+      .mockResolvedValueOnce({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [turnRetryReady()],
+      })
+      .mockResolvedValue({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [approved],
+      }),
+    controlHandoff: vi.fn(async () => approved),
+    getHandoffHistory: vi.fn(async () =>
+      historyPage({
+        decisions: [
+          decision({
+            action: 'approve_turn_2',
+            reason: 'I verified the previous call stopped.',
+            revision: 9007199254740994n,
+          }),
+        ],
+      }),
+    ),
+  });
+  render(panel({ client }));
+  await screen.findByRole('button', { name: 'Approve turn 2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Approve turn 2' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/msg-retry/)).toBeVisible();
+  expect(dialog.getByText(/revision 9007199254740993/)).toBeVisible();
+  expect(dialog.getByText(/previous provider outcome may be unknown/i)).toBeVisible();
+  expect(dialog.getByText(/verify that call has stopped/i)).toBeVisible();
+  expect(dialog.getByText(/one additional attempt/i)).toBeVisible();
+  expect(dialog.getByText(/no tool permissions/i)).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Confirm approve turn 2' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'invalid\nreason' } });
+  expect(dialog.getByRole('button', { name: 'Confirm approve turn 2' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason'), {
+    target: { value: 'I verified the previous call stopped.' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm approve turn 2' }));
+  await waitFor(() =>
+    expect(client.controlHandoff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        handoffId: 'msg-retry',
+        action: 'approve_turn_2',
+        reason: 'I verified the previous call stopped.',
+        expectedRevision: 9007199254740993n,
+      }),
+    ),
+  );
+  expect(await screen.findByLabelText('Next attempt authorized')).toHaveTextContent('Next attempt authorized');
+  expect(screen.queryByRole('button', { name: 'Approve turn 2' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  const history = await screen.findByRole('list', { name: 'Handoff decision history' });
+  expect(within(history).getByText('Approve turn 2')).toBeVisible();
+  expect(within(history).getByText('I verified the previous call stopped.')).toBeVisible();
 });
 
 it('requires a reason and warns before retiring with the observed revision', async () => {

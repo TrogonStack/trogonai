@@ -2,6 +2,7 @@ mod cycle;
 mod forwards;
 mod page;
 pub(super) mod retirement;
+mod retry;
 
 use page::{Page, Selection};
 use std::collections::BTreeSet;
@@ -128,6 +129,8 @@ impl Host {
             }
             if control.status != "active" {
                 entry.status = Some(control.status);
+            } else if self.require_turn_retry_approval {
+                retry::project(row, control.approved_turn);
             }
         }
         if !candidates.is_empty() {
@@ -242,6 +245,9 @@ impl Host {
             let participants = retirement::participants(&directory, &id)?;
             self.retire(caller, scope, participants, &mut entry, request).await?;
             return Ok(ControlHandoffResponse { entry: entry.into() });
+        }
+        if let Some(attempt) = retry::requested(&request) {
+            return self.approve_retry(caller, scope, team, entry, request, attempt).await;
         }
         if !matches!(
             entry.status.as_deref(),

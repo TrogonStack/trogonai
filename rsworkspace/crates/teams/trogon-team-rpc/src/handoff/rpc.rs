@@ -74,7 +74,7 @@ impl Host {
         Ok(self.application(policy))
     }
 
-    async fn active(&self, team: &str, id: &str) -> Result<(), ServiceFault> {
+    async fn active(&self, team: &str, id: &str) -> Result<trogon_team_nats::ControlState, ServiceFault> {
         let state = self
             .controls
             .read(&self.project.value, team, id)
@@ -83,7 +83,7 @@ impl Host {
         if state.status != "active" {
             return Err(fault(Error::Conflict));
         }
-        Ok(())
+        Ok(state)
     }
 }
 

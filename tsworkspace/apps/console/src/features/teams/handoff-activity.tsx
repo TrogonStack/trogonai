@@ -25,6 +25,7 @@ import {
   automaticWorkLabels,
   handoffStatusLabel,
   type HandoffEntry,
+  turnRetryAction,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
 import { DeliveryReviews } from './delivery-reviews';
@@ -50,6 +51,8 @@ const labels = {
   request_review: 'Request review',
   approve_delivery: 'Approve delivery',
   retire: 'Retire',
+  approve_turn_2: 'Approve turn 2',
+  approve_turn_3: 'Approve turn 3',
 } as const;
 
 function activityKey(tag: string, project: string, teamId: string, beforeHandoffId?: string) {
@@ -83,11 +86,18 @@ function actionsFor(entry: HandoffEntry): HandoffAction[] {
       return ['approve_delivery', 'cancel'];
     case 'retirement_ready':
       return canRetireHandoff(entry) ? ['retire'] : [];
+    case 'turn_retry_ready': {
+      const action = turnRetryAction(entry);
+      return action ? [action] : [];
+    }
     default:
-      // turns_exhausted and retired stay read-only in the Console.
+      // turns_exhausted, retired, turn_retry_approved, and turn_reserved stay read-only.
       return [];
   }
 }
+
+const turnRetryWarning =
+  'The previous provider outcome may be unknown. Verify that call has stopped and check its effects before authorizing one additional attempt.';
 
 const reviewScope: Partial<Record<HandoffAction, string>> = {
   request_review:
@@ -95,7 +105,13 @@ const reviewScope: Partial<Record<HandoffAction, string>> = {
   approve_delivery: 'Release the hold on this delivery. The administrator who requested review cannot approve it.',
   retire:
     'Check the stopped Session first. Retiring this handoff permanently closes it without acknowledgment so the next message can be delivered. It cannot undo external actions.',
+  approve_turn_2: turnRetryWarning,
+  approve_turn_3: turnRetryWarning,
 };
+
+function needsSingleLineReason(action?: HandoffAction) {
+  return action === 'retire' || action === 'approve_turn_2' || action === 'approve_turn_3';
+}
 
 function failure(code: Code, action?: HandoffAction) {
   switch (code) {
@@ -104,7 +120,7 @@ function failure(code: Code, action?: HandoffAction) {
     case Code.NotFound:
       return 'No handoff activity found for this team.';
     case Code.InvalidArgument:
-      if (action === 'retire') return 'Enter a single-line reason of up to 4,096 bytes.';
+      if (needsSingleLineReason(action)) return 'Enter a single-line reason of up to 4,096 bytes.';
       return 'Check the project and team IDs.';
     case Code.FailedPrecondition:
       return 'This handoff changed. Refresh and try again.';
@@ -209,7 +225,7 @@ function Controls({
   const scope = pending ? reviewScope[pending.action] : undefined;
   const pendingDestructive = pending ? destructiveAction(pending.action) : false;
   const invalidReason =
-    pending?.action === 'retire' &&
+    needsSingleLineReason(pending?.action) &&
     (/\p{Cc}/u.test(reason.trim()) || new TextEncoder().encode(reason.trim()).length > 4096);
   return (
     <div className="flex flex-wrap gap-2">
@@ -652,6 +668,18 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                       <Badge variant="secondary" aria-label="Retired handoff">
                         {handoffStatusLabel(item.status)}
                       </Badge>
+                    ) : item.status === 'turn_retry_ready' ? (
+                      <Badge variant="outline" aria-label="Waiting for retry approval">
+                        {handoffStatusLabel(item.status)}
+                      </Badge>
+                    ) : item.status === 'turn_retry_approved' ? (
+                      <Badge variant="secondary" aria-label="Next attempt authorized">
+                        {handoffStatusLabel(item.status)}
+                      </Badge>
+                    ) : item.status === 'turn_reserved' ? (
+                      <Badge variant="outline" aria-label="Turn reserved">
+                        {handoffStatusLabel(item.status)}
+                      </Badge>
                     ) : (
                       <Badge variant="secondary">{handoffStatusLabel(item.status)}</Badge>
                     )}
@@ -673,6 +701,22 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                     <p className="text-muted-foreground text-sm">
                       The recipient detached after using all automatic turns. Check for external actions before you
                       unblock the inbox.
+                    </p>
+                  )}
+                  {item.status === 'turn_retry_ready' && (
+                    <p className="text-muted-foreground text-sm">
+                      The recipient detached after a reserved turn. The previous provider outcome may be unknown. Verify
+                      that call has stopped and check its effects before approving another attempt.
+                    </p>
+                  )}
+                  {item.status === 'turn_retry_approved' && (
+                    <p className="text-muted-foreground text-sm">
+                      A signed administrator authorized one more automatic attempt. This grants no tool permissions.
+                    </p>
+                  )}
+                  {item.status === 'turn_reserved' && (
+                    <p className="text-muted-foreground text-sm">
+                      This handoff is attached with a reserved turn. A provider call may still be outstanding.
                     </p>
                   )}
                   {item.replyTo && (

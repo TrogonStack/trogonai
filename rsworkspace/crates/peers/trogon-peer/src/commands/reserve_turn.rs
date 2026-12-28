@@ -12,6 +12,7 @@ pub struct ReserveTurn {
     attachment: AttachmentRef,
     message_id: MessageId,
     now: DateTime<Utc>,
+    expected_attempt: Option<u32>,
 }
 
 impl ReserveTurn {
@@ -33,7 +34,14 @@ impl ReserveTurn {
             attachment,
             message_id,
             now,
+            expected_attempt: None,
         }
+    }
+
+    /// Restrict reservation to one decided next attempt. A mismatch fails closed.
+    pub fn for_attempt(mut self, attempt: u32) -> Self {
+        self.expected_attempt = Some(attempt);
+        self
     }
 }
 
@@ -51,6 +59,9 @@ impl Decider for ReserveTurn {
     fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
         let live = super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let (batch, attempt) = super::turn_rules::reservation(state, command.message_id.as_str(), command.now)?;
+        if command.expected_attempt.is_some_and(|expected| expected != attempt) {
+            return Err(MessageError::InvalidTransition);
+        }
         if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
             return Err(super::EvolveError::TimestampRange { field: "reserved_at" }.into());
         }

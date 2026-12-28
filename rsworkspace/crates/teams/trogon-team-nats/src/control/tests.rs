@@ -1,10 +1,11 @@
 use trogon_decider_runtime::Evolve;
 
 use super::ControlError;
-use super::action::{next_status, require_action, require_distinct_approver};
+use super::action::{approval_turn, next_status, require_action, require_distinct_approver, require_turn_approval};
 use super::aggregate::ControlAggregate;
 use super::constants::{
-    ACTIVE, APPROVE_DELIVERY, AWAITING_REVIEW, CANCEL, CANCELLED, PAUSE, PAUSED, REQUEST_REVIEW, RESUME,
+    ACTIVE, APPROVE_DELIVERY, APPROVE_TURN_2, APPROVE_TURN_3, AWAITING_REVIEW, CANCEL, CANCELLED, PAUSE, PAUSED,
+    REQUEST_REVIEW, RESUME,
 };
 use super::event::ControlEvent;
 
@@ -50,6 +51,29 @@ fn review_actions_and_statuses_are_admitted() {
 }
 
 #[test]
+fn turn_approvals_stay_active_and_are_monotonic() {
+    assert_eq!(require_action(APPROVE_TURN_2), Ok(APPROVE_TURN_2));
+    assert_eq!(require_action(APPROVE_TURN_3), Ok(APPROVE_TURN_3));
+    assert_eq!(approval_turn(APPROVE_TURN_2), Some(2));
+    assert_eq!(approval_turn(APPROVE_TURN_3), Some(3));
+    assert_eq!(approval_turn(APPROVE_DELIVERY), None);
+    assert_eq!(next_status(ACTIVE, APPROVE_TURN_2), Ok(ACTIVE));
+    assert_eq!(next_status(ACTIVE, APPROVE_TURN_3), Ok(ACTIVE));
+    assert_eq!(next_status(PAUSED, APPROVE_TURN_2), Err(ControlError::Invalid));
+    assert_eq!(next_status(AWAITING_REVIEW, APPROVE_TURN_3), Err(ControlError::Invalid));
+    assert_eq!(require_turn_approval(None, 2), Ok(()));
+    assert_eq!(require_turn_approval(None, 3), Ok(()));
+    assert_eq!(require_turn_approval(Some(2), 3), Ok(()));
+    assert_eq!(require_turn_approval(Some(2), 2), Err(ControlError::Conflict));
+    assert_eq!(require_turn_approval(Some(3), 2), Err(ControlError::Conflict));
+    assert_eq!(require_turn_approval(Some(3), 3), Err(ControlError::Conflict));
+    assert_eq!(
+        require_distinct_approver(APPROVE_TURN_2, "admin", Some("admin")),
+        Ok(())
+    );
+}
+
+#[test]
 fn replay_requires_a_second_administrator_and_records_both_actors() -> Result<(), ControlError> {
     let requested = event(2, AWAITING_REVIEW, REQUEST_REVIEW, "admin", "req-1");
     let state = ControlAggregate::default().evolve(&requested)?;
@@ -65,6 +89,7 @@ fn replay_requires_a_second_administrator_and_records_both_actors() -> Result<()
     let state = state.evolve(&approved)?;
     assert_eq!(state.status, ACTIVE);
     assert_eq!(state.revision, 3);
+    assert_eq!(state.approved_turn, None);
     assert_eq!(
         state
             .history
@@ -73,6 +98,46 @@ fn replay_requires_a_second_administrator_and_records_both_actors() -> Result<()
             .collect::<Vec<_>>(),
         vec![(REQUEST_REVIEW, "admin"), (APPROVE_DELIVERY, "reviewer")]
     );
+    Ok(())
+}
+
+#[test]
+fn replay_records_turn_approvals_and_rejects_non_increasing_ones() -> Result<(), ControlError> {
+    let approved_two = event(2, ACTIVE, APPROVE_TURN_2, "admin", "turn-2");
+    let state = ControlAggregate::default().evolve(&approved_two)?;
+    assert_eq!(state.status, ACTIVE);
+    assert_eq!(state.approved_turn, Some(2));
+    assert_eq!(state.view().approved_turn, Some(2));
+
+    assert_eq!(
+        state
+            .clone()
+            .evolve(&event(3, ACTIVE, APPROVE_TURN_2, "admin", "turn-2-again")),
+        Err(ControlError::Invalid)
+    );
+    assert_eq!(
+        ControlAggregate::default()
+            .evolve(&event(2, ACTIVE, APPROVE_TURN_3, "admin", "turn-3-first"))?
+            .evolve(&event(3, ACTIVE, APPROVE_TURN_2, "admin", "turn-2-late")),
+        Err(ControlError::Invalid)
+    );
+
+    let state = state.evolve(&event(3, ACTIVE, APPROVE_TURN_3, "other", "turn-3"))?;
+    assert_eq!(state.status, ACTIVE);
+    assert_eq!(state.revision, 3);
+    assert_eq!(state.approved_turn, Some(3));
+    assert_eq!(
+        state
+            .history
+            .iter()
+            .map(|decision| decision.action.as_str())
+            .collect::<Vec<_>>(),
+        vec![APPROVE_TURN_2, APPROVE_TURN_3]
+    );
+
+    let skipped = ControlAggregate::default().evolve(&event(2, ACTIVE, APPROVE_TURN_3, "admin", "skip-to-3"))?;
+    assert_eq!(skipped.approved_turn, Some(3));
+    assert_eq!(skipped.status, ACTIVE);
     Ok(())
 }
 
