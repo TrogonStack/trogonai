@@ -1068,9 +1068,17 @@ acknowledge it.
 
 Run the same command with `--test_arg=hybrid_review_tests` in place of
 `--test_arg=handoff_tests`. Quinn sends a private assignment to Remy.
-Remy posts a separate public note and asks Sage to verify a specific
-point. Sage completes the Work claim. The test stops the host before
-it can deliver Sage’s private reply.
+Remy posts a separate note to the shared channel and sends a private
+verification question. The two cases exercise different paths.
+
+- In the first, Remy addresses Sage directly. A signed operator offers
+  the task and Sage claims it by role.
+- In the second, Remy requests a reviewer with the `verify` capability
+  and a budget of 3. The host selects Sage and uses a standing policy
+  to issue a private offer. Only Sage’s assigned Session can claim it.
+
+In both cases, Sage completes the Work claim. The test stops the host
+before it can deliver Sage’s private reply.
 
 The replacement host reads the same completed task and retries delivery
 from JetStream. Remy reconnects, processes Sage’s answer and replies to
