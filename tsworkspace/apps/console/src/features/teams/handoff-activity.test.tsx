@@ -224,3 +224,37 @@ it('refreshes activity independently of the roster form', async () => {
   expect(request).toHaveBeenCalledTimes(2);
   expect(request.mock.calls.every(([path]) => path === activityRoute)).toBe(true);
 });
+
+it('removes activity while a refresh rechecks access', async () => {
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(activityReply()).mockReturnValueOnce(pending);
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await screen.findByText('Loading handoff activity…');
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  respond(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+});
+
+it('clears activity and ends the session immediately on a rejected operator credential', async () => {
+  const signedOut = vi.fn();
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal('fetch', request);
+  render(page(signedOut));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Review before running' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+});

@@ -61,7 +61,9 @@ function Controls({
   project,
   teamId,
   tag,
+  onUnauthenticated,
 }: {
+  onUnauthenticated: () => void;
   entry: HandoffEntry;
   canControl: boolean;
   project: string;
@@ -85,7 +87,10 @@ function Controls({
       }),
     onError: (error) => {
       const code = ConnectError.from(error).code;
-      if (code === Code.PermissionDenied || code === Code.Unauthenticated) {
+      if (code === Code.Unauthenticated) {
+        queries.removeQueries({ queryKey: ['handoff-activity', tag, project, teamId] });
+        onUnauthenticated();
+      } else if (code === Code.PermissionDenied) {
         setPending(undefined);
         void queries.resetQueries({ queryKey: ['handoff-activity', tag, project, teamId] });
       }
@@ -189,10 +194,12 @@ export function HandoffActivityPanel({
   onUnauthenticated: () => void;
 }) {
   const client = useMemo(() => activityClient(tag), [tag]);
+  const [expired, setExpired] = useState(false);
   const query = useQuery({
     queryKey: ['handoff-activity', tag, project, teamId],
     queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
     retry: false,
+    enabled: !expired,
     gcTime: 0,
     networkMode: 'always',
   });
@@ -200,13 +207,13 @@ export function HandoffActivityPanel({
   useEffect(() => {
     if (error === Code.Unauthenticated) onUnauthenticated();
   }, [error, onUnauthenticated]);
-  if (error === Code.Unauthenticated) return null;
+  if (expired || error === Code.Unauthenticated) return null;
   return (
     <Card>
       <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
           <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
-          {!error && query.data && <Badge variant="secondary">{query.data.entries.length}</Badge>}
+          {!query.isFetching && !error && query.data && <Badge variant="secondary">{query.data.entries.length}</Badge>}
         </CardTitle>
         <Button
           type="button"
@@ -219,7 +226,7 @@ export function HandoffActivityPanel({
         </Button>
       </CardHeader>
       <div aria-live="polite">
-        {query.isFetching && !query.data ? (
+        {query.isFetching ? (
           <p role="status" className="p-4">
             Loading handoff activity…
           </p>
@@ -256,6 +263,10 @@ export function HandoffActivityPanel({
                   project={project}
                   teamId={teamId}
                   tag={tag}
+                  onUnauthenticated={() => {
+                    setExpired(true);
+                    onUnauthenticated();
+                  }}
                 />
               </li>
             ))}
