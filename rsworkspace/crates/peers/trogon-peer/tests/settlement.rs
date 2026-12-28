@@ -65,12 +65,17 @@ fn authoritative_settlement_retains_metadata_and_releases_sender_only_once() {
         None,
         Some(TerminalDisposition::Expired),
         Some(TerminalDisposition::Unavailable),
+        Some(TerminalDisposition::Cancelled),
     ] {
         let recipient = match disposition {
             None => run(inbox(&[0], 2048), &prepare(&[0], 2048, 3)),
+            Some(TerminalDisposition::Expired) => run(
+                enrolled("recipient", 0),
+                &DisposeMessage::new(evidence(0, 2048), TerminalDisposition::Expired, time(3601)),
+            ),
             Some(d) => run(
                 enrolled("recipient", 0),
-                &DisposeMessage::new(evidence(0, 2048), d, time(3601)),
+                &DisposeMessage::new(evidence(0, 2048), d, time(3)),
             ),
         };
         let mut sender = enrolled("sender", 0);

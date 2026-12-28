@@ -63,6 +63,9 @@ impl Decider for DisposeMessage {
             TerminalDisposition::Unavailable => {
                 trogonai_proto::peers::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE
             }
+            TerminalDisposition::Cancelled => {
+                trogonai_proto::peers::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED
+            }
         };
         let receipt = super::message_rules::make_receipt(state, &command.evidence.message, outcome, None, command.now)?;
         Ok(Decision::event(PeerEvent {

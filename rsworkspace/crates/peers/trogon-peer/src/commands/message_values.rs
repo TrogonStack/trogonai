@@ -163,6 +163,7 @@ pub(super) fn validate_receipt(receipt: &proto::RecipientReceipt) -> Result<prot
         }
         proto::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED
         | proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE
+        | proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED
             if receipt.batch_id.is_none() => {}
         _ => return Err(EvolveError::InvalidMessageTransition),
     }

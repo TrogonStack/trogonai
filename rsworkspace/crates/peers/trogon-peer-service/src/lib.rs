@@ -50,6 +50,7 @@ pub use presentation_ports::{PresentationInsert, PresentationOrphan, Presentatio
 pub use scoped_peer_store::ScopedPeerStore;
 pub use work_limit::WorkLimit;
 mod application_scope;
+mod cancellation;
 mod messaging;
 mod preparation;
 mod prompt_id;

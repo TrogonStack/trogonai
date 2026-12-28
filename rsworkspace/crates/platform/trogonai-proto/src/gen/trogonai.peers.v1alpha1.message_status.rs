@@ -13,6 +13,7 @@ pub enum MessageStatus {
     MESSAGE_STATUS_EXPIRED = 5i32,
     MESSAGE_STATUS_UNAVAILABLE = 6i32,
     MESSAGE_STATUS_UNRESOLVED = 7i32,
+    MESSAGE_STATUS_CANCELLED = 8i32,
 }
 impl MessageStatus {
     ///Idiomatic alias for [`Self::MESSAGE_STATUS_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -39,6 +40,9 @@ impl MessageStatus {
     ///Idiomatic alias for [`Self::MESSAGE_STATUS_UNRESOLVED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Unresolved: Self = Self::MESSAGE_STATUS_UNRESOLVED;
+    ///Idiomatic alias for [`Self::MESSAGE_STATUS_CANCELLED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Cancelled: Self = Self::MESSAGE_STATUS_CANCELLED;
 }
 impl ::core::default::Default for MessageStatus {
     fn default() -> Self {
@@ -146,6 +150,7 @@ impl ::buffa::Enumeration for MessageStatus {
             5i32 => ::core::option::Option::Some(Self::MESSAGE_STATUS_EXPIRED),
             6i32 => ::core::option::Option::Some(Self::MESSAGE_STATUS_UNAVAILABLE),
             7i32 => ::core::option::Option::Some(Self::MESSAGE_STATUS_UNRESOLVED),
+            8i32 => ::core::option::Option::Some(Self::MESSAGE_STATUS_CANCELLED),
             _ => ::core::option::Option::None,
         }
     }
@@ -164,6 +169,7 @@ impl ::buffa::Enumeration for MessageStatus {
             Self::MESSAGE_STATUS_EXPIRED => "MESSAGE_STATUS_EXPIRED",
             Self::MESSAGE_STATUS_UNAVAILABLE => "MESSAGE_STATUS_UNAVAILABLE",
             Self::MESSAGE_STATUS_UNRESOLVED => "MESSAGE_STATUS_UNRESOLVED",
+            Self::MESSAGE_STATUS_CANCELLED => "MESSAGE_STATUS_CANCELLED",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -194,6 +200,9 @@ impl ::buffa::Enumeration for MessageStatus {
             "MESSAGE_STATUS_UNRESOLVED" => {
                 ::core::option::Option::Some(Self::MESSAGE_STATUS_UNRESOLVED)
             }
+            "MESSAGE_STATUS_CANCELLED" => {
+                ::core::option::Option::Some(Self::MESSAGE_STATUS_CANCELLED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -207,6 +216,7 @@ impl ::buffa::Enumeration for MessageStatus {
             Self::MESSAGE_STATUS_EXPIRED,
             Self::MESSAGE_STATUS_UNAVAILABLE,
             Self::MESSAGE_STATUS_UNRESOLVED,
+            Self::MESSAGE_STATUS_CANCELLED,
         ]
     }
 }

@@ -79,10 +79,11 @@ fn oldest_unacknowledged_batch_replays_original_identity_and_time_after_expiry()
     ));
 }
 #[test]
-fn expiry_and_unavailable_first_outcomes_exclude_preparation() {
+fn expiry_unavailable_and_cancelled_first_outcomes_exclude_preparation() {
     for (disposition, seconds) in [
         (TerminalDisposition::Expired, 3601),
         (TerminalDisposition::Unavailable, 3),
+        (TerminalDisposition::Cancelled, 3),
     ] {
         let mut state = run(
             inbox(&[0, 1], 1),
