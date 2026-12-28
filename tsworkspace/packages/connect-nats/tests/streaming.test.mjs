@@ -516,7 +516,9 @@ for (const read of [false, true]) {
 
 test('cancel after the responder subscribes but before ack closes the call', { timeout: 5000 }, async (t) => {
   const say = t.mock.fn(async () => ({ value: 'ok' }));
-  const { connection: server } = await serve(t, { say }, { maxConcurrentStreams: 1 });
+  const server = await startNats(t);
+  const subscribe = t.mock.method(server, 'subscribe');
+  await serve(t, { say }, { connection: server, maxConcurrentStreams: 1 });
   const connection = await connect({ servers: server.getServer() });
   t.after(() => connection.close());
   const client = createClient(descriptor, createNatsTransport({ connection }));
@@ -525,7 +527,6 @@ test('cancel after the responder subscribes but before ack closes the call', { t
   const bound = Promise.withResolvers();
   const resume = Promise.withResolvers();
   t.after(() => resume.resolve());
-  const subscribe = t.mock.method(server, 'subscribe');
   const flush = server.flush.bind(server);
   t.mock.method(
     server,
@@ -541,8 +542,11 @@ test('cancel after the responder subscribes but before ack closes the call', { t
   const abort = new AbortController();
   const first = client.say(createAsyncIterable([]), { signal: abort.signal });
   await bound.promise;
-  const call = subscribe.mock.calls[0].result;
-  assert.match(call.getSubject(), /^echo\.say\._rpc\./);
+  const calls = subscribe.mock.calls.filter(
+    ({ arguments: [subject] }) => subject.startsWith('echo.say._rpc.') && subject !== 'echo.say._rpc.cancel',
+  );
+  assert.equal(calls.length, 1);
+  const call = calls[0].result;
   assert.equal(call.isClosed(), false);
   abort.abort();
   await assert.rejects(first, { code: Code.Canceled });
