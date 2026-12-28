@@ -63,7 +63,7 @@ pub fn upsert_execute_msg(state: &mut OriginState, task_id: &str) {
 /// Upserts the execute intent and, for a versioned task, records the parked
 /// diagnostics for this dispatch. The task version and lease are untouched.
 pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
-    let (addr, version, parking) = {
+    let (addr, version, origin, parking) = {
         let p = match state.promises.get(task_id) {
             Some(p) => p,
             None => return,
@@ -91,7 +91,7 @@ pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
             dispatch_count: 0,
             last_dispatch_at: now,
         });
-        (addr, version, parking)
+        (addr, version, state.origin.clone(), parking)
     };
 
     let msg = ExecuteMsg {
@@ -103,6 +103,7 @@ pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
             task: ExecuteMsgTaskRef {
                 id: task_id.to_owned(),
                 version,
+                origin,
             },
         },
     };
@@ -257,6 +258,14 @@ pub fn purge_task_timeout(state: &mut OriginState, task_id: &str) {
 /// Returns all promises sharing the same workflow:branch as the task's promise,
 /// excluding the task's own promise.
 fn preload_promises(state: &OriginState, task_id: &str) -> Vec<crate::protocol::Promise> {
+    preload_with_awaited(state, task_id, &[])
+}
+
+fn preload_with_awaited(
+    state: &OriginState,
+    task_id: &str,
+    awaited: &[String],
+) -> Vec<crate::protocol::Promise> {
     let branch = match state.promises.get(task_id) {
         Some(p) => p
             .tags
@@ -268,18 +277,23 @@ fn preload_promises(state: &OriginState, task_id: &str) -> Vec<crate::protocol::
     if branch.is_empty() {
         return Vec::new();
     }
+    let archived = awaited
+        .iter()
+        .filter(|id| !state.promises.contains_key(*id))
+        .filter_map(|id| state.archives.promise(id));
     state
         .promises
-        .iter()
-        .filter(|(id, sp)| {
-            *id != task_id
+        .values()
+        .chain(archived)
+        .filter(|sp| {
+            sp.id != task_id
                 && sp
                     .tags
                     .get(crate::protocol::TAG_BRANCH)
                     .map(|b| b == &branch)
                     .unwrap_or(false)
         })
-        .map(|(_, sp)| sp.to_promise())
+        .map(|sp| sp.to_promise())
         .collect()
 }
 
@@ -639,7 +653,7 @@ pub fn handle_task_create(
         if let Some(task) = state.tasks.get(&task_id).cloned() {
             match task.state.as_str() {
                 "pending" => {
-                    if retry_not_due(&task, now) {
+                    if task.version == i32::MAX || retry_not_due(&task, now) {
                         return crate::protocol::response(
                             "task.create",
                             &head.corr_id,
@@ -677,13 +691,7 @@ pub fn handle_task_create(
                         state.task_acquired_at.remove(&task_id);
                     }
                     let task = state.tasks.get_mut(&task_id).unwrap();
-                    task.state = "acquired".to_owned();
-                    task.version += 1;
-                    task.resumes = Vec::new();
-                    task.ttl = Some(data.ttl);
-                    task.pid = Some(data.pid.clone());
-                    task.parked = None;
-                    begin_attempt(task);
+                    acquire_task(task, data.pid.clone(), data.ttl);
                     arm_lease(state, &task_id, now, data.ttl);
                     events::emit(events::OperationalEvent::TaskAcquired {
                         transport: events::current_transport(),
@@ -756,27 +764,15 @@ pub fn handle_task_create(
     if let Some(run) = crate::archive::archived_owner(state, &action.id, &action.tags) {
         return crate::archive::run_archived_response("task.create", &head.corr_id, &run);
     }
+    if state.task_version_floor == i32::MAX {
+        return crate::protocol::response("task.create", &head.corr_id, 409, "conflict");
+    }
     let (promise_id, _, _) = crate::promises::apply_promise_create(state, &action, now, now);
     let sp_is_pending = state.promises[&promise_id].is_pending();
 
     if sp_is_pending {
-        let task = StoredTask {
-            id: task_id.clone(),
-            state: "acquired".to_owned(),
-            version: 1,
-            resumes: Vec::new(),
-            ttl: Some(data.ttl),
-            pid: Some(data.pid.clone()),
-            timeout_at: None,
-            attempt: Some(1),
-            attempt_ended: false,
-            attempt_count: None,
-            policy_id: None,
-            failure_class: None,
-            next_retry_at: None,
-            parked: None,
-        };
-        state.tasks.insert(task_id.clone(), task);
+        let task = state.tasks.get_mut(&task_id).expect("targeted promise");
+        acquire_task(task, data.pid.clone(), data.ttl);
         if state.task_execution_limit.is_some() {
             state.task_acquired_at.insert(task_id.clone(), now);
         }
@@ -867,7 +863,7 @@ pub fn handle_task_acquire(
     if task.state != "pending" || task.version != version {
         return crate::protocol::response("task.acquire", &head.corr_id, 409, "conflict");
     }
-    if retry_not_due(&task, now) {
+    if task.version == i32::MAX || retry_not_due(&task, now) {
         return crate::protocol::response("task.acquire", &head.corr_id, 409, "conflict");
     }
     // Claim-time admission fence: a worker that did not declare the recorded
@@ -1043,7 +1039,7 @@ pub fn handle_task_suspend(
         // context from the returned preload, not from task.resumes.
         let task = state.tasks.get_mut(&data.id).unwrap();
         task.resumes = Vec::new();
-        let preload = preload_promises(state, &data.id);
+        let preload = preload_with_awaited(state, &data.id, &awaited_ids);
         return crate::protocol::response(
             "task.suspend",
             &head.corr_id,

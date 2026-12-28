@@ -1,5 +1,6 @@
 import {
   newCorrId,
+  requestOrigin,
   NatsNetwork,
   type NatsNetworkResourceCounts,
 } from "./network.js";
@@ -27,6 +28,7 @@ import { ENGINE_INFO_KIND } from "./engineDiscovery.js";
 import {
   assertReplyKind,
   assertSuccessReplyData,
+  isPromiseRecord,
   isRecord,
 } from "./reply.js";
 import type {
@@ -158,8 +160,8 @@ function toOptionalCounter(v: unknown): number | undefined {
 }
 
 // Protobuf JSON serializes uint64 as strings. Preserve invalid values for
-// reply validation instead of treating a malformed version as a missing key.
-function objectVersion(value: unknown): unknown {
+// reply validation instead of turning malformed fields into valid defaults.
+function protobufUint64(value: unknown): unknown {
   return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)
     ? Number(value)
     : value;
@@ -180,6 +182,14 @@ function normalizePromise(p: unknown): DurablePromise | undefined {
     ...(raw["settledAt"] !== undefined ? { settledAt: toNumber(raw["settledAt"]) } : {}),
     ...(settlementSeq !== undefined ? { settlementSeq } : {}),
   };
+}
+
+function normalizeJournalChild(entry: unknown): DurablePromise | undefined {
+  // Validate before normalization can turn a malformed value into an empty one.
+  if (!isRecord(entry) || !isPromiseRecord({
+    ...entry, timeoutAt: protobufUint64(entry["timeoutAt"]), createdAt: protobufUint64(entry["createdAt"]),
+  })) throw new Error("invalid journal tail entry");
+  return normalizePromise(entry);
 }
 
 function normalizeTask(t: unknown): Task | undefined {
@@ -222,10 +232,9 @@ const CONNECT_CODE_TO_STATUS: Record<string, number> = {
 };
 
 /**
- * HTTP statuses the Connect protocol assigns to each error code. SignalService
- * follows the protocol mapping, unlike the legacy services above.
+ * HTTP statuses for Connect errors carrying engine-specific details.
  */
-const SIGNAL_CONNECT_CODE_TO_HTTP: Record<string, number> = {
+const CONNECT_CODE_TO_HTTP: Record<string, number> = {
   canceled: 499,
   invalid_argument: 400,
   failed_precondition: 400,
@@ -265,18 +274,25 @@ function isSignalKind(kind: string): boolean {
 }
 
 const SIGNAL_ERROR_DETAIL_TYPE = "durable_nats.v1.SignalErrorDetail";
+const GONE_ERROR_DETAIL_TYPE = "durable_nats.v1.GoneErrorDetail";
 
-/**
- * The Connect bridge includes the engine's data.code in the error message.
- * New engines also attach a typed detail; prefer it and fall back to the
- * message so older engines stay compatible.
- */
-function signalEngineStatus(
+function detailedEngineStatus(
   kind: string,
   body: Record<string, unknown> | undefined,
   httpStatus: number,
 ): number | undefined {
-  if (!isSignalKind(kind) || body === undefined) return undefined;
+  if (body === undefined) return undefined;
+  if (!isSignalKind(kind)) {
+    if (httpStatus !== 400 || body["code"] !== "failed_precondition") return undefined;
+    const details = body["details"];
+    const gone = Array.isArray(details) && details.some((entry) =>
+      isRecord(entry) && entry["value"] === "" &&
+      (entry["type"] === GONE_ERROR_DETAIL_TYPE ||
+        entry["type"] === `type.googleapis.com/${GONE_ERROR_DETAIL_TYPE}`)
+    );
+    return gone ? 410 : undefined;
+  }
+  // Older signal engines included data.code only in the error message.
   const data = signalErrorDataForResponse(body, httpStatus);
   const dataCode = data?.["code"];
   const code = typeof dataCode === "string"
@@ -945,9 +961,9 @@ export function buildResponseData(
       const receipt = body["receipt"];
       return {
         ...body,
-        version: objectVersion(body["version"]),
+        version: protobufUint64(body["version"]),
         ...(isRecord(receipt)
-          ? { receipt: { ...receipt, version: objectVersion(receipt["version"]) } }
+          ? { receipt: { ...receipt, version: protobufUint64(receipt["version"]) } }
           : {}),
       };
     }
@@ -955,11 +971,10 @@ export function buildResponseData(
     case "promise.get": {
       const data = { promise: normalizePromise(body["promise"]) };
       const journalTail = body["journalTail"];
+      if (journalTail !== undefined && !Array.isArray(journalTail)) throw new Error("invalid journal tail");
       return {
         ...data,
-        ...(Array.isArray(journalTail)
-          ? { journalTail: journalTail.map(normalizePromise).filter((p): p is DurablePromise => p !== undefined) }
-          : {}),
+        ...(journalTail !== undefined ? { journalTail: journalTail.map(normalizeJournalChild) } : {}),
         ...(typeof body["journalComplete"] === "boolean"
           ? { journalComplete: body["journalComplete"] }
           : {}),
@@ -1137,7 +1152,7 @@ export function reconstructResponse(
   if (httpStatus !== 200) {
     const code = body["code"] as string | undefined;
     const message = body["message"] as string | undefined;
-    const status = signalEngineStatus(kind, body, httpStatus)
+    const status = detailedEngineStatus(kind, body, httpStatus)
       ?? responseStatus(kind, code, httpStatus);
     const signalData = isSignalKind(kind)
       ? signalErrorDataForResponse(body, httpStatus)
@@ -1244,6 +1259,7 @@ export class ConnectNetwork implements Network {
   ): Promise<ResponseEnvelope<R>> {
     if (options.signal?.aborted) throw abortReason(options.signal);
 
+    const origin = requestOrigin(options, this.origin);
     const corrId = newCorrId();
     const stamped: RequestEnvelope<D> = {
       ...env,
@@ -1251,7 +1267,7 @@ export class ConnectNetwork implements Network {
         ...env.head,
         corrId,
         version: VERSION,
-        "workflow:origin": this.origin,
+        "workflow:origin": origin,
       },
     };
 
@@ -1268,7 +1284,7 @@ export class ConnectNetwork implements Network {
 
     const endpoint = kindToEndpoint(stamped.kind);
     const url = `${this.httpUrl}/durable_nats.v1.${endpoint}`;
-    const httpBody = buildHttpBody(this.origin, stamped.kind, stamped.data);
+    const httpBody = buildHttpBody(origin, stamped.kind, stamped.data);
     const bodyText = JSON.stringify(httpBody);
     const bodyBytes = te.encode(bodyText).length;
     if (bodyBytes > this.httpBodyLimitBytes) {
@@ -1400,7 +1416,7 @@ export class ConnectNetwork implements Network {
             data: errBody,
           });
         }
-        const engineStatus = signalEngineStatus(stamped.kind, errBody, res.status);
+        const engineStatus = detailedEngineStatus(stamped.kind, errBody, res.status);
         const rawSignalData = isSignalKind(stamped.kind)
           ? signalErrorDataFromDetails(errBody["details"])
           : undefined;
@@ -1419,7 +1435,7 @@ export class ConnectNetwork implements Network {
         }
         const mapped = CONNECT_CODE_TO_STATUS[code];
         if (engineStatus !== undefined) {
-          const expectedHttp = SIGNAL_CONNECT_CODE_TO_HTTP[code];
+          const expectedHttp = CONNECT_CODE_TO_HTTP[code];
           if (expectedHttp !== res.status) {
             throw new UnrecognizedReplyError({
               transport: "http",

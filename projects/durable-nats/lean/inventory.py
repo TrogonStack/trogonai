@@ -1,16 +1,17 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "502c1d372db4a27cdc7115e17a80c2c3619d7a2e"
+REVISION = "956b3882b51c19680e3f7d6ed6cac7ed35d668ed"
 
 SOURCES = {
-    "store": "7a64ea2ea976a3da942fde456a0c89cef7477de90670f3a664797d6a61d328d0",
-    "promises": "0f7f0981fa319bb595669a82b406a28b455f36296ce90952846d7149d596cd9b",
-    "tasks": "d5070642044d121fb586e6c8116e10ac49fb46a8c1038a7ad56d634b491fb027",
+    "store": "75427fb4bb16590d2e5d6602892c552c246af6c73991cd89102615fcdf25dbf9",
+    "promises": "dfaeb68c7225168ee44b7952f3679d951a2bd071c8906fafa89646a4adc4e0d8",
+    "tasks": "c97231066f21c12cd192d66e33581de246f7e951ee1bbe3530319af00c082901",
     "handler": "e66acc77ff6df5796fc708a7d59fde3c956847fe15bbfc64171461ca519f6232",
-    "protocol": "91dddc1316db3c8f0bec352e668d207ded5658bd0061de6c5a022bdcce04c241",
+    "protocol": "614d26f15b466658166531fa2b03e1a11418d58f7094b1040469e687816f288f",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "563e42222f36b305830002308c71936460dc3545bc15dccacd9d89446e4510a3",
+    "pipeline": "0e9b506d597fb518551c1cc3678366dcbf2508ba0a86ebb1829c6b5aa7bbea79",
+    "retention": "45828848a042ede5fcbbdf628d5c1f2378cc7cf51d0c94f3dc4e29305f942575",
 }
 
 # Each key also names the assumptions in README.md.
@@ -47,6 +48,14 @@ GROUPS = {
             "handler.decode_task_fulfill protocol.TaskFulfillData"
         ),
     ),
+    "id_reuse": (
+        "Lease",
+        "reusedId",
+        (
+            "retention.evict_settled_runs promises.apply_promise_create tasks.handle_task_create "
+            "tasks.handle_task_acquire tasks.acquire_task tasks.handle_task_fulfill"
+        ),
+    ),
     "receipt": (
         "Clock",
         "lowerBound safeReading roundingExample overflow",
@@ -81,6 +90,7 @@ REQUIRED_CONTROLS = {
     "expiry": "reverseDeadline reverseId inputOrder",
     "revocation": "earlyWake oldVersion oldDeadline lateWake pendingFulfill",
     "ownership": "revokeWinner reuseVersion staleFulfill expiredRoot",
+    "id_reuse": "reuseOffer",
     "receipt": "fractionalTick overflow",
     "availability": "ageLimit stale future rttLimit excess negativeRtt losePrior receiptAge",
     "installation": "suspend authority discardStable",

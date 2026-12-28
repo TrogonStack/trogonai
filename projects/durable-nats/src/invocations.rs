@@ -1,5 +1,6 @@
 //! A durable invocation keeps its place across worker attempts. Actor tasks
 //! live in a separate namespace so workflow APIs cannot acquire or settle them.
+use crate::objects::{incompatible_actor, protected, protection_conflict};
 use crate::protocol::{new_corr_id, response, Value, MAX_OBJECT_VERSION};
 use crate::store::{ActorMessageIntent, OriginState, StoredTask};
 use crate::tasks::{acquire_task, mark_pending};
@@ -155,15 +156,38 @@ fn intent_matches(left: &ActorMessageIntent, right: &ActorMessageIntent) -> bool
         && payload_matches(&left.payload, &right.payload)
 }
 
-fn recipient_conflicts(origin: &OriginState, intent: &ActorMessageIntent) -> bool {
-    origin
+// Check the actual recipient before mutating the sender. Replaying an
+// already delivered message does not reserve the recipient key again.
+enum Recipient {
+    Existing,
+    New { protected: bool },
+}
+
+fn check_recipient(
+    origin: &mut OriginState,
+    id: &str,
+    name: &str,
+    key: &str,
+    payload: &Value,
+    now: i64,
+) -> Result<Recipient, &'static str> {
+    if let Some(existing) = origin
         .actor_inboxes
-        .get(&intent.target_name)
-        .and_then(|keys| keys.get(&intent.target_key))
-        .and_then(|inbox| inbox.records.get(&intent.message_id))
-        .is_some_and(|existing| {
-            existing.method != MESSAGE_METHOD || !payload_matches(&existing.input, &intent.payload)
-        })
+        .get(name)
+        .and_then(|keys| keys.get(key))
+        .and_then(|inbox| inbox.records.get(id))
+    {
+        if existing.method != MESSAGE_METHOD || !payload_matches(&existing.input, payload) {
+            return Err("recipient_conflict");
+        }
+        return Ok(Recipient::Existing);
+    }
+    barrier(origin, name, key, now);
+    let protected = protected(payload);
+    if incompatible_actor(origin, name, key, protected, now) {
+        return Err("state_protection_conflict");
+    }
+    Ok(Recipient::New { protected })
 }
 
 fn message_valid(message: &ActorMessage) -> bool {
@@ -308,6 +332,15 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+impl Inbox {
+    pub fn open_calls(&self) -> usize {
+        self.records
+            .values()
+            .filter(|entry| !entry.terminal())
+            .count()
+    }
+}
+
 impl Invocation {
     // Unlike mark_pending, releasing a lease for a wait or continuation does
     // not end the current attempt.
@@ -378,6 +411,10 @@ impl Invocation {
 }
 
 impl Inbox {
+    pub(crate) fn pending_protection(&self) -> Option<bool> {
+        self.head().map(|h| protected(&h.input))
+    }
+
     fn head(&self) -> Option<&Invocation> {
         self.records.get(self.pending.front()?)
     }
@@ -424,31 +461,32 @@ pub(crate) fn dispatch_messages(origin: &mut OriginState, now: i64) -> usize {
 
     let mut delivered = 0;
     for intent in intents {
+        // An earlier writer may have retained an undelivered intent. Leave
+        // incompatible work for reconciliation instead of wedging the FIFO.
+        match check_recipient(
+            origin,
+            &intent.message_id,
+            &intent.target_name,
+            &intent.target_key,
+            &intent.payload,
+            now,
+        ) {
+            Err(_) => continue,
+            Ok(Recipient::Existing) => {
+                if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
+                    stored.delivered = true;
+                    delivered += 1;
+                }
+                continue;
+            }
+            Ok(Recipient::New { .. }) => {}
+        }
         let inbox = origin
             .actor_inboxes
             .entry(intent.target_name.clone())
             .or_default()
             .entry(intent.target_key.clone())
             .or_default();
-        inbox.expire(now);
-
-        if let Some(existing) = inbox.records.get(&intent.message_id) {
-            // A recipient invocation may have been created before the
-            // dispatcher persisted its acknowledgement. Matching records are
-            // safe to acknowledge again. A conflicting record stays pending
-            // so operators can inspect the collision instead of silently
-            // delivering a different message.
-            if existing.method == MESSAGE_METHOD
-                && payload_matches(&existing.input, &intent.payload)
-            {
-                if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
-                    stored.delivered = true;
-                    delivered += 1;
-                }
-            }
-            continue;
-        }
-
         let Some(sequence) = inbox.last_sequence.checked_add(1) else {
             continue;
         };
@@ -630,24 +668,32 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
                 return conflict(corr_id, "recipient_conflict");
             }
         }
+        let max_attempts = max_attempts.unwrap_or(3);
+        if let Some(inbox) = origin
+            .actor_inboxes
+            .get_mut(&name)
+            .and_then(|keys| keys.get_mut(&key))
+        {
+            inbox.expire(now);
+            if let Some(old) = inbox.records.get(&id) {
+                if old.method != method
+                    || !payload_matches(&old.input, &input)
+                    || old.max_attempts != max_attempts
+                {
+                    return conflict(corr_id, "invocation_conflict");
+                }
+                return old.reply(corr_id, &name, &key, false, None);
+            }
+        }
+        if incompatible_actor(origin, &name, &key, protected(&input), now) {
+            return protection_conflict(KIND, corr_id);
+        }
         let inbox = origin
             .actor_inboxes
             .entry(name.clone())
             .or_default()
             .entry(key.clone())
             .or_default();
-        inbox.expire(now);
-        let max_attempts = max_attempts.unwrap_or(3);
-        if let Some(old) = inbox.records.get(&id) {
-            if old.method != method
-                || old.input.data != input.data
-                || old.input.headers != input.headers
-                || old.max_attempts != max_attempts
-            {
-                return conflict(corr_id, "invocation_conflict");
-            }
-            return old.reply(corr_id, &name, &key, false, None);
-        }
         let Some(sequence) = inbox.last_sequence.checked_add(1) else {
             return conflict(corr_id, "sequence_exhausted");
         };
@@ -682,35 +728,36 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             payload,
             ..
         } => {
-            let intent = ActorMessageIntent {
-                message_id: message_id.clone(),
-                source_name: name.clone(),
-                source_key: key.clone(),
-                target_name: target_name.clone(),
-                target_key: target_key.clone(),
-                payload: normalize_payload(payload.clone()),
-                delivered: false,
-            };
-            if recipient_conflicts(origin, &intent) {
-                return conflict(corr_id, "recipient_conflict");
+            if let Err(code) =
+                check_recipient(origin, message_id, target_name, target_key, payload, now)
+            {
+                return conflict(corr_id, code);
             }
         }
         Action::Checkpoint { messages, .. } | Action::Complete { messages, .. } => {
+            let mut formats = HashMap::new();
             for message in messages {
                 if !message_valid(message) {
                     return response(KIND, corr_id, 400, "invalid actor message");
                 }
-                let intent = ActorMessageIntent {
-                    message_id: message.message_id.clone(),
-                    source_name: name.clone(),
-                    source_key: key.clone(),
-                    target_name: message.target_name.clone(),
-                    target_key: message.target_key.clone(),
-                    payload: normalize_payload(message.payload.clone()),
-                    delivered: false,
+                let target = (&message.target_name, &message.target_key);
+                let sealed = match check_recipient(
+                    origin,
+                    &message.message_id,
+                    target.0,
+                    target.1,
+                    &message.payload,
+                    now,
+                ) {
+                    Err(code) => return conflict(corr_id, code),
+                    Ok(Recipient::Existing) => continue,
+                    Ok(Recipient::New { protected }) => protected,
                 };
-                if recipient_conflicts(origin, &intent) {
-                    return conflict(corr_id, "recipient_conflict");
+                if formats
+                    .insert(target, sealed)
+                    .is_some_and(|old| old != sealed)
+                {
+                    return protection_conflict(KIND, corr_id);
                 }
             }
         }
@@ -880,6 +927,15 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             if !entry.owns(turn_token) || checkpoint_index != entry.checkpoint_index {
                 return conflict(corr_id, "turn_lost");
             }
+            if protected(state) != protected(&entry.input)
+                || origin
+                    .objects
+                    .get(&name)
+                    .and_then(|keys| keys.get(&key))
+                    .is_some_and(|o| protected(&o.state) != protected(state))
+            {
+                return protection_conflict(KIND, corr_id);
+            }
             let Some(prefix) = entry.instructions.prefix(ack_steering_through) else {
                 return conflict(corr_id, "invalid_ack");
             };
@@ -891,14 +947,6 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
                 // checkpoint with the entire uncommitted prefix still intact.
                 entry.release("pending");
                 return entry.reply(corr_id, &name, &key, false, None);
-            }
-            // Validate and preflight every message before creating an object or
-            // changing sender state. This keeps invalid batches and recipient
-            // collisions from being acknowledged as successful checkpoints.
-            for message in messages {
-                if !message_valid(message) {
-                    return response(KIND, corr_id, 400, "invalid actor message");
-                }
             }
             let intents: Vec<ActorMessageIntent> = messages
                 .iter()

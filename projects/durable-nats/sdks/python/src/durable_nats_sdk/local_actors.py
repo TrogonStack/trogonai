@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any, NamedTuple
 from uuid import uuid4
 
+from durable_nats_sdk.protection import KEY_ALIAS_HEADER
 from durable_nats_sdk.wire import Value
 
 _Address = tuple[str, str]
+_CanAdmit = Callable[[_Address, bool], bool]
 _Record = dict[str, Any]
 _Objects = dict[str, dict[str, _Record]]
 _Reply = tuple[int, str | _Record]
@@ -50,6 +53,17 @@ _OPTIONAL_ACTION_FIELDS = {
 class LiveWaiter(NamedTuple):
     expires_at: int
     after_sequence: int
+
+
+def is_protected(value: _Record) -> bool:
+    return KEY_ALIAS_HEADER in (value.get("headers") or {})
+
+
+def state_accepts(current: _Record, pending: _Record | None, protected: bool) -> bool:
+    return (
+        (not current or is_protected(current["state"]) == protected)
+        and (pending is None or is_protected(pending["input"]) == protected)
+    )
 
 
 def _identifier(value: Any) -> bool:
@@ -203,9 +217,11 @@ class LocalActors:
         self._finish(record, "queued" if again else "failed")
 
     def _commit_messages(
-        self, source: _Address, messages: list[_Record]
+        self, source: _Address, messages: list[_Record],
+        can_admit: _CanAdmit,
     ) -> _Reply | None:
         intents: dict[str, _Record] = {}
+        modes: dict[_Address, bool] = {}
         for message in messages:
             message_id = message["messageId"]
             target = (message["targetName"], message["targetKey"])
@@ -231,11 +247,16 @@ class LocalActors:
                 ):
                     return _conflict("message_conflict")
             else:
+                if recipient is None:
+                    # A batch can create the first two entries for the same recipient.
+                    mode = is_protected(message["payload"])
+                    if modes.setdefault(target, mode) != mode or not can_admit(target, mode):
+                        return _conflict("state_protection_conflict")
                 intents[message_id] = intent
         self.messages.update(intents)
         return None
 
-    def dispatch_messages(self, now: int) -> int:
+    def dispatch_messages(self, now: int, can_admit: _CanAdmit) -> int:
         """Accept committed actor messages into their recipient inboxes."""
         delivered = 0
         pending = sorted(
@@ -255,7 +276,7 @@ class LocalActors:
                     intent["delivered"] = True
                     delivered += 1
                 continue
-            if len(records) == _MAX_UINT32:
+            if len(records) == _MAX_UINT32 or not can_admit(address, is_protected(intent["payload"])):
                 continue
             record = {
                 "name": intent["targetName"],
@@ -276,16 +297,19 @@ class LocalActors:
             delivered += 1
         return delivered
 
-    def _expire(self, address: _Address, now: int) -> _Record | None:
+    def pending_head(self, address: _Address) -> _Record | None:
         queue = self.pending.get(address)
-        if not queue:
+        return self.records[address][next(iter(queue))] if queue else None
+
+    def _expire(self, address: _Address, now: int) -> _Record | None:
+        first = self.pending_head(address)
+        if not first:
             return None
-        records = self.records[address]
-        first = records[next(iter(queue))]
         if first["status"] == "running" and first["_expiresAt"] <= now:
             first["_leaseExpirations"] = first.get("_leaseExpirations", 0) + 1
             self._fail(first, True)
-        return records[next(iter(queue))] if queue else None
+            return self.pending_head(address)
+        return first
 
     def head(self, address: _Address, now: int) -> _Record | None:
         first = self._expire(address, now)
@@ -374,6 +398,7 @@ class LocalActors:
         objects: _Objects,
         turns: dict[_Address, _Record],
         waiters: dict[_Address, dict[str, LiveWaiter]],
+        can_admit: _CanAdmit,
     ) -> _Reply:
         data = request.copy()
         if not _valid(data):
@@ -396,6 +421,8 @@ class LocalActors:
                 ):
                     return _conflict("invocation_conflict")
                 return 200, _public(record)
+            if not can_admit(address, is_protected(data["input"])):
+                return _conflict("state_protection_conflict")
             if len(records) == _MAX_UINT32:
                 return _conflict("sequence_exhausted")
             data.pop("action")
@@ -453,7 +480,7 @@ class LocalActors:
                 self._finish(record, "suspended")
                 record["waitId"] = data["waitId"]
                 return 200, _public(record)
-            if conflict := self._commit_messages(address, [data]):
+            if conflict := self._commit_messages(address, [data], can_admit):
                 return conflict
             return 200, _public(record)
         if record.get("_token") != data["turnToken"]:
@@ -472,6 +499,10 @@ class LocalActors:
         else:
             if data["checkpointIndex"] != record["checkpointIndex"]:
                 return _conflict("turn_lost")
+            name, key = address
+            current = objects.get(name, {}).get(key, {})
+            if not state_accepts(current, record, is_protected(data["state"])):
+                return _conflict("state_protection_conflict")
             acknowledged = record.get("_acknowledged", 0)
             through = data.get("ackSteeringThrough")
             if through and not acknowledged <= through <= record.get("_readThrough", 0):
@@ -485,12 +516,10 @@ class LocalActors:
                 return 200, _public(record)
             if action == "checkpoint" and record["checkpointIndex"] == _MAX_UINT32:
                 return _conflict("checkpoint_exhausted")
-            name, key = address
-            current = objects.get(name, {}).get(key, {})
             version = current.get("version", 0)
             if version >= 2**53 - 1:
                 return _conflict("version_exhausted")
-            if conflict := self._commit_messages(address, data.get("messages", [])):
+            if conflict := self._commit_messages(address, data.get("messages", []), can_admit):
                 return conflict
             if prefix:
                 del record["_instructions"][:prefix]

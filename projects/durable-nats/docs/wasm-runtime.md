@@ -315,7 +315,7 @@ Each of these core imports returns `0` on success and `-1` on rejection, with th
 - **`detached`.** Goes through `Context::detached_with`, which creates the child with the identity, digest, and batch headers and returns without awaiting. The handle is the child id. A replay returns the same handle and creates nothing; a changed function or arguments diverge. The child is addressed to the task's own worker group, so a worker in the group runs it, including one that registers the function the guest worker does not.
 - **`await_child`.** Reads the promise by id through `Context::await_handle`. A missing id is `Terminal`. A pending one suspends the run exactly as `sleep` does, with no polling, and the settle resumes it.
 - **`external`.** Goes through `Context::external`, which creates the promise with the tag `workflow:external` and the longest timeout, or references an existing one, and then waits as `await_child` does. An id that names an existing promise that is not awaitable externally is `Terminal`. A promise already settled before the guest reaches it returns at once without suspending.
-- **Wait identity.** New Wasm roots carry `workflow:wasm-journal=1`. Before every wait the host claims a `durable-nats:flush` child even when the batch is empty. Its `workflow:wasm-wait` param header stores JSON with `kind`, `target` and the zero-based child `sequence`. Only capacity flushes can be consumed automatically by another clock or random read. Older live roots keep their old child numbering. Offline replay stops at an unmarked wait.
+- **Wait identity.** New Wasm roots carry `workflow:wasm-journal=1`. Before `await_child` or `external` the host claims a `durable-nats:flush` child even when the batch is empty. Its `workflow:wasm-wait` param header stores JSON with `kind`, `target` and the zero-based child `sequence`. Older live roots keep their old child numbering for these waits. Offline replay stops at an unmarked wait. [Timed waits](#upgrade-workers-that-run-timed-waits) use a race child instead.
 - **Call identity.** The `workflow:wasm-call` param header identifies the import, including the requested milliseconds for `sleep`. This distinguishes a detached start from a blocking call with the same function and arguments.
 - **Independent promises.** Replay follows the order of waits in the guest. If B settles before A and the guest waits for A then B, it observes A then B. Duplicate settlements retain the first outcome. The [signal inbox](signal-inbox.md) assigns a cursor per signal name for repeated messages. That cursor cannot order unrelated promise IDs. The markers record observation order across worker replacements, without reconstructing network arrival order.
 
@@ -342,10 +342,27 @@ The task fulfill value is written once, when the run ends. It cannot cover a run
 - **Cap.** When the buffer reaches the batch cap (default 256), the host forces a flush: a child with the reserved identity `durable-nats:flush`, created and resolved immediately, that carries the batch and nothing else. It takes a sequence number, replays like any child, and a replaying guest that consumes fewer values than a stored flush marker holds diverges on it. A recorded value costs about 34 bytes of header, so a full batch at the default cap is about 9 KB, far under the measured transport limit below.
 - **Tail.** Values consumed after the last coarse child ride on the root's resolved value as the same header when the run completes. Offline replay consumes this batch after the last child, including when the root has no children. Missing values stop replay. It never samples a replacement.
 
+### Upgrade workers that run timed waits
+
+The race child for `timed_wait_until` cannot carry buffered `now` or
+`random` values. When the buffer is nonempty the host first records a
+`durable-nats:flush` child without a `workflow:wasm-wait` header. An empty
+buffer adds no child. Older workers and offline debuggers expect the race
+at the flush position on marked roots and reject that history, even with
+the same guest module.
+
+Drain affected runs on the old workers before switching a group, or start
+new runs in a separate group served only by upgraded workers. Upgrade the
+offline replay tools and every replacement worker for that group before
+accepting new runs. Keep compatible binaries with retained histories.
+During rollback, stop new submissions and keep runs that recorded the
+flush on upgraded readers until they finish. An upgrade cannot recover
+clock or random values an older host omitted from a recorded wait.
+
 ### Why it is safe
 
 - **Crash.** An attempt that dies with unflushed values wrote nothing durable that depended on them, so the next attempt regenerates fresh values. A guest that traps after producing values leaves no journal entry, and a later attempt records its own batch.
-- **Suspension.** Every suspension is a timer or a remote child, both of which are created with the batch, so the batch is durable before the task suspends.
+- **Suspension.** The batch is durable on the suspending child or on a preceding flush before the task suspends.
 - **Completion.** Values after the last coarse child influenced only the result, which is written once; the tail copy is informational.
 - **Concurrent attempts.** Two attempts that race to create the same child may hold different values. Create is idempotent by id, so the loser reads back the winner's child; the SDK compares the created child's `workflow:journal` header with its own and returns a transient error when they differ, so the loser is released and replays from the winner's batch instead of continuing with values the journal does not hold.
 

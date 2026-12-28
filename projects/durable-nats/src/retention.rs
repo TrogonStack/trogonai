@@ -336,31 +336,27 @@ pub(crate) fn prune(
     protected: &Protected,
     pressure: Option<Pressure>,
 ) -> usize {
-    let mut changed = expire_receipts(state, now, policy);
-    let evicted = if policy.window_ms > 0 {
-        evict_settled_runs(state, now, policy, protected, pressure)
-    } else {
-        0
-    };
-    changed |= evicted > 0;
-    if changed {
+    maintain_receipts(state, now, policy);
+    if policy.window_ms <= 0 {
+        return 0;
+    }
+    let evicted = evict_settled_runs(state, now, policy, protected, pressure);
+    if evicted > 0 {
         cap_receipts(state, policy.max_receipts);
     }
     evicted
 }
 
-/// Drops receipts older than the TTL. Runs before dispatch so an expired
-/// receipt never answers, even for a request that writes nothing else.
-pub(crate) fn expire_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) -> bool {
-    if policy.receipt_ttl_ms <= 0 || state.receipts.is_empty() {
-        return false;
+/// Apply both limits before dispatch, even on reads and after an operator
+/// disables further run eviction or lowers the count limit.
+pub(crate) fn maintain_receipts(state: &mut OriginState, now: i64, policy: &RetentionPolicy) {
+    if policy.receipt_ttl_ms > 0 {
+        state.receipts.retain(|_, receipt| {
+            now.saturating_sub(receipt.evicted_at.unwrap_or(receipt.settled_at))
+                <= policy.receipt_ttl_ms
+        });
     }
-    let before = state.receipts.len();
-    state.receipts.retain(|_, receipt| {
-        now.saturating_sub(receipt.evicted_at.unwrap_or(receipt.settled_at))
-            <= policy.receipt_ttl_ms
-    });
-    state.receipts.len() != before
+    cap_receipts(state, policy.max_receipts);
 }
 
 fn cap_receipts(state: &mut OriginState, cap: usize) {
@@ -451,7 +447,11 @@ fn evict_settled_runs(
             state.cancellations.contains_key(*id)
                 || state.compensations.contains_key(*id)
                 || watched.contains(id)
-                || state.tasks.get(*id).is_some_and(|t| t.state != "fulfilled")
+                // Keep the family if a fresh offer and its acquisition
+                // would no longer fit in the wire version.
+                || state.tasks.get(*id).is_some_and(|t| {
+                    t.state != "fulfilled" || t.version >= i32::MAX - 1
+                })
         });
         if busy {
             continue;
@@ -494,7 +494,9 @@ fn evict_settled_runs(
         state.receipts.insert(root_id, receipt);
         for id in members {
             state.promises.remove(&id);
-            state.tasks.remove(&id);
+            if let Some(task) = state.tasks.remove(&id) {
+                state.task_version_floor = state.task_version_floor.max(task.version + 1);
+            }
             state.task_acquired_at.remove(&id);
         }
         evicted += 1;
@@ -555,7 +557,12 @@ pub fn evicted_owner<'a>(
     }
     let lengths = state.receipts.keys().map(String::len).collect();
     let owner = journal_prefixes(start, &lengths).find_map(receipt_key)?;
-    // A live run may share a prefix with a previously evicted root.
+    // An explicit parent that vanished with its run cannot be reassigned
+    // to a live root just because its ID shares a longer prefix.
+    if parent.is_some() {
+        return Some(owner);
+    }
+    // An unparented journal entry follows the longest root prefix.
     if state
         .promises
         .values()
@@ -776,6 +783,24 @@ mod tests {
     }
 
     #[test]
+    fn lowered_cap_applies_without_expiry_or_new_evictions() {
+        let mut state = OriginState::new("o");
+        for i in 0..3 {
+            insert(&mut state, &format!("r{i}"), None, Some(10 + i), "v");
+        }
+        assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 3);
+        let lowered = RetentionPolicy {
+            window_ms: 0,
+            receipt_ttl_ms: 0,
+            max_receipts: 1,
+            ..policy()
+        };
+        assert_eq!(prune(&mut state, 5_001, &lowered, &idle(), None), 0);
+        assert_eq!(state.receipts.len(), 1);
+        assert!(state.receipts.contains_key("r2"));
+    }
+
+    #[test]
     fn state_with_receipts_round_trips() {
         let mut state = OriginState::new("o");
         insert(&mut state, "r", None, Some(1), "v");
@@ -808,6 +833,31 @@ mod tests {
         let nested = tags(&[(TAG_PARENT, "r.2"), (TAG_TARGET_KEY, TARGET)]);
         assert_eq!(evicted_owner(&state, "r.2.1", &nested), None);
         assert_eq!(evicted_owner(&state, "r.2/marker", &marker), None);
+    }
+
+    #[test]
+    fn overlapping_live_root_cannot_adopt_an_evicted_grandchild() {
+        for live_before_eviction in [true, false] {
+            let mut state = OriginState::new("o");
+            insert(&mut state, "r", None, Some(3), "root");
+            insert(&mut state, "r.a.1", Some("r"), Some(2), "child");
+            insert(&mut state, "r.a.1/b", Some("r.a.1"), Some(1), "grandchild");
+            if live_before_eviction {
+                insert(&mut state, "r.a", None, None, "");
+            }
+            assert_eq!(prune(&mut state, 5_000, &policy(), &idle(), None), 1);
+            if !live_before_eviction {
+                insert(&mut state, "r.a", None, None, "");
+            }
+            let retry = tags(&[(TAG_PARENT, "r.a.1"), (TAG_TARGET, TARGET)]);
+            assert!(matches!(
+                evicted_create(&state, "r.a.1/b", &retry),
+                Some(Err(_))
+            ));
+            let child = tags(&[(TAG_PARENT, "r.a"), (TAG_TARGET, TARGET)]);
+            assert!(evicted_create(&state, "r.a.2", &child).is_none());
+            assert!(evicted_create(&state, "r.a/marker", &tags(&[])).is_none());
+        }
     }
 
     #[test]

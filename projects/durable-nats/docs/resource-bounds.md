@@ -9,6 +9,11 @@ The measurements come from `tests/resource_bounds_test.rs` and are pinned in
 `tests/fixtures/resource_bounds/plateau.json`. They describe the tested
 single-process, single-broker configuration only.
 
+For workloads with many independent roots, see the
+[benchmark qualification checks](research/BENCHMARK_GAPS.md#current-choices-and-evidence).
+Routing each root to a distinct origin isolates its payload budget. The
+total cost still grows with retained roots, children and counter receipts.
+
 ## What a finished run retains
 
 Operators can report which runs are ready to archive without archiving or deleting records:
@@ -24,10 +29,10 @@ unknown. To free the space, [archive the run](run-retention.md).
 
 ### Logical origin state
 
-Settled promises and fulfilled tasks stay in the origin state until an operator
-[archives the run](run-retention.md). The engine does not remove them when the
-root work finishes. Each finished parent/child cycle
-adds two promises and two tasks.
+This measurement runs with automatic eviction disabled. Each finished
+parent/child cycle adds two promises and two tasks. Serving commands also
+support [settled run eviction](settled-run-retention.md), which can replace
+eligible families with a receipt on a later write.
 
 In the offline measurement, one finished cycle on one origin leaves 762 bytes
 of serialized state. Four cycles leave 2557 bytes and eight cycles leave 4953

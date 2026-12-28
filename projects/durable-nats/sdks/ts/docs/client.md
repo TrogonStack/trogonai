@@ -37,6 +37,42 @@ const client = await Client.connect({
 | `codec` | `Codec` | no | Encode/decode promise payloads; defaults to `JsonBase64Codec` |
 | `trace` | `TraceCollector` | no | Observability; defaults to no-op |
 
+### Keep independent workflows in separate origins
+
+A connected client can borrow the same HTTP transport and lazy NATS connection
+for many roots. Use a dedicated [worker pool](worker.md#workflow-origins) with
+`workflowOrigins: true`. Set the same explicit `origin` on the owning client
+and every participating worker, including workers in other groups.
+
+```ts
+const id = Client.workflowId("invoice.2026.43");
+const scoped = client.forWorkflow(id);
+const handle = await scoped.workflows.start(id, "charge", [43]);
+const receipt = await handle.result();
+
+// After reconnecting, use the same namespace and ID.
+const retained = await client.forWorkflow(id).workflows.get(id);
+```
+
+`Client.workflowId(key)` converts any nonempty application string to a stable,
+dot-free root ID. Use the same conversion for retries and reads. Applications
+whose IDs never contain dots or null bytes can pass those nonempty IDs directly.
+Choose one convention per namespace. The SDK reserves dots for child IDs.
+Starting a different root on a scoped client throws.
+
+The scoped client's `origin` identifies the physical state for that root.
+Use the scoped client for reads, signals, cancellation and inspection. A
+handle returned by that client already uses the correct origin. The owning
+client continues to address its original state. Close that client once
+all scoped work and result waits have finished. Closing a view leaves the
+shared connection open. Local, nested and protected views are rejected.
+
+Each distinct root adds a retained origin. Completed runs and their
+idempotency records remain readable while storage is retained. A single
+root and its descendants still share the [origin payload limit](payload-limits.md).
+Budget broker storage for retained history. This opt-in layout does not
+migrate previous runs. Drain them using their original workers and clients.
+
 ### `Client.local(opts)`: in-process backend
 
 ```ts
@@ -175,15 +211,15 @@ const p = await client.workflows.get("order-42");
 
 ```ts
 const value = await handle.result();
-const bounded = await handle.result({ timeoutMs: 10_000 });
+const bounded = await handle.result({ timeoutMs: 10_000, pollIntervalMs: 250 });
 ```
 
-Subscribes to an inbox and sends `promise.register_listener` to the server
-while concurrently running a polling loop. The push notification provides
-low-latency notification; polling every 500 ms for up to 60 seconds (120
-attempts) is the authoritative backstop. Whichever leg settles first wins.
-Subscribe or registration failures are remembered but do not end the wait
-early.
+The client subscribes to an inbox and registers a listener while reading the
+current result. If a notification is lost, the client can observe completion
+on the next poll. The default delay between reads is 500 ms, with a 60-second
+wait budget. Set `pollIntervalMs` to a positive integer in milliseconds.
+A shorter delay increases engine reads for pending results. Subscribe or
+registration failures are remembered but do not end the wait early.
 
 `handle.result()` throws if the promise settles as `"rejected"` or if the
 polling timeout expires. `timeoutMs` replaces the caller-side budget, and

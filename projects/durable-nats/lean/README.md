@@ -86,9 +86,15 @@ Compare the [sequence tests](../tests/settlement_sequence_test.rs) and
   current version cannot be distinguished by identity here. This proves
   version fencing only. The commit orders assume atomic origin saves and
   re-evaluation of losing requests, with no external-effect guarantee.
+- **ID reuse** models one [eviction](../src/retention.rs) and subsequent
+  acquisition from the new version floor. An old offer or lease at or below
+  the removed task's version cannot acquire or fulfill the new task. The
+  model assumes the floor survives storage and both increments fit. Rust
+  retains families too close to the version limit to allow both increments.
 
 Compare the [handlers](../src/tasks.rs) and
-[task state-machine tests](../tests/task_state_machine_test.rs).
+[task state-machine tests](../tests/task_state_machine_test.rs) with the
+[retention regressions](../tests/settled_run_retention_test.rs).
 
 ### [Clock](Clock.lean)
 

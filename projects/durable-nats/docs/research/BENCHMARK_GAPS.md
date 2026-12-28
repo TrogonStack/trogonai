@@ -12,11 +12,84 @@ Its rules require untuned configurations taken from each system's documentation,
 every acknowledged write replicated to a second zone, and reproducible pinned
 artifacts.
 
-This page records where durable-nats falls short of those rules. For each gap it
-gives the evidence in this repository, what the gap means for the benchmark, and the
-design options. The decisions are still open.
+## Current choices and evidence
 
-The findings come from three sources:
+The SDK choices below apply to TypeScript. Existing clients retain their
+original routing unless they opt in. The [original assessment](#original-assessment)
+records the limitations that motivated these changes. Local correctness
+checks establish neither benchmark throughput nor availability across zones.
+
+| Gap | Implementation and local check | What to verify in a deployment |
+| --- | --- | --- |
+| G0 | [Route each independent root](../../sdks/ts/docs/client.md#keep-independent-workflows-in-separate-origins) through one shared client. [800 workflows](../../sdks/ts/test/workflowOriginsE2E.test.ts) cross the old failure point. [Timer repair](../../tests/timer_origin_live_test.rs) continues past 64 candidates. | One root and its children still share a payload limit. Track total storage, recovery time, retries and reads after restart. |
+| G1 | [Keyed counters](../../sdks/ts/docs/keyed-counters.md) serialize increments per key and preserve displaced receipts. [The skew test](../../sdks/ts/test/keyedCountersE2E.test.ts) checks every counter against acknowledged deltas. | Run the full million-key preload and measure disk growth and hot-key contention. |
+| G2 | [Start with fixed partitions](../self-hosting/scale-out.md). The [process test](../../tests/shared_partition_live_test.rs) adds three engines to three while issuing requests. | Measure S4 on the engine tier. Record unchanged partition count and broker placement. |
+| G3 | [Share durable consumers](../../tests/shared_partition_live_test.rs) and fence writes by revision. The test races settlements and kills an engine holding a delivery. | Check redeliveries and conflicts during zone loss. |
+| G4 | [Bound partition concurrency](../self-hosting/scale-out.md) and serialize local deliveries per origin. | Record queue depth and contention. Concurrent engines can commit in a different order from arrival. |
+| G5 | [Page journal reads](../../sdks/ts/test/journalPageE2E.test.ts) over Connect and NATS. The engine returns a contiguous 34-child journal in two reads and marks the second page complete. | Measure initial execution and replay separately. Step writes still require acknowledgements. |
+| G6 | [Require three replicas](../../tests/stream_bootstrap_test.rs) for both stores. The [replicated gate](../../scripts/run-replicated-gate.sh) exercises leader changes and loss of quorum. | Inspect actual replica placement in three zones before admitting writes. |
+| G7 | [Freeze production settings](../self-hosting.md#production-settings-for-a-three-zone-deployment) before the first load point. | Record resource limits and broker configuration with the run. |
+| G8 | [Build from a pinned source revision](../self-hosting/artifacts.md) and verify the SDK tarball twice. | Retain the built image, deployment digest and SDK integrity. This path requires no public package release. |
+| G9 | [Configure result polling](../../sdks/ts/docs/client.md) as a fallback for missed notifications. | Keep the 500 ms default and measure the read load and tail latency. |
+| G10 | [Keep default failure detection](../self-hosting.md#production-settings-for-a-three-zone-deployment) with a 30 s worker lease and a 5 s retry for unclaimed offers. | Measure F1 with worker loss. Delayed retries can defer reassignment. |
+| G11 | [Add and remove engines](../self-hosting/scale-out.md) independently of JetStream replica moves. | Require completed requests on the added processes and verify coverage after rollback. |
+| G12 | [Count outstanding work](../../tests/pending_live_test.rs) beyond the 128-origin status page, including waiting timers and unacknowledged requests. | Pause admission and require a stable idle scan and quiet app counters between steps. |
+| G13 | [Target another group](../../sdks/ts/test/remoteFanoutE2E.test.ts) with `ctx.with({ group })` inside the same workflow origin. | Register branch functions only on the remote pool and verify delivery there. |
+| G14 | [Start and join direct children](../../sdks/ts/docs/workflows.md) with `beginRpc` and `awaitFuture`. Enable [unversioned queues](../../sdks/ts/docs/worker.md) for interchangeable workers and use the exported `isNotFound`. | Verify W3 and W4 results and count child records without wrapper steps. |
+
+## Run the local checks
+
+From `projects/durable-nats`, use a running container runtime, the repository
+toolchain and the SDK's frozen dependencies. The live checks require separate
+disposable broker state.
+
+```sh
+mise exec -- cargo build --locked --bin durable-nats
+mise exec -- cargo test --locked --test shared_partition_live_test \
+  --test stream_bootstrap_test --test timer_origin_live_test \
+  --test pending_live_test -- --include-ignored --test-threads=1
+mise exec -- ./scripts/run-replicated-gate.sh
+cd sdks/ts
+DURABLE_NATS_E2E=1 DURABLE_NATS_LIVE_REQUIRED=1 mise exec -- pnpm exec vitest run \
+  test/workflowOriginsE2E.test.ts test/keyedCountersE2E.test.ts \
+  test/journalPageE2E.test.ts test/remoteFanoutE2E.test.ts --maxWorkers=1
+```
+
+`DURABLE_NATS_E2E=1` selects these live suites. The harness reads
+`DURABLE_NATS_LIVE_REQUIRED=1` when a required container, broker or engine
+prerequisite is unavailable and turns that prerequisite skip into a failure.
+It does not change the suite-level `DURABLE_NATS_E2E` gate.
+
+The A1 check preloads 256 keys, issues 500 logical increments and repeats
+selected IDs. Set `DURABLE_NATS_A1_FULL=1` on the Vitest command for a
+million keys and a million increments. Both use ten signed counters per key
+and direct every fifth request to a fixed sample of 100 keys. Provision
+storage for all keys and receipts before using the full mode.
+
+## Qualify a benchmark deployment
+
+1. Record the pinned builds, topology and settings. Use fresh state per run.
+   Start every engine with [`--settled-run-retention 0s`](../settled-run-retention.md#configuration)
+   before admitting work. This disables both the five-minute default and
+   eviction under payload pressure. Keep complete executions for at least
+   24 hours, deduplicate IDs for the entire run and delete nothing mid-run.
+   Budget for each origin's full history and for total storage and indexes.
+   Scoped origins isolate histories. They do not delete them after 24 hours.
+2. Run W1 through W4 and A1. Check results and duplicate retries after restart.
+   Between steps wait for quiet application counters and a successful
+   [pending scan](../self-hosting.md) with both `stable` and `idle` true.
+3. Run S2 with W4 at 70% of measured maximum for two hours after warmup.
+   Record latency and storage growth per window. Exercise overload in S3
+   and add engines under load in S4.
+4. Kill app pods in F1 and remove one zone in F2. Check acknowledged results,
+   duplicate effects and recovery time. Local process loss and broker leader
+   changes cover only parts of these failures.
+
+## Original assessment
+
+The following observations and options describe the system before the
+changes above. The findings came from three sources.
+
 - a reading of the engine and SDK source;
 - a benchmark app written against the TypeScript SDK;
 - a local stack with one NATS node, `connect-serve` with one partition, and the app
@@ -24,7 +97,7 @@ The findings come from three sources:
 
 Nothing here has been measured on the benchmark hardware.
 
-## Summary
+### Original impact and severity
 
 | Gap | Benchmark impact | Severity |
 |---|---|---|
@@ -329,23 +402,6 @@ These came up while writing the benchmark app against the TypeScript SDK:
   ownership. Versioning every function avoids this.
 - **`isNotFound` is not exported,** so callers check for status 404 themselves.
 
-## Suggested order
-
-1. [G0](#g0-origin-state-grows-without-bound). No measured workload runs until it is
-   resolved.
-2. [G3](#g3-no-partition-ownership-across-engine-instances). It decides whether
-   results from several engines are valid.
-3. [G6](#g6-bootstrap-creates-single-replica-storage) and
-   [G7](#g7-no-production-configuration-guidance). Both are small and make the setup
-   derivable from the docs.
-4. [G1](#g1-keyed-actors-are-unproven-at-a1-scale). Decide whether A1 is skipped
-   or mapped onto actors.
-5. [G4](#g4-serial-processing-per-partition),
-   [G5](#g5-engine-round-trips-per-step) and
-   [G9](#g9-result-waits-rely-on-polling), after a first measured baseline.
-6. [G2](#g2-partitions-are-fixed-at-bootstrap) and
-   [G11](#g11-no-scale-out-procedure), if elastic scale-out becomes a goal.
-
 ## Roadmap qualification evidence
 
 The implementation work in this branch also needs controlled evidence before
@@ -357,7 +413,7 @@ same-engine transport comparison and from release qualification.
 | Journal recovery batching | Rust handler coverage and SDK tests cover bounded pages, short pages, legacy 400 responses and slash, dot and detached child IDs. | A controlled NATS versus Connect run on the same engine with the same journal sizes and a fresh process for each trial. |
 | Application checkpoints | Existing guests use the signed 64-bit checkpoint import. Structured byte checkpoints add a size cap, version marker and recovery tests. | Replacement-worker measurements for 50 and 100 entries, plus replay and oversize failure results from the release toolchain. |
 | Retention | [Archive and deletion](../run-retention.md) with interruption, race and retry tests. | A sustained load run that archives while it accepts work, automatic expiry, and retention for tombstones and actor records. |
-| Protected actors | The actor matrix records the missing payload contract. | Deterministic encryption, associated data, key rotation and cross-SDK recovery tests. |
+| Protected actors | The [payload protection contract](../payload-protection.md) defines the actor bindings. [Python](../../sdks/python/tests/test_actors.py) and [TypeScript](../../sdks/ts/test/actors.test.ts) exercise local key rotation. | Replace a suspended worker with a different SDK on NATS and Connect. Verify key rotation, authenticated bindings and rejection of tampered values. |
 | Tracing | Engine and SDK spans document transport and journal boundaries. | A sampled production-like trace run with bounded resource use and an explicit latency budget. |
 
 Every comparison must use one engine revision, one broker configuration and the

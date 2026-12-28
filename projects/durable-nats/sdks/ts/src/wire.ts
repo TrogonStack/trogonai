@@ -7,6 +7,7 @@
  */
 
 export const VERSION = "2026-04-01";
+export const JOURNAL_LIMIT = 32;
 
 /** Longest accepted deployment function version, in bytes. */
 export const FUNCTION_VERSION_MAX_LEN = 64;
@@ -435,6 +436,8 @@ export interface EngineInfo {
 export interface ExecuteMsgTaskRef {
   id: string;
   version: number;
+  /** Origin containing the task state, when sent by a current engine. */
+  origin?: string;
 }
 
 export interface ExecuteMsgData {

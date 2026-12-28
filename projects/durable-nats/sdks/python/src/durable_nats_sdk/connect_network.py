@@ -133,6 +133,20 @@ _FENCE_KIND_MAP = {
     "promise.settle": "TASK_FENCE_KIND_PROMISE_SETTLE",
 }
 
+_GONE_ERROR_DETAIL_TYPE = "durable_nats.v1.GoneErrorDetail"
+
+
+def _has_gone_detail(details: object) -> bool:
+    return isinstance(details, list) and any(
+        isinstance(detail, dict)
+        and detail.get("value") == ""
+        and detail.get("type") in (
+            _GONE_ERROR_DETAIL_TYPE,
+            f"type.googleapis.com/{_GONE_ERROR_DETAIL_TYPE}",
+        )
+        for detail in details
+    )
+
 
 def _normalize_value(v: Any) -> Any:
     if not isinstance(v, dict):
@@ -903,6 +917,12 @@ class ConnectNetwork(Network):
                     response.status_code,
                     err.get("details"),
                 )
+            if (
+                response.status_code == 400
+                and code == "failed_precondition"
+                and _has_gone_detail(err.get("details"))
+            ):
+                raise ServerError(410, kind, message)
             compensation_status = _CONNECT_ERROR_CODE_TO_STATUS.get(
                 code, response.status_code
             )

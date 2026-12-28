@@ -24,6 +24,55 @@ worker.register("charge", async (_ctx, orderId: unknown) => {
 await worker.start();
 ```
 
+## Workflow origins
+
+For [independent workflow origins](client.md#keep-independent-workflows-in-separate-origins),
+enable routing on every worker that can execute a root or its descendants.
+
+```ts
+const worker = await Worker.connect({
+  url: "nats://127.0.0.1:4222",
+  group: "my-workers",
+  origin: "my-client",
+  workflowOrigins: true,
+  unversionedQueue: true,
+  pid: "billing-worker-1",
+});
+```
+
+The SDK derives a delivery subject from the origin namespace and group.
+Use `Worker.workflowSubject("my-client", "my-workers")` when configuring NATS
+permissions. Append `.<version>` for a versioned registration. Reserve worker
+groups starting with `wg1-` and origins starting with `wf1-` for generated
+routes. Subject separation does not replace broker authorization.
+
+The worker uses `data.task.origin` from the execute message for acquisition,
+heartbeats, children and settlement. It tracks tasks separately by origin,
+so schedules in different origins can use the same promise ID.
+
+If an older engine omits the origin, the worker derives it from the part of
+the task ID before the first dot. This fallback works for TypeScript roots
+and their dot-delimited descendants. A schedule can generate an unrelated
+ID such as `report/1767225600000`. Use an engine that sends the origin
+before routing scheduled work through a shared worker.
+
+The base origin handles worker discovery and announcements.
+Versioned tasks in scoped origins can rely on the
+engine's periodic redispatch when a compatible worker comes online.
+Protected codecs are rejected because they bind to a fixed origin.
+
+## Sharing unversioned work
+
+Use `unversionedQueue: true` on all replicas serving the same set of
+unversioned functions. The queue name equals the unversioned delivery
+subject. NATS selects one subscriber in that queue for each delivery.
+A worker with different handlers needs its own group. The default remains
+fan-out for compatibility. Versioned queue names stay unchanged.
+
+To test replicas locally, pass the same `LocalNetwork` to each
+`Worker.createLocal()` call. The local transport rotates deliveries among
+members of each queue. NATS can select queue members in a different order.
+
 ## Typed registrations
 
 A typed definition carries the name and contract to registration:
