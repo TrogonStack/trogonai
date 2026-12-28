@@ -335,7 +335,10 @@ fn a_user_profile_command_with_a_quoting_error_carries_rewrite_guidance() {
 
     let results = tool_results(&model.last_turn());
     assert_eq!(results.len(), 1);
-    let result: Value = serde_json::from_str(&results[0]).unwrap();
+    let snapshot = results[0]
+        .strip_prefix("Tool error: ")
+        .expect("Chat Completions must mark the shell parse failure");
+    let result: Value = serde_json::from_str(snapshot).expect("the failed command returns a shell snapshot");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("shell snapshot unavailable"), "{stderr}");
     assert!(

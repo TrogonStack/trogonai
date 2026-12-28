@@ -1,11 +1,10 @@
 //! Tool images for Messages proxies that discard images nested in tool results.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trogonai_harness_host::http::{HttpError, HttpRequest};
 
-// Reserve 64 KiB for translation under the gateway's 1 MiB request limit.
-const MAX_PICTURE_BODY_BYTES: usize = 960 * 1024;
+use super::constants::MAX_PICTURE_BODY_BYTES;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,7 +46,10 @@ fn encoded(value: &Value) -> Result<Vec<u8>, HttpError> {
 }
 
 fn text(words: String) -> Value {
-    json!({"type":"text", "text":words})
+    Value::Object(serde_json::Map::from_iter([
+        ("type".to_owned(), Value::from("text")),
+        ("text".to_owned(), Value::String(words)),
+    ]))
 }
 
 fn remove_pictures(payload: &mut Value, policy: ResultPictures) -> Vec<Picture> {

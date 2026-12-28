@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used)]
 
+use serde_json::json;
+
 use super::*;
 
 fn call() -> Value {
@@ -12,8 +14,20 @@ fn only_complete_successful_output_reaches_the_observer() {
     let mut observed = None;
     let sent = events(valid.clone(), |response| observed = Some(response.clone())).expect("complete");
     assert_eq!(observed, Some(valid));
-    assert!(sent.contains("response.output_item.added"));
-    assert!(sent.contains("response.completed"));
+    let frames: Vec<Value> = sent
+        .split_terminator("\n\n")
+        .map(|frame| serde_json::from_str(frame.strip_prefix("data: ").expect("SSE data")).expect("JSON frame"))
+        .collect();
+    let mut started = call();
+    started["arguments"] = json!("");
+    assert_eq!(
+        frames,
+        [
+            json!({"type":"response.output_item.added","output_index":0,"item":started}),
+            json!({"type":"response.output_item.done","output_index":0,"item":call()}),
+            json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","store":true,"output":[]}}),
+        ]
+    );
 }
 
 #[test]

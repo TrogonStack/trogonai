@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 
 use crate::jsonrpc::{ErrorData, RpcError, error_code};
@@ -37,6 +37,10 @@ struct Ledger {
 }
 
 impl Ledger {
+    fn batches(&self) -> Value {
+        serde_json::to_value(&self.batches).unwrap_or_default()
+    }
+
     fn current(&mut self, id: &ToolCallId) -> Option<&mut Receipt> {
         self.batches
             .last_mut()?
@@ -152,7 +156,7 @@ impl ToolState {
 
     pub(crate) fn batches(&self) -> Value {
         let ledger = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        json!(ledger.batches)
+        ledger.batches()
     }
 
     pub(crate) fn error(&self) -> Option<RpcError> {
@@ -163,10 +167,10 @@ impl ToolState {
             message: "The host must reconcile the tool call before retrying.".into(),
             data: Some(ErrorData::ToolOutcomeUnknown {
                 tool_call_id: pending.tool_call_id.as_str().to_owned(),
-                batches: json!(ledger.batches),
+                batches: ledger.batches(),
             }),
         };
-        Some(error.with_hosted(json!({})))
+        Some(error.with_hosted(Value::Object(Default::default())))
     }
 }
 

@@ -1,6 +1,7 @@
 //! One client-owned turn over ACP v1. Only the launcher chooses the model endpoint.
 //! A connection cannot change its tools, resume an earlier session or run another prompt.
 
+mod constants;
 mod continuation;
 pub(crate) mod history;
 mod pictures;
@@ -9,6 +10,7 @@ mod record;
 mod responses;
 pub(crate) mod tool_state;
 
+use constants::MAX_HOSTED_RESULT_BYTES;
 use history::HistoryMessage;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -378,9 +380,6 @@ struct Options {
     #[serde(default)]
     effort: ReasoningEffort,
 }
-
-// Keep headroom for JSON escaping and inline media within the 8 MiB ACP frame.
-const MAX_HOSTED_RESULT_BYTES: usize = 512 * 1024;
 
 pub(crate) struct HostedTurn {
     pub requests: Arc<Requests>,

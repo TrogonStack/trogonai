@@ -6293,8 +6293,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
     resumed.until("Would you like to allow this action?");
     write_master(&resumed.master, b"1");
     resumed.until("TROGONAI_PTY_TTY_INTERACTED");
-    let interacted: serde_json::Value =
-        serde_json::from_str(&tool_result(&provider.request(3), "tty-interact")).expect("the interact answers JSON");
+    let interacted = failed_shell_snapshot(&provider.request(3), "tty-interact");
     assert_owner_ended(&interacted, &session);
     assert!(
         interacted["output_delta"]
@@ -6308,8 +6307,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
     resumed.until("Would you like to allow this action?");
     write_master(&resumed.master, b"1");
     resumed.until("TROGONAI_PTY_TTY_STOPPED");
-    let stopped: serde_json::Value =
-        serde_json::from_str(&tool_result(&provider.request(5), "tty-stop")).expect("the stop answers JSON");
+    let stopped = failed_shell_snapshot(&provider.request(5), "tty-stop");
     assert_owner_ended(&stopped, &session);
     assert_eq!(
         std::fs::read(workspace.join("owned.heartbeat")).expect("the heartbeat stays on disk"),
@@ -6989,6 +6987,14 @@ const OWNED_HEARTBEAT_COMMAND: &str = "printf 'TROGONAI_OWNED_OUTPUT\\n'; printf
 const OWNER_END_BUDGET: Duration = Duration::from_secs(5);
 const HOST_IDLE_BUDGET: Duration = Duration::from_secs(5);
 const HOST_IDLE_ENVIRONMENT: &[(&str, &str)] = &[("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500")];
+
+fn failed_shell_snapshot(request: &serde_json::Value, id: &str) -> serde_json::Value {
+    let result = tool_result(request, id);
+    let snapshot = result
+        .strip_prefix("Tool error: ")
+        .expect("Chat Completions must mark an operation on a lost shell as failed");
+    serde_json::from_str(snapshot).expect("the failed operation returns a shell snapshot")
+}
 
 fn assert_owner_ended(answer: &serde_json::Value, session: &str) {
     assert_eq!(answer["session_id"], session, "{answer}");

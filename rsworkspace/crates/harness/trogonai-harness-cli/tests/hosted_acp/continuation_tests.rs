@@ -24,7 +24,7 @@ fn scoped(names: &[&str]) -> Value {
 }
 
 fn start() -> Value {
-    let (command, _home, server) = responses::fixture(vec![stored_answer()]);
+    let (command, _home, server) = responses_tests::fixture(vec![stored_answer()]);
     let mut client = AcpClient::start(command);
     let id = session(&mut client, scoped(&[]));
     let result = run(&mut client, &id, |method, _| {
@@ -43,7 +43,7 @@ fn scoped_parent_replaces_only_the_unchanged_history_across_processes() {
     let meta = start();
     let mut init = scoped(&[]);
     init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["history"] = meta["history"].clone();
-    let (command, _home, server) = responses::fixture(vec![stored_answer()]);
+    let (command, _home, server) = responses_tests::fixture(vec![stored_answer()]);
     let mut client = AcpClient::start(command);
     let id = session(&mut client, init);
     let result = run(
@@ -79,7 +79,7 @@ fn a_changed_parent_scope_history_or_instructions_cannot_reuse_a_response() {
             4 => parent["expiresAt"] = json!(expiry() + 600),
             _ => parent["responseId"] = json!("resp_changed"),
         }
-        let (command, _home, server) = responses::fixture(vec![]);
+        let (command, _home, server) = responses_tests::fixture(vec![]);
         let mut client = AcpClient::start(command);
         let id = session(&mut client, init);
         let result = run(
@@ -94,7 +94,7 @@ fn a_changed_parent_scope_history_or_instructions_cannot_reuse_a_response() {
 
 #[test]
 fn a_tool_result_can_continue_only_with_another_host_approval() {
-    let (command, _home, server) = responses::fixture(vec![
+    let (command, _home, server) = responses_tests::fixture(vec![
         json!({"id":"resp_call","status":"completed","store":true,"output":[
             {"id":"fc_lookup","type":"function_call","name":"lookup","call_id":"call_lookup","arguments":"{\"to\":\"name\"}"}
         ]}),
@@ -127,7 +127,7 @@ fn a_tool_result_can_continue_only_with_another_host_approval() {
 #[test]
 fn storage_requires_an_explicit_unexpired_grant_and_provider_confirmation() {
     for grant in [json!({"store":true}), json!({"store":true,"expiresAt":1})] {
-        let (command, _home, server) = responses::fixture(vec![]);
+        let (command, _home, server) = responses_tests::fixture(vec![]);
         let mut client = AcpClient::start(command);
         let id = session(&mut client, scoped(&[]));
         let result = run(&mut client, &id, |_, _| json!({"messages":[],"responses":grant}));
@@ -136,7 +136,7 @@ fn storage_requires_an_explicit_unexpired_grant_and_provider_confirmation() {
     }
     let mut answer = stored_answer();
     answer["store"] = json!(false);
-    let (command, _home, server) = responses::fixture(vec![answer]);
+    let (command, _home, server) = responses_tests::fixture(vec![answer]);
     let mut client = AcpClient::start(command);
     let id = session(&mut client, scoped(&[]));
     let result = run(

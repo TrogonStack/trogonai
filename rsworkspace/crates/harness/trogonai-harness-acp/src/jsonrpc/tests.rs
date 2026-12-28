@@ -1,4 +1,5 @@
 use futures_executor::block_on;
+use serde_json::json;
 
 use super::*;
 
@@ -279,8 +280,6 @@ fn a_message_with_no_id_at_all_is_written_as_null() {
 
 #[test]
 fn hosted_errors_bound_receipts_without_losing_the_failure_or_repeating_batches() {
-    use serde_json::json;
-
     let oversized = "x".repeat(FRAME_RESOURCE_BYTE_LIMIT);
     let provider = RpcError::provider_failure(ProviderFailure::RateLimited).with_hosted(json!({
         "calls":[oversized],

@@ -122,12 +122,8 @@ impl ErrorData {
             Self::ToolOutcomeUnknown { tool_call_id, batches } => {
                 let _ = write!(
                     out,
-                    "{}",
-                    serde_json::json!({
-                        "code": "TOOL_OUTCOME_UNKNOWN",
-                        "toolCallId": tool_call_id,
-                        "toolBatches": batches,
-                    })
+                    r#"{{"code":"TOOL_OUTCOME_UNKNOWN","toolBatches":{batches},"toolCallId":{}}}"#,
+                    render_json_string(tool_call_id)
                 );
             }
             Self::Hosted(value) | Self::Replayed(value) => out.push_str(&value.to_string()),
@@ -283,10 +279,10 @@ impl RpcError {
                 "toolBatches" | "receivedMessageIds" | "pendingMessageIds" | "calls"
             )
         });
-        let mut data = self
-            .data
-            .as_ref()
-            .map_or_else(|| serde_json::json!({}), ErrorData::to_value);
+        let mut data = self.data.as_ref().map_or_else(
+            || serde_json::Value::Object(serde_json::Map::new()),
+            ErrorData::to_value,
+        );
         if !data.is_object() {
             return self;
         }
