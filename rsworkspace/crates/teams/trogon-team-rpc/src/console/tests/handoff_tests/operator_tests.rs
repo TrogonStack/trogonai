@@ -1,4 +1,6 @@
 mod channel_tests;
+mod packaged_channel_tests;
+mod packaged_tests;
 mod presence_tests;
 mod work_tests;
 
@@ -14,13 +16,32 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use buffa::Message;
-use std::sync::Arc;
+use std::{
+    process::{Output, Stdio},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 use tower::ServiceExt;
 use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_project_membership_domain::{ProjectRole, membership_key_for};
 use trogonai_proto::{peers::v1alpha1 as peer, teams::*};
 
 const ORIGIN: &str = "https://console.example";
+
+async fn run_command(mut command: Command, input: Option<&str>) -> Result<Output> {
+    let mut process = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = process.stdin.take().ok_or_else(|| anyhow::anyhow!("missing stdin"))?;
+    if let Some(text) = input {
+        stdin.write_all(text.as_bytes()).await?;
+    }
+    drop(stdin);
+    Ok(timeout(Duration::from_secs(115), process.wait_with_output()).await??)
+}
 
 fn query() -> GetActivityRequest {
     GetActivityRequest {

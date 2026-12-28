@@ -2,7 +2,7 @@ use super::super::denied;
 use super::*;
 use crate::console::constants::CHANNEL;
 
-async fn invoke(
+pub(super) async fn invoke(
     app: &Router,
     operator: &Operator,
     method: &str,

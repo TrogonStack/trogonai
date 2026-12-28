@@ -178,6 +178,18 @@ impl Setup {
         })
     }
 
+    pub async fn peer_store(&self) -> Result<trogon_peer_nats::peer::PeerJetStreamStore> {
+        use trogon_peer_nats::{
+            PeerTenant,
+            peer::{PeerJetStreamStore, PeerStorageBudget, PeerStoreConfig},
+        };
+        let config = PeerStoreConfig::new(
+            PeerTenant::new(tenant().value)?,
+            PeerStorageBudget::new(u64::from(self.capacity.get()))?,
+        );
+        Ok(PeerJetStreamStore::open(self.js.clone(), &config).await?)
+    }
+
     pub async fn host(&self) -> Result<Arc<Host>> {
         Ok(Arc::new(
             Host::open(

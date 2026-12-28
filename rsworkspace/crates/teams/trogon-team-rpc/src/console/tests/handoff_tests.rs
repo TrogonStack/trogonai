@@ -120,14 +120,51 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     );
     let owner = host.clone();
     let scheduler = tokio::spawn(async move { owner.run().await });
-    let (mut turn, agent) = agent::start(broker.reviewer().await?, broker.service().await?).await?;
-    let worker = trogon_team_rpc::run_attached(
-        &remy,
-        &current.attachment.attachment_ref,
-        std::num::NonZeroU32::MIN,
-        async |id, prompt| turn.prompt(id, prompt).await,
-    );
-    tokio::time::timeout(Duration::from_secs(115), worker).await??;
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: current.attachment.attachment_ref.clone(),
+    })
+    .await?;
+    let agent;
+    if let Some(mut command) = broker.peer_process("remy")? {
+        command.args(["run", "--acp-prefix", "checkout_reviewer", "--max-turns", "1"]);
+        agent::interrupt_worker(broker.service().await?, &mut command).await?;
+        let pending = operator.activity(&setup, &host).await?;
+        assert_eq!(pending.entries.len(), 1);
+        assert_eq!(pending.entries[0].handoff_id, accepted.message.message_id);
+        assert_eq!(pending.entries[0].status.as_deref(), Some("prepared"));
+        let expiry = pending
+            .agents
+            .iter()
+            .find(|member| member.agent_id.as_deref() == Some("remy"))
+            .and_then(|member| member.expires_at_ms)
+            .ok_or_else(|| anyhow::anyhow!("missing crashed worker lease"))?;
+        let remaining = expiry.saturating_sub(chrono::Utc::now().timestamp_millis());
+        anyhow::ensure!((1..=10_000).contains(&remaining), "unexpected worker lease");
+        tokio::time::sleep(Duration::from_millis(u64::try_from(remaining)? + 20)).await;
+        agent = agent::review_prompt(broker.service().await?).await?;
+        let status = tokio::time::timeout(Duration::from_secs(115), command.status()).await??;
+        anyhow::ensure!(status.success(), "replacement worker failed: {status}");
+        let activity = operator.activity(&setup, &host).await?;
+        assert!(activity.agents.iter().any(|member| {
+            member.agent_id.as_deref() == Some("remy") && member.availability.as_deref() == Some("offline")
+        }));
+    } else {
+        let current = remy.enroll(&enrollment("remy", "three")).await?;
+        agent = agent::review_prompt(broker.service().await?).await?;
+        let mut turn =
+            trogon_team_rpc::AcpTurn::connect(broker.reviewer().await?, "checkout_reviewer", "session-remy").await?;
+        let worker = trogon_team_rpc::run_attached(
+            &remy,
+            &current.attachment.attachment_ref,
+            std::num::NonZeroU32::MIN,
+            async |id, prompt| turn.prompt(id, prompt).await,
+        );
+        tokio::time::timeout(Duration::from_secs(115), worker).await??;
+        remy.detach(&peer::DetachRequest {
+            attachment_ref: current.attachment.attachment_ref.clone(),
+        })
+        .await?;
+    }
     // Quinn can reconnect after detaching once the assignment was accepted.
     let lead = quinn.enroll(&enrollment("quinn", "two")).await?;
     let replies = receive(&quinn, &lead).await?;
@@ -155,6 +192,16 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .iter()
             .any(|e| e.handoff_id == accepted.message.message_id && e.status.as_deref() == Some("acknowledged"))
     );
+    let current = remy.enroll(&enrollment("remy", "status")).await?;
+    assert_eq!(current.peer_id, offline.peer_id);
+    let saved_reply = peer::StatusRequest {
+        attachment_ref: current.attachment.attachment_ref.clone(),
+        idempotency_key: Some(format!(
+            "managed-reply-{}",
+            accepted.message.message_id.as_deref().unwrap_or_default()
+        )),
+    };
+    assert_eq!(remy.status(&saved_reply).await?.message, replies.messages[0].metadata);
     setup.remove_remy().await?;
     assert!(operator.activity(&setup, &host).await?.entries.is_empty());
     assert!(
@@ -172,13 +219,6 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .await
             .is_err_and(denied)
     );
-    let saved_reply = peer::StatusRequest {
-        attachment_ref: current.attachment.attachment_ref.clone(),
-        idempotency_key: Some(format!(
-            "managed-reply-{}",
-            accepted.message.message_id.as_deref().unwrap_or_default()
-        )),
-    };
     assert!(remy.status(&saved_reply).await.is_err_and(denied));
     scheduler.abort();
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;

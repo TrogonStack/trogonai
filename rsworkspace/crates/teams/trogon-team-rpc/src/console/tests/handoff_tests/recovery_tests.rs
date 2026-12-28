@@ -1,3 +1,4 @@
+mod intake_tests;
 mod restart_tests;
 mod three_session_tests;
 
