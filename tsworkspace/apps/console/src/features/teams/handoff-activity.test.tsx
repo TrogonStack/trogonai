@@ -512,6 +512,7 @@ it('lets a different administrator approve delivery from awaiting review', async
   render(page());
   await screen.findByText('handoff-1');
   expect(screen.getByLabelText('Pending delivery review')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Delivery reviews' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Approve delivery' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText(/who requested review cannot approve/i)).toBeVisible();
@@ -531,6 +532,7 @@ it('lets a different administrator approve delivery from awaiting review', async
   });
   expect(await within(screen.getByRole('list', { name: 'Handoff activity' })).findByText('accepted')).toBeVisible();
   expect(screen.queryByLabelText('Pending delivery review')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Delivery reviews' })).toBeNull();
 });
 
 it('surfaces a stale conflict when the same administrator cannot approve delivery', async () => {
@@ -1599,6 +1601,98 @@ it('opens the latest matching decision history from an observed pair and tracks 
   fireEvent.click(screen.getByRole('button', { name: 'Hide history' }));
   expect(path).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByText('Hold for review')).toBeNull();
+});
+
+it('opens decision history from a pending delivery review without reloading activity or mutating the hold', async () => {
+  const pending = entry({
+    handoffId: 'review-hold',
+    status: 'awaiting_review',
+    replyTo: 'msg-private-body',
+  });
+  const older = entry({
+    handoffId: 'queued-peer',
+    status: 'queued',
+    revision: 2n,
+    timestampMs: 1_700_000_000_050n,
+  });
+  const getActivity = vi.fn<ActivityClient['getActivity']>(async (_project, _team, _signal, before) => {
+    if (before === 'review-hold') {
+      return {
+        agents: [],
+        entries: [older],
+        canControl: true,
+        canManageWork: false,
+      };
+    }
+    return {
+      agents: [],
+      entries: [pending, older],
+      canControl: true,
+      canManageWork: false,
+      nextBeforeHandoffId: 'review-hold',
+    };
+  });
+  const getHandoffHistory = vi.fn(async ({ beforeRevision }: { beforeRevision?: bigint }) => {
+    if (beforeRevision === 9n) {
+      return historyPage({
+        decisions: [decision({ revision: 8n, reason: 'Earlier hold', actorId: 'person:kit' })],
+        nextBeforeRevision: 0n,
+      });
+    }
+    return historyPage({
+      decisions: [decision({ revision: 9n, reason: 'Request second look', actorId: 'person:ada' })],
+      nextBeforeRevision: 9n,
+    });
+  });
+  const client = mockActivity({
+    getActivity,
+    getHandoffHistory,
+    controlHandoff: vi.fn(async () => {
+      throw new Error('Delivery reviews must not mutate');
+    }),
+  });
+  const view = render(panel({ client, team: 'team-a' }));
+  const reviews = await screen.findByRole('region', { name: 'Delivery reviews' });
+  expect(within(reviews).getByText(/another Project administrator/i)).toBeVisible();
+  expect(within(reviews).getByText(/only releases delivery/i)).toBeVisible();
+  expect(within(reviews).queryByRole('button', { name: /Approve/i })).toBeNull();
+  expect(within(reviews).queryByText(/msg-private-body|sealed|message body|tool approval/i)).toBeNull();
+  const activityCalls = getActivity.mock.calls.length;
+  const row = within(reviews).getByRole('button', {
+    name: /agent:quinn to agent:remy, Awaiting a second administrator, review-hold/,
+  });
+  fireEvent.click(row);
+  expect(await screen.findByText('Request second look')).toBeVisible();
+  expect(getHandoffHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ handoffId: 'review-hold' }));
+  expect(getActivity).toHaveBeenCalledTimes(activityCalls);
+  expect(row).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Approve delivery' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Hide history' })).toBeVisible();
+  expect(document.activeElement).toContainElement(screen.getByRole('button', { name: 'Hide history' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Load earlier decisions' }));
+  expect(await screen.findByText('Earlier hold')).toBeVisible();
+  expect(screen.getByText('Request second look')).toBeVisible();
+  expect(getHandoffHistory).toHaveBeenLastCalledWith(expect.objectContaining({ beforeRevision: 9n }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('queued-peer')).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Delivery reviews' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Latest handoffs' }));
+  expect(await screen.findByRole('region', { name: 'Delivery reviews' })).toBeVisible();
+
+  view.rerender(panel({ client, team: 'team-b' }));
+  expect(await screen.findByRole('region', { name: 'Delivery reviews' })).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+
+  getActivity.mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Delivery reviews' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff activity' })).toBeNull();
+  expect(client.controlHandoff).not.toHaveBeenCalled();
 });
 
 it('traces a selected original to its inverse replies and opens that reply history without extra activity fetches', async () => {

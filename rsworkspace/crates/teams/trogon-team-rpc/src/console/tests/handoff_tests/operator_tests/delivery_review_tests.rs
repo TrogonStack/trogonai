@@ -142,6 +142,42 @@ async fn signed_admins_require_a_second_reviewer_before_delivery_and_lose_access
         StatusCode::OK
     );
 
+    // The second person must be able to find the hold after a replacement
+    // host replays the database without the requester's client state.
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop before review"))?;
+    drop(app);
+    drop(host);
+    service.drain().await?;
+    let replacement = broker.service().await?;
+    let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
+    let host = setup.host().await?;
+    let server = host.register(&replacement).await?;
+    setup.js.query_account().await?;
+    let app = approver.router(&setup, &host);
+    let reviews = async || -> Result<Vec<HandoffActivity>> {
+        let response = app
+            .clone()
+            .oneshot(approver.post(ACTIVITY, query.encode_to_vec())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let bytes = to_bytes(response.into_body(), 65536).await?;
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(!raw.contains("payment retry"));
+        assert!(!raw.contains("Second administrator delivery review"));
+        Ok(GetActivityResponse::decode_from_slice(&bytes)?
+            .entries
+            .into_iter()
+            .filter(|row| row.status.as_deref() == Some("awaiting_review"))
+            .collect())
+    };
+    let held = reviews().await?;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].handoff_id.as_deref(), Some(handoff.as_str()));
+    assert_eq!(held[0].revision, Some(2));
+    assert_eq!(held[0].sender_agent_id.as_deref(), Some("quinn"));
+    assert_eq!(held[0].recipient_agent_id.as_deref(), Some("remy"));
+
     host.reconcile(1).await?;
     assert!(!remy.prepare_batch(&prepare).await?.batch.is_set());
     assert_eq!(
@@ -160,6 +196,13 @@ async fn signed_admins_require_a_second_reviewer_before_delivery_and_lose_access
     );
 
     setup.roles.delete(&approver.key).await?;
+    let hidden = app
+        .clone()
+        .oneshot(approver.post(ACTIVITY, query.encode_to_vec())?)
+        .await?;
+    assert_eq!(hidden.status(), StatusCode::FORBIDDEN);
+    let denied = to_bytes(hidden.into_body(), 65536).await?;
+    assert!(!String::from_utf8_lossy(&denied).contains(&handoff));
     assert_eq!(
         app.clone()
             .oneshot(approver.post(CONTROL, control(2, "approve_delivery", "a").encode_to_vec())?)
@@ -189,6 +232,7 @@ async fn signed_admins_require_a_second_reviewer_before_delivery_and_lose_access
         StatusCode::OK
     );
 
+    assert!(reviews().await?.is_empty());
     host.reconcile(2).await?;
     let delivered = remy.prepare_batch(&prepare).await?;
     assert_eq!(delivered.messages.len(), 1);
