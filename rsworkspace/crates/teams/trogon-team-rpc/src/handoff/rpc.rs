@@ -40,7 +40,7 @@ fn service_fault(code: Code, message: &'static str) -> ServiceFault {
 impl Host {
     async fn permit(&self, owner: &TrustedPeerOwner) -> Result<(Binding, Directory, Application), ServiceFault> {
         let binding = self.binding(owner).await.map_err(fault)?;
-        let directory = self.directory(Some(&binding.team)).await.map_err(fault)?;
+        let directory = self.direct_directory(&binding).await.map_err(fault)?;
         if directory
             .target(binding.identity.peer_id().as_str())
             .map(|member| &member.binding)
@@ -138,6 +138,7 @@ impl PeerRpcOperation<peer::RosterRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::RosterRequest,
     ) -> Result<Self::Response, ServiceFault> {
+        let _gate = self.preparation.read().await;
         let (_, _, application) = self.permit(owner).await?;
         application.execute(owner, request).await
     }
@@ -152,6 +153,7 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::SendRequest,
     ) -> Result<Self::Response, ServiceFault> {
+        let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
         if let Some(id) = request
             .idempotency_key

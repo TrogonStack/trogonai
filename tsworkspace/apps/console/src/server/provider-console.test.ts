@@ -1210,6 +1210,16 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamCollaborationService + '/GetDirectRoutes',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamCollaborationService + '/SetDirectRoutes',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamCollaborationService + '/GetHandoffHistory',
     option: 'teamUpstream',
   },
@@ -1315,7 +1325,7 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   expect(service.method.getTeam.methodKind).toBe('unary');
   expect(teamCollaborationPaths).toEqual(
     new Set(
-      ['GetActivity', 'ControlHandoff', 'GetHandoffHistory'].map(
+      ['GetActivity', 'ControlHandoff', 'GetHandoffHistory', 'GetDirectRoutes', 'SetDirectRoutes'].map(
         (method) => '/' + teamCollaborationService + '/' + method,
       ),
     ),

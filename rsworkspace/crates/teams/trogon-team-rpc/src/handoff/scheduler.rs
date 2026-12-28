@@ -87,6 +87,9 @@ impl Host {
             let delivered = match control.status.as_str() {
                 "paused" => continue,
                 "cancelled" => app.cancel_pending(owner, member.id(), &id).await.map(|_| ()),
+                // A blocked route suspends delivery. Cancellation above must still
+                // settle the obligation without opening the encrypted message.
+                "active" if !self.direct_allowed(&member.binding, &recipient.binding).await? => continue,
                 "active" => app
                     .reconcile(
                         owner,

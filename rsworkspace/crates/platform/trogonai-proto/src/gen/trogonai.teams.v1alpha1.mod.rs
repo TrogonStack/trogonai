@@ -62,6 +62,10 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_HANDOFF_HISTORY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_HANDOFF_HISTORY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__HANDOFF_DECISION_JSON_ANY);
+        reg.register_json_any(super::__GET_DIRECT_ROUTES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_DIRECT_ROUTES_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SET_DIRECT_ROUTES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SET_DIRECT_ROUTES_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__JOB_DEPENDENCY_JSON_ANY);
         reg.register_json_any(super::__JOB_STEP_DEF_JSON_ANY);
         reg.register_json_any(super::__JOB_PANEL_DEF_JSON_ANY);

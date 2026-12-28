@@ -24,6 +24,7 @@ import {
   type HandoffEntry,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
+import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
 import { workClient } from './work-client';
@@ -363,12 +364,14 @@ function DecisionHistory({
 
 export function HandoffActivityPanel({
   project,
+  memberIds,
   teamId,
   tag,
   onUnauthenticated,
   client: injected,
 }: {
   project: string;
+  memberIds?: readonly string[];
   teamId: string;
   tag: string;
   onUnauthenticated: () => void;
@@ -572,6 +575,16 @@ export function HandoffActivityPanel({
           )}
         </div>
       </Card>
+      {activity?.canControl && memberIds && (
+        <DirectRoutesPanel
+          key={tag}
+          tag={tag}
+          project={project}
+          teamId={teamId}
+          memberIds={memberIds}
+          onUnauthenticated={onUnauthenticated}
+        />
+      )}
       {activity?.canManageWork && (
         <TeamWorkPanel
           key={tag}

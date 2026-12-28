@@ -5,6 +5,8 @@
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
+import type { AgentId } from "../../agents/agents/v1alpha1/identity_pb";
+import { file_trogonai_agents_agents_v1alpha1_identity } from "../../agents/agents/v1alpha1/identity_pb";
 import type { ProjectId } from "../../projects/projects/v1alpha1/identity_pb";
 import { file_trogonai_projects_projects_v1alpha1_identity } from "../../projects/projects/v1alpha1/identity_pb";
 import type { TeamId } from "./identity_pb";
@@ -15,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_collaboration_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_collaboration_service: GenFile = /*@__PURE__*/
-  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIr0BChNHZXRBY3Rpdml0eVJlc3BvbnNlEjkKB2VudHJpZXMYASADKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5IYW5kb2ZmQWN0aXZpdHkSEwoLY2FuX2NvbnRyb2wYAiABKAgSFwoPY2FuX21hbmFnZV93b3JrGAMgASgIEj0KBmFnZW50cxgEIAMoCzItLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLk1hbmFnZWRBZ2VudFByZXNlbmNlIp0BChRNYW5hZ2VkQWdlbnRQcmVzZW5jZRIQCghhZ2VudF9pZBgBIAEoCRIWCg5hZ2VudF9yZXZpc2lvbhgCIAEoBBIUCgxhdmFpbGFiaWxpdHkYAyABKAkSEQoJY29uZGl0aW9uGAQgASgJEhsKE2RlbGl2ZXJ5X2NhcGFiaWxpdHkYBSABKAkSFQoNZXhwaXJlc19hdF9tcxgGIAEoAyKkAQoPSGFuZG9mZkFjdGl2aXR5EhIKCmhhbmRvZmZfaWQYASABKAkSFwoPc2VuZGVyX2FnZW50X2lkGAIgASgJEhoKEnJlY2lwaWVudF9hZ2VudF9pZBgDIAEoCRIOCgZzdGF0dXMYBCABKAkSEAoIcmVwbHlfdG8YBSABKAkSEAoIcmV2aXNpb24YBiABKAQSFAoMdGltZXN0YW1wX21zGAcgASgDIsICChVDb250cm9sSGFuZG9mZlJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpoYW5kb2ZmX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiwKBmFjdGlvbhgFIAEoCUIcukgZchdSBXBhdXNlUgZyZXN1bWVSBmNhbmNlbBIXCgZyZWFzb24YBiABKAlCB7pIBHICEAESGwoKcmVxdWVzdF9pZBgHIAEoCUIHukgEcgIQASJZChZDb250cm9sSGFuZG9mZlJlc3BvbnNlEj8KBWVudHJ5GAEgASgLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkFjdGl2aXR5Qga6SAPIAQEi1gEKGEdldEhhbmRvZmZIaXN0b3J5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmhhbmRvZmZfaWQYAyABKAlCB7pIBHICEAESFwoPYmVmb3JlX3JldmlzaW9uGAQgASgEInYKGUdldEhhbmRvZmZIaXN0b3J5UmVzcG9uc2USOwoJZGVjaXNpb25zGAEgAygLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkRlY2lzaW9uEhwKFG5leHRfYmVmb3JlX3JldmlzaW9uGAIgASgEImsKD0hhbmRvZmZEZWNpc2lvbhIQCghyZXZpc2lvbhgBIAEoBBIOCgZhY3Rpb24YAiABKAkSEAoIYWN0b3JfaWQYAyABKAkSDgoGcmVhc29uGAQgASgJEhQKDHRpbWVzdGFtcF9tcxgFIAEoBDLzAgoYVGVhbUNvbGxhYm9yYXRpb25TZXJ2aWNlEmgKC0dldEFjdGl2aXR5EisudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0QWN0aXZpdHlSZXF1ZXN0GiwudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0QWN0aXZpdHlSZXNwb25zZRJxCg5Db250cm9sSGFuZG9mZhIuLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNvbnRyb2xIYW5kb2ZmUmVxdWVzdBovLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNvbnRyb2xIYW5kb2ZmUmVzcG9uc2USegoRR2V0SGFuZG9mZkhpc3RvcnkSMS50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRIYW5kb2ZmSGlzdG9yeVJlcXVlc3QaMi50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRIYW5kb2ZmSGlzdG9yeVJlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIr0BChNHZXRBY3Rpdml0eVJlc3BvbnNlEjkKB2VudHJpZXMYASADKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5IYW5kb2ZmQWN0aXZpdHkSEwoLY2FuX2NvbnRyb2wYAiABKAgSFwoPY2FuX21hbmFnZV93b3JrGAMgASgIEj0KBmFnZW50cxgEIAMoCzItLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLk1hbmFnZWRBZ2VudFByZXNlbmNlIp0BChRNYW5hZ2VkQWdlbnRQcmVzZW5jZRIQCghhZ2VudF9pZBgBIAEoCRIWCg5hZ2VudF9yZXZpc2lvbhgCIAEoBBIUCgxhdmFpbGFiaWxpdHkYAyABKAkSEQoJY29uZGl0aW9uGAQgASgJEhsKE2RlbGl2ZXJ5X2NhcGFiaWxpdHkYBSABKAkSFQoNZXhwaXJlc19hdF9tcxgGIAEoAyKkAQoPSGFuZG9mZkFjdGl2aXR5EhIKCmhhbmRvZmZfaWQYASABKAkSFwoPc2VuZGVyX2FnZW50X2lkGAIgASgJEhoKEnJlY2lwaWVudF9hZ2VudF9pZBgDIAEoCRIOCgZzdGF0dXMYBCABKAkSEAoIcmVwbHlfdG8YBSABKAkSEAoIcmV2aXNpb24YBiABKAQSFAoMdGltZXN0YW1wX21zGAcgASgDIsICChVDb250cm9sSGFuZG9mZlJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpoYW5kb2ZmX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiwKBmFjdGlvbhgFIAEoCUIcukgZchdSBXBhdXNlUgZyZXN1bWVSBmNhbmNlbBIXCgZyZWFzb24YBiABKAlCB7pIBHICEAESGwoKcmVxdWVzdF9pZBgHIAEoCUIHukgEcgIQASJZChZDb250cm9sSGFuZG9mZlJlc3BvbnNlEj8KBWVudHJ5GAEgASgLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkFjdGl2aXR5Qga6SAPIAQEi1gEKGEdldEhhbmRvZmZIaXN0b3J5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmhhbmRvZmZfaWQYAyABKAlCB7pIBHICEAESFwoPYmVmb3JlX3JldmlzaW9uGAQgASgEInYKGUdldEhhbmRvZmZIaXN0b3J5UmVzcG9uc2USOwoJZGVjaXNpb25zGAEgAygLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkRlY2lzaW9uEhwKFG5leHRfYmVmb3JlX3JldmlzaW9uGAIgASgEImsKD0hhbmRvZmZEZWNpc2lvbhIQCghyZXZpc2lvbhgBIAEoBBIOCgZhY3Rpb24YAiABKAkSEAoIYWN0b3JfaWQYAyABKAkSDgoGcmVhc29uGAQgASgJEhQKDHRpbWVzdGFtcF9tcxgFIAEoBCKeAQoWR2V0RGlyZWN0Um91dGVzUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIoABChdHZXREaXJlY3RSb3V0ZXNSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBBIMCgRtb2RlGAIgASgJEkUKE3N1cGVydmlzb3JfYWdlbnRfaWQYAyABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWQiiAQKFlNldERpcmVjdFJvdXRlc1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIiChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoBEIHukgEMgIgABIbCgpyZXF1ZXN0X2lkGAQgASgJQge6SARyAhABEiUKBG1vZGUYBSABKAlCF7pIFHISUgRtZXNoUgpzdXBlcnZpc29yEkUKE3N1cGVydmlzb3JfYWdlbnRfaWQYBiABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWQ6uAG6SLQBGrEBCiVzZXRfZGlyZWN0X3JvdXRlcy5zdXBlcnZpc29yX2FnZW50X2lkEkpzdXBlcnZpc29yIG1vZGUgcmVxdWlyZXMgc3VwZXJ2aXNvcl9hZ2VudF9pZDsgbWVzaCBtb2RlIHJlcXVpcmVzIGl0IGFic2VudBo8KHRoaXMubW9kZSA9PSAnc3VwZXJ2aXNvcicpID09IGhhcyh0aGlzLnN1cGVydmlzb3JfYWdlbnRfaWQpIoABChdTZXREaXJlY3RSb3V0ZXNSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBBIMCgRtb2RlGAIgASgJEkUKE3N1cGVydmlzb3JfYWdlbnRfaWQYAyABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWQy3wQKGFRlYW1Db2xsYWJvcmF0aW9uU2VydmljZRJoCgtHZXRBY3Rpdml0eRIrLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVxdWVzdBosLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVzcG9uc2UScQoOQ29udHJvbEhhbmRvZmYSLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlcXVlc3QaLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlc3BvbnNlEnoKEUdldEhhbmRvZmZIaXN0b3J5EjEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXF1ZXN0GjIudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXNwb25zZRJ0Cg9HZXREaXJlY3RSb3V0ZXMSLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXREaXJlY3RSb3V0ZXNSZXF1ZXN0GjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0RGlyZWN0Um91dGVzUmVzcG9uc2USdAoPU2V0RGlyZWN0Um91dGVzEi8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuU2V0RGlyZWN0Um91dGVzUmVxdWVzdBowLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlNldERpcmVjdFJvdXRlc1Jlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_agents_agents_v1alpha1_identity, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetActivityRequest
@@ -350,6 +352,152 @@ export const HandoffDecisionSchema: GenMessage<HandoffDecision> = /*@__PURE__*/
   messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 8);
 
 /**
+ * Read the Team's versioned direct-message routing. Caller and tenant come
+ * from the authenticated host session, never from the request.
+ *
+ * @generated from message trogonai.teams.v1alpha1.GetDirectRoutesRequest
+ */
+export type GetDirectRoutesRequest = Message<"trogonai.teams.v1alpha1.GetDirectRoutesRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetDirectRoutesRequest.
+ * Use `create(GetDirectRoutesRequestSchema)` to create a new message.
+ */
+export const GetDirectRoutesRequestSchema: GenMessage<GetDirectRoutesRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 9);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GetDirectRoutesResponse
+ */
+export type GetDirectRoutesResponse = Message<"trogonai.teams.v1alpha1.GetDirectRoutesResponse"> & {
+  /**
+   * Routing revision. Unset Teams return 1 with mode mesh.
+   *
+   * @generated from field: uint64 revision = 1;
+   */
+  revision: bigint;
+
+  /**
+   * mesh | supervisor
+   *
+   * @generated from field: string mode = 2;
+   */
+  mode: string;
+
+  /**
+   * Required when mode is supervisor; absent in mesh.
+   *
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 3;
+   */
+  supervisorAgentId?: AgentId | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetDirectRoutesResponse.
+ * Use `create(GetDirectRoutesResponseSchema)` to create a new message.
+ */
+export const GetDirectRoutesResponseSchema: GenMessage<GetDirectRoutesResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 10);
+
+/**
+ * Replace the Team's direct-message routing. Preserve request_id and
+ * expected_revision on retry. Caller and tenant come from the authenticated
+ * host session, never from the request.
+ *
+ * mesh: every pair may exchange direct messages and see each other.
+ * supervisor: only the supervisor and each worker may exchange direct
+ * messages and see each other; lateral worker pairs are blocked.
+ *
+ * @generated from message trogonai.teams.v1alpha1.SetDirectRoutesRequest
+ */
+export type SetDirectRoutesRequest = Message<"trogonai.teams.v1alpha1.SetDirectRoutesRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * Optimistic concurrency against GetDirectRoutes.revision. One matches an
+   * unset Team still on the default mesh.
+   *
+   * @generated from field: uint64 expected_revision = 3;
+   */
+  expectedRevision: bigint;
+
+  /**
+   * Preserve this ID and the expected revision on retry.
+   *
+   * @generated from field: string request_id = 4;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string mode = 5;
+   */
+  mode: string;
+
+  /**
+   * Required when mode is supervisor; must be absent in mesh.
+   *
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 6;
+   */
+  supervisorAgentId?: AgentId | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.SetDirectRoutesRequest.
+ * Use `create(SetDirectRoutesRequestSchema)` to create a new message.
+ */
+export const SetDirectRoutesRequestSchema: GenMessage<SetDirectRoutesRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 11);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.SetDirectRoutesResponse
+ */
+export type SetDirectRoutesResponse = Message<"trogonai.teams.v1alpha1.SetDirectRoutesResponse"> & {
+  /**
+   * @generated from field: uint64 revision = 1;
+   */
+  revision: bigint;
+
+  /**
+   * mesh | supervisor
+   *
+   * @generated from field: string mode = 2;
+   */
+  mode: string;
+
+  /**
+   * Required when mode is supervisor; absent in mesh.
+   *
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 3;
+   */
+  supervisorAgentId?: AgentId | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.SetDirectRoutesResponse.
+ * Use `create(SetDirectRoutesResponseSchema)` to create a new message.
+ */
+export const SetDirectRoutesResponseSchema: GenMessage<SetDirectRoutesResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 12);
+
+/**
  * Hosted Console operations for the signed-in Project administrator.
  *
  * @generated from service trogonai.teams.v1alpha1.TeamCollaborationService
@@ -378,6 +526,24 @@ export const TeamCollaborationService: GenService<{
     methodKind: "unary";
     input: typeof GetHandoffHistoryRequestSchema;
     output: typeof GetHandoffHistoryResponseSchema;
+  },
+  /**
+   * Versioned Team direct-message routing. Default is mesh.
+   *
+   * @generated from rpc trogonai.teams.v1alpha1.TeamCollaborationService.GetDirectRoutes
+   */
+  getDirectRoutes: {
+    methodKind: "unary";
+    input: typeof GetDirectRoutesRequestSchema;
+    output: typeof GetDirectRoutesResponseSchema;
+  },
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamCollaborationService.SetDirectRoutes
+   */
+  setDirectRoutes: {
+    methodKind: "unary";
+    input: typeof SetDirectRoutesRequestSchema;
+    output: typeof SetDirectRoutesResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 0);

@@ -60,7 +60,7 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
         let reply = application.execute(owner, request).await?;
         if !reply.messages.is_empty() {
             // A cached presentation may have been prepared before revocation or a pause.
-            let current = self.directory(Some(&binding.team)).await.map_err(fault)?;
+            let current = self.direct_directory(&binding).await.map_err(fault)?;
             if current.target(binding.identity.peer_id().as_str()).map(|m| &m.binding) != Some(&binding) {
                 return Err(fault(Error::Denied));
             }

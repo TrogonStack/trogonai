@@ -163,6 +163,7 @@ function Lookup({ tag }: { tag: string }) {
               <>
                 <Members roster={query.data} />
                 <HandoffActivityPanel
+                  memberIds={query.data.members}
                   project={query.data.project}
                   teamId={query.data.teamId}
                   tag={tag}

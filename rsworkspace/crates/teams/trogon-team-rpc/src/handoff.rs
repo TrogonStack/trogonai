@@ -6,6 +6,7 @@ mod coordination;
 mod directory;
 mod job;
 mod presence;
+mod routes;
 mod rpc;
 mod runtime;
 mod scheduler;
@@ -21,7 +22,7 @@ use trogon_peer_nats::{
 };
 use trogon_peer_service::{ManagedPeerPolicy, PeerApplication, PeerService};
 use trogon_session_plan::AgentRevisionHistoryConfig;
-use trogon_team_nats::{HandoffControls, LiveTeamHierarchy, ManagedTeamAccess, ProjectTeamPolicy};
+use trogon_team_nats::{HandoffControls, LiveTeamHierarchy, ManagedTeamAccess, ProjectTeamPolicy, TeamRoutes};
 use trogonai_proto::teams::{ProjectId, TenantId};
 
 use runtime::Runtime;
@@ -44,6 +45,7 @@ pub(crate) struct Host {
     access: ManagedTeamAccess,
     vault: PeerVault,
     controls: HandoffControls,
+    routes: TeamRoutes,
     coordination: Option<coordination::Coordination>,
     channels: channel::Channels,
     // One active host per tenant. Serialize operator decisions with the
@@ -69,6 +71,7 @@ impl Host {
         let access = ManagedTeamAccess::open(js.clone(), tenant.clone(), project.clone(), registry, capacity).await?;
         let vault = PeerVault::open(js.clone(), &tenant.value, key, capacity).await?;
         let channels = channel::Channels::open(js.clone(), &tenant, capacity, key).await?;
+        let routes = TeamRoutes::open(js.clone(), &tenant.value, capacity).await?;
         let controls = HandoffControls::open(js, &tenant.value, capacity).await?;
         Ok(Self {
             tenant: account,
@@ -77,6 +80,7 @@ impl Host {
             access,
             vault,
             controls,
+            routes,
             coordination: None,
             channels,
             preparation: tokio::sync::RwLock::new(()),

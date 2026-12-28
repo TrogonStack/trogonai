@@ -14,6 +14,7 @@ mod policy;
 mod profile;
 mod publisher;
 mod role_authority;
+mod routes;
 mod store;
 mod subjects;
 pub mod work;
@@ -35,6 +36,7 @@ pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTea
 pub use role_authority::{
     ManagedRoleAccess, RoleAssignment, TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
 };
+pub use routes::{RouteCommand, RouteError, RouteState, TeamRoutes};
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
 pub use work::{

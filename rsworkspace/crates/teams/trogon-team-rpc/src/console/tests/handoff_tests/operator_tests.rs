@@ -1,8 +1,12 @@
 mod channel_tests;
+mod group_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
 mod presence_tests;
 mod revision_tests;
+mod route_tests;
+mod supervised_tests;
+use route_tests::enable_supervisor;
 mod work_tests;
 
 use super::super::{router, viewer};

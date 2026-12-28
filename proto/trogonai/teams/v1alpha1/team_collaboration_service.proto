@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.teams.v1alpha1;
 
 import "buf/validate/validate.proto";
+import "trogonai/agents/agents/v1alpha1/identity.proto";
 import "trogonai/projects/projects/v1alpha1/identity.proto";
 import "trogonai/teams/v1alpha1/identity.proto";
 
@@ -11,6 +12,9 @@ service TeamCollaborationService {
   rpc GetActivity(GetActivityRequest) returns (GetActivityResponse);
   rpc ControlHandoff(ControlHandoffRequest) returns (ControlHandoffResponse);
   rpc GetHandoffHistory(GetHandoffHistoryRequest) returns (GetHandoffHistoryResponse);
+  // Versioned Team direct-message routing. Default is mesh.
+  rpc GetDirectRoutes(GetDirectRoutesRequest) returns (GetDirectRoutesResponse);
+  rpc SetDirectRoutes(SetDirectRoutesRequest) returns (SetDirectRoutesResponse);
 }
 
 message GetActivityRequest {
@@ -101,4 +105,59 @@ message HandoffDecision {
   string actor_id = 3;
   string reason = 4;
   uint64 timestamp_ms = 5;
+}
+
+// Read the Team's versioned direct-message routing. Caller and tenant come
+// from the authenticated host session, never from the request.
+message GetDirectRoutesRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+message GetDirectRoutesResponse {
+  // Routing revision. Unset Teams return 1 with mode mesh.
+  uint64 revision = 1;
+  // mesh | supervisor
+  string mode = 2;
+  // Required when mode is supervisor; absent in mesh.
+  trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 3;
+}
+
+// Replace the Team's direct-message routing. Preserve request_id and
+// expected_revision on retry. Caller and tenant come from the authenticated
+// host session, never from the request.
+//
+// mesh: every pair may exchange direct messages and see each other.
+// supervisor: only the supervisor and each worker may exchange direct
+// messages and see each other; lateral worker pairs are blocked.
+message SetDirectRoutesRequest {
+  option (buf.validate.message).cel = {
+    id: "set_direct_routes.supervisor_agent_id"
+    message: "supervisor mode requires supervisor_agent_id; mesh mode requires it absent"
+    expression: "(this.mode == 'supervisor') == has(this.supervisor_agent_id)"
+  };
+
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  // Optimistic concurrency against GetDirectRoutes.revision. One matches an
+  // unset Team still on the default mesh.
+  uint64 expected_revision = 3 [(buf.validate.field).uint64.gt = 0];
+  // Preserve this ID and the expected revision on retry.
+  string request_id = 4 [(buf.validate.field).string.min_len = 1];
+  string mode = 5 [(buf.validate.field).string = {
+    in: [
+      "mesh",
+      "supervisor"
+    ]
+  }];
+  // Required when mode is supervisor; must be absent in mesh.
+  trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 6;
+}
+
+message SetDirectRoutesResponse {
+  uint64 revision = 1;
+  // mesh | supervisor
+  string mode = 2;
+  // Required when mode is supervisor; absent in mesh.
+  trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 3;
 }
