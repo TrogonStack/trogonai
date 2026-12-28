@@ -58,7 +58,7 @@ export function takeDashboardUrl(boardOnly = false) {
 
 function isReturnPath(path: string, boardOnly = false) {
   const rawPath = path.split(/[?#]/, 1)[0] ?? '';
-  if (boardOnly) return isBoardPath(rawPath) || isNatsReturnPath(path, rawPath);
+  if (boardOnly) return isBoardPath(rawPath) || rawPath === '/workflows' || isNatsReturnPath(path, rawPath);
   return isDashboardPath(path) || isNatsReturnPath(path, rawPath);
 }
 

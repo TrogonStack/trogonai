@@ -303,7 +303,7 @@ it('binds direct sign-out to the session the page names, without exposing the co
   expect(loggedOut.mock.calls).toEqual([
     [shown, undefined],
     [undefined, undefined],
-    ['other=1', undefined],
+    [undefined, undefined],
   ]);
 });
 
@@ -429,10 +429,10 @@ it('preserves callback queries and separate cookies without following login or p
   expect(login.headers['cache-control']).toBe('no-store');
   expect(login.headers['referrer-policy']).toBe('no-referrer');
   expect(login.headers['access-control-allow-origin']).toBeUndefined();
-  expect(seen).toHaveBeenCalledExactlyOnceWith('POST', '/auth/login', origin, 'lang=en', undefined);
+  expect(seen).toHaveBeenCalledExactlyOnceWith('POST', '/auth/login', origin, undefined, undefined);
   for (const path of ['/auth/callback?error=access_denied', '/auth/provider/callback?error=access_denied&test=a%2Bb']) {
     expect((await call('GET', path, { cookie: 'lang=en' })).status).toBe(303);
-    expect(seen).toHaveBeenLastCalledWith('GET', path, undefined, 'lang=en', undefined);
+    expect(seen).toHaveBeenLastCalledWith('GET', path, undefined, undefined, undefined);
   }
 });
 
@@ -563,9 +563,11 @@ it('never dispatches isolated OAuth endpoints from the managed Console', async (
 it('reads accounts from the relay across Console instances and never shares browser state', async () => {
   let connected = true;
   const paths: string[] = [];
+  const firstSession = '__Host-trogon_console=' + 'f'.repeat(43);
+  const otherSession = '__Host-trogon_console=' + 'o'.repeat(43);
   const relayPort = await listen((req, res) => {
     paths.push(req.url!);
-    if (req.headers.cookie !== 'browser=first') return res.writeHead(401).end();
+    if (req.headers.cookie !== firstSession) return res.writeHead(401).end();
     if (req.url === '/auth/provider/disconnect') {
       connected = false;
       return res.writeHead(204).end();
@@ -576,12 +578,12 @@ it('reads accounts from the relay across Console instances and never shares brow
     res.writeHead(404).end();
   });
   const first = await consoleClient(relayPort);
-  const browser = { origin, cookie: 'browser=first' };
+  const browser = { origin, cookie: firstSession };
   const status = '/auth/provider/status';
   expect((await first('POST', status, browser)).text).toBe('active');
   const second = await consoleClient(relayPort);
   expect((await second('POST', status, browser)).text).toBe('active');
-  expect((await second('POST', status, { origin, cookie: 'browser=other' })).status).toBe(401);
+  expect((await second('POST', status, { origin, cookie: otherSession })).status).toBe(401);
   expect((await second('POST', status, { origin })).status).toBe(401);
   expect((await second('POST', '/auth/provider/disconnect', browser)).status).toBe(204);
   expect((await first('POST', status, browser)).text).toBe('disconnected');
@@ -809,7 +811,7 @@ it('keeps bearer credentials and the proxy session endpoint out of direct OIDC',
   });
   expect((await call('GET', '/auth/session', { authorization })).status).toBe(404);
   expect((await call('POST', rpc, { origin, authorization, cookie: 'lang=en' })).status).toBe(204);
-  expect(seen).toHaveBeenCalledExactlyOnceWith(undefined, 'lang=en');
+  expect(seen).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 });
 
 it('requires HTTPS and a loopback peer even behind a trusted proxy', async () => {

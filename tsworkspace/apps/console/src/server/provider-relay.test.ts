@@ -70,7 +70,7 @@ it('rejects an unrelated 204 or a stopped listener without falling back to local
 
 it('uses direct sign-in by default and only allows a separate proxy listener with explicit opt-in', () => {
   const env = { TROGONAI_PROVIDER_RELAY_PORT: '8316' };
-  expect(consoleListener(origin, env)).toEqual({ authMode: 'oidc', relayPort: 8316, port: 8443 });
+  expect(consoleListener(origin, env)).toEqual({ authMode: 'oidc', relayPort: 8316, port: 8443, host: '127.0.0.1' });
   for (const mode of ['', 'proxy', 'OIDC', 'trusted-proxy ']) {
     expect(() => consoleListener(origin, { ...env, TROGONAI_CONSOLE_AUTH_MODE: mode })).toThrow(
       'TROGONAI_CONSOLE_AUTH_MODE',
@@ -84,6 +84,7 @@ it('uses direct sign-in by default and only allows a separate proxy listener wit
     authMode: 'trusted-proxy',
     relayPort: 8316,
     port: 8444,
+    host: '127.0.0.1',
   });
   for (const port of ['', '0', '8444.0', ' 8444', '8316', '65536']) {
     expect(() => consoleListener(origin, { ...proxy, TROGONAI_CONSOLE_LISTEN_PORT: port })).toThrow(
@@ -97,7 +98,7 @@ it('keeps the NATS Administration port optional until it is configured', () => {
   expect(natsAdministrationPort('8317', 8443, relay)).toBe(8317);
   expect(
     consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316', TROGONAI_NATS_ADMINISTRATION_PORT: '8317' }),
-  ).toEqual({ authMode: 'oidc', relayPort: 8316, natsAdministrationPort: 8317, port: 8443 });
+  ).toEqual({ authMode: 'oidc', relayPort: 8316, natsAdministrationPort: 8317, port: 8443, host: '127.0.0.1' });
   for (const value of [undefined, '', '0', '8316', '8443', '65536', ' 8317', '8317.0']) {
     expect(() => natsAdministrationPort(value, 8443, relay)).toThrow('TROGONAI_NATS_ADMINISTRATION_PORT');
   }
@@ -109,11 +110,13 @@ it('keeps the NATS Administration port optional until it is configured', () => {
     authMode: 'oidc',
     relayPort: 8316,
     port: 8443,
+    host: '127.0.0.1',
   });
   expect(consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316' })).toEqual({
     authMode: 'oidc',
     relayPort: 8316,
     port: 8443,
+    host: '127.0.0.1',
   });
 });
 
@@ -140,22 +143,22 @@ it('launches the relay with exactly the selected login mode and public origin', 
           ...options,
         },
       }).status;
-    expect(run(origin, '--client-id console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
+    expect(run(origin, '--auth-mode direct-oidc --client-id=console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
     const proxy = {
       TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
       VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
     };
     expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, OIDC_PROXY_AUDIENCE: 'api' }),
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience=api', { ...proxy, OIDC_PROXY_AUDIENCE: 'api' }),
     ).toBe(0);
     expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--client-id console', { ...proxy, OIDC_CLIENT_ID: 'console' }),
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode direct-oidc --client-id=console', { ...proxy, OIDC_CLIENT_ID: 'console' }),
     ).not.toBe(0);
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
-    expect(run(origin, '--client-id console', mixed)).not.toBe(0);
-    expect(run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, ...mixed })).not.toBe(0);
+    expect(run(origin, '--auth-mode direct-oidc --client-id=console', mixed)).not.toBe(0);
+    expect(run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience=api', { ...proxy, ...mixed })).not.toBe(0);
     expect(
-      run(origin, '--client-id console', { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' }),
+      run(origin, '--auth-mode direct-oidc --client-id=console', { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' }),
     ).not.toBe(0);
   } finally {
     rmSync(bin, { recursive: true, force: true });
@@ -190,7 +193,7 @@ it('launches the Console-owned NATS Administration backend when its port and acc
     });
     expect(result.status).toBe(0);
     expect(readFileSync(providerArgs, 'utf8')).toBe(
-      'serve-provider-console --origin https://localhost:9443 --issuer https://identity.example --client-id console --tenant project --provider-oauth /provider-policy --port 8316',
+      'serve-provider-console --origin https://localhost:9443 --issuer https://identity.example --auth-mode direct-oidc --client-id=console --tenant project --provider-oauth /provider-policy --port 8316',
     );
     expect(readFileSync(natsArgs, 'utf8')).toBe(
       'serve-nats-administration --origin https://localhost:9443 --tenant project --relay-port 8316 --port 8443 --access /nats-administration.toml',

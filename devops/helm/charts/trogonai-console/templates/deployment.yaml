@@ -128,6 +128,10 @@ spec:
             - name: console-tls
               mountPath: /var/run/console/tls
               readOnly: true
+            - name: dashboard-config
+              mountPath: /app/dashboard.toml
+              subPath: DASHBOARD_TOML
+              readOnly: true
             - name: temporary
               mountPath: /tmp
               subPath: console
@@ -268,6 +272,12 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       volumes:
+        - name: dashboard-config
+          configMap:
+            name: {{ include "trogonai-console.fullname" . }}
+            items:
+              - key: DASHBOARD_TOML
+                path: DASHBOARD_TOML
         - name: console-tls
           secret:
             secretName: {{ required "console.tls.existingSecret is required: the loopback listener serves HTTPS only" .Values.console.tls.existingSecret | quote }}

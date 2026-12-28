@@ -16,8 +16,8 @@ const plan = {
   models: ['model-one'],
 };
 const button = (name: string) => screen.getByRole('button', { name });
-const login = 'Continue with Keycloak';
-const switchAccount = 'Use a different Keycloak account';
+const login = 'Sign in';
+const switchAccount = 'Use a different account';
 const auth = (ttl = '3600', tag = 'shown-tag') =>
   new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl, 'trogonai-session': tag } });
 const expired = () => new Response(null, { status: 401 });
@@ -54,7 +54,7 @@ function expectKeycloakSignIn({ allowSwitch = false } = {}) {
   expect(form).not.toHaveAttribute('target');
   expect([...new FormData(form)]).toEqual([]);
   expect(primary).not.toHaveAttribute('name');
-  expect(screen.getByText(/active Keycloak session/i)).toBeVisible();
+  expect(screen.getByText(/identity provider may sign you in automatically/i)).toBeVisible();
   expect(screen.queryByText(/password|copy-password|username/i)).toBeNull();
   expect(form.querySelector('input')).toBeNull();
   if (allowSwitch) {
@@ -154,7 +154,7 @@ it('hides accounts immediately on sign-out and only confirms after the Console a
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Retry sign-out'));
   expect(await screen.findByRole('button', { name: login })).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent(/signed out of the Console.*Keycloak/i);
+  expect(screen.getByRole('status')).toHaveTextContent(/signed out of the Console.*identity provider/i);
   expectKeycloakSignIn({ allowSwitch: true });
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/auth/session',

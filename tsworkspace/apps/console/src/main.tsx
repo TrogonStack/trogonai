@@ -89,10 +89,11 @@ function App() {
       const content =
         page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> :
         page === 'nats-administration' ? <NatsAdministrationPage /> : <Console />;
+      if (page === 'nats-administration') return <TrustedProxyCapabilities>{content}</TrustedProxyCapabilities>;
       if (!modules) return content;
       const features = parseDashboardFeatures({ kind: 'DashboardFeatures', spec: { enabled: modules.split(',') } });
       const wrapped = <DashboardCapabilities.Provider value={features}>{content}</DashboardCapabilities.Provider>;
-      return page === 'nats-administration' ? <TrustedProxyCapabilities>{wrapped}</TrustedProxyCapabilities> : wrapped;
+      return wrapped;
     }
     if (signIn === 'required') {
       return (

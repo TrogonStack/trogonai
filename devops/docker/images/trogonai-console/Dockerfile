@@ -13,12 +13,16 @@ WORKDIR /build
 RUN npm install --global --ignore-scripts pnpm@11.5.1
 COPY tsworkspace/package.json tsworkspace/pnpm-lock.yaml tsworkspace/pnpm-workspace.yaml tsworkspace/.npmrc ./
 COPY tsworkspace/apps/console/package.json apps/console/
+COPY tsworkspace/packages/connect-nats/package.json packages/connect-nats/
 COPY tsworkspace/packages/proto/package.json packages/proto/
 RUN --mount=type=cache,id=trogonai-pnpm-store,target=/pnpm/store,sharing=locked \
     pnpm --store-dir=/pnpm/store --filter @trogonai/console... install --frozen-lockfile --ignore-scripts
 COPY tsworkspace/apps/console apps/console
+COPY tsworkspace/packages/connect-nats packages/connect-nats
 COPY tsworkspace/packages/proto packages/proto
+RUN pnpm --filter @trogonstack/connect-nats build
 RUN pnpm --filter @trogonai/console build
+RUN pnpm --filter @trogonai/console deploy --prod --legacy /out/console
 
 # Only the Node runtime itself, for the target platform.
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node
@@ -58,10 +62,7 @@ RUN apt-get update \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-# The server imports only Node built-ins, so it needs no node_modules.
-COPY --from=web /build/apps/console/package.json ./
-COPY --from=web /build/apps/console/dist dist
-COPY --from=web /build/apps/console/src/server src/server
+COPY --from=web /out/console/ ./
 
 ENV NODE_ENV=production
 USER 65532:65532

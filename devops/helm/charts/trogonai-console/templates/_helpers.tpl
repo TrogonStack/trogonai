@@ -62,6 +62,10 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not (regexMatch "^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?$" $url) -}}
 {{- fail "console.publicUrl must be an https origin such as https://console.example.com, with no path or trailing slash" -}}
 {{- end -}}
+{{- $port := regexFind ":[0-9]+$" $url | trimPrefix ":" -}}
+{{- if and $port (or (eq $port "443") (ne (printf "%d" (int $port)) $port) (lt (int $port) 1) (gt (int $port) 65535)) -}}
+{{- fail "console.publicUrl must use a canonical non-default HTTPS port" -}}
+{{- end -}}
 {{- if .Values.ingress.enabled -}}
 {{- $host := regexReplaceAll "^https://([^:]+)(:[0-9]+)?$" $url "${1}" -}}
 {{- if ne $host .Values.ingress.host -}}

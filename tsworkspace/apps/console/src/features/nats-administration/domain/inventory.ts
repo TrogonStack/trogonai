@@ -335,7 +335,12 @@ export function redactedNatsServerAddress(value: string): NatsServerAddress {
 
 export function natsServerAddressSummary(address: NatsServerAddress): string {
   const userInfo = address.userInfo === 'redacted' ? '<redacted>@' : '';
-  const host = address.host.includes(':') ? `[${address.host}]` : address.host;
+  const host =
+    address.host.startsWith('[') && address.host.endsWith(']')
+      ? address.host
+      : address.host.includes(':')
+        ? `[${address.host}]`
+        : address.host;
   const port = address.port === undefined ? '' : `:${address.port}`;
   return `${address.scheme}://${userInfo}${host}${port}`;
 }

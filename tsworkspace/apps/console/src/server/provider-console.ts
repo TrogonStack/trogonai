@@ -507,7 +507,8 @@ export function providerConsole(
       const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
-        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
+        const returnPath = path === '/nats-administration' ? target : path;
+        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + returnPath }).end();
       }
       if (status !== 204) return res.writeHead(status).end();
       if (capabilitiesRequest) {
@@ -565,6 +566,7 @@ export function providerConsole(
       return reportSession(req, res, await session(req));
     }
     if (req.method === 'POST' && target === natsAdministrationPath) {
+      if (!features.has('nats-administration')) return res.writeHead(404).end();
       if (!('natsAdministrationPort' in options) || options.natsAdministrationPort === undefined)
         return res.writeHead(503).end();
       return forward(req, res, options.natsAdministrationPort, proxy ? 'trusted-proxy' : 'oidc');

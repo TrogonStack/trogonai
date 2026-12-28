@@ -115,4 +115,8 @@ describe('NATS Administration inventory contract', () => {
     expect(natsServerAddressSummary(address)).toBe('nats://<redacted>@nats.internal:4222');
     expect(serialized).not.toContain('not-a-real-password');
   });
+
+  it('preserves IPv6 host brackets in server summaries', () => {
+    expect(natsServerAddressSummary(redactedNatsServerAddress('nats://[::1]:4222'))).toBe('nats://[::1]:4222');
+  });
 });
