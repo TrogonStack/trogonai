@@ -1,12 +1,13 @@
 use super::*;
 
 #[test]
-fn opaque_references_reject_unbounded_or_control_input() {
-    assert_eq!(opaque("task", "checkout-1").unwrap(), "checkout-1");
-    assert_eq!(opaque("evidence_ref", "é".repeat(64)).unwrap().len(), 128);
+fn opaque_references_reject_unbounded_or_control_input() -> anyhow::Result<()> {
+    assert_eq!(opaque("task", "checkout-1")?, "checkout-1");
+    assert_eq!(opaque("evidence_ref", "é".repeat(64))?.len(), 128);
     for value in ["", " leading", "trailing ", &"a".repeat(129), "bad\nid"] {
         assert!(opaque("ref", value).is_err());
     }
+    Ok(())
 }
 
 #[test]
@@ -192,7 +193,7 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() {
     assert!(page["offers"][0].get("holder_id").is_none());
     assert!(page["offers"][0].get("fencing_token").is_none());
     assert!(page["offers"][0].get("correlation_id").is_none());
-    assert_eq!(page.as_object().unwrap().len(), 1);
+    assert_eq!(page.as_object().map(Map::len), Some(1));
 }
 
 #[test]

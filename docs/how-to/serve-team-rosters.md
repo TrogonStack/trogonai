@@ -450,10 +450,13 @@ checkout_work claim-next --role reviewer --max-budget 3
 ```
 
 The winner receives the task with its current revision and fencing token.
+A worker that claims nothing receives `{"status":"no_work"}`. This means
+the scan ended without a claim. It can run again when ready.
+
 Each worker requests the full offered budget. A worker skips offers above
 its own limit and tries at most eight eligible candidates. Only a confirmed
 claim conflict allows it to try another candidate. If the outcome is
-uncertain, read the reported task ID with `checkout_work get --task`
+uncertain, read the reported task with `checkout_work get --task "$TASK_ID"`
 before attempting another claim. A claim reserves work without running a
 model turn or completing the task.
 

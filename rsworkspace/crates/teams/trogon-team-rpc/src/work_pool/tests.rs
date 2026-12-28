@@ -69,21 +69,30 @@ impl ScriptedPool {
     }
 
     fn push_claim(&self, outcome: Result<ClaimWorkResponse, PoolFault>) {
-        self.claims.lock().expect("claims").push(outcome);
+        self.claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(outcome);
     }
 
     fn claim_count(&self) -> usize {
-        self.claim_requests.lock().expect("requests").len()
+        self.claim_requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     fn list_count(&self) -> usize {
-        *self.list_calls.lock().expect("list")
+        *self
+            .list_calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn claim_budgets(&self) -> Vec<Option<u64>> {
         self.claim_requests
             .lock()
-            .expect("requests")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|request| request.budget)
             .collect()
@@ -92,7 +101,7 @@ impl ScriptedPool {
     fn claim_task_ids(&self) -> Vec<Option<String>> {
         self.claim_requests
             .lock()
-            .expect("requests")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|request| request.task_id.clone())
             .collect()
@@ -109,13 +118,22 @@ impl WorkPoolRpc for ScriptedPool {
         _project_id: &ProjectId,
         _team_id: &TeamId,
     ) -> Result<Vec<EligibleWork>, PoolFault> {
-        *self.list_calls.lock().expect("list") += 1;
-        self.offers.lock().expect("offers").clone()
+        *self
+            .list_calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        self.offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
-        self.claim_requests.lock().expect("requests").push(request);
-        let mut claims = self.claims.lock().expect("claims");
+        self.claim_requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request);
+        let mut claims = self.claims.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if claims.is_empty() {
             return Err(PoolFault::Failed);
         }
@@ -144,10 +162,10 @@ async fn claims_the_first_matching_offer_with_full_budget() {
     ]);
     pool.push_claim(Ok(claimed("task-a", 3, 7)));
 
-    let result = run(&pool, "builder", 10).await.unwrap();
+    let result = run(&pool, "builder", 10).await;
     assert!(matches!(
         result,
-        Some(work) if work.task_id.as_deref() == Some("task-a")
+        Ok(Some(work)) if work.task_id.as_deref() == Some("task-a")
     ));
     assert_eq!(pool.list_count(), 1);
     assert_eq!(pool.claim_count(), 1);
@@ -160,10 +178,10 @@ async fn skips_offers_above_the_caller_budget_bound() {
     let pool = ScriptedPool::with_offers(vec![offer("too-big", 1, "builder", 11), offer("fits", 2, "builder", 5)]);
     pool.push_claim(Ok(claimed("fits", 3, 5)));
 
-    let result = run(&pool, "builder", 10).await.unwrap();
+    let result = run(&pool, "builder", 10).await;
     assert!(matches!(
         result,
-        Some(work) if work.task_id.as_deref() == Some("fits")
+        Ok(Some(work)) if work.task_id.as_deref() == Some("fits")
     ));
     assert_eq!(pool.claim_task_ids(), vec![Some("fits".into())]);
     assert_eq!(pool.claim_budgets(), vec![Some(5)]);
@@ -175,10 +193,10 @@ async fn moves_to_the_next_candidate_only_after_a_definite_conflict() {
     pool.push_claim(Err(PoolFault::Conflict));
     pool.push_claim(Ok(claimed("second", 3, 2)));
 
-    let result = run(&pool, "builder", 10).await.unwrap();
+    let result = run(&pool, "builder", 10).await;
     assert!(matches!(
         result,
-        Some(work) if work.task_id.as_deref() == Some("second")
+        Ok(Some(work)) if work.task_id.as_deref() == Some("second")
     ));
     assert_eq!(pool.list_count(), 1);
     assert_eq!(pool.claim_task_ids(), vec![Some("first".into()), Some("second".into())]);
@@ -318,7 +336,7 @@ async fn returns_no_work_after_only_conflicts() {
 
 #[tokio::test]
 async fn never_follows_an_inconsistent_success_with_another_claim() {
-    let mut foreign = claimed("first", 2, 3).work.into_option().expect("fixture");
+    let mut foreign = claimed("first", 2, 3).work.into_option().unwrap_or_default();
     foreign.holder_id = Some("other".into());
     for response in [
         claimed("unexpected", 2, 3),

@@ -1,3 +1,5 @@
+mod recovery_tests;
+
 use super::super::denied;
 use super::*;
 use crate::console::constants::{JOB, WORK};

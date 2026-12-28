@@ -48,7 +48,7 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
 }
 
 #[test]
-fn list_discovers_channels_without_requiring_a_channel_id() {
+fn list_discovers_channels_without_requiring_a_channel_id() -> anyhow::Result<()> {
     let shared = [
         "team-channel",
         "--tenant",
@@ -63,10 +63,11 @@ fn list_discovers_channels_without_requiring_a_channel_id() {
         "checkout",
     ];
     let parse = |args: &[&str]| Options::try_parse_from(shared.iter().chain(args));
-    let list = parse(&["list"]).expect("list does not need --channel");
+    let list = parse(&["list"])?;
     assert!(require_channel_unless_list(&list).is_ok());
-    let read = parse(&["read"]).expect("clap accepts optional --channel");
+    let read = parse(&["read"])?;
     assert!(require_channel_unless_list(&read).is_err());
-    let scoped_list = parse(&["--channel", "reviews", "list"]).expect("clap accepts --channel");
+    let scoped_list = parse(&["--channel", "reviews", "list"])?;
     assert!(require_channel_unless_list(&scoped_list).is_err());
+    Ok(())
 }
