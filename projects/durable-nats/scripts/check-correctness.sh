@@ -42,6 +42,7 @@ case "${1:-}" in
         run_tests --test clock_sync_test --test connect_write_nats_read --test origin_authority_test \
             --test object_connect_live_test --test distributed_tracing_test \
             --test shared_partition_live_test --test stream_bootstrap_test \
+            --test replicated_conflict_live_test \
             --test timer_origin_live_test --test pending_live_test \
             --test terminal_outcome_race_test --test fault_intersection_test \
             -- --ignored --test-threads=1

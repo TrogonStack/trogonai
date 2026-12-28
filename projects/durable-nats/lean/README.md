@@ -96,6 +96,18 @@ Compare the [handlers](../src/tasks.rs) and
 [task state-machine tests](../tests/task_state_machine_test.rs) with the
 [retention regressions](../tests/settled_run_retention_test.rs).
 
+### [Conflict](Conflict.lean)
+
+- **Conflict** covers the refusal of one conditional write. Codes 10071 and
+  10164 are conflicts and no other code is, so an unrelated refusal still
+  fails at once. A save that meets only conflicts commits when a write is
+  accepted within its budget, and otherwise ends exhausted. The model reads
+  the code directly, while [Rust](../src/state_blob.rs) finds it in the error's
+  source chain. The [broker test](../tests/replicated_conflict_live_test.rs)
+  covers that lookup. `clear_published` gets its first attempt outside the
+  counted loop, so its budget is one larger. Backoff, reload errors and
+  payload-limit retries are outside the projection.
+
 ### [Clock](Clock.lean)
 
 - **Receipt** uses [DeadlineSamples::now](../src/clock.rs). Let the
