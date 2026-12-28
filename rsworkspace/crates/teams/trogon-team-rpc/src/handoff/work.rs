@@ -26,7 +26,7 @@ use trogon_team_nats::{WorkApi, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::ProjectId;
 
-pub(super) use discovery::list_eligible;
+pub(super) use discovery::{list_eligible, reserved_budget};
 use encode::encode_response;
 use error::rejected;
 use request::{Action, Request};

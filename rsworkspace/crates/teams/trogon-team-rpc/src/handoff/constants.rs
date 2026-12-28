@@ -7,3 +7,6 @@ pub(super) const ACTIVITY_LIMIT: usize = 100;
 pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const MAX_LEASE_MS: u64 = 60 * 60 * 1000;
 pub(super) const WORK_SCAN_LIMIT: usize = 128;
+// A known task can still be claimed beyond the discovery window. Never
+// interpret an incomplete reservation scan as spare capacity.
+pub(super) const RESERVATION_SCAN_LIMIT: usize = 4_096;

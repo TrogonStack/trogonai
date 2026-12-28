@@ -209,11 +209,15 @@ fn offer_for(stream: WorkStreamId, offer: &str, role: &str, caps: &[&str], budge
 }
 
 fn assignment(roles: &[&str], caps: &[&str], capacity: u64, expires_at: u64) -> RoleAssignment {
+    assignment_for("kit", roles, caps, capacity, expires_at)
+}
+
+fn assignment_for(agent_id: &str, roles: &[&str], caps: &[&str], capacity: u64, expires_at: u64) -> RoleAssignment {
     RoleAssignment {
         tenant_id: "tenant".into(),
         project_id: "shop".into(),
         team_id: "checkout".into(),
-        agent_id: "kit".into(),
+        agent_id: agent_id.into(),
         agent_revision: 1,
         roles: roles.iter().map(|role| (*role).into()).collect(),
         capabilities: caps.iter().map(|cap| (*cap).into()).collect(),
@@ -372,5 +376,132 @@ async fn list_eligible_filters_visibility_cross_team_overflow_and_expiry() -> Te
             .collect::<Vec<_>>(),
         ["noise"]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config()?;
+    let api = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    let grant = assignment(&["tester"], &["payments.test"], 20, 1_000);
+
+    assert_eq!(api.reserved_budget(&grant, 100, 8).await?, 0);
+
+    // All roles share one capacity. The grant used for discovery only
+    // includes tester, but the live reviewer claim must still count.
+    for (team, task, caller, role, budget, expiry) in [
+        ("checkout", "held-a", "kit", "tester", 7, 500),
+        ("checkout", "held-b", "kit", "reviewer", 5, 500),
+        ("checkout", "held-sol", "sol", "tester", 9, 500),
+        ("checkout", "expired", "kit", "tester", 4, 100),
+        ("checkout", "done", "kit", "tester", 3, 500),
+        ("checkout", "cancel", "kit", "tester", 2, 500),
+        ("ops", "elsewhere", "kit", "tester", 8, 500),
+        ("ops", "overflow", "kit", "tester", u64::MAX, 500),
+    ] {
+        let stream = work("shop", team, task);
+        let offered = api
+            .offer(offer_for(stream.clone(), task, role, &["payments.test"], budget))
+            .await?;
+        let claimed = api
+            .claim(ClaimWork::new(ClaimWorkParams {
+                stream: stream.clone(),
+                expected_revision: NonZeroU64::new(offered.revision().ok_or("offer")?).ok_or("revision")?,
+                caller: CallerId::new(caller)?,
+                role: RoleId::new(role)?,
+                live_roles: [RoleId::new(role)?].into(),
+                capabilities: [CapabilityId::new("payments.test")?].into(),
+                capacity: Budget::new(20.max(budget)),
+                budget: Budget::new(budget),
+                now: UnixMillis::new(50),
+                expires_at: UnixMillis::new(expiry),
+            }))
+            .await?;
+        let revision = NonZeroU64::new(claimed.revision().ok_or("claim")?).ok_or("revision")?;
+        let fence = claimed.fencing_token().ok_or("fence")?;
+        if task == "done" {
+            api.complete(CompleteWork::new(CompleteWorkParams {
+                stream,
+                expected_revision: revision,
+                fencing_token: fence,
+                caller: CallerId::new(caller)?,
+                result_id: ResultId::new("done")?,
+                correlation: CorrelationId::new("corr")?,
+                evidence: EvidenceRef::new("ev-done")?,
+                now: UnixMillis::new(60),
+            }))
+            .await?;
+        } else if task == "cancel" {
+            api.cancel(CancelWork::claimed(
+                stream,
+                revision,
+                fence,
+                CallerId::new(caller)?,
+                UnixMillis::new(60),
+            ))
+            .await?;
+        }
+    }
+
+    let affordable = work("shop", "checkout", "affordable");
+    let tight = work("shop", "checkout", "tight");
+    api.offer(offer_for(affordable, "o-affordable", "tester", &["payments.test"], 8))
+        .await?;
+    api.offer(offer_for(tight, "o-tight", "tester", &["payments.test"], 9))
+        .await?;
+
+    drop(api);
+    let reopened = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    assert_eq!(reopened.reserved_budget(&grant, 99, 16).await?, 16);
+    assert_eq!(reopened.reserved_budget(&grant, 100, 16).await?, 12);
+    assert_eq!(reopened.reserved_budget(&grant, 500, 16).await?, 0);
+    let overflow = RoleAssignment {
+        team_id: "ops".into(),
+        ..grant.clone()
+    };
+    assert!(matches!(
+        reopened.reserved_budget(&overflow, 100, 16).await,
+        Err(WorkListError::Overflow)
+    ));
+    assert!(matches!(
+        reopened.list_eligible(&overflow, 100, 16).await,
+        Err(WorkListError::Overflow)
+    ));
+    let foreign = RoleAssignment {
+        tenant_id: "other".into(),
+        ..grant.clone()
+    };
+    assert!(matches!(
+        reopened.reserved_budget(&foreign, 100, 16).await,
+        Err(WorkListError::InvalidScope)
+    ));
+
+    let listed = reopened.list_eligible(&grant, 100, 16).await?;
+    let listed_ids: Vec<_> = listed
+        .iter()
+        .map(|view| view.stream.scope().task_id.as_str().to_string())
+        .collect();
+    // Eight units remain. The claim expiring at exactly 100 becomes available again.
+    assert_eq!(listed_ids, ["affordable", "expired"]);
+
+    let reduced = RoleAssignment {
+        roles: vec!["tester".into()],
+        capabilities: vec!["payments.test".into()],
+        claim_capacity: 10,
+        ..grant.clone()
+    };
+    assert_eq!(reopened.reserved_budget(&reduced, 100, 16).await?, 12);
+    assert!(
+        reopened.list_eligible(&reduced, 100, 16).await?.is_empty(),
+        "role/capacity changes still honor live reservations"
+    );
+
+    let other = assignment_for("sol", &["tester"], &["payments.test"], 20, 1_000);
+    assert_eq!(reopened.reserved_budget(&other, 100, 16).await?, 9);
+    assert!(matches!(
+        reopened.reserved_budget(&grant, 100, 4).await,
+        Err(WorkListError::Overflow)
+    ));
     Ok(())
 }

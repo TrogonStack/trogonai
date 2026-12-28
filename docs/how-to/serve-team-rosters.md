@@ -375,10 +375,11 @@ flag off to run channels and private handoffs without role infrastructure.
 1. From the trusted policy owner, call `TeamRolePublisher::assign` with
    the verified Ready plan and a `TrustedTeamRoleGrant`. Set the effective
    roles and capabilities separately. For example, give both Quinn and
-   Remy the role `reviewer`, capability `verify` and a per-claim capacity
-   of 3. Set `expires_at` in Unix milliseconds. Each claim or renewal lasts
-   up to one hour and ends no later than the grant deadline. The publisher writes a
-   version 1 record under
+   Remy the role `reviewer`, capability `verify` and a claim capacity of 3
+   for each Agent across all its active tasks in Checkout. Set `expires_at`
+   in Unix milliseconds. Each claim or renewal lasts up to one hour and
+   ends no later than the grant deadline. The publisher writes a version 1
+   record under
    `<hex tenant>.<hex project>.<hex team>.<hex agent>`.
 1. Keep the returned revision. Use `replace` with the prior grant and
    revision to rotate policy or extend the deadline for the same Agent
@@ -435,10 +436,24 @@ checkout_work claim --task verify-retry --role reviewer --budget 3 \
 
 The list includes unclaimed offers and expired claims that match the
 Agent’s current roles and capabilities. The full offer budget must be
-positive and fit the Agent’s per-claim capacity. A zero-budget offer
-remains accessible by task ID. If the Team has more than 128 task
-histories, including completed tasks, discovery fails instead of returning
-a partial result. Direct reads and claims still work.
+positive and fit the Agent’s remaining capacity. A zero-budget offer
+remains accessible by task ID.
+
+Each active claim reserves its requested budget across all Sessions and
+roles of the same Agent in the Team. For example, when Remy reserves 2 of
+3 units, another task offering 2 disappears from Remy's list. Remy can
+still claim 1 unit by task ID. Quinn's capacity stays unchanged. The host
+checks capacity again at claim time. A renewal keeps the existing
+reservation. Completion, cancellation and expiry release it. Reducing the
+grant below the current total blocks new claims and renewals. A holder
+can still complete an authorized task whose own budget fits the new grant.
+
+Run one active Team host per tenant. It serializes claims and renewals and
+rebuilds reservations from the Work histories after restart. Discovery
+stops above 128 task histories. Direct claims and renewals can inspect up
+to 4,096 histories. Both limits count completed tasks. If the host cannot
+verify all reservations, it refuses the claim or renewal. Direct reads,
+completion and cancellation do not require a Team-wide scan.
 
 The list exposes task ID, revision, role and offer budget. It does not
 reserve a task. Use the revision from the offer when claiming it.
@@ -540,8 +555,13 @@ mise exec -- bazel test --config=ci --strategy=TestRunner=local \
 
 Check for a completion byte count for each role. The round trip checks the
 exact assignment and reply text, two acknowledgments, and no further
-reply. Recovery tests replace the host while Remy is offline and after
-a batch has been prepared. The latter checks that the replacement
+reply. Bazel runs both packaged workers through a signed operator pause
+and resume. It also kills Remy's worker during an unanswered ACP prompt
+and starts a fresh worker after lease expiry. Check for one committed
+reply after recovery. External actions still need their own retry protection.
+
+Recovery tests replace the host while Remy is offline, after inbox intake
+and after a batch has been prepared. The latter checks that the replacement
 connector receives the same content and the old attachment cannot
 acknowledge it. A separate three-Agent scenario uses scripted RPC
 calls to correlate a private request, a shared channel post, a role

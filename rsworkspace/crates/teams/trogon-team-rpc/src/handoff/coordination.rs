@@ -16,6 +16,9 @@ use trogon_team_service::{TeamCaller, TeamOperation, TeamPolicy, TeamServiceErro
 use trogonai_proto::teams::{self as wire, GetTeamRequest, TeamId, TeamScope, TenantId};
 
 pub(super) struct Coordination {
+    // One active host owns this tenant. Serialize increases and extensions
+    // across task streams. Only retained Work events carry reservations.
+    admission: tokio::sync::Mutex<()>,
     roles: ManagedRoleAccess,
     tasks: WorkApi<WorkJetStreamStore>,
     jobs: WorkflowApi<WorkflowJetStreamStore>,
@@ -41,6 +44,7 @@ impl Host {
         );
         let roster = TeamJetStreamStore::open(js, &TeamStoreConfig::new(tenant, capacity)?).await?;
         self.coordination = Some(Coordination {
+            admission: tokio::sync::Mutex::new(()),
             roles,
             tasks,
             jobs,
@@ -200,12 +204,32 @@ impl Host {
             return Err(Error::InvalidInput);
         }
         let binding = self.enrolled_binding(caller).await?;
+        let admission = if matches!(method, "ClaimWork" | "RenewWork") {
+            Some(owner.admission.lock().await)
+        } else {
+            None
+        };
         let grant = owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await?;
         if grant.agent_revision != binding.revision {
             return Err(Error::Denied);
         }
+        let mut effective = grant.clone();
+        if admission.is_some() {
+            let reserved = work::reserved_budget(&owner.tasks, &grant, now_ms()?).await?;
+            let available = grant.claim_capacity.checked_sub(reserved).ok_or(Error::Denied)?;
+            // Renewal keeps the old reservation. Only a new claim spends
+            // additional budget. Completion can release capacity after a cut.
+            if method == "ClaimWork" {
+                effective.claim_capacity = available;
+            }
+            if self.enrolled_binding(caller).await? != binding
+                || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
+            {
+                return Err(Error::Denied);
+            }
+        }
         let now = now_ms()?;
-        let context = work::Context::agent(&grant, &self.project, now)?;
+        let context = work::Context::agent(&effective, &self.project, now)?;
         let reply = if method == "ListEligibleWork" {
             work::list_eligible(&owner.tasks, &grant, now, body).await?
         } else {
