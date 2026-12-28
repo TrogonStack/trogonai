@@ -805,6 +805,7 @@ pub async fn run_with_permission_dispatch(
         responses: Default::default(),
         prompt_cache_key: None,
         tool_errors: Default::default(),
+        tool_descriptions: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,

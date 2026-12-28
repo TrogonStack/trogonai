@@ -1,4 +1,4 @@
-/// The most description text a provider is sent for one tool or one argument.
+/// The default byte limit for a capped tool or argument description.
 pub const DESCRIPTION_MAX_BYTES: usize = 1024;
 
 /// What replaces the tail of a description that did not fit.
