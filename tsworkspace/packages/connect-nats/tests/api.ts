@@ -30,6 +30,7 @@ client.say({ value: 42 });
 // @ts-expect-error A gateway can expose only explicitly selected RPCs.
 registerNatsRoutes(router, [echo], options);
 registerNatsRoutes(router, [echo.method.say], options);
+registerNatsRoutes(router, [duplex.method.say, duplex.method.watch], options);
 
 void registerNatsService(options, echo, {
   say(request) {
