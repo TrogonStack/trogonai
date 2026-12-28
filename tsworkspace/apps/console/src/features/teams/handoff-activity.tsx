@@ -593,6 +593,10 @@ export function HandoffActivityPanel({
           admin
           work={work}
           jobs={jobs}
+          activityEntries={activity.entries.filter(
+            (item) =>
+              !memberIds || (memberIds.includes(item.senderAgentId) && memberIds.includes(item.recipientAgentId)),
+          )}
           onUnauthenticated={onUnauthenticated}
         />
       )}

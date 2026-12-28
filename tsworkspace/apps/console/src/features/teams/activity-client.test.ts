@@ -3,7 +3,44 @@ import { Code } from '@connectrpc/connect';
 import { teamCollaboration } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { activityClient } from './activity-client';
+import { activityClient, eligiblePendingPrivateRequests, opaqueId, type HandoffEntry } from './activity-client';
+
+function privateRequest(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    handoffId: 'msg-private-1',
+    senderAgentId: 'agent:quinn',
+    recipientAgentId: 'agent:remy',
+    status: 'accepted',
+    replyTo: '',
+    revision: 1n,
+    timestampMs: 1_700_000_000_000n,
+    ...overrides,
+  };
+}
+
+it('keeps only opaque pending private requests that are not replies or terminal', () => {
+  expect(opaqueId('msg-1')).toBe(true);
+  expect(opaqueId('')).toBe(false);
+  expect(opaqueId(' spaced')).toBe(false);
+  expect(opaqueId('a'.repeat(129))).toBe(false);
+  expect(opaqueId('bad\nid')).toBe(false);
+  expect(opaqueId('é'.repeat(65))).toBe(false);
+  expect(opaqueId('bad\u007fid')).toBe(false);
+  const eligible = eligiblePendingPrivateRequests([
+    privateRequest({ handoffId: 'invalid token' }),
+    privateRequest({ status: 'revoked' }),
+    privateRequest(),
+    privateRequest({ handoffId: 'reply-1', replyTo: 'msg-private-1', status: 'queued' }),
+    privateRequest({ handoffId: 'cancelled-1', status: 'cancelled' }),
+    privateRequest({ handoffId: 'acked-1', status: 'acknowledged' }),
+    privateRequest({ handoffId: 'expired-1', status: 'expired' }),
+    privateRequest({ handoffId: 'queued-1', status: 'queued' }),
+    privateRequest({ handoffId: 'paused-1', status: 'paused' }),
+    privateRequest({ handoffId: 'prepared-1', status: 'prepared' }),
+    privateRequest({ handoffId: ' invalid', status: 'accepted' }),
+  ]);
+  expect(eligible.map((entry) => entry.handoffId)).toEqual(['msg-private-1', 'queued-1', 'paused-1', 'prepared-1']);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

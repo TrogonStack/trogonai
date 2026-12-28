@@ -3,6 +3,8 @@
 Use this guide to let Project members inspect an existing Team. The hosted
 Console exposes `GetTeam` by default. Administrators create teams and change
 membership through the [NATS service](../adr/0116-team-membership-and-agent-identity.md#serving-a-roster).
+[Team collaboration ownership](../reference/team-collaboration.md) lists
+the JetStream histories and vaults to retain during a host replacement.
 
 ## Prepare the tenant account
 
@@ -571,6 +573,51 @@ claim conflict allows it to try another candidate. If the outcome is
 uncertain, read the reported task with `checkout_work get --task "$TASK_ID"`
 before attempting another claim. A claim reserves work without running a
 model turn or completing the task.
+
+## Complete a role claim with a private reply
+
+Use a dedicated Session when one accepted private assignment is also a
+role task. Keep the ordinary `run` worker stopped on that Session.
+
+1. Send the assignment to the intended reviewer. In **Work offers**, select
+   **Pending private request** to fill **Correlation ID** with the accepted
+   message ID. If the request is outside the activity window, enter its ID.
+   Restrict eligibility to the intended reviewer. A role claim never
+   transfers the private message to another Agent.
+1. As that reviewer, claim the task with `checkout_work claim`. Keep the
+   task ID, revision and fencing token returned by the claim. Give the
+   worker connection the Peer and ACP permissions above plus the
+   `GetWork` and `CompleteWork` publish subjects.
+1. Run one turn on the reviewer's bound Session.
+
+   ```sh
+   team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+     --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+     --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+     run-claimed --acp-prefix "$ACP_PREFIX" --project "$PROJECT_ID" \
+     --team checkout --task "$TASK_ID" --revision "$CLAIM_REVISION" \
+     --fencing-token "$FENCING_TOKEN"
+   ```
+
+1. Refresh the task. The result ID and evidence reference identify the
+   committed reply. The request and reply text remain private. The sender
+   can consume the reply with the ordinary `run` command.
+
+The worker checks the current holder, revision and fence before the turn
+and again before sending the response. It refuses a mixed batch and
+leaves unrelated assignments unacknowledged. If the outcome is uncertain,
+retry with the same claim. A committed reply can finish the task without
+another model call. For completed claims, the host must support the
+original request receipt in `StatusResponse.request_batch`. The worker
+acknowledges only that request and leaves the next assignment queued.
+Upgrade the host before the worker.
+
+Sending the reply, completing the task and acknowledging the assignment
+are separate writes. A cancellation or lease change that races the send
+can leave a reply without a completed task. Inspect both records before
+reassigning. Cancelling work leaves the private assignment in the inbox.
+Keep the ordinary worker stopped until you have reviewed the assignment.
+Tools that change external systems still need their own retry protection.
 
 ## Collect independent reviews
 

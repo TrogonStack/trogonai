@@ -1,6 +1,9 @@
 //! A single consumer for one attached Session. The Peer histories, including
 //! the sender's idempotency index, are the recovery point on reconnect.
 
+mod claimed;
+pub use claimed::{ClaimedAssignment, run_claimed};
+
 use std::{
     num::NonZeroU32,
     sync::atomic::{AtomicBool, Ordering},
@@ -27,69 +30,94 @@ pub async fn run_attached(
     let mut ticks = interval(POLL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let busy = AtomicBool::new(false);
-    let heartbeat = async {
-        let mut heartbeat = interval(HEARTBEAT);
-        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        loop {
-            heartbeat.tick().await;
-            rpc.heartbeat(&peer::HeartbeatRequest {
-                attachment_ref: attachment.clone().into(),
-                delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
-                availability: Some(
-                    if busy.load(Ordering::Relaxed) {
-                        peer::PeerAvailability::PEER_AVAILABILITY_BUSY
-                    } else {
-                        peer::PeerAvailability::PEER_AVAILABILITY_READY
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            })
-            .await
-            .map_err(|_| anyhow!("managed lease lost"))?;
-        }
-    };
     let consume = async {
         let mut remaining = budget.get();
         loop {
             ticks.tick().await;
-            let reply = rpc
-                .prepare_batch(&peer::PrepareBatchRequest {
-                    attachment_ref: attachment.clone().into(),
-                    prompt_id: None,
-                })
-                .await
-                .map_err(|_| anyhow!("managed preparation failed"))?;
-            if reply.content_availability.and_then(|a| a.as_known())
-                == Some(peer::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE)
-            {
-                continue;
-            }
-            let Some(batch) = reply.batch.as_option() else {
-                ensure!(reply.messages.is_empty(), "missing peer batch");
+            let Some(reply) = prepare(rpc, attachment).await? else {
                 continue;
             };
-            PeerContext::render(batch, &reply.messages)?;
+            let Some(batch) = reply.batch.as_option() else {
+                continue;
+            };
             for message in &reply.messages {
                 busy.store(true, Ordering::Relaxed);
                 deliver(rpc, attachment, batch, message, &mut remaining, &mut prompt).await?;
                 busy.store(false, Ordering::Relaxed);
             }
-            rpc.acknowledge_batch(&peer::AcknowledgeBatchRequest {
-                attachment_ref: attachment.clone().into(),
-                batch_id: batch.batch_id.clone(),
-            })
-            .await
-            .map_err(|_| anyhow!("peer acknowledgment unconfirmed"))?;
+            acknowledge(rpc, attachment, batch).await?;
             if remaining == 0 {
                 return Ok(());
             }
         }
     };
     tokio::select! {
-        result = heartbeat => result,
+        result = heartbeat(rpc, attachment, &busy) => result,
         result = consume => result,
     }
+}
+
+// None means a temporary hold. An empty response is an available, idle inbox.
+async fn prepare(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef) -> Result<Option<peer::PrepareBatchResponse>> {
+    let reply = rpc
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: attachment.clone().into(),
+            prompt_id: None,
+        })
+        .await
+        .map_err(|_| anyhow!("managed preparation failed"))?;
+    if reply.content_availability.and_then(|a| a.as_known())
+        == Some(peer::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE)
+    {
+        return Ok(None);
+    }
+    if let Some(batch) = reply.batch.as_option() {
+        PeerContext::render(batch, &reply.messages)?;
+    } else {
+        ensure!(reply.messages.is_empty(), "missing peer batch");
+    }
+    Ok(Some(reply))
+}
+
+async fn heartbeat(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, busy: &AtomicBool) -> Result<()> {
+    let mut heartbeat = interval(HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        heartbeat.tick().await;
+        rpc.heartbeat(&peer::HeartbeatRequest {
+            attachment_ref: attachment.clone().into(),
+            delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+            availability: Some(
+                if busy.load(Ordering::Relaxed) {
+                    peer::PeerAvailability::PEER_AVAILABILITY_BUSY
+                } else {
+                    peer::PeerAvailability::PEER_AVAILABILITY_READY
+                }
+                .into(),
+            ),
+            ..Default::default()
+        })
+        .await
+        .map_err(|_| anyhow!("managed lease lost"))?;
+    }
+}
+
+async fn acknowledge(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, batch: &peer::PeerBatch) -> Result<()> {
+    rpc.acknowledge_batch(&peer::AcknowledgeBatchRequest {
+        attachment_ref: attachment.clone().into(),
+        batch_id: batch.batch_id.clone(),
+    })
+    .await
+    .map_err(|_| anyhow!("peer acknowledgment unconfirmed"))?;
+    Ok(())
+}
+
+fn reply_id(message: &peer::MessageMetadata) -> Result<Option<trogon_peer::MessageId>> {
+    let id = message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("missing committed reply ID"))?;
+    Ok(Some(trogon_peer::MessageId::new(id)?))
 }
 
 async fn deliver(
@@ -99,7 +127,7 @@ async fn deliver(
     message: &peer::PreparedMessage,
     remaining: &mut u32,
     prompt: &mut impl AsyncFnMut(&str, &str) -> Result<String>,
-) -> Result<()> {
+) -> Result<Option<trogon_peer::MessageId>> {
     let metadata = &message.metadata;
     let id = metadata
         .message_id
@@ -126,7 +154,7 @@ async fn deliver(
                         && saved.message.sender_peer_id == attachment.peer_id,
                     "reply key conflict"
                 );
-                return Ok(());
+                return reply_id(&saved.message);
             }
             Err(PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)))
                 if fault.status().code == Code::NOT_FOUND.to_i32() => {}
@@ -148,7 +176,7 @@ async fn deliver(
         .map_err(|_| anyhow!("managed turn did not complete"))?;
     // Deliver responses to the originating Session without starting a reply loop.
     if metadata.reply_to_message_id.is_some() {
-        return Ok(());
+        return Ok(None);
     }
     ensure!(
         !output.trim().is_empty() && output.len() <= MAX_MESSAGE_BYTES,
@@ -170,5 +198,5 @@ async fn deliver(
             && confirmed.message.sender_peer_id == attachment.peer_id,
         "unexpected managed reply"
     );
-    Ok(())
+    reply_id(&confirmed.message)
 }

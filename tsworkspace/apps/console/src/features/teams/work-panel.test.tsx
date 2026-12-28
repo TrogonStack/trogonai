@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import type { HandoffEntry } from './activity-client';
 import type { JobClient, JobPanelDef, JobSnapshot, JobStepDef } from './job-client';
 import type { WorkClient, WorkSnapshot } from './work-client';
 import { TeamWorkPanel, workRefresh } from './work-panel';
@@ -91,12 +92,26 @@ function mockJobs(partial: Partial<JobClient> = {}): JobClient {
   };
 }
 
+function activityEntry(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    handoffId: 'msg-private-1',
+    senderAgentId: 'agent:quinn',
+    recipientAgentId: 'agent:remy',
+    status: 'accepted',
+    replyTo: '',
+    revision: 1n,
+    timestampMs: 1_700_000_000_000n,
+    ...overrides,
+  };
+}
+
 function page({
   work = mockWork(),
   jobs = mockJobs(),
   project = projectId,
   team = teamId,
   admin = true,
+  activityEntries,
   onUnauthenticated = vi.fn(),
 }: {
   work?: WorkClient;
@@ -104,6 +119,7 @@ function page({
   project?: string;
   team?: string;
   admin?: boolean;
+  activityEntries?: readonly HandoffEntry[];
   onUnauthenticated?: () => void;
 } = {}) {
   return (
@@ -114,6 +130,7 @@ function page({
         admin={admin}
         work={work}
         jobs={jobs}
+        activityEntries={activityEntries}
         onUnauthenticated={onUnauthenticated}
       />
     </QueryClientProvider>
@@ -167,6 +184,118 @@ it('hides offer, open and cancel controls for non-admin viewers', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'View job' }));
   await screen.findByRole('list', { name: 'Job steps' });
   expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull();
+});
+
+it('fills correlation from an eligible pending private request without offering or showing private text', async () => {
+  const work = mockWork({
+    getWork: vi.fn(async () =>
+      workSnapshot({ status: 'missing', revision: 0n, offerId: '', roleId: '', correlationId: '', evidenceRef: '' }),
+    ),
+  });
+  const entries = [
+    activityEntry(),
+    activityEntry({
+      handoffId: 'msg-reply',
+      replyTo: 'msg-private-1',
+      status: 'queued',
+      senderAgentId: 'agent:remy',
+      recipientAgentId: 'agent:quinn',
+    }),
+    activityEntry({ handoffId: 'msg-cancelled', status: 'cancelled' }),
+    activityEntry({ handoffId: 'msg-acked', status: 'acknowledged' }),
+    activityEntry({
+      handoffId: 'msg-queued',
+      status: 'queued',
+      senderAgentId: 'agent:ada',
+      recipientAgentId: 'agent:sol',
+    }),
+  ];
+  render(page({ work, activityEntries: entries }));
+  const picker = screen.getByRole('combobox', { name: 'Pending private request' });
+  expect(
+    within(picker).getByRole('option', { name: /agent:quinn → agent:remy · accepted · msg-private-1/ }),
+  ).toBeVisible();
+  expect(within(picker).getByRole('option', { name: /agent:ada → agent:sol · queued · msg-queued/ })).toBeVisible();
+  expect(within(picker).queryByRole('option', { name: /msg-reply/ })).toBeNull();
+  expect(within(picker).queryByRole('option', { name: /msg-cancelled/ })).toBeNull();
+  expect(within(picker).queryByRole('option', { name: /msg-acked/ })).toBeNull();
+  expect(screen.queryByText(/private body|sealed|ciphertext/i)).toBeNull();
+  fireEvent.change(picker, { target: { value: 'msg-private-1' } });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-1');
+  expect(work.offerWork).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Correlation ID'), { target: { value: 'manual-corr' } });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('manual-corr');
+  expect(picker).toHaveValue('');
+  expect(work.offerWork).not.toHaveBeenCalled();
+});
+
+it('clears a selected pending request after it leaves current activity', async () => {
+  const work = mockWork();
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={work}
+        jobs={mockJobs()}
+        activityEntries={[activityEntry()]}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
+    target: { value: 'msg-private-1' },
+  });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-1');
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={work}
+        jobs={mockJobs()}
+        activityEntries={[activityEntry({ handoffId: 'msg-private-1', status: 'acknowledged' })]}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByLabelText('Correlation ID')).toHaveValue(''));
+  expect(screen.queryByRole('combobox', { name: 'Pending private request' })).toBeNull();
+  expect(screen.getByText(/No eligible pending private requests/)).toBeVisible();
+});
+
+it('retains the offer identity when activity changes during an unconfirmed submission', async () => {
+  let fail!: (reason: ConnectError) => void;
+  const result = new Promise<WorkSnapshot>((_, reject) => {
+    fail = reject;
+  });
+  const work = mockWork({
+    offerWork: vi.fn().mockReturnValueOnce(result).mockResolvedValueOnce(workSnapshot()),
+  });
+  const view = render(page({ work, activityEntries: [activityEntry()] }));
+  fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: taskId } });
+  fireEvent.change(screen.getByLabelText('Role ID'), { target: { value: 'tester' } });
+  fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
+    target: { value: 'msg-private-1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
+  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(1));
+  const submitted = vi.mocked(work.offerWork).mock.calls[0][0];
+  view.rerender(page({ work, activityEntries: [] }));
+  expect(screen.getByLabelText('Correlation ID')).toBeDisabled();
+  expect(screen.getByText(/This request left/)).toBeVisible();
+  fail(new ConnectError('temporary', Code.Unavailable));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  expect(screen.getByText('Offer ID ' + submitted.offerId)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Offer work' })).toBeDisabled();
+  view.rerender(page({ work, activityEntries: [activityEntry()] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
+  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(work.offerWork).mock.calls[1][0]).toEqual(submitted);
 });
 
 it('offers work with a stable offer id across retries and structured capabilities', async () => {

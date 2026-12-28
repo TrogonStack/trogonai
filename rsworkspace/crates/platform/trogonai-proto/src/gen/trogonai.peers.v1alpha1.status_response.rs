@@ -31,6 +31,17 @@ pub struct StatusResponse {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// For a managed reply, the caller's single-request presentation. A retry
+    /// can acknowledge that presentation without preparing the next assignment.
+    /// Omitted for ordinary lookups and multi-message batches.
+    ///
+    /// Field 4: `request_batch`
+    #[serde(
+        rename = "requestBatch",
+        alias = "request_batch",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub request_batch: ::buffa::MessageField<PeerBatch, ::buffa::Inline<PeerBatch>>,
 }
 impl ::core::fmt::Debug for StatusResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -38,6 +49,7 @@ impl ::core::fmt::Debug for StatusResponse {
             .field("message", &self.message)
             .field("status", &self.status)
             .field("observed_at", &self.observed_at)
+            .field("request_batch", &self.request_batch)
             .finish()
     }
 }
@@ -99,6 +111,14 @@ impl ::buffa::Message for StatusResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.request_batch.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.request_batch.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -126,6 +146,14 @@ impl ::buffa::Message for StatusResponse {
                 buf,
             );
             self.observed_at.write_to(__cache, buf);
+        }
+        if self.request_batch.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.request_batch.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -170,6 +198,17 @@ impl ::buffa::Message for StatusResponse {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.request_batch.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -180,6 +219,7 @@ impl ::buffa::Message for StatusResponse {
         self.message = ::buffa::MessageField::none();
         self.status = ::core::option::Option::None;
         self.observed_at = ::buffa::MessageField::none();
+        self.request_batch = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StatusResponse {

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BriefcaseIcon, ClipboardListIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { NativeSelect } from '@/components/field';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
+import { eligiblePendingPrivateRequests, type HandoffEntry } from './activity-client';
 import type { JobClient, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
 import { dependencyLabel, PlanDependencyEdges, prerequisiteChoices, removePlanNode } from './job-plan-dependencies';
 import { WorkClaimLease } from './work-claim-lease';
@@ -97,6 +99,7 @@ export function TeamWorkPanel(props: {
   admin: boolean;
   work: WorkClient;
   jobs: JobClient;
+  activityEntries?: readonly HandoffEntry[];
   onUnauthenticated: () => void;
 }) {
   return <WorkPanelView key={JSON.stringify([props.project, props.teamId])} {...props} />;
@@ -108,6 +111,7 @@ function WorkPanelView({
   admin,
   work,
   jobs,
+  activityEntries = [],
   onUnauthenticated,
 }: {
   project: string;
@@ -115,6 +119,7 @@ function WorkPanelView({
   admin: boolean;
   work: WorkClient;
   jobs: JobClient;
+  activityEntries?: readonly HandoffEntry[];
   onUnauthenticated: () => void;
 }) {
   const queries = useQueryClient();
@@ -156,6 +161,7 @@ function WorkPanelView({
         teamId={teamId}
         admin={admin}
         client={work}
+        activityEntries={activityEntries}
         onDenied={() => setDenied(true)}
         onAuthFailure={onAuthFailure}
       />
@@ -171,11 +177,16 @@ function WorkPanelView({
   );
 }
 
+function correlationChoiceLabel(entry: HandoffEntry) {
+  return `${entry.senderAgentId} → ${entry.recipientAgentId} · ${entry.status} · ${entry.handoffId}`;
+}
+
 function WorkSection({
   project,
   teamId,
   admin,
   client,
+  activityEntries,
   onDenied,
   onAuthFailure,
 }: {
@@ -183,6 +194,7 @@ function WorkSection({
   teamId: string;
   admin: boolean;
   client: WorkClient;
+  activityEntries: readonly HandoffEntry[];
   onDenied: () => void;
   onAuthFailure: (code: Code) => boolean;
 }) {
@@ -192,6 +204,7 @@ function WorkSection({
   const [reviewing, setReviewing] = useState(false);
   const [roleId, setRoleId] = useState('');
   const [correlationId, setCorrelationId] = useState('');
+  const [selectedHandoffId, setSelectedHandoffId] = useState('');
   const [evidenceRef, setEvidenceRef] = useState('');
   const [budgetText, setBudgetText] = useState('');
   const [capabilityDraft, setCapabilityDraft] = useState('');
@@ -199,6 +212,7 @@ function WorkSection({
   const [offerPending, setOfferPending] = useState<{ offerId: string }>();
   const [cancelOpen, setCancelOpen] = useState(false);
   const key = useMemo(() => workKey(project, teamId, taskId), [project, teamId, taskId]);
+  const eligibleRequests = useMemo(() => eligiblePendingPrivateRequests(activityEntries), [activityEntries]);
   const active = !!taskId;
 
   const query = useQuery({
@@ -274,6 +288,15 @@ function WorkSection({
     setOfferPending(undefined);
   };
 
+  const staleSelection =
+    !!selectedHandoffId && !eligibleRequests.some((entry) => entry.handoffId === selectedHandoffId);
+  useEffect(() => {
+    // Keep the submitted offer identity across refreshes and unknown outcomes.
+    if (!staleSelection || offerPending) return;
+    setSelectedHandoffId('');
+    setCorrelationId('');
+  }, [staleSelection, offerPending]);
+
   const snapshot = error || reviewing || !taskId ? undefined : query.data;
   const loading = active && (query.isPending || reviewing);
   const budget = parseBudget(budgetText);
@@ -281,6 +304,7 @@ function WorkSection({
     admin &&
     !!draftTaskId.trim() &&
     !!roleId.trim() &&
+    !staleSelection &&
     !!correlationId.trim() &&
     !!evidenceRef.trim() &&
     budget !== undefined;
@@ -338,7 +362,7 @@ function WorkSection({
             className="grid gap-3 rounded-md border p-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!canOffer || budget === undefined) return;
+              if (busy || !canOffer || budget === undefined) return;
               const nextTaskId = draftTaskId.trim();
               const stable = offerPending ?? { offerId: crypto.randomUUID() };
               setOfferPending(stable);
@@ -361,43 +385,74 @@ function WorkSection({
                   ? 'Enter a whole number for the budget.'
                   : 'Agents can discover this offer when their role and capabilities match and the full budget fits their remaining capacity.'}
             </p>
-            <div className="flex flex-wrap gap-3">
-              <Field
-                label="Role ID"
-                value={roleId}
-                disabled={busy}
-                onChange={(value) => {
-                  resetOfferDraft();
-                  setRoleId(value);
-                }}
-              />
-              <Field
-                label="Correlation ID"
-                value={correlationId}
-                disabled={busy}
-                onChange={(value) => {
-                  resetOfferDraft();
-                  setCorrelationId(value);
-                }}
-              />
-              <Field
-                label="Evidence reference"
-                value={evidenceRef}
-                disabled={busy}
-                onChange={(value) => {
-                  resetOfferDraft();
-                  setEvidenceRef(value);
-                }}
-              />
-              <Field
-                label="Budget"
-                value={budgetText}
-                disabled={busy}
-                onChange={(value) => {
-                  resetOfferDraft();
-                  setBudgetText(value);
-                }}
-              />
+            <div className="grid gap-3">
+              {staleSelection && offerPending ? (
+                <p role="status">This request left the pending list. Verify the offer by task ID before changing it.</p>
+              ) : eligibleRequests.length ? (
+                <Label className="grid min-w-[16rem] gap-2 text-sm">
+                  Pending private request
+                  <NativeSelect
+                    label="Pending private request"
+                    value={selectedHandoffId}
+                    disabled={busy}
+                    options={[
+                      { value: '', label: 'Enter correlation ID manually' },
+                      ...eligibleRequests.map((entry) => ({
+                        value: entry.handoffId,
+                        label: correlationChoiceLabel(entry),
+                      })),
+                    ]}
+                    onChange={(value) => {
+                      resetOfferDraft();
+                      setSelectedHandoffId(value);
+                      setCorrelationId(value);
+                    }}
+                  />
+                </Label>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  No eligible pending private requests in current activity. Enter an opaque correlation ID manually.
+                </p>
+              )}
+              <div className="flex flex-wrap gap-3">
+                <Field
+                  label="Role ID"
+                  value={roleId}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOfferDraft();
+                    setRoleId(value);
+                  }}
+                />
+                <Field
+                  label="Correlation ID"
+                  value={correlationId}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOfferDraft();
+                    setCorrelationId(value);
+                    setSelectedHandoffId((current) => (current && current !== value ? '' : current));
+                  }}
+                />
+                <Field
+                  label="Evidence reference"
+                  value={evidenceRef}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOfferDraft();
+                    setEvidenceRef(value);
+                  }}
+                />
+                <Field
+                  label="Budget"
+                  value={budgetText}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOfferDraft();
+                    setBudgetText(value);
+                  }}
+                />
+              </div>
             </div>
             <div className="grid gap-2">
               <div className="flex flex-wrap items-end gap-3">

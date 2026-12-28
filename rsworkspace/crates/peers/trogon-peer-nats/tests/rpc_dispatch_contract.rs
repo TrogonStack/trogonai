@@ -224,6 +224,7 @@ fn status_response() -> proto::StatusResponse {
         message: metadata("queried_status_key", 0x22, 0xb2),
         status: Some(proto::MessageStatus::MESSAGE_STATUS_INTAKE_RECORDED.into()),
         observed_at: at(1_700_000_003),
+        request_batch: Default::default(),
     }
 }
 

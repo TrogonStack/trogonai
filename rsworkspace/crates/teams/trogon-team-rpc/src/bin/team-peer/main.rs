@@ -11,8 +11,9 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
     PeerTenant,
 };
-use trogon_team_rpc::{AcpTurn, authenticated_worker, run_attached};
+use trogon_team_rpc::{AcpTurn, ClaimedAssignment, WorkRpcClient, authenticated_worker, run_attached, run_claimed};
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, SendRequest};
+use trogonai_proto::teams::{GetWorkRequest, ProjectId, TeamId};
 use uuid::Uuid;
 
 /// Connect a managed Agent to its existing ACP Session and process private assignments.
@@ -56,6 +57,21 @@ enum Operation {
         /// Maximum number of autonomous ACP turns in this worker invocation.
         #[arg(long, default_value = "32")]
         max_turns: std::num::NonZeroU32,
+    },
+    /// Complete a specific role claim with the reply to its private request.
+    RunClaimed {
+        #[arg(long)]
+        acp_prefix: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        team: String,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        revision: std::num::NonZeroU64,
+        #[arg(long)]
+        fencing_token: std::num::NonZeroU64,
     },
     /// Print eligible Peer identities, Agent labels and live availability as JSON.
     Discover {
@@ -101,6 +117,7 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
 async fn execute(
     rpc: &PeerRpcClient,
     client: async_nats::Client,
+    config: PeerRequesterConfig,
     reference: &AttachmentRef,
     session: &str,
     operation: Operation,
@@ -136,6 +153,30 @@ async fn execute(
             })
             .await?;
         }
+        Operation::RunClaimed {
+            acp_prefix,
+            project,
+            team,
+            task,
+            revision,
+            fencing_token,
+        } => {
+            let work = WorkRpcClient::new(client.clone(), config);
+            let claim = ClaimedAssignment {
+                task: GetWorkRequest {
+                    project_id: ProjectId { value: project }.into(),
+                    team_id: TeamId { value: Some(team) }.into(),
+                    task_id: Some(task),
+                },
+                revision,
+                fencing_token,
+            };
+            run_claimed(rpc, reference, &work, &claim, async |id, frame| {
+                let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
+                turn.prompt(id, frame).await
+            })
+            .await?;
+        }
         Operation::Discover { page_size, page_token } => {
             let document = discover::discover(rpc, reference, page_size, page_token).await?;
             writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
@@ -165,7 +206,7 @@ async fn main() -> Result<()> {
     );
     let client = authenticated_worker(&config).await?;
     let rpc = PeerRpcClient::new(
-        PeerRequester::new(client.clone(), config),
+        PeerRequester::new(client.clone(), config.clone()),
         grpc_nats_micro::ContentType::Protobuf,
     );
     let enrollment = rpc
@@ -184,7 +225,7 @@ async fn main() -> Result<()> {
         .as_option()
         .ok_or_else(|| anyhow!("missing attachment"))?;
     let outcome = tokio::select! {
-        outcome = execute(&rpc, client.clone(), reference, &options.session, options.operation, assignment) => outcome,
+        outcome = execute(&rpc, client.clone(), config, reference, &options.session, options.operation, assignment) => outcome,
         signal = tokio::signal::ctrl_c() => signal.map_err(Into::into),
     };
     let detach = rpc

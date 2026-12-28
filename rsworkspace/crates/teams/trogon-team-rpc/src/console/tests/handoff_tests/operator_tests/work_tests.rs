@@ -1,10 +1,15 @@
 mod capacity_tests;
+mod claimed_cancel_tests;
+mod claimed_fixture;
+mod claimed_peer_tests;
+mod claimed_recovery_tests;
 mod hybrid_tests;
 mod packaged_job_tests;
 mod packaged_tests;
 mod pipeline_tests;
 mod recovery_tests;
 mod review_panel_tests;
+mod revocation_tests;
 
 use super::super::denied;
 use super::*;

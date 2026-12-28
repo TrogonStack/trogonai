@@ -1,0 +1,134 @@
+# Team collaboration ownership
+
+Use this reference when replacing a Team host or investigating an
+uncertain write. See [Serve Team rosters](../how-to/serve-team-rosters.md)
+for the commands and [ADR 0116](../adr/0116-team-membership-and-agent-identity.md)
+for membership policy.
+
+JetStream holds the authoritative event histories. A command loads the
+history for its scope, applies the owning Decider and appends events at
+the expected position. A broker reply can be lost after a successful
+append. A snapshot alone cannot establish access. Do not truncate
+history to free capacity.
+
+`<hex-tenant>` below means lowercase hex over the UTF-8 bytes of the
+tenant ID. Peer and vault bucket names use the tenant string as a NATS
+token instead.
+
+## Authoritative Decider streams
+
+| Concern | Stream | Snapshot bucket | Replay ceiling | Owns |
+| --- | --- | --- | --- | --- |
+| Membership | `TEAM_<hex-tenant>` | `TEAM_SNAPSHOTS_<hex-tenant>` | Replay 16,384 events. Last accepted edit may reach revision 16,385 | Empty Team creation and ordered Agent member add or remove. Logical Team revision is distinct from store position. |
+| Managed peer | `PEER_<tenant>` | `PEER_SNAPSHOTS_<tenant>` | 4,096 events per Peer | Enrollment, attachment lease, heartbeats, durable inbox, batch preparation, acknowledgments and receipts. Heartbeats consume history. |
+| Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 events per channel | Create, archive, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
+| Work claim | `TEAM_WORK_<hex-tenant>` | `TEAM_WORK_SNAPSHOTS_<hex-tenant>` | 16,384 events per task | Offer, claim, renew, complete and cancel. Fencing token and claim deadline live here. |
+| Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
+| Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
+| Human handoff control | `HANDOFF_CONTROL_<hex-tenant>` | `HANDOFF_CONTROL_SNAPSHOTS_<hex-tenant>` | 4,096 decisions per handoff | Pause, resume and cancel of a pending private delivery, with administrator, reason and handoff revision. Newest-first pages return 20 decisions. |
+
+Each Team, channel, task, job, Peer and handoff keeps its own subject
+within the tenant stream. Equal IDs in different Project or Team scopes
+resolve to independent histories.
+
+## Encrypted content
+
+| Store | Bucket | Role |
+| --- | --- | --- |
+| Peer vault | `PEER_VAULT_<tenant>` | Sealed private message bodies. The Peer stream stores claim-check references and delivery evidence. |
+| Channel vault | `CHANNEL_VAULT_<tenant>` | Sealed channel post bodies, at most 2,048 UTF-8 bytes of plaintext per post. |
+
+Both vaults derive keys from the same 32-byte
+`TROGONAI_PEER_VAULT_KEY_HEX` master. Losing the key leaves retained
+ciphertext unreadable. Migrate sealed values before changing the key.
+
+## Identity and policy sources
+
+| Store | Writer | Host use |
+| --- | --- | --- |
+| `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
+| `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
+| `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
+| `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
+| Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
+
+Retain delete markers on Session and role keys while corresponding Peer
+or Work history can still exist. A delayed write must not recreate a
+revoked binding.
+
+## Rebuildable views and transport
+
+The host derives views from retained histories and live authority. A
+connection carries requests and replies without owning business state.
+
+| View | Source | Limits and recovery |
+| --- | --- | --- |
+| Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds) | Lease expiry, detach, host that cannot read Peer history |
+| Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
+| Eligible work list | Live role grant folded with Work histories. Discovery scans at most 128 tasks | Above the discovery limit, use a known task ID |
+| Channel directory | Channel histories for one Project and Team. Fails closed above 128 channels | Known channel IDs remain readable by direct request |
+| Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
+| Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |
+
+Presence never authorizes a send, claim or membership change. A Peer
+receipt records inbox delivery. An ACP turn records Session work.
+Neither completes a Work task or Job step.
+
+## Outage and restore
+
+Replace one Team host against the same JetStream account and vault key.
+Stop the previous host first. This deployment serializes batch
+preparation with operator decisions inside that process. Concurrent
+active hosts for one account are unsupported without a shared ordering
+boundary.
+
+| After restore | Expected |
+| --- | --- |
+| Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
+| Pending private deliveries not yet prepared | Paused requests remain paused. Active requests can resume delivery |
+| Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
+| Encrypted bodies | Readable only with the original vault key |
+| Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
+| Role and Session bindings | As published in `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Host revalidates membership, placement and lifecycle |
+
+If a write times out, read the owned resource before retrying. An
+accepted Team creation returns `ALREADY_EXISTS` on exact retry. An edit with a
+stale revision returns `ABORTED` when admission still succeeds. Never
+advance the caller's revision automatically. After a crash between an
+external effect and reply acceptance, the worker may repeat the effect;
+protect tools with their own idempotency.
+
+## Current limits
+
+| Limit | Value |
+| --- | --- |
+| Membership history | Replay up to 16,384 events. Last accepted edit may reach revision 16,385. Further edits fail, including removals |
+| Work and job history | 16,384 events. Further writes fail, including cancellation |
+| Peer, channel, route and handoff-control history | 4,096 events |
+| Retained Peer histories per host | 128 |
+| Channel discovery per Team | 128. Overflow returns no partial list |
+| Work discovery scan | 128 tasks. Reservation and capacity scan 4,096 |
+| Claim-next candidates per scan | 8 |
+| Private or channel post size | 2,048 UTF-8 bytes |
+| Work or job opaque IDs and evidence refs | 128 bytes, no control characters or surrounding whitespace |
+| Job plan | 64 steps and panels combined. 128 reviewer slots across panels |
+| Claim lease | At most one hour, and never past the role grant deadline |
+| Activity page | 100 handoffs. Operator decision pages of 20 |
+| Storage budget | Per resource `--max-bytes`. Full streams reject new writes and keep retained history |
+
+## Deployment requirements
+
+Run one active Team host per tenant account. Configure an external
+hierarchy publisher, separate worker and host broker grants, and a
+durable vault key in the tenant secret manager. The Project membership
+service and Agent registry remain separate authorities.
+
+A waiting worker can compete for a role claim. It still needs access to
+the original private assignment. A claim does not transfer that message.
+The [claimed worker](../how-to/serve-team-rosters.md#complete-a-role-claim-with-a-private-reply)
+writes the reply, completes the task and acknowledges the assignment
+separately. Retry the same claim after a lost reply. The worker checks
+the committed reply ID before recovering a missing acknowledgment.
+
+The local Checkout dashboard preview uses sample data. Use the hosted
+Console to inspect the tenant's live histories.
