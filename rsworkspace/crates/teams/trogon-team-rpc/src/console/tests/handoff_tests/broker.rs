@@ -42,7 +42,7 @@ impl Broker {
         Self::start_with(&["quinn", "remy"], Some("remy")).await
     }
 
-    async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
+    pub(super) async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
         let service = KeyPair::new_user();
         let agents: Vec<_> = names
             .iter()

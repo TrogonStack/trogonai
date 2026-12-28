@@ -108,6 +108,9 @@ protect tools with their own idempotency.
 | Work and job history | 16,384 events. Further writes fail, including cancellation |
 | Peer, channel, route and handoff-control history | 4,096 events |
 | Retained Peer histories per host | 128 |
+| Private sends per Peer | 10 accepted messages per rolling minute. Up to 16 unsettled messages or 32,768 bytes |
+| Pending private inbox per Peer | 64 messages or 131,072 bytes. Prepared batches still count until acknowledged |
+| Peer reconciliation | Every two seconds, up to 16 unsettled messages per sender per pass. A slow pass skips missed ticks |
 | Channel discovery per Team | 4,096 channel IDs. Set `page_size` from 1 to 128. Unpaged requests fail above 128 channels |
 | Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 matching offers |
 | Claim-next candidates per scan | 8 |
@@ -117,6 +120,13 @@ protect tools with their own idempotency.
 | Claim lease | At most one hour, and never past the role grant deadline |
 | Activity page | 100 handoffs. Operator decision pages of 20 |
 | Storage budget | Per resource `--max-bytes`. Full streams reject new writes and keep retained history |
+
+When an inbox fills, the sender can see `accepted` while the recipient
+has no copy yet. The host keeps trying other recipients, including those
+with messages from the same sender. After an acknowledgment frees space,
+the next pass can record the deferred message in the inbox. A replacement
+host recovers the same message ID from the sender’s history. Use the
+original key to check status. Sending with a new key creates another request.
 
 ## Deployment requirements
 
