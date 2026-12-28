@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type {
   ActivityClient,
   AutomaticWorkStatus,
+  HandoffActivity,
   HandoffDecision,
   HandoffEntry,
   HandoffHistory,
@@ -1915,4 +1916,246 @@ it('shows the pinned Agent before a first handoff and removes presence on access
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
   expect(screen.queryByRole('list', { name: 'Agent presence' })).toBeNull();
   expect(screen.queryByText('remy')).toBeNull();
+});
+
+it('loads the latest page with three GetActivity arguments and replaces rows when paging older', async () => {
+  const newest = entry({ handoffId: 'msg-newest', timestampMs: 1_700_000_000_200n });
+  const older = entry({ handoffId: 'msg-older', timestampMs: 1_700_000_000_100n });
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-newest') {
+        return { agents: [], entries: [older], canControl: true, canManageWork: false };
+      }
+      return {
+        agents: [],
+        entries: [newest],
+        canControl: true,
+        canManageWork: false,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+  });
+  render(panel({ client }));
+  expect(await screen.findByText('msg-newest')).toBeVisible();
+  expect(screen.queryByText('msg-older')).toBeNull();
+  expect(client.getActivity).toHaveBeenCalledExactlyOnceWith(projectId, teamId, expect.any(AbortSignal));
+  expect(vi.mocked(client.getActivity).mock.calls[0]).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  expect(screen.queryByText('msg-newest')).toBeNull();
+  await waitFor(() =>
+    expect(client.getActivity).toHaveBeenCalledWith(projectId, teamId, expect.any(AbortSignal), 'msg-newest'),
+  );
+  expect(screen.getByRole('button', { name: 'Latest handoffs' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Older handoffs' })).toBeNull();
+});
+
+it('returns to the latest page after a missing exclusive cursor and keeps three-arg reads there', async () => {
+  const newest = entry({ handoffId: 'msg-newest' });
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-gone') throw new ConnectError('cursor gone', Code.NotFound);
+      if (before === 'msg-newest') {
+        return {
+          agents: [],
+          entries: [entry({ handoffId: 'msg-older' })],
+          canControl: false,
+          canManageWork: false,
+          nextBeforeHandoffId: 'msg-gone',
+        };
+      }
+      return {
+        agents: [],
+        entries: [newest],
+        canControl: false,
+        canManageWork: false,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+  });
+  render(panel({ client }));
+  await screen.findByText('msg-newest');
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('This page is no longer available.');
+  expect(screen.queryByText('msg-older')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Latest handoffs' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Latest handoffs' }));
+  expect(await screen.findByText('msg-newest')).toBeVisible();
+  const latestCalls = vi.mocked(client.getActivity).mock.calls.filter((call) => call.length === 3);
+  expect(latestCalls.length).toBeGreaterThan(0);
+  expect(latestCalls.at(-1)).toEqual([projectId, teamId, expect.any(AbortSignal)]);
+});
+
+it('clears history, dialogs and Work details while paging older or back to latest', async () => {
+  const newest = {
+    ...entry({ handoffId: 'msg-newest', replyTo: '', status: 'queued' }),
+    automaticTaskId,
+    requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+  };
+  const older = retirementReady({ handoffId: 'msg-retire' });
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-newest') {
+        return { agents: [], entries: [older], canControl: true, canManageWork: true };
+      }
+      return {
+        agents: [],
+        entries: [newest],
+        canControl: true,
+        canManageWork: true,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+    getHandoffHistory: vi.fn(async () => historyPage({ decisions: [decision({ reason: 'Hold newest' })] })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByText('Hold newest')).toBeVisible();
+  fireEvent.click(within(list).getByRole('button', { name: 'Inspect work' }));
+  expect(await screen.findByRole('textbox', { name: 'Task ID' })).toHaveValue(automaticTaskId);
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-retire')).toBeVisible();
+  expect(screen.queryByText('msg-newest')).toBeNull();
+  expect(screen.queryByText('Hold newest')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByDisplayValue(automaticTaskId)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Retire' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  // The modal hides the page chrome from the accessibility tree while open.
+  fireEvent.click(screen.getByRole('button', { name: 'Latest handoffs', hidden: true }));
+  expect(await screen.findByText('msg-newest')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('msg-retire')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+});
+
+it('retires an exhausted handoff from an older page and refreshes that cursor page', async () => {
+  const retired = retirementReady({ handoffId: 'msg-retire', status: 'retired', revision: 9007199254740994n });
+  let olderPage: HandoffActivity = {
+    agents: [],
+    canControl: true,
+    canManageWork: false,
+    entries: [retirementReady({ handoffId: 'msg-retire' })],
+  };
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-newest') return olderPage;
+      return {
+        agents: [],
+        entries: [entry({ handoffId: 'msg-newest' })],
+        canControl: true,
+        canManageWork: false,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+    controlHandoff: vi.fn(async () => {
+      olderPage = { agents: [], canControl: true, canManageWork: false, entries: [retired] };
+      return retired;
+    }),
+  });
+  render(panel({ client }));
+  await screen.findByText('msg-newest');
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  await screen.findByRole('button', { name: 'Retire' });
+  fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Release blocked inbox' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm retire' }));
+  await waitFor(() =>
+    expect(client.controlHandoff).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffId: 'msg-retire', action: 'retire' }),
+    ),
+  );
+  expect(await screen.findByLabelText('Retired handoff')).toHaveTextContent('Retired');
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+  expect(vi.mocked(client.getActivity).mock.calls.some((call) => call[3] === 'msg-newest' && call.length === 4)).toBe(
+    true,
+  );
+});
+
+it('resets the activity cursor when the team changes and clears selection on a hidden tab', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-newest') {
+        return {
+          agents: [],
+          entries: [entry({ handoffId: 'msg-older' })],
+          canControl: false,
+          canManageWork: false,
+        };
+      }
+      return {
+        agents: [],
+        entries: [entry({ handoffId: 'msg-newest' })],
+        canControl: false,
+        canManageWork: false,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+    getHandoffHistory: vi.fn(async () => historyPage({ decisions: [decision({ reason: 'Scoped pause' })] })),
+  });
+  const view = render(panel({ client, team: 'team-a' }));
+  await screen.findByText('msg-newest');
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByRole('list', { name: 'Handoff decision history' })).toBeVisible();
+  expect(screen.getByText('Scoped pause')).toBeVisible();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(screen.queryByText('Scoped pause')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  view.rerender(panel({ client, team: 'team-b' }));
+  expect(await screen.findByText('msg-newest')).toBeVisible();
+  expect(screen.queryByText('msg-older')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Older handoffs' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Latest handoffs' })).toBeNull();
+  const newTeamReads = vi.mocked(client.getActivity).mock.calls.filter((call) => call[1] === 'team-b');
+  expect(newTeamReads).toEqual([[projectId, 'team-b', expect.any(AbortSignal)]]);
+});
+
+it('keeps polling the exclusive cursor page while it stays visible', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-newest') {
+        return {
+          agents: [],
+          entries: [entry({ handoffId: 'msg-older' })],
+          canControl: false,
+          canManageWork: false,
+        };
+      }
+      return {
+        agents: [],
+        entries: [entry({ handoffId: 'msg-newest' })],
+        canControl: false,
+        canManageWork: false,
+        nextBeforeHandoffId: 'msg-newest',
+      };
+    }),
+  });
+  render(panel({ client }));
+  await screen.findByText('msg-newest');
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  const beforePoll = vi.mocked(client.getActivity).mock.calls.filter((call) => call[3] === 'msg-newest').length;
+  await waitFor(
+    () =>
+      expect(
+        vi.mocked(client.getActivity).mock.calls.filter((call) => call[3] === 'msg-newest').length,
+      ).toBeGreaterThan(beforePoll),
+    { timeout: pollMs * 8 },
+  );
+  expect(screen.getByText('msg-older')).toBeVisible();
+  expect(screen.queryByText('msg-newest')).toBeNull();
 });

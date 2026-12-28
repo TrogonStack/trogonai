@@ -1,7 +1,8 @@
 mod forwards;
+mod page;
 mod retirement;
 
-use std::cmp::Reverse;
+use page::{Page, Selection};
 use std::collections::BTreeSet;
 
 use trogon_team_nats::{ControlCommand, ControlError};
@@ -17,7 +18,6 @@ use trogonai_proto::{
 
 use super::{
     Host,
-    constants::ACTIVITY_LIMIT,
     directory::{Directory, Member},
 };
 
@@ -54,45 +54,18 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
 }
 
 impl Host {
-    async fn entries(&self, team: &str, selected: Option<&str>) -> Result<Vec<HandoffActivity>, Error> {
-        let directory = self.directory(Some(team)).await?;
-        self.directory_entries(team, selected, &directory).await
+    async fn handoff(&self, team: &str, id: &str, directory: &Directory) -> Result<HandoffActivity, Error> {
+        let mut page = self.directory_entries(team, Selection::One(id), directory).await?;
+        page.entries.pop().ok_or(Error::NotFound)
     }
 
     async fn directory_entries(
         &self,
         team: &str,
-        selected: Option<&str>,
+        selection: Selection<'_>,
         directory: &Directory,
-    ) -> Result<Vec<HandoffActivity>, Error> {
-        let mut entries = Vec::new();
-        for sender in &directory.0 {
-            for entry in &sender.history.state().outbox {
-                if selected.is_some() && entry.message.message_id.as_deref() != selected {
-                    continue;
-                }
-                let id = entry
-                    .message
-                    .recipient_peer_id
-                    .as_deref()
-                    .ok_or(Error::InvalidHistory)?;
-                let Some(recipient) = directory.target(id) else {
-                    continue;
-                };
-                if recipient.binding.collaboration != sender.binding.collaboration {
-                    return Err(Error::InvalidHistory);
-                }
-                entries.push(forwards::Row {
-                    entry: activity(sender, recipient, entry)?,
-                    sender,
-                    recipient,
-                    outbox: entry,
-                    evidence: None,
-                });
-            }
-        }
-        entries.sort_by_key(|row| Reverse((row.entry.timestamp_ms, row.entry.handoff_id.clone())));
-        entries.truncate(ACTIVITY_LIMIT);
+    ) -> Result<Page, Error> {
+        let (mut entries, next_before_handoff_id) = page::visible(directory, selection)?;
         let mut candidates = BTreeSet::new();
         for row in &mut entries {
             let entry = &mut row.entry;
@@ -104,7 +77,7 @@ impl Host {
                 .map_err(|_| Error::Unavailable)?;
             // Enrich only the bounded signed activity page. History and
             // intervention must remain usable during a Work store outage.
-            if selected.is_none()
+            if matches!(selection, Selection::Page { .. })
                 && entry.requested_work.is_set()
                 && let Some(task) = self.automatic_task(row.recipient, id).await?
             {
@@ -152,18 +125,31 @@ impl Host {
                 }
             }
         }
-        if selected.is_none() {
+        if matches!(selection, Selection::Page { .. }) {
             forwards::link(&mut entries, directory);
         }
-        Ok(entries.into_iter().map(|row| row.entry).collect())
+        Ok(Page {
+            entries: entries.into_iter().map(|row| row.entry).collect(),
+            next_before_handoff_id,
+        })
     }
 
-    pub(crate) async fn activity(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<GetActivityResponse, Error> {
+    pub(crate) async fn activity(
+        &self,
+        caller: &TeamCaller,
+        scope: &TeamScope,
+        before: Option<&str>,
+    ) -> Result<GetActivityResponse, Error> {
         // Even the participants in a direct exchange are private operational metadata.
         self.admin(caller, scope).await?;
         let team = scope.team_id.value.as_deref().ok_or(Error::InvalidInput)?;
         let directory = self.directory(Some(team)).await?;
-        let entries = self.directory_entries(team, None, &directory).await?;
+        let Page {
+            entries,
+            next_before_handoff_id,
+        } = self
+            .directory_entries(team, Selection::Page { before }, &directory)
+            .await?;
         self.admin(caller, scope).await?;
         let now = chrono::Utc::now().timestamp_millis();
         let mut agents = directory
@@ -175,6 +161,7 @@ impl Host {
         Ok(GetActivityResponse {
             agents,
             entries,
+            next_before_handoff_id,
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),
             can_manage_roles: Some(self.manages_roles()),
@@ -198,9 +185,7 @@ impl Host {
         }
         // A control stream is not proof that both participants are still visible in this Team.
         let directory = self.directory(Some(team)).await?;
-        if self.directory_entries(team, Some(id), &directory).await?.len() != 1 {
-            return Err(Error::NotFound);
-        }
+        self.handoff(team, id, &directory).await?;
         let mut page = self
             .controls
             .history(&self.project.value, team, id, before_revision)
@@ -244,11 +229,7 @@ impl Host {
         let id = request.handoff_id.clone().ok_or(Error::InvalidInput)?;
         let _gate = self.preparation.write().await;
         let directory = self.directory(Some(team)).await?;
-        let mut entries = self.directory_entries(team, Some(&id), &directory).await?;
-        if entries.len() != 1 {
-            return Err(Error::NotFound);
-        }
-        let mut entry = entries.pop().ok_or(Error::NotFound)?;
+        let mut entry = self.handoff(team, &id, &directory).await?;
         if request.action.as_deref() == Some("retire") {
             let participants = retirement::participants(&directory, &id)?;
             self.retire(caller, scope, participants, &mut entry, request).await?;
@@ -280,7 +261,8 @@ impl Host {
         entry.revision = Some(state.revision);
         if state.status == "active" {
             // Resume and approval restore the actual delivery stage.
-            entry = self.entries(team, Some(&id)).await?.pop().ok_or(Error::NotFound)?;
+            let current = self.directory(Some(team)).await?;
+            entry = self.handoff(team, &id, &current).await?;
         } else {
             entry.status = Some(state.status);
         }

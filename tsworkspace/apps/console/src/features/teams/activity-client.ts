@@ -96,6 +96,7 @@ export function canRetireHandoff(entry: HandoffEntry): boolean {
   );
 }
 
+const messageId = /^[A-Za-z0-9_-]{1,128}$/;
 const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
 
 /** Opaque IDs match the Team host: non-empty, trimmed, at most 128 UTF-8 bytes, no controls. */
@@ -115,7 +116,7 @@ export function eligiblePendingPrivateRequests(entries: readonly HandoffEntry[])
       !entry.replyTo &&
       !entry.automaticTaskId &&
       pendingPrivateStatuses.has(entry.status) &&
-      /^[A-Za-z0-9_-]{1,128}$/.test(entry.handoffId) &&
+      messageId.test(entry.handoffId) &&
       opaqueId(entry.senderAgentId) &&
       opaqueId(entry.recipientAgentId),
   );
@@ -160,6 +161,8 @@ export type HandoffActivity = {
   canControl: boolean;
   canManageWork: boolean;
   canManageRoles?: boolean;
+  /** Exclusive cursor for the next older page. Absent when the host has no more. */
+  nextBeforeHandoffId?: string;
 };
 
 const handoffActions = ['pause', 'resume', 'cancel', 'request_review', 'approve_delivery', 'retire'] as const;
@@ -183,7 +186,7 @@ export type HandoffHistory = {
 };
 
 export type ActivityClient = {
-  getActivity(project: string, teamId: string, signal: AbortSignal): Promise<HandoffActivity>;
+  getActivity(project: string, teamId: string, signal: AbortSignal, beforeHandoffId?: string): Promise<HandoffActivity>;
   controlHandoff(input: {
     project: string;
     teamId: string;
@@ -204,6 +207,7 @@ export type ActivityClient = {
 };
 
 const maxHistoryPage = 20;
+const maxActivityPage = 100;
 const maxTimestampMs = 8640000000000000n;
 
 function invalidActivity(): never {
@@ -347,16 +351,39 @@ function history(value: teamCollaboration.GetHandoffHistoryResponse, before?: bi
 export function activityClient(tag: string): ActivityClient {
   const client = createClient(teamCollaboration.TeamCollaborationService, teamTransport(tag));
   return {
-    async getActivity(project: string, teamId: string, signal: AbortSignal): Promise<HandoffActivity> {
+    async getActivity(
+      project: string,
+      teamId: string,
+      signal: AbortSignal,
+      beforeHandoffId?: string,
+    ): Promise<HandoffActivity> {
+      if (beforeHandoffId !== undefined && !messageId.test(beforeHandoffId))
+        throw new ConnectError('Invalid activity request.', Code.InvalidArgument);
       const response = await client.getActivity(
-        { projectId: { value: project }, teamId: { value: teamId } },
+        {
+          projectId: { value: project },
+          teamId: { value: teamId },
+          ...(beforeHandoffId !== undefined ? { beforeHandoffId } : {}),
+        },
         { signal },
       );
+      if (response.entries.length > maxActivityPage) invalidActivity();
       const entries = response.entries.map(entry);
-      if (new Set(entries.map((item) => item.handoffId)).size !== entries.length)
-        throw new ConnectError('Invalid activity response.', Code.DataLoss);
+      if (new Set(entries.map((item) => item.handoffId)).size !== entries.length) invalidActivity();
+      if (beforeHandoffId !== undefined && entries.some((item) => item.handoffId === beforeHandoffId))
+        invalidActivity();
       // Absent scalar fields have protobuf defaults on the prototype.
-      // Read the explicit presence bits before validating the pair.
+      // Read the explicit presence bits before treating a cursor as set.
+      const nextField = teamCollaboration.GetActivityResponseSchema.field.nextBeforeHandoffId;
+      let nextBeforeHandoffId: string | undefined;
+      if (isFieldSet(response, nextField)) {
+        if (!messageId.test(response.nextBeforeHandoffId)) invalidActivity();
+        // A continuation cursor is only valid on a full page of exclusive rows.
+        if (entries.length !== maxActivityPage) invalidActivity();
+        const oldest = entries.at(-1)?.handoffId;
+        if (oldest === undefined || response.nextBeforeHandoffId !== oldest) invalidActivity();
+        nextBeforeHandoffId = response.nextBeforeHandoffId;
+      }
       const fields = teamCollaboration.ManagedAgentPresenceSchema.field;
       const agents = observations.safeParse(
         response.agents.map((agent) => ({
@@ -377,6 +404,7 @@ export function activityClient(tag: string): ActivityClient {
         canControl: response.canControl,
         canManageWork: response.canManageWork,
         ...(response.canManageRoles && { canManageRoles: true }),
+        ...(nextBeforeHandoffId !== undefined ? { nextBeforeHandoffId } : {}),
       };
     },
 
