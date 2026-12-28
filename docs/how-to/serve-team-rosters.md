@@ -235,7 +235,16 @@ Give the Team host read access. Keep the bucket private from workers and
 the browser. A grant never replaces Project administrator membership or
 a live managed Session.
 
-Write one exact grant under
+Open `trogon_team_nats::SessionInputGrantPublisher` with the trusted
+tenant and its JetStream context. The publisher never creates the bucket.
+Call `issue` with a `TrustedSessionInputGrant` and keep its receipt.
+Pass that receipt to `replace` with the same identity and a new future
+deadline, then use the returned receipt for the next operation. Call
+`revoke` with the latest receipt to remove access. A stale receipt cannot
+change a newer grant. A retained deletion blocks fresh issuance for that
+key. Do not purge tombstones or replace the bucket during writes.
+
+The publisher writes one exact grant under
 `<hex project>.<hex team>.<hex agent>.<hex person>`. Store only identity
 and purpose. No secrets, wildcards or free-text authority.
 
@@ -252,9 +261,8 @@ and purpose. No secrets, wildcards or free-text authority.
 }
 ```
 
-`expires_at` is an exclusive UTC deadline in milliseconds. Delete the
-live Put to revoke. Retain history so a delayed write cannot restore
-access. Role grants, delivery controls and tool approval remain separate.
+`expires_at` is an exclusive UTC deadline in milliseconds. Retain history so
+a delayed write cannot restore access. Role grants, delivery controls and tool approval remain separate.
 
 In addition to its Peer and ACP grants, allow each review worker to publish only
 `RequestSessionInput` and `GetSessionInput` on
@@ -496,6 +504,27 @@ The chosen focus becomes a trusted host instruction ahead of the
 untrusted assignment frame. It does not approve tools or deployments.
 Keep ordinary `run` without the review flags when no signed choice is
 required.
+
+### Let the Session ask during a turn
+
+Use this mode only when the Agent may begin and finish without human
+input. To require a choice before sending any prompt, keep the
+pre-prompt flow above.
+
+1. Configure a dedicated reply inbox prefix for the ACP Agent connection,
+   such as `_INBOX.demo.acp.checkout_reviewer`. Give the worker permission
+   to publish replies only to that partition, here
+   `_INBOX.demo.acp.checkout_reviewer.>`. Keep the worker's own Peer
+   reply partition separate.
+1. Add `--review-on-demand` to the worker's `run` command alongside
+   `--review-project` and `--review-team`. The worker sends the prompt
+   immediately. A compatible Agent can request the
+   [fixed ACP review form](../reference/team-collaboration.md#answer-a-session-review-choice)
+   once while that prompt is active.
+1. When the Agent asks, load and answer **Review choice** in the Console.
+   The answer returns to the requesting turn. Decline or expiry returns
+   an ACP decline. The Agent decides how to continue without a focus.
+   The worker never accepts a tool request through this form.
 
 ### Release an exhausted direct assignment
 

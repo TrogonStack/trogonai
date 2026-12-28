@@ -1,3 +1,5 @@
+mod elicitation_tests;
+
 use super::super::super::agent;
 use super::super::packaged_tests::invoke as peer_command;
 use super::*;

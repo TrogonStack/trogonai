@@ -485,6 +485,17 @@ fn run_review_flags_are_optional_and_paired() {
     assert!(parse(&["--max-turns", "8"]).is_ok());
     assert!(parse(&["--review-project", "shop"]).is_err());
     assert!(parse(&["--review-team", "checkout"]).is_err());
+    assert!(parse(&["--review-on-demand"]).is_err());
+    assert!(
+        parse(&[
+            "--review-project",
+            "shop",
+            "--review-team",
+            "checkout",
+            "--review-on-demand"
+        ])
+        .is_ok()
+    );
     assert!(parse(&["--review-project", "shop", "--review-team", "checkout"]).is_ok());
 }
 

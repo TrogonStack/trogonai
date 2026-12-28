@@ -12,12 +12,13 @@ use agent_client_protocol::v1::schema::{
 };
 
 /// Collects streamed agent text for one dedicated Session and refuses every
-/// permission request. Filesystem, terminal, and elicitation methods stay on
-/// the [`ClientHandler`] defaults (`method_not_found`).
+/// permission request. Only a turn with an open review window can answer
+/// the fixed review form. Filesystem and terminal methods remain disabled.
 pub(super) struct TurnClient {
     session_id: String,
     text: Mutex<Option<String>>,
     pub(super) ready: Notify,
+    pub(super) review: super::review_slot::ReviewSlot,
 }
 
 impl TurnClient {
@@ -26,6 +27,7 @@ impl TurnClient {
             session_id: session_id.into(),
             text: Mutex::new(None),
             ready: Notify::new(),
+            review: super::review_slot::ReviewSlot::default(),
         }
     }
 
@@ -50,6 +52,15 @@ fn deny_permission(options: &[agent_client_protocol::v1::schema::PermissionOptio
     options
         .iter()
         .find(|option| option.kind == PermissionOptionKind::RejectOnce)
+        // A reply carries only the ID. Any duplicate could select another action.
+        .filter(|reject| {
+            !reject.option_id.0.trim().is_empty()
+                && options
+                    .iter()
+                    .filter(|candidate| candidate.option_id == reject.option_id)
+                    .count()
+                    == 1
+        })
         .map_or(RequestPermissionOutcome::Cancelled, |option| {
             RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option.option_id.clone()))
         })
@@ -69,6 +80,13 @@ impl ClientHandler for TurnClient {
             return Ok(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
         }
         Ok(RequestPermissionResponse::new(deny_permission(&args.options)))
+    }
+
+    async fn elicitation_create(
+        &self,
+        args: agent_client_protocol::v1::schema::CreateElicitationRequest,
+    ) -> agent_client_protocol::Result<agent_client_protocol::v1::schema::CreateElicitationResponse> {
+        self.review.answer(&args, &self.session_id).await
     }
 
     async fn session_notification(&self, args: SessionNotification) -> agent_client_protocol::Result<()> {

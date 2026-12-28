@@ -166,6 +166,24 @@ membership and grant. A focus expires even if the person already answered.
 The original decision remains in the event stream. Answering never grants
 tools or delivery.
 
+With `--review-on-demand`, the worker includes a fresh
+`_meta["trogonai/reviewNonce"]` on each ACP prompt. The Agent can call
+`elicitation/create` once for that Session with the message
+`Choose a review focus`. Supply only that nonce in the request metadata.
+Use a form with one required string field named `focus` and the ordered
+enum `correctness`, `security`, `performance`. Omit titles, descriptions,
+defaults and tool call IDs. Allow more than 30 seconds for the ACP reply.
+
+The worker compares the decoded form to its fixed template before
+opening a Team request. A wrong Session, stale nonce, different form or
+second request returns method not found. An accepted response contains
+only `focus`. Ending the prompt closes the window. The worker never
+forwards Agent-provided form text to the Console.
+
+For ACP tool permissions, the worker selects only a `RejectOnce` option
+whose ID is nonblank and unique. It cancels the request if that ID is
+ambiguous, if no such rejection is offered or if the Session differs.
+
 ## Outage and restore
 
 Replace one Team host against the same JetStream account and vault key.

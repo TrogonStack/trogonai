@@ -8,7 +8,7 @@
 //! # Provisioning contract
 //!
 //! This reader never creates, rotates, or revokes grants and never provisions
-//! the bucket. A trusted host-owned publisher (outside this module) must:
+//! the bucket. A trusted host-owned publisher using [`SessionInputGrantPublisher`] must:
 //!
 //! 1. Create the isolated, durable `TEAM_INPUT_GRANTS` KV bucket with the same
 //!    protected profile this reader refuses to open otherwise (file storage, no
@@ -37,6 +37,10 @@
 //! `expires_at` is an exclusive UTC deadline in milliseconds since the Unix
 //! epoch. Revocation deletes the live Put for that key; retained history must
 //! not resurrect authority.
+
+mod publisher;
+
+pub use publisher::{SessionInputGrantPublisher, SessionInputGrantReceipt, TrustedSessionInputGrant};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -134,10 +138,29 @@ impl SessionInputGrants {
 }
 
 impl InputGrantRecord {
+    fn from_trusted(grant: &TrustedSessionInputGrant) -> Result<Self, TeamServiceError> {
+        let record = Self {
+            version: INPUT_GRANT_VERSION,
+            tenant_id: grant.tenant_id.clone(),
+            project_id: grant.project_id.clone(),
+            team_id: grant.team_id.clone(),
+            agent_id: grant.agent_id.clone(),
+            person_id: grant.person_id.clone(),
+            purpose: PURPOSE_REVIEW_FOCUS.into(),
+            expires_at: grant.expires_at,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
     fn parse(bytes: &[u8]) -> Result<Self, TeamServiceError> {
         let record: Self = serde_json::from_slice(bytes).map_err(|_| TeamServiceError::InvalidInput)?;
         record.validate()?;
         Ok(record)
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, TeamServiceError> {
+        serde_json::to_vec(self).map_err(|_| TeamServiceError::Unavailable)
     }
 
     fn validate(&self) -> Result<(), TeamServiceError> {
@@ -153,6 +176,14 @@ impl InputGrantRecord {
             return Err(TeamServiceError::InvalidInput);
         }
         Ok(())
+    }
+
+    fn matches_identity(&self, grant: &TrustedSessionInputGrant) -> bool {
+        self.tenant_id == grant.tenant_id
+            && self.project_id == grant.project_id
+            && self.team_id == grant.team_id
+            && self.agent_id == grant.agent_id
+            && self.person_id == grant.person_id
     }
 }
 

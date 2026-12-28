@@ -15,3 +15,15 @@ pub(super) const META_MESSAGE_ID: &str = "message_id";
 /// Nested `_meta` object that carries Peer turn provenance without embedding
 /// untrusted Peer text.
 pub(super) const META_PEER: &str = "peer";
+
+/// Exact message the closed review form must carry.
+pub(super) const REVIEW_MESSAGE: &str = "Choose a review focus";
+
+/// Sole required property name on the closed form schema.
+pub(super) const REVIEW_FIELD: &str = "focus";
+
+/// Dedicated request `_meta` binding for the per-turn review nonce.
+pub(super) const META_REVIEW_NONCE: &str = "trogonai/reviewNonce";
+
+/// Exact untitled enum values for [`REVIEW_FIELD`], in declaration order.
+pub(super) const FOCUS_VALUES: [&str; 3] = ["correctness", "security", "performance"];

@@ -35,7 +35,9 @@ pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryP
 pub use error::TeamStoreError;
 pub use hierarchy::LiveTeamHierarchy;
 pub use input::SessionInputs;
-pub use input_grant::SessionInputGrants;
+pub use input_grant::{
+    SessionInputGrantPublisher, SessionInputGrantReceipt, SessionInputGrants, TrustedSessionInputGrant,
+};
 pub use managed::{ManagedSession, ManagedTeamAccess};
 pub use pending_role::{
     PendingRoleError, PendingRoleKey, PendingRoleRequest, PendingRoleRequests, PendingRoleStatus, PendingRoleView,

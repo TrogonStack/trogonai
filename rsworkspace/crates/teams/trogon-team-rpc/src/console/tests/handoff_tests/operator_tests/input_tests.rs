@@ -2,6 +2,7 @@ mod packaged_tests;
 use super::*;
 use async_nats::jetstream::kv;
 use trogon_peer::{CallerId, TenantId as PeerTenantId, TrustedPeerOwner};
+use trogon_team_nats::{SessionInputGrantPublisher, SessionInputGrantReceipt, TrustedSessionInputGrant};
 use trogon_team_service::TeamServiceError;
 
 const GET: &str = "/trogonai.teams.v1alpha1.TeamInputService/GetSessionInput";
@@ -22,7 +23,7 @@ async fn invoke(
     Ok(to_bytes(response.into_body(), 65536).await?.to_vec())
 }
 
-async fn grant(grants: &kv::Store, operator: &Operator) -> Result<String> {
+async fn grant(grants: &SessionInputGrantPublisher, operator: &Operator) -> Result<SessionInputGrantReceipt> {
     let person = operator
         .proxy
         .authenticate(&operator.headers)
@@ -33,25 +34,28 @@ async fn grant(grants: &kv::Store, operator: &Operator) -> Result<String> {
         .principal_id()
         .as_str()
         .to_owned();
-    let key = ["shop", "checkout", "remy", &person].map(hex::encode).join(".");
-    let record = serde_json::json!({
-        "version":1,"tenant_id":"demo","project_id":"shop","team_id":"checkout",
-        "agent_id":"remy","person_id":person,"purpose":"review_focus",
-        "expires_at":chrono::Utc::now().timestamp_millis()+300_000,
-    });
-    grants.put(&key, serde_json::to_vec(&record)?.into()).await?;
-    Ok(key)
+    Ok(grants
+        .issue(&TrustedSessionInputGrant {
+            tenant_id: "demo".into(),
+            project_id: "shop".into(),
+            team_id: "checkout".into(),
+            agent_id: "remy".into(),
+            person_id: person,
+            expires_at: u64::try_from(chrono::Utc::now().timestamp_millis())? + 300_000,
+        })
+        .await?)
 }
 
-async fn inventory(setup: &Setup) -> Result<kv::Store> {
-    Ok(setup
+async fn inventory(setup: &Setup) -> Result<SessionInputGrantPublisher> {
+    setup
         .js
         .create_key_value(kv::Config {
             bucket: "TEAM_INPUT_GRANTS".into(),
             history: 5,
             ..Default::default()
         })
-        .await?)
+        .await?;
+    Ok(SessionInputGrantPublisher::open(&setup.js, trogonai_proto::teams::TenantId { value: "demo".into() }).await?)
 }
 
 fn get(id: &str) -> GetSessionInputRequest {
@@ -134,7 +138,7 @@ async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
     let approve = answer(&pending, "correctness");
     invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
     invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
-    let key = grant(&grants, &operator).await?;
+    let receipt = grant(&grants, &operator).await?;
     let mut forged = approve.clone();
     forged.request_id = Some("stale".into());
     invoke(&app, &operator, ANSWER, &forged, StatusCode::CONFLICT).await?;
@@ -185,15 +189,10 @@ async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
     setup.roles.delete(&operator.key).await?;
     assert!(matches!(open().await, Err(TeamServiceError::Denied)));
     operator.activity(&setup, &host).await?;
-    grants.delete(&key).await?;
-    assert!(matches!(open().await, Err(TeamServiceError::Denied)));
-    invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
-    invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     drop(app);
     drop(host);
     let replacement = setup.input_host().await?;
-    grant(&grants, &operator).await?;
     let body = invoke(
         &operator.router(&setup, &replacement),
         &operator,
@@ -224,6 +223,14 @@ async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
     invoke(&app, &operator, ANSWER, &approve, StatusCode::CONFLICT).await?;
     let observed = invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?;
     assert_eq!(GetSessionInputResponse::decode_from_slice(&observed)?.input, fresh);
+    invoke(&app, &operator, ANSWER, &answer(&fresh, "security"), StatusCode::OK).await?;
+    grants.revoke(&receipt).await?;
+    assert!(matches!(
+        replacement.worker_input(&owner, "RequestSessionInput", &request).await,
+        Err(TeamServiceError::Denied)
+    ));
+    invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
+    invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
     server.stop().await.map_err(|_| anyhow::anyhow!("stop replacement"))?;
     Ok(())
 }

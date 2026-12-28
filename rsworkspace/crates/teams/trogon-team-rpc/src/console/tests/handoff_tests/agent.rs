@@ -207,7 +207,7 @@ async fn respond_with_effect_retry(
     }))
 }
 
-async fn answer_turn(
+pub(super) async fn answer_turn(
     agent: &Client,
     prefix: &AcpPrefix,
     session: &AcpSessionId,
