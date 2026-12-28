@@ -89,6 +89,15 @@ async fn bucket(js: &jetstream::Context, name: &str) -> Result<kv::Store> {
 
 impl Setup {
     pub async fn new(js: jetstream::Context) -> Result<Self> {
+        Self::with_agents(js, &["quinn", "remy"]).await
+    }
+
+    /// Opt-in three-agent fixture. Default [`Self::new`] stays two-agent.
+    pub async fn with_sage(js: jetstream::Context) -> Result<Self> {
+        Self::with_agents(js, &["quinn", "remy", "sage"]).await
+    }
+
+    async fn with_agents(js: jetstream::Context, agents: &[&str]) -> Result<Self> {
         let registry = AgentRevisionHistoryConfig::new("AGENTS", "test.registry", 1)?;
         provision_agent_revision_history_stream(&js, &registry).await?;
         let roles = bucket(&js, PROJECT_MEMBERSHIP_BUCKET).await?;
@@ -116,7 +125,8 @@ impl Setup {
                 },
             )
             .await?;
-        for (revision, name) in [(1, "quinn"), (2, "remy")] {
+        for (index, name) in agents.iter().enumerate() {
+            let revision = u64::try_from(index + 1)?;
             provision(&js, &registry, name).await?;
             hierarchy
                 .put(format!("agents.64656d6f.{}", hex::encode(name)), "shop".into())
@@ -139,7 +149,9 @@ impl Setup {
                         project_id: project().into(),
                         team_id: team().into(),
                         expected_revision: Some(revision),
-                        agent_id: MessageField::some(AgentId { value: name.into() }),
+                        agent_id: MessageField::some(AgentId {
+                            value: (*name).into(),
+                        }),
                     },
                 )
                 .await?;

@@ -10,7 +10,7 @@ use trogon_peer_nats::{
 pub(super) struct Broker {
     server: TlsTestServer,
     service: KeyPair,
-    agents: [(String, KeyPair); 2],
+    agents: Vec<(String, KeyPair)>,
 }
 
 fn account() -> Result<PeerAccount> {
@@ -19,13 +19,30 @@ fn account() -> Result<PeerAccount> {
     })
 }
 
+fn acp_prefix(caller: &str) -> &'static str {
+    match caller {
+        "remy" => "checkout_reviewer",
+        "sage" => "checkout_sage",
+        _ => "checkout_lead",
+    }
+}
+
 impl Broker {
     pub async fn start() -> Result<Self> {
+        Self::start_with(&["quinn", "remy"]).await
+    }
+
+    /// Opt-in three-agent broker. Default [`Self::start`] stays two-agent.
+    pub async fn with_sage() -> Result<Self> {
+        Self::start_with(&["quinn", "remy", "sage"]).await
+    }
+
+    async fn start_with(names: &[&str]) -> Result<Self> {
         let service = KeyPair::new_user();
-        let agents = [
-            ("quinn".to_owned(), KeyPair::new_user()),
-            ("remy".to_owned(), KeyPair::new_user()),
-        ];
+        let agents: Vec<_> = names
+            .iter()
+            .map(|name| ((*name).to_owned(), KeyPair::new_user()))
+            .collect();
         let mut users = vec![json!({"nkey": service.public_key(), "permissions":{"publish":[">"], "subscribe":[">"]}})];
         for (caller, key) in &agents {
             let principal = PeerPrincipal::new(PeerTenant::new("demo")?, PeerCaller::new(caller)?);
@@ -35,11 +52,7 @@ impl Broker {
             publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
-            let prefix = if caller == "remy" {
-                "checkout_reviewer"
-            } else {
-                "checkout_lead"
-            };
+            let prefix = acp_prefix(caller);
             let stream_prefix = prefix.to_ascii_uppercase();
             publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
             publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
