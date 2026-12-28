@@ -37,7 +37,7 @@ fn unknown_event(index: u128) -> Event {
     Event {
         id: EventId::from(Uuid::from_u128(index)),
         r#type: "trogonai.peers.v1alpha1.UnknownFact".to_owned(),
-        content: vec![1, 2, 3].into(),
+        content: vec![1, 2, 3],
         headers: Headers::empty(),
     }
 }

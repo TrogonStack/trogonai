@@ -28,6 +28,15 @@ pub struct Broker {
 }
 impl Broker {
     pub async fn start() -> TestResult<Self> {
+        Self::start_with_publish_grants(|_, _| Ok(Vec::new())).await
+    }
+
+    /// Start the TLS fixture with Peer connection defaults plus optional extra
+    /// per-principal publish subjects. `Broker::start` keeps peer-only grants.
+    pub async fn start_with_publish_grants<F>(extra_publishes: F) -> TestResult<Self>
+    where
+        F: Fn(&PeerAccount, &PeerPrincipal) -> TestResult<Vec<String>>,
+    {
         let files = tempfile::tempdir()?;
         let mut seeds = BTreeMap::new();
         let mut users = Vec::new();
@@ -53,8 +62,10 @@ impl Broker {
                 let principal = PeerPrincipal::new(PeerTenant::new("tenant")?, PeerCaller::new(caller)?);
                 let permissions =
                     PeerPermissions::for_connection(&account, &principal, &PeerConnectionId::new(connection)?)?;
+                let mut publish = permissions.publish_allow().to_vec();
+                publish.extend(extra_publishes(&account, &principal)?);
                 BrokerPermissions {
-                    publish: permissions.publish_allow().to_vec(),
+                    publish,
                     subscribe: permissions.subscribe_allow().to_vec(),
                 }
             };

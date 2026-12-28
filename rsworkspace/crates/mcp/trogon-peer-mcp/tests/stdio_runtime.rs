@@ -1,3 +1,8 @@
+#[path = "stdio_runtime/constants.rs"]
+mod constants;
+#[path = "stdio_runtime/team.rs"]
+mod team;
+
 use futures::StreamExt;
 use std::process::Stdio;
 use std::time::Duration;
@@ -21,6 +26,15 @@ use trogon_peer_service::{WorkLimit, test_support::Fixture};
 use trogonai_proto::peers::state_v1alpha1::PeerState;
 use trogonai_proto::peers::v1alpha1 as v1;
 
+use constants::{MCP_CONNECT_TIMEOUT, MCP_SHUTDOWN_TIMEOUT, TEAM_ID, TEAM_PROJECT_ID};
+
+#[derive(Clone, Copy, Default)]
+struct TeamOptIn {
+    channel: bool,
+    work: bool,
+    job: bool,
+}
+
 struct StdioPeer {
     client: RunningService<RoleClient, ()>,
     child: Child,
@@ -41,6 +55,19 @@ impl StdioPeer {
         caller: &str,
         connection: &str,
         address: &str,
+    ) -> TestResult<Self> {
+        Self::spawn(broker, identity, caller, connection, address, TeamOptIn::default()).await
+    }
+    async fn start_team(broker: &Broker, identity: &str, connection: &str, team: TeamOptIn) -> TestResult<Self> {
+        Self::spawn(broker, identity, identity, connection, broker.server.address(), team).await
+    }
+    async fn spawn(
+        broker: &Broker,
+        identity: &str,
+        caller: &str,
+        connection: &str,
+        address: &str,
+        team: TeamOptIn,
     ) -> TestResult<Self> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-peer-mcp"));
         command
@@ -69,10 +96,24 @@ impl StdioPeer {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if team.channel || team.work || team.job {
+            command
+                .env("PEER_TEAM_PROJECT_ID", TEAM_PROJECT_ID)
+                .env("PEER_TEAM_ID", TEAM_ID);
+        }
+        if team.channel {
+            command.env("PEER_TEAM_CHANNEL", "1");
+        }
+        if team.work {
+            command.env("PEER_TEAM_WORK", "1");
+        }
+        if team.job {
+            command.env("PEER_TEAM_JOB", "1");
+        }
         let mut child = command.spawn()?;
         let output = child.stdout.take().ok_or("missing stdout")?;
         let input = child.stdin.take().ok_or("missing stdin")?;
-        let client = tokio::time::timeout(Duration::from_secs(2), ().serve((output, input))).await??;
+        let client = tokio::time::timeout(MCP_CONNECT_TIMEOUT, ().serve((output, input))).await??;
         Ok(Self { client, child })
     }
     async fn call(&self, name: &str, arguments: Value) -> TestResult<Value> {
@@ -89,6 +130,12 @@ impl StdioPeer {
             None => Ok(Value::Null),
         }
     }
+    async fn call_error(&self, name: &str, arguments: Value) -> TestResult<CallToolResult> {
+        let request: CallToolRequestParams = serde_json::from_value(json!({"name":name,"arguments":arguments}))?;
+        let result = self.client.call_tool(request).await?;
+        assert_eq!(result.is_error, Some(true), "expected MCP error for {name}");
+        Ok(result)
+    }
     async fn prompt(&self, identity: &str, prompt: &str) -> TestResult<Value> {
         self.call(
             "peer_prompt_hook",
@@ -98,7 +145,7 @@ impl StdioPeer {
     }
     async fn finish(self) -> TestResult {
         self.client.cancel().await?;
-        let output = tokio::time::timeout(Duration::from_secs(3), self.child.wait_with_output()).await??;
+        let output = tokio::time::timeout(MCP_SHUTDOWN_TIMEOUT, self.child.wait_with_output()).await??;
         assert!(output.status.success(), "connector did not exit cleanly");
         assert!(
             output.stderr.is_empty(),
@@ -107,6 +154,11 @@ impl StdioPeer {
         Ok(())
     }
 }
+
+fn tool_names(tools: &[rmcp::model::Tool]) -> Vec<&str> {
+    tools.iter().map(|tool| tool.name.as_ref()).collect()
+}
+
 fn account() -> TestResult<PeerAccount> {
     Ok(PeerAccount::SharedFixture {
         tenant: PeerTenant::new("tenant")?,
