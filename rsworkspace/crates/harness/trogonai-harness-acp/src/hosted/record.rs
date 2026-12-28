@@ -1,0 +1,242 @@
+//! A model seeing a correction is distinct from the host delivering an answer to it.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use trogonai_harness_agent::model_call_hook::ModelCallReport;
+use trogonai_harness_types::Message;
+
+use super::{HostedTurn, history};
+use crate::jsonrpc::{self, RpcError, error_code};
+use crate::prompt_seam::TerminalOutcome;
+use crate::wire::{self, ProtocolVersion, StopReason};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Correction {
+    id: String,
+    text: String,
+}
+
+#[derive(Default)]
+struct Progress {
+    seen: HashMap<String, String>,
+    pending: Vec<String>,
+    received: Vec<String>,
+    calls: Vec<Value>,
+    transcript: Vec<Message>,
+}
+
+pub(crate) struct TurnRecord {
+    export: bool,
+    pub(crate) track: bool,
+    usage: bool,
+    progress: Mutex<Progress>,
+}
+
+impl TurnRecord {
+    pub(super) fn new(export: bool, track: bool, usage: bool) -> Self {
+        Self {
+            export,
+            track,
+            usage,
+            progress: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn accept(&self, value: Value) -> Option<Vec<String>> {
+        let offered: Vec<Correction> = serde_json::from_value(value).ok()?;
+        let mut state = self.progress.lock().ok()?;
+        let mut batch = HashMap::new();
+        for Correction { id, text } in &offered {
+            if id.trim().is_empty()
+                || id.len() > 128
+                || text.trim().is_empty()
+                || state.seen.get(id).is_some_and(|prior| prior != text)
+                || batch.insert(id, text).is_some_and(|prior| prior != text)
+            {
+                return None;
+            }
+        }
+        let mut messages = Vec::new();
+        for Correction { id, text } in offered {
+            if state.seen.contains_key(&id) {
+                continue;
+            }
+            state.seen.insert(id.clone(), text.clone());
+            state.pending.push(id);
+            messages.push(text);
+        }
+        Some(messages)
+    }
+
+    pub(crate) fn answered(&self, report: &ModelCallReport<'_>) -> Option<Vec<String>> {
+        if !self.export && !self.usage && !self.track {
+            return Some(Vec::new());
+        }
+        let mut state = self.progress.lock().ok()?;
+        if self.export {
+            // Use the last accepted model input. It includes replayed history, corrections
+            // and the actual tool results. The system prompt belongs to the next host.
+            state.transcript = report
+                .sent
+                .iter()
+                .skip_while(|message| matches!(message, Message::System { .. }))
+                .cloned()
+                .collect();
+            state.transcript.push(Message::assistant(
+                report.reply.content.clone(),
+                report.reply.tool_calls.clone(),
+            ));
+        }
+        let received = std::mem::take(&mut state.pending);
+        state.received.extend(received.iter().cloned());
+        if self.usage {
+            state.calls.push(json!({
+                "step":report.call.step.get(), "call":report.call.call.get(),
+                "attempt":report.call.attempt.get(), "elapsedMs": report.elapsed.as_millis(),
+                "usage":report.usage,
+            }));
+        }
+        Some(received)
+    }
+
+    pub(crate) fn complete_step(&self, suffix: &[Message]) {
+        if !self.export {
+            return;
+        }
+        let Ok(mut state) = self.progress.lock() else { return };
+        let Some(Message::Assistant { tool_calls, .. }) = state.transcript.last() else {
+            return;
+        };
+        if tool_calls.is_empty() {
+            return;
+        }
+        let results = suffix
+            .iter()
+            .rev()
+            .take_while(|m| matches!(m, Message::ToolResult { .. }))
+            .count();
+        state.transcript.extend_from_slice(&suffix[suffix.len() - results..]);
+    }
+}
+
+impl HostedTurn {
+    pub(crate) fn finish(&self, ending: TerminalOutcome) -> TerminalOutcome {
+        let ending = self
+            .tool_state
+            .as_ref()
+            .and_then(|state| state.error())
+            .map_or(ending, TerminalOutcome::RpcError);
+        let record = &self.record;
+        if !record.export
+            && !record.track
+            && !record.usage
+            && self.tool_state.is_none()
+            && self.response_scope.is_none()
+        {
+            return ending;
+        }
+        let Ok(mut state) = record.progress.lock() else {
+            return TerminalOutcome::RpcError(RpcError::new(
+                error_code::INTERNAL_ERROR,
+                "hosted turn state unavailable",
+            ));
+        };
+        let mut meta = json!({});
+        if let Some(tools) = &self.tool_state {
+            meta["toolBatches"] = tools.batches();
+        }
+        if record.track {
+            meta["receivedMessageIds"] = json!(state.received);
+            meta["pendingMessageIds"] = json!(state.pending);
+        }
+        if record.usage {
+            meta["calls"] = Value::Array(std::mem::take(&mut state.calls));
+        }
+        if let TerminalOutcome::RpcError(error) = ending {
+            return TerminalOutcome::RpcError(error.with_hosted(meta));
+        }
+        let (reason, usage) = match ending {
+            TerminalOutcome::StopReason(reason) => (reason, None),
+            TerminalOutcome::StopReasonWithUsage(reason, usage) => (reason, Some(usage)),
+            _ => return ending,
+        };
+        let Some(mut response) = wire::prompt_response(ProtocolVersion::V1, reason, usage) else {
+            return ending;
+        };
+        if matches!(reason, StopReason::EndTurn | StopReason::MaxModelTurns)
+            && let Some(checkpoint) = self.requests.continuation.checkpoint()
+        {
+            meta["responseCheckpoint"] = checkpoint;
+        }
+        if record.export && matches!(reason, StopReason::EndTurn | StopReason::MaxModelTurns) {
+            if let Some(result) = self.terminal_result.lock().ok().and_then(|mut v| v.take())
+                && matches!(state.transcript.last(), Some(Message::Assistant { .. }))
+            {
+                state.transcript.push(result);
+            }
+            match history::encode(&state.transcript) {
+                Ok(history) if !state.transcript.is_empty() => meta["history"] = history,
+                _ => meta["historyUnavailable"] = json!("incomplete"),
+            }
+        }
+        response["_meta"]["libtrogonai"]["hosted"] = meta;
+        bound_response(&mut response);
+        TerminalOutcome::Response(response)
+    }
+}
+
+// Keep receipt groups whole. A partial list would wrongly imply a missing action never ran.
+fn bound_response(response: &mut Value) {
+    let fits = |value: &Value| {
+        serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() + 1024 <= jsonrpc::FRAME_RESOURCE_BYTE_LIMIT)
+    };
+    if fits(response) {
+        return;
+    }
+    let meta = &mut response["_meta"]["libtrogonai"]["hosted"];
+    if meta.as_object_mut().and_then(|obj| obj.remove("history")).is_some() {
+        meta["historyUnavailable"] = json!("frame_limit");
+    }
+    if fits(response) {
+        return;
+    }
+    response["_meta"]["libtrogonai"]["hosted"]["metadataUnavailable"] = json!("frame_limit");
+    for keys in [
+        &["calls"][..],
+        &["receivedMessageIds", "pendingMessageIds"],
+        &["toolBatches"],
+    ] {
+        if let Some(obj) = response["_meta"]["libtrogonai"]["hosted"].as_object_mut() {
+            for key in keys {
+                obj.remove(*key);
+            }
+        }
+        if fits(response) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_exports_do_not_hide_tool_receipts_or_imply_partial_settlement() {
+        let large = "x".repeat(jsonrpc::FRAME_RESOURCE_BYTE_LIMIT);
+        let mut response = json!({"stopReason":"end_turn","_meta":{"libtrogonai":{"hosted":{
+            "history":[large],"toolBatches":[["terminal"]],"receivedMessageIds":[large],"pendingMessageIds":["correction"]
+        }}}});
+        bound_response(&mut response);
+        let meta = &response["_meta"]["libtrogonai"]["hosted"];
+        assert!(meta.get("receivedMessageIds").is_none() && meta.get("pendingMessageIds").is_none());
+        assert_eq!(meta["historyUnavailable"], "frame_limit");
+        assert_eq!(meta["metadataUnavailable"], "frame_limit");
+        assert_eq!(meta["toolBatches"], json!([["terminal"]]));
+        assert_eq!(response["stopReason"], "end_turn");
+    }
+}

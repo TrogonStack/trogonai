@@ -28,7 +28,7 @@ trogonai-harness-commands = { workspace = true }
 trogonai-harness-config = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
-trogonai-harness-host = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
 trogonai-harness-journal-nats = { workspace = true }
 trogonai-harness-exec-docker = { workspace = true }
 trogonai-harness-egress = { workspace = true }
@@ -78,7 +78,6 @@ trogonai-harness-tool-roles = { workspace = true, features = ["test-components"]
 rcgen = { workspace = true, features = ["crypto", "ring", "pem"] }
 futures-util = { workspace = true, features = ["std"] }
 trogonai-harness-composition = { workspace = true }
-trogonai-harness-host = { workspace = true, features = ["memory"] }
 # Real workspaces and profiles for the run_check registration tests.
 tempfile = { workspace = true }
 # A NATS server in a container, for the session journal test.

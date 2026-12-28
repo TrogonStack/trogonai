@@ -40,6 +40,7 @@ command-line interface, [run your first turn](../../get-started/harness/first-tu
 |---|---|
 | [Behavior decisions](/reference/harness/divergences) | Policies that need explicit product approval to change |
 | [Supported session and settings formats](/reference/harness/formats) | On-disk formats and their compatibility rules |
+| [Hosted ACP](/reference/harness/hosted-acp) | One turn with a host-owned prompt, model proxy and tools |
 | [Supported ACP and MCP capabilities](/reference/harness/protocols) | What the harness advertises and accepts on each wire |
 | [Headless `ask`: output, exit codes and permissions](/reference/harness/headless-output) | Output shapes, exit codes and permission flags |
 | [Rust release surface](/reference/harness/release) | Platforms, limits, artifacts and upgrade behavior |

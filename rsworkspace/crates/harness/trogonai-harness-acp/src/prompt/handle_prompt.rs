@@ -1571,18 +1571,20 @@ impl AcpPromptHandler {
 
         if let Some(hosted) = &hosted {
             if hosted.completed.load(Ordering::SeqCst) {
-                return Ok(TerminalOutcome::ended(
+                return Ok(hosted.finish(TerminalOutcome::ended(
                     StopReason::EndTurn,
                     *handles.session.kernel_turn_usage.borrow(),
-                ));
+                )));
             }
             if handles.session.cancel_flag.load(Ordering::SeqCst) {
-                return Ok(TerminalOutcome::StopReason(StopReason::Cancelled));
+                return Ok(hosted.finish(TerminalOutcome::StopReason(StopReason::Cancelled)));
             }
             if let Some(failure) = hosted.requests.failure() {
-                return Ok(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
-                    failure,
-                )));
+                return Ok(
+                    hosted.finish(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
+                        failure,
+                    ))),
+                );
             }
             if matches!(
                 &prompt_result,
@@ -1590,21 +1592,27 @@ impl AcpPromptHandler {
                     AttemptLoopError::ContextCapacityExceeded
                 ))
             ) {
-                return Ok(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
-                    crate::jsonrpc::ProviderFailure::ContextCapacityExceeded,
-                )));
+                return Ok(
+                    hosted.finish(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
+                        crate::jsonrpc::ProviderFailure::ContextCapacityExceeded,
+                    ))),
+                );
             }
         }
         if let Err(error) = prompt_result {
             // The failed turn's request carries a turn history does not.
             handles.session.last_turn_request.clear();
-            return Ok(match error {
+            let ending = match error {
                 TurnExecutionError::Attempting(AttemptLoopError::ProviderFailed(_))
                 | TurnExecutionError::Unusable(UnusableAnswer::ProviderFailed { .. } | UnusableAnswer::Interrupted) => {
                     turn.borrow().ending()
                 }
                 TurnExecutionError::Opening(_) => TerminalOutcome::StopReason(StopReason::Cancelled),
                 _ => internal_error(error.to_string()),
+            };
+            return Ok(match hosted {
+                Some(hosted) => hosted.finish(ending),
+                None => ending,
             });
         }
         let ending = turn.borrow().ending();
@@ -1633,7 +1641,10 @@ impl AcpPromptHandler {
             super::cache_keepalive::maybe_start(&handles);
         }
 
-        Ok(ending)
+        Ok(match hosted {
+            Some(hosted) => hosted.finish(ending),
+            None => ending,
+        })
     }
 }
 

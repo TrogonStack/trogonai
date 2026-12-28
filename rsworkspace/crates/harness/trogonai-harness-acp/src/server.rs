@@ -1980,6 +1980,12 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
     let request = match parse_initialize_request(msg.params.as_ref(), state.allow_libtrogonai_capabilities, methods) {
         Ok(request) => request,
         Err(refusal @ InitializeRefusal::InvalidParams) => {
+            if state.hosted_route.is_some()
+                && let Some(params) = msg.params.as_ref()
+                && let Err(reason) = crate::hosted::preflight::check(params)
+            {
+                return invalid_params(state, msg, reason);
+            }
             return invalid_params(state, msg, refusal.to_string());
         }
         Err(InitializeRefusal::UnsupportedVersion(refusal)) => {
@@ -3386,6 +3392,13 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
     }
 
     if state.hosted_route.is_some()
+        && method == AcpMethod::SessionPrompt
+        && let Some(RequestId::Text(id)) = &msg.id
+        && !serde_json::to_string(id).is_ok_and(|encoded| encoded.len() <= 512)
+    {
+        return invalid_params(state, msg, "use a hosted prompt ID of at most 512 encoded bytes");
+    }
+    if state.hosted_route.is_some()
         && let Err(reason) = crate::hosted::admit_request(state, method, msg.params.as_ref())
     {
         return invalid_params(state, msg, reason);
@@ -3694,6 +3707,20 @@ impl<Transport> ServerState<Transport> {
         }
     }
 
+    // A hosted turn has one outstanding tool at a time. An unbindable frame cannot settle that dispatch.
+    fn cancel_unanswered_hosted_tool(&mut self) {
+        if self
+            .connection
+            .borrow()
+            .hosted
+            .as_ref()
+            .and_then(|turn| turn.tool_state.as_ref())
+            .is_some_and(|tools| tools.blocked())
+        {
+            self.handle_cancel();
+        }
+    }
+
     async fn handle_line(
         &mut self,
         line: LineRead,
@@ -3705,22 +3732,33 @@ impl<Transport> ServerState<Transport> {
     {
         let bytes = match line {
             LineRead::Overflow => {
+                self.cancel_unanswered_hosted_tool();
                 let error = RpcError::new(error_code::REQUEST_FRAME_TOO_LARGE, "Request frame too large");
                 return self.writer.lock().write_error(None, &error).is_ok();
             }
             LineRead::Line(bytes) => bytes,
         };
 
+        if self.hosted_route.is_some()
+            && !std::str::from_utf8(&bytes).is_ok_and(trogonai_harness_types::json::is_strict_document)
+        {
+            self.cancel_unanswered_hosted_tool();
+            let error = RpcError::new(error_code::PARSE_ERROR, "Expected one unambiguous hosted JSON frame");
+            return self.writer.lock().write_error(None, &error).is_ok();
+        }
         let msg = match parse_message(&bytes) {
             Ok(msg) => msg,
             Err(failure) => {
+                self.cancel_unanswered_hosted_tool();
                 let error = RpcError::new(failure.code(), "Parse error");
                 return self.writer.lock().write_error(None, &error).is_ok();
             }
         };
 
         if msg.is_response() {
-            self.outbound.deliver_client_response(&msg);
+            if !self.outbound.deliver_client_response(&msg) {
+                self.cancel_unanswered_hosted_tool();
+            }
             return true;
         }
 

@@ -2041,6 +2041,57 @@ fn kinds_of(events: &[Value]) -> Vec<&str> {
 }
 
 #[test]
+fn hosted_exclusive_calls_report_policy_denials_without_an_approval_wait() {
+    let manifest = json!([{
+        "name":"send", "description":"Send", "inputSchema":{"type":"object"}, "exclusive":true
+    }]);
+    let init = crate::wire::InitializeRequest {
+        host_tools_manifest: Some(manifest.clone()),
+        ..Default::default()
+    };
+    let params = json!({"protocolVersion":1,"clientCapabilities":{"_meta":{"libtrogonai":{
+        "instructions":"","hosted":{"version":1,"maxSteps":1}
+    }}}});
+    let (hosted, limit, _) = crate::hosted::HostedTurn::parse(&init, Some(&params), Arc::default()).unwrap();
+    let provider = ScriptedModel::batches([vec![
+        call("first", "send", json!({})),
+        call("second", "send", json!({})),
+    ]]);
+    let (sink, _child, mut handles) = setup(provider, false, Some(manifest));
+    handles.connection.borrow_mut().hosted = Some(Arc::new(hosted));
+    handles.session.settings_mut().agent_step_limit = limit;
+    handles.session.settings_mut().permission_rules =
+        PermissionRuleSet::new(vec![PermissionRule::new("send", "*", PermissionAction::Ask)]);
+    opted_in(&mut handles);
+    let mut turn = Box::pin(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles)));
+    poll_pending(turn.as_mut());
+    let checkpoint = frames(&sink)
+        .into_iter()
+        .find(|frame| frame["method"] == "_libtrogonai/before_model_call")
+        .unwrap();
+    assert!(
+        handles
+            .outbound
+            .deliver(checkpoint["id"].as_u64().unwrap(), Some(json!({"messages":[]})), None)
+    );
+    futures_util::FutureExt::now_or_never(turn)
+        .expect("no host approval needed")
+        .unwrap();
+
+    for id in ["first", "second"] {
+        let events = hook_events_for(&sink, id);
+        let kinds: Vec<_> = kinds_of(&events)
+            .into_iter()
+            .filter(|kind| kind.starts_with("permission.") || kind.starts_with("wait."))
+            .collect();
+        assert_eq!(kinds, ["permission.start", "permission.end"], "{events:?}");
+        let end = events.iter().find(|event| event["type"] == "permission.end").unwrap();
+        assert_eq!(end["decision"], "denied");
+        assert_eq!(end["denial"], "policy_denied");
+    }
+}
+
+#[test]
 fn exported_acp_prompt_reports_permission_evaluation_apart_from_the_approval_wait() {
     let provider = ScriptedModel::new(discovery_calls());
     let (sink, _child, mut handles) = setup(provider, true, None);

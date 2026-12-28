@@ -980,6 +980,7 @@ async fn append_completed_step_status(
     let Some(answered) = ledger.take_answer() else {
         return;
     };
+    hook.completed_messages(suffix.messages());
     if let Some(text) = hook
         .after_step(&ModelStepReport {
             call: answered.call,

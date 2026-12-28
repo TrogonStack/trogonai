@@ -10,7 +10,7 @@ use trogonai_harness_tooling::host_tool_runtime::{
 };
 use trogonai_harness_tooling::registry::Registry;
 use trogonai_harness_tooling::tool_content::{RichTextOverflow, parse_rich_result_with_policy};
-use trogonai_harness_types::{ToolCallId, ToolName};
+use trogonai_harness_types::{Message, ToolCallId, ToolName, ToolResultMemory, ToolStatus};
 
 use super::hosted_call::{Checkpoint, checkpoint};
 use crate::jsonrpc::RequestId;
@@ -392,6 +392,14 @@ impl HostToolExecutor for OutboundHostToolExecutor {
             .await;
 
         if result.is_err() {
+            if self
+                .hosted
+                .as_ref()
+                .and_then(|turn| turn.tool_state.as_ref())
+                .is_some_and(|state| state.blocked())
+            {
+                self.interrupt();
+            }
             self.outbound.cancel(outbound_id);
             let _ = self.outbound.await_response(outbound_id, OutboundKind::HostTool).await;
         }
@@ -473,11 +481,17 @@ impl OutboundHostToolExecutor {
             &self.outbound,
             &self.writer,
             &self.cancel_flag,
-            Checkpoint::BeforeToolCall,
+            Checkpoint::BeforeTool,
             params,
+            Some(hosted),
         )
         .await
         .ok_or_else(|| self.interrupt())?;
+        if !messages.is_empty()
+            && let Some(state) = &hosted.tool_state
+        {
+            state.supersede();
+        }
         hosted
             .corrections
             .lock()
@@ -504,7 +518,12 @@ impl OutboundHostToolExecutor {
         let input = serde_json::from_str::<serde_json::Value>(arguments_json)
             .unwrap_or_else(|_| serde_json::Value::String(arguments_json.to_owned()));
         let params = tool_call_params(self.session_id.as_str(), call_id.as_str(), name, input);
-
+        let state = self.hosted.as_ref().and_then(|turn| turn.tool_state.as_ref());
+        if let Some(state) = state
+            && !state.dispatch(call_id, name)
+        {
+            return Err(self.interrupt());
+        }
         self.writer
             .lock()
             .write_request(
@@ -555,14 +574,64 @@ impl OutboundHostToolExecutor {
                 RichTextOverflow::Truncate
             },
         )?;
+        let terminal = raw["terminal"] == true && !outcome.is_error;
+        if state.is_some() && !recognized_result(&raw, &outcome) {
+            return Err(self.interrupt());
+        }
         if let Some(hosted) = &self.hosted
-            && raw["terminal"] == true
-            && !outcome.is_error
+            && terminal
+        {
+            let tool = ToolName::new(name).map_err(|_| self.interrupt())?;
+            let mut result = Message::tool_result(call_id.clone(), tool, &outcome.content, ToolStatus::Success);
+            if !outcome.images.is_empty() {
+                let size = outcome.content.len();
+                result =
+                    result.remembering(ToolResultMemory::inline(size, size, false).carrying(outcome.images.clone()));
+            }
+            *hosted.terminal_result.lock().map_err(|_| self.interrupt())? = Some(result);
+        }
+        if let Some(state) = state
+            && !state.settle(call_id, outcome.is_error, terminal)
+        {
+            return Err(self.interrupt());
+        }
+        if let Some(hosted) = &self.hosted
+            && terminal
         {
             hosted.completed.store(true, Ordering::SeqCst);
             self.cancel_token.cancel();
         }
         Ok(outcome)
+    }
+}
+
+fn recognized_result(raw: &serde_json::Value, outcome: &ToolOutcome) -> bool {
+    let Some(object) = raw.as_object() else { return false };
+    if object.keys().any(|field| {
+        !matches!(
+            field.as_str(),
+            "toolCallId" | "content" | "contentType" | "terminal" | "isError"
+        )
+    }) || (outcome.is_error && raw["terminal"] == true)
+    {
+        return false;
+    }
+    match object.get("contentType") {
+        None => true,
+        Some(kind) if kind == "text" => true,
+        Some(kind) if kind == "rich" => {
+            // The legacy decoder omits unsupported images. A receipt must cover the entire result.
+            raw["content"]
+                .as_str()
+                .filter(|text| trogonai_harness_types::json::is_strict_document(text))
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .is_some_and(|rich| {
+                    rich["images"]
+                        .as_array()
+                        .is_some_and(|images| images.len() == outcome.images.len())
+                })
+        }
+        _ => false,
     }
 }
 

@@ -276,3 +276,43 @@ fn a_message_with_no_id_at_all_is_written_as_null() {
         "an explicit null id and an absent id are written the same way"
     );
 }
+
+#[test]
+fn hosted_errors_bound_receipts_without_losing_the_failure_or_repeating_batches() {
+    use serde_json::json;
+
+    let oversized = "x".repeat(FRAME_RESOURCE_BYTE_LIMIT);
+    let provider = RpcError::provider_failure(ProviderFailure::RateLimited).with_hosted(json!({
+        "calls":[oversized],
+        "toolBatches":[[{"toolCallId":"sent","outcome":"succeeded"}]],
+        "receivedMessageIds":["seen"],
+        "pendingMessageIds":["later"],
+        "history":[{"text":"private"}]
+    }));
+    let data = provider.data.expect("error data").to_value();
+    assert_eq!(data["code"], "PROVIDER_RATE_LIMITED");
+    assert_eq!(data["hosted"]["metadataUnavailable"], "frame_limit");
+    assert_eq!(data["hosted"]["toolBatches"][0][0]["outcome"], "succeeded");
+    assert_eq!(data["hosted"]["receivedMessageIds"], json!(["seen"]));
+    assert_eq!(data["hosted"]["pendingMessageIds"], json!(["later"]));
+    assert!(data["hosted"].get("calls").is_none());
+    assert!(data["hosted"].get("history").is_none());
+
+    let unknown = RpcError {
+        code: error_code::INTERNAL_ERROR,
+        message: "reconcile".into(),
+        data: Some(ErrorData::ToolOutcomeUnknown {
+            tool_call_id: "sent".into(),
+            batches: json!([[oversized]]),
+        }),
+    }
+    .with_hosted(json!({}))
+    .with_hosted(json!({"toolBatches":[[]], "receivedMessageIds":["seen"]}));
+    let data = unknown.data.expect("error data").to_value();
+    assert_eq!(data["code"], "TOOL_OUTCOME_UNKNOWN");
+    assert_eq!(data["toolCallId"], "sent");
+    assert_eq!(data["hosted"]["metadataUnavailable"], "frame_limit");
+    assert_eq!(data["hosted"]["receivedMessageIds"], json!(["seen"]));
+    assert!(data.get("toolBatches").is_none());
+    assert!(data["hosted"].get("toolBatches").is_none());
+}
