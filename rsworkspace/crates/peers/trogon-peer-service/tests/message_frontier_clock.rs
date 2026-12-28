@@ -278,6 +278,7 @@ async fn preparation_rebuilds_an_immutable_candidate_when_a_heartbeat_commits_du
     let request = proto::PrepareBatchRequest {
         attachment_ref: f.b.clone().into(),
         prompt_id: Some("prompt".into()),
+        expected_request_id: None,
     };
     let prepared = app.prepare_batch(&f.bob, request.clone()).await;
     assert!(
@@ -460,7 +461,8 @@ async fn preparation_does_not_retry_a_backward_clock_without_a_new_history_revis
             &f.bob,
             proto::PrepareBatchRequest {
                 attachment_ref: f.b.clone().into(),
-                prompt_id: Some("prompt".into())
+                prompt_id: Some("prompt".into()),
+                expected_request_id: None,
             }
         )
         .await,

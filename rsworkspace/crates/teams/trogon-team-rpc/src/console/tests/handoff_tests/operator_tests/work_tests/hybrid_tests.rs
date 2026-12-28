@@ -95,6 +95,7 @@ async fn three_agents_keep_private_direct_work_and_passive_channel_separate() ->
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert!(!sage_batch.batch.is_set());
@@ -103,6 +104,7 @@ async fn three_agents_keep_private_direct_work_and_passive_channel_separate() ->
         sage.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err_and(denied)

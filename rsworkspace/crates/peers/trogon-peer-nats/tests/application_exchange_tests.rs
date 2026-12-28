@@ -243,7 +243,8 @@ async fn authenticated_two_peer_rpc_preserves_durable_exchange_replay_ack_and_se
     assert_eq!(
         bob.prepare_batch(&proto::PrepareBatchRequest {
             attachment_ref: fixture.b.clone().into(),
-            prompt_id: None
+            prompt_id: None,
+            expected_request_id: None,
         })
         .await?,
         prepared

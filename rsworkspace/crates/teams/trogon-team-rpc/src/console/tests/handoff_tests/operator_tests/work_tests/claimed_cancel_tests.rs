@@ -126,6 +126,7 @@ async fn signed_operator_cancels_claimed_work_during_an_in_flight_prompt() -> Re
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert!(!empty.batch.is_set());

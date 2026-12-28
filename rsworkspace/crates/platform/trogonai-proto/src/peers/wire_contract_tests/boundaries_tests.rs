@@ -84,8 +84,8 @@ fn peer_rpc_inputs_and_replies_share_strict_field_and_nested_decoding() {
     field_contract::<proto::SendRequest>(&[1, 2, 3, 4, 5], &[], &[1]);
     field_contract::<proto::SendResponse>(&[1], &[], &[1]);
     field_contract::<proto::StatusRequest>(&[1, 2], &[], &[1]);
-    field_contract::<proto::StatusResponse>(&[1, 3], &[2], &[1, 3]);
-    field_contract::<proto::PrepareBatchRequest>(&[1, 2], &[], &[1]);
+    field_contract::<proto::StatusResponse>(&[1, 3, 4], &[2], &[1, 3, 4]);
+    field_contract::<proto::PrepareBatchRequest>(&[1, 2, 3], &[], &[1]);
     field_contract::<proto::PrepareBatchResponse>(&[1, 2], &[3], &[1, 2]);
     field_contract::<proto::AcknowledgeBatchRequest>(&[1, 2], &[], &[1]);
     field_contract::<proto::AcknowledgeBatchResponse>(&[1], &[], &[1]);

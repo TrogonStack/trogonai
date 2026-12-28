@@ -43,6 +43,7 @@ async fn receive(client: &PeerRpcClient, enrollment: &peer::EnrollResponse) -> R
     let request = peer::PrepareBatchRequest {
         attachment_ref: enrollment.attachment.attachment_ref.clone(),
         prompt_id: None,
+        expected_request_id: None,
     };
     tokio::time::timeout(Duration::from_secs(15), async {
         let mut ticks = tokio::time::interval(Duration::from_millis(150));
@@ -116,6 +117,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         remy.prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: offline.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await
         .is_err()
@@ -217,6 +219,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .prepare_batch(&peer::PrepareBatchRequest {
                 attachment_ref: lead.attachment.attachment_ref.clone(),
                 prompt_id: None,
+                expected_request_id: None,
             })
             .await
             .is_err_and(denied)

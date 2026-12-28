@@ -368,6 +368,7 @@ fn prepare(f: &Fixture) -> proto::PrepareBatchRequest {
     proto::PrepareBatchRequest {
         attachment_ref: f.b.clone().into(),
         prompt_id: Some("prompt".into()),
+        expected_request_id: None,
     }
 }
 

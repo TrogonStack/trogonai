@@ -604,8 +604,10 @@ role task. Keep the ordinary `run` worker stopped on that Session.
    can consume the reply with the ordinary `run` command.
 
 The worker checks the current holder, revision and fence before the turn
-and again before sending the response. It refuses a mixed batch and
-leaves unrelated assignments unacknowledged. If the outcome is uncertain,
+and again before sending the response. The host checks the expected
+request ID before preparing a batch. If an earlier request is waiting,
+the worker leaves it under operator control and waits. A mixed batch or
+a reply cannot start a claimed turn. If the outcome is uncertain,
 retry with the same claim. A committed reply can finish the task without
 another model call. For completed claims, the host must support the
 original request receipt in `StatusResponse.request_batch`. The worker

@@ -477,6 +477,7 @@ async fn assert_matrix(encoding: ContentType, outcome: BackendOutcome) {
         proto::PrepareBatchRequest {
             attachment_ref: attachment("prepare"),
             prompt_id: Some("prompt_identity".to_owned()),
+            expected_request_id: None,
         },
         prepare_response()
     );

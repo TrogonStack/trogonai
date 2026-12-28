@@ -255,6 +255,7 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
+            expected_request_id: None,
         })
         .await?;
     assert!(!batch.batch.is_set());

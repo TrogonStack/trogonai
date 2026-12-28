@@ -199,8 +199,14 @@ fn message_rpc_builders_keep_target_retry_key_and_batch_coordinates() {
     );
     let prepare: proto::PrepareBatchRequest = nested(json!({"attachmentRef": fixtures::attachment_ref()}));
     assert_builder(
-        prepare.with_prompt_id("prompt_alpha"),
-        json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha"}),
+        prepare
+            .with_prompt_id("prompt_alpha")
+            .with_expected_request_id("message_incoming_one"),
+        json!({
+            "attachmentRef": fixtures::attachment_ref(),
+            "promptId": "prompt_alpha",
+            "expectedRequestId": "message_incoming_one"
+        }),
     );
     let prepared: proto::PrepareBatchResponse = nested(json!({"batch": fixtures::batch()}));
     assert_builder(
