@@ -16,6 +16,8 @@ mod publisher;
 mod role_authority;
 mod store;
 mod subjects;
+pub mod work;
+pub mod workflow;
 
 pub use agent_directory::ProjectAgentDirectory;
 pub use channel::{
@@ -35,3 +37,10 @@ pub use role_authority::{
 };
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
+pub use work::{
+    WorkApi, WorkDispatchError, WorkJetStreamStore, WorkStoreConfig, WorkStoreError, WorkSubjectError, WorkView,
+};
+pub use workflow::{
+    WorkflowApi, WorkflowDispatchError, WorkflowJetStreamStore, WorkflowStoreConfig, WorkflowStoreError,
+    WorkflowSubjectError, WorkflowView,
+};

@@ -8,6 +8,7 @@ pub struct TrustedTeamRoleGrant {
     pub roles: Vec<String>,
     pub capabilities: Vec<String>,
     pub claim_capacity: u64,
+    /// Exclusive UTC deadline in milliseconds since the Unix epoch.
     pub expires_at: u64,
 }
 

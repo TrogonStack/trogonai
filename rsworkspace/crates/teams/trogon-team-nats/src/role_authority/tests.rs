@@ -304,7 +304,10 @@ async fn assign_writes_the_trusted_role_assignment_record() -> TestResult {
 #[tokio::test]
 async fn assign_denies_rebinding_an_agent_to_different_roles() -> TestResult {
     let fixture = open_publisher().await?;
-    fixture.publisher.assign(&plan("sol"), &grant(&["tester"], 10, 1_000)).await?;
+    fixture
+        .publisher
+        .assign(&plan("sol"), &grant(&["tester"], 10, 1_000))
+        .await?;
     assert_eq!(
         fixture
             .publisher
@@ -409,10 +412,16 @@ async fn authorize_denies_missing_stale_wrong_scope_role_and_over_budget() -> Te
         .await?;
 
     assert_eq!(fixture.access.authorize("", "sol", "tester", 1, 1_000).await, invalid);
-    assert_eq!(fixture.access.authorize("checkout", "", "tester", 1, 1_000).await, invalid);
+    assert_eq!(
+        fixture.access.authorize("checkout", "", "tester", 1, 1_000).await,
+        invalid
+    );
     assert_eq!(fixture.access.authorize("checkout", "sol", "", 1, 1_000).await, invalid);
     assert_eq!(
-        fixture.access.authorize("checkout", "missing", "tester", 1, 1_000).await,
+        fixture
+            .access
+            .authorize("checkout", "missing", "tester", 1, 1_000)
+            .await,
         denied
     );
     assert_eq!(
@@ -461,7 +470,13 @@ async fn authorize_denies_missing_stale_wrong_scope_role_and_over_budget() -> Te
         .publisher
         .assign(&plan("kit"), &grant(&["tester"], 10, 5_000))
         .await?;
-    assert!(fixture.access.authorize("checkout", "kit", "tester", 1, 1_000).await.is_ok());
+    assert!(
+        fixture
+            .access
+            .authorize("checkout", "kit", "tester", 1, 1_000)
+            .await
+            .is_ok()
+    );
     fixture
         .hierarchy
         .put(
@@ -485,13 +500,35 @@ async fn resolve_denies_a_stale_pinned_revision() -> TestResult {
     let fixture = AccessFixture::open().await?;
     let mut stale = plan("sol");
     stale.agent_revision = 99;
-    fixture
-        .publisher
-        .assign(&stale, &grant(&["tester"], 10, 5_000))
-        .await?;
+    fixture.publisher.assign(&stale, &grant(&["tester"], 10, 5_000)).await?;
     assert_eq!(
         fixture.access.resolve("checkout", "sol", 1_000).await,
         Err(TeamServiceError::AgentUnavailable)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn policy_rotation_requires_the_last_grant_and_cannot_revive_revocation() -> TestResult {
+    let fixture = open_publisher().await?;
+    let publisher = &fixture.publisher;
+    let original = grant(&["tester"], 10, 1_000);
+    let rotated = grant(&["reviewer"], 4, 2_000);
+    let agent = plan("sol");
+    let initial = publisher.assign(&agent, &original).await?;
+    let later = publisher.replace(&agent, &original, &rotated, initial).await?;
+    assert!(later > initial);
+    assert_eq!(publisher.assign(&agent, &rotated).await?, later);
+    for stale in [initial, later] {
+        assert_eq!(
+            publisher.replace(&agent, &original, &rotated, stale).await,
+            Err(TeamServiceError::Conflict)
+        );
+    }
+    publisher.revoke(&agent, &rotated, later).await?;
+    assert_eq!(
+        publisher.replace(&agent, &rotated, &original, later).await,
+        Err(TeamServiceError::NotFound)
     );
     Ok(())
 }

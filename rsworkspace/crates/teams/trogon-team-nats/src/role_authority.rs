@@ -21,7 +21,8 @@ use trogon_team_service::{TeamServiceError, replay_team};
 use trogonai_proto::teams::{AgentId, ProjectId, TeamId, TeamScope, TenantId};
 
 use crate::{
-    LiveTeamHierarchy, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig, TeamStoreError, authority::Authority,
+    LiveTeamHierarchy, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig, TeamStoreError,
+    authority::Authority,
     constants::{TEAM_ROLE_ASSIGNMENTS, VALUE_LIMIT},
 };
 
@@ -90,6 +91,42 @@ impl TeamRolePublisher {
             }
             Err(_) => Err(TeamServiceError::Unavailable),
         }
+    }
+
+    /// Rotate an existing grant for the same pinned Agent. A delayed policy
+    /// update cannot overwrite another revision or revive a revoked grant.
+    pub async fn replace(
+        &self,
+        plan: &impl VerifiedTeamRolePlan,
+        prior: &TrustedTeamRoleGrant,
+        next: &TrustedTeamRoleGrant,
+        expected_revision: u64,
+    ) -> Result<u64, TeamServiceError> {
+        if expected_revision == 0 || prior.tenant_id != next.tenant_id || prior.team_id != next.team_id {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let expected = RoleAssignmentRecord::from_verified(plan, prior)?;
+        let desired = RoleAssignmentRecord::from_verified(plan, next)?;
+        let key = assignment_key(
+            &expected.tenant_id,
+            &expected.project_id,
+            &expected.team_id,
+            &expected.agent_id,
+        );
+        let current = self.store.read(&key).await?.ok_or(TeamServiceError::NotFound)?;
+        if current.revision != expected_revision || RoleAssignmentRecord::parse(&current.value)? != expected {
+            return Err(TeamServiceError::Conflict);
+        }
+        let payload = desired.encode()?;
+        if payload.len() > VALUE_LIMIT {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), expected_revision)
+            .await
+            .map_err(|error| match error.kind() {
+                kv::UpdateErrorKind::WrongLastRevision => TeamServiceError::Conflict,
+                _ => TeamServiceError::Unavailable,
+            })
     }
 
     /// Remove the grant only when the observed record still matches and the revision holds.

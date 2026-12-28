@@ -5,5 +5,7 @@ workspace_crate(
         "channel": {},
         "membership": {},
         "runtime": {},
+        "work": {},
+        "workflow": {},
     },
 )

@@ -1,0 +1,69 @@
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, ResultId, RoleId, UnixMillis,
+    WorkScope,
+};
+
+/// Ordered history of one anycast work stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "payload")]
+pub enum WorkEvent {
+    Offered(WorkOffered),
+    Claimed(WorkClaimed),
+    Renewed(WorkRenewed),
+    Completed(WorkCompleted),
+    Cancelled(WorkCancelled),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkOffered {
+    pub scope: WorkScope,
+    pub revision: u64,
+    pub offer_id: OfferId,
+    pub role: RoleId,
+    pub correlation: CorrelationId,
+    pub evidence: EvidenceRef,
+    pub required_capabilities: Vec<CapabilityId>,
+    pub budget: Budget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkClaimed {
+    pub scope: WorkScope,
+    pub revision: u64,
+    pub fencing_token: FencingToken,
+    pub caller: CallerId,
+    pub role: RoleId,
+    pub capabilities: Vec<CapabilityId>,
+    pub budget: Budget,
+    pub expires_at: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkRenewed {
+    pub scope: WorkScope,
+    pub revision: u64,
+    pub fencing_token: FencingToken,
+    pub caller: CallerId,
+    pub expires_at: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkCompleted {
+    pub scope: WorkScope,
+    pub revision: u64,
+    pub fencing_token: FencingToken,
+    pub caller: CallerId,
+    pub result_id: ResultId,
+    pub correlation: CorrelationId,
+    pub evidence: EvidenceRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkCancelled {
+    pub scope: WorkScope,
+    pub revision: u64,
+    pub fencing_token: Option<FencingToken>,
+    pub caller: Option<CallerId>,
+}

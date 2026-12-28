@@ -7,5 +7,7 @@ workspace_crate(
         "control": {"tags": ["requires-network"]},
         "channel_vault": {"tags": ["requires-network"]},
         "channel": {"tags": ["requires-network"]},
+        "work": {"tags": ["requires-network"]},
+        "workflow": {"tags": ["requires-network"]},
     },
 )
