@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
-use trogon_oidc::{AuthConfig, ClaimPolicy, RequiredClaim, TokenHeader};
+use trogon_oidc::{AuthConfig, ClaimPolicy, TokenHeader};
 use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
 
 use crate::console::ConsoleError;
@@ -31,12 +31,12 @@ pub(crate) struct ConsoleAuthArgs {
     client_id: Option<String>,
     /// Match a top-level ID-token claim by exact string or string array membership.
     #[arg(
-        long,
+        long = "require-claim",
         value_name = "NAME=VALUE",
         requires = "client_id",
         conflicts_with = "proxy_audience"
     )]
-    require_claim: Option<RequiredClaim>,
+    claim_policy: Option<ClaimPolicy>,
     /// Request the email scope and require a verified email in the ID token.
     #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
     require_verified_email: bool,
@@ -51,10 +51,10 @@ pub(crate) struct ConsoleAuthArgs {
 
 impl ConsoleAuthArgs {
     pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, ClaimPolicy), ConsoleError> {
-        let claim_policy = ClaimPolicy {
-            required_claim: self.require_claim,
-            require_verified_email: self.require_verified_email,
-        };
+        let mut claim_policy = self.claim_policy.unwrap_or_default();
+        if self.require_verified_email {
+            claim_policy = claim_policy.require_verified_email();
+        }
         let issuer = &self.issuer;
         let auth = match (
             self.auth_mode,

@@ -56,7 +56,7 @@ pub fn direct_oidc_config_with_policy(
     origin: &str,
     claim_policy: &ClaimPolicy,
 ) -> Result<DirectOidcConfig, OidcError> {
-    let scopes: &[&str] = if claim_policy.require_verified_email {
+    let scopes: &[&str] = if claim_policy.requires_verified_email() {
         &constants::EMAIL_SCOPES
     } else {
         &constants::SCOPES
