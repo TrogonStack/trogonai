@@ -37,7 +37,7 @@ const usageFields = {
   delegationLimit: 4n,
 };
 
-type UsageInit = Partial<typeof usageFields>;
+type UsageInit = Partial<typeof usageFields & { outstandingDirectMessages: bigint; directMessageLimit: bigint }>;
 
 function getResponse(
   fields: {
@@ -287,7 +287,26 @@ it.each([
 ])('preserves $name', async ({ workUsage }) => {
   const read = await readUsage({ ...reservation, reservedClaimBudget: 0n, workUsage });
   expect(read.workUsage).toEqual(workUsage);
+  expect(read.workUsage).not.toHaveProperty('directMessages');
 });
+
+it.each([
+  { outstanding: 0n, limit: 0n },
+  { outstanding: 9007199254740993n, limit: 0xffffffffffffffffn },
+])('preserves direct usage of $outstanding with limit $limit', async ({ outstanding, limit }) => {
+  const workUsage = { ...usageFields, outstandingDirectMessages: outstanding, directMessageLimit: limit };
+  const read = await readUsage({ ...reservation, workUsage });
+  expect(read.workUsage).toEqual({ ...usageFields, directMessages: { outstanding, limit } });
+});
+
+it.each([{ outstandingDirectMessages: 1n }, { directMessageLimit: 4n }])(
+  'keeps shared Team usage and omits incomplete direct usage %o',
+  async (partial) => {
+    const read = await readUsage({ ...reservation, workUsage: { ...usageFields, ...partial } });
+    expect(read.workUsage).toEqual(usageFields);
+    expect(read.workUsage).not.toHaveProperty('directMessages');
+  },
+);
 
 it.each(Object.keys(usageFields))('rejects a Team observation missing %s', async (key) => {
   const workUsage = Object.fromEntries(Object.entries(usageFields).filter(([field]) => field !== key));

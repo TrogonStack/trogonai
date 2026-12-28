@@ -602,6 +602,7 @@ it('shows shared Team limits with policy revision, observed time, and expiry', a
   expect(limits).toHaveTextContent('Concurrent claims 1 of 2 · 1 remaining');
   expect(limits).toHaveTextContent('Cumulative 7 of 10 (4 completed + 3 reserved) · 3 remaining');
   expect(limits).toHaveTextContent('Private delegations from this Agent 1 of 2 · 1 remaining');
+  expect(limits).not.toHaveTextContent('Direct messages from this Agent');
   expect(limits).toHaveTextContent('Provider charges are excluded');
 });
 
@@ -632,6 +633,7 @@ it('keeps exact zero Team usage and distinguishes a zero limit from under-ceilin
     'Cumulative 0 of 9007199254740993 (0 completed + 0 reserved) · 9007199254740993 remaining',
   );
   expect(limits).toHaveTextContent('Private delegations from this Agent 0 of 0 · limit is zero');
+  expect(limits).not.toHaveTextContent('Direct messages from this Agent');
   expect(limits).toHaveTextContent('policy revision 9007199254740993');
   expect(limits).not.toHaveTextContent('unavailable');
 });
@@ -660,6 +662,25 @@ it('marks Team limits at and over ceiling, including over a zero limit', async (
   expect(limits).toHaveTextContent('Concurrent claims 3 of 2 · over ceiling by 1');
   expect(limits).toHaveTextContent('Cumulative 11 of 10 (5 completed + 6 reserved) · over ceiling by 1');
   expect(limits).toHaveTextContent('Private delegations from this Agent 2 of 0 · limit is zero · over ceiling by 2');
+});
+
+it.each([
+  { outstanding: 0n, limit: 9007199254740993n, balance: '9007199254740993 remaining' },
+  { outstanding: 2n, limit: 2n, balance: 'at ceiling' },
+  { outstanding: 3n, limit: 0n, balance: 'limit is zero · over ceiling by 3' },
+])('shows $outstanding unsettled direct messages with a limit of $limit', async ({ outstanding, limit, balance }) => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 3n, observedAtMs },
+        workUsage: workUsage({ directMessages: { outstanding, limit } }),
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent(`Direct messages from this Agent ${outstanding} of ${limit} · ${balance}`);
+  expect(limits).toHaveTextContent('Direct messages count until settlement. Managed replies are excluded.');
 });
 
 it('is honest when shared Team limits are unavailable and does not invent zeros', async () => {

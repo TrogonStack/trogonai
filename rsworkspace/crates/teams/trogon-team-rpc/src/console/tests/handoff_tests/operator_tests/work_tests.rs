@@ -9,6 +9,7 @@ mod claimed_recovery_tests;
 mod collaboration_tests;
 mod deferred_role_tests;
 mod delegation_tests;
+mod direct_limits_tests;
 use team_limits_tests::limited_delegation_host;
 mod discovery_pages_tests;
 mod hybrid_review_tests;

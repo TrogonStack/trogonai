@@ -50,7 +50,7 @@ message GetRoleGrantResponse {
   // Optional advisory aggregate for this Team's shared Work ceilings and usage.
   // Outstanding delegation count is for the selected Agent only. The observation
   // instant is reservations_observed_at_ms, required with reserved_claim_budget.
-  // When present, every field is set together, including zeros. Cumulative usage
+  // The first ten fields are set together, including zeros. Cumulative usage
   // is completed_units plus reserved_units. Grants no authority and is not
   // provider spend. Absent when unavailable or disabled.
   TeamWorkUsage work_usage = 4;
@@ -69,6 +69,11 @@ message TeamWorkUsage {
   uint64 cumulative_limit = 8;
   uint64 outstanding_delegations = 9;
   uint64 delegation_limit = 10;
+  // Present together only when direct limits are enforced and observable.
+  // Counts unsettled named messages from this Agent across authorized Team
+  // Sessions, excluding canonical managed replies. A zero limit freezes sends.
+  uint64 outstanding_direct_messages = 11;
+  uint64 direct_message_limit = 12;
 }
 
 message ReduceRoleGrantRequest {

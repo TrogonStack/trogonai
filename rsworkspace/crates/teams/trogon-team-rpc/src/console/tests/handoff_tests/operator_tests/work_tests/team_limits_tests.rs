@@ -1,7 +1,6 @@
 use super::role_send_tests::{no_worker, ready_role, role_send};
 use super::*;
-use async_nats::jetstream::kv;
-use trogon_team_nats::{WorkCeilings, WorkLimits};
+use trogon_team_nats::WorkCeilings;
 
 fn ceilings(team_units: u64, team_claims: u64, cumulative_units: u64) -> WorkCeilings {
     WorkCeilings {
@@ -42,18 +41,6 @@ fn expires_at_ms(ttl_ms: i64) -> Result<u64> {
     Ok(u64::try_from(chrono::Utc::now().timestamp_millis() + ttl_ms)?)
 }
 
-async fn provision_work_limits(setup: &Setup) -> Result<WorkLimits> {
-    setup
-        .js
-        .create_key_value(kv::Config {
-            bucket: "TEAM_WORK_LIMITS".into(),
-            history: 5,
-            ..Default::default()
-        })
-        .await?;
-    Ok(WorkLimits::open(&setup.js, setup::tenant(), setup::project()).await?)
-}
-
 async fn limited_work_host(setup: &Setup) -> Result<Arc<Host>> {
     with_limits(setup, false).await
 }
@@ -72,7 +59,7 @@ pub(super) async fn limited_delegation_host(setup: &Setup, maximum: u64) -> Resu
 }
 
 pub(super) async fn limited_role_host(setup: &Setup, maximum: u64, automatic: bool) -> Result<Arc<Host>> {
-    let limits = provision_work_limits(setup).await?;
+    let limits = setup.provision_work_limits().await?;
     let policy = WorkCeilings {
         delegations_per_agent: maximum,
         ..ceilings(10, 3, 100)
@@ -127,7 +114,7 @@ async fn cross_agent_team_limits_serialize_claims_across_restart() -> Result<()>
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
-    let limits = provision_work_limits(&setup).await?;
+    let limits = setup.provision_work_limits().await?;
     let deadline = expires_at_ms(120_000)?;
     let mut revision = limits.publish("checkout", ceilings(10, 1, 5), deadline, 0).await?;
     let host = limited_work_host(&setup).await?;
@@ -273,7 +260,7 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
-    let limits = provision_work_limits(&setup).await?;
+    let limits = setup.provision_work_limits().await?;
     let host = limited_work_host(&setup).await?;
     let peers = host.register(&service).await?;
     let work = host.register_work(&service).await?;

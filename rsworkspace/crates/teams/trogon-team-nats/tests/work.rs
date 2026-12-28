@@ -25,6 +25,7 @@ fn limit(team_units: u64, team_claims: u64, cumulative_units: u64) -> WorkLimit 
         team_claims,
         cumulative_units,
         delegations_per_agent: 4,
+        direct_messages_per_agent: None,
         revision: 1,
         expires_at: 1_000,
     }

@@ -7,7 +7,7 @@ use trogon_peer_nats::PeerRpcClientError;
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1 as peer;
 
-fn exhausted(error: PeerRpcClientError) -> bool {
+pub(super) fn exhausted(error: PeerRpcClientError) -> bool {
     matches!(
         error,
         PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
@@ -27,7 +27,7 @@ fn assert_deferred(receipt: &peer::SendResponse) {
     assert!(receipt.queued_until_ms.is_some_and(|until| until > now));
 }
 
-async fn settle_outbox(
+pub(super) async fn settle_outbox(
     setup: &Setup,
     host: &Host,
     remy: &trogon_peer_nats::PeerRpcClient,
@@ -36,6 +36,11 @@ async fn settle_outbox(
 ) -> Result<()> {
     host.reconcile(0).await?;
     let prepared = receive(remy, reviewer).await?;
+    let expected = prepared
+        .batch
+        .message_ids
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("missing prepared message"))?;
     remy.acknowledge_batch(&peer::AcknowledgeBatchRequest {
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
         batch_id: prepared.batch.batch_id.clone(),
@@ -54,7 +59,7 @@ async fn settle_outbox(
                 .state()
                 .outbox
                 .iter()
-                .any(|entry| entry.private_role.is_set() && entry.settlement.is_set())
+                .any(|entry| entry.message.message_id.as_ref() == Some(expected) && entry.settlement.is_set())
             {
                 return Ok::<_, anyhow::Error>(());
             }

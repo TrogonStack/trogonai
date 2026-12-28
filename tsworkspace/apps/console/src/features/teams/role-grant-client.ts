@@ -27,7 +27,7 @@ export type ClaimReservationsObservation = {
   observedAtMs: bigint;
 };
 
-/** Team totals at the reservation cutoff. Only delegations are per Agent. */
+/** Work totals cover the Team. Delegations and direct messages cover the selected Agent. */
 export type TeamWorkUsage = {
   policyRevision: bigint;
   expiresAtMs: bigint;
@@ -39,6 +39,7 @@ export type TeamWorkUsage = {
   cumulativeLimit: bigint;
   outstandingDelegations: bigint;
   delegationLimit: bigint;
+  directMessages?: { outstanding: bigint; limit: bigint };
 };
 
 export type RoleGrantRead = RoleGrant & {
@@ -143,8 +144,10 @@ function reservations(response: teamRole.GetRoleGrantResponse): ClaimReservation
   };
 }
 
-// All counters must be present, even when a ceiling is zero. A policy
-// reduction can leave a valid observation above the new ceiling.
+// Shared Work counters must be present, even when a ceiling is zero. A policy
+// reduction can leave a valid observation above the new ceiling. Direct-message
+// fields are optional on older hosts. A partial or
+// absent pair keeps the shared observation and omits the direct line.
 function workUsage(
   response: teamRole.GetRoleGrantResponse,
   observed: ClaimReservationsObservation | undefined,
@@ -153,12 +156,25 @@ function workUsage(
   if (!isFieldSet(response, responseFields.workUsage)) return undefined;
   const usage = response.workUsage;
   if (!usage || !observed) invalid();
-  for (const field of Object.values(teamRole.TeamWorkUsageSchema.field)) {
+  const fields = teamRole.TeamWorkUsageSchema.field;
+  for (const field of [
+    fields.policyRevision,
+    fields.expiresAtMs,
+    fields.reservedUnits,
+    fields.unitLimit,
+    fields.activeClaims,
+    fields.claimLimit,
+    fields.completedUnits,
+    fields.cumulativeLimit,
+    fields.outstandingDelegations,
+    fields.delegationLimit,
+  ]) {
     if (!isFieldSet(usage, field)) invalid();
   }
   if (usage.policyRevision <= 0n) invalid();
   if (usage.expiresAtMs <= observed.observedAtMs) invalid();
   if (usage.reservedUnits < observed.reservedClaimBudget) invalid();
+  const direct = isFieldSet(usage, fields.outstandingDirectMessages) && isFieldSet(usage, fields.directMessageLimit);
   return {
     policyRevision: usage.policyRevision,
     expiresAtMs: usage.expiresAtMs,
@@ -170,6 +186,9 @@ function workUsage(
     cumulativeLimit: usage.cumulativeLimit,
     outstandingDelegations: usage.outstandingDelegations,
     delegationLimit: usage.delegationLimit,
+    ...(direct && {
+      directMessages: { outstanding: usage.outstandingDirectMessages, limit: usage.directMessageLimit },
+    }),
   };
 }
 

@@ -80,6 +80,15 @@ impl Host {
         if limits.resolve(team, now_ms().ok()?).await.ok()? != policy {
             return None;
         }
+        let direct = policy
+            .direct_messages_per_agent
+            .filter(|_| self.coordination.as_ref().is_some_and(|owner| owner.direct_limits))
+            .and_then(|limit| {
+                directory
+                    .outstanding_direct_messages(team, &grant.agent_id)
+                    .ok()
+                    .map(|count| (count, limit))
+            });
         Some(TeamWorkUsage {
             policy_revision: Some(policy.revision),
             expires_at_ms: Some(policy.expires_at),
@@ -91,6 +100,8 @@ impl Host {
             cumulative_limit: Some(policy.cumulative_units),
             outstanding_delegations: Some(outstanding),
             delegation_limit: Some(policy.delegations_per_agent),
+            outstanding_direct_messages: direct.map(|(count, _)| count),
+            direct_message_limit: direct.map(|(_, limit)| limit),
         })
     }
 

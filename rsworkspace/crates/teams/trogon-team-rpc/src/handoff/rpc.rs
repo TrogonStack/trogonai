@@ -1,5 +1,6 @@
 mod deferred;
 mod delegation;
+mod direct;
 mod prepare;
 mod review;
 mod role_send;
@@ -162,6 +163,13 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         if request.private_role.is_set() {
             return self.send_by_role(owner, request).await;
         }
+        // Hold admission through the sender append. Take it before
+        // preparation, in the same order as private role selection.
+        let limits = self.coordination.as_ref().filter(|owner| owner.direct_limits);
+        let _admission = match limits {
+            Some(coordination) => Some(coordination.admission.lock().await),
+            None => None,
+        };
         let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
         if request
@@ -211,6 +219,10 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
                 return Err(fault(Error::Denied));
             }
             self.active(&binding.team, parent).await?;
+        }
+        if let Some(coordination) = limits {
+            self.admit_direct(coordination, owner, &request, &binding, &directory)
+                .await?;
         }
         application.execute(owner, request).await
     }

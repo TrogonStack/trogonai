@@ -35,6 +35,9 @@ struct Options {
     /// Require a live Team policy for Work units, claims and private role delegations.
     #[arg(long, requires = "managed_work")]
     team_work_limits: bool,
+    /// Require a version 2 Team policy for new named direct messages.
+    #[arg(long, requires = "team_work_limits")]
+    team_direct_limits: bool,
     /// Allow Project administrators to inspect, reduce and revoke existing role grants.
     #[arg(long, requires = "managed_work")]
     manage_role_grants: bool,
@@ -134,6 +137,11 @@ async fn main() -> Result<()> {
         };
         let host = if options.team_work_limits {
             host.with_work_limits(js.clone()).await?
+        } else {
+            host
+        };
+        let host = if options.team_direct_limits {
+            host.with_direct_limits()?
         } else {
             host
         };

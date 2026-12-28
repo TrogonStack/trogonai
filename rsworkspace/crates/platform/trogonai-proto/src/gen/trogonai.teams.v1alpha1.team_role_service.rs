@@ -585,7 +585,7 @@ pub struct GetRoleGrantResponse {
     /// Optional advisory aggregate for this Team's shared Work ceilings and usage.
     /// Outstanding delegation count is for the selected Agent only. The observation
     /// instant is reservations_observed_at_ms, required with reserved_claim_budget.
-    /// When present, every field is set together, including zeros. Cumulative usage
+    /// The first ten fields are set together, including zeros. Cumulative usage
     /// is completed_units plus reserved_units. Grants no authority and is not
     /// provider spend. Absent when unavailable or disabled.
     ///
@@ -875,6 +875,26 @@ pub struct TeamWorkUsage {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub delegation_limit: ::core::option::Option<u64>,
+    /// Present together only when direct limits are enforced and observable.
+    /// Counts unsettled named messages from this Agent across authorized Team
+    /// Sessions, excluding canonical managed replies. A zero limit freezes sends.
+    ///
+    /// Field 11: `outstanding_direct_messages`
+    #[serde(
+        rename = "outstandingDirectMessages",
+        alias = "outstanding_direct_messages",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub outstanding_direct_messages: ::core::option::Option<u64>,
+    /// Field 12: `direct_message_limit`
+    #[serde(
+        rename = "directMessageLimit",
+        alias = "direct_message_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub direct_message_limit: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for TeamWorkUsage {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -889,6 +909,8 @@ impl ::core::fmt::Debug for TeamWorkUsage {
             .field("cumulative_limit", &self.cumulative_limit)
             .field("outstanding_delegations", &self.outstanding_delegations)
             .field("delegation_limit", &self.delegation_limit)
+            .field("outstanding_direct_messages", &self.outstanding_direct_messages)
+            .field("direct_message_limit", &self.direct_message_limit)
             .finish()
     }
 }
@@ -970,6 +992,20 @@ impl TeamWorkUsage {
         self.delegation_limit = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::outstanding_direct_messages`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_outstanding_direct_messages(mut self, value: u64) -> Self {
+        self.outstanding_direct_messages = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::direct_message_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_direct_message_limit(mut self, value: u64) -> Self {
+        self.direct_message_limit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(TeamWorkUsage);
 impl ::buffa::MessageName for TeamWorkUsage {
@@ -1021,6 +1057,12 @@ impl ::buffa::Message for TeamWorkUsage {
         if let Some(v) = self.delegation_limit {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(v) = self.outstanding_direct_messages {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.direct_message_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1059,6 +1101,12 @@ impl ::buffa::Message for TeamWorkUsage {
         }
         if let Some(v) = self.delegation_limit {
             ::buffa::types::put_uint64_field(10u32, v, buf);
+        }
+        if let Some(v) = self.outstanding_direct_messages {
+            ::buffa::types::put_uint64_field(11u32, v, buf);
+        }
+        if let Some(v) = self.direct_message_limit {
+            ::buffa::types::put_uint64_field(12u32, v, buf);
         }
     }
     fn merge_field(
@@ -1162,6 +1210,24 @@ impl ::buffa::Message for TeamWorkUsage {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.outstanding_direct_messages = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.direct_message_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1179,6 +1245,8 @@ impl ::buffa::Message for TeamWorkUsage {
         self.cumulative_limit = ::core::option::Option::None;
         self.outstanding_delegations = ::core::option::Option::None;
         self.delegation_limit = ::core::option::Option::None;
+        self.outstanding_direct_messages = ::core::option::Option::None;
+        self.direct_message_limit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TeamWorkUsage {

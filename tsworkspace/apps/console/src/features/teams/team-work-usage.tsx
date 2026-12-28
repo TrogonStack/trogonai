@@ -61,10 +61,17 @@ export function TeamLimitsObservation({ grant }: { grant: RoleGrantRead }) {
           used={usage.outstandingDelegations}
           limit={usage.delegationLimit}
         />
+        {usage.directMessages && (
+          <LimitLine
+            label="Direct messages from this Agent"
+            used={usage.directMessages.outstanding}
+            limit={usage.directMessages.limit}
+          />
+        )}
       </ul>
       <p className="wrap-anywhere">
-        Observed as of {formatExpiry(reservations.observedAtMs)}. These counts track Work and delegations. Provider
-        charges are excluded.
+        Observed as of {formatExpiry(reservations.observedAtMs)}. Provider charges are excluded.
+        {usage.directMessages && ' Direct messages count until settlement. Managed replies are excluded.'}
       </p>
     </section>
   );

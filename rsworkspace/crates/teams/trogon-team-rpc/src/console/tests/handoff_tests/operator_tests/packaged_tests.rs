@@ -23,7 +23,18 @@ async fn packaged_agents_finish_one_operator_released_assignment() -> Result<()>
     };
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
-    let host = setup.host().await?;
+    let limits = setup.provision_work_limits().await?;
+    let deadline = u64::try_from(chrono::Utc::now().timestamp_millis() + 600_000)?;
+    let ceilings = trogon_team_nats::WorkCeilings {
+        team_units: 10,
+        team_claims: 3,
+        cumulative_units: 100,
+        delegations_per_agent: 1,
+    };
+    let revision = limits
+        .publish_with_direct_limit("checkout", ceilings, 1, deadline, 0)
+        .await?;
+    let host = setup.direct_host().await?;
     let server = host.register(&service).await?;
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
@@ -59,6 +70,11 @@ async fn packaged_agents_finish_one_operator_released_assignment() -> Result<()>
         Ok(())
     };
     control("pause", 1).await?;
+    // The operator can freeze new work without stranding a prepared reply.
+    limits
+        .publish_with_direct_limit("checkout", ceilings, 0, deadline, revision)
+        .await?;
+    assert_eq!(send().await?, id);
     let owner = host.clone();
     let scheduler = tokio::spawn(async move { owner.run().await });
     let mut review = command("remy")?;

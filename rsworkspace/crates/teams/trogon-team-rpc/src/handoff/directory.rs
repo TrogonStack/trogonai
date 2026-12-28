@@ -66,6 +66,34 @@ impl Directory {
         self.0.iter().find(|m| m.id().as_str() == peer)
     }
 
+    // Both sender admission and signed inspection use the full Team directory,
+    // before supervisor routing hides other Sessions of the same Agent.
+    pub(super) fn outstanding_direct_messages(&self, team: &str, agent: &str) -> Result<u64, Error> {
+        let mut count = 0_u64;
+        for member in &self.0 {
+            if member.binding.team != team || member.binding.agent != agent {
+                continue;
+            }
+            for entry in &member.history.state().outbox {
+                if entry.private_role.is_set() || entry.settlement.is_set() {
+                    continue;
+                }
+                let key = entry
+                    .idempotency_key
+                    .as_deref()
+                    .filter(|k| !k.is_empty())
+                    .ok_or(Error::InvalidHistory)?;
+                if let Some(parent) = key.strip_prefix("managed-reply-")
+                    && entry.message.reply_to_message_id.as_deref() == Some(parent)
+                {
+                    continue;
+                }
+                count = count.checked_add(1).ok_or(Error::InvalidHistory)?;
+            }
+        }
+        Ok(count)
+    }
+
     pub fn policy(&self, binding: &Binding) -> Result<ManagedPeerPolicy, Error> {
         let visible = self
             .0
