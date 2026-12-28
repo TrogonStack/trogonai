@@ -341,6 +341,9 @@ host cannot verify the history, private discovery and delivery stop.
    Under **Direct message routes**, check the current mode and revision.
    A new Team starts in **Mesh** at revision 1. Agents with valid Session
    bindings in the same collaboration can discover and contact one another.
+   **Authorized routes** shows up to eight directed pairs permitted by
+   the saved policy among current members. Check **Observed paths** in
+   **Handoff activity** to see which pairs exchanged messages.
 1. Select **Supervisor** and choose Quinn from the current Team members.
    Choose **Review change**, then **Confirm apply**. If another operator
    saved a change first, review the refreshed policy before trying again.

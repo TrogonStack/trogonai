@@ -73,6 +73,10 @@ it('shows authorized mesh truth and the consequences of a supervisor change', as
   expect(current.getByText('Current routing')).toBeVisible();
   expect(current.getByText('Mesh')).toBeVisible();
   expect(current.getByText(/Teammates in the same collaboration can exchange private messages/)).toBeVisible();
+  const topology = within(current.getByRole('region', { name: 'Authorized routes' }));
+  expect(topology.getByText(/Sessions must also share a collaboration/)).toBeVisible();
+  expect(topology.getByLabelText('agent:quinn to agent:remy, authorized')).toBeVisible();
+  expect(screen.queryByText('Observed paths')).toBeNull();
   expect(client.getDirectRoutes).toHaveBeenCalledWith(projectId, teamId, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole('radio', { name: /Supervisor/ }));
   expect(screen.getByLabelText('Supervisor Agent')).toBeVisible();
@@ -80,6 +84,22 @@ it('shows authorized mesh truth and the consequences of a supervisor change', as
   expect(screen.getByRole('option', { name: 'agent:remy' })).toBeInTheDocument();
   expect(screen.getAllByText(/Worker-to-worker private communication is blocked/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/Shared channels and work stay unchanged/).length).toBeGreaterThan(0);
+});
+
+it('shows supervisor spokes from signed policy and clears them when the lead leaves', async () => {
+  const client = mockClient({
+    getDirectRoutes: vi.fn(async () => routes({ mode: 'supervisor', supervisorAgentId: 'agent:quinn' })),
+  });
+  const view = render(page({ client }));
+  const current = within(await screen.findByRole('region', { name: 'Current direct routes' }));
+  expect(current.getByLabelText('agent:remy to agent:quinn, authorized')).toBeVisible();
+  expect(current.getByLabelText('agent:quinn to agent:sage, authorized')).toBeVisible();
+  expect(current.queryByLabelText('agent:remy to agent:sage, authorized')).toBeNull();
+
+  view.rerender(page({ client, memberIds: ['agent:remy', 'agent:sage'] }));
+  expect(await screen.findByText(/outside current membership/)).toBeVisible();
+  expect(screen.queryByLabelText(/agent:.* to agent:.*, authorized/)).toBeNull();
+  expect(within(screen.getByRole('region', { name: 'Authorized routes' })).queryByRole('list')).toBeNull();
 });
 
 it('requires explicit confirmation and reuses the request id on retry', async () => {
@@ -140,7 +160,9 @@ it('refreshes on conflict and clears the confirm dialog', async () => {
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm apply' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(await screen.findByText('Revision 9007199254740995')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Current direct routes' })).getByText('agent:sage')).toBeVisible();
+  const current = within(screen.getByRole('region', { name: 'Current direct routes' }));
+  expect(current.getByText('Supervisor')).toBeVisible();
+  expect(current.getByLabelText('agent:quinn to agent:sage, authorized')).toBeVisible();
   expect(client.getDirectRoutes).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('alert')).toHaveTextContent('Direct routes changed');
 });
@@ -155,6 +177,7 @@ it('fails closed on access loss and signs out when unauthenticated', async () =>
   render(page({ client, onUnauthenticated: signedOut }));
   await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
   expect(screen.queryByText('Current routing')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Authorized routes' })).toBeNull();
   expect(screen.queryByRole('radio')).toBeNull();
 });
 
@@ -183,6 +206,8 @@ it('does not offer apply when membership cannot supply a supervisor', async () =
   const client = mockClient();
   render(page({ client, memberIds: [] }));
   await screen.findByText('Current routing');
+  expect(screen.getByRole('status')).toHaveTextContent(/No current Team members/);
+  expect(screen.queryByText(/agent:example/)).toBeNull();
   fireEvent.click(screen.getByRole('radio', { name: /Supervisor/ }));
   expect(screen.getByText(/no members to choose as supervisor/i)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Review change' })).toBeDisabled();
@@ -203,7 +228,9 @@ it('drops stale team scope when the project or team changes', async () => {
   expect(await screen.findByText('Revision 1')).toBeVisible();
   view.rerender(page({ client, project: 'shop.us', team: 'billing.*' }));
   expect(await screen.findByText('Revision 2')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Current direct routes' })).getByText('agent:remy')).toBeVisible();
+  const current = within(screen.getByRole('region', { name: 'Current direct routes' }));
+  expect(current.getByText('Supervisor')).toBeVisible();
+  expect(current.getByLabelText('agent:quinn to agent:remy, authorized')).toBeVisible();
   expect(client.getDirectRoutes).toHaveBeenCalledWith('shop.us', 'billing.*', expect.any(AbortSignal));
 });
 
