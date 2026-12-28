@@ -6,19 +6,23 @@ use std::time::Duration;
 use async_nats::jetstream::stream::{self, DiscardPolicy, RetentionPolicy, StorageType};
 use buffa::MessageField;
 use tokio::sync::Barrier;
-use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, StreamSubjectResolver, SubjectScope, SubjectState};
+use trogon_decider_nats::{
+    JetStreamStore, JetStreamStoreError, ProtectedHistoryError, StreamSubjectResolver, SubjectScope, SubjectState,
+};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, Event, EventEncode, EventId, EventType, Headers, ReadFrom, ReadStreamRequest,
     StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_peer::{CallerId, EnrollmentIdentity, InstallationId, NativeSessionId, PeerId, TenantId, TrustedPeerOwner};
+use trogon_peer::{
+    CallerId, EnrollmentIdentity, InstallationId, NativeSessionId, PeerHistory, PeerId, TenantId, TrustedPeerOwner,
+};
 use trogonai_proto::peers::v1alpha1 as proto;
 use uuid::Uuid;
 
 use super::{
-    PeerStorageBudget, PeerStorageBudgetError, PeerStoreConfig, PeerStoreError, PeerStreamConfigMismatchError,
-    PeerSubjectError, PeerSubjectResolver, open_store,
+    PeerEnrolledError, PeerHistoryError, PeerJetStreamStore, PeerStorageBudget, PeerStorageBudgetError,
+    PeerStoreConfig, PeerStoreError, PeerSubjectError, PeerSubjectResolver, open_store,
 };
 use crate::PeerTenant;
 
@@ -110,6 +114,8 @@ fn peer_stream_configuration_rejects_writes_instead_of_evicting_history() {
     assert_eq!(stream.max_age, Duration::ZERO);
     assert_eq!(stream.max_messages, -1);
     assert_eq!(stream.max_messages_per_subject, -1);
+    assert!(stream.deny_delete);
+    assert!(stream.deny_purge);
     assert!(stream.allow_atomic_publish);
     assert_eq!(config.snapshot_config().bucket, "PEER_SNAPSHOTS_tenant_alpha");
 }
@@ -411,10 +417,183 @@ async fn opening_an_evicting_stream_fails_without_reconfiguring_it() {
         .expect("create existing evicting stream");
 
     let result = open_store(js.clone(), &config).await;
-    assert!(matches!(
-        result,
-        Err(PeerStoreError::UnsafeConfig(PeerStreamConfigMismatchError::Discard))
-    ));
+    assert!(
+        matches!(&result, Err(PeerStoreError::History(_))),
+        "evicting history must stay rejected without reconfiguration: {:?}",
+        result.err()
+    );
     let existing = js.get_stream(config.stream_name()).await.expect("read existing stream");
     assert_eq!(existing.cached_info().config.discard, DiscardPolicy::Old);
+}
+
+fn enrollment_event(peer: &PeerId, index: u128) -> Event {
+    let event = proto::PeerEvent {
+        event: Some(
+            proto::PeerEnrolled {
+                enrollment: MessageField::some(proto::PeerEnrollment {
+                    peer_id: Some(peer.as_str().to_owned()),
+                    tenant_id: Some("tenant_alpha".to_owned()),
+                    caller_id: Some("caller_alpha".to_owned()),
+                    installation_id: Some("installation_alpha".to_owned()),
+                    native_session_id: Some("session_alpha".to_owned()),
+                    collaboration_ref: Some("collaboration_alpha".to_owned()),
+                    display_name: Some("Review".to_owned()),
+                    enrolled_at: MessageField::some(buffa_types::google::protobuf::Timestamp::from_unix(42, 0)),
+                }),
+            }
+            .into(),
+        ),
+    };
+    Event {
+        id: EventId::from(Uuid::from_u128(index)),
+        r#type: event.event_type().unwrap().to_owned(),
+        content: EventEncode::encode(&event).unwrap(),
+        headers: Headers::empty(),
+    }
+}
+
+fn unknown_event(index: u128) -> Event {
+    Event {
+        id: EventId::from(Uuid::from_u128(index)),
+        r#type: "trogonai.peers.v1alpha1.UnknownFact".to_owned(),
+        content: vec![1, 2, 3].into(),
+        headers: Headers::empty(),
+    }
+}
+
+#[tokio::test]
+async fn protected_history_is_checked_on_open_and_on_later_reads() {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = broker.jetstream().await;
+    let config = config("tenant_alpha");
+    let store = PeerJetStreamStore::open(js.clone(), &config)
+        .await
+        .expect("open protected peer store");
+    let id = peer_id();
+    assert!(
+        !store
+            .history(&id)
+            .await
+            .expect("empty history")
+            .state()
+            .enrollment
+            .is_set()
+    );
+
+    let mut changed = js
+        .get_stream(config.stream_name())
+        .await
+        .expect("stream")
+        .get_info()
+        .await
+        .expect("info")
+        .config;
+    changed.max_messages_per_subject = 1;
+    js.update_stream(changed).await.expect("weaken history");
+    assert!(matches!(
+        store
+            .read_stream(ReadStreamRequest {
+                stream_id: &id,
+                from: ReadFrom::Beginning,
+            })
+            .await,
+        Err(JetStreamStoreError::ResolveSubject(PeerSubjectError::UnsafeHistory(_)))
+    ));
+    assert!(matches!(
+        PeerJetStreamStore::open(js, &config).await,
+        Err(PeerStoreError::History(ProtectedHistoryError::Eviction))
+    ));
+}
+
+#[tokio::test]
+async fn history_returns_initial_state_and_rejects_unknown_or_unordered_watermark_gaps() {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config("tenant_alpha");
+    let store = PeerJetStreamStore::open(broker.jetstream().await, &config)
+        .await
+        .expect("open peer store");
+    let id = peer_id();
+    assert_eq!(
+        store.history(&id).await.expect("empty").state().next_intake_ordinal,
+        PeerHistory::initial().state().next_intake_ordinal
+    );
+
+    store
+        .append_stream(AppendStreamRequest {
+            stream_id: &id,
+            stream_write_precondition: StreamWritePrecondition::NoStream,
+            events: vec![enrollment_event(&id, 1)],
+        })
+        .await
+        .expect("enroll peer");
+    let history = store.history(&id).await.expect("enrolled history");
+    assert_eq!(
+        history
+            .state()
+            .enrollment
+            .as_option()
+            .and_then(|enrollment| enrollment.peer_id.as_deref()),
+        Some(id.as_str())
+    );
+
+    let other = PeerId::parse("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff").unwrap();
+    store
+        .append_stream(AppendStreamRequest {
+            stream_id: &other,
+            stream_write_precondition: StreamWritePrecondition::NoStream,
+            events: vec![unknown_event(2)],
+        })
+        .await
+        .expect("append unknown");
+    assert!(matches!(
+        store.history(&other).await,
+        Err(PeerHistoryError::UnknownEvent) | Err(PeerHistoryError::Decode(_)) | Err(PeerHistoryError::Evolve(_))
+    ));
+}
+
+#[tokio::test]
+async fn enrolled_lists_deterministic_peer_ids_and_fails_closed_on_overflow() {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config("tenant_alpha");
+    let store = PeerJetStreamStore::open(broker.jetstream().await, &config)
+        .await
+        .expect("open peer store");
+    assert!(store.enrolled(8).await.expect("empty enrollment").is_empty());
+
+    let first = EnrollmentIdentity::new(
+        TrustedPeerOwner::new(
+            TenantId::new("tenant_alpha").unwrap(),
+            CallerId::new("caller_one").unwrap(),
+        ),
+        InstallationId::new("installation_one").unwrap(),
+        NativeSessionId::new("session_one").unwrap(),
+    )
+    .peer_id()
+    .clone();
+    let second = EnrollmentIdentity::new(
+        TrustedPeerOwner::new(
+            TenantId::new("tenant_alpha").unwrap(),
+            CallerId::new("caller_two").unwrap(),
+        ),
+        InstallationId::new("installation_two").unwrap(),
+        NativeSessionId::new("session_two").unwrap(),
+    )
+    .peer_id()
+    .clone();
+    for (peer, index) in [(&first, 1u128), (&second, 2u128)] {
+        store
+            .append_stream(AppendStreamRequest {
+                stream_id: peer,
+                stream_write_precondition: StreamWritePrecondition::NoStream,
+                events: vec![enrollment_event(peer, index)],
+            })
+            .await
+            .expect("append enrollment");
+    }
+
+    let listed = store.enrolled(8).await.expect("list enrolled");
+    let mut expected = vec![first.clone(), second.clone()];
+    expected.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    assert_eq!(listed, expected);
+    assert!(matches!(store.enrolled(1).await, Err(PeerEnrolledError::Overflow)));
 }
