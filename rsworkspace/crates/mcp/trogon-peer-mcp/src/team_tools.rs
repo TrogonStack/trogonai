@@ -4,25 +4,28 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, ClaimWorkRequest, CompleteWorkRequest, GetWorkRequest, JoinChannelRequest,
-    LeaveChannelRequest, ListChannelsRequest, ListEligibleWorkRequest, PostToChannelRequest, ProjectId,
-    ReadChannelRequest, RenewWorkRequest, TeamId, WorkView,
+    AdvanceReaderCursorRequest, ClaimWorkRequest, CompleteWorkRequest, GetJobRequest, GetWorkRequest, JobView,
+    JoinChannelRequest, LeaveChannelRequest, ListChannelsRequest, ListEligibleWorkRequest, PostToChannelRequest,
+    ProjectId, ReadChannelRequest, RenewWorkRequest, SubmitReviewRequest, SubmitStepResultRequest, TeamId, WorkView,
 };
 
 use crate::argument_issue::ArgumentIssue;
 use crate::model_tool_spec::ModelToolSpec;
-use crate::team_backend::{TeamChannelBackend, TeamWorkBackend};
+use crate::team_backend::{TeamChannelBackend, TeamJobBackend, TeamWorkBackend};
 use crate::team_channel_text::ChannelPostText;
 use crate::team_inputs::{
-    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput,
-    WorkCompleteInput, WorkGetInput, WorkListInput, WorkRenewInput,
+    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, JobGetInput,
+    JobSubmitReviewInput, JobSubmitStepResultInput, WorkClaimInput, WorkCompleteInput, WorkGetInput, WorkListInput,
+    WorkRenewInput,
 };
 use crate::team_opaque::OpaqueId;
-use crate::team_outputs::{channel_page, channel_summaries, offers_page, post_page, revision_page, work_page};
+use crate::team_outputs::{
+    channel_page, channel_summaries, job_page, offers_page, post_page, revision_page, work_page,
+};
 use crate::team_scope::TeamProjectScope;
 use crate::team_tool_spec::constants::{
-    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM,
-    WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
+    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, JOB_GET,
+    JOB_SUBMIT_REVIEW, JOB_SUBMIT_STEP_RESULT, WORK_CLAIM, WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
 };
 use crate::{PeerMcpError, ToolArgumentError};
 
@@ -294,8 +297,82 @@ pub(crate) async fn work_complete<B: TeamWorkBackend>(
     json_result(work_page(require_work(response.work)?))
 }
 
+pub(crate) async fn job_get<B: TeamJobBackend>(
+    backend: &B,
+    scope: &TeamProjectScope,
+    request: CallToolRequestParams,
+) -> Result<CallToolResult, PeerMcpError> {
+    let input: JobGetInput = parse_input(request, &JOB_GET)?;
+    let job = opaque(&JOB_GET, "job", input.job)?;
+    let response = backend
+        .get_job(&GetJobRequest {
+            project_id: project_id(scope),
+            team_id: team_id(scope),
+            job_id: Some(job.into_string()),
+        })
+        .await
+        .map_err(|error| PeerMcpError::TeamJob(Box::new(error)))?;
+    json_result(job_page(require_job(response.job)?))
+}
+
+pub(crate) async fn job_submit_step_result<B: TeamJobBackend>(
+    backend: &B,
+    scope: &TeamProjectScope,
+    request: CallToolRequestParams,
+) -> Result<CallToolResult, PeerMcpError> {
+    let input: JobSubmitStepResultInput = parse_input(request, &JOB_SUBMIT_STEP_RESULT)?;
+    let revision = nonzero(&JOB_SUBMIT_STEP_RESULT, "revision", input.revision)?;
+    let job = opaque(&JOB_SUBMIT_STEP_RESULT, "job", input.job)?;
+    let step_id = opaque(&JOB_SUBMIT_STEP_RESULT, "step_id", input.step_id)?;
+    let result_id = opaque(&JOB_SUBMIT_STEP_RESULT, "result_id", input.result_id)?;
+    let evidence_ref = opaque(&JOB_SUBMIT_STEP_RESULT, "evidence_ref", input.evidence_ref)?;
+    let response = backend
+        .submit_step_result(&SubmitStepResultRequest {
+            project_id: project_id(scope),
+            team_id: team_id(scope),
+            job_id: Some(job.into_string()),
+            expected_revision: Some(revision.get()),
+            step_id: Some(step_id.into_string()),
+            result_id: Some(result_id.into_string()),
+            evidence_ref: Some(evidence_ref.into_string()),
+        })
+        .await
+        .map_err(|error| PeerMcpError::TeamJob(Box::new(error)))?;
+    json_result(job_page(require_job(response.job)?))
+}
+
+pub(crate) async fn job_submit_review<B: TeamJobBackend>(
+    backend: &B,
+    scope: &TeamProjectScope,
+    request: CallToolRequestParams,
+) -> Result<CallToolResult, PeerMcpError> {
+    let input: JobSubmitReviewInput = parse_input(request, &JOB_SUBMIT_REVIEW)?;
+    let revision = nonzero(&JOB_SUBMIT_REVIEW, "revision", input.revision)?;
+    let job = opaque(&JOB_SUBMIT_REVIEW, "job", input.job)?;
+    let panel_id = opaque(&JOB_SUBMIT_REVIEW, "panel_id", input.panel_id)?;
+    let review_id = opaque(&JOB_SUBMIT_REVIEW, "review_id", input.review_id)?;
+    let evidence_ref = opaque(&JOB_SUBMIT_REVIEW, "evidence_ref", input.evidence_ref)?;
+    let response = backend
+        .submit_review(&SubmitReviewRequest {
+            project_id: project_id(scope),
+            team_id: team_id(scope),
+            job_id: Some(job.into_string()),
+            expected_revision: Some(revision.get()),
+            panel_id: Some(panel_id.into_string()),
+            review_id: Some(review_id.into_string()),
+            evidence_ref: Some(evidence_ref.into_string()),
+        })
+        .await
+        .map_err(|error| PeerMcpError::TeamJob(Box::new(error)))?;
+    json_result(job_page(require_job(response.job)?))
+}
+
 fn require_work(work: buffa::MessageField<WorkView, buffa::Inline<WorkView>>) -> Result<WorkView, PeerMcpError> {
     work.into_option().ok_or(PeerMcpError::InvalidMetadata)
+}
+
+fn require_job(job: buffa::MessageField<JobView, buffa::Inline<JobView>>) -> Result<JobView, PeerMcpError> {
+    job.into_option().ok_or(PeerMcpError::InvalidMetadata)
 }
 
 fn project_id(scope: &TeamProjectScope) -> buffa::MessageField<ProjectId, buffa::Inline<ProjectId>> {

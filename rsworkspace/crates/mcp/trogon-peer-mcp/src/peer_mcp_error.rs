@@ -91,6 +91,8 @@ pub enum PeerMcpError {
     TeamChannel(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("Team work operation was not confirmed; retry with the same identifiers.")]
     TeamWork(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("Team job operation was not confirmed; retry with the same identifiers.")]
+    TeamJob(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl std::fmt::Debug for PeerMcpError {
@@ -134,6 +136,7 @@ impl PeerMcpError {
             Self::Status(_) => PeerMcpErrorCode::Status,
             Self::TeamChannel(_) => PeerMcpErrorCode::TeamChannel,
             Self::TeamWork(_) => PeerMcpErrorCode::TeamWork,
+            Self::TeamJob(_) => PeerMcpErrorCode::TeamJob,
         }
     }
 }

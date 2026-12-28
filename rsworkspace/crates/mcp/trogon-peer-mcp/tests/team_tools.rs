@@ -9,15 +9,17 @@ use serde_json::{Value, json};
 use trogon_peer_mcp::{
     AcknowledgePeerBatch, ConnectorConfigInput, DetachPeer, EnrollPeer, HeartbeatPeer, PeerMcp, PeerMcpError,
     PeerMcpErrorCode, PreparePeerBatch, ReadPeerMessageStatus, ReadPeerRoster, SendPeerMessage, TeamChannelBackend,
-    TeamProjectScope, TeamToolHost, TeamTools, TeamWorkBackend,
+    TeamJobBackend, TeamProjectScope, TeamToolHost, TeamTools, TeamWorkBackend,
 };
 use trogonai_proto::peers::v1alpha1 as v1;
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelSummary, ClaimWorkRequest, ClaimWorkResponse,
-    CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
-    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
-    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, WorkView,
+    CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetJobRequest, GetJobResponse, GetWorkRequest,
+    GetWorkResponse, JobPlan, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
+    LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
+    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
+    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    WorkView,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +41,13 @@ enum WorkCall {
     Complete(CompleteWorkRequest),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum JobCall {
+    Get(GetJobRequest),
+    SubmitStepResult(SubmitStepResultRequest),
+    SubmitReview(SubmitReviewRequest),
+}
+
 #[derive(Clone)]
 struct ChannelBackend {
     calls: Arc<Mutex<Vec<ChannelCall>>>,
@@ -49,6 +58,11 @@ struct ChannelBackend {
 struct WorkBackend {
     calls: Arc<Mutex<Vec<WorkCall>>>,
     list_response: Arc<Mutex<ListEligibleWorkResponse>>,
+}
+
+#[derive(Clone)]
+struct JobBackend {
+    calls: Arc<Mutex<Vec<JobCall>>>,
 }
 
 #[derive(Clone)]
@@ -305,6 +319,37 @@ impl TeamWorkBackend for WorkBackend {
     }
 }
 
+impl TeamJobBackend for JobBackend {
+    type Error = std::io::Error;
+
+    async fn get_job(&self, request: &GetJobRequest) -> Result<GetJobResponse, Self::Error> {
+        self.calls.lock().expect("calls").push(JobCall::Get(request.clone()));
+        if request.job_id.as_deref() == Some("unavailable") {
+            return Err(std::io::Error::other("secret-job-body"));
+        }
+        Ok(GetJobResponse { job: job_view().into() })
+    }
+
+    async fn submit_step_result(
+        &self,
+        request: &SubmitStepResultRequest,
+    ) -> Result<SubmitStepResultResponse, Self::Error> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(JobCall::SubmitStepResult(request.clone()));
+        Ok(SubmitStepResultResponse { job: job_view().into() })
+    }
+
+    async fn submit_review(&self, request: &SubmitReviewRequest) -> Result<SubmitReviewResponse, Self::Error> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(JobCall::SubmitReview(request.clone()));
+        Ok(SubmitReviewResponse { job: job_view().into() })
+    }
+}
+
 fn work_view() -> WorkView {
     WorkView {
         task_id: Some("verify-retry".into()),
@@ -362,11 +407,34 @@ fn default_work_list() -> ListEligibleWorkResponse {
     }
 }
 
+fn job_view() -> JobView {
+    JobView {
+        job_id: Some("checkout-verify".into()),
+        revision: Some(2),
+        status: Some("open".into()),
+        plan: JobPlan {
+            request_id: Some("plan-1".into()),
+            steps: vec![],
+            panels: vec![],
+        }
+        .into(),
+        steps: vec![JobStepView {
+            step_id: Some("implement".into()),
+            assignee_agent_id: Some("remy".into()),
+            status: Some("ready".into()),
+            result_id: None,
+            evidence_ref: None,
+        }],
+        panels: vec![],
+    }
+}
+
 fn team_adapter(
     channel: Option<ChannelBackend>,
     work: Option<WorkBackend>,
-) -> PeerMcp<PeerBackend, TeamTools<ChannelBackend, WorkBackend>> {
-    PeerMcp::with_team(PeerBackend, config(), TeamTools::new(scope(), channel, work)).expect("config")
+    job: Option<JobBackend>,
+) -> PeerMcp<PeerBackend, TeamTools<ChannelBackend, WorkBackend, JobBackend>> {
+    PeerMcp::with_team(PeerBackend, config(), TeamTools::new(scope(), channel, work, job)).expect("config")
 }
 
 #[tokio::test]
@@ -379,6 +447,9 @@ async fn peer_defaults_omit_team_tools_until_opted_in() {
         "team_work_list",
         "team_work_get",
         "team_work_complete",
+        "team_job_get",
+        "team_job_submit_step_result",
+        "team_job_submit_review",
     ] {
         assert!(ServerHandler::get_tool(&adapter, name).is_none());
     }
@@ -394,7 +465,7 @@ async fn peer_defaults_omit_team_tools_until_opted_in() {
 async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
     let channel = channel_backend(default_channel_list());
     let calls = channel.calls.clone();
-    let adapter = team_adapter(Some(channel), None);
+    let adapter = team_adapter(Some(channel), None, None);
     bind(&adapter).await;
     for name in [
         "team_channel_list",
@@ -428,6 +499,7 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
     assert!(listed["channels"][0].get("text").is_none());
     assert!(listed["channels"][0].get("posts").is_none());
     assert!(listed["channels"][0].get("message_id").is_none());
+    assert!(ServerHandler::get_tool(&adapter, "team_job_get").is_none());
 
     let page = result_json(
         adapter
@@ -534,7 +606,7 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
 async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     let work = work_backend(default_work_list());
     let calls = work.calls.clone();
-    let adapter = team_adapter(None, Some(work));
+    let adapter = team_adapter(None, Some(work), None);
     bind(&adapter).await;
     for name in [
         "team_work_list",
@@ -568,6 +640,7 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     assert!(listed["offers"][0].get("correlation_id").is_none());
     assert!(listed["offers"][0].get("evidence_ref").is_none());
     assert!(listed["offers"][0].get("text").is_none());
+    assert!(ServerHandler::get_tool(&adapter, "team_job_get").is_none());
 
     let page = result_json(
         adapter
@@ -675,7 +748,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
     let work = work_backend(default_work_list());
     let work_calls = work.calls.clone();
     let work_list = work.list_response.clone();
-    let adapter = team_adapter(Some(channel), Some(work));
+    let adapter = team_adapter(Some(channel), Some(work), None);
     bind(&adapter).await;
 
     for (name, args) in [
@@ -748,7 +821,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
 async fn channel_read_does_not_advance_cursor() {
     let channel = channel_backend(default_channel_list());
     let calls = channel.calls.clone();
-    let adapter = team_adapter(Some(channel), None);
+    let adapter = team_adapter(Some(channel), None, None);
     bind(&adapter).await;
     adapter
         .invoke(request("team_channel_read", json!({"channel":"reviews"})))
@@ -757,6 +830,138 @@ async fn channel_read_does_not_advance_cursor() {
     let recorded = calls.lock().expect("calls");
     assert!(matches!(recorded.as_slice(), [ChannelCall::Read(_)]));
     assert!(!recorded.iter().any(|call| matches!(call, ChannelCall::MarkRead(_))));
+}
+
+#[tokio::test]
+async fn job_tools_use_trusted_scope_and_reject_actor_overrides() {
+    let job = JobBackend {
+        calls: Arc::new(Mutex::new(Vec::new())),
+    };
+    let calls = job.calls.clone();
+    let adapter = team_adapter(None, None, Some(job));
+    bind(&adapter).await;
+    for name in ["team_job_get", "team_job_submit_step_result", "team_job_submit_review"] {
+        let tool = ServerHandler::get_tool(&adapter, name).expect(name);
+        assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)));
+        for field in ["caller", "actor", "sender", "project", "team", "tenant", "connection"] {
+            assert!(
+                tool.input_schema["properties"].get(field).is_none(),
+                "{name} exposes {field}"
+            );
+        }
+    }
+    assert!(ServerHandler::get_tool(&adapter, "team_channel_read").is_none());
+    assert!(ServerHandler::get_tool(&adapter, "team_work_get").is_none());
+
+    let page = result_json(
+        adapter
+            .invoke(request("team_job_get", json!({"job":"checkout-verify"})))
+            .await
+            .expect("get"),
+    );
+    assert_eq!(page["job_id"], "checkout-verify");
+    assert_eq!(page["revision"], 2);
+    assert_eq!(page["steps"][0]["step_id"], "implement");
+
+    assert!(
+        adapter
+            .invoke(request(
+                "team_job_submit_step_result",
+                json!({
+                    "job":"checkout-verify",
+                    "revision":2,
+                    "step_id":"implement",
+                    "result_id":"result-1",
+                    "evidence_ref":"report-1",
+                    "caller":"intruder"
+                }),
+            ))
+            .await
+            .is_err()
+    );
+    assert!(
+        adapter
+            .invoke(request(
+                "team_job_submit_review",
+                json!({
+                    "job":"checkout-verify",
+                    "revision":3,
+                    "panel_id":"review",
+                    "review_id":"approve-1",
+                    "evidence_ref":"notes-1",
+                    "actor":"intruder"
+                }),
+            ))
+            .await
+            .is_err()
+    );
+    let rejected = adapter
+        .invoke(request(
+            "team_job_submit_step_result",
+            json!({
+                "job":"checkout-verify",
+                "revision":0,
+                "step_id":"implement",
+                "result_id":"result-1",
+                "evidence_ref":"must-not-leak"
+            }),
+        ))
+        .await
+        .expect_err("revision");
+    assert_eq!(rejected.code(), PeerMcpErrorCode::InvalidArguments);
+
+    result_json(
+        adapter
+            .invoke(request(
+                "team_job_submit_step_result",
+                json!({
+                    "job":"checkout-verify",
+                    "revision":2,
+                    "step_id":"implement",
+                    "result_id":"result-1",
+                    "evidence_ref":"report-1"
+                }),
+            ))
+            .await
+            .expect("step"),
+    );
+    result_json(
+        adapter
+            .invoke(request(
+                "team_job_submit_review",
+                json!({
+                    "job":"checkout-verify",
+                    "revision":3,
+                    "panel_id":"review",
+                    "review_id":"approve-1",
+                    "evidence_ref":"notes-1"
+                }),
+            ))
+            .await
+            .expect("review"),
+    );
+
+    let recorded = calls.lock().expect("calls");
+    assert_eq!(recorded.len(), 3);
+    let JobCall::Get(get) = &recorded[0] else {
+        panic!("expected get");
+    };
+    assert_eq!(get.project_id.as_option().map(|id| id.value.as_str()), Some("shop"));
+    assert_eq!(
+        get.team_id.as_option().and_then(|id| id.value.as_deref()),
+        Some("checkout")
+    );
+    assert_eq!(get.job_id.as_deref(), Some("checkout-verify"));
+    let JobCall::SubmitStepResult(step) = &recorded[1] else {
+        panic!("expected step");
+    };
+    assert_eq!(step.step_id.as_deref(), Some("implement"));
+    assert_eq!(step.result_id.as_deref(), Some("result-1"));
+    let JobCall::SubmitReview(review) = &recorded[2] else {
+        panic!("expected review");
+    };
+    assert_eq!(review.panel_id.as_deref(), Some("review"));
+    assert_eq!(review.review_id.as_deref(), Some("approve-1"));
 }
 
 #[test]
@@ -768,7 +973,11 @@ fn team_channel_errors_omit_source_text_from_display() {
 
 #[tokio::test]
 async fn served_team_errors_redact_post_text_and_backend_sources() {
-    let adapter = team_adapter(Some(channel_backend(default_channel_list())), None);
+    let adapter = team_adapter(
+        Some(channel_backend(default_channel_list())),
+        None,
+        Some(JobBackend { calls: Arc::default() }),
+    );
     bind(&adapter).await;
     let (server_transport, client_transport) = tokio::io::duplex(32 * 1024);
     let server = tokio::spawn(async move {
@@ -782,6 +991,19 @@ async fn served_team_errors_redact_post_text_and_backend_sources() {
     });
     let client = ().serve(client_transport).await.expect("client");
     for (call, code) in [
+        (
+            request(
+                "team_job_submit_step_result",
+                json!({
+                    "job":"checkout-verify","revision":0,"step_id":"implement","result_id":"result-1","evidence_ref":"must-not-leak"
+                }),
+            ),
+            PeerMcpErrorCode::InvalidArguments,
+        ),
+        (
+            request("team_job_get", json!({"job":"unavailable"})),
+            PeerMcpErrorCode::TeamJob,
+        ),
         (
             request(
                 "team_channel_post",
@@ -802,7 +1024,15 @@ async fn served_team_errors_redact_post_text_and_backend_sources() {
         let rendered = result.to_string();
         assert!(!rendered.contains("must-not-leak"));
         assert!(!rendered.contains("secret-channel-body"));
+        assert!(!rendered.contains("secret-job-body"));
     }
     client.cancel().await.expect("close client");
     server.await.expect("server task");
+}
+
+#[test]
+fn team_job_errors_omit_source_text_from_display() {
+    let error = PeerMcpError::TeamJob(Box::new(std::io::Error::other("secret-job-body")));
+    assert!(!format!("{error:?}").contains("secret-job-body"));
+    assert_eq!(error.code(), PeerMcpErrorCode::TeamJob);
 }

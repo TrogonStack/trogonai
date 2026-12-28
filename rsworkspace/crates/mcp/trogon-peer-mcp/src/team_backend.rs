@@ -2,13 +2,14 @@ use std::error::Error;
 use std::future::Future;
 
 use trogon_peer_nats::PeerRpcClientError;
-use trogon_team_rpc::{ChannelRpcClient, WorkRpcClient};
+use trogon_team_rpc::{ChannelRpcClient, JobRpcClient, WorkRpcClient};
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
-    CompleteWorkResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse,
-    LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest,
-    ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse,
-    RenewWorkRequest, RenewWorkResponse,
+    CompleteWorkResponse, GetJobRequest, GetJobResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse,
+    SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
 /// Agent Team channel RPCs used by opt-in MCP tools.
@@ -73,6 +74,23 @@ pub trait TeamWorkBackend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<CompleteWorkResponse, Self::Error>> + Send;
 }
 
+/// Agent Team job RPCs used by opt-in MCP tools.
+pub trait TeamJobBackend: Send + Sync + 'static {
+    type Error: Error + Send + Sync + 'static;
+
+    fn get_job(&self, request: &GetJobRequest) -> impl Future<Output = Result<GetJobResponse, Self::Error>> + Send;
+
+    fn submit_step_result(
+        &self,
+        request: &SubmitStepResultRequest,
+    ) -> impl Future<Output = Result<SubmitStepResultResponse, Self::Error>> + Send;
+
+    fn submit_review(
+        &self,
+        request: &SubmitReviewRequest,
+    ) -> impl Future<Output = Result<SubmitReviewResponse, Self::Error>> + Send;
+}
+
 impl TeamChannelBackend for ChannelRpcClient {
     type Error = PeerRpcClientError;
 
@@ -128,5 +146,24 @@ impl TeamWorkBackend for WorkRpcClient {
 
     async fn complete_work(&self, request: &CompleteWorkRequest) -> Result<CompleteWorkResponse, Self::Error> {
         WorkRpcClient::complete_work(self, request).await
+    }
+}
+
+impl TeamJobBackend for JobRpcClient {
+    type Error = PeerRpcClientError;
+
+    async fn get_job(&self, request: &GetJobRequest) -> Result<GetJobResponse, Self::Error> {
+        JobRpcClient::get_job(self, request).await
+    }
+
+    async fn submit_step_result(
+        &self,
+        request: &SubmitStepResultRequest,
+    ) -> Result<SubmitStepResultResponse, Self::Error> {
+        JobRpcClient::submit_step_result(self, request).await
+    }
+
+    async fn submit_review(&self, request: &SubmitReviewRequest) -> Result<SubmitReviewResponse, Self::Error> {
+        JobRpcClient::submit_review(self, request).await
     }
 }

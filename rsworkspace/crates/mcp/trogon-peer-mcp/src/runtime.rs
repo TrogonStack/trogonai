@@ -8,7 +8,7 @@ use rmcp::service::RoleServer;
 use rmcp::transport::IntoTransport;
 use tokio_util::sync::CancellationToken;
 use trogon_peer_nats::{PeerRequester, PeerRpcClient};
-use trogon_team_rpc::{ChannelRpcClient, WorkRpcClient};
+use trogon_team_rpc::{ChannelRpcClient, JobRpcClient, WorkRpcClient};
 
 use crate::availability_observation::AvailabilityObservation;
 use crate::backend::{
@@ -40,7 +40,7 @@ pub async fn run_stdio<F: Future<Output = ()> + Send>(config: RuntimeConfig, shu
     let connector = config.connector_input();
     let transport = crate::stdio_transport::native_stdio().map_err(RuntimeError::Stdio)?;
     let availability = config.availability();
-    let result = if config.team_channel_tools() || config.team_work_tools() {
+    let result = if config.team_channel_tools() || config.team_work_tools() || config.team_job_tools() {
         let scope = config
             .team_scope()
             .cloned()
@@ -51,8 +51,11 @@ pub async fn run_stdio<F: Future<Output = ()> + Send>(config: RuntimeConfig, shu
         let work = config
             .team_work_tools()
             .then(|| WorkRpcClient::new(client.clone(), config.requester().clone()));
+        let job = config
+            .team_job_tools()
+            .then(|| JobRpcClient::new(client.clone(), config.requester().clone()));
         let adapter = Arc::new(
-            PeerMcp::with_team(backend, connector, TeamTools::new(scope, channel, work))
+            PeerMcp::with_team(backend, connector, TeamTools::new(scope, channel, work, job))
                 .map_err(RuntimeError::Configure)?,
         );
         serve_connector(adapter, transport, availability, shutdown).await

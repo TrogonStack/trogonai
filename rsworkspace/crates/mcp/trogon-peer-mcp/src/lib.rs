@@ -72,7 +72,7 @@ mod team_scope;
 mod team_tool_definitions;
 mod team_tool_spec;
 mod team_tools;
-pub use team_backend::{TeamChannelBackend, TeamWorkBackend};
+pub use team_backend::{TeamChannelBackend, TeamJobBackend, TeamWorkBackend};
 pub use team_host::{NoTeam, TeamToolHost, TeamTools};
 pub use team_scope::TeamProjectScope;
 

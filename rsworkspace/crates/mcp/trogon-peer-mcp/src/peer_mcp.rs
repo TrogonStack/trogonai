@@ -77,7 +77,7 @@ where
     }
 }
 
-impl<B, C, W> PeerMcp<B, TeamTools<C, W>>
+impl<B, C, W, J> PeerMcp<B, TeamTools<C, W, J>>
 where
     B: EnrollPeer
         + PreparePeerBatch
@@ -87,9 +87,9 @@ where
         + AcknowledgePeerBatch
         + HeartbeatPeer
         + DetachPeer,
-    TeamTools<C, W>: TeamToolHost,
+    TeamTools<C, W, J>: TeamToolHost,
 {
-    pub fn with_team(backend: B, config: ConnectorConfigInput, team: TeamTools<C, W>) -> Result<Self, PeerMcpError> {
+    pub fn with_team(backend: B, config: ConnectorConfigInput, team: TeamTools<C, W, J>) -> Result<Self, PeerMcpError> {
         Self::build(backend, team, config)
     }
 }

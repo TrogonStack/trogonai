@@ -263,3 +263,90 @@ pub(crate) const WORK_TOOL_NAMES: &[&str] = &[
     "team_work_renew",
     "team_work_complete",
 ];
+
+pub(crate) const JOB_GET: ModelToolSpec = ModelToolSpec {
+    name: "team_job_get",
+    fields: &[FieldSpec {
+        name: "job",
+        required: true,
+        kind: FieldKind::Text,
+        aliases: &["job_id", "id"],
+    }],
+    example: r#"{"job":"checkout-verify"}"#,
+};
+
+pub(crate) const JOB_SUBMIT_STEP_RESULT: ModelToolSpec = ModelToolSpec {
+    name: "team_job_submit_step_result",
+    fields: &[
+        FieldSpec {
+            name: "job",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["job_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "step_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["step"],
+        },
+        FieldSpec {
+            name: "result_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["result"],
+        },
+        FieldSpec {
+            name: "evidence_ref",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["evidence"],
+        },
+    ],
+    example: r#"{"job":"checkout-verify","revision":2,"step_id":"implement","result_id":"result-1","evidence_ref":"report-1"}"#,
+};
+
+pub(crate) const JOB_SUBMIT_REVIEW: ModelToolSpec = ModelToolSpec {
+    name: "team_job_submit_review",
+    fields: &[
+        FieldSpec {
+            name: "job",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["job_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "panel_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["panel"],
+        },
+        FieldSpec {
+            name: "review_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["review"],
+        },
+        FieldSpec {
+            name: "evidence_ref",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["evidence"],
+        },
+    ],
+    example: r#"{"job":"checkout-verify","revision":3,"panel_id":"review","review_id":"approve-1","evidence_ref":"notes-1"}"#,
+};
+
+pub(crate) const JOB_TOOL_NAMES: &[&str] = &["team_job_get", "team_job_submit_step_result", "team_job_submit_review"];

@@ -22,6 +22,7 @@ pub struct RuntimeConfig {
     availability: AvailabilityObservation,
     team_channel_tools: bool,
     team_work_tools: bool,
+    team_job_tools: bool,
     team_scope: Option<TeamProjectScope>,
 }
 
@@ -62,7 +63,8 @@ impl RuntimeConfig {
         let timeout = PeerRequestTimeout::new(Duration::from_secs(2)).map_err(RuntimeConfigError::Timeout)?;
         let team_channel_tools = opt_in(env, "PEER_TEAM_CHANNEL")?;
         let team_work_tools = opt_in(env, "PEER_TEAM_WORK")?;
-        let team_scope = if team_channel_tools || team_work_tools {
+        let team_job_tools = opt_in(env, "PEER_TEAM_JOB")?;
+        let team_scope = if team_channel_tools || team_work_tools || team_job_tools {
             Some(
                 TeamProjectScope::new(required(env, "PEER_TEAM_PROJECT_ID")?, required(env, "PEER_TEAM_ID")?)
                     .map_err(|_| RuntimeConfigError::TeamScope)?,
@@ -77,6 +79,7 @@ impl RuntimeConfig {
             availability,
             team_channel_tools,
             team_work_tools,
+            team_job_tools,
             team_scope,
         })
     }
@@ -95,6 +98,9 @@ impl RuntimeConfig {
     }
     pub fn team_work_tools(&self) -> bool {
         self.team_work_tools
+    }
+    pub fn team_job_tools(&self) -> bool {
+        self.team_job_tools
     }
     pub fn team_scope(&self) -> Option<&TeamProjectScope> {
         self.team_scope.as_ref()

@@ -32,4 +32,5 @@ pub enum PeerMcpErrorCode {
     Status,
     TeamChannel,
     TeamWork,
+    TeamJob,
 }

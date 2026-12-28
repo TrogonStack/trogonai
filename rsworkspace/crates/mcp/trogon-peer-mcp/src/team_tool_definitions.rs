@@ -1,8 +1,9 @@
 use rmcp::model::Tool;
 
 use crate::team_inputs::{
-    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput,
-    WorkCompleteInput, WorkGetInput, WorkListInput, WorkRenewInput,
+    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, JobGetInput,
+    JobSubmitReviewInput, JobSubmitStepResultInput, WorkClaimInput, WorkCompleteInput, WorkGetInput, WorkListInput,
+    WorkRenewInput,
 };
 
 pub(crate) fn team_tool(name: &str) -> Option<Tool> {
@@ -64,6 +65,23 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
             "team_work_complete",
             "Complete held Team work with its revision, fencing_token and opaque result identifiers. Project and \
              Team come from connector configuration. Does not wake another Agent.",
+        )),
+        "team_job_get" => Some(tool::<JobGetInput>(
+            "team_job_get",
+            "Read safe Team job status without submitting results or reviews. Project and Team come from connector \
+             configuration. Does not start a turn.",
+        )),
+        "team_job_submit_step_result" => Some(tool::<JobSubmitStepResultInput>(
+            "team_job_submit_step_result",
+            "Submit an assigned Team job step result for this authenticated Agent. Use the revision from \
+             team_job_get. Project and Team come from connector configuration. Never pass caller or actor \
+             identities.",
+        )),
+        "team_job_submit_review" => Some(tool::<JobSubmitReviewInput>(
+            "team_job_submit_review",
+            "Submit an independent Team job panel review for this authenticated Agent. Use the revision from \
+             team_job_get. Project and Team come from connector configuration. Never pass caller or actor \
+             identities.",
         )),
         _ => None,
     }

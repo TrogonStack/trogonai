@@ -1,5 +1,8 @@
 use serde_json::{Map, Value};
-use trogonai_proto::teams::{ListChannelsResponse, ListEligibleWorkResponse, ReadChannelResponse, WorkView};
+use trogonai_proto::teams::{
+    JobDependency, JobDependencyTarget, JobPanelDef, JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView,
+    JobView, ListChannelsResponse, ListEligibleWorkResponse, ReadChannelResponse, WorkView,
+};
 
 use crate::PeerMcpError;
 use crate::team_opaque::OpaqueId;
@@ -136,4 +139,104 @@ pub(crate) fn offers_page(response: ListEligibleWorkResponse) -> Result<Value, P
         ])));
     }
     Ok(Value::Object(Map::from_iter([("offers".into(), Value::Array(offers))])))
+}
+
+fn dependency(dep: JobDependency) -> Value {
+    match dep.target {
+        Some(JobDependencyTarget::StepId(id)) => Value::Object(Map::from_iter([("step_id".into(), id.into())])),
+        Some(JobDependencyTarget::PanelId(id)) => Value::Object(Map::from_iter([("panel_id".into(), id.into())])),
+        None => Value::Null,
+    }
+}
+
+fn step_def(step: JobStepDef) -> Value {
+    Value::Object(Map::from_iter([
+        ("step_id".into(), Value::from(step.step_id)),
+        ("assignee_agent_id".into(), Value::from(step.assignee_agent_id)),
+        (
+            "depends_on".into(),
+            Value::Array(step.depends_on.into_iter().map(dependency).collect()),
+        ),
+    ]))
+}
+
+fn panel_def(panel: JobPanelDef) -> Value {
+    Value::Object(Map::from_iter([
+        ("panel_id".into(), Value::from(panel.panel_id)),
+        (
+            "required_reviewer_ids".into(),
+            Value::Array(panel.required_reviewer_ids.into_iter().map(Value::String).collect()),
+        ),
+        ("quorum".into(), Value::from(panel.quorum)),
+        (
+            "depends_on".into(),
+            Value::Array(panel.depends_on.into_iter().map(dependency).collect()),
+        ),
+    ]))
+}
+
+fn plan_page(plan: JobPlan) -> Value {
+    Value::Object(Map::from_iter([
+        ("request_id".into(), Value::from(plan.request_id)),
+        (
+            "steps".into(),
+            Value::Array(plan.steps.into_iter().map(step_def).collect()),
+        ),
+        (
+            "panels".into(),
+            Value::Array(plan.panels.into_iter().map(panel_def).collect()),
+        ),
+    ]))
+}
+
+fn step_page(step: JobStepView) -> Value {
+    Value::Object(Map::from_iter([
+        ("step_id".into(), Value::from(step.step_id)),
+        ("assignee_agent_id".into(), Value::from(step.assignee_agent_id)),
+        ("status".into(), Value::from(step.status)),
+        ("result_id".into(), Value::from(step.result_id)),
+        ("evidence_ref".into(), Value::from(step.evidence_ref)),
+    ]))
+}
+
+fn review_page(review: JobReviewView) -> Value {
+    Value::Object(Map::from_iter([
+        ("reviewer_id".into(), Value::from(review.reviewer_id)),
+        ("review_id".into(), Value::from(review.review_id)),
+        ("evidence_ref".into(), Value::from(review.evidence_ref)),
+    ]))
+}
+
+fn panel_page(panel: JobPanelView) -> Value {
+    Value::Object(Map::from_iter([
+        ("panel_id".into(), Value::from(panel.panel_id)),
+        (
+            "required_reviewer_ids".into(),
+            Value::Array(panel.required_reviewer_ids.into_iter().map(Value::String).collect()),
+        ),
+        ("quorum".into(), Value::from(panel.quorum)),
+        ("status".into(), Value::from(panel.status)),
+        (
+            "reviews".into(),
+            Value::Array(panel.reviews.into_iter().map(review_page).collect()),
+        ),
+    ]))
+}
+
+pub(crate) fn job_page(job: JobView) -> Value {
+    let plan = job.plan.into_option().map_or(Value::Null, plan_page);
+    Value::Object(Map::from_iter([
+        ("job_id".into(), Value::from(job.job_id)),
+        ("revision".into(), Value::from(job.revision)),
+        ("status".into(), Value::from(job.status)),
+        ("plan".into(), plan),
+        (
+            "steps".into(),
+            Value::Array(job.steps.into_iter().map(step_page).collect()),
+        ),
+        (
+            "panels".into(),
+            Value::Array(job.panels.into_iter().map(panel_page).collect()),
+        ),
+    ]))
 }

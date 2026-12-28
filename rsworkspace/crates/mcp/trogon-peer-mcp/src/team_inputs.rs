@@ -125,3 +125,43 @@ pub(crate) struct WorkCompleteInput {
     #[schemars(length(min = 1, max = 128), description = "Opaque evidence reference.")]
     pub(crate) evidence_ref: String,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobGetInput {
+    #[schemars(length(min = 1, max = 128), description = "Job ID within the configured Team.")]
+    pub(crate) job: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobSubmitStepResultInput {
+    #[schemars(length(min = 1, max = 128), description = "Job ID within the configured Team.")]
+    pub(crate) job: String,
+    #[schemars(range(min = 1), description = "Expected job revision from a prior team_job_get.")]
+    pub(crate) revision: u64,
+    #[schemars(length(min = 1, max = 128), description = "Step ID assigned to this Agent.")]
+    pub(crate) step_id: String,
+    #[schemars(length(min = 1, max = 128), description = "Result ID for this step submission.")]
+    pub(crate) result_id: String,
+    #[schemars(length(min = 1, max = 128), description = "Opaque evidence reference.")]
+    pub(crate) evidence_ref: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobSubmitReviewInput {
+    #[schemars(length(min = 1, max = 128), description = "Job ID within the configured Team.")]
+    pub(crate) job: String,
+    #[schemars(range(min = 1), description = "Expected job revision from a prior team_job_get.")]
+    pub(crate) revision: u64,
+    #[schemars(length(min = 1, max = 128), description = "Panel ID this review belongs to.")]
+    pub(crate) panel_id: String,
+    #[schemars(
+        length(min = 1, max = 128),
+        description = "Review ID for this independent submission."
+    )]
+    pub(crate) review_id: String,
+    #[schemars(length(min = 1, max = 128), description = "Opaque evidence reference.")]
+    pub(crate) evidence_ref: String,
+}

@@ -7,8 +7,8 @@ use super::constants::{ACKNOWLEDGE, ROSTER, SEND, STATUS};
 use crate::model_tool_definitions::model_tool;
 use crate::team_tool_definitions::team_tool;
 use crate::team_tool_spec::constants::{
-    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM,
-    WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
+    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, JOB_GET,
+    JOB_SUBMIT_REVIEW, JOB_SUBMIT_STEP_RESULT, WORK_CLAIM, WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
 };
 
 #[test]
@@ -49,6 +49,15 @@ fn argument_specs_match_the_advertised_input_schemas() {
         (
             &WORK_COMPLETE,
             team_tool(WORK_COMPLETE.name).map(|tool| tool.input_schema),
+        ),
+        (&JOB_GET, team_tool(JOB_GET.name).map(|tool| tool.input_schema)),
+        (
+            &JOB_SUBMIT_STEP_RESULT,
+            team_tool(JOB_SUBMIT_STEP_RESULT.name).map(|tool| tool.input_schema),
+        ),
+        (
+            &JOB_SUBMIT_REVIEW,
+            team_tool(JOB_SUBMIT_REVIEW.name).map(|tool| tool.input_schema),
         ),
     ] {
         let schema = schema.as_deref();
