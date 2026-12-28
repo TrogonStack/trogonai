@@ -49,18 +49,18 @@ fn peer_metadata_and_state_fields_reject_wrong_wire_types_and_truncated_nested_v
     field_contract::<proto::ClaimCheck>(&[1, 2], &[], &[1, 2]);
     field_contract::<proto::MessageContent>(&[1], &[], &[]);
     field_contract::<proto::RecipientReceipt>(&[1, 2, 4, 6], &[3, 5], &[6]);
-    field_contract::<proto::OutboxEntry>(&[1, 2, 3, 4], &[], &[3, 4]);
+    field_contract::<proto::OutboxEntry>(&[1, 2, 3, 4, 5], &[], &[3, 4, 5]);
     field_contract::<proto::InboxEntry>(&[1, 3], &[2], &[1, 3]);
     field_contract::<proto::PeerBatch>(&[1, 2, 3, 4], &[], &[3, 4]);
     field_contract::<proto::PreparedMessage>(&[1, 2], &[], &[1]);
-    field_contract::<state::PeerState>(&[1, 2, 5, 6, 7, 8, 9], &[3, 4, 10], &[1, 2, 5, 6, 7, 8, 9]);
+    field_contract::<state::PeerState>(&[1, 2, 5, 6, 7, 8, 9, 12], &[3, 4, 10, 11, 13], &[1, 2, 5, 6, 7, 8, 9]);
 }
 
 #[test]
 fn peer_event_payloads_validate_every_registered_embedded_fact() {
     field_contract::<proto::PeerEnrolled>(&[1], &[], &[1]);
     field_contract::<proto::PeerAttached>(&[1], &[], &[1]);
-    field_contract::<proto::PeerHeartbeatRecorded>(&[1, 4], &[2, 3], &[1, 4]);
+    field_contract::<proto::PeerHeartbeatRecorded>(&[1, 4, 6], &[2, 3, 5, 7], &[1, 4]);
     field_contract::<proto::PeerDetached>(&[1, 2], &[], &[1, 2]);
     field_contract::<proto::PeerMessageAccepted>(&[1], &[], &[1]);
     field_contract::<proto::PeerMessageIntakeRecorded>(&[1], &[], &[1]);
@@ -75,13 +75,14 @@ fn peer_event_payloads_validate_every_registered_embedded_fact() {
 fn peer_rpc_inputs_and_replies_share_strict_field_and_nested_decoding() {
     field_contract::<proto::EnrollRequest>(&[1, 2, 3, 4, 5], &[], &[]);
     field_contract::<proto::EnrollResponse>(&[1, 2], &[], &[2]);
-    field_contract::<proto::HeartbeatRequest>(&[1, 4], &[2, 3], &[1, 4]);
+    field_contract::<proto::HeartbeatRequest>(&[1, 4, 6], &[2, 3, 5, 7], &[1, 4]);
     field_contract::<proto::HeartbeatResponse>(&[1], &[], &[1]);
     field_contract::<proto::DetachRequest>(&[1], &[], &[1]);
     field_contract::<proto::DetachResponse>(&[], &[], &[]);
     field_contract::<proto::RosterRequest>(&[1, 3], &[2], &[1]);
     field_contract::<proto::RosterResponse>(&[1, 2], &[], &[1]);
-    field_contract::<proto::SendRequest>(&[1, 2, 3, 4, 5], &[], &[1]);
+    field_contract::<proto::PrivateRoleTarget>(&[1, 3], &[2], &[]);
+    field_contract::<proto::SendRequest>(&[1, 2, 3, 4, 5, 6], &[], &[1, 6]);
     field_contract::<proto::SendResponse>(&[1], &[], &[1]);
     field_contract::<proto::StatusRequest>(&[1, 2], &[], &[1]);
     field_contract::<proto::StatusResponse>(&[1, 3, 4], &[2], &[1, 3, 4]);

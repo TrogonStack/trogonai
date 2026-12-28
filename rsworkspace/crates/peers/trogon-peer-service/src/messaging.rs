@@ -13,7 +13,9 @@ use crate::{
 };
 use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
-use trogon_peer::{BatchId, IdempotencyKey, MessageError, MessageId, PeerId, SendMessage, TrustedPeerOwner};
+use trogon_peer::{
+    BatchId, IdempotencyKey, MessageError, MessageId, PeerId, PrivateRoleTarget, SendMessage, TrustedPeerOwner,
+};
 use trogon_peer_context::PeerContext;
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
@@ -29,8 +31,46 @@ where
         owner: &TrustedPeerOwner,
         request: proto::SendRequest,
     ) -> ApplicationResult<proto::SendResponse, S> {
+        if request.private_role.is_set() {
+            return Err(PeerApplicationError::Input);
+        }
+        let recipient = PeerId::parse(
+            request
+                .recipient_peer_id
+                .as_deref()
+                .ok_or(PeerApplicationError::Input)?,
+        )?;
+        self.send_authorized(owner, request, recipient, None).await
+    }
+
+    pub async fn send_to_role(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::SendRequest,
+        recipient: PeerId,
+    ) -> ApplicationResult<proto::SendResponse, S> {
+        if request.recipient_peer_id.is_some() || request.reply_to_message_id.is_some() {
+            return Err(PeerApplicationError::Input);
+        }
+        let private_role = PrivateRoleTarget::try_from(
+            request
+                .private_role
+                .as_option()
+                .ok_or(PeerApplicationError::Input)?
+                .clone(),
+        )?;
+        self.send_authorized(owner, request, recipient, Some(private_role))
+            .await
+    }
+
+    async fn send_authorized(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::SendRequest,
+        recipient: PeerId,
+        private_role: Option<PrivateRoleTarget>,
+    ) -> ApplicationResult<proto::SendResponse, S> {
         let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
-        let recipient = PeerId::parse(request.recipient_peer_id.ok_or(PeerApplicationError::Input)?)?;
         let key = IdempotencyKey::new(request.idempotency_key.ok_or(PeerApplicationError::Input)?)?;
         let text = MessageText::new(request.text.ok_or(PeerApplicationError::Input)?)?;
         let reply = request.reply_to_message_id.map(MessageId::new).transpose()?;
@@ -86,7 +126,7 @@ where
         let authorized_at = self.live(owner, &reference, &sender)?;
         let message = match self
             .execute_message_with_builder(owner, authorized_at, |accepted_at| {
-                SendMessage::new(
+                let command = SendMessage::new(
                     owner.clone(),
                     reference.clone(),
                     key.clone(),
@@ -96,7 +136,11 @@ where
                     binding.content().clone(),
                     reply.clone(),
                     accepted_at,
-                )
+                );
+                match private_role.clone() {
+                    Some(role) => command.with_private_role(role),
+                    None => command,
+                }
             })
             .await
         {
@@ -116,6 +160,7 @@ where
             message: MessageField::some(message),
         })
     }
+
     pub async fn status(
         &self,
         owner: &TrustedPeerOwner,

@@ -40,6 +40,18 @@ pub struct OutboxEntry {
         RecipientReceipt,
         ::buffa::Inline<RecipientReceipt>,
     >,
+    /// Original selector for idempotency. The stored recipient never changes on retry.
+    ///
+    /// Field 5: `private_role`
+    #[serde(
+        rename = "privateRole",
+        alias = "private_role",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub private_role: ::buffa::MessageField<
+        PrivateRoleTarget,
+        ::buffa::Inline<PrivateRoleTarget>,
+    >,
 }
 impl ::core::fmt::Debug for OutboxEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -48,6 +60,7 @@ impl ::core::fmt::Debug for OutboxEntry {
             .field("semantic_digest", &self.semantic_digest)
             .field("message", &self.message)
             .field("settlement", &self.settlement)
+            .field("private_role", &self.private_role)
             .finish()
     }
 }
@@ -122,6 +135,14 @@ impl ::buffa::Message for OutboxEntry {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.private_role.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.private_role.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -152,6 +173,14 @@ impl ::buffa::Message for OutboxEntry {
                 buf,
             );
             self.settlement.write_to(__cache, buf);
+        }
+        if self.private_role.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.private_role.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -211,6 +240,17 @@ impl ::buffa::Message for OutboxEntry {
                     ctx,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.private_role.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -222,6 +262,7 @@ impl ::buffa::Message for OutboxEntry {
         self.semantic_digest = ::core::option::Option::None;
         self.message = ::buffa::MessageField::none();
         self.settlement = ::buffa::MessageField::none();
+        self.private_role = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for OutboxEntry {

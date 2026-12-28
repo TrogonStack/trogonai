@@ -53,3 +53,6 @@ pub use content_semantic_fingerprint::ContentSemanticFingerprint;
 
 mod enrollment_facts;
 pub use enrollment_facts::EnrollmentFacts;
+
+mod private_role_target;
+pub use private_role_target::PrivateRoleTarget;

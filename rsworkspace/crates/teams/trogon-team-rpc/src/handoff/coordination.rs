@@ -1,3 +1,4 @@
+mod recipient;
 mod roles;
 
 use std::num::NonZeroU32;
@@ -20,7 +21,7 @@ use trogonai_proto::teams::{self as wire, GetTeamRequest, TeamId, TeamScope, Ten
 pub(super) struct Coordination {
     // One active host owns this tenant. Serialize increases and extensions
     // across task streams. Only retained Work events carry reservations.
-    admission: tokio::sync::Mutex<()>,
+    pub(super) admission: tokio::sync::Mutex<()>,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,

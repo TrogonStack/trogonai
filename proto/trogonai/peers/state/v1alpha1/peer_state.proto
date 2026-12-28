@@ -28,4 +28,8 @@ message PeerState {
   uint64 next_intake_ordinal = 10;
   // Cleared when a connector replaces the lease; unset means prompt-only.
   trogonai.peers.v1alpha1.DeliveryCapability delivery_capability = 11;
+  // Only a ready private worker can report this pair. Omission clears it.
+  // The host checks the independent role grant before selecting a recipient.
+  string private_role_id = 12;
+  uint64 private_max_budget = 13;
 }

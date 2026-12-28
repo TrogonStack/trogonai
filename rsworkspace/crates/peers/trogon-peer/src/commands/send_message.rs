@@ -14,6 +14,7 @@ pub struct SendMessage {
     pub(crate) collaboration: CollaborationRef,
     pub(crate) content: TrustedContent,
     pub(crate) reply_to: Option<MessageId>,
+    pub(crate) private_role: Option<PrivateRoleTarget>,
     pub(crate) now: DateTime<Utc>,
 }
 impl SendMessage {
@@ -31,6 +32,9 @@ impl SendMessage {
     }
     pub fn content(&self) -> &TrustedContent {
         &self.content
+    }
+    pub fn private_role(&self) -> Option<&PrivateRoleTarget> {
+        self.private_role.as_ref()
     }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -53,8 +57,13 @@ impl SendMessage {
             collaboration,
             content,
             reply_to,
+            private_role: None,
             now,
         }
+    }
+    pub fn with_private_role(mut self, private_role: PrivateRoleTarget) -> Self {
+        self.private_role = Some(private_role);
+        self
     }
 }
 impl Decider for SendMessage {
@@ -69,6 +78,9 @@ impl Decider for SendMessage {
     fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+        if command.private_role.is_some() && command.reply_to.is_some() {
+            return Err(MessageError::InvalidTransition);
+        }
         let mut message = trogonai_proto::peers::v1alpha1::MessageMetadata {
             message_id: Some(command.message_id.as_str().to_owned()),
             sender_peer_id: Some(command.attachment.peer_id().to_string()),
@@ -82,8 +94,11 @@ impl Decider for SendMessage {
         };
         let digest = super::message_rules::semantic_digest(&message)?;
         for old in &state.outbox {
-            super::message_rules::outbox_entry(old)?;
+            let parsed = super::message_rules::outbox_entry(old)?;
             if old.idempotency_key.as_deref() == Some(command.key.as_str()) {
+                if parsed.private_role.as_ref() != command.private_role.as_ref() {
+                    return Err(MessageError::Conflict);
+                }
                 return if old.semantic_digest.as_deref() == Some(digest.as_slice()) {
                     Err(MessageError::AlreadyAccepted(Box::new(old.clone())))
                 } else {
@@ -139,6 +154,11 @@ impl Decider for SendMessage {
                         idempotency_key: Some(command.key.as_str().to_owned()),
                         semantic_digest: Some(digest),
                         message: buffa::MessageField::some(message),
+                        private_role: command
+                            .private_role
+                            .as_ref()
+                            .map(|role| buffa::MessageField::some(role.to_proto()))
+                            .unwrap_or_default(),
                         ..Default::default()
                     }),
                 }

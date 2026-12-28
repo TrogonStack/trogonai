@@ -457,6 +457,7 @@ async fn assert_matrix(encoding: ContentType, outcome: BackendOutcome) {
             idempotency_key: Some("send_key".to_owned()),
             text: Some("message π body".to_owned()),
             reply_to_message_id: Some("prior_message".to_owned()),
+            ..Default::default()
         },
         send_response()
     );

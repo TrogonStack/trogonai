@@ -117,6 +117,29 @@ where
             .map_err(crate::rpc_fault::application)
     }
 }
+impl<S, P, C, Content, Cache, Ids, Catalog> PeerRpcApplication<S, P, C, Content, Cache, Ids, Catalog>
+where
+    S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,
+    P: Send + Sync + CommandAuthorizer<trogon_peer::SendMessage> + CommandAuthorizer<PeerAccess>,
+    C: PeerClock,
+    Content: ContentSeal,
+    Ids: MessageIdGenerator,
+{
+    /// The managed host selects the destination. Keep the normal Peer fault
+    /// contract for both directed and role-addressed messages.
+    pub async fn send_to_role(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::SendRequest,
+        recipient: PeerId,
+    ) -> Result<proto::SendResponse, ServiceFault> {
+        self.application
+            .send_to_role(owner, request, recipient)
+            .await
+            .map_err(crate::rpc_fault::application)
+    }
+}
+
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerRpcOperation<proto::SendRequest>
     for PeerRpcApplication<S, P, C, Content, Cache, Ids, Catalog>
 where

@@ -684,6 +684,34 @@ with the same role cannot read another Session’s private request. To keep a ge
 from reserving the same offer, restrict eligibility to the intended
 reviewer.
 
+## Send a private assignment by role
+
+Upgrade the Team host before the sender and workers. Start a dedicated
+reviewer with `run-role` as shown above. From a different Agent in the same
+collaboration, request a reviewer with permission to verify the change.
+
+```sh
+printf '%s' 'Review the payment retry after a timeout' |
+  team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+    --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+    --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+    send --role reviewer --budget 3 --require-capability verify \
+    --request-id checkout-review-1
+```
+
+The host checks the direct route, live role grant, capabilities, available
+capacity and the worker’s advertised budget. It skips busy inboxes. If no
+worker qualifies, the command fails before accepting a message. Retry with
+the same request ID, role, capabilities, budget and input once a worker
+becomes available. Keep the same values if the response was lost. The host
+uses the original recipient for an accepted request, even after a restart.
+
+The command prints the accepted message ID. In **Work offers**, select
+that pending request, enter the same role, budget and required capabilities
+and sign the offer. Selection does not create the offer or reserve capacity.
+If the selected worker goes offline, the original private request stays
+addressed to that Session. Inspect it before sending a new assignment.
+
 ## Complete a role claim with a private reply
 
 Use a dedicated Session when one accepted private assignment is also a

@@ -89,6 +89,8 @@ where
                     },
                 )));
             }
+            // Private role willingness stays on Peer history and is never projected
+            // into the public roster presence rows.
             peers.push(proto::PeerPresence {
                 peer_id: state.enrollment.peer_id.clone(),
                 display_name: state.enrollment.display_name.clone(),

@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.peers.v1alpha1;
 
 import "trogonai/peers/v1alpha1/message_metadata.proto";
+import "trogonai/peers/v1alpha1/private_role_target.proto";
 import "trogonai/peers/v1alpha1/recipient_receipt.proto";
 
 // The key and semantic digest survive body expiry. An exact retry returns the
@@ -12,4 +13,6 @@ message OutboxEntry {
   bytes semantic_digest = 2;
   MessageMetadata message = 3;
   RecipientReceipt settlement = 4;
+  // Original selector for idempotency. The stored recipient never changes on retry.
+  PrivateRoleTarget private_role = 5;
 }

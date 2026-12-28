@@ -8,6 +8,7 @@ include!("trogonai.peers.v1alpha1.message_metadata.rs");
 include!("trogonai.peers.v1alpha1.preparation_outcome.rs");
 include!("trogonai.peers.v1alpha1.recipient_receipt.rs");
 include!("trogonai.peers.v1alpha1.inbox_entry.rs");
+include!("trogonai.peers.v1alpha1.private_role_target.rs");
 include!("trogonai.peers.v1alpha1.outbox_entry.rs");
 include!("trogonai.peers.v1alpha1.attachment_ref.rs");
 include!("trogonai.peers.v1alpha1.attachment_status.rs");
@@ -76,6 +77,7 @@ pub mod __buffa {
         reg.register_json_any(super::__MESSAGE_METADATA_JSON_ANY);
         reg.register_json_any(super::__RECIPIENT_RECEIPT_JSON_ANY);
         reg.register_json_any(super::__INBOX_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__PRIVATE_ROLE_TARGET_JSON_ANY);
         reg.register_json_any(super::__OUTBOX_ENTRY_JSON_ANY);
         reg.register_json_any(super::__ATTACHMENT_REF_JSON_ANY);
         reg.register_json_any(super::__PEER_ATTACHMENT_JSON_ANY);

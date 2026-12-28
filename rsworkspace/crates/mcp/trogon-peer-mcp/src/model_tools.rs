@@ -113,6 +113,7 @@ pub(crate) async fn send<B: SendPeerMessage + ReadPeerRoster>(
             idempotency_key: Some(key.as_str().to_owned()),
             text: Some(text.as_str().to_owned()),
             reply_to_message_id: reply.map(|id| id.as_str().to_owned()),
+            ..Default::default()
         })
         .await
     {

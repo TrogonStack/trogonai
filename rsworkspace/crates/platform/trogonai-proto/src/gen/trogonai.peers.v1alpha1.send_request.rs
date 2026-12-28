@@ -41,6 +41,18 @@ pub struct SendRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub reply_to_message_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Managed private assignments only. Omit recipient_peer_id and reply_to_message_id.
+    ///
+    /// Field 6: `private_role`
+    #[serde(
+        rename = "privateRole",
+        alias = "private_role",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub private_role: ::buffa::MessageField<
+        PrivateRoleTarget,
+        ::buffa::Inline<PrivateRoleTarget>,
+    >,
 }
 impl ::core::fmt::Debug for SendRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -50,6 +62,7 @@ impl ::core::fmt::Debug for SendRequest {
             .field("idempotency_key", &self.idempotency_key)
             .field("text", &self.text)
             .field("reply_to_message_id", &self.reply_to_message_id)
+            .field("private_role", &self.private_role)
             .finish()
     }
 }
@@ -142,6 +155,14 @@ impl ::buffa::Message for SendRequest {
         if let Some(ref v) = self.reply_to_message_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.private_role.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.private_role.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -170,6 +191,14 @@ impl ::buffa::Message for SendRequest {
         }
         if let Some(ref v) = self.reply_to_message_id {
             ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if self.private_role.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.private_role.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -240,6 +269,17 @@ impl ::buffa::Message for SendRequest {
                     buf,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.private_role.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -252,6 +292,7 @@ impl ::buffa::Message for SendRequest {
         self.idempotency_key = ::core::option::Option::None;
         self.text = ::core::option::Option::None;
         self.reply_to_message_id = ::core::option::Option::None;
+        self.private_role = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SendRequest {
