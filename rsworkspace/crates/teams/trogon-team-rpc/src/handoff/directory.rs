@@ -3,6 +3,7 @@ use trogon_peer::{
 };
 use trogon_peer_service::ManagedPeerPolicy;
 use trogon_team_service::TeamServiceError as Error;
+use trogonai_proto::peers::v1alpha1::PreparationOutcome;
 
 use super::{Host, constants::PEER_LIMIT};
 
@@ -22,6 +23,34 @@ pub(super) struct Member {
 }
 
 impl Member {
+    pub(super) fn delivery_status(&self, id: &str) -> &'static str {
+        let state = self.history.state();
+        let receipt = state.dispositions.iter().find(|r| r.message_id.as_deref() == Some(id));
+        if let Some(r) = receipt {
+            return match r.outcome.and_then(|o| o.as_known()) {
+                Some(PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
+                    if state
+                        .batches
+                        .iter()
+                        .any(|b| b.batch_id == r.batch_id && b.acknowledged_at.is_set())
+                    {
+                        "acknowledged"
+                    } else {
+                        "prepared"
+                    }
+                }
+                Some(PreparationOutcome::PREPARATION_OUTCOME_EXPIRED) => "expired",
+                Some(PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => "cancelled",
+                _ => "unavailable",
+            };
+        }
+        if state.inbox.iter().any(|e| e.message.message_id.as_deref() == Some(id)) {
+            "queued"
+        } else {
+            "accepted"
+        }
+    }
+
     pub fn id(&self) -> &PeerId {
         self.binding.identity.peer_id()
     }

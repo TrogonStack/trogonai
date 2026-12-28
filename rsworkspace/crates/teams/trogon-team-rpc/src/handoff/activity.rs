@@ -4,7 +4,7 @@ use trogon_team_nats::{ControlCommand, ControlError};
 use trogon_team_service::{TeamCaller, TeamServiceError as Error};
 use trogonai_proto::{
     convert::datetime_from_timestamp,
-    peers::v1alpha1::{OutboxEntry, PreparationOutcome},
+    peers::v1alpha1::OutboxEntry,
     teams::{
         ControlHandoffRequest, ControlHandoffResponse, GetActivityResponse, GetHandoffHistoryResponse, HandoffActivity,
         HandoffDecision, HandoffWorkRequest, TeamScope,
@@ -17,34 +17,6 @@ use super::{
     directory::{Directory, Member},
 };
 
-fn status(target: &Member, id: &str) -> &'static str {
-    let state = target.history.state();
-    let receipt = state.dispositions.iter().find(|r| r.message_id.as_deref() == Some(id));
-    if let Some(r) = receipt {
-        return match r.outcome.and_then(|o| o.as_known()) {
-            Some(PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
-                if state
-                    .batches
-                    .iter()
-                    .any(|b| b.batch_id == r.batch_id && b.acknowledged_at.is_set())
-                {
-                    "acknowledged"
-                } else {
-                    "prepared"
-                }
-            }
-            Some(PreparationOutcome::PREPARATION_OUTCOME_EXPIRED) => "expired",
-            Some(PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => "cancelled",
-            _ => "unavailable",
-        };
-    }
-    if state.inbox.iter().any(|e| e.message.message_id.as_deref() == Some(id)) {
-        "queued"
-    } else {
-        "accepted"
-    }
-}
-
 fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<HandoffActivity, Error> {
     let message = entry.message.as_option().ok_or(Error::InvalidHistory)?;
     let id = message.message_id.as_deref().ok_or(Error::InvalidHistory)?;
@@ -54,7 +26,7 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
         handoff_id: Some(id.to_owned()),
         sender_agent_id: Some(sender.binding.agent.clone()),
         recipient_agent_id: Some(recipient.binding.agent.clone()),
-        status: Some(status(recipient, id).into()),
+        status: Some(recipient.delivery_status(id).into()),
         reply_to: message.reply_to_message_id.clone(),
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),

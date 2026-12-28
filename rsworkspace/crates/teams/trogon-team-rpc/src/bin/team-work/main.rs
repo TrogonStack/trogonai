@@ -197,12 +197,16 @@ fn work_page(work: WorkView) -> Value {
 }
 
 fn offer_page(offer: EligibleWork) -> Value {
-    Value::Object(Map::from_iter([
+    let mut fields = Map::from_iter([
         ("task_id".into(), Value::from(offer.task_id)),
         ("revision".into(), Value::from(offer.revision)),
         ("role_id".into(), Value::from(offer.role_id)),
         ("offer_budget".into(), Value::from(offer.offer_budget)),
-    ]))
+    ]);
+    if offer.private_only == Some(true) {
+        fields.insert("private_only".into(), Value::Bool(true));
+    }
+    Value::Object(fields)
 }
 
 fn offers_page(response: ListEligibleWorkResponse) -> Result<Value> {

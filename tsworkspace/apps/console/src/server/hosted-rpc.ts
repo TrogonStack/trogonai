@@ -29,7 +29,7 @@ export const teamRolePaths: ReadonlySet<string> = new Set(
 );
 export const teamWorkService = 'trogonai.teams.v1alpha1.TeamWorkService';
 export const teamWorkPaths: ReadonlySet<string> = new Set(
-  ['OfferWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method),
+  ['OfferWork', 'OfferPrivateWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method),
 );
 export const teamJobService = 'trogonai.teams.v1alpha1.TeamJobService';
 export const teamJobPaths: ReadonlySet<string> = new Set(

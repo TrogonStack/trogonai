@@ -3,12 +3,12 @@
 use std::num::NonZeroU64;
 
 use trogon_decider::testing::assert_round_trips;
-use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
+use trogon_decider::{Decider, EventData, EventDecode, EventType, Evolve, TestCase, WritePrecondition};
 use trogon_team::{
     Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
-    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, RenewWork, ResultId, RoleId, TaskId, UnixMillis,
-    WORK_HISTORY_LIMIT, WorkCancelled, WorkClaimed, WorkCompleted, WorkError, WorkEvent, WorkOffered, WorkPhase,
-    WorkRenewed, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
+    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, PrivateRecipient, RenewWork, ResultId, RoleId,
+    TaskId, UnixMillis, WORK_HISTORY_LIMIT, WorkCancelled, WorkClaimed, WorkCompleted, WorkError, WorkEvent,
+    WorkOffered, WorkPhase, WorkPrivateOffered, WorkRenewed, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
 };
 
 fn stream() -> WorkStreamId {
@@ -383,6 +383,7 @@ fn untrusted_history_changed_retries_limits_and_stale_lease_are_rejected() {
             budget: Budget::new(5),
             expires_at: UnixMillis::new(200),
         },
+        private_recipient: None,
     });
     assert_eq!(
         claimed_at_limit.evolve(&WorkEvent::Renewed(WorkRenewed {
@@ -394,4 +395,229 @@ fn untrusted_history_changed_retries_limits_and_stale_lease_are_rejected() {
         })),
         Err(WorkError::HistoryLimit)
     );
+}
+
+const PEER_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn recipient(caller: &str) -> PrivateRecipient {
+    PrivateRecipient::new(CallerId::new(caller).unwrap(), PEER_ID.to_string(), 3).unwrap()
+}
+
+fn private_offer_cmd(caller: &str) -> OfferWork {
+    offer_cmd().with_private_recipient(recipient(caller))
+}
+
+fn private_offered(caller: &str) -> WorkEvent {
+    WorkEvent::PrivateOffered(WorkPrivateOffered {
+        offered: WorkOffered {
+            scope: stream().scope().clone(),
+            revision: 1,
+            offer_id: OfferId::new("offer-1").unwrap(),
+            role: RoleId::new("tester").unwrap(),
+            correlation: CorrelationId::new("corr-1").unwrap(),
+            evidence: EvidenceRef::new("ev-1").unwrap(),
+            required_capabilities: vec![CapabilityId::new("payments.test").unwrap()],
+            budget: Budget::new(10),
+        },
+        recipient: recipient(caller),
+    })
+}
+
+#[test]
+fn private_recipient_rejects_non_canonical_peer_ids_and_zero_revisions() {
+    let caller = CallerId::new("kit").unwrap();
+    assert_eq!(
+        PrivateRecipient::new(caller.clone(), "not-a-peer".into(), 1),
+        Err(WorkError::InvalidId)
+    );
+    assert_eq!(
+        PrivateRecipient::new(caller.clone(), PEER_ID.to_ascii_uppercase(), 1),
+        Err(WorkError::InvalidId)
+    );
+    assert_eq!(
+        PrivateRecipient::new(caller, PEER_ID.into(), 0),
+        Err(WorkError::InvalidRevision)
+    );
+}
+
+#[test]
+fn private_offer_binds_the_recipient_through_claim_complete_and_codec() {
+    TestCase::<OfferWork>::new()
+        .given_no_history()
+        .when(private_offer_cmd("kit"))
+        .then([private_offered("kit")]);
+
+    let after_offer = [private_offered("kit")];
+    TestCase::<ClaimWork>::new()
+        .given(after_offer.clone())
+        .when(claim_cmd(1, "kit", 100, 200).with_private_recipient(recipient("kit")))
+        .then([claimed(2, 1, "kit", 200)]);
+
+    TestCase::<ClaimWork>::new()
+        .given(after_offer.clone())
+        .when(claim_cmd(1, "kit", 100, 200))
+        .then_error(WorkError::WrongCaller);
+    TestCase::<ClaimWork>::new()
+        .given(after_offer.clone())
+        .when(claim_cmd(1, "sol", 100, 200).with_private_recipient(recipient("kit")))
+        .then_error(WorkError::WrongCaller);
+    TestCase::<ClaimWork>::new()
+        .given(after_offer)
+        .when(claim_cmd(1, "sol", 100, 200).with_private_recipient(recipient("sol")))
+        .then_error(WorkError::WrongCaller);
+
+    let history = [private_offered("kit"), claimed(2, 1, "kit", 200)];
+    let state = WorkState::replay(&stream(), &history).unwrap();
+    assert_eq!(state.private_recipient(), Some(&recipient("kit")));
+    assert!(matches!(state.phase(), WorkPhase::Claimed { .. }));
+
+    TestCase::<CompleteWork>::new()
+        .given(history.clone())
+        .when(CompleteWork::new(CompleteWorkParams {
+            stream: stream(),
+            expected_revision: NonZeroU64::new(2).unwrap(),
+            fencing_token: FencingToken::INITIAL,
+            caller: CallerId::new("kit").unwrap(),
+            result_id: ResultId::new("result-1").unwrap(),
+            correlation: CorrelationId::new("corr-result").unwrap(),
+            evidence: EvidenceRef::new("ev-result").unwrap(),
+            now: UnixMillis::new(150),
+        }))
+        .then([WorkEvent::Completed(WorkCompleted {
+            scope: stream().scope().clone(),
+            revision: 3,
+            fencing_token: FencingToken::INITIAL,
+            caller: CallerId::new("kit").unwrap(),
+            result_id: ResultId::new("result-1").unwrap(),
+            correlation: CorrelationId::new("corr-result").unwrap(),
+            evidence: EvidenceRef::new("ev-result").unwrap(),
+        })]);
+
+    let completed = WorkState::replay(
+        &stream(),
+        &[
+            private_offered("kit"),
+            claimed(2, 1, "kit", 200),
+            WorkEvent::Completed(WorkCompleted {
+                scope: stream().scope().clone(),
+                revision: 3,
+                fencing_token: FencingToken::INITIAL,
+                caller: CallerId::new("kit").unwrap(),
+                result_id: ResultId::new("result-1").unwrap(),
+                correlation: CorrelationId::new("corr-result").unwrap(),
+                evidence: EvidenceRef::new("ev-result").unwrap(),
+            }),
+        ],
+    )
+    .unwrap();
+    assert_eq!(completed.private_recipient(), Some(&recipient("kit")));
+
+    assert_eq!(
+        private_offered("kit").event_type().unwrap(),
+        "trogonai.teams.work.v1alpha1.WorkPrivateOffered"
+    );
+    assert_ne!(
+        offered().event_type().unwrap(),
+        private_offered("kit").event_type().unwrap()
+    );
+    assert_round_trips(private_offered("kit"));
+}
+
+#[test]
+fn private_binding_is_idempotent_and_rejects_mismatched_offer_retries() {
+    TestCase::<OfferWork>::new()
+        .given([private_offered("kit")])
+        .when(private_offer_cmd("kit"))
+        .then_error(WorkError::Idempotent);
+    TestCase::<OfferWork>::new()
+        .given([private_offered("kit")])
+        .when(offer_cmd())
+        .then_error(WorkError::Conflict);
+    TestCase::<OfferWork>::new()
+        .given([offered()])
+        .when(private_offer_cmd("kit"))
+        .then_error(WorkError::Conflict);
+    TestCase::<OfferWork>::new()
+        .given([private_offered("kit")])
+        .when(private_offer_cmd("sol"))
+        .then_error(WorkError::Conflict);
+}
+
+#[test]
+fn unbound_offers_stay_claimable_for_ordinary_and_private_claims() {
+    TestCase::<ClaimWork>::new()
+        .given([offered()])
+        .when(claim_cmd(1, "kit", 100, 200))
+        .then([claimed(2, 1, "kit", 200)]);
+    TestCase::<ClaimWork>::new()
+        .given([offered()])
+        .when(claim_cmd(1, "kit", 100, 200).with_private_recipient(recipient("kit")))
+        .then([claimed(2, 1, "kit", 200)]);
+}
+
+#[test]
+fn private_claims_require_the_bound_recipient_even_after_expiry() {
+    let history = [private_offered("kit"), claimed(2, 1, "kit", 200)];
+    TestCase::<ClaimWork>::new()
+        .given(history.clone())
+        .when(claim_cmd(2, "kit", 250, 400).with_private_recipient(recipient("kit")))
+        .then([claimed(3, 2, "kit", 400)]);
+    TestCase::<ClaimWork>::new()
+        .given(history.clone())
+        .when(claim_cmd(2, "sol", 250, 400))
+        .then_error(WorkError::WrongCaller);
+    TestCase::<ClaimWork>::new()
+        .given(history)
+        .when(claim_cmd(2, "sol", 250, 400).with_private_recipient(recipient("sol")))
+        .then_error(WorkError::WrongCaller);
+}
+
+#[test]
+fn claim_replay_rejects_callers_that_do_not_match_the_private_recipient() {
+    let mismatched = [private_offered("kit"), claimed(2, 1, "sol", 200)];
+    assert_eq!(WorkState::replay(&stream(), &mismatched), Err(WorkError::WrongCaller));
+}
+
+#[test]
+fn private_offer_decode_rejects_malformed_recipients_and_omits_none_from_snapshots() {
+    let valid = serde_json::to_vec(&WorkPrivateOffered {
+        offered: WorkOffered {
+            scope: stream().scope().clone(),
+            revision: 1,
+            offer_id: OfferId::new("offer-1").unwrap(),
+            role: RoleId::new("tester").unwrap(),
+            correlation: CorrelationId::new("corr-1").unwrap(),
+            evidence: EvidenceRef::new("ev-1").unwrap(),
+            required_capabilities: vec![CapabilityId::new("payments.test").unwrap()],
+            budget: Budget::new(10),
+        },
+        recipient: recipient("kit"),
+    })
+    .unwrap();
+    let malformed = String::from_utf8(valid).unwrap().replace(
+        PEER_ID,
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbG",
+    );
+    assert!(
+        WorkEvent::decode(EventData::new(
+            "trogonai.teams.work.v1alpha1.WorkPrivateOffered",
+            malformed.as_bytes(),
+        ))
+        .is_err()
+    );
+
+    let legacy = serde_json::json!({
+        "scope": null,
+        "revision": null,
+        "phase": { "kind": "Missing" }
+    });
+    let snapshot: WorkSnapshot = serde_json::from_value(legacy).unwrap();
+    assert_eq!(snapshot.private_recipient, None);
+    let encoded = serde_json::to_value(&snapshot).unwrap();
+    assert!(encoded.get("private_recipient").is_none());
+
+    let bound = WorkState::replay(&stream(), &[private_offered("kit")]).unwrap();
+    let encoded_bound = serde_json::to_value(bound.snapshot()).unwrap();
+    assert_eq!(encoded_bound["private_recipient"]["peer_id"], PEER_ID);
+    assert_eq!(encoded_bound["private_recipient"]["agent_revision"], 3);
 }

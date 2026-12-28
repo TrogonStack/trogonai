@@ -128,7 +128,7 @@ fn agent(now: u64) -> Context {
 }
 
 fn agent_until(now: u64, expires_at: u64) -> Context {
-    Context::agent(
+    Context::agent_for_peer(
         &RoleAssignment {
             tenant_id: "tenant".into(),
             team_id: "checkout".into(),
@@ -142,6 +142,8 @@ fn agent_until(now: u64, expires_at: u64) -> Context {
         },
         &project(),
         now,
+        &"a".repeat(64),
+        1,
     )
     .unwrap()
 }

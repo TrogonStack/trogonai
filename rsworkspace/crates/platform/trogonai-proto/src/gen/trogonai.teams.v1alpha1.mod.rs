@@ -105,6 +105,8 @@ pub mod __buffa {
         reg.register_json_any(super::__WORK_VIEW_JSON_ANY);
         reg.register_json_any(super::__OFFER_WORK_REQUEST_JSON_ANY);
         reg.register_json_any(super::__OFFER_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__OFFER_PRIVATE_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__OFFER_PRIVATE_WORK_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__CLAIM_WORK_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CLAIM_WORK_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__CLAIM_PRIVATE_WORK_REQUEST_JSON_ANY);

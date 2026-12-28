@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::Evolve;
 
 use super::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, ResultId, RoleId, UnixMillis,
-    WorkError, WorkEvent, WorkScope, WorkStreamId,
-    events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkOffered, WorkRenewed},
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PrivateRecipient, ResultId,
+    RoleId, UnixMillis, WorkError, WorkEvent, WorkScope, WorkStreamId,
+    events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkOffered, WorkPrivateOffered, WorkRenewed},
 };
 
 /// Durable snapshot of one work stream.
@@ -15,6 +15,8 @@ pub struct WorkSnapshot {
     pub scope: Option<WorkScope>,
     pub revision: Option<u64>,
     pub phase: WorkPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_recipient: Option<PrivateRecipient>,
 }
 
 /// Lifecycle phase after replaying the ordered history.
@@ -85,6 +87,10 @@ impl WorkState {
 
     pub fn revision(&self) -> Option<u64> {
         self.0.revision
+    }
+
+    pub fn private_recipient(&self) -> Option<&PrivateRecipient> {
+        self.0.private_recipient.as_ref()
     }
 
     pub fn replay(stream: &WorkStreamId, events: &[WorkEvent]) -> Result<Self, WorkError> {
@@ -221,6 +227,34 @@ impl WorkState {
             WorkPhase::Cancelled { .. } => WorkError::AlreadyTerminal,
         }
     }
+
+    fn apply_offered(&mut self, offered: &WorkOffered, recipient: Option<PrivateRecipient>) -> Result<(), WorkError> {
+        self.require_missing()?;
+        if offered.revision != 1 {
+            return Err(WorkError::InvalidRevision);
+        }
+        self.0.scope = Some(offered.scope.clone());
+        self.0.revision = Some(offered.revision);
+        self.0.private_recipient = recipient;
+        self.0.phase = WorkPhase::Offered {
+            offer_id: offered.offer_id.clone(),
+            role: offered.role.clone(),
+            correlation: offered.correlation.clone(),
+            evidence: offered.evidence.clone(),
+            required_capabilities: offered.required_capabilities.clone(),
+            budget: offered.budget,
+        };
+        Ok(())
+    }
+
+    fn require_claim_caller(&self, caller: &CallerId) -> Result<(), WorkError> {
+        if let Some(recipient) = &self.0.private_recipient
+            && caller != recipient.caller()
+        {
+            return Err(WorkError::WrongCaller);
+        }
+        Ok(())
+    }
 }
 
 impl Evolve<WorkEvent> for WorkState {
@@ -228,30 +262,11 @@ impl Evolve<WorkEvent> for WorkState {
 
     fn evolve(mut self, event: &WorkEvent) -> Result<Self, WorkError> {
         match event {
-            WorkEvent::Offered(WorkOffered {
-                scope,
-                revision,
-                offer_id,
-                role,
-                correlation,
-                evidence,
-                required_capabilities,
-                budget,
-            }) => {
-                self.require_missing()?;
-                if *revision != 1 {
-                    return Err(WorkError::InvalidRevision);
-                }
-                self.0.scope = Some(scope.clone());
-                self.0.revision = Some(*revision);
-                self.0.phase = WorkPhase::Offered {
-                    offer_id: offer_id.clone(),
-                    role: role.clone(),
-                    correlation: correlation.clone(),
-                    evidence: evidence.clone(),
-                    required_capabilities: required_capabilities.clone(),
-                    budget: *budget,
-                };
+            WorkEvent::Offered(offered) => {
+                self.apply_offered(offered, None)?;
+            }
+            WorkEvent::PrivateOffered(WorkPrivateOffered { offered, recipient }) => {
+                self.apply_offered(offered, Some(recipient.clone()))?;
             }
             WorkEvent::Claimed(WorkClaimed {
                 scope,
@@ -264,6 +279,7 @@ impl Evolve<WorkEvent> for WorkState {
                 expires_at,
             }) => {
                 self.require_next(scope, *revision)?;
+                self.require_claim_caller(caller)?;
                 let (offer_id, offer_role, correlation, evidence, required_capabilities, offer_budget, expected_fence) =
                     match &self.0.phase {
                         WorkPhase::Offered {

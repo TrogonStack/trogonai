@@ -1,8 +1,9 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::{
-    Budget, CapabilityId, CorrelationId, EvidenceRef, OfferId, RoleId, WorkError, WorkEvent, WorkState, WorkStreamId,
-    events::WorkOffered,
+    Budget, CapabilityId, CorrelationId, EvidenceRef, OfferId, PrivateRecipient, RoleId, WorkError, WorkEvent,
+    WorkState, WorkStreamId,
+    events::{WorkOffered, WorkPrivateOffered},
 };
 
 /// Publishes role-targeted anycast work. Retries with the same offer are idempotent.
@@ -15,6 +16,7 @@ pub struct OfferWork {
     evidence: EvidenceRef,
     required_capabilities: Vec<CapabilityId>,
     budget: Budget,
+    private_recipient: Option<PrivateRecipient>,
 }
 
 impl OfferWork {
@@ -35,7 +37,13 @@ impl OfferWork {
             evidence,
             required_capabilities,
             budget,
+            private_recipient: None,
         }
+    }
+
+    pub fn with_private_recipient(mut self, recipient: PrivateRecipient) -> Self {
+        self.private_recipient = Some(recipient);
+        self
     }
 
     pub fn offer_id(&self) -> &OfferId {
@@ -44,6 +52,10 @@ impl OfferWork {
 
     pub fn role(&self) -> &RoleId {
         &self.role
+    }
+
+    pub fn private_recipient(&self) -> Option<&PrivateRecipient> {
+        self.private_recipient.as_ref()
     }
 }
 
@@ -61,6 +73,9 @@ impl Decider for OfferWork {
 
     fn decide(state: &WorkState, command: &Self) -> Result<Decision<Self>, WorkError> {
         if !matches!(state.phase(), super::WorkPhase::Missing) {
+            if state.private_recipient() != command.private_recipient.as_ref() {
+                return Err(WorkError::Conflict);
+            }
             return Err(state.matching_offer(
                 &command.offer_id,
                 &command.role,
@@ -70,7 +85,7 @@ impl Decider for OfferWork {
                 command.budget,
             ));
         }
-        Ok(Decision::event(WorkEvent::Offered(WorkOffered {
+        let offered = WorkOffered {
             scope: command.stream.scope().clone(),
             revision: 1,
             offer_id: command.offer_id.clone(),
@@ -79,6 +94,13 @@ impl Decider for OfferWork {
             evidence: command.evidence.clone(),
             required_capabilities: command.required_capabilities.clone(),
             budget: command.budget,
-        })))
+        };
+        Ok(Decision::event(match &command.private_recipient {
+            Some(recipient) => WorkEvent::PrivateOffered(WorkPrivateOffered {
+                offered,
+                recipient: recipient.clone(),
+            }),
+            None => WorkEvent::Offered(offered),
+        }))
     }
 }

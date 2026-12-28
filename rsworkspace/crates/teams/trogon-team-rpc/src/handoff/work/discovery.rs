@@ -44,6 +44,7 @@ pub(in crate::handoff) async fn list_eligible(
     body: &[u8],
     host: &Host,
     member: &Member,
+    context: &Context,
 ) -> Result<Vec<u8>, Error> {
     let request = ListEligibleWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;
     if request.project_id.as_option().map(|id| id.value.as_str()) != Some(grant.project_id.as_str())
@@ -58,6 +59,13 @@ pub(in crate::handoff) async fn list_eligible(
         .list_eligible(grant, now, RESERVATION_SCAN_LIMIT)
         .await
         .map_err(scan_error)?;
+    // Private-bound offers are visible only to the exact Session Peer pin.
+    // Filter before pagination so pages never expose another Agent's work.
+    let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;
+    let offers = offers
+        .into_iter()
+        .filter(|view| super::require_private_access(view.snapshot.private_recipient.as_ref(), eligibility).is_ok())
+        .collect::<Vec<_>>();
     let page = select_page(&offers, mode, |view| view.stream.scope().task_id.as_str())?;
     let head = if page.views.is_empty() {
         None
@@ -98,6 +106,7 @@ fn summary(view: &WorkView, head: Option<&str>) -> Result<EligibleWork, Error> {
         revision: Some(view.revision().ok_or(Error::InvalidHistory)?),
         role_id: Some(role.as_str().to_owned()),
         offer_budget: Some(budget.get()),
+        private_only: view.snapshot.private_recipient.as_ref().map(|_| true),
         private_request_ready: (head == Some(correlation.as_str())).then_some(true),
     })
 }
@@ -120,12 +129,9 @@ pub(in crate::handoff) async fn claim_private(
         private.generation.unwrap_or_default(),
     )
     .map_err(|_| Error::InvalidInput)?;
+    let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;
     let view = api.get(&request.stream).await.map_err(rejected)?;
-    super::authorize_read(
-        view.phase(),
-        context.agent_eligibility().ok_or(Error::Denied)?,
-        context.now(),
-    )?;
+    super::authorize_read(&view, eligibility, context.now())?;
     let correlation = match view.phase() {
         WorkPhase::Offered { correlation, .. } => correlation,
         WorkPhase::Claimed {

@@ -1,6 +1,7 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamWork } from '@trogonai/proto';
 
+import { opaqueId } from './activity-client';
 import { teamTransport } from './team-transport';
 
 const statuses = new Set(['missing', 'offered', 'claimed', 'completed', 'cancelled']);
@@ -22,6 +23,7 @@ export type WorkSnapshot = {
   resultId: string;
   resultCorrelationId: string;
   resultEvidenceRef: string;
+  privateRecipientAgentId: string;
 };
 
 export type WorkRef = {
@@ -30,18 +32,19 @@ export type WorkRef = {
   taskId: string;
 };
 
+type OfferWorkInput = WorkRef & {
+  offerId: string;
+  roleId: string;
+  correlationId: string;
+  evidenceRef: string;
+  requiredCapabilities?: string[];
+  budget?: bigint;
+  signal?: AbortSignal;
+};
+
 export type WorkClient = {
-  offerWork(
-    input: WorkRef & {
-      offerId: string;
-      roleId: string;
-      correlationId: string;
-      evidenceRef: string;
-      requiredCapabilities?: string[];
-      budget?: bigint;
-      signal?: AbortSignal;
-    },
-  ): Promise<WorkSnapshot>;
+  offerWork(input: OfferWorkInput): Promise<WorkSnapshot>;
+  offerPrivateWork(input: OfferWorkInput & { recipientAgentId: string }): Promise<WorkSnapshot>;
   getWork(input: WorkRef & { signal?: AbortSignal }): Promise<WorkSnapshot>;
   cancelWork(
     input: WorkRef & {
@@ -58,6 +61,19 @@ function invalid(): never {
 
 function scope(input: WorkRef) {
   return { projectId: { value: input.project }, teamId: { value: input.teamId }, taskId: input.taskId };
+}
+
+function offerFields(input: OfferWorkInput) {
+  const { offerId, roleId, correlationId, evidenceRef, requiredCapabilities, budget } = input;
+  return {
+    ...scope(input),
+    offerId,
+    roleId,
+    correlationId,
+    evidenceRef,
+    requiredCapabilities,
+    budget,
+  };
 }
 
 function snapshot(reply: teamWork.WorkView | undefined, taskId: string): WorkSnapshot {
@@ -77,6 +93,9 @@ function snapshot(reply: teamWork.WorkView | undefined, taskId: string): WorkSna
         reply.claimBudget > reply.offerBudget)) ||
     (reply.status !== 'claimed' && (reply.claimExpiresAtMs || reply.claimBudget)) ||
     (reply.status === 'completed' && (!reply.resultId || !reply.resultEvidenceRef || !reply.resultCorrelationId)) ||
+    (reply.privateRecipientAgentId &&
+      (!opaqueId(reply.privateRecipientAgentId) ||
+        (reply.holderId && reply.holderId !== reply.privateRecipientAgentId))) ||
     new Set(reply.requiredCapabilities).size !== reply.requiredCapabilities.length ||
     reply.requiredCapabilities.some((capability) => !capability)
   )
@@ -98,28 +117,33 @@ function snapshot(reply: teamWork.WorkView | undefined, taskId: string): WorkSna
     resultId: reply.resultId,
     resultCorrelationId: reply.resultCorrelationId,
     resultEvidenceRef: reply.resultEvidenceRef,
+    privateRecipientAgentId: reply.privateRecipientAgentId,
   };
+}
+
+function offered(work: WorkSnapshot, input: OfferWorkInput) {
+  if (work.offerId !== input.offerId || work.roleId !== input.roleId) invalid();
+  return work;
 }
 
 export function workClient(tag: string): WorkClient {
   const client = createClient(teamWork.TeamWorkService, teamTransport(tag));
   return {
     async offerWork(input) {
-      const { offerId, roleId, correlationId, evidenceRef, requiredCapabilities, budget, signal } = input;
-      const reply = await client.offerWork(
-        {
-          ...scope(input),
-          offerId,
-          roleId,
-          correlationId,
-          evidenceRef,
-          requiredCapabilities,
-          budget,
-        },
-        { signal },
+      const reply = await client.offerWork(offerFields(input), { signal: input.signal });
+      const work = offered(snapshot(reply.work, input.taskId), input);
+      if (work.privateRecipientAgentId) invalid();
+      return work;
+    },
+    async offerPrivateWork(input) {
+      const { recipientAgentId } = input;
+      if (!opaqueId(recipientAgentId)) invalid();
+      const reply = await client.offerPrivateWork(
+        { offer: offerFields(input), recipientAgentId },
+        { signal: input.signal },
       );
-      const work = snapshot(reply.work, input.taskId);
-      if (work.offerId !== offerId || work.roleId !== roleId) invalid();
+      const work = offered(snapshot(reply.work, input.taskId), input);
+      if (work.privateRecipientAgentId !== recipientAgentId) invalid();
       return work;
     },
     async getWork(input) {

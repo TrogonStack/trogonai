@@ -568,8 +568,14 @@ async fn private_ready_skips_offers_that_are_not_marked_ready() {
 }
 
 #[tokio::test]
-async fn ordinary_claim_still_accepts_offers_without_private_ready() {
-    let pool = ScriptedPool::with_offers(vec![offer("plain", 1, "builder", 2)]);
+async fn ordinary_claim_skips_bound_tasks_even_when_the_inbox_is_ready() {
+    let pool = ScriptedPool::with_offers(vec![
+        EligibleWork {
+            private_only: Some(true),
+            ..private_offer("bound", 1, "builder", 2)
+        },
+        offer("plain", 1, "builder", 2),
+    ]);
     pool.push_claim(Ok(claimed("plain", 2, 2)));
 
     let result = run(&pool, "builder", 10).await;

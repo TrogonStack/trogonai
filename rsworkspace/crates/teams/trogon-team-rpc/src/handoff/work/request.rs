@@ -10,6 +10,7 @@ use trogonai_proto::teams as wire;
 use super::{Scope, revision, stream};
 
 pub(super) struct Offer {
+    pub(super) recipient: Option<trogon_team::PrivateRecipient>,
     pub(super) offer_id: String,
     pub(super) role_id: String,
     pub(super) correlation_id: String,
@@ -81,6 +82,26 @@ fn required(value: Option<String>) -> Result<String, Error> {
 }
 
 impl Request {
+    pub(super) fn offer(r: wire::OfferWorkRequest, scope: &Scope) -> Result<Self, Error> {
+        let stream = require_scope(&r.project_id, &r.team_id, r.task_id.as_deref(), scope)?;
+        let mut seen = BTreeSet::new();
+        if !r.required_capabilities.iter().all(|id| opaque(id) && seen.insert(id)) {
+            return Err(Error::InvalidInput);
+        }
+        Ok(Self {
+            stream,
+            action: Action::Offer(Offer {
+                recipient: None,
+                offer_id: required(r.offer_id)?,
+                role_id: required(r.role_id)?,
+                correlation_id: required(r.correlation_id)?,
+                evidence_ref: required(r.evidence_ref)?,
+                required_capabilities: r.required_capabilities,
+                budget: r.budget.unwrap_or(0),
+            }),
+        })
+    }
+
     pub(super) fn claim(r: wire::ClaimWorkRequest, scope: &Scope) -> Result<Self, Error> {
         let stream = require_scope(&r.project_id, &r.team_id, r.task_id.as_deref(), scope)?;
         Ok(Self {
@@ -100,22 +121,7 @@ impl Request {
         Ok(match method {
             "OfferWork" => {
                 let r = wire::OfferWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;
-                let stream = require_scope(&r.project_id, &r.team_id, r.task_id.as_deref(), scope)?;
-                let mut seen = BTreeSet::new();
-                if !r.required_capabilities.iter().all(|id| opaque(id) && seen.insert(id)) {
-                    return Err(Error::InvalidInput);
-                }
-                Self {
-                    stream,
-                    action: Action::Offer(Offer {
-                        offer_id: required(r.offer_id)?,
-                        role_id: required(r.role_id)?,
-                        correlation_id: required(r.correlation_id)?,
-                        evidence_ref: required(r.evidence_ref)?,
-                        required_capabilities: r.required_capabilities,
-                        budget: r.budget.unwrap_or(0),
-                    }),
-                }
+                Self::offer(r, scope)?
             }
             "ClaimWork" => {
                 let r = wire::ClaimWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;

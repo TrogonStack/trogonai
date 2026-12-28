@@ -1,3 +1,4 @@
+mod bound_offer_tests;
 mod caller_binding_tests;
 mod capacity_tests;
 mod claimed_cancel_tests;
@@ -71,6 +72,7 @@ fn expected_offers(revision: u64) -> ListEligibleWorkResponse {
     ListEligibleWorkResponse {
         next_after_task_id: None,
         offers: vec![EligibleWork {
+            private_only: None,
             private_request_ready: None,
             task_id: Some("task-1".into()),
             revision: Some(revision),

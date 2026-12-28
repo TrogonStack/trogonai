@@ -4,8 +4,8 @@ use std::num::NonZeroU64;
 use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::{
-    Budget, CallerId, CapabilityId, FencingToken, RoleId, UnixMillis, WorkError, WorkEvent, WorkPhase, WorkState,
-    WorkStreamId, events::WorkClaimed,
+    Budget, CallerId, CapabilityId, FencingToken, PrivateRecipient, RoleId, UnixMillis, WorkError, WorkEvent,
+    WorkPhase, WorkState, WorkStreamId, events::WorkClaimed,
 };
 
 /// Inputs for [`ClaimWork`], supplied by the trusted host.
@@ -27,11 +27,20 @@ pub struct ClaimWorkParams {
 #[derive(Debug, Clone)]
 pub struct ClaimWork {
     params: ClaimWorkParams,
+    private_recipient: Option<PrivateRecipient>,
 }
 
 impl ClaimWork {
     pub fn new(params: ClaimWorkParams) -> Self {
-        Self { params }
+        Self {
+            params,
+            private_recipient: None,
+        }
+    }
+
+    pub fn with_private_recipient(mut self, recipient: PrivateRecipient) -> Self {
+        self.private_recipient = Some(recipient);
+        self
     }
 
     pub fn caller(&self) -> &CallerId {
@@ -40,6 +49,10 @@ impl ClaimWork {
 
     pub fn role(&self) -> &RoleId {
         &self.params.role
+    }
+
+    pub fn private_recipient(&self) -> Option<&PrivateRecipient> {
+        self.private_recipient.as_ref()
     }
 }
 
@@ -66,6 +79,8 @@ impl Decider for ClaimWork {
         if params.budget > params.capacity {
             return Err(WorkError::BudgetExceeded);
         }
+
+        require_private_claim(state.private_recipient(), command)?;
 
         let (required_capabilities, fencing_token) = match state.phase() {
             WorkPhase::Offered {
@@ -123,5 +138,20 @@ impl Decider for ClaimWork {
             budget: params.budget,
             expires_at: params.expires_at,
         })))
+    }
+}
+
+fn require_private_claim(bound: Option<&PrivateRecipient>, command: &ClaimWork) -> Result<(), WorkError> {
+    match bound {
+        Some(bound) => {
+            let Some(claimed) = command.private_recipient.as_ref() else {
+                return Err(WorkError::WrongCaller);
+            };
+            if claimed != bound || command.params.caller != *bound.caller() {
+                return Err(WorkError::WrongCaller);
+            }
+            Ok(())
+        }
+        None => Ok(()),
     }
 }

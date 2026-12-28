@@ -103,6 +103,17 @@ impl Host {
         let query = match method {
             "GetWork" => query!(body, GetWorkRequest),
             "OfferWork" => query!(body, OfferWorkRequest),
+            "OfferPrivateWork" => {
+                let request = wire::OfferPrivateWorkRequest::decode_from_slice(body)
+                    .map_err(|_| Error::InvalidInput)?
+                    .offer
+                    .into_option()
+                    .ok_or(Error::InvalidInput)?;
+                GetTeamRequest {
+                    project_id: request.project_id,
+                    team_id: request.team_id,
+                }
+            }
             "CancelWork" => query!(body, CancelWorkRequest),
             "OpenJob" => query!(body, OpenJobRequest),
             "GetJob" => query!(body, GetJobRequest),
@@ -143,7 +154,12 @@ impl Host {
             }
             _ => {
                 let context = work::Context::admin(self.tenant.as_str(), &self.project, team, now_ms()?);
-                work::dispatch(&owner.tasks.clone().with_headers(headers), &context, method, body).await?
+                let api = owner.tasks.clone().with_headers(headers);
+                if method == "OfferPrivateWork" {
+                    work::offer_private(self, &api, &context, body).await?
+                } else {
+                    work::dispatch(&api, &context, method, body).await?
+                }
             }
         };
         self.administrators
@@ -252,7 +268,10 @@ impl Host {
             None
         };
         let now = now_ms()?;
-        let context = work::Context::agent(&effective, &self.project, now)?;
+        // Bind eligibility to the exact Session Peer. Same Agent, different
+        // Session cannot see, claim, renew or complete private-bound work.
+        let context =
+            work::Context::agent_for_peer(&effective, &self.project, now, member.id().as_str(), binding.revision)?;
         let tasks = owner
             .tasks
             .clone()
@@ -260,7 +279,7 @@ impl Host {
         let reply = if let Some((_guard, current)) = private {
             work::claim_private(self, &tasks, &current, &context, body).await?
         } else if method == "ListEligibleWork" {
-            work::list_eligible(&owner.tasks, &grant, now, body, self, &member).await?
+            work::list_eligible(&owner.tasks, &grant, now, body, self, &member, &context).await?
         } else {
             work::dispatch(&tasks, &context, method, body).await?
         };

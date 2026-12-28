@@ -133,6 +133,17 @@ pub struct WorkView {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub acting_agent_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Agent ID of the bound private recipient. Absent for generic offers.
+    ///
+    /// Field 18: `private_recipient_agent_id`
+    #[serde(
+        rename = "privateRecipientAgentId",
+        alias = "private_recipient_agent_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_recipient_agent_id: ::core::option::Option<
+        ::buffa::alloc::string::String,
+    >,
 }
 impl ::core::fmt::Debug for WorkView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -154,6 +165,7 @@ impl ::core::fmt::Debug for WorkView {
             .field("claim_expires_at_ms", &self.claim_expires_at_ms)
             .field("claim_budget", &self.claim_budget)
             .field("acting_agent_id", &self.acting_agent_id)
+            .field("private_recipient_agent_id", &self.private_recipient_agent_id)
             .finish()
     }
 }
@@ -310,6 +322,16 @@ impl WorkView {
         self.acting_agent_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_recipient_agent_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_recipient_agent_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.private_recipient_agent_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(WorkView);
 impl ::buffa::MessageName for WorkView {
@@ -382,6 +404,9 @@ impl ::buffa::Message for WorkView {
         if let Some(ref v) = self.acting_agent_id {
             size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.private_recipient_agent_id {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -441,6 +466,9 @@ impl ::buffa::Message for WorkView {
         }
         if let Some(ref v) = self.acting_agent_id {
             ::buffa::types::put_string_field(17u32, v, buf);
+        }
+        if let Some(ref v) = self.private_recipient_agent_id {
+            ::buffa::types::put_string_field(18u32, v, buf);
         }
     }
     fn merge_field(
@@ -636,6 +664,18 @@ impl ::buffa::Message for WorkView {
                     buf,
                 )?;
             }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .private_recipient_agent_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -660,6 +700,7 @@ impl ::buffa::Message for WorkView {
         self.claim_expires_at_ms = ::core::option::Option::None;
         self.claim_budget = ::core::option::Option::None;
         self.acting_agent_id = ::core::option::Option::None;
+        self.private_recipient_agent_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for WorkView {
@@ -1207,6 +1248,294 @@ pub const __OFFER_WORK_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry =
     type_url: "type.googleapis.com/trogonai.teams.v1alpha1.OfferWorkResponse",
     to_json: ::buffa::type_registry::any_to_json::<OfferWorkResponse>,
     from_json: ::buffa::type_registry::any_from_json::<OfferWorkResponse>,
+    is_wkt: false,
+};
+/// Human-only signed offer targeted at one private Peer. Reuses OfferWorkRequest
+/// fields and requires a nonempty recipient Agent ID.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct OfferPrivateWorkRequest {
+    /// Field 1: `offer`
+    #[serde(
+        rename = "offer",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub offer: ::buffa::MessageField<
+        OfferWorkRequest,
+        ::buffa::Inline<OfferWorkRequest>,
+    >,
+    /// Field 2: `recipient_agent_id`
+    #[serde(
+        rename = "recipientAgentId",
+        alias = "recipient_agent_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub recipient_agent_id: ::core::option::Option<::buffa::alloc::string::String>,
+}
+impl ::core::fmt::Debug for OfferPrivateWorkRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("OfferPrivateWorkRequest")
+            .field("offer", &self.offer)
+            .field("recipient_agent_id", &self.recipient_agent_id)
+            .finish()
+    }
+}
+impl OfferPrivateWorkRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkRequest";
+}
+impl OfferPrivateWorkRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::recipient_agent_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_recipient_agent_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.recipient_agent_id = Some(value.into());
+        self
+    }
+}
+::buffa::impl_default_instance!(OfferPrivateWorkRequest);
+impl ::buffa::MessageName for OfferPrivateWorkRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "OfferPrivateWorkRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.OfferPrivateWorkRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkRequest";
+}
+impl ::buffa::Message for OfferPrivateWorkRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.offer.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.offer.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.recipient_agent_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.offer.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.offer.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.recipient_agent_id {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.offer.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .recipient_agent_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.offer = ::buffa::MessageField::none();
+        self.recipient_agent_id = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for OfferPrivateWorkRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __OFFER_PRIVATE_WORK_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkRequest",
+    to_json: ::buffa::type_registry::any_to_json::<OfferPrivateWorkRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<OfferPrivateWorkRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct OfferPrivateWorkResponse {
+    /// Field 1: `work`
+    #[serde(
+        rename = "work",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub work: ::buffa::MessageField<WorkView, ::buffa::Inline<WorkView>>,
+}
+impl ::core::fmt::Debug for OfferPrivateWorkResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("OfferPrivateWorkResponse").field("work", &self.work).finish()
+    }
+}
+impl OfferPrivateWorkResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkResponse";
+}
+::buffa::impl_default_instance!(OfferPrivateWorkResponse);
+impl ::buffa::MessageName for OfferPrivateWorkResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "OfferPrivateWorkResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.OfferPrivateWorkResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkResponse";
+}
+impl ::buffa::Message for OfferPrivateWorkResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.work.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.work.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.work.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.work.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.work.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.work = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for OfferPrivateWorkResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __OFFER_PRIVATE_WORK_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.OfferPrivateWorkResponse",
+    to_json: ::buffa::type_registry::any_to_json::<OfferPrivateWorkResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<OfferPrivateWorkResponse>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
@@ -3859,6 +4188,15 @@ pub struct EligibleWork {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub private_request_ready: ::core::option::Option<bool>,
+    /// The recipient must use ClaimPrivateWork. Ordinary pools skip this task.
+    ///
+    /// Field 6: `private_only`
+    #[serde(
+        rename = "privateOnly",
+        alias = "private_only",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_only: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for EligibleWork {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3868,6 +4206,7 @@ impl ::core::fmt::Debug for EligibleWork {
             .field("role_id", &self.role_id)
             .field("offer_budget", &self.offer_budget)
             .field("private_request_ready", &self.private_request_ready)
+            .field("private_only", &self.private_only)
             .finish()
     }
 }
@@ -3920,6 +4259,13 @@ impl EligibleWork {
         self.private_request_ready = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_only`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_only(mut self, value: bool) -> Self {
+        self.private_only = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(EligibleWork);
 impl ::buffa::MessageName for EligibleWork {
@@ -3956,6 +4302,9 @@ impl ::buffa::Message for EligibleWork {
         if self.private_request_ready.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.private_only.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3979,6 +4328,9 @@ impl ::buffa::Message for EligibleWork {
         }
         if let Some(v) = self.private_request_ready {
             ::buffa::types::put_bool_field(5u32, v, buf);
+        }
+        if let Some(v) = self.private_only {
+            ::buffa::types::put_bool_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -4039,6 +4391,15 @@ impl ::buffa::Message for EligibleWork {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.private_only = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4051,6 +4412,7 @@ impl ::buffa::Message for EligibleWork {
         self.role_id = ::core::option::Option::None;
         self.offer_budget = ::core::option::Option::None;
         self.private_request_ready = ::core::option::Option::None;
+        self.private_only = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for EligibleWork {

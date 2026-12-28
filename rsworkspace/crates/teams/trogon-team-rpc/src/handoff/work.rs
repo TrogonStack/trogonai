@@ -8,7 +8,9 @@
 mod discovery;
 mod encode;
 mod error;
+mod private_offer;
 mod request;
+pub(super) use private_offer::offer_private;
 
 #[cfg(test)]
 mod tests;
@@ -19,8 +21,8 @@ use std::num::NonZeroU64;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_team::{
     Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
-    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, RenewWork, ResultId, RoleId, TaskId, UnixMillis,
-    WorkPhase, WorkScope, WorkStreamId,
+    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, PrivateRecipient, RenewWork, ResultId, RoleId,
+    TaskId, UnixMillis, WorkPhase, WorkScope, WorkStreamId,
 };
 use trogon_team_nats::{WorkApi, WorkView};
 use trogon_team_service::TeamServiceError as Error;
@@ -51,6 +53,7 @@ pub struct AgentEligibility {
     pub capacity: Budget,
     /// Live grant deadline from the trusted host (Unix milliseconds).
     pub grant_expires_at: UnixMillis,
+    private_recipient: PrivateRecipient,
 }
 
 /// Authenticated caller context. Authority never comes from the protobuf body.
@@ -79,7 +82,19 @@ impl Context {
         }
     }
 
-    pub fn agent(grant: &RoleAssignment, project: &ProjectId, now_ms: u64) -> Result<Self, Error> {
+    /// Verified Agent bound to the exact Session Peer and revision pin.
+    pub(super) fn agent_for_peer(
+        grant: &RoleAssignment,
+        project: &ProjectId,
+        now_ms: u64,
+        peer_id: &str,
+        agent_revision: u64,
+    ) -> Result<Self, Error> {
+        if grant.agent_revision != agent_revision {
+            return Err(Error::Denied);
+        }
+        let caller = CallerId::new(&grant.agent_id).map_err(|_| Error::Denied)?;
+        let recipient = PrivateRecipient::new(caller, peer_id.to_owned(), agent_revision).map_err(|_| Error::Denied)?;
         if grant.project_id != project.value || grant.expires_at <= now_ms {
             return Err(Error::Denied);
         }
@@ -106,6 +121,7 @@ impl Context {
                     .map_err(|_| Error::Denied)?,
                 capacity: Budget::new(grant.claim_capacity),
                 grant_expires_at: UnixMillis::new(grant.expires_at),
+                private_recipient: recipient,
             },
         })
     }
@@ -159,8 +175,8 @@ where
     }
 
     let view = match request.action {
-        Action::Offer(offer) => api
-            .offer(OfferWork::new(
+        Action::Offer(offer) => {
+            let command = OfferWork::new(
                 request.stream.clone(),
                 OfferId::new(offer.offer_id).map_err(|_| Error::InvalidInput)?,
                 RoleId::new(offer.role_id).map_err(|_| Error::InvalidInput)?,
@@ -173,13 +189,17 @@ where
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|_| Error::InvalidInput)?,
                 Budget::new(offer.budget),
-            ))
-            .await
-            .map_err(rejected)?,
+            );
+            let command = match offer.recipient {
+                Some(recipient) => command.with_private_recipient(recipient),
+                None => command,
+            };
+            api.offer(command).await.map_err(rejected)?
+        }
         Action::Get => {
             let view = api.get(&request.stream).await.map_err(rejected)?;
             if let Some(eligibility) = context.agent_eligibility() {
-                authorize_read(view.phase(), eligibility, context.now())?;
+                authorize_read(&view, eligibility, context.now())?;
             }
             view
         }
@@ -205,7 +225,9 @@ where
                 return Err(Error::Denied);
             }
             let expires_at = lease_expires(context.now(), eligibility.grant_expires_at, None)?;
-            api.claim(ClaimWork::new(ClaimWorkParams {
+            // Ordinary ClaimWork never supplies a recipient. Only ClaimPrivateWork
+            // may attach the host-verified Session Peer after inbox checks.
+            let mut command = ClaimWork::new(ClaimWorkParams {
                 stream: request.stream.clone(),
                 expected_revision: claim.expected,
                 caller: eligibility.caller.clone(),
@@ -216,9 +238,12 @@ where
                 budget,
                 now: context.now(),
                 expires_at,
-            }))
-            .await
-            .map_err(rejected)?
+            });
+            if method == "ClaimPrivateWork" {
+                let recipient = eligibility.private_recipient.clone();
+                command = command.with_private_recipient(recipient);
+            }
+            api.claim(command).await.map_err(rejected)?
         }
         Action::Renew(renew) => {
             let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;
@@ -240,9 +265,9 @@ where
             let live = api.get(&request.stream).await.map_err(rejected)?;
             // The Decider must see exact repeats even after completion.
             if matches!(live.phase(), WorkPhase::Completed { .. }) {
-                authorize_read(live.phase(), eligibility, context.now())?;
+                authorize_read(&live, eligibility, context.now())?;
             } else {
-                require_holder(live.phase(), eligibility, context.now())?;
+                require_holder(&live, eligibility, context.now())?;
             }
             api.complete(CompleteWork::new(CompleteWorkParams {
                 stream: request.stream.clone(),
@@ -319,12 +344,13 @@ where
 {
     require_live_grant(eligibility, now)?;
     let live = api.get(stream).await.map_err(rejected)?;
-    require_holder(live.phase(), eligibility, now)
+    require_holder(&live, eligibility, now)
 }
 
-fn authorize_read(phase: &WorkPhase, eligibility: &AgentEligibility, now: UnixMillis) -> Result<(), Error> {
+fn authorize_read(view: &WorkView, eligibility: &AgentEligibility, now: UnixMillis) -> Result<(), Error> {
     require_live_grant(eligibility, now)?;
-    let (role, capabilities) = match phase {
+    require_private_access(view.snapshot.private_recipient.as_ref(), eligibility)?;
+    let (role, capabilities) = match view.phase() {
         WorkPhase::Missing => return Err(Error::NotFound),
         WorkPhase::Offered {
             role,
@@ -350,9 +376,17 @@ fn authorize_read(phase: &WorkPhase, eligibility: &AgentEligibility, now: UnixMi
     Ok(())
 }
 
-fn require_holder(phase: &WorkPhase, eligibility: &AgentEligibility, now: UnixMillis) -> Result<LiveClaim, Error> {
-    authorize_read(phase, eligibility, now)?;
-    match phase {
+fn require_private_access(bound: Option<&PrivateRecipient>, eligibility: &AgentEligibility) -> Result<(), Error> {
+    match bound {
+        None => Ok(()),
+        Some(bound) if &eligibility.private_recipient == bound => Ok(()),
+        Some(_) => Err(Error::Denied),
+    }
+}
+
+fn require_holder(view: &WorkView, eligibility: &AgentEligibility, now: UnixMillis) -> Result<LiveClaim, Error> {
+    authorize_read(view, eligibility, now)?;
+    match view.phase() {
         WorkPhase::Claimed {
             caller,
             budget,

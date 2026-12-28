@@ -21,12 +21,12 @@ pub use crate::r#gen::trogonai::teams::v1alpha1::{
     HandoffActivity, HandoffDecision, HandoffWorkRequest, JobDependency, JobPanelDef, JobPanelView, JobPlan,
     JobReviewView, JobStepDef, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
     LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
-    ManagedAgentPresence, MemberAdded, MemberRemoved, OfferWorkRequest, OfferWorkResponse, OpenJobRequest,
-    OpenJobResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse,
-    ReduceRoleGrantRequest, ReduceRoleGrantResponse, RemoveMemberRequest, RemoveMemberResponse, RenewWorkRequest,
-    RenewWorkResponse, RevokeRoleGrantRequest, RevokeRoleGrantResponse, RoleGrantView, SetDirectRoutesRequest,
-    SetDirectRoutesResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest,
-    SubmitStepResultResponse, Team, TeamCreated, TeamEvent, TeamId, TeamScope, WorkView,
+    ManagedAgentPresence, MemberAdded, MemberRemoved, OfferPrivateWorkRequest, OfferPrivateWorkResponse,
+    OfferWorkRequest, OfferWorkResponse, OpenJobRequest, OpenJobResponse, PostToChannelRequest, PostToChannelResponse,
+    ReadChannelRequest, ReadChannelResponse, ReduceRoleGrantRequest, ReduceRoleGrantResponse, RemoveMemberRequest,
+    RemoveMemberResponse, RenewWorkRequest, RenewWorkResponse, RevokeRoleGrantRequest, RevokeRoleGrantResponse,
+    RoleGrantView, SetDirectRoutesRequest, SetDirectRoutesResponse, SubmitReviewRequest, SubmitReviewResponse,
+    SubmitStepResultRequest, SubmitStepResultResponse, Team, TeamCreated, TeamEvent, TeamId, TeamScope, WorkView,
 };
 #[cfg(feature = "session-contracts")]
 pub use crate::session_gen::trogonai::agents::agents::v1alpha1::AgentLifecycle;
