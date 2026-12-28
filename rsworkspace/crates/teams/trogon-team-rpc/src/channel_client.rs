@@ -149,6 +149,10 @@ pub struct WorkRpcClient {
 }
 
 impl WorkRpcClient {
+    pub(crate) fn caller_id(&self) -> &str {
+        self.inner.requester.config().caller().as_str()
+    }
+
     pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
         Self {
             inner: BoundRpcClient::new(client, config, TEAM_WORK_SERVICE_NAME),

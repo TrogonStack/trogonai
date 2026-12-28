@@ -1,19 +1,19 @@
 use super::*;
 use trogon_peer_nats::{PeerCaller, PeerTenant};
 
-fn principal() -> PeerPrincipal {
-    PeerPrincipal::new(PeerTenant::new("demo").unwrap(), PeerCaller::new("remy").unwrap())
+fn principal() -> anyhow::Result<PeerPrincipal> {
+    Ok(PeerPrincipal::new(PeerTenant::new("demo")?, PeerCaller::new("remy")?))
 }
 
-fn account() -> PeerAccount {
-    PeerAccount::TenantAccount {
-        tenant: PeerTenant::new("demo").unwrap(),
-    }
+fn account() -> anyhow::Result<PeerAccount> {
+    Ok(PeerAccount::TenantAccount {
+        tenant: PeerTenant::new("demo")?,
+    })
 }
 
 #[test]
-fn channel_grants_stay_scoped_to_channel_methods() {
-    let subjects = channel_publish_subjects(&account(), &principal()).unwrap();
+fn channel_grants_stay_scoped_to_channel_methods() -> anyhow::Result<()> {
+    let subjects = channel_publish_subjects(&account()?, &principal()?)?;
     assert_eq!(subjects.len(), TEAM_CHANNEL_AGENT_METHODS.len());
     assert!(subjects.iter().any(|subject| subject.ends_with(".ListChannels")));
     assert!(
@@ -29,12 +29,13 @@ fn channel_grants_stay_scoped_to_channel_methods() {
             .iter()
             .all(|subject| subject.contains(TEAM_CHANNEL_SERVICE_NAME))
     );
+    Ok(())
 }
 
 #[test]
-fn work_and_job_grants_are_opt_in_and_service_scoped() {
-    let work = work_publish_subjects(&account(), &principal()).unwrap();
-    let job = job_publish_subjects(&account(), &principal()).unwrap();
+fn work_and_job_grants_are_opt_in_and_service_scoped() -> anyhow::Result<()> {
+    let work = work_publish_subjects(&account()?, &principal()?)?;
+    let job = job_publish_subjects(&account()?, &principal()?)?;
     assert_eq!(work.len(), TEAM_WORK_AGENT_METHODS.len());
     assert_eq!(job.len(), TEAM_JOB_AGENT_METHODS.len());
     for method in TEAM_WORK_AGENT_METHODS {
@@ -51,4 +52,5 @@ fn work_and_job_grants_are_opt_in_and_service_scoped() {
         work.iter().any(|subject| subject.ends_with("ListEligibleWork")),
         "ListEligibleWork stays an opt-in TeamWorkService grant"
     );
+    Ok(())
 }

@@ -1,12 +1,13 @@
 use super::*;
 
 #[test]
-fn opaque_references_reject_unbounded_or_control_input() {
-    assert_eq!(opaque("task", "checkout-1").unwrap(), "checkout-1");
-    assert_eq!(opaque("evidence_ref", "é".repeat(64)).unwrap().len(), 128);
+fn opaque_references_reject_unbounded_or_control_input() -> anyhow::Result<()> {
+    assert_eq!(opaque("task", "checkout-1")?, "checkout-1");
+    assert_eq!(opaque("evidence_ref", "é".repeat(64))?.len(), 128);
     for value in ["", " leading", "trailing ", &"a".repeat(129), "bad\nid"] {
         assert!(opaque("ref", value).is_err());
     }
+    Ok(())
 }
 
 #[test]
@@ -68,6 +69,22 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
     ];
     let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
     assert!(parse(&["list"]).is_ok());
+    assert!(parse(&["claim-next", "--role", "reviewer", "--max-budget", "3"]).is_ok());
+    assert!(parse(&["claim-next", "--role", "reviewer"]).is_err());
+    assert!(parse(&["claim-next", "--max-budget", "3"]).is_err());
+    assert!(parse(&["claim-next", "--role", "reviewer", "--max-budget", "0"]).is_err());
+    assert!(
+        parse(&[
+            "claim-next",
+            "--role",
+            "reviewer",
+            "--max-budget",
+            "3",
+            "--task",
+            "other"
+        ])
+        .is_err()
+    );
     assert!(parse(&["list", "--task", "task-1"]).is_err());
     assert!(parse(&["get", "--task", "task-1"]).is_ok());
     assert!(parse(&["claim", "--task", "task-1", "--revision", "2", "--role", "implementer"]).is_ok());
@@ -176,7 +193,7 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() {
     assert!(page["offers"][0].get("holder_id").is_none());
     assert!(page["offers"][0].get("fencing_token").is_none());
     assert!(page["offers"][0].get("correlation_id").is_none());
-    assert_eq!(page.as_object().unwrap().len(), 1);
+    assert_eq!(page.as_object().map(Map::len), Some(1));
 }
 
 #[test]

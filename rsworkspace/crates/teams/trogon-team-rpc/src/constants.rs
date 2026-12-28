@@ -24,3 +24,6 @@ pub const TEAM_WORK_AGENT_METHODS: [&str; 5] =
 /// Authenticated Agent job RPCs share the Peer subject grammar.
 pub const TEAM_JOB_SERVICE_NAME: &str = "TeamJobService";
 pub const TEAM_JOB_AGENT_METHODS: [&str; 3] = ["GetJob", "SubmitReview", "SubmitStepResult"];
+
+/// One scan bounds contention retries per worker invocation.
+pub(crate) const MAX_CLAIM_ATTEMPTS: usize = 8;

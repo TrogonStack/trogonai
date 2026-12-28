@@ -1,3 +1,5 @@
+mod recovery_tests;
+
 use super::super::denied;
 use super::*;
 use crate::console::constants::{JOB, WORK};
@@ -373,6 +375,53 @@ async fn agents_discover_only_eligible_open_or_expired_work_over_tls() -> Result
     assert!(remy.list_eligible_work(&list()).await?.offers.is_empty());
     setup.remove_remy().await?;
     assert!(remy.list_eligible_work(&list()).await.is_err_and(denied));
+    work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_reviewers_claim_distinct_tasks_by_role_without_task_ids() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    let work = host.register_work(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    operator.activity(&setup, &host).await?;
+    for n in [1, 2] {
+        let task = OfferWorkRequest {
+            task_id: Some(format!("task-{n}")),
+            offer_id: Some(format!("offer-{n}")),
+            correlation_id: Some(format!("review-{n}")),
+            ..offer()
+        };
+        send(&app, &operator, WORK, "OfferWork", &task, StatusCode::OK).await?;
+    }
+    for name in ["quinn", "remy"] {
+        broker.rpc(name).await?.enroll(&enrollment(name, "one")).await?;
+        setup.grant(name).await?;
+    }
+    let quinn = broker.work("quinn").await?;
+    let remy = broker.work("remy").await?;
+    let take = |client, limit| {
+        trogon_team_rpc::claim_next_for_role(client, setup::project(), setup::team(), "reviewer", limit)
+    };
+    assert!(take(&quinn, 2).await?.is_none());
+    let (left, right) = tokio::join!(take(&quinn, 3), take(&remy, 3));
+    let left = left?.ok_or_else(|| anyhow::anyhow!("missing Quinn claim"))?;
+    let right = right?.ok_or_else(|| anyhow::anyhow!("missing Remy claim"))?;
+    assert_ne!(left.task_id, right.task_id);
+    for (name, claim) in [("quinn", left), ("remy", right)] {
+        assert_eq!(claim.holder_id.as_deref(), Some(name));
+        assert_eq!(claim.claim_budget, Some(3));
+        assert_eq!(claim.fencing_token, Some(1));
+        assert_eq!(claim.revision, Some(2));
+    }
+    assert!(take(&remy, 3).await?.is_none());
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
