@@ -229,7 +229,7 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
         .session()
         .clone();
     let tag = session.session_tag.as_str();
-    let nats = Server::start().await;
+    let nats = Server::start_dedicated().await;
     let gateway = Gateway {
         store: Store::open(nats.jetstream().await).await.unwrap().with_parent(TENANT),
         auth: Arc::new(auth),
@@ -242,6 +242,26 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
         )
         .unwrap();
     let board = serve(mode().guard(router)).await;
+    let client = nats.jetstream().await.client();
+    let _service = gateway.micro(&client).await.unwrap();
+    for (tags, expected) in [
+        (vec![tag], None),
+        (vec!["stale"], Some("10")),
+        (vec![tag, tag], Some("10")),
+    ] {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert("Authorization", format!("Bearer {jwt}").as_str());
+        headers.insert("Content-Type", grpc_nats_micro::ContentType::Protobuf.header_value());
+        for value in tags {
+            headers.append("Board-Session", value);
+        }
+        let reply = client
+            .request_with_headers("trogonai.board.v1alpha1.ListBoards", headers, bytes::Bytes::new())
+            .await
+            .unwrap();
+        let headers = reply.headers.unwrap();
+        assert_eq!(headers.get("Nats-Service-Error-Code").map(|v| v.as_str()), expected);
+    }
     let http = reqwest::Client::new();
     let get = |path: &str| http.get(format!("{board}{path}"));
     // The Console owns every page and its sign-in; Board answers only its API.

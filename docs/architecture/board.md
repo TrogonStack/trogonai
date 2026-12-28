@@ -132,11 +132,13 @@ uses a same-origin ConnectRPC client for Board calls.
 
 Board's NATS subjects combine the protobuf package and RPC name, as in
 `trogonai.board.v1alpha1.GetBoard`. The `Tail` RPC sends events to the
-caller's reply inbox and marks its final reply with `Board-Stream-End: true`.
-Check `Nats-Service-Error-Code` first because a failure can also end the
-stream. The [Console transport proposal](../research/console/board-sdk.md)
-derives subjects from protobuf options and keeps Board's completion header
-in the Board integration.
+caller's reply inbox. For compatibility with existing clients, Board marks
+the final reply with `Board-Stream-End: true` on both success and failure.
+
+Check `Nats-Service-Error-Code` first. Its presence ends the stream with a
+service error, and Board omits `grpc-status`. On success, Board sends an
+empty final reply with `grpc-status: 0`. An empty payload alone can be a
+valid protobuf event. See [Board stream completion](../research/console/board-sdk.md#board-compatibility).
 
 An optional TypeScript mount adapts the SDK Backend interface to the Rust
 gateway. The host runs connector callbacks and polls native inbox and

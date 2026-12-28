@@ -13,6 +13,7 @@ import {
   type BoardCredentials,
   type SessionCheck,
 } from './board-gateway.ts';
+import type { BoardNats } from './board-nats-config.ts';
 import { boardTerminalTarget } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import {
@@ -344,6 +345,7 @@ type Backend =
       authMode?: ConsoleAuthMode;
       proxyCAFile?: string;
       boardUpstream?: URL;
+      boardNats?: BoardNats;
       workflowUpstream?: string;
       boardTerminalUpstream?: URL;
       sandboxApiKey?: string;
@@ -422,6 +424,7 @@ export function providerConsole(
     : boardPages
       ? boardGateway({
           upstream: options.boardUpstream,
+          nats: options.boardNats,
           terminalUpstream: options.boardTerminalUpstream,
           credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
           sandboxApiKey: mode === 'oidc' ? options.sandboxApiKey : undefined,

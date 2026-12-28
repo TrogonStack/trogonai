@@ -1705,6 +1705,7 @@ dependencies = [
  "board-domain",
  "board-runtime",
  "buffa",
+ "buffa-types",
  "bytes",
  "chrono",
  "connectrpc",

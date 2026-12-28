@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-#MISE description="Run the Console Board check against real services"
+#MISE description="Check Board over NATS and through the Console against real services"
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 pnpm --dir tsworkspace install --frozen-lockfile --ignore-scripts
-exec mise run --skip-tools check:console-board
+for check in check:board-connect-nats check:console-board; do
+  # CI disables auto-install. A bare mise install would install every repository tool.
+  tools="$(mise tasks info "$check" --json | jq -er '.tools | objects | to_entries | map(.key + "@" + .value) | join("\n")')"
+  if [[ -n "$tools" ]]; then
+    while IFS= read -r tool; do
+      mise install "$tool"
+    done <<< "$tools"
+  fi
+  mise run --skip-tools "$check"
+done

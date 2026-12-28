@@ -25,6 +25,7 @@ hex = { workspace = true }
 sha2 = { workspace = true }
 unicode-normalization = { workspace = true }
 buffa = { workspace = true }
+buffa-types = { workspace = true }
 connectrpc = { workspace = true, features = ["server", "axum"] }
 http = { workspace = true }
 bytes = { workspace = true }
@@ -56,6 +57,7 @@ sfv = { workspace = true }
 
 [dev-dependencies]
 a2a-auth-callout = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 trogon-std = { workspace = true, features = ["signal", "test-support", "tls"] }
 axum-server = { workspace = true }
 rcgen = { workspace = true }
