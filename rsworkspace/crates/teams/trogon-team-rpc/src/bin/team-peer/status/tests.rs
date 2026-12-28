@@ -196,7 +196,11 @@ fn rejects_incomplete_or_invalid_turn_usage() -> Result<()> {
     above_limit.turn_limit = Some(3);
     assert!(project(above_limit, &caller).is_err());
 
-    let mut reply = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(message_id()));
+    let mut reply = accepted(
+        peer::MessageStatus::MESSAGE_STATUS_ACCEPTED,
+        &caller,
+        Some(message_id()),
+    );
     reply.message.get_or_insert_default().reply_to_message_id = Some(message_id());
     reply.reserved_turns = Some(0);
     reply.turn_limit = Some(3);
