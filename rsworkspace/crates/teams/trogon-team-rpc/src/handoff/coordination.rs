@@ -212,7 +212,8 @@ impl Host {
         if body.len() > 64 * 1024 {
             return Err(Error::InvalidInput);
         }
-        let binding = self.enrolled_binding(caller).await?;
+        let member = self.enrolled_member(caller).await?;
+        let binding = &member.binding;
         let admission = if matches!(method, "ClaimWork" | "RenewWork") {
             Some(owner.admission.lock().await)
         } else {
@@ -231,7 +232,7 @@ impl Host {
             if method == "ClaimWork" {
                 effective.claim_capacity = available;
             }
-            if self.enrolled_binding(caller).await? != binding
+            if &self.enrolled_binding(caller).await? != binding
                 || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
             {
                 return Err(Error::Denied);
@@ -240,7 +241,7 @@ impl Host {
         let now = now_ms()?;
         let context = work::Context::agent(&effective, &self.project, now)?;
         let reply = if method == "ListEligibleWork" {
-            work::list_eligible(&owner.tasks, &grant, now, body).await?
+            work::list_eligible(&owner.tasks, &grant, now, body, self, &member).await?
         } else {
             work::dispatch(
                 &owner
@@ -253,7 +254,7 @@ impl Host {
             )
             .await?
         };
-        if self.enrolled_binding(caller).await? != binding
+        if &self.enrolled_binding(caller).await? != binding
             || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
         {
             return Err(Error::Denied);

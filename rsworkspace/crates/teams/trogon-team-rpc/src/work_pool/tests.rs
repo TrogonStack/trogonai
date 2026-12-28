@@ -3,7 +3,10 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use trogonai_proto::teams::{ClaimWorkRequest, ClaimWorkResponse, EligibleWork, ProjectId, TeamId, WorkView};
 
-use super::{ClaimNextError, MAX_CLAIM_ATTEMPTS, PoolFault, WorkPoolRpc, claim_next_for_role_with};
+use super::{
+    ClaimNextError, MAX_CLAIM_ATTEMPTS, OfferKind, PoolFault, WorkPoolRpc, assignment_from_claim,
+    claim_next_for_role_with,
+};
 
 fn project() -> ProjectId {
     ProjectId { value: "proj".into() }
@@ -21,6 +24,14 @@ fn offer(task_id: &str, revision: u64, role_id: &str, offer_budget: u64) -> Elig
         revision: Some(revision),
         role_id: Some(role_id.into()),
         offer_budget: Some(offer_budget),
+        ..Default::default()
+    }
+}
+
+fn private_offer(task_id: &str, revision: u64, role_id: &str, offer_budget: u64) -> EligibleWork {
+    EligibleWork {
+        private_request_ready: Some(true),
+        ..offer(task_id, revision, role_id, offer_budget)
     }
 }
 
@@ -30,8 +41,10 @@ fn claimed(task_id: &str, revision: u64, budget: u64) -> ClaimWorkResponse {
             task_id: Some(task_id.into()),
             revision: Some(revision),
             status: Some("claimed".into()),
+            correlation_id: Some("request-1".into()),
             role_id: Some("builder".into()),
             holder_id: Some("agent".into()),
+            acting_agent_id: Some("agent".into()),
             offer_budget: Some(budget),
             claim_budget: Some(budget),
             fencing_token: Some(1),
@@ -110,9 +123,6 @@ impl ScriptedPool {
 
 #[async_trait]
 impl WorkPoolRpc for ScriptedPool {
-    fn caller(&self) -> &str {
-        "agent"
-    }
     async fn list_eligible_work(
         &self,
         _project_id: &ProjectId,
@@ -142,7 +152,23 @@ impl WorkPoolRpc for ScriptedPool {
 }
 
 async fn run(pool: &ScriptedPool, role_id: &str, maximum_budget: u64) -> Result<Option<WorkView>, ClaimNextError> {
-    claim_next_for_role_with(pool, project(), team(), role_id, maximum_budget).await
+    claim_next_for_role_with(pool, project(), team(), role_id, maximum_budget, OfferKind::Any).await
+}
+
+async fn run_private(
+    pool: &ScriptedPool,
+    role_id: &str,
+    maximum_budget: u64,
+) -> Result<Option<WorkView>, ClaimNextError> {
+    claim_next_for_role_with(
+        pool,
+        project(),
+        team(),
+        role_id,
+        maximum_budget,
+        OfferKind::PrivateReady,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -260,6 +286,7 @@ async fn fails_closed_on_corrupt_matching_offer() {
         revision: None,
         role_id: Some("builder".into()),
         offer_budget: Some(3),
+        ..Default::default()
     }]);
 
     assert_eq!(
@@ -337,12 +364,17 @@ async fn returns_no_work_after_only_conflicts() {
 #[tokio::test]
 async fn never_follows_an_inconsistent_success_with_another_claim() {
     let mut foreign = claimed("first", 2, 3).work.into_option().unwrap_or_default();
+    let mut unconfirmed = foreign.clone();
+    unconfirmed.acting_agent_id = None;
     foreign.holder_id = Some("other".into());
     for response in [
         claimed("unexpected", 2, 3),
         claimed("first", 2, 4),
         claimed("first", 1, 3),
         ClaimWorkResponse { work: foreign.into() },
+        ClaimWorkResponse {
+            work: unconfirmed.into(),
+        },
     ] {
         let pool = ScriptedPool::with_offers(vec![offer("first", 1, "builder", 3), offer("second", 1, "builder", 3)]);
         pool.push_claim(Ok(response));
@@ -403,4 +435,83 @@ async fn zero_wait_scans_once_and_keeps_a_claim_returned_after_the_deadline() {
     })
     .await;
     assert_eq!(result, Ok(claimed("review", 2, 3).work.into_option()));
+}
+
+#[tokio::test]
+async fn private_ready_skips_offers_that_are_not_marked_ready() {
+    let pool = ScriptedPool::with_offers(vec![
+        offer("plain", 1, "builder", 2),
+        EligibleWork {
+            private_request_ready: Some(false),
+            ..offer("false", 2, "builder", 2)
+        },
+        private_offer("ready", 3, "builder", 2),
+    ]);
+    pool.push_claim(Ok(claimed("ready", 4, 2)));
+
+    let result = run_private(&pool, "builder", 10).await;
+    assert!(matches!(
+        result,
+        Ok(Some(work)) if work.task_id.as_deref() == Some("ready")
+    ));
+    assert_eq!(pool.claim_task_ids(), vec![Some("ready".into())]);
+    assert_eq!(pool.claim_count(), 1);
+}
+
+#[tokio::test]
+async fn ordinary_claim_still_accepts_offers_without_private_ready() {
+    let pool = ScriptedPool::with_offers(vec![offer("plain", 1, "builder", 2)]);
+    pool.push_claim(Ok(claimed("plain", 2, 2)));
+
+    let result = run(&pool, "builder", 10).await;
+    assert!(matches!(
+        result,
+        Ok(Some(work)) if work.task_id.as_deref() == Some("plain")
+    ));
+}
+
+#[tokio::test]
+async fn private_ready_claims_only_the_first_ready_candidate() {
+    let pool = ScriptedPool::with_offers(vec![
+        private_offer("first", 1, "builder", 2),
+        private_offer("second", 2, "builder", 2),
+    ]);
+    pool.push_claim(Ok(claimed("first", 2, 2)));
+
+    let result = run_private(&pool, "builder", 10).await;
+    assert!(matches!(
+        result,
+        Ok(Some(work)) if work.task_id.as_deref() == Some("first")
+    ));
+    assert_eq!(pool.claim_count(), 1);
+}
+
+#[test]
+fn assignment_from_claim_requires_an_explicit_non_zero_fence() {
+    let work = claimed("task-a", 2, 3).work.into_option().unwrap_or_default();
+    assert!(matches!(
+        assignment_from_claim(project(), team(), &work),
+        Ok(held)
+            if held.task.task_id.as_deref() == Some("task-a")
+                && held.revision.get() == 2
+                && held.fencing_token.get() == 1
+    ));
+
+    let mut missing_id = work.clone();
+    missing_id.correlation_id = None;
+    assert!(assignment_from_claim(project(), team(), &missing_id).is_err());
+
+    let mut missing_fence = work.clone();
+    missing_fence.fencing_token = None;
+    assert!(matches!(
+        assignment_from_claim(project(), team(), &missing_fence),
+        Err(ClaimNextError::ClaimCorrupt { task_id }) if task_id == "task-a"
+    ));
+
+    let mut zero_fence = work.clone();
+    zero_fence.fencing_token = Some(0);
+    assert!(matches!(
+        assignment_from_claim(project(), team(), &zero_fence),
+        Err(ClaimNextError::ClaimCorrupt { task_id }) if task_id == "task-a"
+    ));
 }

@@ -247,7 +247,7 @@ where
         }
     };
 
-    encode_response(method, &view)
+    encode_response(method, &view, context)
 }
 
 struct LiveClaim {

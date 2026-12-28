@@ -148,11 +148,13 @@ pub struct WorkRpcClient {
     inner: BoundRpcClient,
 }
 
-impl WorkRpcClient {
-    pub(crate) fn caller_id(&self) -> &str {
-        self.inner.requester.config().caller().as_str()
-    }
+// The broker names a Session caller. Only the Team host can resolve it to
+// the Agent that owns the grant. Older hosts cannot confirm this binding.
+pub(crate) fn held_by_acting_agent(view: &trogonai_proto::teams::WorkView) -> bool {
+    view.acting_agent_id.as_deref().is_some_and(|id| !id.is_empty()) && view.holder_id == view.acting_agent_id
+}
 
+impl WorkRpcClient {
     pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
         Self {
             inner: BoundRpcClient::new(client, config, TEAM_WORK_SERVICE_NAME),

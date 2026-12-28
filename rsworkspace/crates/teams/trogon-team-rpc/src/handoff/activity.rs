@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use trogon_team_nats::{ControlCommand, ControlError};
-use trogon_team_service::{TeamCaller, TeamOperation, TeamPolicy, TeamServiceError as Error};
+use trogon_team_service::{TeamCaller, TeamServiceError as Error};
 use trogonai_proto::{
     convert::datetime_from_timestamp,
     peers::v1alpha1::{MessageMetadata, PreparationOutcome},
@@ -107,12 +107,6 @@ impl Host {
             }
         }
         Ok(entries)
-    }
-
-    pub(super) async fn admin(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<(), Error> {
-        self.administrators
-            .authorize(caller.principal(), scope, TeamOperation::ManageHandoffs)
-            .await
     }
 
     pub(crate) async fn activity(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<GetActivityResponse, Error> {

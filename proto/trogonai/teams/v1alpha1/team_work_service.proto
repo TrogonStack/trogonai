@@ -44,6 +44,9 @@ message WorkView {
   // Host clock deadline for the active claim, absent for other phases.
   uint64 claim_expires_at_ms = 15;
   uint64 claim_budget = 16;
+  // Agent resolved from the authenticated Session for this response.
+  // Absent for human operators. Never use a broker caller ID as an Agent ID.
+  string acting_agent_id = 17;
 }
 
 message OfferWorkRequest {
@@ -139,6 +142,10 @@ message EligibleWork {
   uint64 revision = 2;
   string role_id = 3 [(buf.validate.field).string.min_len = 1];
   uint64 offer_budget = 4;
+  // True only when this offer matches the calling Session's next active
+  // private request. This hint grants no authority. A worker must still
+  // claim the listed revision and prepare only the claimed correlation.
+  bool private_request_ready = 5;
 }
 
 message ListEligibleWorkResponse {

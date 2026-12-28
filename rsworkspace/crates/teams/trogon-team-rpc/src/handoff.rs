@@ -23,7 +23,8 @@ use trogon_peer_nats::{
 use trogon_peer_service::{ManagedPeerPolicy, PeerApplication, PeerService};
 use trogon_session_plan::AgentRevisionHistoryConfig;
 use trogon_team_nats::{HandoffControls, LiveTeamHierarchy, ManagedTeamAccess, ProjectTeamPolicy, TeamRoutes};
-use trogonai_proto::teams::{ProjectId, TenantId};
+use trogon_team_service::{TeamCaller, TeamOperation, TeamPolicy, TeamServiceError as Error};
+use trogonai_proto::teams::{ProjectId, TeamScope, TenantId};
 
 use runtime::Runtime;
 pub(crate) use runtime::vault_key;
@@ -96,6 +97,12 @@ impl Host {
             tenant: self.tenant.clone(),
         };
         Ok(serve_peer_rpc(client, account, self.clone()).await?)
+    }
+
+    async fn admin(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<(), Error> {
+        self.administrators
+            .authorize(caller.principal(), scope, TeamOperation::ManageHandoffs)
+            .await
     }
 
     fn application(&self, policy: ManagedPeerPolicy) -> Application {

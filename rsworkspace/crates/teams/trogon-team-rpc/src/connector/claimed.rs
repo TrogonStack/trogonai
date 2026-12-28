@@ -25,11 +25,11 @@ pub struct ClaimedAssignment {
 }
 
 impl ClaimedAssignment {
-    fn verify(&self, work: &WorkView, caller: &str, now: u64) -> Result<MessageId> {
+    fn verify(&self, work: &WorkView, now: u64) -> Result<MessageId> {
         ensure!(
             self.task.task_id.is_some()
                 && work.task_id == self.task.task_id
-                && work.holder_id.as_deref() == Some(caller)
+                && crate::channel_client::held_by_acting_agent(work)
                 && work.fencing_token == Some(self.fencing_token.get()),
             "wrong work claim"
         );
@@ -66,7 +66,7 @@ impl ClaimedAssignment {
             .into_option()
             .ok_or_else(|| anyhow!("missing work claim"))?;
         let now = chrono::Utc::now().timestamp_millis().try_into()?;
-        let id = self.verify(&view, work.caller_id(), now)?;
+        let id = self.verify(&view, now)?;
         Ok((view, id))
     }
 
@@ -86,7 +86,7 @@ impl ClaimedAssignment {
             .map_err(|_| anyhow!("work completion unconfirmed"))?;
         ensure!(
             result.work.status.as_deref() == Some("completed")
-                && self.verify(&result.work, work.caller_id(), 0)? == *request
+                && self.verify(&result.work, 0)? == *request
                 && result.work.result_id.as_deref() == Some(reply.as_str()),
             "unexpected work result"
         );

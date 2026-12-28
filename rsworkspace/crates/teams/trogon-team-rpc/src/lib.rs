@@ -28,4 +28,4 @@ pub use constants::{
     TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 pub use server::{TeamRpcServeError, serve_team_rpc};
-pub use work_pool::{ClaimNextError, claim_next_for_role, wait_for_role};
+pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};

@@ -1,3 +1,4 @@
+mod caller_binding_tests;
 mod capacity_tests;
 mod claimed_cancel_tests;
 mod claimed_fixture;
@@ -12,6 +13,8 @@ mod recovery_tests;
 mod review_panel_tests;
 mod revocation_tests;
 mod role_admin_tests;
+mod role_readiness_tests;
+mod role_worker_tests;
 
 use super::super::denied;
 use super::*;
@@ -61,6 +64,7 @@ fn list() -> ListEligibleWorkRequest {
 fn expected_offers(revision: u64) -> ListEligibleWorkResponse {
     ListEligibleWorkResponse {
         offers: vec![EligibleWork {
+            private_request_ready: None,
             task_id: Some("task-1".into()),
             revision: Some(revision),
             role_id: Some("reviewer".into()),

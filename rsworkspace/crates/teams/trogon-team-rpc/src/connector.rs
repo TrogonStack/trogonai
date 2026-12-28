@@ -89,22 +89,27 @@ async fn heartbeat(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, busy: 
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         heartbeat.tick().await;
-        rpc.heartbeat(&peer::HeartbeatRequest {
-            attachment_ref: attachment.clone().into(),
-            delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
-            availability: Some(
-                if busy.load(Ordering::Relaxed) {
-                    peer::PeerAvailability::PEER_AVAILABILITY_BUSY
-                } else {
-                    peer::PeerAvailability::PEER_AVAILABILITY_READY
-                }
-                .into(),
-            ),
-            ..Default::default()
-        })
-        .await
-        .map_err(|_| anyhow!("managed lease lost"))?;
+        report_presence(rpc, attachment, busy.load(Ordering::Relaxed)).await?;
     }
+}
+
+pub(crate) async fn report_presence(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, busy: bool) -> Result<()> {
+    rpc.heartbeat(&peer::HeartbeatRequest {
+        attachment_ref: attachment.clone().into(),
+        delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+        availability: Some(
+            if busy {
+                peer::PeerAvailability::PEER_AVAILABILITY_BUSY
+            } else {
+                peer::PeerAvailability::PEER_AVAILABILITY_READY
+            }
+            .into(),
+        ),
+        ..Default::default()
+    })
+    .await
+    .map_err(|_| anyhow!("managed lease lost"))
+    .map(|_| ())
 }
 
 async fn acknowledge(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, batch: &peer::PeerBatch) -> Result<()> {

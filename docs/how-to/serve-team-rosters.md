@@ -122,7 +122,9 @@ preparation within that process. Keep the host and worker credentials separate.
 1. Reserve writes to `TEAM_SESSIONS` for the trusted Session owner. Use the
    same KV protections as the hierarchy buckets. Keep delete markers and
    prevent purges or eviction while any corresponding Peer history exists.
-   Issue a new caller ID for each Session.
+   Issue a new caller ID for each Session. The grant and claim belong to
+   the Agent. A broker caller ID identifies its Session and can differ
+   from that Agent ID.
 1. From the Session owner, open `trogon_team_nats::TeamSessionPublisher`.
    For an active Ready attempt, call `publish` with its
    `ManagedReadyPlanIdentity` and `TrustedTeamSessionRuntime`. The owner
@@ -604,6 +606,49 @@ A grant change can prevent a worker from renewing or completing an
 existing claim. It does not cancel the task or remove private messages.
 Inspect the task before cancelling or reassigning it. If the connection
 drops during a change, reload the grant before retrying.
+
+## Wait for a private role assignment
+
+Upgrade the host first. It must confirm the Session’s Agent in
+`WorkView.acting_agent_id` for the worker to accept a claim. Older hosts
+cannot supply this confirmation. Inspect an existing claim before
+starting another worker after an upgrade.
+
+Use a dedicated Session to claim and answer one matching assignment.
+Give the worker the Peer and ACP permissions above and the Team Work
+publish subjects for `ListEligibleWork`, `ClaimWork`, `GetWork` and
+`CompleteWork`. Keep the ordinary `run` consumer stopped on this Session.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  run-role --acp-prefix "$ACP_PREFIX" --project "$PROJECT_ID" \
+  --team checkout --role reviewer --max-budget 3 --wait-seconds 30
+```
+
+1. Send a private assignment to that Session. In **Work offers**, select
+   the pending private request, choose the role `reviewer` and offer the
+   task with a budget of 3 or less.
+1. The worker waits for a matching offer at the front of its own inbox.
+   A paused request blocks later messages. Offers for other Sessions and
+   ordinary tasks stay unclaimed by this worker. A host that omits
+   `private_request_ready` cannot start an automatic claim.
+1. Refresh the task to verify completion. The result ID identifies the
+   private reply. If the worker stops after claiming, inspect the current
+   holder and recover with the exact claim as described below.
+
+With no wait option, the worker scans once. Set `--wait-seconds` from
+1 to 300 to repeat empty scans. The worker prints `no_work` when no
+offer matches and exits silently after completing a claim.
+
+The wait limit applies to starting discovery scans. It does not cancel
+an in-flight claim or set a deadline for the model turn. The readiness
+flag is a hint. The worker still checks the current claim, request ID
+and lease before processing a message. An Agent with the same role cannot
+read another Session’s private request. To keep a generic role worker
+from reserving the same offer, restrict eligibility to the intended
+reviewer.
 
 ## Complete a role claim with a private reply
 

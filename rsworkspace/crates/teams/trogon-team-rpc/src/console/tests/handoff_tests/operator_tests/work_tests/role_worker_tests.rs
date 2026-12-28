@@ -1,0 +1,290 @@
+use super::super::super::{agent, receive};
+use super::*;
+use anyhow::ensure;
+use futures::StreamExt;
+use std::time::Duration;
+use tokio::time::timeout;
+use trogonai_proto::peers::v1alpha1 as peer;
+
+use super::claimed_fixture::PRIVATE;
+
+fn generic_offer() -> OfferWorkRequest {
+    OfferWorkRequest {
+        task_id: Some("generic-1".into()),
+        offer_id: Some("generic-offer".into()),
+        correlation_id: Some("unrelated-review".into()),
+        evidence_ref: Some("generic-input".into()),
+        ..offer()
+    }
+}
+
+fn role_args() -> Vec<String> {
+    vec![
+        "run-role".into(),
+        "--project".into(),
+        setup::project().value,
+        "--team".into(),
+        "checkout".into(),
+        "--role".into(),
+        "reviewer".into(),
+        "--max-budget".into(),
+        "3".into(),
+        "--wait-seconds".into(),
+        "15".into(),
+        "--acp-prefix".into(),
+        "checkout_reviewer".into(),
+    ]
+}
+
+fn without_private(body: &[u8]) {
+    assert!(!String::from_utf8_lossy(body).contains(PRIVATE));
+}
+
+async fn silent(command: tokio::process::Command) -> Result<()> {
+    let output = run_command(command, None).await?;
+    ensure!(output.status.success(), "peer command failed: {}", output.status);
+    ensure!(
+        String::from_utf8(output.stdout)?.trim_end().is_empty(),
+        "run-role emitted private output"
+    );
+    Ok(())
+}
+
+fn get(task_id: Option<String>) -> GetWorkRequest {
+    GetWorkRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        task_id,
+    }
+}
+
+#[tokio::test]
+async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignment() -> Result<()> {
+    let broker = Broker::start().await?;
+    let Some(_) = broker.peer_process("remy")? else {
+        // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
+        return Ok(());
+    };
+    let service = broker.service().await?;
+    let setup = Setup::with_callers(
+        jetstream::new(service.clone()),
+        &[("quinn", "quinn"), ("remy", "review-agent")],
+    )
+    .await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    let work = host.register_work(&service).await?;
+    let mut scans = service
+        .subscribe("peer.v1.remy.TeamWorkService.ListEligibleWork")
+        .await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    operator.activity(&setup, &host).await?;
+
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    setup.grant("review-agent").await?;
+
+    let generic = generic_offer();
+    let posted_generic = send(&app, &operator, WORK, "OfferWork", &generic, StatusCode::OK).await?;
+    without_private(&posted_generic);
+    assert_eq!(
+        send(&app, &operator, WORK, "OfferWork", &generic, StatusCode::OK).await?,
+        posted_generic
+    );
+
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: reviewer.attachment.attachment_ref.clone(),
+    })
+    .await?;
+
+    let mut process = broker
+        .peer_process("remy")?
+        .ok_or_else(|| anyhow::anyhow!("missing packaged team-peer"))?;
+    process.args(role_args());
+    let reviewed = agent::responder(
+        broker.service().await?,
+        "checkout_reviewer",
+        "session-remy",
+        PRIVATE.into(),
+    )
+    .await?;
+
+    let assignment_flow = async {
+        let worker = silent(process);
+        let publish = async {
+            // Wait until the idle role worker has scanned while only the
+            // unrelated generic offer is eligible, then prove it was skipped
+            // before the private assignment and signed correlated offer arrive.
+            for _ in 0..2 {
+                tokio::time::timeout(Duration::from_secs(5), scans.next())
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("missing discovery request"))?;
+            }
+            let generic_body = send(
+                &app,
+                &operator,
+                WORK,
+                "GetWork",
+                &get(generic.task_id.clone()),
+                StatusCode::OK,
+            )
+            .await?;
+            without_private(&generic_body);
+            let skipped = GetWorkResponse::decode_from_slice(&generic_body)?;
+            assert_eq!(skipped.work.status.as_deref(), Some("offered"));
+            assert_eq!(skipped.work.task_id, generic.task_id);
+            assert!(skipped.work.holder_id.is_none());
+
+            let private = assignment(&lead, &reviewer, "role-worker-1");
+            let accepted = quinn.send(&private).await?;
+            assert_eq!(quinn.send(&private).await?, accepted);
+
+            let request_id = accepted
+                .message
+                .message_id
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("missing private request id"))?
+                .to_owned();
+
+            let correlated = OfferWorkRequest {
+                correlation_id: Some(request_id.clone()),
+                ..offer()
+            };
+            let offered = send(&app, &operator, WORK, "OfferWork", &correlated, StatusCode::OK).await?;
+            without_private(&offered);
+            assert_eq!(
+                send(&app, &operator, WORK, "OfferWork", &correlated, StatusCode::OK).await?,
+                offered
+            );
+            Ok::<_, anyhow::Error>(request_id)
+        };
+        let (text, (), request_id) = tokio::try_join!(async { reviewed.await? }, worker, publish)?;
+        Ok::<_, anyhow::Error>((text, request_id))
+    };
+    let (reply, request_id) = tokio::select! {
+        _=host.run()=>anyhow::bail!("host stopped"),
+        result=timeout(Duration::from_secs(115),assignment_flow)=>result??,
+    };
+    ensure!(!reply.trim().is_empty(), "missing managed reply text");
+
+    let body = send(
+        &app,
+        &operator,
+        WORK,
+        "GetWork",
+        &get(offer().task_id.clone()),
+        StatusCode::OK,
+    )
+    .await?;
+    without_private(&body);
+    assert!(!body.windows(reply.len()).any(|part| part == reply.as_bytes()));
+    let read = GetWorkResponse::decode_from_slice(&body)?;
+    assert_eq!(read.work.status.as_deref(), Some("completed"));
+    assert!(read.work.acting_agent_id.is_none());
+    assert_eq!(read.work.holder_id.as_deref(), Some("review-agent"));
+    assert_eq!(read.work.fencing_token, Some(1));
+    assert_eq!(read.work.result_correlation_id.as_deref(), Some(request_id.as_str()));
+    let reply_id = read
+        .work
+        .result_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing result id"))?;
+    assert_eq!(read.work.result_evidence_ref.as_deref(), Some(reply_id));
+    assert_ne!(reply_id, request_id);
+
+    let generic_body = send(
+        &app,
+        &operator,
+        WORK,
+        "GetWork",
+        &get(generic.task_id.clone()),
+        StatusCode::OK,
+    )
+    .await?;
+    without_private(&generic_body);
+    let still_open = GetWorkResponse::decode_from_slice(&generic_body)?;
+    assert_eq!(still_open.work.status.as_deref(), Some("offered"));
+    assert_eq!(still_open.work.task_id, generic.task_id);
+    assert!(still_open.work.holder_id.is_none());
+
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let replies = tokio::select! {
+        _=host.run()=>anyhow::bail!("host stopped"),
+        result=receive(&quinn,&lead)=>result?,
+    };
+    assert_eq!(replies.messages.len(), 1);
+    assert_eq!(
+        replies.messages[0].metadata.reply_to_message_id.as_deref(),
+        Some(request_id.as_str())
+    );
+    assert_eq!(replies.messages[0].metadata.message_id.as_deref(), Some(reply_id));
+    ensure!(
+        replies.messages[0].text.as_deref() == Some(reply.as_str()),
+        "private reply mismatch"
+    );
+    ensure!(
+        receive(&quinn, &lead).await? == replies,
+        "different private batch on retry"
+    );
+    quinn
+        .acknowledge_batch(&peer::AcknowledgeBatchRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+            batch_id: replies.batch.batch_id.clone(),
+        })
+        .await?;
+
+    let activity = operator.activity(&setup, &host).await?;
+    let wire = activity.encode_to_vec();
+    without_private(&wire);
+    assert!(!wire.windows(reply.len()).any(|part| part == reply.as_bytes()));
+    assert!(activity.entries.iter().any(|entry| {
+        entry.handoff_id.as_deref() == Some(request_id.as_str())
+            && entry.sender_agent_id.as_deref() == Some("quinn")
+            && entry.recipient_agent_id.as_deref() == Some("review-agent")
+            && entry.status.as_deref() == Some("acknowledged")
+    }));
+    assert_eq!(
+        activity
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.reply_to.as_deref() == Some(request_id.as_str())
+                    && entry.sender_agent_id.as_deref() == Some("review-agent")
+                    && entry.recipient_agent_id.as_deref() == Some("quinn")
+                    && entry.status.as_deref() == Some("acknowledged")
+            })
+            .count(),
+        1
+    );
+
+    // Reattach with no further matching request. An unrelated role offer
+    // is still available. The one-shot command must not reserve it.
+    let mut idle = broker
+        .peer_process("remy")?
+        .ok_or_else(|| anyhow::anyhow!("missing peer"))?;
+    let mut args = role_args();
+    let start = args
+        .iter()
+        .position(|arg| arg == "--wait-seconds")
+        .ok_or_else(|| anyhow::anyhow!("missing wait"))?;
+    args.drain(start..start + 2);
+    idle.args(args);
+    let idle = run_command(idle, None).await?;
+    ensure!(
+        idle.status.success() && idle.stdout == b"no_work\n",
+        "unexpected idle outcome"
+    );
+    let open = send(&app, &operator, WORK, "GetWork", &get(generic.task_id), StatusCode::OK).await?;
+    assert_eq!(
+        GetWorkResponse::decode_from_slice(&open)?.work.status.as_deref(),
+        Some("offered")
+    );
+
+    work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}

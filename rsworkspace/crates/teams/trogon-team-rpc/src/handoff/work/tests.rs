@@ -415,6 +415,8 @@ async fn get_is_shared_and_stale_fence_is_rejected() {
         .unwrap();
     assert_eq!(human_view.status.as_deref(), Some("claimed"));
     assert_eq!(agent_view.fencing_token, human_view.fencing_token);
+    assert_eq!(human_view.acting_agent_id, None);
+    assert_eq!(agent_view.acting_agent_id.as_deref(), Some("kit"));
 
     assert!(matches!(
         dispatch(

@@ -123,6 +123,16 @@ pub struct WorkView {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub claim_budget: ::core::option::Option<u64>,
+    /// Agent resolved from the authenticated Session for this response.
+    /// Absent for human operators. Never use a broker caller ID as an Agent ID.
+    ///
+    /// Field 17: `acting_agent_id`
+    #[serde(
+        rename = "actingAgentId",
+        alias = "acting_agent_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub acting_agent_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for WorkView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -143,6 +153,7 @@ impl ::core::fmt::Debug for WorkView {
             .field("result_evidence_ref", &self.result_evidence_ref)
             .field("claim_expires_at_ms", &self.claim_expires_at_ms)
             .field("claim_budget", &self.claim_budget)
+            .field("acting_agent_id", &self.acting_agent_id)
             .finish()
     }
 }
@@ -289,6 +300,16 @@ impl WorkView {
         self.claim_budget = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::acting_agent_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_acting_agent_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.acting_agent_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(WorkView);
 impl ::buffa::MessageName for WorkView {
@@ -358,6 +379,9 @@ impl ::buffa::Message for WorkView {
         if let Some(v) = self.claim_budget {
             size += 2u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.acting_agent_id {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -414,6 +438,9 @@ impl ::buffa::Message for WorkView {
         }
         if let Some(v) = self.claim_budget {
             ::buffa::types::put_uint64_field(16u32, v, buf);
+        }
+        if let Some(ref v) = self.acting_agent_id {
+            ::buffa::types::put_string_field(17u32, v, buf);
         }
     }
     fn merge_field(
@@ -597,6 +624,18 @@ impl ::buffa::Message for WorkView {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .acting_agent_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -620,6 +659,7 @@ impl ::buffa::Message for WorkView {
         self.result_evidence_ref = ::core::option::Option::None;
         self.claim_expires_at_ms = ::core::option::Option::None;
         self.claim_budget = ::core::option::Option::None;
+        self.acting_agent_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for WorkView {
@@ -3378,6 +3418,17 @@ pub struct EligibleWork {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub offer_budget: ::core::option::Option<u64>,
+    /// True only when this offer matches the calling Session's next active
+    /// private request. This hint grants no authority. A worker must still
+    /// claim the listed revision and prepare only the claimed correlation.
+    ///
+    /// Field 5: `private_request_ready`
+    #[serde(
+        rename = "privateRequestReady",
+        alias = "private_request_ready",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_request_ready: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for EligibleWork {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3386,6 +3437,7 @@ impl ::core::fmt::Debug for EligibleWork {
             .field("revision", &self.revision)
             .field("role_id", &self.role_id)
             .field("offer_budget", &self.offer_budget)
+            .field("private_request_ready", &self.private_request_ready)
             .finish()
     }
 }
@@ -3431,6 +3483,13 @@ impl EligibleWork {
         self.offer_budget = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_request_ready`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_request_ready(mut self, value: bool) -> Self {
+        self.private_request_ready = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(EligibleWork);
 impl ::buffa::MessageName for EligibleWork {
@@ -3464,6 +3523,9 @@ impl ::buffa::Message for EligibleWork {
         if let Some(v) = self.offer_budget {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if self.private_request_ready.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3484,6 +3546,9 @@ impl ::buffa::Message for EligibleWork {
         }
         if let Some(v) = self.offer_budget {
             ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(v) = self.private_request_ready {
+            ::buffa::types::put_bool_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -3535,6 +3600,15 @@ impl ::buffa::Message for EligibleWork {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.private_request_ready = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3546,6 +3620,7 @@ impl ::buffa::Message for EligibleWork {
         self.revision = ::core::option::Option::None;
         self.role_id = ::core::option::Option::None;
         self.offer_budget = ::core::option::Option::None;
+        self.private_request_ready = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for EligibleWork {
