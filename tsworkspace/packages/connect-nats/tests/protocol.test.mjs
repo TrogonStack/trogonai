@@ -129,6 +129,9 @@ test('knowing the call subject alone cannot send data or control the stream', { 
   const wrong = { 'Nats-Rpc-Token': crypto.randomUUID() };
   other.publish(session.subject, Uint8Array.of(1));
   other.publish(session.subject, Uint8Array.of(2), { headers: fields(wrong) });
+  const token = open.headers.get('Nats-Rpc-Token');
+  const repeated = fields({ 'Nats-Rpc-Token': token, 'nats-rpc-token': token });
+  other.publish(session.subject, Uint8Array.of(3), { headers: repeated });
   for (const verb of ['end', 'cancel', 'credit']) {
     other.publish(session.subject, undefined, { headers: controlHeaders(verb, wrong) });
   }
@@ -145,9 +148,10 @@ test('an open needs a separate continuation token before subscribing', async (t)
   const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
   const subscribe = t.mock.method(connection, 'subscribe');
   const id = createCallId();
-  for (const token of [undefined, 'invalid', id]) {
+  const valid = crypto.randomUUID();
+  for (const tokens of [[], ['invalid'], [id], [valid, valid], [valid, crypto.randomUUID()]]) {
     const request = controlHeaders('open', { 'Nats-Rpc-Window': '1', 'Nats-Rpc-Call': id });
-    if (token) request.set('Nats-Rpc-Token', token);
+    for (const token of tokens) request.append('Nats-Rpc-Token', token);
     connection.publish('echo.say', undefined, { headers: request, reply: '_INBOX.test' });
     const { value: open } = await opens.next();
     await assert.rejects(

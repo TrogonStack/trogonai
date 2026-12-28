@@ -71,7 +71,8 @@ export function readCallId(source: MsgHdrs | undefined): string {
 }
 
 export function readStreamToken(source: MsgHdrs | undefined, callId: string): string {
-  const token = single(source, tokenHeader);
+  const tokens = source?.values(tokenHeader, Match.IgnoreCase);
+  const token = tokens?.length === 1 ? tokens[0] : undefined;
   if (
     !token ||
     token === callId ||
