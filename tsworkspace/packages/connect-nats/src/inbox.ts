@@ -55,6 +55,13 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
   disconnected(monitor);
 }
 
+export interface RequestStream {
+  readonly subject: string;
+  handle(reply: Reply, fail: (error: ConnectError) => void): boolean;
+  consumed(): void;
+  close(cancel: boolean): void;
+}
+
 export interface InboxOptions {
   /** A caller-owned NATS.js connection. */
   connection: NatsConnection;
@@ -71,6 +78,7 @@ export async function* replies(
   headers: MsgHdrs,
   signal: AbortSignal,
   stream: boolean,
+  requests?: RequestStream,
 ): AsyncGenerator<Reply> {
   signal.throwIfAborted();
   const monitor = monitorConnection(connection);
@@ -82,14 +90,17 @@ export async function* replies(
   let failure: ConnectError | undefined;
   let finished = false;
   const call = { subject, fail };
+  const inputs = requests && { subject: requests.subject, fail };
   const abort = () => fail(ConnectError.from(signal.reason, Code.Canceled));
 
-  function close() {
+  function close(cancel = true) {
     if (finished) return;
     finished = true;
     signal.removeEventListener('abort', abort);
     monitor.calls.delete(call);
+    if (inputs) monitor.calls.delete(inputs);
     sub.unsubscribe();
+    requests?.close(cancel);
     wake?.();
   }
 
@@ -109,19 +120,27 @@ export async function* replies(
       );
       return;
     }
-    if (queue.length >= maxPendingMessages) {
-      fail(new ConnectError('Too many pending NATS replies', Code.ResourceExhausted));
-      return;
-    }
     let response: Reply;
     try {
       response = inspectReply(msg);
+      // A micro error is terminal even if a conflicting control header is present.
+      if (requests && !response.failed && requests.handle(response, fail)) return;
     } catch (cause) {
-      fail(new ConnectError('Malformed NATS reply headers', Code.DataLoss, undefined, undefined, cause));
+      fail(
+        cause instanceof ConnectError
+          ? cause
+          : new ConnectError('Malformed NATS reply headers', Code.DataLoss, undefined, undefined, cause),
+      );
+      return;
+    }
+    const terminal = !stream || response.failed || response.status !== undefined;
+    // A full data window must still admit one terminal status or service error.
+    if (queue.length >= maxPendingMessages && !(requests && terminal)) {
+      fail(new ConnectError('Too many pending NATS replies', Code.ResourceExhausted));
       return;
     }
     queue.push(response);
-    if (!stream || response.failed || response.status !== undefined) close();
+    if (terminal) close(false);
     wake?.();
   }
 
@@ -131,14 +150,17 @@ export async function* replies(
     if (!finished) fail(unavailable(error));
   });
   monitor.calls.add(call);
+  if (inputs) monitor.calls.add(inputs);
   signal.addEventListener('abort', abort, { once: true });
   try {
     connection.publish(subject, data, { reply, headers });
     while (true) {
       if (failure) throw failure;
       const msg = queue.shift();
-      if (msg) yield msg;
-      else if (finished) return;
+      if (msg) {
+        yield msg;
+        if (!finished) requests?.consumed();
+      } else if (finished) return;
       else
         await new Promise<void>((resolve) => {
           wake = resolve;
