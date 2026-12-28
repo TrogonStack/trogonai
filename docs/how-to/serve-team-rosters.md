@@ -61,6 +61,18 @@ The example reserves a limit of 64 MiB each for Team history and snapshots.
 Use the same limits when reopening existing storage. Keep the Connect
 listener on loopback.
 
+Monitor both the tenant's storage usage and each Team's revision. A full
+event stream rejects new writes and retains the recorded roster. Each
+edit can replay up to 16,384 events, so the last accepted edit can reach
+revision 16,385. You can still read that revision. Further edits fail,
+including removals. A longer history returns an error on read. Never
+truncate history to make room for new edits.
+
+If a write times out, read the roster before retrying. The write may
+have committed. For example, a removal at revision 3 followed by a new
+addition at revision 4 grants a new membership. Do not automatically
+retry the old removal with revision 4.
+
 ## Enable the roster
 
 Add `teams` to the enabled modules in the hosted Console's dashboard

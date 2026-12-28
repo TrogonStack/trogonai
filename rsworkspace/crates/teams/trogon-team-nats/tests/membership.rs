@@ -290,3 +290,6 @@ async fn equal_project_and_team_ids_have_independent_tenant_histories() -> TestR
     assert_eq!(first.get_team(&admin, get()).await?.team, populated);
     Ok(())
 }
+
+#[path = "membership/recovery_tests.rs"]
+mod recovery_tests;
