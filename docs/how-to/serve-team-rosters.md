@@ -451,6 +451,30 @@ and the batch remains unacknowledged. The last turn may still be running.
 Inspect the bound Session and reconcile any external actions before
 issuing new work. Restarting the worker cannot grant a fourth attempt.
 
+### Recover an uncertain turn
+
+For handoffs that must wait for human review after a lost receipt or
+worker failure, run the single active Team host with `--managed-peers`
+and `--require-turn-retry-approval`. Keep both flags on replacement
+hosts. Upgrade the host and drain workers that predate reservations
+before relying on this control.
+
+1. Find the request or reply in Team activity. **Turn reserved** means
+   the provider call may still be running. Stop duplicate workers and
+   check the bound Session and any external effects. If a reply already
+   committed, let the worker recover its acknowledgment.
+1. Confirm the previous call stopped and repeating the work is safe.
+   Explicitly detach the connector. After a crash and lease expiry, use
+   the same Session's `team-peer enroll` command to attach and detach
+   cleanly. Lease expiry alone cannot authorize a retry. If the outcome
+   is still unknown, leave the retry unapproved.
+1. As a Project administrator, open **Waiting for retry approval**.
+   Select **Approve turn 2** or **Approve turn 3**. Enter the reason and
+   confirm. Check the decision history for the actor and reason.
+1. After **Next attempt authorized** appears, restart one worker. Verify
+   that the reserved count increases by one. Another failed attempt
+   requires its own decision. The three-attempt limit still applies.
+
 ### Answer a signed review choice
 
 Enable [signed review choices](#enable-signed-review-choices) first.
@@ -1556,6 +1580,13 @@ still have revision one.
 This test uses a local mock sandbox backend. It checks broker recovery
 after a successful create. A provider that loses its reply before the
 broker records success still needs its own recovery test.
+
+To exercise [signed retry approval](#recover-an-uncertain-turn), replace
+`--test_arg=handoff_tests` with `--test_arg=turn_retry_tests`. The test
+simulates an unanswered first turn. A replacement must issue zero prompts
+before approval. After approval, the packaged reviewer returns one
+correlated reply. The sender acknowledges it over Peer RPC. Replaying the
+same decision must leave the reservation count at two.
 
 To interrupt a worker holding a private claim, replace
 `--test_arg=handoff_tests` with

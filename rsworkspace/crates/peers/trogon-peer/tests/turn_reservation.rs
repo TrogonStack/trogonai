@@ -216,6 +216,48 @@ fn replay_rejects_awaiting_human_and_existing_managed_reply() {
 }
 
 #[test]
+fn pinned_turn_attempt_requires_exact_next_authorization() {
+    let state = prepared_singleton();
+    let reserved = run(state.clone(), &reserve("message_0", 4).for_attempt(1));
+    assert_eq!(reserved.turn_attempts("message_0"), 1);
+    assert_eq!(
+        error(reserved.clone(), &reserve("message_0", 5).for_attempt(1)),
+        MessageError::InvalidTransition
+    );
+    assert_eq!(
+        error(state.clone(), &reserve("message_0", 4).for_attempt(2)),
+        MessageError::InvalidTransition
+    );
+    assert_eq!(
+        error(state.clone(), &reserve("message_0", 4).for_attempt(3)),
+        MessageError::InvalidTransition
+    );
+    assert_eq!(
+        error(state.clone(), &reserve("message_0", 4).for_attempt(0)),
+        MessageError::InvalidTransition
+    );
+    assert_eq!(
+        error(state.clone(), &reserve("message_0", 4).for_attempt(4)),
+        MessageError::InvalidTransition
+    );
+    assert_eq!(
+        error(
+            state,
+            &ReserveTurn::new(
+                identity("recipient").owner().clone(),
+                reference("recipient", 2),
+                MessageId::new("message_0").unwrap(),
+                time(4),
+            )
+            .for_attempt(1)
+        ),
+        MessageError::Guard(HeartbeatError::Fenced)
+    );
+    let authorized = run(reserved, &reserve("message_0", 5).for_attempt(2));
+    assert_eq!(authorized.turn_attempts("message_0"), 2);
+}
+
+#[test]
 fn reservation_requires_exact_unacknowledged_singleton_and_live_attachment() {
     assert_eq!(
         error(inbox(&[0], 1), &reserve("message_0", 3)),

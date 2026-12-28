@@ -10,7 +10,8 @@ pub struct ControlCommand {
     /// Caller-stable identity so a retry of the same decision is idempotent.
     /// Console supplies a hyphenated UUID from `crypto.randomUUID()`.
     pub request_id: String,
-    /// One of `pause`, `resume`, `cancel`, `request_review`, or `approve_delivery`.
+    /// One of `pause`, `resume`, `cancel`, `request_review`, `approve_delivery`,
+    /// `approve_turn_2`, or `approve_turn_3`.
     pub action: String,
     /// Nonblank human-readable reason recorded with the durable decision.
     pub reason: String,
@@ -23,6 +24,8 @@ pub struct ControlState {
     pub revision: u64,
     /// One of `active`, `paused`, `awaiting_review`, or `cancelled`.
     pub status: String,
+    /// Highest turn authorization recorded by `approve_turn_*`, if any.
+    pub approved_turn: Option<u32>,
 }
 
 /// One durable operator decision. No request ID or peer body.
@@ -30,7 +33,8 @@ pub struct ControlState {
 pub struct ControlDecision {
     /// Domain revision after this decision was applied.
     pub revision: u64,
-    /// One of `pause`, `resume`, `cancel`, `request_review`, or `approve_delivery`.
+    /// One of `pause`, `resume`, `cancel`, `request_review`, `approve_delivery`,
+    /// `approve_turn_2`, or `approve_turn_3`.
     pub action: String,
     /// Authenticated actor recorded with the decision.
     pub actor_id: String,

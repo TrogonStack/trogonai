@@ -41,12 +41,21 @@ pub(in crate::handoff) fn participants<'a>(
 }
 
 pub(super) fn candidate(recipient: &Member, entry: &OutboxEntry, id: &str) -> bool {
-    let state = recipient.history.state();
-    let key = format!("managed-reply-{id}");
     !entry.private_role.is_set()
         && entry.message.reply_to_message_id.is_none()
-        && state.attachment.status.and_then(|s| s.as_known()) == Some(AttachmentStatus::ATTACHMENT_STATUS_DETACHED)
-        && state.inbox.iter().any(|item| item.message == entry.message)
+        && detached(recipient)
+        && unresolved(recipient, entry, id)
+}
+
+pub(super) fn detached(recipient: &Member) -> bool {
+    recipient.history.state().attachment.status.and_then(|s| s.as_known())
+        == Some(AttachmentStatus::ATTACHMENT_STATUS_DETACHED)
+}
+
+pub(super) fn unresolved(recipient: &Member, entry: &OutboxEntry, id: &str) -> bool {
+    let state = recipient.history.state();
+    let key = format!("managed-reply-{id}");
+    state.inbox.iter().any(|item| item.message == entry.message)
         && state
             .batches
             .iter()

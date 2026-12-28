@@ -963,6 +963,9 @@ pub struct HandoffActivity {
     /// without reply is eligible for administrative retire; never an application
     /// acknowledgment.
     /// retired means a signed administrator completed retire for that message.
+    /// turn_retry_ready means a detached message is pending human retry approval.
+    /// turn_reserved means an unresolved turn with no approval offered.
+    /// turn_retry_approved means one next reservation is authorized.
     /// Acknowledgment records delivery to the application, not task completion.
     ///
     /// Field 4: `status`
@@ -1727,10 +1730,11 @@ pub struct ControlHandoffRequest {
     pub expected_revision: ::core::option::Option<u64>,
     /// request_review holds pending delivery. A different administrator can
     /// approve_delivery. Neither action grants permission to execute tools.
-    /// retire is eligible only for an explicitly detached exhausted direct
-    /// singleton without reply; never an application acknowledgment. The host
-    /// verifies the current administrator, durable reason, expected revision and
-    /// request ID.
+    /// approve_turn_2 and approve_turn_3 authorize one next automatic reservation
+    /// after turn_retry_ready. retire is eligible only for an explicitly detached
+    /// exhausted direct singleton without reply; never an application
+    /// acknowledgment. The host verifies the current administrator, durable
+    /// reason, expected revision and request ID.
     ///
     /// Field 5: `action`
     #[serde(rename = "action", skip_serializing_if = "::core::option::Option::is_none")]

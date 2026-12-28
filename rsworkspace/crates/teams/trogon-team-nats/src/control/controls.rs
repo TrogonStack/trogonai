@@ -53,6 +53,22 @@ impl HandoffControls {
         Ok(page_history(&state.history, before_revision))
     }
 
+    /// Confirms the durable history already records this exact idempotent command.
+    ///
+    /// Returns `Ok(())` only when every field matches the stored decision for
+    /// `command.request_id`. Missing or mismatched history is `Conflict`.
+    pub async fn check_applied(
+        &self,
+        project: &str,
+        team: &str,
+        handoff: &str,
+        command: &ControlCommand,
+    ) -> Result<(), ControlError> {
+        let stream = ControlStreamId::new(project, team, handoff)?;
+        let state = self.load(&stream).await?;
+        already_applied(&state, command)
+    }
+
     /// A prepared handoff can only be retired on the recipient's stream.
     /// The host serializes that terminal write with control decisions and
     /// must not reuse an earlier operator request ID for a different action.

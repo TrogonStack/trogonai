@@ -126,6 +126,8 @@ identity. For a retry, reuse all fields and the same identity.
 | `request_review` | Accepted, queued or paused | Awaiting review |
 | `approve_delivery` | Awaiting review | A different Project administrator releases the hold |
 | `cancel` | Accepted, queued, paused or awaiting review | Cancelled permanently |
+| `approve_turn_2` | `turn_retry_ready` with one reservation | Authorize only the second reservation |
+| `approve_turn_3` | `turn_retry_ready` with two reservations | Authorize only the third reservation |
 | `retire` | `retirement_ready` after explicit detach and exhaustion | `retired`, with no application acknowledgment |
 
 Retirement commits the administrator, reason, request ID and next control
@@ -410,6 +412,33 @@ reservations stop the worker.
 
 This limit measures distinct pending handoffs. It cannot count simultaneous provider calls
 from duplicate workers on one handoff or measure their cost.
+
+### Retry approval for automatic turns
+
+With `--managed-peers --require-turn-retry-approval`, the first reservation
+needs no retry approval. The host pins each reservation to the exact
+attempt authorized by the protected handoff control history. The Peer
+Decider checks the next attempt against that number on the recipient
+stream. Two workers racing for one authorization cannot both reserve it.
+A lost receipt consumes the attempt if the append committed. Reconnecting,
+replacing the attachment or waiting for its lease to expire grants no retry.
+
+The signed activity view reports `turn_reserved` while a prepared turn
+has an uncertain outcome. The host offers `turn_retry_ready` only after
+explicit detachment, with a pending singleton, no committed reply and
+attempts remaining. A signed Project administrator's decision records
+the actor, reason, request ID and revision. It yields
+`turn_retry_approved` until the next reservation. A repeated decision
+with identical fields returns current activity without advancing the
+authorization. The host only authorizes the next attempt after the recorded count.
+On upgrade, a message with two existing reservations needs approval for
+turn three even if turn two predates this control.
+
+The flag covers requests, replies and private assignments. All other
+admission checks still apply. Keep the flag enabled across host restarts.
+A host without it uses the original three-attempt policy. No approval
+cancels a running provider call, proves its outcome or grants tool access.
+See [Recover an uncertain turn](../how-to/serve-team-rosters.md#recover-an-uncertain-turn).
 
 ### Private role selection
 

@@ -40,6 +40,24 @@ pub(super) async fn assert_handoffs(
     Ok(())
 }
 
+pub(super) async fn renew_session(
+    client: &trogon_peer_nats::PeerRpcClient,
+    name: &str,
+) -> Result<peer::EnrollResponse> {
+    // Re-enrolling a live connector returns its current generation without
+    // extending the ten-second lease. Renew it before racing for capacity.
+    let session = client.enroll(&enrollment(name, "one")).await?;
+    client
+        .heartbeat(&peer::HeartbeatRequest {
+            attachment_ref: session.attachment.attachment_ref.clone(),
+            availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+            delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+            ..Default::default()
+        })
+        .await?;
+    Ok(session)
+}
+
 async fn handoff_only(setup: &Setup) -> Result<Arc<Host>> {
     let host = Arc::into_inner(super::team_limits_tests::limited_work_host(setup).await?)
         .ok_or_else(|| anyhow::anyhow!("work host still shared"))?
@@ -102,6 +120,8 @@ async fn active_handoff_limit_spans_sessions_restart_and_acknowledgment_over_tls
     assert_eq!(prepared_left.batch.message_ids, [left_id.as_str()]);
     assert_eq!(prepared_right.batch.message_ids, [right_id.as_str()]);
 
+    let left = renew_session(&remy, "remy").await?;
+    let right = renew_session(&other, "sage").await?;
     let left_request = reserve(&left, &left_id);
     let right_request = reserve(&right, &right_id);
     let (a, b) = tokio::join!(remy.prepare_batch(&left_request), other.prepare_batch(&right_request));
@@ -145,6 +165,13 @@ async fn active_handoff_limit_spans_sessions_restart_and_acknowledgment_over_tls
     let peers = host.register(&replacement).await?;
     setup.js.query_account().await?;
 
+    let left = renew_session(&remy, "remy").await?;
+    let right = renew_session(&other, "sage").await?;
+    let (winner_peer, loser_peer) = if winner_peer.peer_id == left.peer_id {
+        (&left, &right)
+    } else {
+        (&right, &left)
+    };
     assert_eq!(
         winner
             .prepare_batch(&reserve(winner_peer, &won_id))
@@ -229,6 +256,7 @@ async fn active_handoff_freeze_blocks_new_attempts_without_spending_the_retry_bu
     };
     assert_eq!(error.to_string(), "active handoff capacity reached");
     assert_handoffs(&app, &operator, "remy", 1, 0).await?;
+    let lead = renew_session(&quinn, "quinn").await?;
     quinn.send(&assignment(&lead, &reviewer, "direct-while-frozen")).await?;
     let sender = read_role_grant(&app, &operator, "quinn").await?;
     assert_eq!(sender.work_usage.active_handoffs, Some(0));
@@ -238,6 +266,8 @@ async fn active_handoff_freeze_blocks_new_attempts_without_spending_the_retry_bu
     limits
         .publish_with_handoff_limit("checkout", ceilings(), 10, 1, deadline, frozen)
         .await?;
+    let reviewer = renew_session(&remy, "remy").await?;
+    let request = reserve(&reviewer, id);
     assert_eq!(remy.prepare_batch(&request).await?.reserved_turn_attempt, Some(2));
     setup.js.delete_key_value("TEAM_WORK_LIMITS").await?;
     assert!(remy.prepare_batch(&request).await.is_err_and(|error| matches!(

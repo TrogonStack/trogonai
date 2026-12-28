@@ -407,3 +407,88 @@ async fn check_review_author(other_agent: &str) -> Result<()> {
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
 }
+
+#[tokio::test]
+async fn turn_retry_for_a_private_role_requires_detach_even_after_lease_expiry() -> Result<()> {
+    use super::handoff_limits_tests::reserve;
+
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = Arc::into_inner(setup.work_host().await?).ok_or_else(|| anyhow::anyhow!("host shared"))?;
+    let host = Arc::new(host.with_turn_retry_approval());
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    setup.grant("remy").await?;
+    remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
+    let sent = quinn.send(&role_send(&lead, "uncertain-review")).await?;
+    let id = sent
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing assignment"))?;
+    host.reconcile(0).await?;
+    let _ = receive(&remy, &reviewer).await?;
+    // Discard the successful receipt before dispatch and abandon the lease.
+    drop(remy.prepare_batch(&reserve(&reviewer, id)).await?);
+    drop(remy);
+    let before = operator.activity(&setup, &host).await?;
+    let until = before
+        .agents
+        .iter()
+        .find(|a| a.agent_id.as_deref() == Some("remy"))
+        .and_then(|a| a.expires_at_ms)
+        .ok_or_else(|| anyhow::anyhow!("missing lease"))?;
+    let remaining = (until - chrono::Utc::now().timestamp_millis()).max(0);
+    assert!(remaining <= 10_000);
+    tokio::time::sleep(Duration::from_millis(u64::try_from(remaining)? + 10)).await;
+    let expired = operator.activity(&setup, &host).await?;
+    assert_eq!(expired.entries[0].status.as_deref(), Some("turn_reserved"));
+    let approval = ControlHandoffRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        handoff_id: Some(id.into()),
+        expected_revision: Some(1),
+        request_id: Some("approve-private-retry".into()),
+        action: Some("approve_turn_2".into()),
+        reason: Some("Confirmed no invocation".into()),
+    };
+    let app = operator.router(&setup, &host);
+    let approve = async || -> Result<StatusCode> {
+        Ok(app
+            .clone()
+            .oneshot(operator.post(CONTROL, approval.encode_to_vec())?)
+            .await?
+            .status())
+    };
+    assert_eq!(approve().await?, StatusCode::CONFLICT);
+    let remy = broker.rpc("remy").await?;
+    let next = remy.enroll(&enrollment("remy", "two")).await?;
+    assert_ne!(
+        next.attachment.attachment_ref.generation,
+        reviewer.attachment.attachment_ref.generation
+    );
+    assert!(remy.prepare_batch(&reserve(&next, id)).await.is_err_and(denied));
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: next.attachment.attachment_ref.clone(),
+    })
+    .await?;
+    assert_eq!(approve().await?, StatusCode::OK);
+    let current = remy.enroll(&enrollment("remy", "three")).await?;
+    let request = reserve(&current, id);
+    let (a, b) = tokio::join!(remy.prepare_batch(&request), remy.prepare_batch(&request));
+    match (a, b) {
+        (Ok(won), Err(lost)) | (Err(lost), Ok(won)) => {
+            assert_eq!(won.reserved_turn_attempt, Some(2));
+            assert!(denied(lost));
+        }
+        _ => anyhow::bail!("expected one private retry"),
+    }
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+    Ok(())
+}

@@ -73,6 +73,12 @@ export function handoffStatusLabel(status: string): string {
       return 'Ready to retire';
     case 'retired':
       return 'Retired';
+    case 'turn_retry_ready':
+      return 'Waiting for retry approval';
+    case 'turn_retry_approved':
+      return 'Next attempt authorized';
+    case 'turn_reserved':
+      return 'Turn reserved';
     default:
       return status;
   }
@@ -167,11 +173,34 @@ export type HandoffActivity = {
   nextBeforeHandoffId?: string;
 };
 
-const handoffActions = ['pause', 'resume', 'cancel', 'request_review', 'approve_delivery', 'retire'] as const;
+const handoffActions = [
+  'pause',
+  'resume',
+  'cancel',
+  'request_review',
+  'approve_delivery',
+  'retire',
+  'approve_turn_2',
+  'approve_turn_3',
+] as const;
 export type HandoffAction = (typeof handoffActions)[number];
 
 function isHandoffAction(value: string): value is HandoffAction {
   return handoffActions.some((action) => action === value);
+}
+
+/**
+ * Detached handoffs waiting for a signed retry. Replies and role-addressed
+ * messages are eligible. Only a verified 1-of-3 or 2-of-3 reservation pair
+ * exposes the matching approve_turn action.
+ */
+export function turnRetryAction(
+  entry: HandoffEntry,
+): Extract<HandoffAction, 'approve_turn_2' | 'approve_turn_3'> | undefined {
+  if (entry.status !== 'turn_retry_ready' || entry.turnLimit !== 3) return undefined;
+  if (entry.reservedTurns === 1) return 'approve_turn_2';
+  if (entry.reservedTurns === 2) return 'approve_turn_3';
+  return undefined;
 }
 
 export type HandoffDecision = {

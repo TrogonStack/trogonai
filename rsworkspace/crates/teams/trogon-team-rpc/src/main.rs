@@ -41,6 +41,9 @@ struct Options {
     /// Limit pending automatic handoffs per recipient Agent across Sessions.
     #[arg(long, requires = "team_work_limits")]
     team_handoff_limits: bool,
+    /// Require a signed administrator decision before each additional automatic turn on a message.
+    #[arg(long, requires = "managed_peers")]
+    require_turn_retry_approval: bool,
     /// Allow Project administrators to inspect, reduce and revoke existing role grants.
     #[arg(long, requires = "managed_work")]
     manage_role_grants: bool,
@@ -127,6 +130,11 @@ async fn main() -> Result<()> {
             handoff::vault_key(&SystemEnv)?,
         )
         .await?;
+        let host = if options.require_turn_retry_approval {
+            host.with_turn_retry_approval()
+        } else {
+            host
+        };
         let host = if options.managed_work {
             host.with_work(
                 js.clone(),

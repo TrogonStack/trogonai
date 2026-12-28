@@ -284,11 +284,21 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
         revision = limits
             .publish("checkout", ceilings(units, slots, cumulative), deadline, revision)
             .await?;
-        assert!(quinn.send(&request).await.is_err_and(no_worker));
+        // Each refusal must be attributable to the policy, with both peers live.
+        let lead = super::handoff_limits_tests::renew_session(&quinn, "quinn").await?;
+        remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
+        let refused = quinn.send(&role_send(&lead, "open-role")).await;
+        assert!(
+            refused.is_err_and(no_worker),
+            "unexpected routing result for {units}/{slots}/{cumulative}"
+        );
     }
     revision = limits
         .publish("checkout", ceilings(3, 1, 3), deadline, revision)
         .await?;
+    let lead = super::handoff_limits_tests::renew_session(&quinn, "quinn").await?;
+    let request = role_send(&lead, "open-role");
+    remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
     let routed = quinn.send(&request).await?;
     assert_eq!(routed.message.recipient_peer_id, reviewer.peer_id);
     host.reconcile(0).await?;
@@ -297,6 +307,7 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
         ..offer()
     };
     send(&app, &operator, WORK, "OfferWork", &task, StatusCode::OK).await?;
+    remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
     let attachment = &reviewer.attachment.attachment_ref;
     let take = ClaimPrivateWorkRequest {
         claim: claim(1, 3).into(),
@@ -308,6 +319,8 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
     revision = limits
         .publish("checkout", ceilings(3, 0, 3), deadline, revision)
         .await?;
+    let lead = super::handoff_limits_tests::renew_session(&quinn, "quinn").await?;
+    let request = role_send(&lead, "open-role");
     assert_eq!(quinn.send(&request).await?, routed);
     assert!(holder.claim_private_work(&take).await.is_err_and(denied));
     let frozen = read_role_grant(&app, &operator, "remy").await?;
@@ -315,6 +328,7 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
     revision = limits
         .publish("checkout", ceilings(3, 1, 3), deadline, revision)
         .await?;
+    remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
     let accepted = holder.claim_private_work(&take).await?;
     assert_eq!(accepted.work.holder_id.as_deref(), Some("remy"));
     let before = read_role_grant(&app, &operator, "remy").await?;

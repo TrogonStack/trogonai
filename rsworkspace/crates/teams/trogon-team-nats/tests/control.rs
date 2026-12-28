@@ -37,6 +37,7 @@ async fn reads_survive_restart_and_reject_stale_or_invalid_transitions() -> Test
         ControlState {
             revision: 1,
             status: "active".into(),
+            approved_turn: None,
         }
     );
 
@@ -49,6 +50,7 @@ async fn reads_survive_restart_and_reject_stale_or_invalid_transitions() -> Test
         ControlState {
             revision: 2,
             status: "paused".into(),
+            approved_turn: None,
         }
     );
     assert!(matches!(
@@ -147,6 +149,7 @@ async fn retries_are_idempotent_and_concurrent_writers_conflict() -> TestResult 
         ControlState {
             revision: 2,
             status: "paused".into(),
+            approved_turn: None,
         }
     );
 
@@ -192,6 +195,7 @@ async fn retries_are_idempotent_and_concurrent_writers_conflict() -> TestResult 
         ControlState {
             revision: 3,
             status: "active".into(),
+            approved_turn: None,
         }
     );
     Ok(())
@@ -222,6 +226,7 @@ async fn tenants_and_handoffs_are_isolated() -> TestResult {
         ControlState {
             revision: 2,
             status: "paused".into(),
+            approved_turn: None,
         }
     );
     assert_eq!(
@@ -229,6 +234,7 @@ async fn tenants_and_handoffs_are_isolated() -> TestResult {
         ControlState {
             revision: 2,
             status: "cancelled".into(),
+            approved_turn: None,
         }
     );
     left.decide(
@@ -244,6 +250,7 @@ async fn tenants_and_handoffs_are_isolated() -> TestResult {
         ControlState {
             revision: 2,
             status: "cancelled".into(),
+            approved_turn: None,
         }
     );
     Ok(())
@@ -527,6 +534,7 @@ async fn second_administrator_must_approve_delivery_before_resume_or_pause() -> 
         ControlState {
             revision: 2,
             status: "awaiting_review".into(),
+            approved_turn: None,
         }
     );
     assert!(matches!(
@@ -577,6 +585,7 @@ async fn second_administrator_must_approve_delivery_before_resume_or_pause() -> 
         ControlState {
             revision: 3,
             status: "active".into(),
+            approved_turn: None,
         }
     );
     assert_eq!(
@@ -645,6 +654,7 @@ async fn review_can_start_from_paused_and_cancel_while_awaiting_review() -> Test
         ControlState {
             revision: 4,
             status: "cancelled".into(),
+            approved_turn: None,
         }
     );
     assert!(matches!(
@@ -671,5 +681,167 @@ async fn review_can_start_from_paused_and_cancel_while_awaiting_review() -> Test
             ("pause", "admin")
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn turn_approvals_stay_active_are_monotonic_and_expose_approved_turn() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+
+    let approve_two = command("admin", 1, &uuid_request(0x90), "approve_turn_2");
+    let approved = controls
+        .decide("shop", "checkout", "handoff-1", approve_two.clone())
+        .await?;
+    assert_eq!(
+        approved,
+        ControlState {
+            revision: 2,
+            status: "active".into(),
+            approved_turn: Some(2),
+        }
+    );
+    assert_eq!(
+        controls
+            .decide("shop", "checkout", "handoff-1", approve_two.clone())
+            .await?,
+        approved
+    );
+    controls
+        .check_applied("shop", "checkout", "handoff-1", &approve_two)
+        .await?;
+    assert_eq!(
+        controls
+            .check_applied(
+                "shop",
+                "checkout",
+                "handoff-1",
+                &ControlCommand {
+                    reason: "different".into(),
+                    ..approve_two.clone()
+                },
+            )
+            .await,
+        Err(ControlError::Conflict)
+    );
+    assert_eq!(
+        controls
+            .check_applied(
+                "shop",
+                "checkout",
+                "handoff-1",
+                &command("admin", 1, &uuid_request(0x91), "approve_turn_3"),
+            )
+            .await,
+        Err(ControlError::Conflict)
+    );
+
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("admin", 2, &uuid_request(0x92), "approve_turn_2")
+            )
+            .await,
+        Err(ControlError::Conflict)
+    ));
+
+    let approve_three = command("other", 2, &uuid_request(0x93), "approve_turn_3");
+    let upgraded = controls
+        .decide("shop", "checkout", "handoff-1", approve_three.clone())
+        .await?;
+    assert_eq!(
+        upgraded,
+        ControlState {
+            revision: 3,
+            status: "active".into(),
+            approved_turn: Some(3),
+        }
+    );
+    assert_eq!(controls.read("shop", "checkout", "handoff-1").await?, upgraded);
+    controls
+        .check_applied("shop", "checkout", "handoff-1", &approve_three)
+        .await?;
+
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("admin", 3, &uuid_request(0x94), "approve_turn_3")
+            )
+            .await,
+        Err(ControlError::Conflict)
+    ));
+
+    let page = controls.history("shop", "checkout", "handoff-1", None).await?;
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|decision| (decision.revision, decision.action.as_str(), decision.actor_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(3, "approve_turn_3", "other"), (2, "approve_turn_2", "admin")]
+    );
+
+    let reopened = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    assert_eq!(reopened.read("shop", "checkout", "handoff-1").await?, upgraded);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_turn_three_may_skip_turn_two_for_legacy_histories() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+
+    let approve_three = command("admin", 1, &uuid_request(0xa0), "approve_turn_3");
+    let approved = controls
+        .decide("shop", "checkout", "legacy", approve_three.clone())
+        .await?;
+    assert_eq!(
+        approved,
+        ControlState {
+            revision: 2,
+            status: "active".into(),
+            approved_turn: Some(3),
+        }
+    );
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "legacy",
+                command("admin", 2, &uuid_request(0xa1), "approve_turn_2")
+            )
+            .await,
+        Err(ControlError::Conflict)
+    ));
+    controls
+        .check_applied("shop", "checkout", "legacy", &approve_three)
+        .await?;
+
+    let paused = controls
+        .decide(
+            "shop",
+            "checkout",
+            "paused",
+            command("admin", 1, &uuid_request(0xa2), "pause"),
+        )
+        .await?;
+    assert_eq!(paused.status, "paused");
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "paused",
+                command("admin", 2, &uuid_request(0xa3), "approve_turn_2")
+            )
+            .await,
+        Err(ControlError::Invalid)
+    ));
     Ok(())
 }

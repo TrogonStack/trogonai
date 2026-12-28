@@ -1050,6 +1050,53 @@ async fn turn_reservation_requires_a_separate_authorized_request_without_a_body(
 }
 
 #[tokio::test]
+async fn pinned_turn_reservation_requires_explicit_next_authorization() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("pinned", "authorize next").await?;
+    f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    let request = proto::PrepareBatchRequest {
+        attachment_ref: f.b.clone().into(),
+        reserve_turn_for: sent.message.message_id.clone(),
+        ..Default::default()
+    };
+    for attempt in [0, 2, 3, 4] {
+        assert!(matches!(
+            f.app().reserve_turn_for_attempt(&f.bob, request.clone(), attempt).await,
+            Err(PeerApplicationError::Message(CommandError::Decide(
+                MessageError::InvalidTransition
+            )))
+        ));
+    }
+    let mut foreign = request.clone();
+    foreign.attachment_ref = f.a.clone().into();
+    assert!(matches!(
+        f.app().reserve_turn_for_attempt(&f.bob, foreign, 1).await,
+        Err(PeerApplicationError::Denied(_))
+    ));
+    f.store.lose_append_reply.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        f.app().reserve_turn_for_attempt(&f.bob, request.clone(), 1).await,
+        Err(PeerApplicationError::Message(CommandError::Append(_)))
+    ));
+    assert!(matches!(
+        f.app().reserve_turn_for_attempt(&f.bob, request.clone(), 1).await,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::InvalidTransition
+        )))
+    ));
+    let next = f.app().reserve_turn_for_attempt(&f.bob, request.clone(), 2).await?;
+    assert_eq!(
+        next,
+        proto::PrepareBatchResponse::default().with_reserved_turn_attempt(2)
+    );
+    assert_eq!(
+        f.app().reserve_turn(&f.bob, request).await?,
+        proto::PrepareBatchResponse::default().with_reserved_turn_attempt(3)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn competing_workers_cannot_both_spend_the_last_turn() -> TestResult {
     let f = Fixture::new().await?;
     let sent = f.intake("race", "one budget").await?;

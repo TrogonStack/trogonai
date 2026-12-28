@@ -49,6 +49,7 @@ pub(crate) struct Host {
     access: ManagedTeamAccess,
     vault: PeerVault,
     controls: HandoffControls,
+    require_turn_retry_approval: bool,
     routes: TeamRoutes,
     inputs: Option<session_input::Inputs>,
     coordination: Option<coordination::Coordination>,
@@ -60,6 +61,11 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn with_turn_retry_approval(mut self) -> Self {
+        self.require_turn_retry_approval = true;
+        self
+    }
+
     pub(crate) fn session_input_enabled(&self) -> bool {
         self.inputs.is_some()
     }
@@ -89,6 +95,7 @@ impl Host {
             access,
             vault,
             controls,
+            require_turn_retry_approval: false,
             routes,
             inputs: None,
             coordination: None,

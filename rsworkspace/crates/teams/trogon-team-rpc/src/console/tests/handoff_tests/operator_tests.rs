@@ -13,6 +13,7 @@ mod revision_tests;
 mod route_tests;
 mod supervised_tests;
 use route_tests::enable_supervisor;
+mod turn_retry_tests;
 mod work_tests;
 
 use super::super::{router, viewer, viewers};
