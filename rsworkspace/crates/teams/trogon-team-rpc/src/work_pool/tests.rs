@@ -1,0 +1,351 @@
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use trogonai_proto::teams::{ClaimWorkRequest, ClaimWorkResponse, EligibleWork, ProjectId, TeamId, WorkView};
+
+use super::{ClaimNextError, MAX_CLAIM_ATTEMPTS, PoolFault, WorkPoolRpc, claim_next_for_role_with};
+
+fn project() -> ProjectId {
+    ProjectId { value: "proj".into() }
+}
+
+fn team() -> TeamId {
+    TeamId {
+        value: Some("team".into()),
+    }
+}
+
+fn offer(task_id: &str, revision: u64, role_id: &str, offer_budget: u64) -> EligibleWork {
+    EligibleWork {
+        task_id: Some(task_id.into()),
+        revision: Some(revision),
+        role_id: Some(role_id.into()),
+        offer_budget: Some(offer_budget),
+    }
+}
+
+fn claimed(task_id: &str, revision: u64, budget: u64) -> ClaimWorkResponse {
+    ClaimWorkResponse {
+        work: WorkView {
+            task_id: Some(task_id.into()),
+            revision: Some(revision),
+            status: Some("claimed".into()),
+            role_id: Some("builder".into()),
+            holder_id: Some("agent".into()),
+            offer_budget: Some(budget),
+            claim_budget: Some(budget),
+            fencing_token: Some(1),
+            claim_expires_at_ms: Some(42),
+            ..Default::default()
+        }
+        .into(),
+    }
+}
+
+struct ScriptedPool {
+    offers: Mutex<Result<Vec<EligibleWork>, PoolFault>>,
+    claims: Mutex<Vec<Result<ClaimWorkResponse, PoolFault>>>,
+    claim_requests: Mutex<Vec<ClaimWorkRequest>>,
+    list_calls: Mutex<usize>,
+}
+
+impl Default for ScriptedPool {
+    fn default() -> Self {
+        Self {
+            offers: Mutex::new(Ok(Vec::new())),
+            claims: Mutex::new(Vec::new()),
+            claim_requests: Mutex::new(Vec::new()),
+            list_calls: Mutex::new(0),
+        }
+    }
+}
+
+impl ScriptedPool {
+    fn with_offers(offers: Vec<EligibleWork>) -> Self {
+        Self {
+            offers: Mutex::new(Ok(offers)),
+            ..Self::default()
+        }
+    }
+
+    fn push_claim(&self, outcome: Result<ClaimWorkResponse, PoolFault>) {
+        self.claims.lock().expect("claims").push(outcome);
+    }
+
+    fn claim_count(&self) -> usize {
+        self.claim_requests.lock().expect("requests").len()
+    }
+
+    fn list_count(&self) -> usize {
+        *self.list_calls.lock().expect("list")
+    }
+
+    fn claim_budgets(&self) -> Vec<Option<u64>> {
+        self.claim_requests
+            .lock()
+            .expect("requests")
+            .iter()
+            .map(|request| request.budget)
+            .collect()
+    }
+
+    fn claim_task_ids(&self) -> Vec<Option<String>> {
+        self.claim_requests
+            .lock()
+            .expect("requests")
+            .iter()
+            .map(|request| request.task_id.clone())
+            .collect()
+    }
+}
+
+#[async_trait]
+impl WorkPoolRpc for ScriptedPool {
+    fn caller(&self) -> &str {
+        "agent"
+    }
+    async fn list_eligible_work(
+        &self,
+        _project_id: &ProjectId,
+        _team_id: &TeamId,
+    ) -> Result<Vec<EligibleWork>, PoolFault> {
+        *self.list_calls.lock().expect("list") += 1;
+        self.offers.lock().expect("offers").clone()
+    }
+
+    async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
+        self.claim_requests.lock().expect("requests").push(request);
+        let mut claims = self.claims.lock().expect("claims");
+        if claims.is_empty() {
+            return Err(PoolFault::Failed);
+        }
+        claims.remove(0)
+    }
+}
+
+async fn run(pool: &ScriptedPool, role_id: &str, maximum_budget: u64) -> Result<Option<WorkView>, ClaimNextError> {
+    claim_next_for_role_with(pool, project(), team(), role_id, maximum_budget).await
+}
+
+#[tokio::test]
+async fn returns_no_work_when_discovery_is_empty() {
+    let pool = ScriptedPool::with_offers(Vec::new());
+    assert_eq!(run(&pool, "builder", 10).await, Ok(None));
+    assert_eq!(pool.list_count(), 1);
+    assert_eq!(pool.claim_count(), 0);
+}
+
+#[tokio::test]
+async fn claims_the_first_matching_offer_with_full_budget() {
+    let pool = ScriptedPool::with_offers(vec![
+        offer("other", 1, "reviewer", 3),
+        offer("task-a", 2, "builder", 7),
+        offer("task-b", 3, "builder", 4),
+    ]);
+    pool.push_claim(Ok(claimed("task-a", 3, 7)));
+
+    let result = run(&pool, "builder", 10).await.unwrap();
+    assert!(matches!(
+        result,
+        Some(work) if work.task_id.as_deref() == Some("task-a")
+    ));
+    assert_eq!(pool.list_count(), 1);
+    assert_eq!(pool.claim_count(), 1);
+    assert_eq!(pool.claim_budgets(), vec![Some(7)]);
+    assert_eq!(pool.claim_task_ids(), vec![Some("task-a".into())]);
+}
+
+#[tokio::test]
+async fn skips_offers_above_the_caller_budget_bound() {
+    let pool = ScriptedPool::with_offers(vec![offer("too-big", 1, "builder", 11), offer("fits", 2, "builder", 5)]);
+    pool.push_claim(Ok(claimed("fits", 3, 5)));
+
+    let result = run(&pool, "builder", 10).await.unwrap();
+    assert!(matches!(
+        result,
+        Some(work) if work.task_id.as_deref() == Some("fits")
+    ));
+    assert_eq!(pool.claim_task_ids(), vec![Some("fits".into())]);
+    assert_eq!(pool.claim_budgets(), vec![Some(5)]);
+}
+
+#[tokio::test]
+async fn moves_to_the_next_candidate_only_after_a_definite_conflict() {
+    let pool = ScriptedPool::with_offers(vec![offer("first", 1, "builder", 2), offer("second", 2, "builder", 2)]);
+    pool.push_claim(Err(PoolFault::Conflict));
+    pool.push_claim(Ok(claimed("second", 3, 2)));
+
+    let result = run(&pool, "builder", 10).await.unwrap();
+    assert!(matches!(
+        result,
+        Some(work) if work.task_id.as_deref() == Some("second")
+    ));
+    assert_eq!(pool.list_count(), 1);
+    assert_eq!(pool.claim_task_ids(), vec![Some("first".into()), Some("second".into())]);
+}
+
+#[tokio::test]
+async fn fails_closed_on_claim_timeout_without_a_second_attempt() {
+    let pool = ScriptedPool::with_offers(vec![offer("lost", 1, "builder", 2), offer("next", 2, "builder", 2)]);
+    pool.push_claim(Err(PoolFault::TimedOut));
+    pool.push_claim(Ok(claimed("next", 3, 2)));
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimTimedOut { task_id: "lost".into() })
+    );
+    assert_eq!(pool.claim_count(), 1);
+    assert_eq!(pool.list_count(), 1);
+}
+
+#[tokio::test]
+async fn fails_closed_on_ambiguous_claim_outcome_with_task_identity() {
+    let pool = ScriptedPool::with_offers(vec![offer("maybe", 4, "builder", 1), offer("later", 5, "builder", 1)]);
+    pool.push_claim(Err(PoolFault::Ambiguous));
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimAmbiguous {
+            task_id: "maybe".into(),
+        })
+    );
+    assert_eq!(pool.claim_count(), 1);
+}
+
+#[tokio::test]
+async fn fails_closed_on_authorization_denial() {
+    let pool = ScriptedPool::with_offers(vec![offer("secret", 1, "builder", 1)]);
+    pool.push_claim(Err(PoolFault::Denied));
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimDenied {
+            task_id: "secret".into(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn fails_closed_when_discovery_is_denied() {
+    let pool = ScriptedPool {
+        offers: Mutex::new(Err(PoolFault::Denied)),
+        ..ScriptedPool::default()
+    };
+    assert_eq!(run(&pool, "builder", 10).await, Err(ClaimNextError::DiscoveryDenied));
+    assert_eq!(pool.claim_count(), 0);
+}
+
+#[tokio::test]
+async fn fails_closed_on_corrupt_matching_offer() {
+    let pool = ScriptedPool::with_offers(vec![EligibleWork {
+        task_id: Some("broken".into()),
+        revision: None,
+        role_id: Some("builder".into()),
+        offer_budget: Some(3),
+    }]);
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::OfferCorrupt {
+            task_id: "broken".into(),
+        })
+    );
+    assert_eq!(pool.claim_count(), 0);
+}
+
+#[tokio::test]
+async fn fails_closed_when_claim_response_lacks_work() {
+    let pool = ScriptedPool::with_offers(vec![offer("empty", 1, "builder", 1)]);
+    pool.push_claim(Ok(ClaimWorkResponse {
+        work: Default::default(),
+    }));
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimCorrupt {
+            task_id: "empty".into(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn fails_closed_when_claim_transport_reports_corruption() {
+    let pool = ScriptedPool::with_offers(vec![offer("garbled", 1, "builder", 1)]);
+    pool.push_claim(Err(PoolFault::Corrupt));
+
+    assert_eq!(
+        run(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimCorrupt {
+            task_id: "garbled".into(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn fails_closed_when_discovery_reports_corruption() {
+    let pool = ScriptedPool {
+        offers: Mutex::new(Err(PoolFault::Corrupt)),
+        ..ScriptedPool::default()
+    };
+    assert_eq!(run(&pool, "builder", 10).await, Err(ClaimNextError::DiscoveryCorrupt));
+}
+
+#[tokio::test]
+async fn scans_once_and_caps_claim_attempts_at_eight() {
+    let offers = (1..=12)
+        .map(|index| offer(&format!("task-{index}"), index, "builder", 1))
+        .collect();
+    let pool = ScriptedPool::with_offers(offers);
+    for _ in 0..MAX_CLAIM_ATTEMPTS {
+        pool.push_claim(Err(PoolFault::Conflict));
+    }
+
+    assert_eq!(run(&pool, "builder", 10).await, Ok(None));
+    assert_eq!(pool.list_count(), 1);
+    assert_eq!(pool.claim_count(), MAX_CLAIM_ATTEMPTS);
+    assert_eq!(
+        pool.claim_task_ids(),
+        (1..=8).map(|index| Some(format!("task-{index}"))).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn returns_no_work_after_only_conflicts() {
+    let pool = ScriptedPool::with_offers(vec![offer("gone", 1, "builder", 1)]);
+    pool.push_claim(Err(PoolFault::Conflict));
+    assert_eq!(run(&pool, "builder", 10).await, Ok(None));
+}
+
+#[tokio::test]
+async fn never_follows_an_inconsistent_success_with_another_claim() {
+    let mut foreign = claimed("first", 2, 3).work.into_option().expect("fixture");
+    foreign.holder_id = Some("other".into());
+    for response in [
+        claimed("unexpected", 2, 3),
+        claimed("first", 2, 4),
+        claimed("first", 1, 3),
+        ClaimWorkResponse { work: foreign.into() },
+    ] {
+        let pool = ScriptedPool::with_offers(vec![offer("first", 1, "builder", 3), offer("second", 1, "builder", 3)]);
+        pool.push_claim(Ok(response));
+        assert_eq!(
+            run(&pool, "builder", 3).await,
+            Err(ClaimNextError::ClaimCorrupt {
+                task_id: "first".into()
+            })
+        );
+        assert_eq!(pool.claim_count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn zero_budget_offer_never_reaches_claim() {
+    let pool = ScriptedPool::with_offers(vec![offer("first", 1, "builder", 0)]);
+    assert_eq!(
+        run(&pool, "builder", 3).await,
+        Err(ClaimNextError::OfferCorrupt {
+            task_id: "first".into()
+        })
+    );
+    assert_eq!(pool.claim_count(), 0);
+}

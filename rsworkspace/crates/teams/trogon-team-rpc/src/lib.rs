@@ -14,6 +14,7 @@ mod connector;
 mod constants;
 mod fault;
 mod server;
+mod work_pool;
 
 pub use acp_turn::AcpTurn;
 pub use channel_client::{
@@ -27,3 +28,4 @@ pub use constants::{
     TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 pub use server::{TeamRpcServeError, serve_team_rpc};
+pub use work_pool::{ClaimNextError, claim_next_for_role};

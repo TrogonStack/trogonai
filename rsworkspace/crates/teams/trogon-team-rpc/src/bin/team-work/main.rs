@@ -37,6 +37,14 @@ struct Options {
 enum Operation {
     /// Discover eligible role offers without claiming.
     List,
+    /// Claim one eligible offer by role without a task ID. Does not execute work.
+    ClaimNext {
+        #[arg(long)]
+        role: String,
+        /// Only claim work whose full offered budget fits this limit.
+        #[arg(long)]
+        max_budget: NonZeroU64,
+    },
     /// Read safe work status without claiming.
     Get {
         #[arg(long)]
@@ -314,6 +322,24 @@ async fn execute(
                 })
                 .await?;
             Ok(offers_page(response))
+        }
+        Operation::ClaimNext { role, max_budget } => {
+            let role = opaque("role", role)?;
+            let claim = trogon_team_rpc::claim_next_for_role(
+                work_rpc,
+                ProjectId {
+                    value: scope.project_id.clone(),
+                },
+                TeamId {
+                    value: Some(scope.team_id.clone()),
+                },
+                &role,
+                max_budget.get(),
+            )
+            .await?;
+            Ok(claim
+                .map(work_page)
+                .unwrap_or_else(|| Value::Object(Map::from_iter([("status".into(), "no_work".into())]))))
         }
         Operation::Get { task } => {
             let task_id = opaque("task", task)?;
