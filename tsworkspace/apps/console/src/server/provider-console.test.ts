@@ -1210,6 +1210,11 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamCollaborationService + '/GetHandoffHistory',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamChannelService + '/CreateChannel',
     option: 'teamUpstream',
   },
@@ -1309,7 +1314,11 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
   expect(teamCollaborationPaths).toEqual(
-    new Set(['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method)),
+    new Set(
+      ['GetActivity', 'ControlHandoff', 'GetHandoffHistory'].map(
+        (method) => '/' + teamCollaborationService + '/' + method,
+      ),
+    ),
   );
   const channels = teamChannel.TeamChannelService;
   expect(channels.typeName).toBe(teamChannelService);

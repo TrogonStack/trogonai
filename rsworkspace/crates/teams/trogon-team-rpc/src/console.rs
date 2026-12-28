@@ -14,7 +14,9 @@ use buffa::Message;
 use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_decider_runtime::{CommandPrincipal, PrincipalKind};
 use trogon_team_service::{TeamCaller, TeamServiceError};
-use trogonai_proto::teams::{ControlHandoffRequest, GetActivityRequest, GetTeamRequest, TenantId};
+use trogonai_proto::teams::{
+    ControlHandoffRequest, GetActivityRequest, GetHandoffHistoryRequest, GetTeamRequest, TenantId,
+};
 
 use crate::{Membership, handoff::Host};
 
@@ -37,6 +39,7 @@ pub(super) fn router(
     if peers.is_some() {
         routes = routes
             .route(constants::ACTIVITY, post(handle))
+            .route(constants::HISTORY, post(handle))
             .route(constants::CONTROL, post(handle));
         if peers.as_ref().is_some_and(|host| host.work_enabled()) {
             for (prefix, methods) in [
@@ -141,6 +144,19 @@ impl Gateway {
         }
         if let Some(method) = path.strip_prefix(constants::CHANNEL) {
             return peers.person_channel(&self.service, caller, method, body).await;
+        }
+        if path == constants::HISTORY {
+            let request = GetHandoffHistoryRequest::decode_from_slice(body).map_err(invalid)?;
+            let query = GetTeamRequest {
+                project_id: request.project_id,
+                team_id: request.team_id,
+            };
+            let team = self.service.get_team(caller, query).await?.team;
+            let scope = team.scope.as_option().ok_or(TeamServiceError::InvalidHistory)?;
+            return Ok(peers
+                .history(caller, scope, request.handoff_id.as_deref(), request.before_revision)
+                .await?
+                .encode_to_vec());
         }
         let (query, command) = match path {
             constants::ACTIVITY => {

@@ -10,6 +10,7 @@ import "trogonai/teams/v1alpha1/identity.proto";
 service TeamCollaborationService {
   rpc GetActivity(GetActivityRequest) returns (GetActivityResponse);
   rpc ControlHandoff(ControlHandoffRequest) returns (ControlHandoffResponse);
+  rpc GetHandoffHistory(GetHandoffHistoryRequest) returns (GetHandoffHistoryResponse);
 }
 
 message GetActivityRequest {
@@ -56,4 +57,27 @@ message ControlHandoffRequest {
 
 message ControlHandoffResponse {
   HandoffActivity entry = 1 [(buf.validate.field).required = true];
+}
+
+message GetHandoffHistoryRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string.min_len = 1];
+  // Exclusive cursor. Unset means the newest page.
+  uint64 before_revision = 4;
+}
+
+message GetHandoffHistoryResponse {
+  // Newest first. At most 20 decisions. No request IDs or peer body.
+  repeated HandoffDecision decisions = 1;
+  // Oldest revision in this page when earlier decisions remain; otherwise 0.
+  uint64 next_before_revision = 2;
+}
+
+message HandoffDecision {
+  uint64 revision = 1;
+  string action = 2;
+  string actor_id = 3;
+  string reason = 4;
+  uint64 timestamp_ms = 5;
 }

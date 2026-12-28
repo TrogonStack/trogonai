@@ -19,4 +19,4 @@ mod types;
 
 pub use controls::HandoffControls;
 pub use error::ControlError;
-pub use types::{ControlCommand, ControlState};
+pub use types::{ControlCommand, ControlDecision, ControlHistoryPage, ControlState};

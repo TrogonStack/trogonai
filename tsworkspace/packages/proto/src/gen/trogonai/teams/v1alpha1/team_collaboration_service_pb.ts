@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_collaboration_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_collaboration_service: GenFile = /*@__PURE__*/
-  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIn4KE0dldEFjdGl2aXR5UmVzcG9uc2USOQoHZW50cmllcxgBIAMoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eRITCgtjYW5fY29udHJvbBgCIAEoCBIXCg9jYW5fbWFuYWdlX3dvcmsYAyABKAgipAEKD0hhbmRvZmZBY3Rpdml0eRISCgpoYW5kb2ZmX2lkGAEgASgJEhcKD3NlbmRlcl9hZ2VudF9pZBgCIAEoCRIaChJyZWNpcGllbnRfYWdlbnRfaWQYAyABKAkSDgoGc3RhdHVzGAQgASgJEhAKCHJlcGx5X3RvGAUgASgJEhAKCHJldmlzaW9uGAYgASgEEhQKDHRpbWVzdGFtcF9tcxgHIAEoAyLCAgoVQ29udHJvbEhhbmRvZmZSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKaGFuZG9mZl9pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIsCgZhY3Rpb24YBSABKAlCHLpIGXIXUgVwYXVzZVIGcmVzdW1lUgZjYW5jZWwSFwoGcmVhc29uGAYgASgJQge6SARyAhABEhsKCnJlcXVlc3RfaWQYByABKAlCB7pIBHICEAEiWQoWQ29udHJvbEhhbmRvZmZSZXNwb25zZRI/CgVlbnRyeRgBIAEoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eUIGukgDyAEBMvcBChhUZWFtQ29sbGFib3JhdGlvblNlcnZpY2USaAoLR2V0QWN0aXZpdHkSKy50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRBY3Rpdml0eVJlcXVlc3QaLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRBY3Rpdml0eVJlc3BvbnNlEnEKDkNvbnRyb2xIYW5kb2ZmEi4udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ29udHJvbEhhbmRvZmZSZXF1ZXN0Gi8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ29udHJvbEhhbmRvZmZSZXNwb25zZWIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIn4KE0dldEFjdGl2aXR5UmVzcG9uc2USOQoHZW50cmllcxgBIAMoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eRITCgtjYW5fY29udHJvbBgCIAEoCBIXCg9jYW5fbWFuYWdlX3dvcmsYAyABKAgipAEKD0hhbmRvZmZBY3Rpdml0eRISCgpoYW5kb2ZmX2lkGAEgASgJEhcKD3NlbmRlcl9hZ2VudF9pZBgCIAEoCRIaChJyZWNpcGllbnRfYWdlbnRfaWQYAyABKAkSDgoGc3RhdHVzGAQgASgJEhAKCHJlcGx5X3RvGAUgASgJEhAKCHJldmlzaW9uGAYgASgEEhQKDHRpbWVzdGFtcF9tcxgHIAEoAyLCAgoVQ29udHJvbEhhbmRvZmZSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKaGFuZG9mZl9pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIsCgZhY3Rpb24YBSABKAlCHLpIGXIXUgVwYXVzZVIGcmVzdW1lUgZjYW5jZWwSFwoGcmVhc29uGAYgASgJQge6SARyAhABEhsKCnJlcXVlc3RfaWQYByABKAlCB7pIBHICEAEiWQoWQ29udHJvbEhhbmRvZmZSZXNwb25zZRI/CgVlbnRyeRgBIAEoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eUIGukgDyAEBItYBChhHZXRIYW5kb2ZmSGlzdG9yeVJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpoYW5kb2ZmX2lkGAMgASgJQge6SARyAhABEhcKD2JlZm9yZV9yZXZpc2lvbhgEIAEoBCJ2ChlHZXRIYW5kb2ZmSGlzdG9yeVJlc3BvbnNlEjsKCWRlY2lzaW9ucxgBIAMoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZEZWNpc2lvbhIcChRuZXh0X2JlZm9yZV9yZXZpc2lvbhgCIAEoBCJrCg9IYW5kb2ZmRGVjaXNpb24SEAoIcmV2aXNpb24YASABKAQSDgoGYWN0aW9uGAIgASgJEhAKCGFjdG9yX2lkGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIUCgx0aW1lc3RhbXBfbXMYBSABKAQy8wIKGFRlYW1Db2xsYWJvcmF0aW9uU2VydmljZRJoCgtHZXRBY3Rpdml0eRIrLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVxdWVzdBosLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVzcG9uc2UScQoOQ29udHJvbEhhbmRvZmYSLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlcXVlc3QaLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlc3BvbnNlEnoKEUdldEhhbmRvZmZIaXN0b3J5EjEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXF1ZXN0GjIudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXNwb25zZWIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetActivityRequest
@@ -188,6 +188,103 @@ export const ControlHandoffResponseSchema: GenMessage<ControlHandoffResponse> = 
   messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 4);
 
 /**
+ * @generated from message trogonai.teams.v1alpha1.GetHandoffHistoryRequest
+ */
+export type GetHandoffHistoryRequest = Message<"trogonai.teams.v1alpha1.GetHandoffHistoryRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: string handoff_id = 3;
+   */
+  handoffId: string;
+
+  /**
+   * Exclusive cursor. Unset means the newest page.
+   *
+   * @generated from field: uint64 before_revision = 4;
+   */
+  beforeRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetHandoffHistoryRequest.
+ * Use `create(GetHandoffHistoryRequestSchema)` to create a new message.
+ */
+export const GetHandoffHistoryRequestSchema: GenMessage<GetHandoffHistoryRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 5);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GetHandoffHistoryResponse
+ */
+export type GetHandoffHistoryResponse = Message<"trogonai.teams.v1alpha1.GetHandoffHistoryResponse"> & {
+  /**
+   * Newest first. At most 20 decisions. No request IDs or peer body.
+   *
+   * @generated from field: repeated trogonai.teams.v1alpha1.HandoffDecision decisions = 1;
+   */
+  decisions: HandoffDecision[];
+
+  /**
+   * Oldest revision in this page when earlier decisions remain; otherwise 0.
+   *
+   * @generated from field: uint64 next_before_revision = 2;
+   */
+  nextBeforeRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetHandoffHistoryResponse.
+ * Use `create(GetHandoffHistoryResponseSchema)` to create a new message.
+ */
+export const GetHandoffHistoryResponseSchema: GenMessage<GetHandoffHistoryResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 6);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.HandoffDecision
+ */
+export type HandoffDecision = Message<"trogonai.teams.v1alpha1.HandoffDecision"> & {
+  /**
+   * @generated from field: uint64 revision = 1;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: string action = 2;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string actor_id = 3;
+   */
+  actorId: string;
+
+  /**
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: uint64 timestamp_ms = 5;
+   */
+  timestampMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.HandoffDecision.
+ * Use `create(HandoffDecisionSchema)` to create a new message.
+ */
+export const HandoffDecisionSchema: GenMessage<HandoffDecision> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 7);
+
+/**
  * Hosted Console operations for the signed-in Project administrator.
  *
  * @generated from service trogonai.teams.v1alpha1.TeamCollaborationService
@@ -208,6 +305,14 @@ export const TeamCollaborationService: GenService<{
     methodKind: "unary";
     input: typeof ControlHandoffRequestSchema;
     output: typeof ControlHandoffResponseSchema;
+  },
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamCollaborationService.GetHandoffHistory
+   */
+  getHandoffHistory: {
+    methodKind: "unary";
+    input: typeof GetHandoffHistoryRequestSchema;
+    output: typeof GetHandoffHistoryResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 0);

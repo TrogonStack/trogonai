@@ -9,13 +9,13 @@ use trogon_decider_runtime::{
 use super::ControlError;
 use super::aggregate::ControlAggregate;
 use super::config::ControlStoreConfig;
+use super::constants::{COMMAND_NAMESPACE, HISTORY_PAGE, LIMIT};
 use super::decider::{DecideControl, DecideControlError, already_applied};
 use super::event::ControlEvent;
 use super::store::ControlJetStreamStore;
 use super::stream_id::ControlStreamId;
-use super::types::{ControlCommand, ControlState};
+use super::types::{ControlCommand, ControlDecision, ControlHistoryPage, ControlState};
 
-use super::constants::{COMMAND_NAMESPACE, LIMIT};
 /// Durable, tenant-scoped operator controls for peer handoffs.
 #[derive(Clone)]
 pub struct HandoffControls {
@@ -35,6 +35,22 @@ impl HandoffControls {
     pub async fn read(&self, project: &str, team: &str, handoff: &str) -> Result<ControlState, ControlError> {
         let stream = ControlStreamId::new(project, team, handoff)?;
         Ok(self.load(&stream).await?.view())
+    }
+
+    /// Returns a validated newest-first page (max 20) of operator decisions.
+    ///
+    /// `before_revision` is exclusive; `None` starts at the latest decision. When earlier
+    /// decisions remain, `next_before_revision` is the oldest revision in this page; otherwise `0`.
+    pub async fn history(
+        &self,
+        project: &str,
+        team: &str,
+        handoff: &str,
+        before_revision: Option<u64>,
+    ) -> Result<ControlHistoryPage, ControlError> {
+        let stream = ControlStreamId::new(project, team, handoff)?;
+        let state = self.load(&stream).await?;
+        Ok(page_history(&state.history, before_revision))
     }
 
     /// Decides and appends an operator control command. Retries with the same `request_id` are
@@ -114,5 +130,25 @@ impl HandoffControls {
             return Err(ControlError::Unavailable);
         }
         Ok(state)
+    }
+}
+
+fn page_history(history: &[ControlDecision], before_revision: Option<u64>) -> ControlHistoryPage {
+    let mut decisions: Vec<ControlDecision> = history
+        .iter()
+        .rev()
+        .filter(|decision| before_revision.is_none_or(|before| decision.revision < before))
+        .take(HISTORY_PAGE.saturating_add(1))
+        .cloned()
+        .collect();
+    let next_before_revision = if decisions.len() > HISTORY_PAGE {
+        decisions.truncate(HISTORY_PAGE);
+        decisions.last().map(|decision| decision.revision).unwrap_or(0)
+    } else {
+        0
+    };
+    ControlHistoryPage {
+        decisions,
+        next_before_revision,
     }
 }

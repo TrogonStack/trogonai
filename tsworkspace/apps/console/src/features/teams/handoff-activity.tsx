@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeftIcon, RefreshCwIcon } from 'lucide-react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRightLeftIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -16,7 +16,13 @@ import {
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 
-import { activityClient, type HandoffAction, type HandoffEntry } from './activity-client';
+import {
+  activityClient,
+  type ActivityClient,
+  type HandoffAction,
+  type HandoffDecision,
+  type HandoffEntry,
+} from './activity-client';
 import { jobClient } from './job-client';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
@@ -32,6 +38,10 @@ const labels = {
 
 function activityKey(tag: string, project: string, teamId: string) {
   return ['handoff-activity', tag, project, teamId] as const;
+}
+
+function historyKey(tag: string, project: string, teamId: string, handoffId: string) {
+  return ['handoff-history', tag, project, teamId, handoffId] as const;
 }
 
 function authorized(error: unknown) {
@@ -70,12 +80,31 @@ function failure(code: Code) {
   }
 }
 
+function historyFailure(code: Code) {
+  switch (code) {
+    case Code.PermissionDenied:
+      return 'You do not have access to this decision history.';
+    case Code.NotFound:
+      return 'No decision history found for this handoff.';
+    case Code.InvalidArgument:
+      return 'Check the project, team and handoff IDs.';
+    case Code.FailedPrecondition:
+    case Code.Aborted:
+      return 'This handoff changed. Refresh and try again.';
+    case Code.DataLoss:
+      return 'The history response could not be verified.';
+    default:
+      return 'Decision history is unavailable. Try again.';
+  }
+}
+
 function Controls({
   entry,
   canControl,
   project,
   teamId,
   tag,
+  client,
   onUnauthenticated,
   onDenied,
 }: {
@@ -86,10 +115,11 @@ function Controls({
   project: string;
   teamId: string;
   tag: string;
+  client: ActivityClient;
 }) {
   const queries = useQueryClient();
-  const client = useMemo(() => activityClient(tag), [tag]);
   const key = activityKey(tag, project, teamId);
+  const history = historyKey(tag, project, teamId, entry.handoffId);
   const [pending, setPending] = useState<{ action: HandoffAction; requestId: string; revision: bigint }>();
   const [reason, setReason] = useState('');
   const control = useMutation({
@@ -117,17 +147,20 @@ function Controls({
       const code = ConnectError.from(error).code;
       if (code === Code.Unauthenticated) {
         queries.removeQueries({ queryKey: key });
+        queries.removeQueries({ queryKey: history });
         onUnauthenticated();
       } else if (code === Code.PermissionDenied) {
         setPending(undefined);
         onDenied();
         queries.removeQueries({ queryKey: key });
+        queries.removeQueries({ queryKey: history });
       }
     },
     onSuccess: () => {
       setPending(undefined);
       setReason('');
       void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: history });
     },
   });
   const options = canControl ? actionsFor(entry.status) : [];
@@ -212,23 +245,140 @@ function when(ms: bigint) {
   return Number.isFinite(date.getTime()) ? date.toISOString() : ms.toString();
 }
 
+function DecisionList({ decisions }: { decisions: HandoffDecision[] }) {
+  if (!decisions.length) {
+    return <p className="text-muted-foreground text-sm">No operator decisions for this handoff.</p>;
+  }
+  return (
+    <ul className="divide-y rounded-md border" aria-label="Handoff decision history">
+      {decisions.map((item) => (
+        <li key={item.revision.toString()} className="grid gap-2 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">{item.action}</Badge>
+            <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
+            <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
+              {when(item.timestampMs)}
+            </time>
+          </div>
+          <p className="font-mono text-sm wrap-anywhere">
+            <span className="text-muted-foreground">Actor </span>
+            <bdi>{item.actorId}</bdi>
+          </p>
+          <p className="text-sm wrap-anywhere whitespace-pre-wrap">
+            <span className="text-muted-foreground">Reason </span>
+            {item.reason}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DecisionHistory({
+  entry,
+  project,
+  teamId,
+  tag,
+  client,
+  onUnauthenticated,
+  onDenied,
+}: {
+  entry: HandoffEntry;
+  project: string;
+  teamId: string;
+  tag: string;
+  client: ActivityClient;
+  onUnauthenticated: () => void;
+  onDenied: () => void;
+}) {
+  const query = useInfiniteQuery({
+    queryKey: [...historyKey(tag, project, teamId, entry.handoffId), entry.revision.toString()],
+    initialPageParam: undefined as bigint | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      client.getHandoffHistory({
+        project,
+        teamId,
+        handoffId: entry.handoffId,
+        beforeRevision: pageParam,
+        signal,
+      }),
+    getNextPageParam: (page) => page.nextBeforeRevision || undefined,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+  const error = query.error && ConnectError.from(query.error).code;
+  useEffect(() => {
+    if (error === Code.Unauthenticated) onUnauthenticated();
+    else if (error === Code.PermissionDenied) onDenied();
+  }, [error, onUnauthenticated, onDenied]);
+  const decisions = query.data?.pages.flatMap((page) => page.decisions) ?? [];
+  return (
+    <div className="bg-muted/30 grid gap-3 rounded-md border p-3" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-2">
+        <HistoryIcon aria-hidden className="text-primary-ink size-4" />
+        <span className="text-sm font-medium">Decision history</span>
+        <bdi className="text-muted-foreground font-mono text-xs wrap-anywhere">{entry.handoffId}</bdi>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          <RefreshCwIcon aria-hidden /> Refresh history
+        </Button>
+      </div>
+      {query.isPending ? (
+        <p role="status" className="text-sm">
+          Loading decision history…
+        </p>
+      ) : error ? (
+        <p role="alert" className="text-danger-ink text-sm">
+          {historyFailure(error)}
+        </p>
+      ) : (
+        <>
+          <DecisionList decisions={decisions} />
+          {query.hasNextPage && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={query.isFetching}
+              onClick={() => void query.fetchNextPage()}
+            >
+              {query.isFetchingNextPage ? 'Loading earlier…' : 'Load earlier decisions'}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function HandoffActivityPanel({
   project,
   teamId,
   tag,
   onUnauthenticated,
+  client: injected,
 }: {
   project: string;
   teamId: string;
   tag: string;
   onUnauthenticated: () => void;
+  client?: ActivityClient;
 }) {
   const queries = useQueryClient();
-  const client = useMemo(() => activityClient(tag), [tag]);
+  const client = useMemo(() => injected ?? activityClient(tag), [injected, tag]);
   const key = activityKey(tag, project, teamId);
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>();
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
@@ -248,17 +398,25 @@ export function HandoffActivityPanel({
   useEffect(() => {
     if (error === Code.Unauthenticated) {
       setExpired(true);
+      setSelectedId(undefined);
       onUnauthenticated();
+    } else if (error === Code.PermissionDenied) {
+      setSelectedId(undefined);
     }
   }, [error, onUnauthenticated]);
+  useEffect(() => {
+    setSelectedId(undefined);
+  }, [tag, project, teamId]);
   useEffect(() => {
     const queryKey = activityKey(tag, project, teamId);
     const stop = () => {
       void queries.cancelQueries({ queryKey });
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') stop();
-      else if (!expired && !denied && authorized(query.error)) {
+      if (document.visibilityState === 'hidden') {
+        setSelectedId(undefined);
+        stop();
+      } else if (!expired && !denied && authorized(query.error)) {
         setReviewing(true);
         void queries.invalidateQueries({ queryKey }).finally(() => setReviewing(false));
       }
@@ -267,13 +425,20 @@ export function HandoffActivityPanel({
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
+      setSelectedId(undefined);
+      queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
     };
   }, [tag, project, teamId, queries, expired, denied, query.error]);
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
+  const activity = error || reviewing || expired ? undefined : query.data;
+  const loading = (!denied && !expired && query.isPending) || reviewing;
+  useEffect(() => {
+    if (selectedId && activity && !activity.entries.some((item) => item.handoffId === selectedId)) {
+      setSelectedId(undefined);
+    }
+  }, [selectedId, activity]);
   if (expired || error === Code.Unauthenticated) return null;
-  const activity = error || reviewing ? undefined : query.data;
-  const loading = (!denied && query.isPending) || reviewing;
   return (
     <>
       <Card>
@@ -290,6 +455,7 @@ export function HandoffActivityPanel({
             onClick={() => {
               setReviewing(true);
               setDenied(false);
+              setSelectedId(undefined);
               void query.refetch().finally(() => setReviewing(false));
             }}
           >
@@ -327,19 +493,56 @@ export function HandoffActivityPanel({
                   <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
                     {when(item.timestampMs)}
                   </time>
-                  <Controls
-                    key={item.handoffId}
-                    entry={item}
-                    canControl={activity.canControl}
-                    project={project}
-                    teamId={teamId}
-                    tag={tag}
-                    onDenied={() => setDenied(true)}
-                    onUnauthenticated={() => {
-                      setExpired(true);
-                      onUnauthenticated();
-                    }}
-                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={selectedId === item.handoffId ? 'default' : 'outline'}
+                      aria-pressed={selectedId === item.handoffId}
+                      onClick={() =>
+                        setSelectedId((current) => (current === item.handoffId ? undefined : item.handoffId))
+                      }
+                    >
+                      <HistoryIcon aria-hidden />
+                      {selectedId === item.handoffId ? 'Hide history' : 'Decision history'}
+                    </Button>
+                    <Controls
+                      key={item.handoffId}
+                      entry={item}
+                      canControl={activity.canControl}
+                      project={project}
+                      teamId={teamId}
+                      tag={tag}
+                      client={client}
+                      onDenied={() => {
+                        setDenied(true);
+                        setSelectedId(undefined);
+                      }}
+                      onUnauthenticated={() => {
+                        setExpired(true);
+                        setSelectedId(undefined);
+                        onUnauthenticated();
+                      }}
+                    />
+                  </div>
+                  {selectedId === item.handoffId && (
+                    <DecisionHistory
+                      entry={item}
+                      project={project}
+                      teamId={teamId}
+                      tag={tag}
+                      client={client}
+                      onDenied={() => {
+                        setDenied(true);
+                        setSelectedId(undefined);
+                      }}
+                      onUnauthenticated={() => {
+                        setExpired(true);
+                        setSelectedId(undefined);
+                        onUnauthenticated();
+                      }}
+                    />
+                  )}
                 </li>
               ))}
             </ul>

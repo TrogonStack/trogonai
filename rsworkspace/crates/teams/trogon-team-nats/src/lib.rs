@@ -26,7 +26,7 @@ pub use channel::{
 };
 pub use channel_vault::{ChannelVault, ChannelVaultError};
 pub use config::TeamStoreConfig;
-pub use control::{ControlCommand, ControlError, ControlState, HandoffControls};
+pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls};
 pub use error::TeamStoreError;
 pub use hierarchy::LiveTeamHierarchy;
 pub use managed::{ManagedSession, ManagedTeamAccess};
