@@ -971,6 +971,15 @@ and resume. It also kills Remy's worker during an unanswered ACP prompt
 and starts a fresh worker after lease expiry. Check for one committed
 reply after recovery. External actions still need their own retry protection.
 
+To verify a queued assignment, use the same command with
+`--test_arg=packaged_worker_completes_a_queued_request_after_sender_reconnect`
+in place of `--test_arg=handoff_tests`. The test submits a request over
+RPC while the reviewer is offline and detaches the sender. The packaged
+reviewer advertises its role. The packaged sender reconnects with the
+same Session and request ID. A standing policy authorizes the private
+offer. The test checks for one completed task, one acknowledged reply
+and an unrelated offer that remains unclaimed.
+
 The packaged host test starts a local HTTPS issuer with a private CA.
 It verifies the issuer fails discovery without the CA, then uses the
 signed Console API over loopback to pause an offline assignment. It kills

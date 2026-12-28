@@ -1,6 +1,6 @@
 use super::super::super::{agent, receive};
 use super::*;
-use anyhow::ensure;
+use anyhow::{Context as _, ensure};
 use futures::StreamExt;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -42,7 +42,7 @@ fn without_private(body: &[u8]) {
 
 async fn silent(command: tokio::process::Command) -> Result<()> {
     let output = run_command(command, None).await?;
-    ensure!(output.status.success(), "peer command failed: {}", output.status);
+    ensure!(output.status.success(), "run-role failed: {}", output.status);
     ensure!(
         String::from_utf8(output.stdout)?.trim_end().is_empty(),
         "run-role emitted private output"
@@ -60,15 +60,28 @@ fn get(task_id: Option<String>) -> GetWorkRequest {
 
 #[tokio::test]
 async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignment() -> Result<()> {
-    verify_packaged_worker(false).await
+    verify_packaged_worker(Assignment::Manual).await
 }
 
 #[tokio::test]
 async fn packaged_worker_uses_standing_authority_without_a_human_offer() -> Result<()> {
-    verify_packaged_worker(true).await
+    verify_packaged_worker(Assignment::Automatic).await
 }
 
-async fn verify_packaged_worker(automatic: bool) -> Result<()> {
+#[tokio::test]
+async fn packaged_worker_completes_a_queued_request_after_sender_reconnect() -> Result<()> {
+    verify_packaged_worker(Assignment::Queued).await
+}
+
+enum Assignment {
+    Manual,
+    Automatic,
+    Queued,
+}
+
+async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
+    let automatic = !matches!(assignment, Assignment::Manual);
+    let queued = matches!(assignment, Assignment::Queued);
     let broker = Broker::private_reviewer().await?;
     let Some(_) = broker.peer_process("remy")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
@@ -111,6 +124,21 @@ async fn verify_packaged_worker(automatic: bool) -> Result<()> {
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
     })
     .await?;
+
+    if queued {
+        // Neither Session is attached when the worker starts. The packaged
+        // sender resumes this exact request after the reviewer advertises.
+        let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+        let request = super::deferred_role_tests::deferred_role_send(&lead, "role-worker-1", 60);
+        let pending = quinn.send(&request).await?;
+        assert!(pending.queued_until_ms.is_some());
+        assert!(!pending.message.is_set());
+        quinn
+            .detach(&peer::DetachRequest {
+                attachment_ref: lead.attachment.attachment_ref.clone(),
+            })
+            .await?;
+    }
 
     let mut process = broker
         .peer_process("remy")?
@@ -182,11 +210,14 @@ async fn verify_packaged_worker(automatic: bool) -> Result<()> {
                     "--request-id",
                     "role-worker-1",
                 ]);
+                if queued {
+                    sender.args(["--queue-for-seconds", "60"]);
+                }
                 super::super::packaged_tests::invoke(sender, Some(PRIVATE)).await
             };
-            let request_id = send_by_role().await?;
+            let request_id = send_by_role().await.context("first packaged role send")?;
             assert!(!request_id.is_empty());
-            assert_eq!(send_by_role().await?, request_id);
+            assert_eq!(send_by_role().await.context("retry packaged role send")?, request_id);
 
             if automatic {
                 return Ok(request_id);

@@ -32,7 +32,7 @@ fn role_target() -> peer::PrivateRoleTarget {
     }
 }
 
-fn deferred_role_send(from: &peer::EnrollResponse, key: &str, queue_for_seconds: u32) -> peer::SendRequest {
+pub(super) fn deferred_role_send(from: &peer::EnrollResponse, key: &str, queue_for_seconds: u32) -> peer::SendRequest {
     peer::SendRequest {
         attachment_ref: from.attachment.attachment_ref.clone(),
         recipient_peer_id: None,
