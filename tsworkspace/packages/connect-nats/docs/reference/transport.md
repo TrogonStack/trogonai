@@ -36,11 +36,15 @@ The transport accepts positive timeouts up to 2,147,483,647 ms and forwards
 the remaining time as `grpc-timeout`. When milliseconds exceed the header's
 eight-digit limit, the transport rounds down to whole seconds.
 
-Cancellation and early loop exit release the local inbox and send a
-multi-input cancel when a stream call is still open. Core NATS cannot
-cancel a unary or server-streaming remote handler. A timed-out write may
-already have taken effect. The transport provides no automatic retries or
-stream resumption.
+Cancellation and early loop exit release the local inbox. For an open
+client-streaming or bidirectional call, the transport also sends a
+best-effort cancel to the responder. A disconnect fails the local call
+with `Code.Unavailable`. On reconnect the transport sends pending cancels
+once. It never replays requests or resumes a stream. If the cancel cannot
+reach the responder, its deadline limits how long the handler can run.
+
+Core NATS cannot cancel a unary or server-streaming remote handler.
+A timed-out write may already have taken effect.
 
 Multi-input calls publish later inputs to `{methodSubject}._rpc.{callId}`.
 Grant the client permission to publish to that per-call namespace and to

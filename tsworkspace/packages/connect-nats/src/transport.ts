@@ -126,18 +126,20 @@ export function createNatsTransport(options: NatsTransportOptions): Transport {
 }
 
 export function prepareTransport(options: NatsTransportOptions, methods: readonly DescMethod[] = []) {
-  const { interceptors, timeoutMs = 30_000, maxPendingMessages = 256 } = options;
+  const { interceptors, timeoutMs = 30_000, maxPendingMessages = 256, ...settings } = options;
   validateTimeout(timeoutMs);
   if (!Number.isSafeInteger(maxPendingMessages) || maxPendingMessages < 1) {
     throw new ConnectError('Invalid pending message limit', Code.InvalidArgument);
   }
-  if (options.inboxPrefix !== undefined)
-    validateSubject(options.inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
+  if (settings.inboxPrefix !== undefined)
+    validateSubject(settings.inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
+  const allowedHeaders = settings.allowedHeaders?.slice();
   const config = {
-    ...options,
-    subjectLimits: { ...options.subjectLimits },
-    allowedHeaders: options.allowedHeaders?.slice(),
-    metadata: new Metadata(options.allowedHeaders),
+    ...settings,
+    maxPendingMessages,
+    subjectLimits: { ...settings.subjectLimits },
+    allowedHeaders,
+    metadata: new Metadata(allowedHeaders),
   };
   const routes = new Map<string, DescMethod>();
   const route = createMethodResolver(config, config.encoding, routes);

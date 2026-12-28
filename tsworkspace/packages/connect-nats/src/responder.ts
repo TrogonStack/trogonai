@@ -84,14 +84,15 @@ export async function registerNatsService<S extends DescService>(
   });
 
   const shutdown = new AbortController();
+  const allowedHeaders = options.allowedHeaders?.slice();
   const config: ResponderConfig = {
     connection,
     maxTimeoutMs,
     shutdownSignal: shutdown.signal,
     registry: options.registry,
     interceptors: options.interceptors ?? [],
-    metadata: new Metadata(options.allowedHeaders),
-    allowedHeaders: options.allowedHeaders?.slice(),
+    metadata: new Metadata(allowedHeaders),
+    allowedHeaders,
     encoding: prepareEncoding(descriptor, discovery),
     maxPendingMessages,
   };

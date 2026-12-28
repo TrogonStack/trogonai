@@ -248,3 +248,70 @@ authorization { users: [{user: guest, permissions: { ${operation}: { deny: ["ech
     assert.equal(connection.isClosed(), false);
   });
 }
+
+test('stream limits are validated and captured once before opening a call', async (t) => {
+  const connection = await startNats(t);
+  const before = connection.stats().outMsgs;
+  for (const limit of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const options = { connection, maxPendingMessages: limit };
+    assert.throws(() => createNatsTransport(options), { code: Code.InvalidArgument });
+    await assert.rejects(registerNatsService(options, descriptor, {}), { code: Code.InvalidArgument });
+  }
+  assert.equal(connection.stats().outMsgs, before);
+
+  let reads = 0;
+  const transport = createNatsTransport({
+    connection,
+    get maxPendingMessages() {
+      return ++reads === 1 ? 1 : 0;
+    },
+  });
+  await serve(
+    t,
+    {
+      async say(inputs) {
+        const values = await Array.fromAsync(inputs, (input) => input.value);
+        return { value: values.join(',') };
+      },
+    },
+    { connection },
+  );
+  const client = createClient(descriptor, transport);
+  const result = await client.say(createAsyncIterable([{ value: 'a' }, { value: 'b' }]), { timeoutMs: 3000 });
+  assert.equal(result.value, 'a,b');
+  assert.equal(reads, 1);
+});
+
+test('allowlisted metadata cannot override stream controls or expose them to handlers', async (t) => {
+  const controls = ['Nats-Rpc-Stream', 'Nats-Rpc-Call', 'Nats-Rpc-Window', 'Nats-Rpc-Credit'];
+  const allowedHeaders = [...controls, 'X-Trace'];
+  let received;
+  const { client } = await serve(
+    t,
+    {
+      async *watch(inputs, context) {
+        received = [...context.requestHeader];
+        for (const name of controls) {
+          context.responseHeader.set(name, 'cancel');
+          context.responseTrailer.set(name, 'cancel');
+        }
+        context.responseHeader.set('x-trace', 'response');
+        context.responseTrailer.set('x-trace', 'done');
+        yield* inputs;
+      },
+    },
+    { allowedHeaders, maxPendingMessages: 1 },
+  );
+  const headers = new Headers({ 'x-trace': 'request', 'x-other': 'unlisted' });
+  for (const name of controls) headers.set(name.toUpperCase(), 'cancel');
+  const metadata = [];
+  const replies = client.watch(createAsyncIterable([{ value: 'one' }, { value: 'two' }]), {
+    headers,
+    timeoutMs: 3000,
+    onHeader: (header) => metadata.push([...header]),
+    onTrailer: (trailer) => metadata.push([...trailer]),
+  });
+  assert.deepEqual(await Array.fromAsync(replies, (item) => item.value), ['one', 'two']);
+  assert.deepEqual(received, [['x-trace', 'request']]);
+  assert.deepEqual(metadata, [[['x-trace', 'response']], [['x-trace', 'done']]]);
+});
