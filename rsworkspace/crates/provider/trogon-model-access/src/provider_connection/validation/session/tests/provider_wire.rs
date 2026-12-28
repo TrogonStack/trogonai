@@ -217,7 +217,8 @@ impl ProviderWire {
                 let mut events = vec![
                     json!({"type":"message_start","message":{
                         "id":"msg_fixture","type":"message","role":"assistant","model":model,"content":[],
-                        "stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}
+                        "stop_reason":null,"stop_sequence":null,
+                        "usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":1,"cache_read_input_tokens":1}
                     }}),
                     json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
                     delta("hi"),
