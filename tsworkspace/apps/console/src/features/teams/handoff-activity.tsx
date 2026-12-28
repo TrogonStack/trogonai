@@ -74,7 +74,9 @@ function Controls({
   teamId,
   tag,
   onUnauthenticated,
+  onDenied,
 }: {
+  onDenied: () => void;
   onUnauthenticated: () => void;
   entry: HandoffEntry;
   canControl: boolean;
@@ -115,6 +117,7 @@ function Controls({
         onUnauthenticated();
       } else if (code === Code.PermissionDenied) {
         setPending(undefined);
+        onDenied();
         queries.removeQueries({ queryKey: key });
       }
     },
@@ -221,22 +224,24 @@ export function HandoffActivityPanel({
   const client = useMemo(() => activityClient(tag), [tag]);
   const key = activityKey(tag, project, teamId);
   const [expired, setExpired] = useState(false);
+  const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
     retry: false,
-    enabled: !expired,
+    enabled: !expired && !denied,
+    refetchOnWindowFocus: false,
     gcTime: 0,
     networkMode: 'always',
     refetchInterval: (current) => {
-      if (document.visibilityState === 'hidden') return false;
+      if (typeof document === 'undefined' || document.visibilityState === 'hidden') return false;
       if (!authorized(current.state.error)) return false;
       return activityRefresh.intervalMs;
     },
     refetchIntervalInBackground: false,
   });
-  const error = query.error && ConnectError.from(query.error).code;
+  const error = denied ? Code.PermissionDenied : query.error && ConnectError.from(query.error).code;
   useEffect(() => {
     if (error === Code.Unauthenticated) {
       setExpired(true);
@@ -250,26 +255,26 @@ export function HandoffActivityPanel({
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') stop();
-      else void queries.invalidateQueries({ queryKey });
+      else if (!expired && !denied && authorized(query.error)) {
+        setReviewing(true);
+        void queries.invalidateQueries({ queryKey }).finally(() => setReviewing(false));
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
     };
-  }, [tag, project, teamId, queries]);
+  }, [tag, project, teamId, queries, expired, denied, query.error]);
   if (expired || error === Code.Unauthenticated) return null;
-  // Authorization failures must not leave prior handoff metadata on screen.
-  const blocked = !authorized(query.error);
-  const activity = blocked || reviewing ? undefined : query.data;
-  const loading = query.isPending || reviewing;
-  const showError = !!error && (blocked || !activity);
+  const activity = error || reviewing ? undefined : query.data;
+  const loading = (!denied && query.isPending) || reviewing;
   return (
     <Card>
       <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
           <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
-          {!loading && !showError && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
+          {!loading && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
         </CardTitle>
         <Button
           type="button"
@@ -278,6 +283,7 @@ export function HandoffActivityPanel({
           disabled={query.isFetching || reviewing}
           onClick={() => {
             setReviewing(true);
+            setDenied(false);
             void query.refetch().finally(() => setReviewing(false));
           }}
         >
@@ -289,7 +295,7 @@ export function HandoffActivityPanel({
           <p role="status" className="p-4">
             Loading handoff activity…
           </p>
-        ) : showError && error ? (
+        ) : error ? (
           <p role="alert" className="text-danger-ink p-4">
             {failure(error)}
           </p>
@@ -322,6 +328,7 @@ export function HandoffActivityPanel({
                   project={project}
                   teamId={teamId}
                   tag={tag}
+                  onDenied={() => setDenied(true)}
                   onUnauthenticated={() => {
                     setExpired(true);
                     onUnauthenticated();

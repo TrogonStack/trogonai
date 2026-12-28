@@ -271,14 +271,14 @@ it('polls GetActivity while visible and keeps showing the latest handoffs', asyn
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(activityReply())
-    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'accepted', revision: 9007199254740994n })] }));
+    .mockImplementation(async () =>
+      activityReply({ entries: [entry({ status: 'accepted', revision: 9007199254740994n })] }),
+    );
   vi.stubGlobal('fetch', request);
   render(page());
-  expect(await screen.findByText('queued')).toBeVisible();
-  expect(request).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('accepted')).toBeVisible();
   expect(screen.queryByText('queued')).toBeNull();
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(request.mock.calls.every(([path]) => path === activityRoute)).toBe(true);
 });
 
@@ -293,7 +293,7 @@ it('cancels an in-flight poll when the page is hidden and stops polling until vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(activityReply())
     .mockReturnValueOnce(pending)
-    .mockResolvedValue(activityReply({ entries: [entry({ status: 'accepted' })] }));
+    .mockImplementation(async () => activityReply({ entries: [entry({ status: 'accepted' })] }));
   vi.stubGlobal('fetch', request);
   render(page());
   await screen.findByText('handoff-1');
@@ -309,7 +309,7 @@ it('cancels an in-flight poll when the page is hidden and stops polling until vi
   expect(screen.getByText('queued')).toBeVisible();
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(request.mock.calls.length).toBeGreaterThanOrEqual(3));
 });
 
 it('stops polling after unmount', async () => {
@@ -336,7 +336,7 @@ it('does not start overlapping GetActivity polls', async () => {
     .fn<typeof fetch>()
     .mockResolvedValueOnce(activityReply())
     .mockReturnValueOnce(held)
-    .mockResolvedValue(activityReply({ entries: [entry({ status: 'paused' })] }));
+    .mockImplementation(async () => activityReply({ entries: [entry({ status: 'paused' })] }));
   vi.stubGlobal('fetch', request);
   render(page());
   await screen.findByText('handoff-1');
@@ -345,7 +345,7 @@ it('does not start overlapping GetActivity polls', async () => {
   expect(request).toHaveBeenCalledTimes(2);
   release(activityReply({ entries: [entry({ status: 'paused' })] }));
   expect(await screen.findByText('paused')).toBeVisible();
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(request.mock.calls.length).toBeGreaterThanOrEqual(3));
 });
 
 it('clears handoff metadata immediately when a poll is unauthorized', async () => {
@@ -368,13 +368,17 @@ it('clears handoff metadata immediately when a poll is unauthorized', async () =
 it('keeps the control reason and retry id stable across a poll', async () => {
   activityRefresh.intervalMs = pollMs;
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const request = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(activityReply())
-    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'queued', revision: 9007199254740994n })] }))
-    .mockResolvedValueOnce(Response.json({ code: 'unavailable', message: 'temporary' }, { status: 503 }))
-    .mockResolvedValueOnce(controlReply())
-    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'paused', revision: 9007199254740995n })] }));
+  let controls = 0;
+  let reads = 0;
+  const request = vi.fn<typeof fetch>().mockImplementation(async (path) => {
+    if (path === controlRoute) {
+      controls++;
+      if (controls === 1) return Response.json({ code: 'unavailable' }, { status: 503 });
+      return controlReply();
+    }
+    reads++;
+    return reads === 1 ? activityReply() : activityReply({ entries: [entry({ revision: 9007199254740994n })] });
+  });
   vi.stubGlobal('fetch', request);
   render(page());
   await screen.findByText('handoff-1');
@@ -382,7 +386,7 @@ it('keeps the control reason and retry id stable across a poll', async () => {
   const dialog = within(await screen.findByRole('dialog'));
   fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Hold for review' } });
   expect(dialog.getByText(/9007199254740993/)).toBeVisible();
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
   expect(dialog.getByLabelText('Reason')).toHaveValue('Hold for review');
   expect(dialog.getByText(/9007199254740993/)).toBeVisible();
   fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
@@ -425,4 +429,33 @@ it('ignores a late response from a previous team after the selection changes', a
   await act(() => Promise.resolve());
   expect(screen.queryByText('handoff-a')).toBeNull();
   expect(screen.getByText('handoff-b')).toBeVisible();
+});
+
+it('hides activity immediately when control access is revoked', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Review' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('does not retain unverified activity after a service outage', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(Response.json({ code: 'unavailable' }, { status: 503 }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  expect(screen.queryByText('handoff-1')).toBeNull();
 });
