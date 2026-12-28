@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useExternalSession, usePublicAuthConfig } from '@/lib/auth-config';
 
+import { HandoffActivityPanel } from './handoff-activity';
 import { rosterClient, type Roster } from './roster-client';
 
 function Members({ roster }: { roster: Roster }) {
@@ -89,6 +90,7 @@ function Lookup({ tag }: { tag: string }) {
   const [project, setProject] = useState('');
   const [team, setTeam] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const query = useQuery({
     queryKey: ['roster', project, team],
     queryFn: ({ signal }) => getTeam(project, team, signal),
@@ -99,7 +101,7 @@ function Lookup({ tag }: { tag: string }) {
   });
 
   const error = query.error && ConnectError.from(query.error).code;
-  if (error === Code.Unauthenticated) return <SignInNotice />;
+  if (signedOut || error === Code.Unauthenticated) return <SignInNotice />;
   return (
     <>
       <form
@@ -147,7 +149,7 @@ function Lookup({ tag }: { tag: string }) {
           )}
         </Button>
       </form>
-      <div aria-live="polite">
+      <div aria-live="polite" className="flex flex-col gap-6">
         {submitted &&
           (query.isFetching ? (
             <p role="status">Loading team roster…</p>
@@ -156,7 +158,17 @@ function Lookup({ tag }: { tag: string }) {
               {failure(error)}
             </p>
           ) : (
-            query.data && <Members roster={query.data} />
+            query.data && (
+              <>
+                <Members roster={query.data} />
+                <HandoffActivityPanel
+                  project={query.data.project}
+                  teamId={query.data.teamId}
+                  tag={tag}
+                  onUnauthenticated={() => setSignedOut(true)}
+                />
+              </>
+            )
           ))}
       </div>
     </>
@@ -187,7 +199,7 @@ function Connected({ tag, actions }: { tag: string; actions: ReactNode }) {
       <PageHeader
         eyebrow="TrogonAI Console"
         title="Agent teams"
-        description="Enter the project ID and team ID to see which Agents belong to the team."
+        description="Enter the project ID and team ID to see membership and handoff activity."
         actions={actions}
       />
       <Lookup tag={tag} />

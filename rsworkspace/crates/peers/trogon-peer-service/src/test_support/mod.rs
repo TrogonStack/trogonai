@@ -195,7 +195,7 @@ impl CommandAuthorizer<IntakeMessage> for PolicyFixture {
 impl CommandAuthorizer<DisposeMessage> for PolicyFixture {
     fn authorize(&self, p: &CommandPrincipal, c: &DisposeMessage) -> Result<(), AuthorizationDeniedError> {
         match c.disposition() {
-            TerminalDisposition::Expired | TerminalDisposition::Unavailable => {
+            TerminalDisposition::Expired | TerminalDisposition::Unavailable | TerminalDisposition::Cancelled => {
                 self.evidence(p, c.evidence().tenant(), c.evidence().metadata())
             }
         }

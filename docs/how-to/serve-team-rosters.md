@@ -1,7 +1,7 @@
 # Serve Team rosters in the hosted Console
 
 Use this guide to let Project members inspect an existing Team. The hosted
-Console exposes only `GetTeam`. Administrators create teams and change
+Console exposes `GetTeam` by default. Administrators create teams and change
 membership through the [NATS service](../adr/0116-team-membership-and-agent-identity.md#serving-a-roster).
 
 ## Prepare the tenant account
@@ -89,7 +89,7 @@ Set `TROGONAI_TEAMS_UPSTREAM_URL=http://127.0.0.1:8187` on the Console
 server and restart it. Without both settings the server returns 404 for
 the page and the RPC. No membership data goes in the dashboard configuration.
 
-## Verify access and recovery
+## Verify roster access and recovery
 
 1. Sign in as a Project member, open `/teams` and enter the Project and
    Team IDs. Choose **View roster** and record the revision and Agent IDs.
@@ -99,3 +99,181 @@ the page and the RPC. No membership data goes in the dashboard configuration.
    After the projection updates, refresh again. The Console should deny
    access and clear the roster. If storage is unavailable, it should show
    an error without displaying a previous result.
+
+## Enable private assignments
+
+Use one active Team host for a tenant account. Stop the old host before
+starting a replacement. The host serializes operator decisions with batch
+preparation within that process. Keep the host and worker credentials separate.
+
+1. Provision the Checkout Team and add Quinn and Remy by their stable Agent
+   IDs. Give each a dedicated ACP Session with its own prefix, a running
+   agent, and provisioned command, response and client operation streams.
+1. Reserve writes to `TEAM_SESSIONS` for the trusted Session owner. Use the
+   same KV protections as the hierarchy buckets. Keep delete markers and
+   prevent purges or eviction while any corresponding Peer history exists.
+   Issue a new caller ID for each Session.
+1. From the Session owner, open `trogon_team_nats::TeamSessionPublisher`.
+   For an active Ready attempt, call `publish` with its
+   `ManagedReadyPlanIdentity` and `TrustedTeamSessionRuntime`. The owner
+   supplies the tenant, Team, installation, native Session, broker caller
+   and collaboration reference from authenticated runtime state. The
+   admitted plan supplies the other identity fields. Retain the returned
+   revision for `revoke` when the Session ends. Retrying the same active
+   binding returns its current revision. A revoked caller cannot enroll again.
+
+   The publisher writes version 1 JSON under the lowercase hex key
+   `<hex tenant>.<hex caller>`. For Quinn the record looks like this.
+
+   ```json
+   {
+     "version": 1,
+     "tenant_id": "demo",
+     "project_id": "shop",
+     "team_id": "checkout",
+     "agent_id": "quinn",
+     "session_id": "managed-quinn",
+     "agent_revision": 1,
+     "collaboration_ref": "checkout",
+     "installation_id": "installation-quinn",
+     "native_session_id": "session-quinn",
+     "caller_id": "quinn"
+   }
+   ```
+
+   The host checks current membership, placement and Agent lifecycle
+   when reading a binding. A pinned revision does not keep an archived
+   Agent active.
+1. Grant each worker only its own Peer methods on
+   `peer.v1.<caller>.PeerService.<method>` and replies under
+   `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with
+   `PeerPermissions::for_connection`. A running worker also needs its own
+   ACP bridge permissions. Dedicate one prefix and its streams to each
+   Session. The worker subscribes to `<prefix>.v1.session.*.client.>`
+   and publishes `agent.prompt` and `agent.cancel` only for its native
+   Session. Grant response-only replies for agent callbacks. Allow stream
+   info, message lookup and pull consumer operations on that prefix's
+   `CLIENT_OPS` and `RESPONSES` streams, plus acknowledgments on
+   `RESPONSES`. The worker uses its own inbox partition for JetStream
+   replies too. Never grant a worker `_INBOX.>`, access to other Sessions,
+   Team or Peer histories, authority buckets or encrypted storage.
+1. Grant the host access to the Peer event stream, snapshots, vault and
+   operator decisions, and read access to the Session bindings. Inject
+   `TROGONAI_PEER_VAULT_KEY_HEX` from the tenant's secret manager as a random
+   32-byte key encoded in hex. Use the same key after restart. Losing the key
+   makes pending messages unreadable.
+1. Add `--managed-peers` to the Team host command above. Keep the hosted
+   Console upstream unchanged.
+
+The host accepts up to 128 retained Peer histories. Monitor storage and
+history length before enabling long-running workers. Each heartbeat consumes
+one event toward the 4,096-event Peer replay limit. This mode is intended
+for bounded Sessions. An unavailable authority stops delivery.
+
+## Exercise an offline assignment
+
+Run each command in the named Agent's authenticated environment. Set the
+variables from the trusted binding. Use the same installation and native
+Session ID when the Agent reconnects. After a crash, wait for the old
+connector's ten-second lease to expire before starting a replacement.
+
+To find an attached teammate, run the following command from an idle
+Session. Each command enrolls its own connector, so stop any worker using
+that Session first.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  discover --page-size 32
+```
+
+The JSON result includes Peer IDs, Agent labels and availability. Pass
+`next_page_token` as `--page-token` until the token is null, even if an
+intermediate page is empty. A missing row cannot distinguish a detached
+Agent from one outside the caller's scope. Use a previously verified Peer
+ID to contact a detached Agent.
+
+1. As Remy, enroll and detach. Record the returned Peer ID as
+   `REMY_PEER_ID` for Quinn.
+
+   ```sh
+   team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+     --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+     --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" enroll
+   ```
+
+1. As Quinn, send an assignment while Remy is offline. The command reads
+   up to 2,048 UTF-8 bytes from standard input and prints the accepted message
+   ID. Preserve both the request ID and input bytes if the reply is lost.
+
+   ```sh
+   printf '%s' 'Review the payment retry after a timeout' |
+     team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+       --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+       --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+       send --to "$REMY_PEER_ID" --request-id checkout-1
+   ```
+
+1. As a Project administrator, open Checkout in the hosted Console.
+   Choose **Refresh activity**. Match the assignment ID and the pair of
+   Agent IDs. To hold the assignment, choose **Pause**, supply a reason
+   and confirm. A paused assignment stays at its position in the inbox.
+   Choose **Resume** before continuing. **Cancel** ends pending delivery
+   permanently. Once the batch is prepared, these controls are unavailable.
+1. Restart the Team host against the same database. As Remy, run the
+   worker for one turn.
+
+   ```sh
+   team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+     --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+     --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+     run --acp-prefix "$ACP_PREFIX" --max-turns 1
+   ```
+
+1. Refresh activity. Find the reply from Remy with **Reply to** pointing
+   to Quinn's message ID. Only the participants receive the private text.
+   Run the worker as Quinn with Quinn's own Session and prefix to consume
+   the reply. The worker does not automatically answer a reply.
+1. Remove Remy through the Team API. Try the send again with a fresh
+   request ID. The service must refuse the new assignment.
+
+A worker checks for an existing accepted reply before repeating an
+assignment. A crash between an external effect and reply acceptance can
+still repeat that effect. Use idempotent tools and retain approval checks.
+The turn limit applies to one invocation. An acknowledgment records
+delivery to the application. It does not certify that the work succeeded.
+
+
+## Verify the handoff with a local model
+
+The Team host tests use a disposable TLS broker, separate worker credentials
+and two ACP endpoints. By default the endpoints return deterministic text.
+To exercise inference, set `TROGONAI_TEAM_TEST_AGENT` to the absolute path
+of a trusted local executable. The test invokes it directly with an empty
+environment. It receives one role argument and a synthetic UTF-8 prompt on
+standard input. Write one nonempty response of at most 2,048 bytes to
+standard output within 90 seconds. A failed invocation fails the test.
+
+| Argument | Task |
+| --- | --- |
+| `author` | Write Quinn's request for a payment retry review. |
+| `session-remy` | Review the assignment received through ACP. |
+| `session-quinn` | Read the correlated reply and propose a test. |
+
+With Docker available, run from the repository root.
+
+```sh
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+mise exec -- bazel test --config=ci --strategy=TestRunner=local \
+  --test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT \
+  --test_arg=handoff_tests --test_arg=--test-threads=1 \
+  --test_arg=--nocapture --nocache_test_results --test_output=all \
+  //rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test
+```
+
+Check for a completion byte count for each role. The round trip checks the
+exact assignment and reply text, two acknowledgments, and no further
+reply. The recovery scenario replaces the host while Remy is offline.
+These tests use a local Session fixture and a signed Console request.
+Verify external identity and Session provisioning separately in the deployment.

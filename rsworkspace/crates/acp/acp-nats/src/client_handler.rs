@@ -18,6 +18,10 @@ handler_trait! {
     /// its intake loop. They must hand the message off without waiting on the client,
     /// or they stall every later message.
     ClientHandler {
+        /// The stored update consumer has established its starting position.
+        /// Called on each connection. Return immediately to allow delivery.
+        fn update_feed_ready(&self) {}
+
         async fn request_permission(&self, args: RequestPermissionRequest) -> Result<RequestPermissionResponse>;
 
         async fn session_notification(&self, args: SessionNotification) -> Result<()>;

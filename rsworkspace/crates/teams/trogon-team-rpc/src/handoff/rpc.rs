@@ -1,0 +1,181 @@
+mod prepare;
+mod status;
+
+use buffa::Enumeration;
+use grpc_nats_micro::{ServiceErrorCode, ServiceFault};
+use trogon_peer::TrustedPeerOwner;
+use trogon_peer_nats::PeerRpcOperation;
+use trogon_team_service::TeamServiceError as Error;
+use trogonai_proto::{
+    google::rpc::{Code, Status},
+    peers::v1alpha1 as peer,
+};
+
+use super::{
+    Application, Host,
+    directory::{Binding, Directory},
+};
+
+fn fault(error: Error) -> ServiceFault {
+    let (code, message) = match error {
+        Error::Unavailable | Error::InvalidHistory | Error::HistoryLimit => {
+            (Code::UNAVAILABLE, "managed peer authority unavailable")
+        }
+        Error::Conflict => (Code::FAILED_PRECONDITION, "handoff suspended"),
+        _ => (Code::PERMISSION_DENIED, "managed peer operation denied"),
+    };
+    service_fault(code, message)
+}
+
+fn service_fault(code: Code, message: &'static str) -> ServiceFault {
+    ServiceFault::with_code(
+        ServiceErrorCode::new(code.to_i32()).unwrap_or(ServiceErrorCode::INTERNAL),
+        Status {
+            message: message.into(),
+            ..Default::default()
+        },
+    )
+}
+
+impl Host {
+    async fn permit(&self, owner: &TrustedPeerOwner) -> Result<(Binding, Directory, Application), ServiceFault> {
+        let binding = self.binding(owner).await.map_err(fault)?;
+        let directory = self.directory(Some(&binding.team)).await.map_err(fault)?;
+        if directory
+            .target(binding.identity.peer_id().as_str())
+            .map(|member| &member.binding)
+            != Some(&binding)
+        {
+            return Err(fault(Error::Denied));
+        }
+        let policy = directory.policy(&binding).map_err(fault)?;
+        Ok((binding, directory, self.application(policy)))
+    }
+
+    // Lease and acknowledgment commands touch only the caller's stream.
+    // Do not replay every Team history on every heartbeat.
+    async fn local_application(&self, owner: &TrustedPeerOwner) -> Result<Application, ServiceFault> {
+        let binding = self.binding(owner).await.map_err(fault)?;
+        let history = self
+            .store
+            .history(binding.identity.peer_id())
+            .await
+            .map_err(|_| fault(Error::Unavailable))?;
+        let facts = history.enrollment().ok_or_else(|| fault(Error::Denied))?;
+        if facts.identity() != &binding.identity || facts.collaboration() != &binding.collaboration {
+            return Err(fault(Error::Denied));
+        }
+        let policy = Directory(Vec::new()).policy(&binding).map_err(fault)?;
+        Ok(self.application(policy))
+    }
+
+    async fn active(&self, team: &str, id: &str) -> Result<(), ServiceFault> {
+        let state = self
+            .controls
+            .read(&self.project.value, team, id)
+            .await
+            .map_err(|_| fault(Error::Unavailable))?;
+        if state.status != "active" {
+            return Err(fault(Error::Conflict));
+        }
+        Ok(())
+    }
+}
+
+macro_rules! local_operation {
+    ($request:ident, $response:ident) => {
+        impl PeerRpcOperation<peer::$request> for Host {
+            type Response = peer::$response;
+
+            async fn execute(
+                &self,
+                owner: &TrustedPeerOwner,
+                request: peer::$request,
+            ) -> Result<Self::Response, ServiceFault> {
+                self.local_application(owner).await?.execute(owner, request).await
+            }
+        }
+    };
+}
+
+impl PeerRpcOperation<peer::EnrollRequest> for Host {
+    type Response = peer::EnrollResponse;
+
+    async fn execute(
+        &self,
+        owner: &TrustedPeerOwner,
+        mut request: peer::EnrollRequest,
+    ) -> Result<Self::Response, ServiceFault> {
+        // A new enrollment must never put the next directory read over its bound.
+        let _gate = self.preparation.write().await;
+        let binding = self.binding(owner).await.map_err(fault)?;
+        if request.installation_id.as_deref() != Some(binding.identity.installation().as_str())
+            || request.native_session_id.as_deref() != Some(binding.identity.native_session().as_str())
+            || request.collaboration_ref.as_deref() != Some(binding.collaboration.as_str())
+        {
+            return Err(fault(Error::Denied));
+        }
+        let ids = self
+            .store
+            .enrolled(super::constants::PEER_LIMIT)
+            .await
+            .map_err(|_| fault(Error::Unavailable))?;
+        if ids.len() == super::constants::PEER_LIMIT && !ids.contains(binding.identity.peer_id()) {
+            return Err(fault(Error::HistoryLimit));
+        }
+        // The authenticated Session owns the display label for managed Agents.
+        request.display_name = Some(binding.agent.clone());
+        let policy = Directory(Vec::new()).policy(&binding).map_err(fault)?;
+        self.application(policy).execute(owner, request).await
+    }
+}
+local_operation!(HeartbeatRequest, HeartbeatResponse);
+local_operation!(DetachRequest, DetachResponse);
+impl PeerRpcOperation<peer::RosterRequest> for Host {
+    type Response = peer::RosterResponse;
+    async fn execute(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: peer::RosterRequest,
+    ) -> Result<Self::Response, ServiceFault> {
+        let (_, _, application) = self.permit(owner).await?;
+        application.execute(owner, request).await
+    }
+}
+local_operation!(AcknowledgeBatchRequest, AcknowledgeBatchResponse);
+
+impl PeerRpcOperation<peer::SendRequest> for Host {
+    type Response = peer::SendResponse;
+
+    async fn execute(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: peer::SendRequest,
+    ) -> Result<Self::Response, ServiceFault> {
+        let (binding, directory, application) = self.permit(owner).await?;
+        if let Some(id) = request
+            .idempotency_key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("managed-reply-"))
+            && request.reply_to_message_id.as_deref() != Some(id)
+        {
+            return Err(fault(Error::Denied));
+        }
+        if let Some(parent) = request.reply_to_message_id.as_deref() {
+            let member = directory
+                .target(binding.identity.peer_id().as_str())
+                .ok_or_else(|| fault(Error::Denied))?;
+            let matching = member.history.state().inbox.iter().any(|entry| {
+                entry.message.message_id.as_deref() == Some(parent)
+                    && entry.message.sender_peer_id == request.recipient_peer_id
+                    && entry.message.recipient_peer_id.as_deref() == Some(member.id().as_str())
+                    && entry.disposition.batch_id.is_some()
+            });
+            if !matching {
+                return Err(fault(Error::Denied));
+            }
+            self.active(&binding.team, parent).await?;
+        }
+        application.execute(owner, request).await
+    }
+}

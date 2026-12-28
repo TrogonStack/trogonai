@@ -10,6 +10,7 @@ pub enum PreparationOutcome {
     PREPARATION_OUTCOME_BATCH_PREPARED = 1i32,
     PREPARATION_OUTCOME_EXPIRED = 2i32,
     PREPARATION_OUTCOME_UNAVAILABLE = 3i32,
+    PREPARATION_OUTCOME_CANCELLED = 4i32,
 }
 impl PreparationOutcome {
     ///Idiomatic alias for [`Self::PREPARATION_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -24,6 +25,9 @@ impl PreparationOutcome {
     ///Idiomatic alias for [`Self::PREPARATION_OUTCOME_UNAVAILABLE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Unavailable: Self = Self::PREPARATION_OUTCOME_UNAVAILABLE;
+    ///Idiomatic alias for [`Self::PREPARATION_OUTCOME_CANCELLED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Cancelled: Self = Self::PREPARATION_OUTCOME_CANCELLED;
 }
 impl ::core::default::Default for PreparationOutcome {
     fn default() -> Self {
@@ -127,6 +131,7 @@ impl ::buffa::Enumeration for PreparationOutcome {
             }
             2i32 => ::core::option::Option::Some(Self::PREPARATION_OUTCOME_EXPIRED),
             3i32 => ::core::option::Option::Some(Self::PREPARATION_OUTCOME_UNAVAILABLE),
+            4i32 => ::core::option::Option::Some(Self::PREPARATION_OUTCOME_CANCELLED),
             _ => ::core::option::Option::None,
         }
     }
@@ -141,6 +146,7 @@ impl ::buffa::Enumeration for PreparationOutcome {
             }
             Self::PREPARATION_OUTCOME_EXPIRED => "PREPARATION_OUTCOME_EXPIRED",
             Self::PREPARATION_OUTCOME_UNAVAILABLE => "PREPARATION_OUTCOME_UNAVAILABLE",
+            Self::PREPARATION_OUTCOME_CANCELLED => "PREPARATION_OUTCOME_CANCELLED",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -157,6 +163,9 @@ impl ::buffa::Enumeration for PreparationOutcome {
             "PREPARATION_OUTCOME_UNAVAILABLE" => {
                 ::core::option::Option::Some(Self::PREPARATION_OUTCOME_UNAVAILABLE)
             }
+            "PREPARATION_OUTCOME_CANCELLED" => {
+                ::core::option::Option::Some(Self::PREPARATION_OUTCOME_CANCELLED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -166,6 +175,7 @@ impl ::buffa::Enumeration for PreparationOutcome {
             Self::PREPARATION_OUTCOME_BATCH_PREPARED,
             Self::PREPARATION_OUTCOME_EXPIRED,
             Self::PREPARATION_OUTCOME_UNAVAILABLE,
+            Self::PREPARATION_OUTCOME_CANCELLED,
         ]
     }
 }

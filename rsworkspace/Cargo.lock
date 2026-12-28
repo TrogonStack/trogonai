@@ -13628,13 +13628,16 @@ name = "trogon-peer-nats"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "aws-lc-rs",
  "buffa",
  "buffa-types",
+ "bytes",
  "futures",
  "grpc-nats-micro",
  "nkeys",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -13648,6 +13651,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -13659,6 +13663,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "trogon-decider",
  "trogon-decider-runtime",
  "trogon-peer",
  "trogon-peer-context",
@@ -16059,6 +16064,8 @@ dependencies = [
  "async-nats",
  "buffa",
  "hex",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "trogon-decider-nats",
@@ -16069,6 +16076,7 @@ dependencies = [
  "trogon-team",
  "trogon-team-service",
  "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]
@@ -16076,27 +16084,38 @@ name = "trogon-team-rpc"
 version = "0.1.0"
 dependencies = [
  "a2a-auth-callout",
+ "acp-nats",
+ "agent-client-protocol",
  "anyhow",
  "async-nats",
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "buffa",
+ "chrono",
  "clap",
  "futures",
  "grpc-nats-micro",
+ "hex",
  "jsonwebtoken 11.1.0",
  "nkeys",
+ "opentelemetry",
  "rand_core 0.6.4",
  "rsa",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "tracing",
  "trogon-dashboard-auth",
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-identity-types",
  "trogon-nats",
+ "trogon-peer",
+ "trogon-peer-context",
+ "trogon-peer-nats",
+ "trogon-peer-service",
  "trogon-project-membership-domain",
  "trogon-session-plan",
  "trogon-std",
@@ -16104,6 +16123,8 @@ dependencies = [
  "trogon-team-nats",
  "trogon-team-service",
  "trogonai-proto",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

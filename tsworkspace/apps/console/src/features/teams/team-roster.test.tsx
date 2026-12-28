@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { teams } from '@trogonai/proto';
+import { teamCollaboration, teams } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSessionTag } from '@/components/console-session';
@@ -12,6 +12,7 @@ import TeamRoster from './team-roster';
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
 const route = window.location.origin + '/trogonai.teams.v1alpha1.TeamService/GetTeam';
+const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
 
 function reply({
   id = teamId,
@@ -31,6 +32,21 @@ function reply({
     }),
   );
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
+
+function activityReply() {
+  const body = toBinary(
+    teamCollaboration.GetActivityResponseSchema,
+    create(teamCollaboration.GetActivityResponseSchema, { entries: [], canControl: false }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
+
+function fetchRoster(request: ReturnType<typeof vi.fn<typeof fetch>>) {
+  return vi.fn<typeof fetch>(async (path, init) => {
+    if (path === activityRoute) return activityReply();
+    return request(path, init);
+  });
 }
 
 function page(tag?: string) {
@@ -56,20 +72,22 @@ function submit(team = teamId) {
 afterEach(() => vi.unstubAllGlobals());
 
 it('sends only the selected IDs over session-bound Connect and preserves the exact revision', async () => {
-  const request = vi
+  const upstream = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(reply())
     .mockResolvedValueOnce(reply({ members: [], revision: 9007199254740994n }));
+  const request = fetchRoster(upstream);
   vi.stubGlobal('fetch', request);
   render(page('current'));
   expect(screen.getByRole('button', { name: 'View roster' })).toBeDisabled();
-  expect(request).not.toHaveBeenCalled();
+  expect(upstream).not.toHaveBeenCalled();
   submit();
   const list = await screen.findByRole('list', { name: 'Team members' });
   expect(within(list).getByText('agent:sol')).toBeVisible();
   expect(screen.getByText('Revision 9007199254740993')).toBeVisible();
   expect(screen.getByText('tenant-4')).toBeVisible();
-  expect(request).toHaveBeenCalledExactlyOnceWith(
+  expect(await screen.findByText('No handoff activity for this team.')).toBeVisible();
+  expect(upstream).toHaveBeenCalledExactlyOnceWith(
     route,
     expect.objectContaining({
       method: 'POST',
@@ -79,7 +97,7 @@ it('sends only the selected IDs over session-bound Connect and preserves the exa
       redirect: 'error',
     }),
   );
-  const init = request.mock.calls[0][1]!;
+  const init = upstream.mock.calls[0][1]!;
   const headers = new Headers(init.headers);
   expect(headers.get('content-type')).toBe('application/proto');
   expect(headers.get('connect-protocol-version')).toBe('1');
@@ -109,7 +127,8 @@ it.each([
       headers: status === 409 ? { 'TrogonAI-Session': 'mismatch' } : {},
     },
   );
-  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(reply()).mockResolvedValueOnce(denial);
+  const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(reply()).mockResolvedValueOnce(denial);
+  const request = fetchRoster(upstream);
   vi.stubGlobal('fetch', request);
   render(page('current'));
   submit();
@@ -119,7 +138,7 @@ it.each([
   expect(screen.queryByText('agent:sol')).toBeNull();
   expect(screen.queryByText(/internal details|Design preview/)).toBeNull();
   if (status === 409 || status === 401) expect(screen.queryByRole('textbox')).toBeNull();
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(upstream.mock.calls.filter(([path]) => path === route)).toHaveLength(2);
 });
 
 it.each([
@@ -130,7 +149,7 @@ it.each([
   { members: ['agent:sol', 'agent:sol'] },
   { members: [''] },
 ])('rejects an invalid roster %o', async (invalid) => {
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(reply(invalid)));
+  vi.stubGlobal('fetch', fetchRoster(vi.fn<typeof fetch>().mockResolvedValueOnce(reply(invalid))));
   render(page('current'));
   submit();
   expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
@@ -142,24 +161,25 @@ it('cancels obsolete reads on ID changes and forgets the roster on session repla
   const delayed = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const request = vi
+  const upstream = vi
     .fn<typeof fetch>()
     .mockReturnValueOnce(delayed)
     .mockResolvedValueOnce(reply({ id: 'shipping', members: ['agent:ada'] }));
+  const request = fetchRoster(upstream);
   vi.stubGlobal('fetch', request);
   const view = render(page('first'));
   submit();
-  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  await waitFor(() => expect(upstream).toHaveBeenCalledOnce());
   submit('shipping');
   expect(await screen.findByText('agent:ada')).toBeVisible();
-  expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(upstream.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => finish(reply()));
   expect(screen.queryByText('agent:sol')).toBeNull();
   expect(screen.getByText('agent:ada')).toBeVisible();
   view.rerender(page('next'));
   expect(screen.queryByText('agent:ada')).toBeNull();
   expect(screen.getByLabelText('Team ID')).toHaveValue('');
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(upstream).toHaveBeenCalledTimes(2);
 });
 
 it('checks proxy identity and module access before loading a roster', async () => {
@@ -169,6 +189,7 @@ it('checks proxy identity and module access before loading a roster', async () =
     if (path === '/auth/session') return Response.json(identity);
     if (path === '/api/capabilities') return Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['teams'] } });
     if (path === route) return reply();
+    if (path === activityRoute) return activityReply();
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal('fetch', request);

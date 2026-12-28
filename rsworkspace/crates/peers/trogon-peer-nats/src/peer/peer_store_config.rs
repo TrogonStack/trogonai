@@ -41,6 +41,8 @@ impl PeerStoreConfig {
             max_age: std::time::Duration::ZERO,
             max_messages: -1,
             max_messages_per_subject: -1,
+            deny_delete: true,
+            deny_purge: true,
             allow_atomic_publish: true,
             ..Default::default()
         }

@@ -13,9 +13,11 @@ pub async fn open_store(
     let required_stream = config.stream_config();
     let events = ensure_stream(&context, required_stream.clone()).await?;
     validate_event_stream(&required_stream, &events.cached_info().config)?;
+    super::profile::validate_history(&required_stream, &events.cached_info().config)?;
     let required_snapshots = config.snapshot_config();
     let snapshots = ensure_bucket(&context, required_snapshots.clone()).await?;
     validate_snapshots(&required_snapshots, &snapshots.stream.cached_info().config)?;
+    super::profile::validate_snapshots(&required_snapshots, &snapshots.stream.cached_info().config)?;
     let resolver = PeerSubjectResolver::new(config.tenant().clone())?;
     Ok(JetStreamStore::builder(context, events, snapshots).with_subject_resolver(resolver))
 }

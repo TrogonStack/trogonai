@@ -1,0 +1,18 @@
+use std::num::NonZeroU64;
+use uuid::Uuid;
+pub(crate) const PAUSE: &str = "pause";
+pub(crate) const RESUME: &str = "resume";
+pub(crate) const CANCEL: &str = "cancel";
+
+pub(crate) const ACTIVE: &str = "active";
+pub(crate) const PAUSED: &str = "paused";
+pub(crate) const CANCELLED: &str = "cancelled";
+
+pub(super) const LIMIT: NonZeroU64 = NonZeroU64::MIN.saturating_add(4095);
+
+/// Namespace for deriving stable command ids from operator `request_id` values.
+pub(super) const COMMAND_NAMESPACE: Uuid = Uuid::from_bytes([
+    0x11, 0x8e, 0x4c, 0x2a, 0x9f, 0x70, 0x5b, 0x1d, 0x8c, 0x3e, 0x7a, 0x91, 0x02, 0x64, 0xdf, 0xb5,
+]);
+
+pub(crate) const EVENT_TYPE: &str = "trogon.teams.handoff_control.v1.Decision";

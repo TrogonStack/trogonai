@@ -4,6 +4,7 @@ inputs:
   - directory: ../../../proto
     paths:
       - ../../../proto/trogonai/board/v1alpha1
+      - ../../../proto/trogonai/teams/v1alpha1/team_collaboration_service.proto
       - ../../../proto/trogonai/teams/v1alpha1/team_service.proto
       - ../../../proto/trogonai/workflow_management/v1alpha1
       - ../../../proto/trogonai/agent_vault/service

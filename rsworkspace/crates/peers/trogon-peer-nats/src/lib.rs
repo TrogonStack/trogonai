@@ -57,5 +57,8 @@ mod telemetry;
 pub use rpc_serve_error::PeerRpcServeError;
 pub use rpc_server::serve_peer_rpc;
 
+mod vault;
+pub use vault::{PeerVault, PeerVaultError};
+
 #[cfg(feature = "test-support")]
 pub mod test_support;

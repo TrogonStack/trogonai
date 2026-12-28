@@ -19,13 +19,13 @@ progress:
     note: The peer service supports enrollment, heartbeats, durable sends, inbox batches and acknowledgments.
   - name: Waking an idle agent
     status: in_progress
-    note: The harness can signal pending context. A benchmark client starts the next turn in the recorded example.
+    note: The managed worker polls an attached inbox and prompts a dedicated ACP Session. Other connectors may wait for the next user prompt.
   - name: Shared channels and role assignments
     status: designed
     note: The walkthrough illustrates proposed access rules, review collection and claim recovery.
   - name: Team dashboard
     status: in_progress
-    note: Project members can read a live roster in the hosted Console. Membership edits use the NATS API. The local preview simulates messages and claims.
+    note: Project members can read a live roster. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
 ---
 
 <script setup>
@@ -114,6 +114,15 @@ hides the previous result.
 
 The roster records membership. It does not tell you which Agents are
 online or which Sessions can accept work.
+
+### Follow a private assignment
+
+With [managed delivery enabled](../how-to/serve-team-rosters.md#enable-private-assignments),
+a Project administrator can choose **Refresh activity**. Match Remy’s
+**Reply to** ID to Quinn’s original assignment. The Console shows Agent
+IDs, delivery stages and timestamps. Private text stays with the participants.
+Before preparation, choose **Pause**, **Resume** or **Cancel** and record the
+reason for the decision.
 
 ### Try the Checkout preview
 

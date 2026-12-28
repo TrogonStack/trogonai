@@ -8,5 +8,6 @@ pub enum PeerOperation {
     Acknowledge,
     Roster,
     Reconcile,
+    Cancel,
     ReadPeer,
 }

@@ -1,0 +1,101 @@
+mod activity;
+mod constants;
+mod directory;
+mod rpc;
+mod runtime;
+mod scheduler;
+
+use std::{num::NonZeroU32, sync::Arc};
+
+use async_nats::jetstream;
+use trogon_peer_nats::{
+    PeerAccount, PeerRpcApplication, PeerTenant, PeerVault,
+    peer::{PeerJetStreamStore, PeerStorageBudget, PeerStoreConfig},
+    serve_peer_rpc,
+};
+use trogon_peer_service::{ManagedPeerPolicy, PeerApplication, PeerService};
+use trogon_session_plan::AgentRevisionHistoryConfig;
+use trogon_team_nats::{HandoffControls, LiveTeamHierarchy, ManagedTeamAccess, ProjectTeamPolicy};
+use trogonai_proto::teams::{ProjectId, TenantId};
+
+use runtime::Runtime;
+pub(crate) use runtime::vault_key;
+
+type Application = PeerRpcApplication<
+    PeerJetStreamStore,
+    ManagedPeerPolicy,
+    Runtime,
+    PeerVault,
+    PeerVault,
+    Runtime,
+    ManagedPeerPolicy,
+>;
+
+pub(crate) struct Host {
+    tenant: PeerTenant,
+    project: ProjectId,
+    store: PeerJetStreamStore,
+    access: ManagedTeamAccess,
+    vault: PeerVault,
+    controls: HandoffControls,
+    // One active host per tenant. Serialize operator decisions with the
+    // check and append of each preparation. Authority lives in JetStream.
+    preparation: tokio::sync::RwLock<()>,
+    administrators: ProjectTeamPolicy<LiveTeamHierarchy>,
+}
+
+impl Host {
+    pub(crate) async fn open(
+        js: jetstream::Context,
+        tenant: TenantId,
+        project: ProjectId,
+        registry: AgentRevisionHistoryConfig,
+        capacity: NonZeroU32,
+        key: [u8; 32],
+    ) -> anyhow::Result<Self> {
+        let account = PeerTenant::new(&tenant.value)?;
+        let config = PeerStoreConfig::new(account.clone(), PeerStorageBudget::new(u64::from(capacity.get()))?);
+        let store = PeerJetStreamStore::open(js.clone(), &config).await?;
+        let hierarchy = LiveTeamHierarchy::open(&js, tenant.clone(), project.clone()).await?;
+        let administrators = ProjectTeamPolicy::open(tenant.clone(), &js, hierarchy).await?;
+        let access = ManagedTeamAccess::open(js.clone(), tenant.clone(), project.clone(), registry, capacity).await?;
+        let vault = PeerVault::open(js.clone(), &tenant.value, key, capacity).await?;
+        let controls = HandoffControls::open(js, &tenant.value, capacity).await?;
+        Ok(Self {
+            tenant: account,
+            project,
+            store,
+            access,
+            vault,
+            controls,
+            preparation: tokio::sync::RwLock::new(()),
+            administrators,
+        })
+    }
+
+    pub(crate) async fn register(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+    ) -> anyhow::Result<async_nats::service::Service> {
+        let account = PeerAccount::TenantAccount {
+            tenant: self.tenant.clone(),
+        };
+        Ok(serve_peer_rpc(client, account, self.clone()).await?)
+    }
+
+    fn application(&self, policy: ManagedPeerPolicy) -> Application {
+        PeerRpcApplication::new(
+            PeerService::new(self.store.clone(), policy.clone(), Runtime),
+            PeerApplication::new(
+                self.store.clone(),
+                policy.clone(),
+                Runtime,
+                self.vault.clone(),
+                self.vault.clone(),
+                Runtime,
+                policy,
+            )
+            .single_message_batches(),
+        )
+    }
+}

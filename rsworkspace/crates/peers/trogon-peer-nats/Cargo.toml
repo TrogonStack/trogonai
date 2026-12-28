@@ -5,15 +5,18 @@ edition = "2024"
 license = "Apache-2.0"
 
 [features]
-test-support = ["dep:serde_json", "dep:nkeys", "dep:tempfile", "dep:futures", "trogon-nats/test-support", "trogon-peer-service/test-support"]
+test-support = ["dep:serde_json", "dep:nkeys", "dep:tempfile", "trogon-nats/test-support", "trogon-peer-service/test-support"]
 
 [lints]
 workspace = true
 
 [dependencies]
+aws-lc-rs = { workspace = true }
 buffa = { workspace = true }
+bytes = { workspace = true }
 serde = { workspace = true }
 grpc-nats-micro = { workspace = true }
+sha2 = { workspace = true }
 trogon-peer-service = { path = "../trogon-peer-service" }
 trogon-decider-runtime = { workspace = true }
 trogonai-proto = { workspace = true, features = ["peers"] }
@@ -21,14 +24,16 @@ async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
+futures = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats" }
 trogon-peer = { path = "../trogon-peer" }
+uuid = { workspace = true }
+zeroize = { workspace = true }
 
 serde_json = { workspace = true, optional = true }
 nkeys = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 trogon-std = { workspace = true, features = ["test-support"] }

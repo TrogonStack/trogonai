@@ -155,6 +155,9 @@ where
             Some(proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE) => {
                 proto::MessageStatus::MESSAGE_STATUS_UNAVAILABLE
             }
+            Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => {
+                proto::MessageStatus::MESSAGE_STATUS_CANCELLED
+            }
             _ if target
                 .inbox
                 .iter()

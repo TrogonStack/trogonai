@@ -35,6 +35,7 @@ pub trait ScopedTeamStore: StreamRead<TeamStreamId> + StreamAppend<TeamStreamId>
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TeamOperation<'a> {
     Create,
+    ManageHandoffs,
     Get,
     Add(&'a AgentId),
     Remove(&'a AgentId),

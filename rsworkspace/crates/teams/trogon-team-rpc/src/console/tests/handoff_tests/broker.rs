@@ -1,0 +1,116 @@
+use anyhow::Result;
+use nkeys::KeyPair;
+use serde_json::json;
+use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
+use trogon_peer_nats::{
+    PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
+    PeerRequesterConfig, PeerRpcClient, PeerTenant,
+};
+
+pub(super) struct Broker {
+    server: TlsTestServer,
+    service: KeyPair,
+    agents: [(String, KeyPair); 2],
+}
+
+fn account() -> Result<PeerAccount> {
+    Ok(PeerAccount::TenantAccount {
+        tenant: PeerTenant::new("demo")?,
+    })
+}
+
+impl Broker {
+    pub async fn start() -> Result<Self> {
+        let service = KeyPair::new_user();
+        let agents = [
+            ("quinn".to_owned(), KeyPair::new_user()),
+            ("remy".to_owned(), KeyPair::new_user()),
+        ];
+        let mut users = vec![json!({"nkey": service.public_key(), "permissions":{"publish":[">"], "subscribe":[">"]}})];
+        for (caller, key) in &agents {
+            let principal = PeerPrincipal::new(PeerTenant::new("demo")?, PeerCaller::new(caller)?);
+            let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
+            let mut publish = grants.publish_allow().to_vec();
+            let mut subscribe = grants.subscribe_allow().to_vec();
+            let prefix = if caller == "remy" {
+                "checkout_reviewer"
+            } else {
+                "checkout_lead"
+            };
+            let stream_prefix = prefix.to_ascii_uppercase();
+            publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
+            publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
+            subscribe.push(format!("{prefix}.v1.session.*.client.>"));
+            for method in ["prompt", "cancel"] {
+                publish.push(format!("{prefix}.v1.session.session-{caller}.agent.{method}"));
+            }
+            for kind in ["CLIENT_OPS", "RESPONSES"] {
+                let stream = format!("{stream_prefix}_{kind}");
+                publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
+                publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
+                for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
+                    publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
+                }
+            }
+            users.push(json!({"nkey":key.public_key(), "permissions":{
+                "publish":publish, "subscribe":subscribe
+            }}));
+        }
+        let configuration = format!(
+            "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {}}}",
+            serde_json::to_string(&users)?
+        );
+        let server = TlsTestServer::start_with_configuration(&configuration).await;
+        Ok(Self {
+            server,
+            service,
+            agents,
+        })
+    }
+    async fn connect(&self, key: &KeyPair) -> Result<async_nats::Client> {
+        let seed = NKeySeed::parse(&key.seed()?).ok_or_else(|| anyhow::anyhow!("invalid credential"))?;
+        let options = self
+            .server
+            .connect_options(NatsAuth::NKey(seed))
+            .await
+            .map_err(|_| anyhow::anyhow!("TLS setup failed"))?;
+        let options = if let Some((caller, _)) = self
+            .agents
+            .iter()
+            .find(|(_, agent)| agent.public_key() == key.public_key())
+        {
+            options.custom_inbox_prefix(format!("_INBOX.demo.{caller}.conn"))
+        } else {
+            options
+        };
+        let client = options.connect(self.server.address()).await?;
+        assert!(client.server_info().tls_required);
+        Ok(client)
+    }
+    pub async fn lead(&self) -> Result<async_nats::Client> {
+        self.connect(&self.agents[0].1).await
+    }
+    pub async fn reviewer(&self) -> Result<async_nats::Client> {
+        self.connect(&self.agents[1].1).await
+    }
+    pub async fn service(&self) -> Result<async_nats::Client> {
+        self.connect(&self.service).await
+    }
+    pub async fn rpc(&self, caller: &str) -> Result<PeerRpcClient> {
+        let (_, key) = self
+            .agents
+            .iter()
+            .find(|(name, _)| name == caller)
+            .ok_or_else(|| anyhow::anyhow!("unknown peer"))?;
+        let config = PeerRequesterConfig::new(
+            account()?,
+            PeerCaller::new(caller)?,
+            PeerConnectionId::new("conn")?,
+            PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
+        );
+        Ok(PeerRpcClient::new(
+            PeerRequester::new(self.connect(key).await?, config),
+            grpc_nats_micro::ContentType::Protobuf,
+        ))
+    }
+}

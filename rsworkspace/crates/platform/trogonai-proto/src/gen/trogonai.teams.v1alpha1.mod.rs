@@ -2,6 +2,7 @@
 
 include!("trogonai.teams.v1alpha1.identity.rs");
 include!("trogonai.teams.v1alpha1.events.rs");
+include!("trogonai.teams.v1alpha1.team_collaboration_service.rs");
 include!("trogonai.teams.v1alpha1.team_service.rs");
 #[allow(
     non_camel_case_types,
@@ -30,6 +31,11 @@ pub mod __buffa {
         reg.register_json_any(super::__TEAM_CREATED_JSON_ANY);
         reg.register_json_any(super::__MEMBER_ADDED_JSON_ANY);
         reg.register_json_any(super::__MEMBER_REMOVED_JSON_ANY);
+        reg.register_json_any(super::__GET_ACTIVITY_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_ACTIVITY_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__HANDOFF_ACTIVITY_JSON_ANY);
+        reg.register_json_any(super::__CONTROL_HANDOFF_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CONTROL_HANDOFF_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TEAM_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_RESPONSE_JSON_ANY);

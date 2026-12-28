@@ -110,6 +110,8 @@ fn peer_stream_configuration_rejects_writes_instead_of_evicting_history() {
     assert_eq!(stream.max_age, Duration::ZERO);
     assert_eq!(stream.max_messages, -1);
     assert_eq!(stream.max_messages_per_subject, -1);
+    assert!(stream.deny_delete);
+    assert!(stream.deny_purge);
     assert!(stream.allow_atomic_publish);
     assert_eq!(config.snapshot_config().bucket, "PEER_SNAPSHOTS_tenant_alpha");
 }
@@ -418,3 +420,5 @@ async fn opening_an_evicting_stream_fails_without_reconfiguring_it() {
     let existing = js.get_stream(config.stream_name()).await.expect("read existing stream");
     assert_eq!(existing.cached_info().config.discard, DiscardPolicy::Old);
 }
+
+mod history_tests;

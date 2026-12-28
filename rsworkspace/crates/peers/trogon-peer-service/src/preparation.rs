@@ -20,7 +20,7 @@ use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
 use trogon_peer::PeerState;
 use trogon_peer::{BatchId, MessageError, MessageId, PeerId, PrepareBatch, TrustedBatchPlan, TrustedPeerOwner};
-use trogon_peer_context::{MAX_MESSAGES, PeerContext, PeerContextError};
+use trogon_peer_context::{PeerContext, PeerContextError};
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
@@ -82,7 +82,7 @@ where
             let mut messages = Vec::new();
             let mut selected: Vec<MessageId> = Vec::new();
             let mut frame = None;
-            for record in eligible.into_iter().take(MAX_MESSAGES) {
+            for record in eligible.into_iter().take(self.batch_size) {
                 let metadata = record.metadata();
                 let content = binding(owner, record.content());
                 let Some(text) = self.content.open(&scope, &content).await? else {

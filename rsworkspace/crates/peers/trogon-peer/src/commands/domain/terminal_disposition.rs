@@ -2,4 +2,5 @@
 pub enum TerminalDisposition {
     Expired,
     Unavailable,
+    Cancelled,
 }

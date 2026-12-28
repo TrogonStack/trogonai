@@ -6,9 +6,15 @@
 //! Bind each instance to one tenant. Only the delivered subject identifies
 //! the caller, and replies cannot be redirected to another principal.
 
+mod acp_turn;
 mod admission;
+mod connection;
+mod connector;
 mod constants;
 mod fault;
 mod server;
 
+pub use acp_turn::AcpTurn;
+pub use connection::{authenticated_client, authenticated_worker};
+pub use connector::run_attached;
 pub use server::{TeamRpcServeError, serve_team_rpc};
