@@ -1,3 +1,11 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        function_local_use,
+        reason = "These imports are scoped to interruption branches in the protocol fixture."
+    )
+)]
+
 use super::*;
 
 fn reconciled(steps: usize) -> Value {

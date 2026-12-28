@@ -22,8 +22,7 @@ use axum::{
 };
 use serde::Deserialize;
 use trogon_dashboard_auth::{
-    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
-    proxy::TrustedProxy,
+    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH, proxy::TrustedProxy,
 };
 use trogon_nats::NatsConfig;
 use trogon_oidc::{AuthConfig, BrowserAuth, ClaimPolicy};

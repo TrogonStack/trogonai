@@ -1,11 +1,18 @@
 //! Tool images for Messages proxies that discard images nested in tool results.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The Messages translation preserves a dynamic provider payload."
+    )
+)]
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use trogonai_harness_host::http::{HttpError, HttpRequest};
 
 // Reserve 64 KiB for translation under the gateway's 1 MiB request limit.
-const MAX_PICTURE_BODY_BYTES: usize = 960 * 1024;
+mod constants;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,7 +116,7 @@ fn place_pictures(payload: &mut Value, pictures: Vec<Picture>) -> Result<(), Htt
             + encoded(&label)?.len()
             + encoded(&picture.image)?.len()
             + 2;
-        if next <= MAX_PICTURE_BODY_BYTES {
+        if next <= constants::MAX_PICTURE_BODY_BYTES {
             bytes = next;
             *slot = pointer;
             accepted.push((picture.message, label, picture.image));

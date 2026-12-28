@@ -1,5 +1,12 @@
 //! Host-controlled turns through the real process and a scripted loopback provider.
 #![allow(clippy::expect_used, clippy::panic)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        test_module_naming,
+        reason = "The hosted ACP suite keeps each protocol area in its own named fixture module."
+    )
+)]
 
 use std::path::Path;
 use std::process::Command;

@@ -1,4 +1,8 @@
 //! Non-streaming Responses for a hosted proxy. Validate the full batch before announcing a tool.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "Responses events preserve a dynamic upstream envelope.")
+)]
 
 use std::collections::HashSet;
 
@@ -7,7 +11,7 @@ use serde_json::{Value, json};
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseCompletion};
 
 // Leave room for event framing inside the Responses reducer's 32 MiB event limit.
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+mod constants;
 
 pub(super) async fn send<T: HttpTransport>(
     inner: &T,
@@ -36,7 +40,7 @@ pub(super) async fn send<T: HttpTransport>(
             HttpError::Cancelled | HttpError::Timeout | HttpError::StreamStalled => error,
             _ => unknown(),
         })?;
-        if chunk.len() > MAX_BODY_BYTES - body.len() {
+        if chunk.len() > constants::MAX_BODY_BYTES - body.len() {
             return Err(unknown());
         }
         body.extend_from_slice(&chunk);

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 
-use super::*;
+use super::{constants::MAX_PICTURE_BODY_BYTES, *};
 
 fn image(data: &str) -> Value {
     json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}})
