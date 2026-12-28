@@ -21,11 +21,12 @@ import {
   type ActivityClient,
   type HandoffAction,
   type HandoffDecision,
-  type AutomaticWorkStatus,
+  automaticWorkLabels,
   type HandoffEntry,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
 import { DirectRoutesPanel } from './direct-routes-panel';
+import { HandoffCorrelation } from './handoff-correlation';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
 import { roleGrantClient } from './role-grant-client';
@@ -271,17 +272,6 @@ function when(ms: bigint) {
   return Number.isFinite(date.getTime()) ? date.toISOString() : ms.toString();
 }
 
-/** Host-issued automatic Work progress. Absent until the client projects a verified status. */
-const automaticWorkLabels = {
-  offered: 'Work offered',
-  claimed: 'Work claimed',
-  lease_expired: 'Work lease expired',
-  completed: 'Work completed',
-  cancelled: 'Work cancelled',
-  retries_exhausted: 'Work retries exhausted',
-  delivery_failed: 'Work delivery failed',
-} as const satisfies Record<AutomaticWorkStatus, string>;
-
 function AutomaticWorkRow({ entry, onInspect }: { entry: HandoffEntry; onInspect: () => void }) {
   const workStatus = entry.automaticWorkStatus;
   return (
@@ -438,6 +428,10 @@ export function HandoffActivityPanel({
   const [reviewing, setReviewing] = useState(false);
   const listId = useId();
   const [selectedId, setSelectedId] = useState<string>();
+  function selectHandoff(id: string) {
+    setSelectedId(id);
+    document.getElementById(listId + id)?.focus();
+  }
   const [inspectTaskId, setInspectTaskId] = useState<string>();
   const workPanelId = useId();
   const query = useQuery({
@@ -551,14 +545,7 @@ export function HandoffActivityPanel({
                   : undefined
               }
             />
-            <HandoffPaths
-              entries={activity.entries}
-              selectedId={selectedId}
-              onSelect={(id) => {
-                setSelectedId(id);
-                document.getElementById(listId + id)?.focus();
-              }}
-            />
+            <HandoffPaths entries={activity.entries} selectedId={selectedId} onSelect={selectHandoff} />
           </>
         )}
         <div aria-live="polite">
@@ -645,22 +632,30 @@ export function HandoffActivityPanel({
                     />
                   </div>
                   {selectedId === item.handoffId && (
-                    <DecisionHistory
-                      entry={item}
-                      project={project}
-                      teamId={teamId}
-                      tag={tag}
-                      client={client}
-                      onDenied={() => {
-                        setDenied(true);
-                        setSelectedId(undefined);
-                      }}
-                      onUnauthenticated={() => {
-                        setExpired(true);
-                        setSelectedId(undefined);
-                        onUnauthenticated();
-                      }}
-                    />
+                    <>
+                      <HandoffCorrelation
+                        selected={item}
+                        entries={activity.entries}
+                        workEntries={workEntries}
+                        onSelect={selectHandoff}
+                      />
+                      <DecisionHistory
+                        entry={item}
+                        project={project}
+                        teamId={teamId}
+                        tag={tag}
+                        client={client}
+                        onDenied={() => {
+                          setDenied(true);
+                          setSelectedId(undefined);
+                        }}
+                        onUnauthenticated={() => {
+                          setExpired(true);
+                          setSelectedId(undefined);
+                          onUnauthenticated();
+                        }}
+                      />
+                    </>
                   )}
                 </li>
               ))}

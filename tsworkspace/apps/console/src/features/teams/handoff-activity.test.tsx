@@ -1336,6 +1336,128 @@ it('opens the latest matching decision history from an observed pair and tracks 
   expect(screen.queryByText('Hold for review')).toBeNull();
 });
 
+it('traces a selected original to its inverse replies and opens that reply history without extra activity fetches', async () => {
+  const original = {
+    ...entry({ handoffId: 'msg-request-9', replyTo: '', status: 'accepted' }),
+    automaticTaskId: '0123456789abcdef0123456789abcdef',
+    automaticWorkStatus: 'claimed' as const,
+    requestedWork: { roleId: 'reviewer', budget: 3n, requiredCapabilities: ['verify'] },
+  };
+  const reply = entry({
+    handoffId: 'msg-reply-9',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: 'msg-request-9',
+    status: 'queued',
+    revision: 11n,
+  });
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [original, reply],
+      canControl: true,
+      canManageWork: false,
+      agents: [],
+    })),
+    getHandoffHistory: vi.fn(async ({ handoffId }) =>
+      historyPage({
+        decisions: [
+          decision({
+            reason: handoffId === 'msg-reply-9' ? 'Reply pause' : 'Original pause',
+            actorId: handoffId === 'msg-reply-9' ? 'person:remy' : 'person:ada',
+          }),
+        ],
+      }),
+    ),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getAllByText('msg-request-9').length).toBeGreaterThan(0);
+  const activityCalls = vi.mocked(client.getActivity).mock.calls.length;
+  fireEvent.click(within(list).getAllByRole('button', { name: 'Decision history' })[0]!);
+  const exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByText('Correlated replies')).toBeVisible();
+  expect(within(exchange).getByRole('button', { name: /reply, msg-reply-9, queued/ })).toBeVisible();
+  expect(await screen.findByText('Original pause')).toBeVisible();
+  expect(client.getActivity).toHaveBeenCalledTimes(activityCalls);
+  fireEvent.click(within(exchange).getByRole('button', { name: /reply, msg-reply-9, queued/ }));
+  expect(await screen.findByText('Reply pause')).toBeVisible();
+  expect(screen.queryByText('Original pause')).toBeNull();
+  expect(client.getHandoffHistory).toHaveBeenCalledWith(expect.objectContaining({ handoffId: 'msg-reply-9' }));
+  expect(client.getActivity).toHaveBeenCalledTimes(activityCalls);
+  const replyExchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(replyExchange).getByText('Original request')).toBeVisible();
+  expect(within(replyExchange).queryByText('Work claimed')).toBeNull();
+  expect(
+    within(replyExchange).getByRole('button', {
+      name: /original request, msg-request-9, accepted, agent:quinn to agent:remy/,
+    }),
+  ).toBeVisible();
+  expect(screen.queryByText(/sealed|message body/i)).toBeNull();
+});
+
+it('states when a reply parent is missing from the bounded activity page', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [
+        entry({
+          handoffId: 'msg-reply-only',
+          senderAgentId: 'agent:remy',
+          recipientAgentId: 'agent:quinn',
+          replyTo: 'msg-request-missing',
+          status: 'queued',
+        }),
+      ],
+      canControl: false,
+      canManageWork: false,
+      agents: [],
+    })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getByText('msg-reply-only')).toBeVisible();
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  const exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByRole('status')).toHaveTextContent('Original request is not on this activity page.');
+  expect(within(exchange).queryByRole('button')).toBeNull();
+});
+
+it('clears correlated exchange selection when the team changes or access is revoked', async () => {
+  const entries = [
+    entry({ handoffId: 'msg-request-9', replyTo: '', status: 'accepted' }),
+    entry({
+      handoffId: 'msg-reply-9',
+      senderAgentId: 'agent:remy',
+      recipientAgentId: 'agent:quinn',
+      replyTo: 'msg-request-9',
+      status: 'queued',
+    }),
+  ];
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries,
+      canControl: true,
+      canManageWork: false,
+      agents: [],
+    })),
+  });
+  const view = render(panel({ client, team: 'team-a' }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByRole('region', { name: 'Correlated handoff exchange' })).toBeVisible();
+  view.rerender(panel({ client, team: 'team-b' }));
+  const nextList = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(screen.queryByRole('region', { name: 'Correlated handoff exchange' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+
+  fireEvent.click(within(nextList).getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByRole('region', { name: 'Correlated handoff exchange' })).toBeVisible();
+  vi.mocked(client.getActivity).mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Correlated handoff exchange' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff activity' })).toBeNull();
+});
+
 it('shows the pinned Agent before a first handoff and removes presence on access loss', async () => {
   const agents = [
     {
