@@ -46,8 +46,8 @@ export function registerNatsRoutes(
     paths.add(path);
   }
   const connections: RoutesByConnection = registered.get(router) ?? new Map();
-  const { connection, timeoutMs } = options;
-  const { transport, routes, metadata } = prepareTransport(options, selected);
+  const { connection, timeoutMs, ...settings } = options;
+  const { transport, routes, metadata } = prepareTransport({ ...settings, connection, timeoutMs }, selected);
   const allRoutes = new Map(connections.get(connection));
   for (const [subject, method] of routes) claimSubject(allRoutes, subject, method);
 

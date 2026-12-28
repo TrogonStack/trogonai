@@ -248,7 +248,8 @@ test('long Connect deadlines respect the timer limit and explicit gateway cap', 
   });
 
   for (const timeoutMs of [60_000, 100_000_500, undefined]) {
-    const http = await gateway(t, { connection, timeoutMs });
+    const options = Object.defineProperty({ connection }, 'timeoutMs', { get: () => timeoutMs });
+    const http = await gateway(t, options);
     const client = createClient(echo, createConnectTransport(http));
     const reply = await client.say({ value: 'hello' }, { timeoutMs: 3_000_000_000, signal: t.signal });
     assert.equal(reply.value, 'hello');
@@ -378,6 +379,48 @@ test('a streaming-input batch still rejects a subject collision from an earlier 
   const other = fixture({ name: 'OtherService', streamingInput: true });
   assert.throws(() => registerNatsRoutes(router, [other.method.say], { connection }), { code: Code.InvalidArgument });
   assert.equal(router.handlers.length, 1);
+});
+
+test('gateway option getters cannot split the connection or optional timeout cap', { timeout: 10000 }, async (t) => {
+  const connection = await startNats(t);
+  const closed = await startNats(t);
+  await closed.close();
+  let connectionReads = 0;
+  let timeoutReads = 0;
+  const options = {
+    get connection() {
+      connectionReads += 1;
+      return connectionReads === 1 ? connection : closed;
+    },
+    get timeoutMs() {
+      timeoutReads += 1;
+      return timeoutReads === 1 ? undefined : 80;
+    },
+  };
+  let forwarded;
+  connection.subscribe('echo.say', {
+    callback: (error, request) => {
+      assert.ifError(error);
+      forwarded = request.headers.get('grpc-timeout', Match.IgnoreCase);
+      request.respond(request.data);
+    },
+  });
+  const http = await gateway(t, options, [echo.method.say]);
+  const client = createClient(
+    echo,
+    createConnectTransport({
+      httpVersion: http.httpVersion,
+      baseUrl: http.baseUrl,
+      sessionManager: http.sessionManager,
+    }),
+  );
+  assert.equal((await client.say({ value: 'hello' })).value, 'hello');
+  const deadline = parseTimeout(forwarded, 30_000);
+  assert.ifError(deadline.error);
+  assert.ok(deadline.timeoutMs > 20_000);
+  const before = connection.stats().outMsgs;
+  await assert.rejects(Array.fromAsync(client.watch({ value: 'hidden' })), { code: Code.Unimplemented });
+  assert.equal(connection.stats().outMsgs, before);
 });
 
 test('canceling HTTP after an upload ends interrupts the bidirectional handler', { timeout: 5000 }, async (t) => {
