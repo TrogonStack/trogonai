@@ -29,6 +29,9 @@ importers:
       '@connectrpc/connect':
         specifier: 2.4.1
         version: 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-node':
+        specifier: 2.4.1
+        version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
       '@connectrpc/connect-web':
         specifier: 2.4.1
         version: 2.4.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))
@@ -38,6 +41,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@nats-io/nats-core':
+        specifier: 3.5.0
+        version: 3.5.0
       '@nats-io/transport-node':
         specifier: 3.5.0
         version: 3.5.0
@@ -83,6 +89,9 @@ importers:
       '@trogonai/proto':
         specifier: workspace:*
         version: link:../../packages/proto
+      '@trogonstack/connect-nats':
+        specifier: workspace:*
+        version: file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -140,6 +149,9 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    dependenciesMeta:
+      '@trogonstack/connect-nats':
+        injected: true
     devDependencies:
       '@tanstack/devtools-vite':
         specifier: 0.8.1
@@ -174,6 +186,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.0.3
         version: 6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
+      jiti:
+        specifier: 2.7.0
+        version: 2.7.0
       jsdom:
         specifier: 28.1.0
         version: 28.1.0
@@ -403,13 +418,13 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 2.1.9
-        version: 2.1.9(hono@4.13.19)
+        version: 2.1.9(hono@4.13.26)
       '@trogonai/sandbox-ws-client':
         specifier: workspace:*
         version: link:../sandbox-ws-client
       hono:
-        specifier: 4.13.19
-        version: 4.13.19
+        specifier: 4.13.26
+        version: 4.13.26
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -2136,6 +2151,13 @@ packages:
     peerDependencies:
       '@vercel/board': 0.57.0
 
+  '@trogonstack/connect-nats@file:packages/connect-nats':
+    resolution: {directory: packages/connect-nats, type: directory}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+      '@connectrpc/connect': ^2.4.1
+      '@nats-io/nats-core': ^3.5.0
+
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
 
@@ -3000,8 +3022,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.19:
-    resolution: {integrity: sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   html-encoding-sniffer@6.0.0:
@@ -5056,13 +5078,13 @@ snapshots:
 
   '@fontsource-variable/geist@5.3.0': {}
 
-  '@hono/node-server@1.19.19(hono@4.13.19)':
+  '@hono/node-server@1.19.19(hono@4.13.26)':
     dependencies:
-      hono: 4.13.19
+      hono: 4.13.26
 
-  '@hono/node-server@2.1.9(hono@4.13.19)':
+  '@hono/node-server@2.1.9(hono@4.13.26)':
     dependencies:
-      hono: 4.13.19
+      hono: 4.13.26
 
   '@img/colour@1.1.0':
     optional: true
@@ -5194,7 +5216,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.29.0(zod@3.25.76)':
     dependencies:
-      '@hono/node-server': 1.19.19(hono@4.13.19)
+      '@hono/node-server': 1.19.19(hono@4.13.26)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -5204,7 +5226,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.19
+      hono: 4.13.26
       jose: 6.2.19
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -5216,7 +5238,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.29.0(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 1.19.19(hono@4.13.19)
+      '@hono/node-server': 1.19.19(hono@4.13.26)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -5226,7 +5248,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.19
+      hono: 4.13.26
       jose: 6.2.19
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -6004,6 +6026,15 @@ snapshots:
     dependencies:
       '@vercel/board': 0.57.0(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@vercel/connect@2.3.4(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(ai@6.0.322(zod@4.6.7)))(chat@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))
       zod: 4.6.7
+
+  '@trogonstack/connect-nats@file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)':
+    dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es': 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
+      '@buf/trogonstack_trogon-proto.bufbuild_es': 2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)
+      '@bufbuild/protobuf': 2.16.0
+      '@connectrpc/connect': 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@nats-io/nats-core': 3.5.0
+      '@nats-io/services': 3.5.0
 
   '@ts-morph/common@0.27.0':
     dependencies:
@@ -6791,7 +6822,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.19: {}
+  hono@4.13.26: {}
 
   html-encoding-sniffer@6.0.0:
     dependencies:

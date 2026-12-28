@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Check the TypeScript Board client against the Rust responder on a disposable NATS server"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+pnpm --dir tsworkspace --filter @trogonstack/connect-nats build
+pnpm --dir tsworkspace --filter @trogonai/console build:board-nats
+
+cd rsworkspace
+cargo test --locked -p board-server --test sdk connect_nats_tests::board_over_connect_nats -- --ignored --exact \
+  | tee /dev/stderr | grep -F 'test result: ok. 1 passed' > /dev/null
