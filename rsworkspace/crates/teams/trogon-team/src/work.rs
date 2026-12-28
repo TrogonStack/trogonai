@@ -20,13 +20,16 @@ mod state;
 pub use cancel::CancelWork;
 pub use claim::{ClaimWork, ClaimWorkParams};
 pub use complete::{CompleteWork, CompleteWorkParams};
-pub use constants::WORK_HISTORY_LIMIT;
+pub use constants::{PRIVATE_WORK_ATTEMPT_LIMIT, WORK_HISTORY_LIMIT};
 pub use domain::{
     Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PrivateRecipient, ResultId,
     RoleId, TaskId, UnixMillis, WorkScope, WorkStreamId,
 };
 pub use error::WorkError;
-pub use events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkEvent, WorkOffered, WorkPrivateOffered, WorkRenewed};
+pub use events::{
+    PrivateWorkFailure, WorkCancelled, WorkClaimed, WorkCompleted, WorkEvent, WorkOffered, WorkPrivateOffered,
+    WorkRenewed,
+};
 pub use offer::OfferWork;
 pub use renew::RenewWork;
 pub use state::{WorkPhase, WorkSnapshot, WorkState};

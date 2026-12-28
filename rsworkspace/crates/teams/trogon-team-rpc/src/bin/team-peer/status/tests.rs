@@ -101,6 +101,14 @@ fn accepted_message_projects_optional_work_status() -> Result<()> {
         ),
         (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED, "completed"),
         (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED, "cancelled"),
+        (
+            peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED,
+            "retries_exhausted",
+        ),
+        (
+            peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_DELIVERY_FAILED,
+            "delivery_failed",
+        ),
     ];
     for (work_status, label) in cases {
         let mut response = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));

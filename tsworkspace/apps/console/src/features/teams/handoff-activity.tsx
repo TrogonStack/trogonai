@@ -258,6 +258,8 @@ const automaticWorkLabels = {
   lease_expired: 'Work lease expired',
   completed: 'Work completed',
   cancelled: 'Work cancelled',
+  retries_exhausted: 'Work retries exhausted',
+  delivery_failed: 'Work delivery failed',
 } as const satisfies Record<AutomaticWorkStatus, string>;
 
 function AutomaticWorkRow({ entry, onInspect }: { entry: HandoffEntry; onInspect: () => void }) {

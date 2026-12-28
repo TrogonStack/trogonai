@@ -11,7 +11,15 @@ export type HandoffRequestedWork = {
   requiredCapabilities: string[];
 };
 
-const workProgress = z.enum(['offered', 'claimed', 'lease_expired', 'completed', 'cancelled']);
+const workProgress = z.enum([
+  'offered',
+  'claimed',
+  'lease_expired',
+  'completed',
+  'cancelled',
+  'retries_exhausted',
+  'delivery_failed',
+]);
 export type AutomaticWorkStatus = z.infer<typeof workProgress>;
 
 export type HandoffEntry = {

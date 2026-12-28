@@ -11,4 +11,8 @@ enum PrivateWorkStatus {
   PRIVATE_WORK_STATUS_LEASE_EXPIRED = 3;
   PRIVATE_WORK_STATUS_COMPLETED = 4;
   PRIVATE_WORK_STATUS_CANCELLED = 5;
+  // The last permitted claim expired before a result was committed.
+  PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED = 6;
+  // The private request expired or the recipient recorded a delivery failure.
+  PRIVATE_WORK_STATUS_DELIVERY_FAILED = 7;
 }

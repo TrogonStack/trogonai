@@ -14,9 +14,10 @@ pub use channel::{
 pub use commands::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
 pub use work::{
     Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
-    CorrelationId, FencingToken, OfferId, OfferWork, PrivateRecipient, RenewWork, RoleId, TaskId, UnixMillis,
-    WORK_HISTORY_LIMIT, WorkCancelled, WorkClaimed, WorkCompleted, WorkError, WorkEvent, WorkOffered, WorkPhase,
-    WorkPrivateOffered, WorkRenewed, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
+    CorrelationId, FencingToken, OfferId, OfferWork, PRIVATE_WORK_ATTEMPT_LIMIT, PrivateRecipient, PrivateWorkFailure,
+    RenewWork, RoleId, TaskId, UnixMillis, WORK_HISTORY_LIMIT, WorkCancelled, WorkClaimed, WorkCompleted, WorkError,
+    WorkEvent, WorkOffered, WorkPhase, WorkPrivateOffered, WorkRenewed, WorkScope, WorkSnapshot, WorkState,
+    WorkStreamId,
 };
 pub use work::{EvidenceRef as WorkEvidenceRef, ResultId as WorkResultId};
 pub use workflow::{

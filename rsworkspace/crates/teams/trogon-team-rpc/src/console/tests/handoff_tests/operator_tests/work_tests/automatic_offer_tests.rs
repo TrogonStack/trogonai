@@ -1,3 +1,4 @@
+mod exhaustion_tests;
 mod status_tests;
 
 use super::claimed_fixture::PRIVATE;

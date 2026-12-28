@@ -844,9 +844,11 @@ the message and then lose its claim before sending a reply.
 | --- | --- |
 | `offered` | Check that the assigned Session has a worker running with the requested role and budget. |
 | `claimed` | A worker holds a live claim. Keep the request ID. |
-| `lease_expired` | Restore the assigned worker and its grant. The same Session can reclaim the task with a new fencing token. |
+| `lease_expired` | Restore the assigned worker and its grant. The same Session can reclaim the task while attempts remain. |
 | `completed` | Work recorded a result. Read the private reply through the sender's inbox. |
 | `cancelled` | An operator cancelled Work. Check message delivery separately. |
+| `retries_exhausted` | All three claims expired. Check for a committed reply and reconcile any external actions before sending a new request. |
+| `delivery_failed` | The request deadline passed or delivery failed. Check the delivery receipt and any work already performed before assigning a replacement. |
 
 If the field is absent, the receipt gives no Work outcome. For a manual
 offer, ask an authorized operator to inspect the task directly.

@@ -111,6 +111,7 @@ protect tools with their own idempotency.
 | Private sends per Peer | 10 accepted messages per rolling minute. Up to 16 unsettled messages or 32,768 bytes |
 | Pending private inbox per Peer | 64 messages or 131,072 bytes. Prepared batches still count until acknowledged |
 | Peer reconciliation | Every two seconds, up to 16 unsettled messages per sender per pass. A slow pass skips missed ticks |
+| Automatic Work recovery | Up to 16 retained private role requests per sender per pass, including settled deliveries. Three claims per policy-issued task |
 | Channel discovery per Team | 4,096 channel IDs. Set `page_size` from 1 to 128. Unpaged requests fail above 128 channels |
 | Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 matching offers |
 | Claim-next candidates per scan | 8 |
@@ -195,12 +196,27 @@ phase from the same validated history. Queue receipts, replies and manual
 offers omit `work_status`, even if a manual task uses the derived task ID.
 
 The protobuf and MCP values use the prefix `PRIVATE_WORK_STATUS_` with
-`OFFERED`, `CLAIMED`, `LEASE_EXPIRED`, `COMPLETED` or `CANCELLED`.
+`OFFERED`, `CLAIMED`, `LEASE_EXPIRED`, `COMPLETED`, `CANCELLED`,
+`RETRIES_EXHAUSTED` or `DELIVERY_FAILED`.
 The CLI prints the lowercase suffix. Lease expiry is an observation
 that can change on reclaim. Completion requires the result correlation
 to match the original message. The field carries no task ID, holder,
 fencing token, evidence or reply content. Work completion and message
 acknowledgment are independent.
+
+A policy-issued private task allows the first claim and two reclaims.
+Renewing a lease keeps its fencing token and consumes no extra attempt.
+When the third lease expires, the host refuses another claim even before
+the scheduler records `RETRIES_EXHAUSTED`. An expired request deadline or
+an expired or unavailable delivery receipt can close unfinished Work with
+`DELIVERY_FAILED`. A failed storage read leaves the decision pending.
+
+The scheduler verifies the original service offer and Session binding,
+then uses the current Work revision and any claim fence to record a
+service cancellation. `GetWork` reports the terminal phase as `cancelled`.
+Sender status and signed activity distinguish these two failure reasons
+from an operator cancellation. Neither failure acknowledges a prepared
+batch or undoes external operations. Manual offers keep their own lifecycle.
 
 The tenant stream `PENDING_ROLE_<hex-tenant>` retains sealed references,
 request terms and decisions. The host provisions the matching

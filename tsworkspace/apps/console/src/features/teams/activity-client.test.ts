@@ -297,15 +297,20 @@ it('rejects automatic work on a named handoff', async () => {
   await expect(readActivity(privateRequest({ automaticTaskId }))).rejects.toMatchObject({ code: Code.DataLoss });
 });
 
-it.each(['offered', 'claimed', 'lease_expired', 'completed', 'cancelled'] as const)(
-  'preserves verified automatic work status %s',
-  async (automaticWorkStatus: AutomaticWorkStatus) => {
-    const input = privateRequest({ automaticTaskId, requestedWork: workRequest(), automaticWorkStatus });
-    const activity = await readActivity(input);
-    expect(activity.entries).toEqual([input]);
-    expect(activity.entries[0]).toMatchObject({ automaticTaskId, automaticWorkStatus });
-  },
-);
+it.each([
+  'offered',
+  'claimed',
+  'lease_expired',
+  'completed',
+  'cancelled',
+  'retries_exhausted',
+  'delivery_failed',
+] as const)('preserves verified automatic work status %s', async (automaticWorkStatus: AutomaticWorkStatus) => {
+  const input = privateRequest({ automaticTaskId, requestedWork: workRequest(), automaticWorkStatus });
+  const activity = await readActivity(input);
+  expect(activity.entries).toEqual([input]);
+  expect(activity.entries[0]).toMatchObject({ automaticTaskId, automaticWorkStatus });
+});
 
 it('omits an absent automatic work status without inventing one', async () => {
   const input = privateRequest({ automaticTaskId, requestedWork: workRequest() });

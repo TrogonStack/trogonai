@@ -118,6 +118,7 @@ fn encode_view(view: &WorkView) -> Result<wire::WorkView, Error> {
             role,
             fencing_token,
             caller,
+            ..
         } => {
             encoded.status = Some("cancelled".into());
             encoded.offer_id = Some(offer_id.as_str().to_owned());

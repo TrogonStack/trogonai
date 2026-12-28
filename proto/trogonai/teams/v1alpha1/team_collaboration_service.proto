@@ -82,7 +82,9 @@ message HandoffActivity {
       "claimed",
       "lease_expired",
       "completed",
-      "cancelled"
+      "cancelled",
+      "retries_exhausted",
+      "delivery_failed"
     ]
   }];
 }

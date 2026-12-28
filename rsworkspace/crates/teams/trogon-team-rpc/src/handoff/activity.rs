@@ -101,6 +101,8 @@ impl Host {
                         PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED => "lease_expired",
                         PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED => "completed",
                         PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED => "cancelled",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED => "retries_exhausted",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_DELIVERY_FAILED => "delivery_failed",
                         PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED => return Err(Error::InvalidHistory),
                     }
                     .into(),

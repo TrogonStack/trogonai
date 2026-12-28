@@ -13,6 +13,10 @@ pub enum PrivateWorkStatus {
     PRIVATE_WORK_STATUS_LEASE_EXPIRED = 3i32,
     PRIVATE_WORK_STATUS_COMPLETED = 4i32,
     PRIVATE_WORK_STATUS_CANCELLED = 5i32,
+    /// The last permitted claim expired before a result was committed.
+    PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED = 6i32,
+    /// The private request expired or the recipient recorded a delivery failure.
+    PRIVATE_WORK_STATUS_DELIVERY_FAILED = 7i32,
 }
 impl PrivateWorkStatus {
     ///Idiomatic alias for [`Self::PRIVATE_WORK_STATUS_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -33,6 +37,12 @@ impl PrivateWorkStatus {
     ///Idiomatic alias for [`Self::PRIVATE_WORK_STATUS_CANCELLED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Cancelled: Self = Self::PRIVATE_WORK_STATUS_CANCELLED;
+    ///Idiomatic alias for [`Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const RetriesExhausted: Self = Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED;
+    ///Idiomatic alias for [`Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const DeliveryFailed: Self = Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED;
 }
 impl ::core::default::Default for PrivateWorkStatus {
     fn default() -> Self {
@@ -136,6 +146,12 @@ impl ::buffa::Enumeration for PrivateWorkStatus {
             3i32 => ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_LEASE_EXPIRED),
             4i32 => ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_COMPLETED),
             5i32 => ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_CANCELLED),
+            6i32 => {
+                ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED)
+            }
+            7i32 => {
+                ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -152,6 +168,12 @@ impl ::buffa::Enumeration for PrivateWorkStatus {
             }
             Self::PRIVATE_WORK_STATUS_COMPLETED => "PRIVATE_WORK_STATUS_COMPLETED",
             Self::PRIVATE_WORK_STATUS_CANCELLED => "PRIVATE_WORK_STATUS_CANCELLED",
+            Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED => {
+                "PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED"
+            }
+            Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED => {
+                "PRIVATE_WORK_STATUS_DELIVERY_FAILED"
+            }
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -174,6 +196,12 @@ impl ::buffa::Enumeration for PrivateWorkStatus {
             "PRIVATE_WORK_STATUS_CANCELLED" => {
                 ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_CANCELLED)
             }
+            "PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED" => {
+                ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED)
+            }
+            "PRIVATE_WORK_STATUS_DELIVERY_FAILED" => {
+                ::core::option::Option::Some(Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -185,6 +213,8 @@ impl ::buffa::Enumeration for PrivateWorkStatus {
             Self::PRIVATE_WORK_STATUS_LEASE_EXPIRED,
             Self::PRIVATE_WORK_STATUS_COMPLETED,
             Self::PRIVATE_WORK_STATUS_CANCELLED,
+            Self::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED,
+            Self::PRIVATE_WORK_STATUS_DELIVERY_FAILED,
         ]
     }
 }
