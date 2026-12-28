@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures_util::stream;
 use serde_json::{Value, json};
+use trogonai_harness_agent::model_call_hook::{CallMessages, ModelCallHook, ModelCallIndex};
 use trogonai_harness_config::{MaxAgentSteps, MaxTurnTokens};
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_host::memory::OfflineTransport;
 use trogonai_harness_types::{
-    FinishReason, ProviderCompletion, ProviderFailureCause, ProviderUsage, ToolCall, ToolCallId, ToolName,
+    FinishReason, Message, ProviderCompletion, ProviderFailureCause, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
 
 use crate::fixture::{Collected, active_session, launch_config, server_host};
@@ -165,6 +166,35 @@ fn usage_response(outcome: TerminalOutcome) -> Value {
     };
     crate::wire::prompt_response(crate::wire::ProtocolVersion::V1, StopReason::EndTurn, Some(usage))
         .expect("version 1 answers a prompt when its turn ends")
+}
+
+struct StopBeforeDispatch;
+
+#[async_trait(?Send)]
+impl ModelCallHook for StopBeforeDispatch {
+    async fn before_call(&self, _call: ModelCallIndex, _assembled: &[Message]) -> CallMessages {
+        CallMessages::Abort
+    }
+}
+
+#[test]
+fn host_abort_returns_the_step_limit_without_provider_usage() {
+    let provider = UsageModel::new([]);
+    let (_sink, handles, _private_dir) = setup(provider.clone());
+    handles.session.settings_mut().agent_step_limit = MaxAgentSteps::from_count(3);
+    *handles.session.model_call_hook.borrow_mut() = Some(Arc::new(StopBeforeDispatch));
+
+    let outcome = futures_executor::block_on(AcpPromptHandler.handle_prompt(handles.clone(), prompt_request(&handles)))
+        .expect("prompt handler completes");
+
+    assert_eq!(provider.request_count(), 0);
+    let TerminalOutcome::StopReason(reason) = outcome else {
+        panic!("expected a stop without provider usage, got {outcome:?}");
+    };
+    assert_eq!(
+        crate::wire::prompt_response(crate::wire::ProtocolVersion::V1, reason, None),
+        Some(json!({"stopReason":"max_turn_requests"}))
+    );
 }
 
 #[test]
