@@ -21,6 +21,8 @@ message GetActivityResponse {
   // Newest first. No private message body or sealed content reference.
   repeated HandoffActivity entries = 1;
   bool can_control = 2;
+  // The Project administrator may manage role offers and review jobs on this host.
+  bool can_manage_work = 3;
 }
 
 message HandoffActivity {

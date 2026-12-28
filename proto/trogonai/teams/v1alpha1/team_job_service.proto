@@ -1,0 +1,144 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Hosted Console and Agent operations for pipeline and review-panel jobs.
+// The authenticated context supplies the caller, tenant and Agent identity.
+// Requests never carry caller, authority, time, capacity or granted
+// capabilities, and never carry freeform private message text.
+service TeamJobService {
+  rpc OpenJob(OpenJobRequest) returns (OpenJobResponse);
+  rpc SubmitStepResult(SubmitStepResultRequest) returns (SubmitStepResultResponse);
+  rpc SubmitReview(SubmitReviewRequest) returns (SubmitReviewResponse);
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+}
+
+message JobDependency {
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    string step_id = 1 [(buf.validate.field).string.min_len = 1];
+    string panel_id = 2 [(buf.validate.field).string.min_len = 1];
+  }
+}
+
+message JobStepDef {
+  string step_id = 1 [(buf.validate.field).string.min_len = 1];
+  string assignee_agent_id = 2 [(buf.validate.field).string.min_len = 1];
+  repeated JobDependency depends_on = 3;
+}
+
+message JobPanelDef {
+  string panel_id = 1 [(buf.validate.field).string.min_len = 1];
+  repeated string required_reviewer_ids = 2;
+  uint32 quorum = 3 [(buf.validate.field).uint32.gt = 0];
+  repeated JobDependency depends_on = 4;
+}
+
+message JobPlan {
+  // Preserve this ID on retry.
+  string request_id = 1 [(buf.validate.field).string.min_len = 1];
+  repeated JobStepDef steps = 2;
+  repeated JobPanelDef panels = 3;
+}
+
+message JobStepView {
+  string step_id = 1;
+  string assignee_agent_id = 2;
+  // pending | active | completed
+  string status = 3;
+  string result_id = 4;
+  string evidence_ref = 5;
+}
+
+message JobReviewView {
+  string reviewer_id = 1;
+  string review_id = 2;
+  string evidence_ref = 3;
+}
+
+message JobPanelView {
+  string panel_id = 1;
+  repeated string required_reviewer_ids = 2;
+  uint32 quorum = 3;
+  // pending | active | satisfied
+  string status = 4;
+  repeated JobReviewView reviews = 5;
+}
+
+// Safe status for one job. Evidence stays opaque IDs.
+message JobView {
+  string job_id = 1;
+  uint64 revision = 2;
+  // missing | open | cancelled
+  string status = 3;
+  JobPlan plan = 4;
+  repeated JobStepView steps = 5;
+  repeated JobPanelView panels = 6;
+}
+
+message OpenJobRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string job_id = 3 [(buf.validate.field).string.min_len = 1];
+  JobPlan plan = 4 [(buf.validate.field).required = true];
+}
+
+message OpenJobResponse {
+  JobView job = 1 [(buf.validate.field).required = true];
+}
+
+message SubmitStepResultRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string job_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string step_id = 5 [(buf.validate.field).string.min_len = 1];
+  // Preserve this ID and the expected revision on retry.
+  string result_id = 6 [(buf.validate.field).string.min_len = 1];
+  string evidence_ref = 7 [(buf.validate.field).string.min_len = 1];
+}
+
+message SubmitStepResultResponse {
+  JobView job = 1 [(buf.validate.field).required = true];
+}
+
+message SubmitReviewRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string job_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string panel_id = 5 [(buf.validate.field).string.min_len = 1];
+  // Preserve this ID and the expected revision on retry.
+  string review_id = 6 [(buf.validate.field).string.min_len = 1];
+  string evidence_ref = 7 [(buf.validate.field).string.min_len = 1];
+}
+
+message SubmitReviewResponse {
+  JobView job = 1 [(buf.validate.field).required = true];
+}
+
+message CancelJobRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string job_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message CancelJobResponse {
+  JobView job = 1 [(buf.validate.field).required = true];
+}
+
+message GetJobRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string job_id = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+message GetJobResponse {
+  JobView job = 1 [(buf.validate.field).required = true];
+}
