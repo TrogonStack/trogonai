@@ -1,6 +1,9 @@
 use std::num::NonZeroU32;
 
-use trogonai_harness_contracts::provider::{RequestData, RequestOptions, ToolChoice, ToolSelection};
+use trogonai_harness_contracts::provider::{RequestData, RequestOptions, ToolChoice, ToolDescriptions, ToolSelection};
+use trogonai_harness_contracts::schema::{DESCRIPTION_MAX_BYTES, TRUNCATION_MARKER};
+use trogonai_harness_contracts::tool::{PermissionTarget, ToolRisk, ToolSpec};
+use trogonai_harness_types::ToolName;
 use trogonai_harness_types::chat::Message;
 
 use super::*;
@@ -262,4 +265,68 @@ fn configured_capability_lookup_matches_catalog_projection() {
     assert!(provider.lookup_capabilities("partial").context_window().is_none());
     assert!(provider.lookup_capabilities("unknown").max_output_tokens().is_none());
     assert_eq!(provider.lookup_capabilities("missing-fast"), Capabilities::default());
+}
+
+fn catalog_request(description: &str, schema: &serde_json::Value) -> RequestData {
+    RequestData {
+        model: ModelId::new("model").expect("model"),
+        instructions: vec![Message::system("instructions")],
+        messages: vec![Message::user("hello")],
+        tools: ToolSelection {
+            advertised: vec![ToolSpec {
+                name: ToolName::new("lookup").expect("tool name"),
+                description: description.to_owned(),
+                input_schema: schema.clone(),
+                risk: ToolRisk::ReadOnly,
+                permission_target: PermissionTarget::default(),
+                permission_category: None,
+            }],
+            ..ToolSelection::default()
+        },
+        tool_choice: ToolChoice::Auto,
+        options: RequestOptions::default(),
+        images: trogonai_harness_contracts::provider::VerifiedImages::none(),
+    }
+}
+
+#[test]
+fn hosted_tool_descriptions_preserve_the_catalog_on_all_configured_protocols() {
+    let prefix = "a".repeat(DESCRIPTION_MAX_BYTES - TRUNCATION_MARKER.len() - 1);
+    let suffix = "🚀 Confirm before submitting.";
+    let full = format!("{prefix}{suffix}{}", "b".repeat(2060 - prefix.len() - suffix.len()));
+    let capped = format!("{prefix}{TRUNCATION_MARKER}");
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": { "query": { "type": "string", "description": full } }
+    });
+    let mut capped_schema = schema.clone();
+    capped_schema["properties"]["query"]["description"] = serde_json::Value::from(capped.as_str());
+
+    let mut spec = local_spec("https://provider.example/v1");
+    for (protocol, schema_key, default_schema) in [
+        (spec.protocol.clone(), "parameters", &capped_schema),
+        (
+            ConfiguredProtocol::OpenaiResponses { list_models: false },
+            "parameters",
+            &capped_schema,
+        ),
+        (
+            ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions::default()),
+            "input_schema",
+            &schema,
+        ),
+    ] {
+        spec.protocol = protocol;
+        let adapter = bundle(&spec);
+        let mut request = catalog_request(&full, &schema);
+        for (description, arguments) in [(&capped, default_schema), (&full, &schema)] {
+            let body = adapter.build_request(&request).expect("configured request");
+            let body: serde_json::Value = serde_json::from_str(&body).expect("json");
+            let tool = &body["tools"][0];
+            let declaration = tool.get("function").unwrap_or(tool);
+            assert_eq!(declaration["description"].as_str(), Some(description.as_str()));
+            assert_eq!(&declaration[schema_key], arguments);
+            request.options.provider.tool_descriptions = ToolDescriptions::Complete;
+        }
+    }
 }

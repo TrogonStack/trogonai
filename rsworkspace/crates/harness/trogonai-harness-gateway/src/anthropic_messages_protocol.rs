@@ -3,7 +3,6 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::provider::{RequestData, ToolChoice, VerifiedImages};
-use trogonai_harness_contracts::schema::capped_description;
 use trogonai_harness_types::chat::{Message, ProviderReplay, Role, ToolCall};
 use trogonai_harness_types::provider::ProviderSelection;
 use trogonai_harness_types::{ToolStatus, project_provider_replay};
@@ -240,7 +239,7 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
             let (FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema)) = &function.schema;
             to_value(&ToolDeclaration {
                 name: &function.name,
-                description: &capped_description(&function.description),
+                description: &function.description(input.options.provider.tool_descriptions),
                 input_schema: schema,
                 defer_loading,
             })

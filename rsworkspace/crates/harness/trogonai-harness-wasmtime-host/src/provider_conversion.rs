@@ -259,6 +259,7 @@ fn request_options_from_wit(value: wit::RequestOptions) -> Result<RequestOptions
             responses: Default::default(),
             prompt_cache_key: None,
             tool_errors: Default::default(),
+            tool_descriptions: Default::default(),
             imported_calls: Vec::new(),
             statuses: Default::default(),
             reasoning: value

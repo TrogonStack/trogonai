@@ -1,4 +1,4 @@
-use trogonai_harness_contracts::provider::ToolChoice;
+use trogonai_harness_contracts::provider::{ToolChoice, ToolDescriptions};
 use trogonai_harness_host::{CancelToken, TraceContext};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::lifecycle_id::{StepId, ToolPresentationGroupId};
@@ -515,6 +515,22 @@ fn a_fresh_attempt_carries_the_conversation_exactly_as_written() {
     assert_eq!(request.route(), VisionRoute::NativeImages);
     assert_eq!(request.mode(), VisionMode::Unavailable);
     assert_eq!(request.exposure().choice(), &ToolChoice::Auto);
+}
+
+#[test]
+fn hosted_tool_descriptions_reach_the_configured_provider_only_by_opt_in() {
+    let mut job = a_job();
+    job.provider = trogonai_harness_types::ProviderId::parse("local").expect("configured provider");
+    let mut config = a_config();
+    let sent_policy = |config: &RuntimeConfig| {
+        let state = a_state(config, &job);
+        let request = a_request(config, &job, &state, an_opening(None));
+        let sent = request.sent_as(a_model(), &trogonai_harness_contracts::VerifiedAttachments::none());
+        sent.options.provider.tool_descriptions
+    };
+    assert_eq!(sent_policy(&config), ToolDescriptions::Capped);
+    config.tool_descriptions = ToolDescriptions::Complete;
+    assert_eq!(sent_policy(&config), ToolDescriptions::Complete);
 }
 
 #[test]

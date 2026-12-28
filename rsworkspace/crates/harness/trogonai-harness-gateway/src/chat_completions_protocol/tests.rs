@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use trogonai_harness_contracts::provider::{RequestData, RequestOptions, ToolSelection};
+use trogonai_harness_contracts::failure::PermissionDenied;
+use trogonai_harness_contracts::permission::DenialReason;
+use trogonai_harness_contracts::provider::{RequestData, RequestOptions, ToolErrorPresentation, ToolSelection};
+use trogonai_harness_images::VerifiedSnapshot;
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_types::provider::ProviderSelection;
 use trogonai_harness_types::{ModelId, ToolCall, ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus};
@@ -35,12 +38,12 @@ fn an_argument_that_says_more_than_a_provider_is_sent_is_cut_short() {
         }
     });
     for schema in [FunctionSchema::Builtin(schema.clone()), FunctionSchema::Dynamic(schema)] {
-        let written = write_tool(&Function {
+        let function = Function {
             name: "add".to_owned(),
             description: "Add two integers.".to_owned(),
             schema,
-        })
-        .expect("a tool that can be written");
+        };
+        let written = write_tool(&function, ToolDescriptions::Capped);
 
         let described = written["function"]["parameters"]["properties"]["a"]["description"]
             .as_str()
@@ -216,6 +219,63 @@ fn a_direct_connection_refuses_gateway_provider_routing() {
     );
 }
 
+fn tool_result_request(status: ToolStatus, content: &str) -> RequestData {
+    let id = ToolCallId::new("call").expect("id");
+    let name = ToolName::new("shell").expect("name");
+    let mut request = test_request();
+    request.instructions.clear();
+    request.messages = vec![
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".to_owned())]),
+        Message::tool_result(id, name, content, status),
+    ];
+    request
+}
+
+#[test]
+fn tool_error_presentation_distinguishes_identical_output_unless_verbatim() {
+    let success = tool_result_request(ToolStatus::Success, "same output");
+    let mut failure = tool_result_request(ToolStatus::Error, "same output");
+    let successful = body_for(&success, ToolChoiceMode::Omit);
+    let failed = body_for(&failure, ToolChoiceMode::Omit);
+
+    assert_eq!(successful["messages"][1]["content"], "same output");
+    assert_eq!(failed["messages"][1]["content"], "Tool error: same output");
+    failure.options.provider.tool_errors = ToolErrorPresentation::Verbatim;
+    assert_eq!(body_for(&failure, ToolChoiceMode::Omit), successful);
+}
+
+#[test]
+fn tool_error_presentation_marks_restored_denials_even_in_verbatim_mode() {
+    let denial = PermissionDenied::new(ToolName::new("shell").expect("name"), DenialReason::UserDenied).to_json();
+    let mut request = tool_result_request(ToolStatus::Error, &denial);
+    request.options.provider.tool_errors = ToolErrorPresentation::Verbatim;
+
+    let body = body_for(&request, ToolChoiceMode::Omit);
+    assert_eq!(body["messages"][1]["content"], format!("Tool error: {denial}"));
+}
+
+#[test]
+fn tool_error_presentation_applies_to_text_alongside_images() {
+    let encode = |status| {
+        let mut request = tool_result_request(status, "same output");
+        request
+            .images
+            .attach(1, vec![VerifiedSnapshot::from_admitted(b"png".to_vec(), "image/png")]);
+        let options = Options {
+            supports_vision: true,
+            ..Options::default()
+        };
+        let body: Value = serde_json::from_str(&build_request(&request, options).expect("body")).expect("json");
+        body["messages"][1]["content"].clone()
+    };
+    let success = encode(ToolStatus::Success);
+    let failure = encode(ToolStatus::Error);
+    assert_eq!(success[0]["text"], "same output");
+    assert_eq!(failure[0]["text"], "Tool error: same output");
+    assert_eq!(success[1]["image_url"]["url"], "data:image/png;base64,cG5n");
+    assert_eq!(failure[1], success[1]);
+}
+
 #[test]
 fn tool_images_follow_a_contiguous_tool_run_without_splitting_it() {
     let first = ToolCallId::new("first").expect("id");
@@ -347,4 +407,16 @@ fn project_replay_keeps_indivisible_reasoning_with_all_calls() {
             .expect("project")
             .is_none()
     );
+}
+
+#[test]
+fn hosted_tool_descriptions_leave_dynamic_tools_capped() {
+    let description = "x".repeat(trogonai_harness_contracts::schema::DESCRIPTION_MAX_BYTES + 1);
+    let function = Function {
+        name: "dynamic".to_owned(),
+        schema: FunctionSchema::Dynamic(json!({"type": "object", "description": description})),
+        description,
+    };
+    let capped = write_tool(&function, ToolDescriptions::Capped);
+    assert_eq!(write_tool(&function, ToolDescriptions::Complete), capped);
 }

@@ -296,6 +296,7 @@ impl Capabilities {
             responses: Default::default(),
             prompt_cache_key: None,
             tool_errors: Default::default(),
+            tool_descriptions: Default::default(),
             imported_calls: Vec::new(),
             statuses: Default::default(),
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,

@@ -1,8 +1,12 @@
 //! OpenAI Chat Completions request encoding and replay projection.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogonai_harness_contracts::provider::{RequestData, ToolChoice, ToolSelection};
+use trogonai_harness_contracts::provider::{
+    RequestData, ToolChoice, ToolDescriptions, ToolErrorPresentation, ToolSelection,
+};
 use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_host::cancel::CancelToken;
@@ -152,6 +156,22 @@ pub(crate) struct Function {
     pub(crate) schema: FunctionSchema,
 }
 
+impl Function {
+    pub(crate) fn description(&self, policy: ToolDescriptions) -> Cow<'_, str> {
+        if policy == ToolDescriptions::Complete && matches!(self.schema, FunctionSchema::Builtin(_)) {
+            return Cow::Borrowed(&self.description);
+        }
+        capped_description(&self.description)
+    }
+
+    pub(crate) fn parameters(&self, policy: ToolDescriptions) -> Cow<'_, Value> {
+        match &self.schema {
+            FunctionSchema::Builtin(schema) if policy == ToolDescriptions::Complete => Cow::Borrowed(schema),
+            FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema) => capped_schema_descriptions(schema),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct SchemaBudget {
     nodes: usize,
@@ -290,10 +310,16 @@ pub fn build_request(input: &RequestData, options: Options) -> Result<String, Ch
             &projection,
             &input.images,
             options.supports_vision,
+            input.options.provider.tool_errors,
         )?,
     });
     if !functions.is_empty() {
-        request["tools"] = Value::Array(functions.iter().map(write_tool).collect::<Result<_, _>>()?);
+        request["tools"] = Value::Array(
+            functions
+                .iter()
+                .map(|function| write_tool(function, input.options.provider.tool_descriptions))
+                .collect(),
+        );
         if options.tool_choice_mode == ToolChoiceMode::Send {
             request["tool_choice"] = Value::from(tool_choice_label(&input.tool_choice));
         }
@@ -591,6 +617,7 @@ fn write_messages(
     projection: &ToolCallProjection,
     images: &trogonai_harness_contracts::provider::VerifiedImages,
     supports_vision: bool,
+    tool_errors: ToolErrorPresentation,
 ) -> Result<Value, ChatCompletionsProtocolError> {
     let mut out = Vec::new();
     let mut pending_tool_images = Vec::new();
@@ -617,15 +644,22 @@ fn write_messages(
             ),
             _ => None,
         };
+        let tool_text = match message {
+            Message::ToolResult { status, content, .. } => {
+                Some(crate::tool_result::projected_text(*status, content, tool_errors))
+            }
+            _ => None,
+        };
+        let content = tool_text.as_deref().or_else(|| message.content());
         let mut item = to_value(&MessageItem {
             role: message.role().label(),
-            content: external.as_deref().or_else(|| message.content()),
+            content: external.as_deref().or(content),
         });
         if supports_vision && let Some(message_index) = combined_index.checked_sub(instructions.len()) {
             let snapshots = images.for_message(message_index);
             if !snapshots.is_empty() {
                 let mut parts = Vec::with_capacity(snapshots.len() + 1);
-                if let Some(content) = message.content()
+                if let Some(content) = content
                     && !content.is_empty()
                 {
                     parts.push(to_value(&TextPart {
@@ -774,20 +808,15 @@ fn write_replay(item: &mut Value, message: &Message) -> Result<(), ChatCompletio
     Ok(())
 }
 
-fn write_tool(function: &Function) -> Result<Value, ChatCompletionsProtocolError> {
-    let parameters = match &function.schema {
-        FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema) => {
-            capped_schema_descriptions(schema).into_owned()
-        }
-    };
-    Ok(to_value(&ToolItem {
+fn write_tool(function: &Function, policy: ToolDescriptions) -> Value {
+    to_value(&ToolItem {
         kind: "function",
         function: DeclaredFunction {
             name: &function.name,
-            description: &capped_description(&function.description),
-            parameters: &parameters,
+            description: &function.description(policy),
+            parameters: &function.parameters(policy),
         },
-    }))
+    })
 }
 
 #[derive(Serialize)]

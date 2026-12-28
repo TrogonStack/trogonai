@@ -175,6 +175,7 @@ fn assert_denied(route: Route, status: ToolStatus, content: &str, images: bool) 
             output.as_str().expect("denial is text only").contains(content),
             "{body}"
         ),
+        Route::Chat if status == ToolStatus::Error => assert_eq!(output, &format!("Tool error: {content}")),
         Route::Chat => assert_eq!(output, content),
     }
 }
@@ -218,7 +219,7 @@ macro_rules! route_tests {
                     Route::Codex | Route::Grok => {
                         assert_eq!(output[0]["text"], "Tool error: ordinary failure")
                     }
-                    Route::Chat => assert_eq!(output, "ordinary failure"),
+                    Route::Chat => assert_eq!(output, "Tool error: ordinary failure"),
                 }
             }
 

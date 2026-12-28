@@ -434,6 +434,8 @@ pub struct RuntimeConfig {
     pub prompt_cache_key: Option<ResponsesCacheKey>,
     /// Presentation only, independent of the recorded tool status.
     pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
+    /// Description policy for registered tools on configured providers.
+    pub tool_descriptions: trogonai_harness_contracts::provider::ToolDescriptions,
     /// How the turn answers: how hard, how fast, how much it may be shown.
     pub settings: AgentTurnSettings,
     /// How the person asks the turn to stop.
@@ -491,6 +493,7 @@ impl RuntimeConfig {
             responses: Default::default(),
             prompt_cache_key: None,
             tool_errors: Default::default(),
+            tool_descriptions: Default::default(),
             settings: AgentTurnSettings::default(),
             cancel,
             recovery_pause: None,

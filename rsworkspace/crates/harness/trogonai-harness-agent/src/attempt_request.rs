@@ -226,6 +226,7 @@ impl AttemptRequest {
                 statuses,
                 prompt_cache_key: config.prompt_cache_key.clone(),
                 tool_errors: config.tool_errors,
+                tool_descriptions: config.tool_descriptions,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route
                 // takes it only when its protocol places cache breakpoints.
