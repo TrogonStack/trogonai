@@ -116,6 +116,11 @@ Use one active Team host for a tenant account. Stop the old host before
 starting a replacement. The host serializes operator decisions with batch
 preparation within that process. Keep the host and worker credentials separate.
 
+The packaged Team host reads Session bindings. It does not provision
+them. The following steps require a Session owner that can verify both
+the active Ready attempt and the runtime assignment. The repository
+does not yet ship a service that connects these two sources.
+
 1. Provision the Checkout Team and add Quinn and Remy by their stable Agent
    IDs. Give each a dedicated ACP Session with its own prefix, a running
    agent, and provisioned command, response and client operation streams.
@@ -133,6 +138,13 @@ preparation within that process. Keep the host and worker credentials separate.
    admitted plan supplies the other identity fields. Retain the returned
    revision for `revoke` when the Session ends. Retrying the same active
    binding returns its current revision. A revoked caller cannot enroll again.
+
+   Verify the Ready attempt again before a retry. A previously admitted
+   plan cannot establish that the launch is still active. Resolve the
+   logical tenant from the authenticated account mapping. Never use a
+   broker account key as the logical tenant ID or copy enrollment flags
+   into the runtime assignment. If either source is unavailable, leave
+   the Session unpublished.
 
    The publisher writes version 1 JSON under the lowercase hex key
    `<hex tenant>.<hex caller>`. For Quinn the record looks like this.
