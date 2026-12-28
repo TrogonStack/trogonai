@@ -13,16 +13,66 @@ use trogonai_proto::teams::{AgentId, MemberAdded, MemberRemoved, TeamCreated, Te
 
 use super::{Policy, Registry, TestResult, add, caller, create, get, remove, store_config};
 
-/// Deliver the real append to JetStream, then lose its acknowledgement on the way to the service.
-struct LostAck(TeamJetStreamStore);
+#[tokio::test]
+async fn same_add_member_recovers_once_after_disconnect_at_append() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let admin = caller("tenant", "admin")?;
+    let config = store_config(&admin)?;
+    let connection = broker.client().await;
+    let store = TeamJetStreamStore::open(async_nats::jetstream::new(connection.clone()), &config).await?;
+    let service = TeamService::new(store.clone(), Policy, Registry::default());
+    service.create_team(&admin, create()).await?;
+    drop(service);
 
-impl ScopedTeamStore for LostAck {
+    // Load the real history and decide normally. Only the append loses access.
+    let interrupted = TeamService::new(
+        InterruptedAppend(store, Interruption::DisconnectBeforeWrite(connection)),
+        Policy,
+        Registry::default(),
+    );
+    let edit = add("sol", 1);
+    assert_eq!(
+        interrupted.add_member(&admin, edit.clone()).await,
+        Err(Error::Unavailable)
+    );
+    assert_eq!(interrupted.get_team(&admin, get()).await, Err(Error::Unavailable));
+    drop(interrupted);
+
+    let js = broker.jetstream().await;
+    let recovered = TeamService::new(
+        TeamJetStreamStore::open(js.clone(), &config).await?,
+        Policy,
+        Registry::default(),
+    );
+    assert_eq!(recovered.get_team(&admin, get()).await?.team.revision, Some(1));
+    let committed = recovered.add_member(&admin, edit.clone()).await?.team;
+    assert_eq!(committed.revision, Some(2));
+    assert_eq!(committed.member_ids, [AgentId { value: "sol".into() }]);
+    let mut stream = js.get_stream(config.stream_name()).await?;
+    assert_eq!(stream.get_info().await?.state.messages, 2);
+    assert_eq!(
+        recovered.add_member(&admin, edit).await,
+        Err(Error::Membership(TeamError::StaleRevision))
+    );
+    assert_eq!(stream.get_info().await?.state.messages, 2);
+    assert_eq!(recovered.get_team(&admin, get()).await?.team, committed);
+    Ok(())
+}
+
+enum Interruption {
+    DisconnectBeforeWrite(async_nats::Client),
+    LoseAcknowledgment,
+}
+
+struct InterruptedAppend(TeamJetStreamStore, Interruption);
+
+impl ScopedTeamStore for InterruptedAppend {
     fn tenant(&self) -> &TenantId {
         self.0.tenant()
     }
 }
 
-impl StreamRead<TeamStreamId> for LostAck {
+impl StreamRead<TeamStreamId> for InterruptedAppend {
     type Error = <TeamJetStreamStore as StreamRead<TeamStreamId>>::Error;
 
     async fn read_stream(
@@ -33,13 +83,17 @@ impl StreamRead<TeamStreamId> for LostAck {
     }
 }
 
-impl StreamAppend<TeamStreamId> for LostAck {
+impl StreamAppend<TeamStreamId> for InterruptedAppend {
     type Error = std::io::Error;
 
     async fn append_stream(
         &self,
         request: AppendStreamRequest<'_, TeamStreamId>,
     ) -> Result<AppendStreamResponse, Self::Error> {
+        if let Interruption::DisconnectBeforeWrite(client) = &self.1 {
+            client.drain().await.map_err(std::io::Error::other)?;
+            return self.0.append_stream(request).await.map_err(std::io::Error::other);
+        }
         self.0.append_stream(request).await.map_err(std::io::Error::other)?;
         Err(std::io::ErrorKind::TimedOut.into())
     }
@@ -56,7 +110,11 @@ async fn lost_removal_ack_never_restores_membership_or_removes_a_later_rejoin() 
     service.add_member(&admin, add("sol", 1)).await?;
     drop(service);
 
-    let interrupted = TeamService::new(LostAck(store), Policy, Registry::default());
+    let interrupted = TeamService::new(
+        InterruptedAppend(store, Interruption::LoseAcknowledgment),
+        Policy,
+        Registry::default(),
+    );
     let edit = remove("sol", 2);
     assert_eq!(
         interrupted.remove_member(&admin, edit.clone()).await,
