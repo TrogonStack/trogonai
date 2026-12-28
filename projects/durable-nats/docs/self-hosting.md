@@ -95,7 +95,43 @@ Set `--partitions` before the first bootstrap and keep it consistent across
 every engine instance sharing the bucket. With no `--subscribe`, an instance
 selects every partition. Use `--subscribe <index>` to assign a subset, and
 ensure the union of selected indexes covers every partition. The engine does
-not discover or rebalance partition assignments.
+not move partitions. Multiple engines can share each durable pull consumer.
+Follow the [scale-out procedure](self-hosting/scale-out.md) when adding or
+removing engines under load.
+
+### Production settings for a three-zone deployment
+
+Use a dedicated JetStream account with one file-backed broker per zone.
+Place a single engine on each server node behind the HTTP load balancer.
+Start with the following settings on 16-vCPU nodes with 27 GiB available to
+the broker and engine together. Freeze the configuration across load points.
+These are starting values for capacity testing. Size production deployments
+from measured traffic, retained state, replay load and the required fault budget.
+
+| Setting | Starting value | Reason |
+| --- | --- | --- |
+| Stream and KV replicas | `--replicas 3` | With one broker in each zone a quorum spans two zones and tolerates one lost replica. Verify placement and current followers on both streams before accepting writes. |
+| Partitions | `--partitions 48` | Leaves eight partitions per engine for a six-engine static split. With shared consumers, all engines can process all partitions. |
+| Partition concurrency | `--partition-concurrency 4` | Overlap broker waits for independent origins while bounding in-flight work. The shared consumer caps each partition fleet-wide at `2 ×` this value, so adding engines adds failover and pullers without increasing that acknowledgement ceiling. Watch the acknowledgement capacity and CAS conflicts. |
+| Server memory | 24 GiB per broker, 3 GiB per engine | Reserve most of the node budget for JetStream indexes and file cache. Leave host and sidecar capacity outside this budget. |
+| Storage | Persistent file volumes, one per broker | Budget each replica for the full retained stream and KV data, indexes, backlog, snapshots and recovery headroom. Stop admission before space runs out. |
+| Broker sync | Keep the pinned broker's default `sync_interval` for replicated acknowledgements | An acknowledgement does not guarantee an fsync on each replica. For synchronous disk durability select `always` and qualify that policy independently. |
+| TypeScript workers | `maxConcurrency: 32` per process | Bound active handlers and heartbeats for I/O-bound work. The SDK default is unlimited. Account for queued deliveries separately. |
+| Result fallback | `pollIntervalMs: 500` | Keep the default when measuring lost notifications. A lower interval increases read load. |
+| Failure detection | 30,000 ms TypeScript worker lease, 5,000 ms engine `--retry-ttl` | Keep the defaults so a transient pause does not immediately transfer ownership. A lost worker stops renewing its lease. Expiry reoffers eligible work immediately. Retry TTL rearms an unclaimed offer. |
+
+A delayed retry can postpone an offer beyond lease expiry. A lost engine
+can also delay a request until the broker's acknowledgement deadline.
+Measure these events separately from worker failure. See
+[lease limits](lease-limits.md) and [admission](admission.md).
+
+For a retention window, measure bytes added per completed run on both
+streams and multiply by accepted runs per second and window seconds.
+Include unfinished runs separately. One origin per workflow bounds each
+root independently. It still retains every finished root. Keep origins,
+children and receipts for the entire retry and result-read period. Do not
+apply a blanket KV expiry to active workflows. There is no automatic
+deletion at the end of the window.
 
 ### Resources the engine bootstraps
 
@@ -106,7 +142,7 @@ the units returned by the NATS CLI.
 | --- | --- |
 | Stream `WORKFLOW` | Subjects `workflow.requests.*` and `workflow.timeouts.>`. The request subject transform is `workflow.requests.*` to `workflow.requests.{{partition(N,1)}}`, where `N` is `--partitions`. Limits retention, file storage, one replica, `max_age: 0`, `max_bytes: -1`, unlimited message count and size by default, `discard: old`, `duplicate_window: 120s`, `allow_direct: true`, and `allow_msg_schedules: true`. Limits retention keeps acknowledged requests until a limit, storage pressure, or operator action removes them. The default zero age and negative size fields mean no engine-configured age or byte cap. |
 | KV bucket `WORKFLOW_STATE`, stored as stream `KV_WORKFLOW_STATE` | Subject `$KV.WORKFLOW_STATE.>`. Limits retention, file storage, one replica, `max_age: 0`, `max_bytes: -1`, `max_msgs_per_subject: 1`, `discard: new`, `allow_direct: true`, and `deny_delete: true`. The one-message-per-subject setting is the KV history of one. Origin roots, state chunks, receipts, debug mode, clock probes, and outbox sweep leases all share this bucket and its stream sequence. |
-| Durable pull consumer `workflow-consumer-<i>` on `WORKFLOW` | One per selected partition `i`, filtering `workflow.requests.<i>`. Explicit acknowledgement, deliver-all policy, instant replay, `max_ack_pending: 2`, and `max_deliver: -1` unless `--max-deliver N` is set. The observed default `ack_wait` is 30 seconds. The engine binds the same durable name on restart, preserving consumer state. |
+| Durable pull consumer `workflow-consumer-<i>` on `WORKFLOW` | One per selected partition `i`, filtering `workflow.requests.<i>`. Explicit acknowledgement, deliver-all policy, instant replay, `max_ack_pending` twice `--partition-concurrency` (2 by default) across all engines sharing that consumer, and `max_deliver: -1` unless `--max-deliver N` is set. The observed default `ack_wait` is 30 seconds. The engine binds the same durable name on restart, preserving consumer state. |
 
 The engine does not create a stream for `workers.<group>`. Worker delivery is
 core NATS. Application listeners can also use other concrete NATS subjects;
@@ -118,10 +154,12 @@ Bootstrap is intentionally narrow:
   not treated as data loss, so an accidentally deleted resource can be
   recreated empty when permissions allow it.
 - An existing `WORKFLOW` stream must have the requested subjects and partition
-  transform. A mismatch stops startup. Other settings such as replicas,
-  retention, storage, and limits are preserved rather than reconciled.
-- An existing KV bucket is used as-is. Its history, replicas, storage, and
-  limits are not validated by the engine.
+  transform. A mismatch stops startup. Existing retention, storage and
+  limits stay unchanged.
+- With `--replicas N`, both server commands require N replicas for the
+  stream and KV bucket. An existing count mismatch stops startup. The
+  engine does not resize live stores or validate KV history and limits.
+  Omit the flag to preserve existing counts.
 - A single replica is a bootstrap default, not a high-availability policy. Set
   the intended replica and storage configuration before accepting retained
   work, and verify it after every restore.
@@ -386,8 +424,8 @@ bounded by `--task-execution-limit`; see [Task execution limits](lease-limits.md
   primarily log signals. There is no aggregate health state for them.
 - A missing stream or bucket is auto-created rather than reported as suspected
   data loss.
-- Existing KV settings are not validated, and existing stream settings other
-  than subjects and transform are not reconciled.
+- Check KV history, placement, retention, capacity and storage type separately.
+  Matching replica counts alone cannot establish zone separation.
 - There is no built-in engine metrics endpoint, alerting policy, or worker
   fleet inventory.
 - HTTP has no built-in authentication, authorization, or TLS. Origin ownership
