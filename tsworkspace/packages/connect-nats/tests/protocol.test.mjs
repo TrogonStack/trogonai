@@ -291,10 +291,30 @@ for (const earlyAbort of [false, true]) {
   });
 }
 
+test('cancel before ack names the open on the method cancellation subject', { timeout: 5000 }, async (t) => {
+  const connection = await startNats(t);
+  const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
+  const cancels = connection.subscribe('echo.say._rpc.*')[Symbol.asyncIterator]();
+  const abort = new AbortController();
+  const { responses } = exchange(connection, (async function* () {})(), { signal: abort.signal });
+  const stopped = assert.rejects(responses.next(), { code: Code.Canceled });
+  const { value: open } = await opens.next();
+  abort.abort();
+  await stopped;
+  const { value: cancel } = await cancels.next();
+  assert.equal(cancel.subject, 'echo.say._rpc.cancel');
+  assert.equal(readControl(cancel.headers, cancel.data), 'cancel');
+  assert.equal(readCallId(cancel.headers), readCallId(open.headers));
+  assert.ok(cancel.headers.get('Nats-Rpc-Token') === open.headers.get('Nats-Rpc-Token'));
+});
+
 function canceledSubjects(publish) {
   return publish.mock.calls
     .filter(({ arguments: args }) => args[2]?.headers.get('Nats-Rpc-Stream') === 'cancel')
-    .map(({ arguments: args }) => args[0]);
+    .map(({ arguments: args }) => {
+      assert.equal(args[0], 'echo.say._rpc.cancel');
+      return callRequestSubject('echo.say', readCallId(args[2].headers));
+    });
 }
 
 async function retryAfterDisconnect(t, timeouts, elapsed, interruptRetry = false) {

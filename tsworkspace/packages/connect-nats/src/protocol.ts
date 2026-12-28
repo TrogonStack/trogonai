@@ -2,7 +2,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { headers, Match, type MsgHdrs } from '@nats-io/nats-core';
 
 const streamHeader = 'Nats-Rpc-Stream';
-const callHeader = 'Nats-Rpc-Call';
+export const callHeader = 'Nats-Rpc-Call';
 export const tokenHeader = 'Nats-Rpc-Token';
 export const windowHeader = 'Nats-Rpc-Window';
 export const creditHeader = 'Nats-Rpc-Credit';
@@ -52,6 +52,11 @@ export function callRequestSubject(methodSubject: string, callId: string): strin
   return `${methodSubject}.${streamToken}.${assertCallId(callId)}`;
 }
 
+// "cancel" is shorter than any valid call id and cannot collide with a data subject.
+export function openCancelSubject(methodSubject: string): string {
+  return `${methodSubject}.${streamToken}.cancel`;
+}
+
 export function readControl(source: MsgHdrs | undefined, data: Uint8Array): StreamVerb | undefined {
   const verb = single(source, streamHeader);
   if (verb === undefined) return;
@@ -81,6 +86,11 @@ export function readStreamToken(source: MsgHdrs | undefined, callId: string): st
     invalid('Invalid NATS stream token');
   }
   return token;
+}
+
+export function streamIdentity(methodSubject: string, headers: MsgHdrs | undefined) {
+  const id = readCallId(headers);
+  return { subject: callRequestSubject(methodSubject, id), token: readStreamToken(headers, id) };
 }
 
 export function readWindow(source: MsgHdrs | undefined, max = maxStreamWindow): number {

@@ -11,18 +11,19 @@ import {
 
 import { type InboxOptions, monitorConnection, type RequestStream } from './inbox.js';
 import {
+  callHeader,
   callRequestSubject,
   controlHeaders,
   createCallId,
   creditHeader,
   maxStreamWindow,
   negotiatedWindow,
+  openCancelSubject,
   openHeaders,
-  readCallId,
   readControl,
   readCredit,
-  readStreamToken,
   readWindow,
+  streamIdentity,
   tokenHeader,
   windowHeader,
 } from './protocol.js';
@@ -107,7 +108,12 @@ export function streamRequests(
 
   return {
     subject,
-    token,
+    cancelFrame() {
+      const headers = controlHeaders('cancel', { [tokenHeader]: token });
+      if (credits) return { subject, headers };
+      headers.set(callHeader, id);
+      return { subject: openCancelSubject(methodSubject), headers };
+    },
     handle({ headers, data, status }, fail) {
       const verb = readControl(headers, data);
       if (verb && status !== undefined) throw new ConnectError('Conflicting NATS stream status', Code.DataLoss);
@@ -168,9 +174,7 @@ export async function acceptServerStream(
   if (readControl(msg.headers, msg.data) !== 'open' || !msg.reply) {
     throw new ConnectError('NATS stream requires an open request and reply inbox', Code.InvalidArgument);
   }
-  const id = readCallId(msg.headers);
-  const token = readStreamToken(msg.headers, id);
-  const subject = callRequestSubject(methodSubject, id);
+  const { subject, token } = streamIdentity(methodSubject, msg.headers);
   const window = negotiatedWindow(maxPendingMessages, readWindow(msg.headers));
   const active = activeCalls.get(connection) ?? new Set<string>();
   if (active.has(subject)) throw new ConnectError('NATS stream call id is already bound', Code.AlreadyExists);

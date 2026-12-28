@@ -9,15 +9,15 @@ import {
 } from '@nats-io/nats-core';
 
 import { maxTimerMs, readTimeout } from './deadline.js';
-import { controlHeaders, tokenHeader } from './protocol.js';
 import { inspectReply } from './wire.js';
 
 type Reply = ReturnType<typeof inspectReply>;
 type Pending = { subject: string; fail: (error: ConnectError) => void };
+type CancelFrame = { subject: string; headers: MsgHdrs };
 type Monitor = {
   connected: boolean;
   calls: Set<Pending>;
-  canceled: Map<string, { token: string; expires: number; timer: ReturnType<typeof setTimeout> }>;
+  canceled: Map<string, { frame: CancelFrame; expires: number; timer: ReturnType<typeof setTimeout> }>;
   confirming?: symbol;
 };
 const maxPendingCancels = 256;
@@ -56,9 +56,9 @@ export function monitorConnection(connection: NatsConnection): Monitor {
   return monitor;
 }
 
-function sendCancel(connection: NatsConnection, subject: string, token: string) {
+function sendCancel(connection: NatsConnection, { subject, headers }: CancelFrame) {
   try {
-    connection.publish(subject, undefined, { headers: controlHeaders('cancel', { [tokenHeader]: token }) });
+    connection.publish(subject, undefined, { headers });
   } catch {
     // The responder deadline bounds the call if the broker cannot deliver cancellation.
   }
@@ -89,21 +89,19 @@ async function confirmCancels(connection: NatsConnection, monitor: Monitor) {
   }
 }
 
-function cancelStream(
-  connection: NatsConnection,
-  monitor: Monitor,
-  { subject, token }: RequestStream,
-  deadline: number,
-) {
+function cancelStream(connection: NatsConnection, monitor: Monitor, requests: RequestStream, deadline: number) {
+  // Calls canceled before ack share a destination, but each needs its own retry.
+  const { subject } = requests;
+  const frame = requests.cancelFrame();
   const now = performance.now();
   const expires = Math.min(deadline, now + cancelRetryMs);
   if (expires > now) {
     if (monitor.canceled.size >= maxPendingCancels) forgetCancel(monitor, monitor.canceled.keys().next().value!);
     const timer = setTimeout(() => monitor.canceled.delete(subject), Math.ceil(expires - now));
-    monitor.canceled.set(subject, { token, expires, timer });
+    monitor.canceled.set(subject, { frame, expires, timer });
   }
   if (monitor.connected) {
-    sendCancel(connection, subject, token);
+    sendCancel(connection, frame);
     void confirmCancels(connection, monitor);
   }
 }
@@ -116,11 +114,11 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
     } else if (event.type === 'reconnect') {
       monitor.connected = true;
       // NATS.js resets pending writes on each dial. Only retry cancellation, never RPC data.
-      for (const [subject, { token, expires }] of monitor.canceled) {
+      for (const [subject, { frame, expires }] of monitor.canceled) {
         if (expires <= performance.now() || connection.isDraining() || connection.isClosed()) {
           forgetCancel(monitor, subject);
         } else {
-          sendCancel(connection, subject, token);
+          sendCancel(connection, frame);
         }
       }
       void confirmCancels(connection, monitor);
@@ -139,7 +137,7 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
 
 export interface RequestStream {
   readonly subject: string;
-  readonly token: string;
+  cancelFrame(): CancelFrame;
   handle(reply: Reply, fail: (error: ConnectError) => void): boolean;
   consumed(): void;
   close(): void;
