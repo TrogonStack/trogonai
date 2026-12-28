@@ -18,11 +18,23 @@ import { Textarea } from '@/components/ui/textarea';
 
 import { activityClient, type HandoffAction, type HandoffEntry } from './activity-client';
 
+// Keep the live Team view current without overlapping GetActivity calls.
+export const activityRefresh = { intervalMs: 5_000 };
+
 const labels = {
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',
 } as const;
+
+function activityKey(tag: string, project: string, teamId: string) {
+  return ['handoff-activity', tag, project, teamId] as const;
+}
+
+function authorized(error: unknown) {
+  const code = error && ConnectError.from(error).code;
+  return code !== Code.Unauthenticated && code !== Code.PermissionDenied;
+}
 
 function actionsFor(status: string): HandoffAction[] {
   switch (status) {
@@ -62,7 +74,9 @@ function Controls({
   teamId,
   tag,
   onUnauthenticated,
+  onDenied,
 }: {
+  onDenied: () => void;
   onUnauthenticated: () => void;
   entry: HandoffEntry;
   canControl: boolean;
@@ -72,15 +86,26 @@ function Controls({
 }) {
   const queries = useQueryClient();
   const client = useMemo(() => activityClient(tag), [tag]);
-  const [pending, setPending] = useState<{ action: HandoffAction; requestId: string }>();
+  const key = activityKey(tag, project, teamId);
+  const [pending, setPending] = useState<{ action: HandoffAction; requestId: string; revision: bigint }>();
   const [reason, setReason] = useState('');
   const control = useMutation({
-    mutationFn: async ({ action, requestId, reason }: { action: HandoffAction; requestId: string; reason: string }) =>
+    mutationFn: async ({
+      action,
+      requestId,
+      reason,
+      expectedRevision,
+    }: {
+      action: HandoffAction;
+      requestId: string;
+      reason: string;
+      expectedRevision: bigint;
+    }) =>
       client.controlHandoff({
         project,
         teamId,
         handoffId: entry.handoffId,
-        expectedRevision: entry.revision,
+        expectedRevision,
         action,
         reason,
         requestId,
@@ -88,17 +113,18 @@ function Controls({
     onError: (error) => {
       const code = ConnectError.from(error).code;
       if (code === Code.Unauthenticated) {
-        queries.removeQueries({ queryKey: ['handoff-activity', tag, project, teamId] });
+        queries.removeQueries({ queryKey: key });
         onUnauthenticated();
       } else if (code === Code.PermissionDenied) {
         setPending(undefined);
-        void queries.resetQueries({ queryKey: ['handoff-activity', tag, project, teamId] });
+        onDenied();
+        queries.removeQueries({ queryKey: key });
       }
     },
     onSuccess: () => {
       setPending(undefined);
       setReason('');
-      void queries.invalidateQueries({ queryKey: ['handoff-activity', tag, project, teamId] });
+      void queries.invalidateQueries({ queryKey: key });
     },
   });
   const options = canControl ? actionsFor(entry.status) : [];
@@ -113,7 +139,7 @@ function Controls({
           onClick={() => {
             control.reset();
             setReason('');
-            setPending({ action, requestId: crypto.randomUUID() });
+            setPending({ action, requestId: crypto.randomUUID(), revision: entry.revision });
           }}
         >
           {labels[action]}
@@ -130,7 +156,7 @@ function Controls({
             <DialogHeader>
               <DialogTitle>{labels[pending.action]} handoff?</DialogTitle>
               <DialogDescription className="font-mono text-xs wrap-anywhere">
-                {entry.handoffId} · revision {entry.revision.toString()}
+                {entry.handoffId} · revision {pending.revision.toString()}
               </DialogDescription>
             </DialogHeader>
             <div className="grid min-w-0 gap-3 wrap-anywhere">
@@ -164,6 +190,7 @@ function Controls({
                     action: pending.action,
                     requestId: pending.requestId,
                     reason: reason.trim(),
+                    expectedRevision: pending.revision,
                   })
                 }
               >
@@ -193,40 +220,78 @@ export function HandoffActivityPanel({
   tag: string;
   onUnauthenticated: () => void;
 }) {
+  const queries = useQueryClient();
   const client = useMemo(() => activityClient(tag), [tag]);
+  const key = activityKey(tag, project, teamId);
   const [expired, setExpired] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const query = useQuery({
-    queryKey: ['handoff-activity', tag, project, teamId],
+    queryKey: key,
     queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
     retry: false,
-    enabled: !expired,
+    enabled: !expired && !denied,
+    refetchOnWindowFocus: false,
     gcTime: 0,
     networkMode: 'always',
+    refetchInterval: (current) => {
+      if (typeof document === 'undefined' || document.visibilityState === 'hidden') return false;
+      if (!authorized(current.state.error)) return false;
+      return activityRefresh.intervalMs;
+    },
+    refetchIntervalInBackground: false,
   });
-  const error = query.error && ConnectError.from(query.error).code;
+  const error = denied ? Code.PermissionDenied : query.error && ConnectError.from(query.error).code;
   useEffect(() => {
-    if (error === Code.Unauthenticated) onUnauthenticated();
+    if (error === Code.Unauthenticated) {
+      setExpired(true);
+      onUnauthenticated();
+    }
   }, [error, onUnauthenticated]);
+  useEffect(() => {
+    const queryKey = activityKey(tag, project, teamId);
+    const stop = () => {
+      void queries.cancelQueries({ queryKey });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else if (!expired && !denied && authorized(query.error)) {
+        setReviewing(true);
+        void queries.invalidateQueries({ queryKey }).finally(() => setReviewing(false));
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
+  }, [tag, project, teamId, queries, expired, denied, query.error]);
   if (expired || error === Code.Unauthenticated) return null;
+  const activity = error || reviewing ? undefined : query.data;
+  const loading = (!denied && query.isPending) || reviewing;
   return (
     <Card>
       <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
           <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
-          {!query.isFetching && !error && query.data && <Badge variant="secondary">{query.data.entries.length}</Badge>}
+          {!loading && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
         </CardTitle>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
+          disabled={query.isFetching || reviewing}
+          onClick={() => {
+            setReviewing(true);
+            setDenied(false);
+            void query.refetch().finally(() => setReviewing(false));
+          }}
         >
           <RefreshCwIcon aria-hidden /> Refresh activity
         </Button>
       </CardHeader>
       <div aria-live="polite">
-        {query.isFetching ? (
+        {loading ? (
           <p role="status" className="p-4">
             Loading handoff activity…
           </p>
@@ -234,9 +299,9 @@ export function HandoffActivityPanel({
           <p role="alert" className="text-danger-ink p-4">
             {failure(error)}
           </p>
-        ) : query.data?.entries.length ? (
+        ) : activity?.entries.length ? (
           <ul className="divide-y" aria-label="Handoff activity">
-            {query.data.entries.map((item) => (
+            {activity.entries.map((item) => (
               <li key={item.handoffId} className="grid gap-3 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="secondary">{item.status}</Badge>
@@ -257,12 +322,13 @@ export function HandoffActivityPanel({
                   {when(item.timestampMs)}
                 </time>
                 <Controls
-                  key={item.revision.toString()}
+                  key={item.handoffId}
                   entry={item}
-                  canControl={query.data.canControl}
+                  canControl={activity.canControl}
                   project={project}
                   teamId={teamId}
                   tag={tag}
+                  onDenied={() => setDenied(true)}
                   onUnauthenticated={() => {
                     setExpired(true);
                     onUnauthenticated();
