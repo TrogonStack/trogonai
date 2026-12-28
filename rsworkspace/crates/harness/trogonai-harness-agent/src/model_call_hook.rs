@@ -164,6 +164,10 @@ pub trait ModelCallHook {
         None
     }
 
+    /// Observes the current turn suffix when the step settles, including tool
+    /// results that will never reach another request on the last allowed step.
+    fn completed_messages(&self, _messages: &[Message]) {}
+
     /// Hears that a step completed, after its tools when it asked for any.
     ///
     /// A note is added to what the turn carries forward, so the next request can show it. The

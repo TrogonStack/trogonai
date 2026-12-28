@@ -12,6 +12,19 @@ mod acp_client;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
+#[path = "hosted_acp/checkpoints.rs"]
+mod checkpoints;
+#[path = "hosted_acp/continuation.rs"]
+mod continuation;
+#[path = "hosted_acp/history.rs"]
+mod history;
+#[path = "hosted_acp/pictures.rs"]
+mod pictures;
+#[path = "hosted_acp/responses.rs"]
+mod responses;
+#[path = "hosted_acp/tools.rs"]
+mod tools;
+
 use acp_client::{AcpClient, FRAME_WAIT, agent_binary};
 use terminal_acceptance_tests::{Provider, Reply};
 
@@ -95,6 +108,28 @@ fn allow(params: &Value) -> Value {
 
 fn tool(id: &'static str, name: &'static str, arguments: Value) -> Reply {
     Reply::Tool { id, name, arguments }
+}
+
+#[test]
+fn blank_prompts_leave_the_single_hosted_turn_available() {
+    let provider = Provider::hosted(vec![Reply::Text("Accepted.")]);
+    let home = tempfile::tempdir().expect("home");
+    let mut client = AcpClient::start(launch(provider.url(), home.path()));
+    let id = session(&mut client, initialize(&[], 1));
+    for text in ["", " \t\n\u{2003}"] {
+        let request = client.begin_prompt(&id, text);
+        let response = finish(&mut client, request, |method, _| panic!("unexpected {method}"));
+        assert_eq!(response["error"]["code"], -32602, "{response}");
+    }
+    assert_eq!(provider.request_count(), 0);
+    let accepted = run(&mut client, &id, |method, _| {
+        assert_eq!(method, "_libtrogonai/before_model_call");
+        json!({"messages":[]})
+    });
+    assert_eq!(accepted["result"]["stopReason"], "end_turn", "{accepted}");
+    let repeated = run(&mut client, &id, |method, _| panic!("unexpected {method}"));
+    assert_eq!(repeated["error"]["code"], -32602, "{repeated}");
+    assert_eq!(provider.request_count(), 1);
 }
 
 #[test]

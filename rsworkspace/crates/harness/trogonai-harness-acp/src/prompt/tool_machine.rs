@@ -167,6 +167,9 @@ impl<Transport> AcpContext<Transport> {
                 .clone(),
             gate,
         );
+        if handles.connection.borrow().hosted.is_some() {
+            dispatcher = dispatcher.with_limit(settings.max_tool_result_bytes);
+        }
         dispatcher = dispatcher.with_cancel_deadline(handles.host.timer.clone(), handles.cfg.tool_cancel_deadline);
         if let Some((store, claim)) = handles.session.journal.worker_authority() {
             dispatcher = dispatcher.with_worker_claim_wait(

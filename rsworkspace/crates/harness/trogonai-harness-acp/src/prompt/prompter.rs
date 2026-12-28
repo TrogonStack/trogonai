@@ -38,14 +38,20 @@ impl<Transport> AcpPrompter<Transport> {
     }
 
     pub(super) fn hosted_tool_restriction(&self, call: &ToolCall) -> Option<&'static str> {
-        self.turn
-            .borrow()
-            .handles()
-            .connection
-            .borrow()
-            .hosted
-            .as_ref()?
-            .tool_restriction(&call.name)
+        let turn = self.turn.borrow();
+        let connection = turn.handles().connection.borrow();
+        let hosted = connection.hosted.as_ref()?;
+        if let Some(reason) = hosted.tool_restriction(&call.name) {
+            return Some(reason);
+        }
+        if hosted
+            .tool_state
+            .as_ref()
+            .is_some_and(|state| !state.eligible(&call.id))
+        {
+            return Some("The call ID is not eligible for dispatch.");
+        }
+        None
     }
 
     /// Starts reporting the evaluation of `call`'s permission, when a host
@@ -210,6 +216,11 @@ impl<Transport> Prompter for AcpPrompter<Transport> {
             PromptAnswer::Always if hosted.is_some() => PromptAnswer::Deny,
             answer => answer,
         };
+        if answer == PromptAnswer::Deny
+            && let Some(state) = hosted.as_ref().and_then(|turn| turn.tool_state.as_ref())
+        {
+            state.deny(&call.id);
+        }
         if answer != PromptAnswer::Deny {
             // The call runs next. A session that stops while it runs must not
             // say it never ran, so an allowed call that cannot be written down

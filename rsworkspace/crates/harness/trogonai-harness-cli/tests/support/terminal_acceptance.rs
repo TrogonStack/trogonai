@@ -974,6 +974,7 @@ fn read_model_request(stream: &mut TcpStream, idle: Duration, hang_guard: Durati
     let mut byte = [0_u8; 1];
     while !header.ends_with(b"\r\n\r\n") {
         match stream.read(&mut byte) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) if header.is_empty() => return None,
             Err(error)
                 if header.is_empty()
