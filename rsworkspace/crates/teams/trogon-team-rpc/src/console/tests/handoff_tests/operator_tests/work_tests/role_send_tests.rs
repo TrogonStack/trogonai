@@ -1,5 +1,6 @@
 use super::super::super::{denied, receive};
 use super::claimed_fixture::PRIVATE;
+use super::handoff_limits_tests::reserve;
 use super::*;
 use trogonai_proto::peers::v1alpha1 as peer;
 
@@ -410,8 +411,6 @@ async fn check_review_author(other_agent: &str) -> Result<()> {
 
 #[tokio::test]
 async fn turn_retry_for_a_private_role_requires_detach_even_after_lease_expiry() -> Result<()> {
-    use super::handoff_limits_tests::reserve;
-
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;

@@ -1,4 +1,5 @@
-use super::super::{denied, receive};
+use super::super::{agent, denied, fail_one_turn, receive};
+use super::packaged_tests::invoke;
 use super::*;
 use std::sync::Arc;
 use trogonai_proto::peers::v1alpha1 as peer;
@@ -243,9 +244,6 @@ async fn opted_in_turn_retry_requires_signed_approval_across_detach_restart_and_
 
 #[tokio::test]
 async fn packaged_worker_waits_for_a_signed_retry_after_an_uncertain_turn() -> Result<()> {
-    use super::super::{agent, fail_one_turn};
-    use super::packaged_tests::invoke;
-
     let broker = Broker::start().await?;
     let Some(mut retry) = broker.peer_process("remy")? else {
         return Ok(());
