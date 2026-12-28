@@ -279,6 +279,7 @@ async fn preparation_rebuilds_an_immutable_candidate_when_a_heartbeat_commits_du
         attachment_ref: f.b.clone().into(),
         prompt_id: Some("prompt".into()),
         expected_request_id: None,
+        reserve_turn_for: None,
     };
     let prepared = app.prepare_batch(&f.bob, request.clone()).await;
     assert!(
@@ -463,6 +464,7 @@ async fn preparation_does_not_retry_a_backward_clock_without_a_new_history_revis
                 attachment_ref: f.b.clone().into(),
                 prompt_id: Some("prompt".into()),
                 expected_request_id: None,
+                reserve_turn_for: None,
             }
         )
         .await,

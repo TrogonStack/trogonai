@@ -119,6 +119,16 @@ pub struct PeerState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub private_max_budget: ::core::option::Option<u64>,
+    /// Field 14: `turn_reservations`
+    #[serde(
+        rename = "turnReservations",
+        alias = "turn_reservations",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub turn_reservations: ::buffa::alloc::vec::Vec<
+        super::super::v1alpha1::PeerTurnReserved,
+    >,
 }
 impl ::core::fmt::Debug for PeerState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -136,6 +146,7 @@ impl ::core::fmt::Debug for PeerState {
             .field("delivery_capability", &self.delivery_capability)
             .field("private_role_id", &self.private_role_id)
             .field("private_max_budget", &self.private_max_budget)
+            .field("turn_reservations", &self.turn_reservations)
             .finish()
     }
 }
@@ -296,6 +307,14 @@ impl ::buffa::Message for PeerState {
         if let Some(v) = self.private_max_budget {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        for v in &self.turn_reservations {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -378,6 +397,14 @@ impl ::buffa::Message for PeerState {
         }
         if let Some(v) = self.private_max_budget {
             ::buffa::types::put_uint64_field(13u32, v, buf);
+        }
+        for v in &self.turn_reservations {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -529,6 +556,18 @@ impl ::buffa::Message for PeerState {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.turn_reservations.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -549,6 +588,7 @@ impl ::buffa::Message for PeerState {
         self.delivery_capability = ::core::option::Option::None;
         self.private_role_id = ::core::option::Option::None;
         self.private_max_budget = ::core::option::Option::None;
+        self.turn_reservations.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PeerState {

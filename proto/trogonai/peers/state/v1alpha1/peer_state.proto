@@ -11,6 +11,7 @@ import "trogonai/peers/v1alpha1/peer_availability.proto";
 import "trogonai/peers/v1alpha1/peer_batch.proto";
 import "trogonai/peers/v1alpha1/peer_condition.proto";
 import "trogonai/peers/v1alpha1/peer_enrollment.proto";
+import "trogonai/peers/v1alpha1/peer_turn_reserved.proto";
 import "trogonai/peers/v1alpha1/recipient_receipt.proto";
 
 // Authoritative state folded from one guarded peer stream. Body bytes are
@@ -32,4 +33,5 @@ message PeerState {
   // The host checks the independent role grant before selecting a recipient.
   string private_role_id = 12;
   uint64 private_max_budget = 13;
+  repeated trogonai.peers.v1alpha1.PeerTurnReserved turn_reservations = 14;
 }

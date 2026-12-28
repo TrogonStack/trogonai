@@ -108,6 +108,7 @@ async fn terminal_pending_role_histories_do_not_delay_a_fresh_handoff_over_tls()
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert_eq!(replay.batch.message_ids, [message_id]);

@@ -19,6 +19,7 @@ workspace_crate(
         "receipt_replay": {},
         "sending": {},
         "settlement": {},
+        "turn_reservation": {},
         "validation": {},
     },
 )

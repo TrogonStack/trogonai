@@ -22,6 +22,7 @@ import {
   type HandoffAction,
   type HandoffDecision,
   automaticWorkLabels,
+  handoffStatusLabel,
   type HandoffEntry,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
@@ -569,10 +570,10 @@ export function HandoffActivityPanel({
                   <div className="flex flex-wrap items-center gap-2">
                     {item.status === 'awaiting_review' ? (
                       <Badge variant="outline" aria-label="Pending delivery review">
-                        Awaiting a second administrator
+                        {handoffStatusLabel(item.status)}
                       </Badge>
                     ) : (
-                      <Badge variant="secondary">{item.status}</Badge>
+                      <Badge variant="secondary">{handoffStatusLabel(item.status)}</Badge>
                     )}
                     <bdi className="font-mono text-xs wrap-anywhere">{item.handoffId}</bdi>
                     <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
@@ -582,6 +583,12 @@ export function HandoffActivityPanel({
                     {' → '}
                     <bdi>{item.recipientAgentId}</bdi>
                   </p>
+                  {item.status === 'turns_exhausted' && (
+                    <p className="text-muted-foreground text-sm">
+                      The last turn may still be running. Check the bound Session and any external actions before
+                      retrying.
+                    </p>
+                  )}
                   {item.replyTo && (
                     <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
                       Reply to <bdi>{item.replyTo}</bdi>
@@ -595,6 +602,11 @@ export function HandoffActivityPanel({
                         document.getElementById(workPanelId)?.focus();
                       }}
                     />
+                  )}
+                  {item.reservedTurns !== undefined && item.turnLimit !== undefined && (
+                    <p aria-label="Automatic turns reserved" className="text-muted-foreground text-xs">
+                      Automatic turns reserved · {item.reservedTurns} of {item.turnLimit}
+                    </p>
                   )}
                   <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
                     {when(item.timestampMs)}

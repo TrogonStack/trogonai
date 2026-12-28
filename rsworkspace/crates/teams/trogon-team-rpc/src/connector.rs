@@ -70,6 +70,7 @@ async fn prepare(
             attachment_ref: attachment.clone().into(),
             prompt_id: None,
             expected_request_id: expected.map(|id| id.as_str().to_owned()),
+            reserve_turn_for: None,
         })
         .await
         .map_err(|_| anyhow!("managed preparation failed"))?;
@@ -153,6 +154,37 @@ fn reply_id(message: &peer::MessageMetadata) -> Result<Option<trogon_peer::Messa
     Ok(Some(trogon_peer::MessageId::new(id)?))
 }
 
+/// Consume a durable attempt before an automatic ACP turn. A normal
+/// preparation response from an older host never authorizes execution.
+pub async fn reserve_managed_turn(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, id: &str) -> Result<()> {
+    let response = rpc
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: attachment.clone().into(),
+            reserve_turn_for: Some(id.to_owned()),
+            ..Default::default()
+        })
+        .await
+        .map_err(|error| match error {
+            PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+                if fault.status().code == Code::RESOURCE_EXHAUSTED.to_i32()
+                    && fault.message() == "managed turn budget exhausted" =>
+            {
+                anyhow!("managed turn budget exhausted")
+            }
+            _ => anyhow!("managed turn reservation unconfirmed"),
+        })?;
+    ensure!(
+        response
+            .reserved_turn_attempt
+            .is_some_and(|attempt| (1..=trogon_peer::MANAGED_TURN_LIMIT).contains(&attempt))
+            && !response.batch.is_set()
+            && response.messages.is_empty()
+            && response.content_availability.is_none(),
+        "invalid managed turn receipt"
+    );
+    Ok(())
+}
+
 async fn deliver(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
@@ -203,6 +235,7 @@ async fn deliver(
     *remaining = remaining
         .checked_sub(1)
         .ok_or_else(|| anyhow!("managed turn budget exhausted"))?;
+    reserve_managed_turn(rpc, attachment, id).await?;
     let output = timeout(TURN_TIMEOUT, prompt(id, frame.as_str()))
         .await
         .map_err(|_| anyhow!("managed turn timed out"))?

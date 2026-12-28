@@ -180,6 +180,7 @@ async fn route_change_blocks_cached_batches_status_replies_and_new_intake_until_
             attachment_ref: to.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -231,6 +232,7 @@ async fn administrator_can_cancel_a_queued_lateral_message_after_narrowing_route
             attachment_ref: recipient.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

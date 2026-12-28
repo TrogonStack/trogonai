@@ -245,6 +245,7 @@ async fn authenticated_two_peer_rpc_preserves_durable_exchange_replay_ack_and_se
             attachment_ref: fixture.b.clone().into(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?,
         prepared

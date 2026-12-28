@@ -1,3 +1,6 @@
+use trogon_decider_runtime::CommandError;
+use trogon_peer_service::PeerApplicationError;
+
 use super::{Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, fault, peer};
 
 fn withheld() -> peer::PrepareBatchResponse {
@@ -30,6 +33,42 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
             reference.generation.unwrap_or_default(),
         )
         .map_err(|_| fault(Error::Denied))?;
+        if let Some(id) = request.reserve_turn_for.as_deref() {
+            let state = member.history.state();
+            trogon_peer::guard_live_attachment(state, owner, &attachment, chrono::Utc::now())
+                .map_err(|_| fault(Error::Denied))?;
+            let sender = state
+                .inbox
+                .iter()
+                .find(|entry| entry.message.message_id.as_deref() == Some(id))
+                .and_then(|entry| entry.message.sender_peer_id.as_deref())
+                .and_then(|peer| directory.target(peer))
+                .ok_or_else(|| fault(Error::Denied))?;
+            if sender.binding.collaboration != binding.collaboration || state.awaiting_human() {
+                return Err(fault(Error::Denied));
+            }
+            self.active(&binding.team, id).await?;
+            // Reservation is a distinct write on the recipient stream. A lost
+            // response may consume a slot, but cannot authorize a prompt.
+            return application
+                .application()
+                .reserve_turn(owner, request)
+                .await
+                .map_err(|error| match error {
+                    PeerApplicationError::Message(CommandError::Decide(trogon_peer::MessageError::TurnLimit)) => {
+                        super::service_fault(super::Code::RESOURCE_EXHAUSTED, "managed turn budget exhausted")
+                    }
+                    PeerApplicationError::Input | PeerApplicationError::Value(_) => {
+                        super::service_fault(super::Code::INVALID_ARGUMENT, "invalid turn reservation")
+                    }
+                    PeerApplicationError::Denied(_)
+                    | PeerApplicationError::Scope
+                    | PeerApplicationError::Message(CommandError::Unauthorized(_) | CommandError::Decide(_)) => {
+                        fault(Error::Denied)
+                    }
+                    _ => fault(Error::Unavailable),
+                });
+        }
         // A pause after intake must not create an undisplayable prepared batch.
         // Preserve FIFO until the operator resumes or cancellation is settled.
         let replay = member

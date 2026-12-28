@@ -85,6 +85,7 @@ async fn remy_sage_private_replies_stay_off_quinn_while_all_three_share_channel(
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!quinn_batch.batch.is_set());
@@ -96,6 +97,7 @@ async fn remy_sage_private_replies_stay_off_quinn_while_all_three_share_channel(
                 attachment_ref: reviewer.attachment.attachment_ref.clone(),
                 prompt_id: None,
                 expected_request_id: None,
+                reserve_turn_for: None,
             })
             .await
             .is_err_and(denied)
@@ -106,6 +108,7 @@ async fn remy_sage_private_replies_stay_off_quinn_while_all_three_share_channel(
                 attachment_ref: helper.attachment.attachment_ref.clone(),
                 prompt_id: None,
                 expected_request_id: None,
+                reserve_turn_for: None,
             })
             .await
             .is_err_and(denied)
@@ -127,6 +130,7 @@ async fn remy_sage_private_replies_stay_off_quinn_while_all_three_share_channel(
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -152,6 +156,7 @@ async fn remy_sage_private_replies_stay_off_quinn_while_all_three_share_channel(
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!outsider.batch.is_set());

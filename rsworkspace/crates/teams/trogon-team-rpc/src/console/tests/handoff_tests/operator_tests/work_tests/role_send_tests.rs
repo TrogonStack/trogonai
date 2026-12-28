@@ -168,6 +168,7 @@ async fn private_role_targeting_retries_and_isolates_inboxes_over_tls() -> Resul
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -177,6 +178,7 @@ async fn private_role_targeting_retries_and_isolates_inboxes_over_tls() -> Resul
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

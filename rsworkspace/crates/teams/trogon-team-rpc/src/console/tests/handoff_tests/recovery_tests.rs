@@ -4,6 +4,7 @@ mod human_hold_tests;
 mod intake_tests;
 mod restart_tests;
 mod three_session_tests;
+mod turn_budget_tests;
 mod wake_coalescing_tests;
 
 use super::{Broker, Setup, assignment, denied, enrollment, receive};
@@ -42,6 +43,11 @@ async fn reconnect_skips_committed_reply_and_acknowledges_one_more_turn() -> Res
     host.reconcile(0).await?;
     let prepared = receive(&remy, &reviewer).await?;
     assert_eq!(prepared.batch.message_ids, [first_id]);
+    // A reply committed on the final permitted turn must remain recoverable
+    // without another reservation or a repeated prompt.
+    for _ in 0..trogon_peer::MANAGED_TURN_LIMIT {
+        trogon_team_rpc::reserve_managed_turn(&remy, &reviewer.attachment.attachment_ref, first_id).await?;
+    }
     reply.reply_to_message_id = Some(first_id.to_owned());
     reply.text = Some("First review committed".into());
     remy.send(&reply).await?;

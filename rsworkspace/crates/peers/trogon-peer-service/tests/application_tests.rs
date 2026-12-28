@@ -1003,6 +1003,86 @@ async fn explicit_reconciliation_intakes_from_trusted_history_without_settling_e
 }
 
 #[tokio::test]
+async fn turn_reservation_requires_a_separate_authorized_request_without_a_body() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("single", "private assignment").await?;
+    let first = f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    assert!(first.reserved_turn_attempt.is_none());
+    let request = proto::PrepareBatchRequest {
+        attachment_ref: f.b.clone().into(),
+        reserve_turn_for: sent.message.message_id.clone(),
+        ..Default::default()
+    };
+    let writes = f.store.appends.load(Ordering::SeqCst);
+    let reads = f.store.reads.load(Ordering::SeqCst);
+    assert!(matches!(
+        f.app().prepare_batch(&f.bob, request.clone()).await,
+        Err(PeerApplicationError::Input)
+    ));
+    for invalid in [
+        request.clone().with_prompt_id(""),
+        request.clone().with_expected_request_id("explicit"),
+        f.prepare(),
+    ] {
+        assert!(matches!(
+            f.app().reserve_turn(&f.bob, invalid).await,
+            Err(PeerApplicationError::Input)
+        ));
+    }
+    assert!(matches!(
+        f.app().reserve_turn(&f.alice, request.clone()).await,
+        Err(PeerApplicationError::Denied(_))
+    ));
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), writes);
+    assert_eq!(f.store.reads.load(Ordering::SeqCst), reads);
+    f.store.lose_append_reply.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        f.app().reserve_turn(&f.bob, request.clone()).await,
+        Err(PeerApplicationError::Message(CommandError::Append(_)))
+    ));
+    let receipt = f.app().reserve_turn(&f.bob, request).await?;
+    assert_eq!(
+        receipt,
+        proto::PrepareBatchResponse::default().with_reserved_turn_attempt(2)
+    );
+    assert_eq!(f.app().prepare_batch(&f.bob, f.prepare()).await?, first);
+    Ok(())
+}
+
+#[tokio::test]
+async fn competing_workers_cannot_both_spend_the_last_turn() -> TestResult {
+    let f = Fixture::new().await?;
+    let sent = f.intake("race", "one budget").await?;
+    f.app().prepare_batch(&f.bob, f.prepare()).await?;
+    let request = proto::PrepareBatchRequest {
+        attachment_ref: f.b.clone().into(),
+        reserve_turn_for: sent.message.message_id.clone(),
+        ..Default::default()
+    };
+    for attempt in 1..trogon_peer::MANAGED_TURN_LIMIT {
+        let receipt = f.app().reserve_turn(&f.bob, request.clone()).await?;
+        assert_eq!(receipt.reserved_turn_attempt, Some(attempt));
+    }
+    *f.store.append_barrier.lock().map_err(|_| PeerPortError::Unavailable)? =
+        Some(std::sync::Arc::new(tokio::sync::Barrier::new(2)));
+    let left = f.app();
+    let right = f.app();
+    let (left, right) = tokio::join!(
+        left.reserve_turn(&f.bob, request.clone()),
+        right.reserve_turn(&f.bob, request)
+    );
+    let (winner, loser) = if left.is_ok() { (left, right) } else { (right, left) };
+    assert_eq!(winner?.reserved_turn_attempt, Some(trogon_peer::MANAGED_TURN_LIMIT));
+    assert!(matches!(
+        loser,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::TurnLimit
+        )))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn prepared_assignment_replays_cached_exact_payload_and_frame_over_reconstruction() -> TestResult {
     let f = Fixture::new().await?;
     f.intake("key", "<untrusted> & \"quoted\"").await?;
@@ -1098,6 +1178,7 @@ async fn expected_request_id_cannot_turn_a_reply_into_an_assignment() -> TestRes
         attachment_ref: f.a.clone().into(),
         expected_request_id: reply.message.message_id.clone(),
         prompt_id: None,
+        reserve_turn_for: None,
     };
     let appends = f.store.appends.load(Ordering::SeqCst);
     let blocked = f.app().prepare_batch(&f.alice, request.clone()).await?;

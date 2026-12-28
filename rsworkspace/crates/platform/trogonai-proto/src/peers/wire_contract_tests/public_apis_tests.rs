@@ -169,7 +169,13 @@ fn registered_mailbox_messages_keep_provenance_and_order_in_diagnostics_and_prot
             "inbox",
             "batches",
             "next_intake_ordinal",
+            "turn_reservations",
         ],
+    );
+    public_contract::<proto::PeerTurnReserved>(
+        &registry,
+        fixtures::turn_reservation(),
+        &["batch_local", "message_incoming_one", "reserved_at"],
     );
 }
 
@@ -226,6 +232,11 @@ fn registered_event_payloads_dispatch_without_erasing_the_fact_kind() {
         event_payload("peerMessageSettled"),
         &["message_outgoing", "recipient_revision"],
     );
+    public_contract::<proto::PeerTurnReserved>(
+        &registry,
+        event_payload("peerTurnReserved"),
+        &["batch_local", "message_incoming_one", "reserved_at"],
+    );
     let identities = [
         "PeerEnrolled",
         "PeerAttached",
@@ -237,6 +248,7 @@ fn registered_event_payloads_dispatch_without_erasing_the_fact_kind() {
         "PeerBatchAcknowledged",
         "PeerMessageDisposed",
         "PeerMessageSettled",
+        "PeerTurnReserved",
     ];
     let events = fixtures::events();
     assert_eq!(events.len(), identities.len());
@@ -309,10 +321,20 @@ fn registered_rpc_pairs_keep_correlation_and_application_evidence_in_proto_json(
         json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha", "expectedRequestId": "message_incoming_one"}),
         &["peer_alpha", "prompt_alpha", "message_incoming_one"],
     );
+    public_contract::<proto::PrepareBatchRequest>(
+        &registry,
+        json!({"attachmentRef": fixtures::attachment_ref(), "reserveTurnFor": "message_incoming_one"}),
+        &["peer_alpha", "message_incoming_one", "reserve_turn_for"],
+    );
     public_contract::<proto::PrepareBatchResponse>(
         &registry,
         json!({"batch": fixtures::batch(), "messages": [fixtures::prepared_message("message_incoming_one"), fixtures::prepared_message("message_incoming_two")], "contentAvailability": "CONTENT_AVAILABILITY_AVAILABLE"}),
         &["batch_local", "message_incoming_one", "content_availability"],
+    );
+    public_contract::<proto::PrepareBatchResponse>(
+        &registry,
+        json!({"reservedTurnAttempt": 1}),
+        &["reserved_turn_attempt"],
     );
     public_contract::<proto::AcknowledgeBatchRequest>(
         &registry,

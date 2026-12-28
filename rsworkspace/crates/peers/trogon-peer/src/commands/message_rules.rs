@@ -386,3 +386,36 @@ pub(super) fn fold_settled(state: &mut PeerState, event: &proto::PeerMessageSett
     entry.settlement = buffa::MessageField::some(receipt.clone());
     Ok(())
 }
+
+pub(super) fn fold_turn_reserved(state: &mut PeerState, event: &proto::PeerTurnReserved) -> Result<(), EvolveError> {
+    let message_id = state_values::required(&event.message_id, "message_id")?;
+    value(MessageId::new(message_id), "message_id")?;
+    value(
+        BatchId::new(state_values::required(&event.batch_id, "batch_id")?),
+        "batch_id",
+    )?;
+    let attempt = event.attempt.ok_or(EvolveError::MissingField { field: "attempt" })?;
+    if attempt == 0 {
+        return Err(EvolveError::InvalidMessageTransition);
+    }
+    let reserved_at = state_values::read_time(event.reserved_at.as_option(), "reserved_at")?;
+    let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+    state_values::parse_enrollment(enrollment)?;
+    let attachment = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
+    state_values::validate_attachment(enrollment, attachment)?;
+    if attachment.status.and_then(|status| status.as_known())
+        != Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
+        || event.attachment_ref != attachment.attachment_ref
+        || reserved_at < state_values::read_time(attachment.observed_at.as_option(), "observed_at")?
+        || reserved_at >= state_values::read_time(attachment.expires_at.as_option(), "expires_at")?
+    {
+        return Err(EvolveError::InvalidMessageTransition);
+    }
+    let (batch, expected) = super::turn_rules::reservation(state, message_id, reserved_at)
+        .map_err(|_| EvolveError::InvalidMessageTransition)?;
+    if batch.batch_id != event.batch_id || attempt != expected {
+        return Err(EvolveError::InvalidMessageTransition);
+    }
+    state.turn_reservations.push(event.clone());
+    Ok(())
+}

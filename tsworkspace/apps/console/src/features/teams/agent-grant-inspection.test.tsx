@@ -167,7 +167,7 @@ it('hides grant fields when the response identity does not match the inspected s
 
 it('hides grant fields after local expiry and clears the bounded timer on unmount', async () => {
   grantInspectionRefresh.intervalMs = 60_000;
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
   const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
   const deadline = Date.now() + 30_000;
@@ -175,15 +175,18 @@ it('hides grant fields after local expiry and clears the bounded timer on unmoun
     getRoleGrant: vi.fn(async () => grant({ expiresAtMs: BigInt(deadline) })),
   });
   const view = render(page({ client }));
-  expect(await screen.findByRole('list', { name: 'Granted roles' })).toBeVisible();
-
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(Math.max(deadline - Date.now() - 1, 0));
+    await vi.advanceTimersByTimeAsync(1);
   });
   expect(screen.getByRole('list', { name: 'Granted roles' })).toBeVisible();
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2);
+    await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+  });
+  expect(screen.getByRole('list', { name: 'Granted roles' })).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
   });
   expect(screen.getByRole('status')).toHaveTextContent('This role grant expired');
   expect(screen.queryByRole('list', { name: 'Granted roles' })).toBeNull();
@@ -198,7 +201,10 @@ it('hides grant fields after local expiry and clears the bounded timer on unmoun
     getRoleGrant: vi.fn(async () => grant({ expiresAtMs: BigInt(Date.now() + 30 * 24 * 60 * 60 * 1000) })),
   });
   const long = render(page({ client: longClient }));
-  expect(await screen.findByRole('list', { name: 'Granted roles' })).toBeVisible();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(screen.getByRole('list', { name: 'Granted roles' })).toBeVisible();
   const delay = setTimeoutSpy.mock.calls
     .map((call) => call[1])
     .find((value) => typeof value === 'number' && value === maxTimer);

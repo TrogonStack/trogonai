@@ -241,6 +241,7 @@ fn prepare_response() -> proto::PrepareBatchResponse {
             text: Some("retained body".to_owned()),
         }],
         content_availability: Some(proto::ContentAvailability::CONTENT_AVAILABILITY_AVAILABLE.into()),
+        reserved_turn_attempt: None,
     }
 }
 
@@ -484,6 +485,7 @@ async fn assert_matrix(encoding: ContentType, outcome: BackendOutcome) {
             attachment_ref: attachment("prepare"),
             prompt_id: Some("prompt_identity".to_owned()),
             expected_request_id: None,
+            reserve_turn_for: None,
         },
         prepare_response()
     );

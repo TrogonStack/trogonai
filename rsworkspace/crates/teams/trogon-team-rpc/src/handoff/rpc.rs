@@ -166,7 +166,7 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         if request
             .idempotency_key
             .as_deref()
-            .is_some_and(|key| key.starts_with(review::PREFIX))
+            .is_some_and(|key| key.starts_with(super::constants::REVIEW_PREFIX))
         {
             return Err(service_fault(Code::INVALID_ARGUMENT, "review requires a role"));
         }

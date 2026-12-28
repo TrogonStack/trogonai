@@ -51,10 +51,28 @@ export type HandoffEntry = {
    * Absent unless the host already linked that reply on this activity page.
    */
   forwardedFrom?: string;
+  /**
+   * Confirmed automatic ACP reservations for this message, including receipts
+   * lost before execution. Paired with turnLimit; both absent on older hosts.
+   */
+  reservedTurns?: number;
+  /** Automatic ACP turn ceiling paired with reservedTurns. */
+  turnLimit?: number;
 };
 
 const maxRequiredCapabilities = 16;
 const automaticTaskIdPattern = /^[0-9a-f]{32}$/;
+
+export function handoffStatusLabel(status: string): string {
+  switch (status) {
+    case 'awaiting_review':
+      return 'Awaiting a second administrator';
+    case 'turns_exhausted':
+      return 'No automatic turns remaining';
+    default:
+      return status;
+  }
+}
 
 const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
 
@@ -215,6 +233,24 @@ function forwardedFrom(value: teamCollaboration.HandoffActivity): string | undef
   return value.forwardedFrom;
 }
 
+/**
+ * Paired host turn usage. Both absent on older hosts; incomplete pairs, a zero
+ * limit, or reserved above the limit are rejected. Explicit zero reserved is kept.
+ */
+function automaticTurns(
+  value: teamCollaboration.HandoffActivity,
+): { reservedTurns: number; turnLimit: number } | undefined {
+  const fields = teamCollaboration.HandoffActivitySchema.field;
+  const hasReserved = isFieldSet(value, fields.reservedTurns);
+  const hasLimit = isFieldSet(value, fields.turnLimit);
+  if (!hasReserved && !hasLimit) return undefined;
+  if (!hasReserved || !hasLimit) invalidActivity();
+  const reservedTurns = value.reservedTurns;
+  const turnLimit = value.turnLimit;
+  if (turnLimit === 0 || reservedTurns > turnLimit) invalidActivity();
+  return { reservedTurns, turnLimit };
+}
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -230,6 +266,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   const taskId = automaticTaskId(value.automaticTaskId, decoded);
   const workStatus = automaticWorkStatus(value, taskId, decoded);
   const prior = forwardedFrom(value);
+  const turns = automaticTurns(value);
   return {
     handoffId: value.handoffId,
     senderAgentId: value.senderAgentId,
@@ -242,6 +279,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     ...(taskId !== undefined ? { automaticTaskId: taskId } : {}),
     ...(workStatus !== undefined ? { automaticWorkStatus: workStatus } : {}),
     ...(prior !== undefined ? { forwardedFrom: prior } : {}),
+    ...(turns !== undefined ? turns : {}),
   };
 }
 

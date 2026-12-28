@@ -228,6 +228,7 @@ async fn deferred_sender_status_reports_expired_queue_without_accepting_over_tls
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!remy_empty.batch.is_set());

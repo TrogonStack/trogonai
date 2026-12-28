@@ -209,6 +209,7 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
         prompt_id: None,
         expected_request_id: None,
+        reserve_turn_for: None,
     };
     assert!(!remy.prepare_batch(&prepare).await?.batch.is_set());
     assert_eq!(

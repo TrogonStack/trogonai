@@ -2,7 +2,7 @@ import { CornerUpLeftIcon, ForwardIcon, MessagesSquareIcon, ReplyIcon } from 'lu
 
 import { Badge } from '@/components/ui/badge';
 
-import { automaticWorkLabels, type HandoffEntry } from './activity-client';
+import { automaticWorkLabels, handoffStatusLabel, type HandoffEntry } from './activity-client';
 
 function inverseAgents(a: HandoffEntry, b: HandoffEntry) {
   return a.senderAgentId === b.recipientAgentId && a.recipientAgentId === b.senderAgentId;
@@ -88,7 +88,7 @@ function RelatedButton({
   onSelect: (handoffId: string) => void;
 }) {
   const work = showWork && entry.automaticTaskId ? entry.automaticWorkStatus : undefined;
-  const status = entry.status === 'awaiting_review' ? 'Awaiting a second administrator' : entry.status;
+  const status = handoffStatusLabel(entry.status);
   const label = [
     role,
     entry.handoffId,

@@ -34,6 +34,16 @@ pub struct PrepareBatchRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub expected_request_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Exact message ID of a previously prepared singleton. Consumes one permanent
+    /// slot and returns no body. Do not combine with expected_request_id or prompt_id.
+    ///
+    /// Field 4: `reserve_turn_for`
+    #[serde(
+        rename = "reserveTurnFor",
+        alias = "reserve_turn_for",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserve_turn_for: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for PrepareBatchRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -41,6 +51,7 @@ impl ::core::fmt::Debug for PrepareBatchRequest {
             .field("attachment_ref", &self.attachment_ref)
             .field("prompt_id", &self.prompt_id)
             .field("expected_request_id", &self.expected_request_id)
+            .field("reserve_turn_for", &self.reserve_turn_for)
             .finish()
     }
 }
@@ -70,6 +81,16 @@ impl PrepareBatchRequest {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.expected_request_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserve_turn_for`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserve_turn_for(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.reserve_turn_for = Some(value.into());
         self
     }
 }
@@ -107,6 +128,9 @@ impl ::buffa::Message for PrepareBatchRequest {
         if let Some(ref v) = self.expected_request_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.reserve_turn_for {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -129,6 +153,9 @@ impl ::buffa::Message for PrepareBatchRequest {
         }
         if let Some(ref v) = self.expected_request_id {
             ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(ref v) = self.reserve_turn_for {
+            ::buffa::types::put_string_field(4u32, v, buf);
         }
     }
     fn merge_field(
@@ -177,6 +204,18 @@ impl ::buffa::Message for PrepareBatchRequest {
                     buf,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .reserve_turn_for
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -187,6 +226,7 @@ impl ::buffa::Message for PrepareBatchRequest {
         self.attachment_ref = ::buffa::MessageField::none();
         self.prompt_id = ::core::option::Option::None;
         self.expected_request_id = ::core::option::Option::None;
+        self.reserve_turn_for = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PrepareBatchRequest {

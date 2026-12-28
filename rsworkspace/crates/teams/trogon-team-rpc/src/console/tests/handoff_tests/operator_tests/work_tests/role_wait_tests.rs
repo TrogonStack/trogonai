@@ -169,6 +169,7 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -178,6 +179,7 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

@@ -136,6 +136,15 @@ pub fn acknowledge(batch: &str, seconds: i64) -> AcknowledgeBatch {
         time(seconds),
     )
 }
+
+pub fn reserve(message: &str, seconds: i64) -> ReserveTurn {
+    ReserveTurn::new(
+        identity("recipient").owner().clone(),
+        reference("recipient", 1),
+        MessageId::new(message).unwrap(),
+        time(seconds),
+    )
+}
 pub fn receipt(state: &PeerState, index: usize) -> AuthoritativeReceipt {
     AuthoritativeReceipt::from_recipient_history(state, &MessageId::new(format!("message_{index}")).unwrap()).unwrap()
 }

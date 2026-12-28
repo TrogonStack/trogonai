@@ -68,6 +68,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -83,6 +84,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -142,6 +144,7 @@ async fn supervised_quinn_assigns_two_workers_and_acks_correlated_replies() -> R
             attachment_ref: lead.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!empty.batch.is_set());

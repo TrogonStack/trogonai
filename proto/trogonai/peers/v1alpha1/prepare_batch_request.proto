@@ -14,4 +14,7 @@ message PrepareBatchRequest {
   // non-reply inbox message. Empty inbox stays idle; any other message or
   // mixed prepared batch is left untouched.
   string expected_request_id = 3;
+  // Exact message ID of a previously prepared singleton. Consumes one permanent
+  // slot and returns no body. Do not combine with expected_request_id or prompt_id.
+  string reserve_turn_for = 4;
 }

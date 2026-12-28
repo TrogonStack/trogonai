@@ -27,6 +27,7 @@ fn prepare_request(attachment: &peer::EnrollResponse) -> peer::PrepareBatchReque
         attachment_ref: attachment.attachment.attachment_ref.clone(),
         prompt_id: None,
         expected_request_id: None,
+        reserve_turn_for: None,
     }
 }
 
@@ -114,6 +115,9 @@ async fn approval_and_input_holds_defer_prepare_until_ready_then_ack_once() -> R
         "input hold must withhold the cached batch"
     );
 
+    let reservation = prepare_request(&reviewer).with_reserve_turn_for(handoff_id);
+    assert!(remy.prepare_batch(&reservation).await.is_err_and(super::denied));
+
     // A transport reconnect within the lease keeps the attachment and its wait.
     let stale = reviewer.attachment.attachment_ref.clone();
     drop(remy);
@@ -136,6 +140,7 @@ async fn approval_and_input_holds_defer_prepare_until_ready_then_ack_once() -> R
             attachment_ref: stale.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err()
@@ -148,6 +153,14 @@ async fn approval_and_input_holds_defer_prepare_until_ready_then_ack_once() -> R
     remy.heartbeat(&ready(&reviewer)).await?;
     let resumed = remy.prepare_batch(&prepare_request(&reviewer)).await?;
     assert_eq!(resumed, prepared);
+    assert!(remy.prepare_batch(&reservation).await.is_err_and(super::denied));
+    let receipt = remy
+        .prepare_batch(&prepare_request(&reviewer).with_reserve_turn_for(handoff_id))
+        .await?;
+    assert_eq!(
+        receipt,
+        peer::PrepareBatchResponse::default().with_reserved_turn_attempt(1)
+    );
     remy.acknowledge_batch(&peer::AcknowledgeBatchRequest {
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
         batch_id: prepared.batch.batch_id.clone(),

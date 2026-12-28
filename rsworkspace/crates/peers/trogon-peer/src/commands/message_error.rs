@@ -46,4 +46,6 @@ pub enum MessageError {
     CollaborationMismatch,
     #[error("message already accepted")]
     AlreadyAccepted(Box<proto::OutboxEntry>),
+    #[error("managed turn budget exhausted")]
+    TurnLimit,
 }
