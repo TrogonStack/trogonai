@@ -69,9 +69,31 @@ export function handoffStatusLabel(status: string): string {
       return 'Awaiting a second administrator';
     case 'turns_exhausted':
       return 'No automatic turns remaining';
+    case 'retirement_ready':
+      return 'Ready to retire';
+    case 'retired':
+      return 'Retired';
     default:
       return status;
   }
+}
+
+/**
+ * Direct exhausted originals only. Generic turns_exhausted stays read-only;
+ * replies, Work terms, automatic Work, or an incomplete/non-exhausted pair
+ * never expose retire.
+ */
+export function canRetireHandoff(entry: HandoffEntry): boolean {
+  return (
+    entry.status === 'retirement_ready' &&
+    !entry.replyTo &&
+    entry.requestedWork === undefined &&
+    entry.automaticTaskId === undefined &&
+    entry.reservedTurns !== undefined &&
+    entry.turnLimit !== undefined &&
+    entry.turnLimit > 0 &&
+    entry.reservedTurns === entry.turnLimit
+  );
 }
 
 const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
@@ -140,7 +162,7 @@ export type HandoffActivity = {
   canManageRoles?: boolean;
 };
 
-const handoffActions = ['pause', 'resume', 'cancel', 'request_review', 'approve_delivery'] as const;
+const handoffActions = ['pause', 'resume', 'cancel', 'request_review', 'approve_delivery', 'retire'] as const;
 export type HandoffAction = (typeof handoffActions)[number];
 
 function isHandoffAction(value: string): value is HandoffAction {

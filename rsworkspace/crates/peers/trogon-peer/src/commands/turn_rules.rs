@@ -30,10 +30,13 @@ pub(super) fn reservation<'a>(
     Ok((batch, used + 1))
 }
 
-fn unacknowledged_singleton<'a>(state: &'a PeerState, message_id: &str) -> Result<&'a PeerBatch, MessageError> {
-    let mut unacknowledged = state.batches.iter().filter(|batch| !batch.acknowledged_at.is_set());
-    let batch = unacknowledged.next().ok_or(MessageError::InvalidTransition)?;
-    if unacknowledged.next().is_some() {
+pub(super) fn unacknowledged_singleton<'a>(
+    state: &'a PeerState,
+    message_id: &str,
+) -> Result<&'a PeerBatch, MessageError> {
+    let mut pending = state.batches.iter().filter(|batch| state.batch_pending(batch));
+    let batch = pending.next().ok_or(MessageError::InvalidTransition)?;
+    if pending.next().is_some() {
         return Err(MessageError::InvalidTransition);
     }
     if batch.message_ids.as_slice() != [message_id] {
@@ -42,7 +45,7 @@ fn unacknowledged_singleton<'a>(state: &'a PeerState, message_id: &str) -> Resul
     Ok(batch)
 }
 
-fn require_prepared_inbox_entry(
+pub(super) fn require_prepared_inbox_entry(
     state: &PeerState,
     message_id: &str,
     batch_id: Option<&str>,
@@ -62,7 +65,7 @@ fn require_prepared_inbox_entry(
     Ok(())
 }
 
-fn has_managed_reply(state: &PeerState, message_id: &str) -> bool {
+pub(super) fn has_managed_reply(state: &PeerState, message_id: &str) -> bool {
     let key = format!("managed-reply-{message_id}");
     state.outbox.iter().any(|entry| {
         entry.idempotency_key.as_deref() == Some(key.as_str())
@@ -70,7 +73,7 @@ fn has_managed_reply(state: &PeerState, message_id: &str) -> bool {
     })
 }
 
-fn latest_reservation<'a>(state: &'a PeerState, message_id: &str) -> Option<&'a PeerTurnReserved> {
+pub(super) fn latest_reservation<'a>(state: &'a PeerState, message_id: &str) -> Option<&'a PeerTurnReserved> {
     state
         .turn_reservations
         .iter()

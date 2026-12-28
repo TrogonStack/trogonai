@@ -57,7 +57,7 @@ where
             if state.awaiting_human() {
                 return Ok(retry_unavailable());
             }
-            if let Some(batch) = state.batches.iter().find(|b| !b.acknowledged_at.is_set()) {
+            if let Some(batch) = state.batches.iter().find(|b| state.batch_pending(b)) {
                 return self
                     .replay(owner, reference.peer_id(), &state, batch, expected.as_ref())
                     .await;
@@ -140,7 +140,7 @@ where
                     let batch = winner
                         .batches
                         .iter()
-                        .find(|b| !b.acknowledged_at.is_set())
+                        .find(|b| winner.batch_pending(b))
                         .ok_or(PeerApplicationError::Scope)?;
                     self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
                         .await
@@ -162,7 +162,7 @@ where
                     let batch = winner
                         .batches
                         .iter()
-                        .find(|b| !b.acknowledged_at.is_set())
+                        .find(|b| winner.batch_pending(b))
                         .ok_or(PeerApplicationError::Scope)?;
                     self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
                         .await
@@ -198,7 +198,7 @@ where
                     if winner.awaiting_human() {
                         self.live(owner, &reference, &winner)?;
                         Ok(retry_unavailable())
-                    } else if let Some(batch) = winner.batches.iter().find(|batch| !batch.acknowledged_at.is_set()) {
+                    } else if let Some(batch) = winner.batches.iter().find(|batch| winner.batch_pending(batch)) {
                         self.live(owner, &reference, &winner)?;
                         self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
                             .await

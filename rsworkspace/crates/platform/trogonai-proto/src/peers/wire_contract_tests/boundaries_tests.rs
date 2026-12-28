@@ -54,9 +54,9 @@ fn peer_metadata_and_state_fields_reject_wrong_wire_types_and_truncated_nested_v
     field_contract::<proto::PeerBatch>(&[1, 2, 3, 4], &[], &[3, 4]);
     field_contract::<proto::PreparedMessage>(&[1, 2], &[], &[1]);
     field_contract::<state::PeerState>(
-        &[1, 2, 5, 6, 7, 8, 9, 12, 14],
+        &[1, 2, 5, 6, 7, 8, 9, 12, 14, 15],
         &[3, 4, 10, 11, 13],
-        &[1, 2, 5, 6, 7, 8, 9, 14],
+        &[1, 2, 5, 6, 7, 8, 9, 14, 15],
     );
 }
 
@@ -73,10 +73,11 @@ fn peer_event_payloads_validate_every_registered_embedded_fact() {
     field_contract::<proto::PeerMessageDisposed>(&[1], &[], &[1]);
     field_contract::<proto::PeerMessageSettled>(&[1], &[], &[1]);
     field_contract::<proto::PeerTurnReserved>(&[1, 2, 3, 5], &[4], &[1, 5]);
+    field_contract::<proto::PeerBatchRetired>(&[1, 2, 3, 4, 5, 7], &[6], &[7]);
     field_contract::<proto::PeerEvent>(
-        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         &[],
-        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
 }
 
@@ -118,6 +119,7 @@ fn mailbox_and_roster_collections_charge_even_empty_elements_against_decode_limi
     collection_limit::<state::PeerState>(b"\x42\x00");
     collection_limit::<state::PeerState>(b"\x4a\x00");
     collection_limit::<state::PeerState>(b"\x72\x00");
+    collection_limit::<state::PeerState>(b"\x7a\x00");
     collection_limit::<proto::PeerBatch>(b"\x12\x00");
     collection_limit::<proto::PeerBatchPrepared>(b"\x12\x00");
     collection_limit::<proto::RosterResponse>(b"\x0a\x00");

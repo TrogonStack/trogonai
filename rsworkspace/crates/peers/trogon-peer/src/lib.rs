@@ -27,7 +27,7 @@ pub use commands::domain::TrustedBatchPlan;
 pub use commands::{MANAGED_TURN_LIMIT, ReserveTurn};
 
 pub use commands::AuthoritativeReceipt;
-pub use commands::{AcknowledgeBatch, SettleMessage};
+pub use commands::{AcknowledgeBatch, RetireBatch, SettleMessage};
 
 pub use commands::domain::ContentSemanticFingerprint;
 

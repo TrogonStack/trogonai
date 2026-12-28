@@ -6,6 +6,7 @@ mod outage_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
 mod presence_tests;
+mod retirement_tests;
 mod revision_tests;
 mod route_tests;
 mod supervised_tests;

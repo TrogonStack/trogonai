@@ -1,4 +1,5 @@
 use futures::StreamExt as _;
+use std::collections::BTreeSet;
 use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, Decider, Headers, ReadFrom, ReadStreamRequest, ReplayLimit,
     StreamAppend, StreamRead, read_stream_for_execution,
@@ -303,22 +304,40 @@ impl WorkApi<WorkJetStreamStore> {
         correlation: &str,
         max_tasks: usize,
     ) -> Result<bool, WorkListError> {
+        let remaining = self
+            .without_offers(project, team, BTreeSet::from([correlation.to_owned()]), max_tasks)
+            .await?;
+        Ok(remaining.is_empty())
+    }
+
+    /// Filter a bounded page of handoffs in one validated Work scan.
+    /// Only a complete scan can establish that an offer never existed.
+    pub async fn without_offers(
+        &self,
+        project: &str,
+        team: &str,
+        mut candidates: BTreeSet<String>,
+        max_tasks: usize,
+    ) -> Result<BTreeSet<String>, WorkListError> {
+        if candidates.is_empty() {
+            return Ok(candidates);
+        }
         let tasks = self.store.list_tasks(project, team, max_tasks).await?;
         let task_count = tasks.len();
         let mut reads = map_ordered_bounded(tasks, |task| self.read_listed_task(project, team, task));
         while let Some(result) = reads.next().await {
-            let (_, offer_correlation) = result?;
-            if offer_correlation
-                .as_ref()
-                .is_some_and(|found| found.correlation.as_str() == correlation)
-            {
-                return Ok(true);
+            let (_, offer) = result?;
+            if let Some(found) = offer {
+                candidates.remove(found.correlation.as_str());
+                if candidates.is_empty() {
+                    return Ok(candidates);
+                }
             }
         }
         if task_count >= max_tasks {
             Err(WorkListError::Overflow)
         } else {
-            Ok(false)
+            Ok(candidates)
         }
     }
 

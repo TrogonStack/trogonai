@@ -78,8 +78,8 @@ Neither completes a Work task or Job step.
 
 ## Review a pending delivery
 
-A Project administrator can use `ControlHandoff` before the recipient
-prepares a private message. Each command needs the latest revision, a
+A Project administrator can use `ControlHandoff` to manage pending
+delivery or retire an exhausted direct message. Each command needs the latest revision, a
 request ID and a reason. The host obtains the actor from the signed
 identity. For a retry, reuse all fields and the same identity.
 
@@ -90,6 +90,16 @@ identity. For a retry, reuse all fields and the same identity.
 | `request_review` | Accepted, queued or paused | Awaiting review |
 | `approve_delivery` | Awaiting review | A different Project administrator releases the hold |
 | `cancel` | Accepted, queued, paused or awaiting review | Cancelled permanently |
+| `retire` | `retirement_ready` after explicit detach and exhaustion | `retired`, with no application acknowledgment |
+
+Retirement commits the administrator, reason, request ID and next control
+revision in one `PeerBatchRetired` event on the recipient stream.
+`GetHandoffHistory` includes this terminal decision on the same 20-item
+pages as earlier controls. A retry must match the original actor, reason,
+request ID and expected revision. The original sender receives
+`MESSAGE_STATUS_CANCELLED`. The operator can distinguish retirement
+from cancellation in Team activity. No further prompt, acknowledgment
+or reply is admitted for the retired message.
 
 While the status is `awaiting_review`, ordinary resume cannot release
 the message. The host skips delivery, blocks new private offers, withholds

@@ -88,9 +88,15 @@ comprehension, nor task completion. Sender settlement releases its quota once
 without rewriting accepted metadata or replacing a winning outcome.
 
 Typed `AlreadyAccepted`, `AlreadyIntaken`, `AlreadyDisposed`, `AlreadyPrepared`,
-`AlreadyAcknowledged`, and `AlreadySettled` results carry the original metadata
-through `MessageError`. The service should map these to idempotent responses;
-they intentionally append no empty decision or replacement event.
+`AlreadyAcknowledged`, and `AlreadySettled` results carry the
+original metadata through `MessageError`. The service should map these to
+idempotent responses; they intentionally append no empty decision or replacement
+event.
+
+`RetireBatch` records an audited administrative release of an exhausted prepared
+original singleton after the recipient is detached. It keeps `PeerBatch`
+acknowledgment unset, blocks later turns and late acknowledgment, and releases
+FIFO recipient capacity so the next preparation can proceed.
 
 Prepared text retention for 24 hours, privacy erasure, missing-evidence
 reconciliation, sealed storage, and exact native delivery are service concerns.

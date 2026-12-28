@@ -17,6 +17,7 @@ workspace_crate(
         "peer_history": {},
         "preparation": {},
         "receipt_replay": {},
+        "retirement": {},
         "sending": {},
         "settlement": {},
         "turn_reservation": {},

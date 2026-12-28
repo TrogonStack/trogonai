@@ -49,6 +49,9 @@ impl Decider for AcknowledgeBatch {
         if batch.acknowledged_at.is_set() {
             return Err(MessageError::AlreadyAcknowledged(Box::new(batch.clone())));
         }
+        if !state.batch_pending(batch) {
+            return Err(MessageError::AlreadyRetired);
+        }
         if command.now < state::read_time(batch.prepared_at.as_option(), "prepared_at")? {
             return Err(MessageError::InvalidTransition);
         }

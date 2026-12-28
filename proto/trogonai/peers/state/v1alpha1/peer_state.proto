@@ -9,6 +9,7 @@ import "trogonai/peers/v1alpha1/outbox_entry.proto";
 import "trogonai/peers/v1alpha1/peer_attachment.proto";
 import "trogonai/peers/v1alpha1/peer_availability.proto";
 import "trogonai/peers/v1alpha1/peer_batch.proto";
+import "trogonai/peers/v1alpha1/peer_batch_retired.proto";
 import "trogonai/peers/v1alpha1/peer_condition.proto";
 import "trogonai/peers/v1alpha1/peer_enrollment.proto";
 import "trogonai/peers/v1alpha1/peer_turn_reserved.proto";
@@ -34,4 +35,5 @@ message PeerState {
   string private_role_id = 12;
   uint64 private_max_budget = 13;
   repeated trogonai.peers.v1alpha1.PeerTurnReserved turn_reservations = 14;
+  repeated trogonai.peers.v1alpha1.PeerBatchRetired retirements = 15;
 }

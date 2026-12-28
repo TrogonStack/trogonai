@@ -1,4 +1,7 @@
-use trogonai_proto::peers::{state_v1alpha1, v1alpha1::PeerCondition};
+use trogonai_proto::peers::{
+    state_v1alpha1,
+    v1alpha1::{PeerBatch, PeerBatchRetired, PeerCondition},
+};
 
 #[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +24,32 @@ impl PeerState {
             .count()
             .try_into()
             .unwrap_or(u32::MAX)
+    }
+
+    /// Unacknowledged prepared work that has not been administratively retired.
+    pub fn batch_pending(&self, batch: &PeerBatch) -> bool {
+        !batch.acknowledged_at.is_set()
+            && !self.retirements.iter().any(|retirement| {
+                (batch.batch_id.is_some() && retirement.batch_id == batch.batch_id)
+                    || batch
+                        .message_ids
+                        .iter()
+                        .any(|message_id| retirement.message_id.as_ref() == Some(message_id))
+            })
+    }
+
+    pub(super) fn replies_to_retired(&self, key: &str, parent: Option<&str>) -> bool {
+        parent.is_some_and(|id| self.retirement(id).is_some())
+            || key
+                .strip_prefix("managed-reply-")
+                .is_some_and(|id| self.retirement(id).is_some())
+    }
+
+    /// Audited retirement recorded for `message_id`, if any.
+    pub fn retirement(&self, message_id: &str) -> Option<&PeerBatchRetired> {
+        self.retirements
+            .iter()
+            .find(|retirement| retirement.message_id.as_deref() == Some(message_id))
     }
 }
 

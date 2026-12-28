@@ -345,6 +345,33 @@ and the batch remains unacknowledged. The last turn may still be running.
 Inspect the bound Session and reconcile any external actions before
 issuing new work. Restarting the worker cannot grant a fourth attempt.
 
+### Release an exhausted direct assignment
+
+Use this when a failed direct assignment blocks the next message in the
+recipient's inbox. Upgrade the host before the first retirement. Older
+hosts cannot replay the new Peer event. Enable `--managed-work` so the
+host can check for prior offers.
+
+1. Stop the worker and verify the bound Session has stopped. Check what
+   happened to each external action. If a reply already committed, let
+   the worker recover it and acknowledge the assignment.
+2. Confirm the recipient has detached. A lease timeout alone does not
+   qualify. After a crash, reconnect the same Session and detach it
+   cleanly. The packaged worker attempts to detach on exit.
+3. As a Project administrator, refresh Team activity. Choose **Retire**
+   only on the blocked assignment. The host requires three reservations,
+   a single original direct message, no committed reply and no correlated
+   Work offer. Role assignments and replies stay under their existing
+   recovery rules.
+4. Enter a reason without private message text. Choose **Confirm retire**.
+   Verify **Retired** and the signed decision in history. Reconnect the
+   recipient to receive its next eligible message.
+
+Retirement is permanent. It leaves the batch unacknowledged and cannot
+undo an external action. The original sender sees `cancelled` in
+`team-peer status`. If the connection drops, refresh history before
+repeating the request.
+
 ### Protect an external action across worker restarts
 
 For a managed ACP turn, read `_meta.peer.message_id` from the authenticated

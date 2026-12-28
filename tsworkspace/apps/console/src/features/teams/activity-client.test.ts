@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import {
   activityClient,
+  canRetireHandoff,
   eligiblePendingPrivateRequests,
+  handoffStatusLabel,
   opaqueId,
   type AutomaticWorkStatus,
   type HandoffEntry,
@@ -132,7 +134,7 @@ it('discards duplicate, overlapping, oversized and misordered pages and invalid 
   }
 });
 
-it.each(['request_review', 'approve_delivery'] as const)(
+it.each(['request_review', 'approve_delivery', 'retire'] as const)(
   'preserves verified %s decisions in handoff history',
   async (action) => {
     const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
@@ -465,4 +467,31 @@ it.each([
   { name: 'reserved above limit', reservedTurns: 4, turnLimit: 3 },
 ])('rejects incomplete or invalid automatic turn usage for $name', async ({ name: _name, ...fields }) => {
   await expect(readActivity(privateRequest(fields))).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it('labels retirement-ready and retired distinctly from acknowledgment and cancellation', () => {
+  expect(handoffStatusLabel('retirement_ready')).toBe('Ready to retire');
+  expect(handoffStatusLabel('retired')).toBe('Retired');
+  expect(handoffStatusLabel('retired')).not.toBe(handoffStatusLabel('acknowledged'));
+  expect(handoffStatusLabel('retired')).not.toBe(handoffStatusLabel('cancelled'));
+  expect(handoffStatusLabel('turns_exhausted')).toBe('No automatic turns remaining');
+});
+
+it('allows retire only for an exhausted original retirement_ready handoff without Work', () => {
+  const eligible = privateRequest({
+    status: 'retirement_ready',
+    replyTo: '',
+    reservedTurns: 3,
+    turnLimit: 3,
+  });
+  expect(canRetireHandoff(eligible)).toBe(true);
+  expect(canRetireHandoff({ ...eligible, status: 'turns_exhausted' })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, status: 'retired' })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, replyTo: 'msg-prior' })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, reservedTurns: 2 })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, reservedTurns: 0, turnLimit: 0 })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, requestedWork: workRequest() })).toBe(false);
+  expect(canRetireHandoff({ ...eligible, automaticTaskId, requestedWork: workRequest() })).toBe(false);
+  const { reservedTurns: _reserved, turnLimit: _limit, ...withoutTurns } = eligible;
+  expect(canRetireHandoff(withoutTurns)).toBe(false);
 });

@@ -33,6 +33,9 @@ pub mod peer_event {
         PeerTurnReserved(
             ::buffa::alloc::boxed::Box<super::super::super::PeerTurnReserved>,
         ),
+        PeerBatchRetired(
+            ::buffa::alloc::boxed::Box<super::super::super::PeerBatchRetired>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::PeerEnrolled> for Event {
@@ -151,6 +154,16 @@ pub mod peer_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::PeerBatchRetired> for Event {
+        fn from(v: super::super::super::PeerBatchRetired) -> Self {
+            Self::PeerBatchRetired(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PeerBatchRetired> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PeerBatchRetired) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -191,6 +204,9 @@ pub mod peer_event {
                 }
                 Self::PeerTurnReserved(v) => {
                     map.serialize_entry("peerTurnReserved", &**v)?;
+                }
+                Self::PeerBatchRetired(v) => {
+                    map.serialize_entry("peerBatchRetired", &**v)?;
                 }
             }
             map.end()

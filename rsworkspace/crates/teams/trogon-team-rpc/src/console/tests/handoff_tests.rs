@@ -6,11 +6,12 @@ mod recovery_tests;
 mod setup;
 mod watch_tests;
 
-use std::time::Duration;
+use std::{num::NonZeroU32, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
+use trogon_team_rpc::run_attached;
 use trogonai_proto::peers::v1alpha1 as peer;
 
 use self::{broker::Broker, setup::Setup};
@@ -33,6 +34,28 @@ fn assignment(from: &peer::EnrollResponse, to: &peer::EnrollResponse, key: &str)
         text: Some("Review the payment retry after a timeout".into()),
         ..Default::default()
     }
+}
+
+async fn fail_one_turn(
+    remy: &trogon_peer_nats::PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    handoff_id: &str,
+) -> Result<()> {
+    let mut calls = 0;
+    let worker = run_attached(remy, attachment, NonZeroU32::MIN, async |id, _| {
+        ensure!(id == handoff_id, "unexpected recovered assignment");
+        calls += 1;
+        anyhow::bail!("simulated ACP turn failure")
+    });
+    let err = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await?
+        .expect_err("failed ACP turn must stop the worker");
+    ensure!(
+        !err.to_string().contains("turn budget exhausted"),
+        "budget spent before three failed turns"
+    );
+    ensure!(calls == 1, "prompt must run exactly once per failed attempt");
+    Ok(())
 }
 
 fn denied(error: PeerRpcClientError) -> bool {

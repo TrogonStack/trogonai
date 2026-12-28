@@ -159,7 +159,7 @@ fn available(member: &Member, target: &PrivateRoleTarget) -> Result<bool, Error>
         return Ok(false);
     }
     let congestion = Congestion {
-        unacknowledged_batch: state.batches.iter().any(|batch| !batch.acknowledged_at.is_set()),
+        unacknowledged_batch: state.batches.iter().any(|batch| state.batch_pending(batch)),
         pending_inbox: member
             .history
             .inbox()

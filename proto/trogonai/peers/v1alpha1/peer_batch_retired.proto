@@ -1,0 +1,18 @@
+edition = "2024";
+
+package trogonai.peers.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+
+// A terminal audited administrative retirement of an exhausted prepared
+// singleton. The peer stream retains the fact without changing PeerBatch or
+// MessageStatus.
+message PeerBatchRetired {
+  string batch_id = 1;
+  string message_id = 2;
+  string actor_id = 3;
+  string request_id = 4;
+  string reason = 5;
+  uint64 revision = 6;
+  google.protobuf.Timestamp retired_at = 7;
+}

@@ -25,6 +25,9 @@ pub(super) struct Member {
 impl Member {
     pub(super) fn delivery_status(&self, id: &str) -> &'static str {
         let state = self.history.state();
+        if state.retirement(id).is_some() {
+            return "retired";
+        }
         let receipt = state.dispositions.iter().find(|r| r.message_id.as_deref() == Some(id));
         if let Some(r) = receipt {
             return match r.outcome.and_then(|o| o.as_known()) {

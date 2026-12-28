@@ -46,6 +46,10 @@ pub use reserve_turn::ReserveTurn;
 mod acknowledge_batch;
 pub use acknowledge_batch::AcknowledgeBatch;
 
+mod retire_batch;
+mod retire_rules;
+pub use retire_batch::RetireBatch;
+
 mod authoritative_receipt;
 pub use authoritative_receipt::AuthoritativeReceipt;
 

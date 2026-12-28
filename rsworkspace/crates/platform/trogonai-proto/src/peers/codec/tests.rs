@@ -102,6 +102,15 @@ fn message_and_receipt_events_roundtrip_through_public_codec() {
         attempt: Some(1),
         reserved_at: MessageField::some(buffa_types::google::protobuf::Timestamp::from_unix(42, 0)),
     });
+    assert_roundtrip(v1alpha1::PeerBatchRetired {
+        batch_id: Some("batch-one".into()),
+        message_id: Some("message-one".into()),
+        actor_id: Some("actor-one".into()),
+        request_id: Some("request-one".into()),
+        reason: Some("exhausted".into()),
+        revision: Some(7),
+        retired_at: MessageField::some(buffa_types::google::protobuf::Timestamp::from_unix(42, 0)),
+    });
 }
 
 #[test]
