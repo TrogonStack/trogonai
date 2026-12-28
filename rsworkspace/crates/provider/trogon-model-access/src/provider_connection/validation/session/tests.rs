@@ -322,6 +322,7 @@ async fn managed_session_delivers_through_bound_guest() {
 /// What happens in an activated Session before its connection is revoked for good.
 enum Check {
     AssignedBinding(managed::EndBinding),
+    ReadyOwner(managed::ReadyOwner),
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -530,6 +531,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
+        Check::ReadyOwner(case) => {
+            session.check_ready_owner(&routes, model, case).await;
+            revoke.await;
+        }
         Check::AssignedBinding(end) => {
             session.check_assigned_binding(&routes, model, end).await;
             revoke.await;

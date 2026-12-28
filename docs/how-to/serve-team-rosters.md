@@ -230,6 +230,29 @@ history length before enabling long-running workers. Each heartbeat consumes
 one event toward the 4,096-event Peer replay limit. This mode is intended
 for bounded Sessions. An unavailable authority stops delivery.
 
+### Run a single trusted owner for both records
+
+If the trusted launch runtime also owns Session bindings, enable the
+`team-sessions` feature of `trogon-model-access` and use
+`SessionRoutes::own_team_session` instead of calling `create` and
+`bind_team_session` separately. Pass the Session runtime, approved primary
+access, the owner's JetStream context, the authenticated runtime mapping
+and an absolute expiry in Unix milliseconds. Only this owner needs write
+access to both buckets. Keep that access away from Peer workers, the Team
+host and the Console.
+
+Start the worker only after the call returns a `TeamBinding`. The owner
+caps expiry at the earliest authorization deadline. A competing start
+cannot adopt an existing assignment. A failed binding retires the new
+assignment without replacing the caller's existing binding. Keep the
+handle alive and await `stop()` on shutdown to confirm removal of both
+records. A crash can leave access active until expiry.
+
+If a write times out, keep the worker stopped and inspect both protected
+records. Confirm withdrawal before starting a new attempt with a new caller.
+Do not delete tombstones or switch to the separate publisher to bypass an
+ownership conflict.
+
 ## Enable signed review choices
 
 Opt in after [private assignments](#enable-private-assignments). Add

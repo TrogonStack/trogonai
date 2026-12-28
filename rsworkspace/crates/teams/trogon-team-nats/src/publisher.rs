@@ -97,7 +97,35 @@ impl TeamSessionPublisher {
         launch: &ReadyAttemptPin,
         assignments: &TeamSessionAssignmentPublisher,
     ) -> Result<AssignedSessionBinding, TeamServiceError> {
+        self.publish_current(plan, broker, launch, assignments, None).await
+    }
+
+    /// Bind only the revision issued by this runtime. A replacement must
+    /// never redirect a launch to a different caller, even on the same plan.
+    pub async fn publish_assigned_at(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        revision: u64,
+    ) -> Result<AssignedSessionBinding, TeamServiceError> {
+        self.publish_current(plan, broker, launch, assignments, Some(revision))
+            .await
+    }
+
+    async fn publish_current(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        expected_revision: Option<u64>,
+    ) -> Result<AssignedSessionBinding, TeamServiceError> {
         let (assignment_revision, assignment) = assignments.resolve(plan, broker, launch).await?;
+        if expected_revision.is_some_and(|revision| revision != assignment_revision) {
+            return Err(TeamServiceError::Conflict);
+        }
         let desired = SessionOwnerRecord::from_assignment(plan, &assignment, assignment_revision)?;
         let binding_revision = self.create_or_confirm(&desired).await?;
         let receipt = AssignedSessionBinding {
