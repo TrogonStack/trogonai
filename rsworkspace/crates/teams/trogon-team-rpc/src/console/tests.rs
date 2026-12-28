@@ -30,18 +30,23 @@ fn viewer(origin: &str) -> Result<(TrustedProxy, HeaderMap)> {
     let issuer = "https://issuer.example";
     let audience = "console";
     let auth = DashboardAuthentication::trusted_proxy("teams", "edge", issuer, audience, origin)?;
-    let key = RsaPrivateKey::new(&mut OsRng, 2048)?;
-    let jwks = json!({"keys": [{
-        "kty":"RSA","alg":"RS256","kid":"fixture","use":"sig",
-        "n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-        "e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
-    }]});
+    let (jwks, headers) = signed_viewer(issuer, audience)?;
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(issuer)?,
         vec![audience.into()],
         serde_json::from_value(jwks)?,
     );
     let proxy = TrustedProxy::with_verifier(&auth, "demo", Arc::new(verifier))?;
+    Ok((proxy, headers))
+}
+
+fn signed_viewer(issuer: &str, audience: &str) -> Result<(serde_json::Value, HeaderMap)> {
+    let key = RsaPrivateKey::new(&mut OsRng, 2048)?;
+    let jwks = json!({"keys": [{
+        "kty":"RSA","alg":"RS256","kid":"fixture","use":"sig",
+        "n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
+        "e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+    }]});
     let mut metadata = Header::new(Algorithm::RS256);
     metadata.kid = Some("fixture".into());
     let now = UNIX_EPOCH.elapsed()?.as_secs();
@@ -52,8 +57,10 @@ fn viewer(origin: &str) -> Result<(TrustedProxy, HeaderMap)> {
         &EncodingKey::from_rsa_der(key.to_pkcs1_der()?.as_bytes()),
     )?;
     let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse()?);
-    Ok((proxy, headers))
+    let mut bearer = format!("Bearer {token}").parse::<axum::http::HeaderValue>()?;
+    bearer.set_sensitive(true);
+    headers.insert(header::AUTHORIZATION, bearer);
+    Ok((jwks, headers))
 }
 
 #[tokio::test]

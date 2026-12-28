@@ -1,5 +1,6 @@
 mod agent;
 mod broker;
+mod issuer;
 mod operator_tests;
 mod recovery_tests;
 mod setup;

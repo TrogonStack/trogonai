@@ -3,6 +3,7 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 workspace_crate(
     env = {
         "TROGONAI_TEAM_TEST_CHANNEL": "$(rootpath :team-channel)",
+        "TROGONAI_TEAM_TEST_HOST": "$(rootpath :trogon-team-rpc_bin)",
         "TROGONAI_TEAM_TEST_PEER": "$(rootpath :team-peer)",
         "TROGONAI_TEAM_TEST_WORK": "$(rootpath :team-work)",
     },
@@ -10,6 +11,7 @@ workspace_crate(
         ":team-channel",
         ":team-peer",
         ":team-work",
+        ":trogon-team-rpc_bin",
     ],
     unit_test_tags = ["requires-network"],
     integration_tests = {

@@ -17,6 +17,7 @@ path = "src/bin/team-work/main.rs"
 workspace = true
 
 [dependencies]
+a2a-auth-callout.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 opentelemetry.workspace = true
@@ -37,7 +38,7 @@ axum.workspace = true
 clap.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync", "net", "signal"] }
 trogon-dashboard-auth.workspace = true
-trogon-std.workspace = true
+trogon-std = { workspace = true, features = ["tls"] }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-team-nats = { path = "../trogon-team-nats" }
 async-nats = { workspace = true, features = ["service", "jetstream"] }
@@ -52,8 +53,10 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
+axum-server.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
-a2a-auth-callout.workspace = true
 base64.workspace = true
 jsonwebtoken.workspace = true
 rand_core.workspace = true
