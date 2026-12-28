@@ -59,5 +59,8 @@ pub use prompt_id::PromptId;
 mod acknowledgment;
 mod roster;
 
+mod managed_policy;
+pub use managed_policy::{ManagedPeerPolicy, ManagedPeerPolicyError};
+
 #[cfg(feature = "test-support")]
 pub mod test_support;
