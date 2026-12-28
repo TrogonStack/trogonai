@@ -8,6 +8,11 @@ fn no_worker(error: trogon_peer_nats::PeerRpcClientError) -> bool {
         if fault.code().code() == trogonai_proto::google::rpc::Code::NOT_FOUND)
 }
 
+fn invalid(error: trogon_peer_nats::PeerRpcClientError) -> bool {
+    matches!(error, trogon_peer_nats::PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+        if fault.code().code() == trogonai_proto::google::rpc::Code::INVALID_ARGUMENT)
+}
+
 fn without_private(body: &[u8]) {
     assert!(!String::from_utf8_lossy(body).contains(PRIVATE));
 }
@@ -286,6 +291,116 @@ async fn supervised_reports_cannot_race_an_unsettled_private_role_worker_over_tl
     assert!(sage_history.state().outbox.is_empty());
 
     assert_eq!(remy.send(&first).await?, accepted);
+
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cycle_review_role_keys_exclude_the_implementer_over_tls() -> Result<()> {
+    check_review_author("sage").await
+}
+
+#[tokio::test]
+async fn cycle_review_excludes_other_sessions_of_the_implementing_agent() -> Result<()> {
+    check_review_author("remy").await
+}
+
+async fn check_review_author(other_agent: &str) -> Result<()> {
+    let broker = Broker::with_sage().await?;
+    let service = broker.service().await?;
+    let setup = Setup::with_callers(
+        jetstream::new(service.clone()),
+        &[("quinn", "quinn"), ("remy", "remy"), ("sage", other_agent)],
+    )
+    .await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    operator.activity(&setup, &host).await?;
+
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let sage = broker.rpc("sage").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let implementer = remy.enroll(&enrollment("remy", "one")).await?;
+    let helper = sage.enroll(&enrollment("sage", "one")).await?;
+    setup.grant("remy").await?;
+
+    let request = assignment(&lead, &implementer, "cycle-implement-1");
+    let accepted = quinn.send(&request).await?;
+    assert_eq!(quinn.send(&request).await?, accepted);
+    host.reconcile(0).await?;
+    let prepared = receive(&remy, &implementer).await?;
+    let request_id = accepted
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing implementation request id"))?
+        .to_owned();
+    assert_eq!(prepared.batch.message_ids, [request_id.as_str()]);
+
+    let mut reply = assignment(&implementer, &lead, &format!("managed-reply-{request_id}"));
+    reply.reply_to_message_id = Some(request_id.clone());
+    reply.text = Some(PRIVATE.into());
+    let answered = remy.send(&reply).await?;
+    assert_eq!(remy.send(&reply).await?, answered);
+    let reply_id = answered
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing implementation reply id"))?
+        .to_owned();
+    assert_ne!(reply_id, request_id);
+    remy.acknowledge_batch(&peer::AcknowledgeBatchRequest {
+        attachment_ref: implementer.attachment.attachment_ref.clone(),
+        batch_id: prepared.batch.batch_id.clone(),
+    })
+    .await?;
+    host.reconcile(1).await?;
+
+    let lead_batch = receive(&quinn, &lead).await?;
+    assert_eq!(lead_batch.batch.message_ids, [reply_id.as_str()]);
+    assert_eq!(lead_batch.messages.len(), 1);
+    assert_eq!(lead_batch.messages[0].text.as_deref(), Some(PRIVATE));
+
+    remy.heartbeat(&ready_role(&implementer, "reviewer", 3)).await?;
+    let review = role_send(&lead, &format!("cycle-review-{reply_id}"));
+    assert!(quinn.send(&review).await.is_err_and(no_worker));
+
+    assert!(
+        quinn
+            .send(&role_send(&lead, "cycle-review-missing"))
+            .await
+            .is_err_and(invalid)
+    );
+    assert!(
+        quinn
+            .send(&role_send(&lead, &format!("cycle-review-{request_id}")))
+            .await
+            .is_err_and(invalid)
+    );
+    let mut queued = review.clone();
+    queued.queue_for_seconds = Some(30);
+    assert!(quinn.send(&queued).await.is_err_and(invalid));
+
+    if other_agent == "remy" {
+        remy.heartbeat(&busy_role(&implementer)).await?;
+        sage.heartbeat(&ready_role(&helper, "reviewer", 3)).await?;
+        assert!(quinn.send(&review).await.is_err_and(no_worker));
+        // This Session is eligible for an ordinary assignment under the same grant.
+        let ordinary = quinn.send(&role_send(&lead, "ordinary-role")).await?;
+        assert_eq!(ordinary.message.recipient_peer_id, helper.peer_id);
+        peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+        return Ok(());
+    }
+    setup.grant("sage").await?;
+    sage.heartbeat(&ready_role(&helper, "reviewer", 3)).await?;
+    let reviewed = quinn.send(&review).await?;
+    assert_eq!(quinn.send(&review).await?, reviewed);
+    assert_eq!(reviewed.message.recipient_peer_id, helper.peer_id);
+    assert!(quinn.send(&queued).await.is_err_and(invalid));
 
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())

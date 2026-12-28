@@ -37,6 +37,14 @@ impl Host {
             .filter(|member| member.binding.collaboration == binding.collaboration)
             .ok_or(Error::Denied)?;
         let task = if original.private_role.is_set() {
+            // A resumed lead may have already acknowledged the implementation
+            // and skipped the role send. Enforce separation on old receipts too.
+            let key = original.idempotency_key.as_deref().ok_or(Error::InvalidHistory)?;
+            if let Some(author) = directory.review_author(binding, key).map_err(|_| Error::Denied)?
+                && (recipient.binding.agent == author.agent || recipient.binding.agent == binding.agent)
+            {
+                return Err(Error::Denied);
+            }
             let Some(task) = self.automatic_task(recipient, id).await? else {
                 return Ok(());
             };

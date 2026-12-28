@@ -91,6 +91,7 @@ impl Host {
         sender: &Binding,
         directory: &'a Directory,
         target: &PrivateRoleTarget,
+        author: Option<&Binding>,
     ) -> Result<Selection<'a>, Error> {
         let owner = self.coordination.as_ref().ok_or(Error::NotFound)?;
         let mut candidates: Vec<_> = directory
@@ -100,6 +101,7 @@ impl Host {
                 member.binding.collaboration == sender.collaboration
                     && member.binding.team == sender.team
                     && member.binding.agent != sender.agent
+                    && author.is_none_or(|binding| binding.agent != member.binding.agent)
             })
             .collect();
         candidates.sort_unstable_by_key(|candidate| candidate.id().as_str());

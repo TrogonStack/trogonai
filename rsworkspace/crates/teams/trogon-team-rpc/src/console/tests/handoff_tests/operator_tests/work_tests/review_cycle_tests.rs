@@ -18,8 +18,9 @@ fn sage_role_args() -> Vec<String> {
         "reviewer".into(),
         "--max-budget".into(),
         "3".into(),
+        // Cover the multi-turn cycle under real inference; product max is 300s.
         "--wait-seconds".into(),
-        "100".into(),
+        agent::CYCLE_DEADLINE_SECS.to_string(),
         "--acp-prefix".into(),
         "checkout_sage".into(),
     ]
@@ -57,13 +58,19 @@ fn without_private(body: &[u8], private: &str) {
 }
 
 async fn silent(command: tokio::process::Command) -> Result<()> {
-    let output = run_command(command, None).await?;
+    let output = run_command_within(command, None, agent::CYCLE_BUDGET).await?;
     ensure!(output.status.success(), "peer command failed: {}", output.status);
     ensure!(
         String::from_utf8(output.stdout)?.trim_end().is_empty(),
         "peer emitted private output"
     );
     Ok(())
+}
+
+async fn invoke_cycle(command: tokio::process::Command, input: Option<&str>) -> Result<String> {
+    let output = run_command_within(command, input, agent::CYCLE_BUDGET).await?;
+    ensure!(output.status.success(), "peer command failed: {}", output.status);
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
 }
 
 fn parse_cycle(stdout: &str) -> Result<serde_json::Value> {
@@ -145,10 +152,10 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
                 }
                 lead.kill().await?;
                 // A new connector cannot take the prior connector's ten-second lease.
-                tokio::time::sleep(Duration::from_secs(11)).await;
+                tokio::time::sleep(Duration::from_secs(agent::CYCLE_RESTART_SECS)).await;
                 let mut replacement = broker.peer_process("quinn")?.context("lead restart")?;
                 replacement.args(cycle_args(&remy_id));
-                super::super::packaged_tests::invoke(replacement, Some(&feature)).await
+                invoke_cycle(replacement, Some(&feature)).await
             },
             async { remy_acp.await? },
             async { sage_acp.await? },
@@ -159,7 +166,14 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
     };
     let (stdout, remy_turns, sage_turns, quinn_turns) = tokio::select! {
         _ = host.run() => anyhow::bail!("host stopped"),
-        result = timeout(Duration::from_secs(115), cycle) => result??,
+        result = timeout(agent::CYCLE_BUDGET, cycle) => result.map_err(|_| {
+            anyhow::anyhow!(
+                "packaged review cycle exceeded {}s budget ({}s product deadline + {}s lead restart)",
+                agent::CYCLE_BUDGET.as_secs(),
+                agent::CYCLE_DEADLINE_SECS,
+                agent::CYCLE_RESTART_SECS
+            )
+        })??,
     };
 
     ensure!(remy_turns.len() == 2, "expected two Remy ACP turns");

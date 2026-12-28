@@ -252,6 +252,13 @@ fn prompt_text(prompt: &PromptRequest) -> Result<&str> {
         .ok_or_else(|| anyhow!("missing assignment"))
 }
 
+/// Product `review-cycle` deadline in `team-peer` (`cycle.rs`).
+pub(super) const CYCLE_DEADLINE_SECS: u64 = 300;
+/// One second past the ten-second connector lease before a replacement lead may attach.
+pub(super) const CYCLE_RESTART_SECS: u64 = 11;
+/// Multi-turn packaged cycle wall budget under real inference: product deadline plus restart.
+pub(super) const CYCLE_BUDGET: Duration = Duration::from_secs(CYCLE_DEADLINE_SECS + CYCLE_RESTART_SECS);
+
 // Return the observed input/output pairs so the test can prove each turn
 // consumed the actual preceding answer, even with a nondeterministic model.
 pub(super) async fn cycle_responder(
@@ -268,10 +275,11 @@ pub(super) async fn cycle_responder(
     agent.flush().await?;
     Ok(tokio::spawn(async move {
         let mut exchanges = Vec::new();
-        for _ in 0..turns {
-            let request = tokio::time::timeout(Duration::from_secs(110), prompts.next())
-                .await?
-                .ok_or_else(|| anyhow!("participant disconnected"))?;
+        for turn in 1..=turns {
+            let request = tokio::time::timeout(CYCLE_BUDGET, prompts.next())
+                .await
+                .map_err(|_| anyhow!("ACP session {native_id} timed out waiting for turn {turn}/{turns}"))?
+                .ok_or_else(|| anyhow!("ACP session {native_id} disconnected before turn {turn}/{turns}"))?;
             let headers = request.headers.unwrap_or_default();
             let prompt: PromptRequest = decode_request_params("session/prompt", &headers, &request.payload)?;
             ensure!(prompt.session_id.to_string() == native_id, "unexpected Session");
