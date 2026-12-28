@@ -739,6 +739,11 @@ roles or capabilities and extends deadlines.
 1. To change the grant, select the same **Agent revision** in **Role grants**.
    Choose **Load current grant**. If the grant expires during review,
    refresh it before making a change.
+   Compare the reserved claim budget with the grant’s capacity. For
+   example, two active claims of 1 and 2 use all 3 units. Reducing the
+   capacity to 2 leaves the Agent 1 unit over capacity until a claim ends.
+   If the total is unavailable, refresh before estimating free capacity.
+   You can still reduce or revoke the grant.
 1. Remove roles or capabilities, or lower **Claim capacity**. Keep at
    least one role. Choose **Review reduction**, check the revision and
    remaining authority, then choose **Confirm reduce**. The Console

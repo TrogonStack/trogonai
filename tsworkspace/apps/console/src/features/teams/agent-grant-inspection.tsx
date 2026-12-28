@@ -6,7 +6,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-import type { RoleGrant, RoleGrantClient, RoleGrantRef } from './role-grant-client';
+import { ReservationObservation } from './claim-reservations';
+import type { RoleGrantClient, RoleGrantRead, RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantFailure, useGrantExpired } from './role-grant-display';
 
 /** Visible polling cadence for an open grant inspection. Tests may shorten it. */
@@ -23,7 +24,7 @@ function grantKey(tag: string, scope: RoleGrantRef) {
   ] as const;
 }
 
-function matchesScope(grant: RoleGrant, scope: RoleGrantRef): boolean {
+function matchesScope(grant: RoleGrantRead, scope: RoleGrantRef): boolean {
   return grant.agentId === scope.agentId && grant.agentRevision === scope.agentRevision;
 }
 
@@ -191,6 +192,12 @@ export function AgentGrantInspection({ tag, scope, client, onUnauthenticated }: 
             <dt className="micro text-muted-foreground">Grant expires</dt>
             <dd className="font-mono text-sm wrap-anywhere">
               <bdi>{formatExpiry(grant.expiresAtMs)}</bdi>
+            </dd>
+          </div>
+          <div className="grid gap-1 sm:col-span-2">
+            <dt className="micro text-muted-foreground">Claim reservations</dt>
+            <dd>
+              <ReservationObservation capacity={grant.claimCapacity} reservations={grant.reservations} />
             </dd>
           </div>
         </dl>

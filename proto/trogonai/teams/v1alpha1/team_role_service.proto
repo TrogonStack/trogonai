@@ -38,6 +38,14 @@ message GetRoleGrantRequest {
 
 message GetRoleGrantResponse {
   RoleGrantView grant = 1 [(buf.validate.field).required = true];
+  // Point-in-time observation of active unexpired reservations across Sessions
+  // and roles on this Team and Agent. May exceed reduced claim capacity. Grants
+  // no authority and is not provider spend. Both fields are absent when the
+  // observation is unavailable; an explicit zero reserved budget is meaningful.
+  // When present, reservations_observed_at_ms is a positive UTC millisecond
+  // timestamp since the Unix epoch.
+  uint64 reserved_claim_budget = 2;
+  uint64 reservations_observed_at_ms = 3 [(buf.validate.field).uint64.gt = 0];
 }
 
 message ReduceRoleGrantRequest {

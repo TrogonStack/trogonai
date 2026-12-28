@@ -19,7 +19,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import type { AgentPresence } from './activity-client';
-import { roleGrantClient, type RoleGrant, type RoleGrantClient, type RoleGrantRef } from './role-grant-client';
+import { ReductionReservationWarning, ReservationObservation } from './claim-reservations';
+import { roleGrantClient, type RoleGrantClient, type RoleGrantRead, type RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantExpired, grantFailure, useGrantExpired } from './role-grant-display';
 
 type AgentChoice = {
@@ -212,7 +213,7 @@ function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderP
 }
 
 type EditorProps = Omit<ReaderProps, 'tag'> & {
-  current: RoleGrant;
+  current: RoleGrantRead;
   refresh: (changed: boolean) => void;
   revoked: (revision: bigint) => void;
 };
@@ -292,6 +293,7 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrant
         <p className="text-muted-foreground text-xs">
           Expires {formatExpiry(current.expiresAtMs)}. Claim capacity {current.claimCapacity.toString()}.
         </p>
+        <ReservationObservation capacity={current.claimCapacity} reservations={current.reservations} />
       </section>
       <div className="grid gap-3 sm:grid-cols-2">
         <GrantedList label="Roles" values={roles} change={setRoles} />
@@ -336,11 +338,16 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrant
                 claims.
               </p>
             ) : (
-              <p>
-                The Agent keeps {roles.join(', ')} with{' '}
-                {capabilities.length ? 'capabilities ' + capabilities.join(', ') : 'no capabilities'} and claim capacity{' '}
-                {capacity}. Expiry stays {formatExpiry(current.expiresAtMs)}.
-              </p>
+              <>
+                <p>
+                  The Agent keeps {roles.join(', ')} with{' '}
+                  {capabilities.length ? 'capabilities ' + capabilities.join(', ') : 'no capabilities'} and claim
+                  capacity {capacity}. Expiry stays {formatExpiry(current.expiresAtMs)}.
+                </p>
+                {current.reservations && parsed !== undefined && (
+                  <ReductionReservationWarning proposedCapacity={parsed} reservations={current.reservations} />
+                )}
+              </>
             )}
             {command.error && <p role="alert">{grantFailure(ConnectError.from(command.error).code)}</p>}
             <DialogFooter>

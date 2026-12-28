@@ -558,10 +558,37 @@ pub struct GetRoleGrantResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub grant: ::buffa::MessageField<RoleGrantView, ::buffa::Inline<RoleGrantView>>,
+    /// Point-in-time observation of active unexpired reservations across Sessions
+    /// and roles on this Team and Agent. May exceed reduced claim capacity. Grants
+    /// no authority and is not provider spend. Both fields are absent when the
+    /// observation is unavailable; an explicit zero reserved budget is meaningful.
+    /// When present, reservations_observed_at_ms is a positive UTC millisecond
+    /// timestamp since the Unix epoch.
+    ///
+    /// Field 2: `reserved_claim_budget`
+    #[serde(
+        rename = "reservedClaimBudget",
+        alias = "reserved_claim_budget",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserved_claim_budget: ::core::option::Option<u64>,
+    /// Field 3: `reservations_observed_at_ms`
+    #[serde(
+        rename = "reservationsObservedAtMs",
+        alias = "reservations_observed_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reservations_observed_at_ms: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for GetRoleGrantResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("GetRoleGrantResponse").field("grant", &self.grant).finish()
+        f.debug_struct("GetRoleGrantResponse")
+            .field("grant", &self.grant)
+            .field("reserved_claim_budget", &self.reserved_claim_budget)
+            .field("reservations_observed_at_ms", &self.reservations_observed_at_ms)
+            .finish()
     }
 }
 impl GetRoleGrantResponse {
@@ -570,6 +597,22 @@ impl GetRoleGrantResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetRoleGrantResponse";
+}
+impl GetRoleGrantResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserved_claim_budget`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserved_claim_budget(mut self, value: u64) -> Self {
+        self.reserved_claim_budget = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reservations_observed_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reservations_observed_at_ms(mut self, value: u64) -> Self {
+        self.reservations_observed_at_ms = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(GetRoleGrantResponse);
 impl ::buffa::MessageName for GetRoleGrantResponse {
@@ -599,6 +642,12 @@ impl ::buffa::Message for GetRoleGrantResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.reserved_claim_budget {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.reservations_observed_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -615,6 +664,12 @@ impl ::buffa::Message for GetRoleGrantResponse {
                 buf,
             );
             self.grant.write_to(__cache, buf);
+        }
+        if let Some(v) = self.reserved_claim_budget {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
+        }
+        if let Some(v) = self.reservations_observed_at_ms {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
         }
     }
     fn merge_field(
@@ -639,6 +694,24 @@ impl ::buffa::Message for GetRoleGrantResponse {
                     ctx,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reserved_claim_budget = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reservations_observed_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -647,6 +720,8 @@ impl ::buffa::Message for GetRoleGrantResponse {
     }
     fn clear(&mut self) {
         self.grant = ::buffa::MessageField::none();
+        self.reserved_claim_budget = ::core::option::Option::None;
+        self.reservations_observed_at_ms = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetRoleGrantResponse {

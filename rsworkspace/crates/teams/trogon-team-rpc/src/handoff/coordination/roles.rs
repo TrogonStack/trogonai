@@ -108,11 +108,45 @@ impl Host {
         let reply = match command {
             Command::Read => {
                 let view = api.get(caller, team, &agent, pin).await?;
-                if view.expires_at <= now_ms()? {
+                let observed_at = now_ms()?;
+                if view.expires_at <= observed_at {
                     return Err(Error::NotFound);
                 }
+                self.administrators
+                    .authorize(caller.principal(), scope, TeamOperation::ManageWork)
+                    .await?;
+                let assignment = owner.roles.resolve(team, &agent, observed_at).await?;
+                if assignment.agent_revision != pin {
+                    return Err(Error::Conflict);
+                }
+                // The display is advisory. Never hold admission or turn an
+                // incomplete Work scan into a claim of zero reservations.
+                let reserved = if let Ok(_observation) = owner.reservation_observation.try_lock() {
+                    // Finish within one inspection refresh interval even on a slow store.
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        super::work::reserved_budget(&owner.tasks, &assignment, observed_at),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                } else {
+                    None
+                };
+                let current = api.get(caller, team, &agent, pin).await?;
+                if current.revision != view.revision {
+                    return Err(Error::Conflict);
+                }
+                if current.expires_at <= now_ms()? {
+                    return Err(Error::NotFound);
+                }
+                self.administrators
+                    .authorize(caller.principal(), scope, TeamOperation::ManageWork)
+                    .await?;
                 wire::GetRoleGrantResponse {
-                    grant: grant(view).into(),
+                    grant: grant(current).into(),
+                    reserved_claim_budget: reserved,
+                    reservations_observed_at_ms: reserved.map(|_| observed_at),
                 }
                 .encode_to_vec()
             }
