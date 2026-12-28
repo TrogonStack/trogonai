@@ -8,12 +8,20 @@ import {
   PermissionViolationError,
 } from '@nats-io/nats-core';
 
+import { maxTimerMs, readTimeout } from './deadline.js';
 import { controlHeaders } from './protocol.js';
 import { inspectReply } from './wire.js';
 
 type Reply = ReturnType<typeof inspectReply>;
 type Pending = { subject: string; fail: (error: ConnectError) => void };
-type Monitor = { connected: boolean; calls: Set<Pending>; canceled: Set<string> };
+type Monitor = {
+  connected: boolean;
+  calls: Set<Pending>;
+  canceled: Map<string, { expires: number; timer: ReturnType<typeof setTimeout> }>;
+  confirming: boolean;
+};
+const maxPendingCancels = 256;
+const cancelRetryMs = 30_000;
 const monitors = new WeakMap<NatsConnection, Monitor>();
 
 function unavailable(cause?: unknown) {
@@ -30,12 +38,17 @@ function disconnected(monitor: Monitor) {
 export function monitorConnection(connection: NatsConnection): Monitor {
   const existing = monitors.get(connection);
   if (existing) return existing;
-  const monitor: Monitor = { connected: !connection.isClosed(), calls: new Set(), canceled: new Set() };
+  const monitor: Monitor = {
+    connected: !connection.isClosed(),
+    calls: new Set(),
+    canceled: new Map(),
+    confirming: false,
+  };
   monitors.set(connection, monitor);
   if (monitor.connected) {
     const stop = () => {
       disconnected(monitor);
-      monitor.canceled.clear();
+      for (const subject of monitor.canceled.keys()) forgetCancel(monitor, subject);
     };
     void observe(connection, monitor).then(stop, stop);
   }
@@ -50,15 +63,55 @@ function sendCancel(connection: NatsConnection, subject: string) {
   }
 }
 
+function forgetCancel(monitor: Monitor, subject: string) {
+  clearTimeout(monitor.canceled.get(subject)?.timer);
+  monitor.canceled.delete(subject);
+}
+
+// A disconnect can precede its status event. Only the broker's PONG confirms
+// that a buffered cancel survived. Share one outstanding flush across calls.
+async function confirmCancels(connection: NatsConnection, monitor: Monitor) {
+  monitor.confirming = true;
+  try {
+    while (monitor.connected && monitor.canceled.size) {
+      const batch = [...monitor.canceled.keys()];
+      await connection.flush();
+      for (const subject of batch) forgetCancel(monitor, subject);
+    }
+  } catch {
+    // A failed dial resets buffered writes and rejects the pending flush.
+  } finally {
+    monitor.confirming = false;
+  }
+}
+
+function cancelStream(connection: NatsConnection, monitor: Monitor, subject: string, deadline: number) {
+  const now = performance.now();
+  const expires = Math.min(deadline, now + cancelRetryMs);
+  if (expires > now) {
+    if (monitor.canceled.size >= maxPendingCancels) forgetCancel(monitor, monitor.canceled.keys().next().value!);
+    const timer = setTimeout(() => monitor.canceled.delete(subject), Math.ceil(expires - now));
+    monitor.canceled.set(subject, { expires, timer });
+  }
+  if (monitor.connected) {
+    sendCancel(connection, subject);
+    if (!monitor.confirming) void confirmCancels(connection, monitor);
+  }
+}
+
 async function observe(connection: NatsConnection, monitor: Monitor) {
   for await (const event of connection.status()) {
-    if (event.type === 'disconnect' || event.type === 'close' || event.type === 'reconnecting') {
+    if (event.type === 'close') return;
+    if (event.type === 'disconnect' || event.type === 'reconnecting') {
       disconnected(monitor);
     } else if (event.type === 'reconnect') {
       monitor.connected = true;
       // NATS.js resets pending writes on each dial. Only retry cancellation, never RPC data.
-      for (const subject of monitor.canceled) sendCancel(connection, subject);
-      monitor.canceled.clear();
+      for (const [subject, { expires }] of monitor.canceled) {
+        forgetCancel(monitor, subject);
+        if (expires > performance.now() && !connection.isDraining() && !connection.isClosed())
+          sendCancel(connection, subject);
+      }
     } else if (
       event.type === 'error' &&
       event.error instanceof PermissionViolationError &&
@@ -100,6 +153,7 @@ export async function* replies(
   signal.throwIfAborted();
   const monitor = monitorConnection(connection);
   if (!monitor.connected || connection.isClosed() || connection.isDraining()) throw unavailable();
+  const deadline = requests ? performance.now() + readTimeout(headers, maxTimerMs) : 0;
   const reply = createInbox(inboxPrefix);
 
   const queue: Reply[] = [];
@@ -120,8 +174,7 @@ export async function* replies(
     sub.unsubscribe();
     requests?.close();
     if (cancel && published && requests && !connection.isClosed() && !connection.isDraining()) {
-      if (monitor.connected) sendCancel(connection, requests.subject);
-      else monitor.canceled.add(requests.subject);
+      cancelStream(connection, monitor, requests.subject, deadline);
     }
     wake?.();
   }

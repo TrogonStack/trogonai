@@ -50,11 +50,12 @@ test('empty protobuf bodies stay distinct from stream controls', () => {
   assert.throws(() => readWindow(fields({ 'Nats-Rpc-Window': '0' })), { code: Code.DataLoss });
 });
 
-function exchange(connection, input, maxPendingMessages = 1) {
+function exchange(connection, input, { maxPendingMessages = 1, signal = AbortSignal.timeout(3000), timeout } = {}) {
   const options = { connection, maxPendingMessages };
   const request = headers();
+  if (timeout) request.set('grpc-timeout', timeout);
   const session = streamRequests(options, 'echo.say', input, 'application/protobuf', request);
-  const responses = replies(options, 'echo.say', new Uint8Array(), request, AbortSignal.timeout(3000), true, session);
+  const responses = replies(options, 'echo.say', new Uint8Array(), request, signal, true, session);
   return { session, responses };
 }
 
@@ -125,7 +126,7 @@ test('the ack cannot redirect inputs to another subject', { timeout: 5000 }, asy
   async function* input() {
     yield Uint8Array.of(9);
   }
-  const { session, responses } = exchange(connection, input(), 2);
+  const { session, responses } = exchange(connection, input(), { maxPendingMessages: 2 });
   const result = Array.fromAsync(responses);
   const { value: open } = await opens.next();
   open.respond(undefined, {
@@ -194,25 +195,105 @@ test('a deadline interrupts a stalled subscription flush before the stream ack',
   assert.equal((await client).value.failed, true);
 });
 
-test('a reconnect cancels the abandoned call on its original responder', { timeout: 5000 }, async (t) => {
-  const server = await startNats(t);
-  const client = await connect({ servers: server.getServer(), reconnectTimeWait: 10 });
-  t.after(() => client.close());
-  const opens = server.subscribe('echo.say')[Symbol.asyncIterator]();
-  await server.flush();
-  const { responses } = exchange(client, (async function* () {})());
-  const first = responses.next();
-  const { value: open } = await opens.next();
+for (const earlyAbort of [false, true]) {
+  const timing = earlyAbort ? 'before disconnect notification' : 'on disconnect';
+  test(`a reconnect delivers cancellation ${timing} to the original responder`, { timeout: 5000 }, async (t) => {
+    const server = await startNats(t);
+    let abort;
+    const client = await connect({
+      servers: server.getServer(),
+      reconnectDelayHandler() {
+        // NATS starts its dial loop before the async status iterator reports the disconnect.
+        if (earlyAbort) abort?.abort(new ConnectError('stopped', Code.Canceled));
+        return 10;
+      },
+    });
+    abort = new AbortController();
+    t.after(() => client.close());
+    const opens = server.subscribe('echo.say')[Symbol.asyncIterator]();
+    await server.flush();
+    const { responses } = exchange(client, (async function* () {})(), { signal: abort.signal });
+    const first = responses.next();
+    const { value: open } = await opens.next();
+    const controller = new AbortController();
+    const canceled = Promise.withResolvers();
+    controller.signal.addEventListener('abort', () => canceled.resolve(controller.signal.reason), { once: true });
+    const stream = await acceptServerStream(
+      { connection: server },
+      open,
+      'echo.say',
+      'application/protobuf',
+      controller,
+    );
+    t.after(() => stream.close());
+    assert.equal((await stream.inputs().next()).done, true);
+    open.respond(Uint8Array.of(1));
+    assert.equal((await first).value.data[0], 1);
+    const interrupted = assert.rejects(responses.next(), { code: earlyAbort ? Code.Canceled : Code.Unavailable });
+    await client.reconnect();
+    await interrupted;
+    assert.equal((await canceled.promise).code, Code.Canceled);
+  });
+}
+
+async function retryAfterDisconnect(t, timeouts, elapsed) {
+  const connection = await startNats(t);
+  connection.subscribe('echo.say');
+  const disconnect = Promise.withResolvers();
+  const reconnect = Promise.withResolvers();
+  const replayed = Promise.withResolvers();
+  t.mock.method(connection, 'status', async function* () {
+    await disconnect.promise;
+    yield { type: 'disconnect' };
+    await reconnect.promise;
+    yield { type: 'reconnect' };
+    yield { type: 'disconnect' };
+    yield { type: 'reconnect' };
+    replayed.resolve();
+  });
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  const publish = t.mock.method(connection, 'publish');
+  const canceled = () =>
+    publish.mock.calls
+      .filter(({ arguments: args }) => args[2]?.headers.get('Nats-Rpc-Stream') === 'cancel')
+      .map(({ arguments: args }) => args[0]);
+
   const controller = new AbortController();
-  const canceled = Promise.withResolvers();
-  controller.signal.addEventListener('abort', () => canceled.resolve(controller.signal.reason), { once: true });
-  const stream = await acceptServerStream({ connection: server }, open, 'echo.say', 'application/protobuf', controller);
-  t.after(() => stream.close());
-  assert.equal((await stream.inputs().next()).done, true);
-  open.respond(Uint8Array.of(1));
-  assert.equal((await first).value.data[0], 1);
-  const interrupted = assert.rejects(responses.next(), { code: Code.Unavailable });
-  await client.reconnect();
-  await interrupted;
-  assert.equal((await canceled.promise).code, Code.Canceled);
+  const confirmed = exchange(connection, (async function* () {})(), { signal: controller.signal });
+  const stopped = assert.rejects(confirmed.responses.next(), { code: Code.Canceled });
+  controller.abort(new ConnectError('stopped', Code.Canceled));
+  await stopped;
+  await connection.flush();
+  assert.deepEqual(canceled(), [confirmed.session.subject]);
+
+  const calls = timeouts.map((timeout) => {
+    const { session, responses } = exchange(connection, (async function* () {})(), { timeout });
+    return { subject: session.subject, stopped: assert.rejects(responses.next(), { code: Code.Unavailable }) };
+  });
+  disconnect.resolve();
+  await Promise.all(calls.map((call) => call.stopped));
+  now += elapsed;
+  reconnect.resolve();
+  await replayed.promise;
+  const subjects = calls.map((call) => call.subject);
+  return canceled()
+    .slice(1)
+    .map((subject) => subjects.indexOf(subject));
+}
+
+test('reconnect retries only unconfirmed cancels before their deadline, once', async (t) => {
+  assert.deepEqual(await retryAfterDisconnect(t, ['100m', '5S'], 101), [1]);
+});
+
+test('reconnect drops cancels older than 30 seconds even for long calls', async (t) => {
+  assert.deepEqual(await retryAfterDisconnect(t, ['1H'], 30_001), []);
+});
+
+test('reconnect retains at most the latest 256 cancels per connection', async (t) => {
+  const retried = await retryAfterDisconnect(t, Array(258).fill('5S'), 0);
+  assert.deepEqual(
+    retried,
+    Array.from({ length: 256 }, (_, i) => i + 2),
+  );
 });
