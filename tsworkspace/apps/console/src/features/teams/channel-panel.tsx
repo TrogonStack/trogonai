@@ -21,7 +21,7 @@ import {
 /** Domain `ChannelState::validate_references` mention cardinality. */
 const MAX_CHANNEL_MENTIONS = 128;
 /** Domain `ChannelPrincipal` max length. */
-const MAX_CHANNEL_PRINCIPAL_CHARS = 1024;
+const MAX_CHANNEL_PRINCIPAL_BYTES = 1024;
 
 function channelKey(tag: string, project: string, teamId: string, channelId: string) {
   return ['team-channel', tag, project, teamId, channelId] as const;
@@ -49,7 +49,7 @@ function parseMentions(draft: string): string[] | undefined {
       : part.startsWith('person:')
         ? part.slice('person:'.length)
         : undefined;
-    if (!target || part.length > MAX_CHANNEL_PRINCIPAL_CHARS || hasControlChar(part) || seen.has(part)) {
+    if (!target || textByteLength(part) > MAX_CHANNEL_PRINCIPAL_BYTES || hasControlChar(part) || seen.has(part)) {
       return undefined;
     }
     seen.add(part);
@@ -564,7 +564,7 @@ function ChannelView({
                         : ' · mentions invalid'}
                     </span>
                     <Button
-                      disabled={!composeValid || busy || !parsedMentions}
+                      disabled={!composeValid || busy}
                       onClick={() => {
                         if (!parsedMentions) return;
                         const stable = pending ?? {

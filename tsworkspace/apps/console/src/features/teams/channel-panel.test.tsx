@@ -373,6 +373,8 @@ it('rejects oversized or malformed mention drafts before send', async () => {
   const client = mockClient();
   await openChannel(client);
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:' + 'é'.repeat(510) } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'remy' } });
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Mentions'), {
