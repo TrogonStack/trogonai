@@ -1,47 +1,30 @@
 //! Redacted ACP turn failures. Never include Peer text, prompt bodies, or
 //! agent error payloads that could carry untrusted content.
 
-use std::fmt;
-
 /// Safe, stable failure classes for [`super::AcpTurn`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AcpTurnError {
+    #[error("invalid_acp_prefix")]
     InvalidPrefix,
+    #[error("invalid_acp_session")]
     InvalidSession,
+    #[error("invalid_message_id")]
     InvalidMessageId,
+    #[error("acp_turn_busy")]
     Busy,
+    #[error("acp_turn_timed_out")]
     TimedOut,
+    #[error("acp_turn_cancelled")]
     Cancelled,
+    #[error("acp_turn_refused")]
     Refused,
+    #[error("acp_turn_failed")]
     Failed,
+    #[error("acp_turn_empty_reply")]
     EmptyReply,
+    #[error("acp_client_stopped")]
     ClientStopped,
 }
-
-impl AcpTurnError {
-    pub(super) const fn code(self) -> &'static str {
-        match self {
-            Self::InvalidPrefix => "invalid_acp_prefix",
-            Self::InvalidSession => "invalid_acp_session",
-            Self::InvalidMessageId => "invalid_message_id",
-            Self::Busy => "acp_turn_busy",
-            Self::TimedOut => "acp_turn_timed_out",
-            Self::Cancelled => "acp_turn_cancelled",
-            Self::Refused => "acp_turn_refused",
-            Self::Failed => "acp_turn_failed",
-            Self::EmptyReply => "acp_turn_empty_reply",
-            Self::ClientStopped => "acp_client_stopped",
-        }
-    }
-}
-
-impl fmt::Display for AcpTurnError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.code())
-    }
-}
-
-impl std::error::Error for AcpTurnError {}
 
 /// Map a bridge/agent failure onto a redacted class. Agent messages and data
 /// payloads are discarded: they may contain Peer assignment text.

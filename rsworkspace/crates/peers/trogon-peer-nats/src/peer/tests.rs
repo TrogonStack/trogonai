@@ -421,4 +421,4 @@ async fn opening_an_evicting_stream_fails_without_reconfiguring_it() {
     assert_eq!(existing.cached_info().config.discard, DiscardPolicy::Old);
 }
 
-mod history;
+mod history_tests;

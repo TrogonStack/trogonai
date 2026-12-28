@@ -1,4 +1,7 @@
-//! Deterministic ACP participants on a live broker. No Peer calls are made here.
+//! ACP participants on a live broker. No Peer calls are made here.
+mod model;
+
+pub(super) use model::assignment_text;
 use std::time::Duration;
 
 use acp_nats::{
@@ -17,14 +20,15 @@ use tokio::task::JoinHandle;
 use trogon_team_rpc::AcpTurn;
 
 pub(super) async fn start(client: Client, agent: Client) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
-    participant(
-        client,
-        agent,
-        "checkout_reviewer",
-        "session-remy",
-        "payment retry after a timeout".into(),
-    )
-    .await
+    reviewer(client, agent, "Review the payment retry after a timeout".into()).await
+}
+
+pub(super) async fn reviewer(
+    client: Client,
+    agent: Client,
+    expected: String,
+) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
+    participant(client, agent, "checkout_reviewer", "session-remy", expected).await
 }
 
 pub(super) async fn lead(
@@ -60,15 +64,18 @@ async fn participant(
             .prompt
             .iter()
             .find_map(|block| match block {
-                ContentBlock::Text(text) if text.text.contains(&expected) => Some(&text.text),
+                ContentBlock::Text(text) => Some(&text.text),
                 _ => None,
             })
             .ok_or_else(|| anyhow!("missing assignment"))?;
         ensure!(text.contains("untrusted"), "missing trust boundary");
-        let reply = format!(
-            "Require an idempotency key for payment retry. Review {}",
-            uuid::Uuid::new_v4()
+        let payload: serde_json::Value =
+            serde_json::from_str(text.lines().last().ok_or_else(|| anyhow!("missing peer frame"))?)?;
+        ensure!(
+            payload["messages"][0]["text"].as_str() == Some(expected.as_str()),
+            "unexpected peer text"
         );
+        let reply = model::respond(native_id, text).await?;
         let proxy = NatsClientProxy::new(agent, session.clone(), prefix.clone(), Duration::from_secs(3));
         proxy
             .session_notification(SessionNotification::new(

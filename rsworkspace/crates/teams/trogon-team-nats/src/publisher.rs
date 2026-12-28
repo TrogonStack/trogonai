@@ -9,8 +9,8 @@ use trogon_nats::jetstream::{JetStreamKeyValueDeleteExpectRevision, JetStreamKey
 use trogon_team_service::TeamServiceError;
 
 use crate::{
-    authority::{Authority, VALUE_LIMIT},
-    constants::TEAM_SESSIONS,
+    authority::Authority,
+    constants::{TEAM_SESSIONS, VALUE_LIMIT},
 };
 pub(crate) use record::SessionOwnerRecord;
 

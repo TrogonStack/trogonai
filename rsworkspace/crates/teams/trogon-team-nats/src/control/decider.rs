@@ -40,23 +40,6 @@ impl DecideControl {
     }
 }
 
-impl ControlCommand {
-    pub(super) fn validate(&self) -> Result<(), ControlError> {
-        if self.expected_revision == 0
-            || self.actor.trim().is_empty()
-            || self.actor.len() > 1024
-            || self.reason.trim().is_empty()
-            || self.reason.len() > 4096
-            || self.request_id.trim().is_empty()
-            || self.request_id.len() > 256
-        {
-            return Err(ControlError::Invalid);
-        }
-        require_action(&self.action)?;
-        Ok(())
-    }
-}
-
 impl Decider for DecideControl {
     type StreamId = ControlStreamId;
     type State = ControlAggregate;

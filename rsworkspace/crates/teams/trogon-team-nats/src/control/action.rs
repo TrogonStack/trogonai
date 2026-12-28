@@ -1,13 +1,6 @@
 use super::ControlError;
 
-pub(crate) const PAUSE: &str = "pause";
-pub(crate) const RESUME: &str = "resume";
-pub(crate) const CANCEL: &str = "cancel";
-
-pub(crate) const ACTIVE: &str = "active";
-pub(crate) const PAUSED: &str = "paused";
-pub(crate) const CANCELLED: &str = "cancelled";
-
+use super::constants::{ACTIVE, CANCEL, CANCELLED, PAUSE, PAUSED, RESUME};
 pub(crate) fn next_status(current: &str, action: &str) -> Result<&'static str, ControlError> {
     match (current, action) {
         (ACTIVE, PAUSE) => Ok(PAUSED),

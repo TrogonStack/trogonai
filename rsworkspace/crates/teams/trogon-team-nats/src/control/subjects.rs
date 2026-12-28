@@ -4,8 +4,8 @@ use trogon_decider_nats::{
 };
 
 use super::ControlError;
-use super::config::validate_history;
 use super::stream_id::ControlStreamId;
+use crate::profile::validate_history;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ControlSubjects {

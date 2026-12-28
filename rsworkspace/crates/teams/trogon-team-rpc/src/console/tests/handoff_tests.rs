@@ -1,7 +1,7 @@
 mod agent;
 mod broker;
-mod operator;
-mod recovery;
+mod operator_tests;
+mod recovery_tests;
 mod setup;
 
 use std::time::Duration;
@@ -64,7 +64,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     let host = setup.host().await?;
     let server = host.register(&service).await?;
     js.query_account().await?;
-    let operator = operator::Operator::new().await?;
+    let operator = operator_tests::Operator::new().await?;
     let quinn = broker.rpc("quinn").await?;
     let remy = broker.rpc("remy").await?;
     assert!(quinn.enroll(&enrollment("remy", "one")).await.is_err_and(denied));
@@ -127,7 +127,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         std::num::NonZeroU32::MIN,
         async |id, prompt| turn.prompt(id, prompt).await,
     );
-    tokio::time::timeout(Duration::from_secs(15), worker).await??;
+    tokio::time::timeout(Duration::from_secs(115), worker).await??;
     // Quinn can reconnect after detaching once the assignment was accepted.
     let lead = quinn.enroll(&enrollment("quinn", "two")).await?;
     let replies = receive(&quinn, &lead).await?;

@@ -17,8 +17,9 @@ pub use peer_snapshot_config_mismatch_error::PeerSnapshotConfigMismatchError;
 pub use peer_storage_budget::{PeerStorageBudget, PeerStorageBudgetError};
 pub use peer_store_config::PeerStoreConfig;
 pub use peer_store_error::PeerStoreError;
+pub use peer_store_error::PeerSubjectError;
 pub use peer_stream_config_mismatch_error::PeerStreamConfigMismatchError;
-pub use peer_subject_resolver::{PeerSubjectError, PeerSubjectResolver};
+pub use peer_subject_resolver::PeerSubjectResolver;
 
 mod scoped_store;
 #[cfg(test)]

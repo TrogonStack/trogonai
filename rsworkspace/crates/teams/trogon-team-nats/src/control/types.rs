@@ -1,3 +1,5 @@
+use super::{ControlError, action::require_action};
+
 /// Operator command against one peer handoff's control stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlCommand {
@@ -21,4 +23,20 @@ pub struct ControlState {
     pub revision: u64,
     /// One of `active`, `paused`, or `cancelled`.
     pub status: String,
+}
+impl ControlCommand {
+    pub(super) fn validate(&self) -> Result<(), ControlError> {
+        if self.expected_revision == 0
+            || self.actor.trim().is_empty()
+            || self.actor.len() > 1024
+            || self.reason.trim().is_empty()
+            || self.reason.len() > 4096
+            || self.request_id.trim().is_empty()
+            || self.request_id.len() > 256
+        {
+            return Err(ControlError::Invalid);
+        }
+        require_action(&self.action)?;
+        Ok(())
+    }
 }

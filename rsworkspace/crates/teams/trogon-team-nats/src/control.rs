@@ -7,6 +7,7 @@
 mod action;
 mod aggregate;
 mod config;
+mod constants;
 mod controls;
 mod decider;
 mod error;

@@ -174,7 +174,25 @@ for bounded Sessions. An unavailable authority stops delivery.
 
 Run each command in the named Agent's authenticated environment. Set the
 variables from the trusted binding. Use the same installation and native
-Session ID when the Agent reconnects.
+Session ID when the Agent reconnects. After a crash, wait for the old
+connector's ten-second lease to expire before starting a replacement.
+
+To find an attached teammate, run the following command from an idle
+Session. Each command enrolls its own connector, so stop any worker using
+that Session first.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  discover --page-size 32
+```
+
+The JSON result includes Peer IDs, Agent labels and availability. Pass
+`next_page_token` as `--page-token` until the token is null, even if an
+intermediate page is empty. A missing row cannot distinguish a detached
+Agent from one outside the caller's scope. Use a previously verified Peer
+ID to contact a detached Agent.
 
 1. As Remy, enroll and detach. Record the returned Peer ID as
    `REMY_PEER_ID` for Quinn.
@@ -225,3 +243,37 @@ assignment. A crash between an external effect and reply acceptance can
 still repeat that effect. Use idempotent tools and retain approval checks.
 The turn limit applies to one invocation. An acknowledgment records
 delivery to the application. It does not certify that the work succeeded.
+
+
+## Verify the handoff with a local model
+
+The Team host tests use a disposable TLS broker, separate worker credentials
+and two ACP endpoints. By default the endpoints return deterministic text.
+To exercise inference, set `TROGONAI_TEAM_TEST_AGENT` to the absolute path
+of a trusted local executable. The test invokes it directly with an empty
+environment. It receives one role argument and a synthetic UTF-8 prompt on
+standard input. Write one nonempty response of at most 2,048 bytes to
+standard output within 90 seconds. A failed invocation fails the test.
+
+| Argument | Task |
+| --- | --- |
+| `author` | Write Quinn's request for a payment retry review. |
+| `session-remy` | Review the assignment received through ACP. |
+| `session-quinn` | Read the correlated reply and propose a test. |
+
+With Docker available, run from the repository root.
+
+```sh
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+mise exec -- bazel test --config=ci --strategy=TestRunner=local \
+  --test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT \
+  --test_arg=handoff_tests --test_arg=--test-threads=1 \
+  --test_arg=--nocapture --nocache_test_results --test_output=all \
+  //rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test
+```
+
+Check for a completion byte count for each role. The round trip checks the
+exact assignment and reply text, two acknowledgments, and no further
+reply. The recovery scenario replaces the host while Remy is offline.
+These tests use a local Session fixture and a signed Console request.
+Verify external identity and Session provisioning separately in the deployment.

@@ -1,11 +1,10 @@
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::NonZeroU32;
 
 use async_nats::jetstream;
 use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, CommandId, CommandPrincipal, Evolve, PrincipalId, PrincipalKind,
     ReadFrom, ReadStreamRequest, ReplayLimit, StreamAppend, read_stream_for_execution,
 };
-use uuid::Uuid;
 
 use super::ControlError;
 use super::aggregate::ControlAggregate;
@@ -16,13 +15,7 @@ use super::store::ControlJetStreamStore;
 use super::stream_id::ControlStreamId;
 use super::types::{ControlCommand, ControlState};
 
-const LIMIT: NonZeroU64 = NonZeroU64::MIN.saturating_add(4095);
-
-/// Namespace for deriving stable command ids from operator `request_id` values.
-const COMMAND_NAMESPACE: Uuid = Uuid::from_bytes([
-    0x11, 0x8e, 0x4c, 0x2a, 0x9f, 0x70, 0x5b, 0x1d, 0x8c, 0x3e, 0x7a, 0x91, 0x02, 0x64, 0xdf, 0xb5,
-]);
-
+use super::constants::{COMMAND_NAMESPACE, LIMIT};
 /// Durable, tenant-scoped operator controls for peer handoffs.
 #[derive(Clone)]
 pub struct HandoffControls {

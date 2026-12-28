@@ -1,4 +1,5 @@
 use super::{Code, Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, fault, peer, service_fault};
+use trogon_peer_service::PeerApplicationError;
 
 impl PeerRpcOperation<peer::StatusRequest> for Host {
     type Response = peer::StatusResponse;
@@ -8,7 +9,6 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::StatusRequest,
     ) -> Result<Self::Response, ServiceFault> {
-        use trogon_peer_service::PeerApplicationError;
         let (binding, directory, application) = self.permit(owner).await?;
         let Some(parent) = request
             .idempotency_key

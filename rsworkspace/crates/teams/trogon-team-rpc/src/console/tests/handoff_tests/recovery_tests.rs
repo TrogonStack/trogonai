@@ -115,6 +115,7 @@ async fn empty_turn_does_not_acknowledge_or_create_a_reply() -> Result<()> {
 
 #[tokio::test]
 async fn originating_acp_session_consumes_the_exact_reply_without_a_reply_loop() -> Result<()> {
+    let task = super::agent::assignment_text().await?;
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
@@ -125,16 +126,19 @@ async fn originating_acp_session_consumes_the_exact_reply_without_a_reply_loop()
     let remy = broker.rpc("remy").await?;
     let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
-    let request = quinn.send(&assignment(&lead, &reviewer, "round-trip")).await?;
+    let mut send = assignment(&lead, &reviewer, "round-trip");
+    send.text = Some(task.clone());
+    let request = quinn.send(&send).await?;
     host.reconcile(0).await?;
-    let (mut review, reviewed) = super::agent::start(broker.reviewer().await?, broker.service().await?).await?;
+    let (mut review, reviewed) =
+        super::agent::reviewer(broker.reviewer().await?, broker.service().await?, task).await?;
     let worker = run_attached(
         &remy,
         &reviewer.attachment.attachment_ref,
         NonZeroU32::MIN,
         async |id, frame| review.prompt(id, frame).await,
     );
-    tokio::time::timeout(Duration::from_secs(15), worker).await??;
+    tokio::time::timeout(Duration::from_secs(115), worker).await??;
     let expected = reviewed.await??;
     host.reconcile(1).await?;
     let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
@@ -145,7 +149,7 @@ async fn originating_acp_session_consumes_the_exact_reply_without_a_reply_loop()
         NonZeroU32::MIN,
         async |id, frame| receive.prompt(id, frame).await,
     );
-    tokio::time::timeout(Duration::from_secs(15), worker).await??;
+    tokio::time::timeout(Duration::from_secs(115), worker).await??;
     received.await??;
     host.reconcile(2).await?;
     let activity = setup.activity(&host).await?;

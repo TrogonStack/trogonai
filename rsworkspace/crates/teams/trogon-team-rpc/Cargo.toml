@@ -43,6 +43,7 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "process"] }
 a2a-auth-callout.workspace = true
 base64.workspace = true
 jsonwebtoken.workspace = true

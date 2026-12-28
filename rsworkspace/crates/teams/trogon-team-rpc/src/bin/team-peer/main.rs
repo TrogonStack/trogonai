@@ -1,6 +1,8 @@
+mod discover;
+
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
-use std::io::Read;
+use std::io::{Read, Write};
 use trogon_peer::{IdempotencyKey, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::{
@@ -53,6 +55,13 @@ enum Operation {
         #[arg(long, default_value = "32")]
         max_turns: std::num::NonZeroU32,
     },
+    /// Print eligible Peer identities, Agent labels and live availability as JSON.
+    Discover {
+        #[arg(long)]
+        page_size: Option<u32>,
+        #[arg(long)]
+        page_token: Option<String>,
+    },
 }
 
 fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<SendRequest>> {
@@ -90,7 +99,7 @@ async fn execute(
     match operation {
         Operation::Enroll => {
             let peer = PeerId::parse(reference.peer_id.as_deref().ok_or_else(|| anyhow!("missing peer ID"))?)?;
-            println!("{peer}");
+            writeln!(std::io::stdout().lock(), "{peer}")?;
         }
         Operation::Send { .. } => {
             let mut request = assignment.ok_or_else(|| anyhow!("missing assignment"))?;
@@ -104,7 +113,11 @@ async fn execute(
                 .message_id
                 .as_deref()
                 .ok_or_else(|| anyhow!("missing assignment ID"))?;
-            println!("{}", trogon_peer::MessageId::new(id)?.as_str());
+            writeln!(
+                std::io::stdout().lock(),
+                "{}",
+                trogon_peer::MessageId::new(id)?.as_str()
+            )?;
         }
         Operation::Run { acp_prefix, max_turns } => {
             let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;
@@ -112,6 +125,10 @@ async fn execute(
                 turn.prompt(id, prompt).await
             })
             .await?;
+        }
+        Operation::Discover { page_size, page_token } => {
+            let document = discover::discover(rpc, reference, page_size, page_token).await?;
+            writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
         }
     }
     Ok(())
@@ -166,22 +183,4 @@ async fn main() -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn private_input_is_bounded_and_retries_preserve_bytes() -> Result<()> {
-        let command = Operation::Send {
-            to: "a".repeat(64),
-            request_id: "checkout-1".into(),
-        };
-        for bytes in [vec![], vec![0xff], vec![b'x'; MAX_MESSAGE_BYTES + 1]] {
-            assert!(read_assignment(&command, bytes.as_slice()).is_err());
-        }
-        let request = read_assignment(&command, "review\n".as_bytes())?.ok_or_else(|| anyhow!("assignment"))?;
-        assert_eq!(request.text.as_deref(), Some("review\n"));
-        assert_eq!(request.idempotency_key.as_deref(), Some("checkout-1"));
-        assert!(!request.attachment_ref.is_set());
-        Ok(())
-    }
-}
+mod tests;

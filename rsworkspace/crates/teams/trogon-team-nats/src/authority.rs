@@ -9,7 +9,7 @@ use trogon_team_service::TeamServiceError;
 
 use crate::profile::isolated;
 
-pub(crate) const VALUE_LIMIT: usize = 4096;
+use crate::constants::VALUE_LIMIT;
 
 /// Read the leader's current value. A direct read from a replica could still see a revoked grant.
 pub(crate) struct Authority(StrictNativeKvStore);

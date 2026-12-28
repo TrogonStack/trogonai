@@ -17,7 +17,7 @@ impl Default for ControlAggregate {
     fn default() -> Self {
         Self {
             revision: 1,
-            status: action::ACTIVE.into(),
+            status: super::constants::ACTIVE.into(),
             decisions: HashMap::new(),
         }
     }

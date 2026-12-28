@@ -3,8 +3,7 @@ use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
 
-pub(crate) const EVENT_TYPE: &str = "trogon.teams.handoff_control.v1.Decision";
-
+use super::constants::EVENT_TYPE;
 /// Durable operator decision for one handoff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ControlEvent {

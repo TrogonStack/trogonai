@@ -1,6 +1,7 @@
 //! Durable encrypted JetStream content and presentation vault for peer ports.
 
 mod codec;
+mod constants;
 mod crypto;
 mod error;
 mod profile;
@@ -27,15 +28,11 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::PeerTenant;
 use crate::vault::codec::{decode_presentation, encode_presentation};
-use crate::vault::crypto::{KEY_LEN, VaultKeys};
+use crate::vault::crypto::VaultKeys;
 
 pub use error::PeerVaultError;
 
-const BUCKET_PREFIX: &str = "PEER_VAULT_";
-const CONTENT_PREFIX: &str = "content.";
-const PRESENTATION_PREFIX: &str = "presentation.";
-const ORPHAN_PREFIX: &str = "orphan.";
-
+use constants::{BUCKET_PREFIX, CONTENT_PREFIX, KEY_LEN, ORPHAN_PREFIX, PRESENTATION_PREFIX};
 #[derive(Clone)]
 pub struct PeerVault {
     inner: Arc<PeerVaultInner>,

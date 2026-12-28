@@ -4,7 +4,6 @@
 use std::{
     num::NonZeroU32,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
 use anyhow::{Result, anyhow, ensure};
@@ -14,9 +13,7 @@ use trogon_peer_context::{MAX_MESSAGE_BYTES, PeerContext};
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::{google::rpc::Code, peers::v1alpha1 as peer};
 
-const HEARTBEAT: Duration = Duration::from_secs(3);
-const POLL: Duration = Duration::from_secs(1);
-const TURN_TIMEOUT: Duration = Duration::from_secs(120);
+use crate::constants::{HEARTBEAT, POLL, TURN_TIMEOUT};
 
 /// Poll an idle Session without waiting for a user prompt. Stop on loss of the
 /// lease, authority or an ambiguous turn result. An unacknowledged presentation

@@ -1,8 +1,6 @@
 use trogon_session_plan::ManagedReadyPlanIdentity;
 
-pub(super) mod sealed {
-    pub trait Sealed {}
-}
+pub(super) mod sealed;
 impl sealed::Sealed for ManagedReadyPlanIdentity {}
 
 /// Plan fields the Session owner may publish. Callers never supply these as raw strings.

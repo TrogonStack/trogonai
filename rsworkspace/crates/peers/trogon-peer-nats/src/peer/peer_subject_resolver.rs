@@ -1,28 +1,11 @@
 use async_nats::jetstream;
-use trogon_decider_nats::{
-    StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError, SubjectState,
-    subject_current_position,
-};
+use trogon_decider_nats::{StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position};
 use trogon_peer::PeerId;
 
 use crate::PeerTenant;
 
-use super::PeerStoreError;
+use super::PeerSubjectError;
 use super::profile::validate_history;
-
-#[derive(Debug, thiserror::Error)]
-pub enum PeerSubjectError {
-    #[error("peer event scope is invalid: {0}")]
-    Scope(#[from] SubjectScopeError),
-    #[error("peer event subject is invalid: {0}")]
-    Subject(#[from] async_nats::SubjectError),
-    #[error("cannot inspect peer event history")]
-    StreamInfo(#[from] jetstream::stream::InfoError),
-    #[error("peer event history no longer satisfies the required storage profile")]
-    UnsafeHistory(#[source] Box<PeerStoreError>),
-    #[error("peer event position lookup failed: {0}")]
-    Position(#[from] StreamStoreError),
-}
 
 #[derive(Debug, Clone)]
 pub struct PeerSubjectResolver {
