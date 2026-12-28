@@ -32,10 +32,8 @@ export function removePlanNode(
   panels: JobPanelDef[],
   removed: JobDependency,
 ): { steps: JobStepDef[]; panels: JobPanelDef[] } {
-  const nextSteps =
-    removed.kind === 'step' ? steps.filter((step) => step.stepId !== removed.stepId) : steps;
-  const nextPanels =
-    removed.kind === 'panel' ? panels.filter((panel) => panel.panelId !== removed.panelId) : panels;
+  const nextSteps = removed.kind === 'step' ? steps.filter((step) => step.stepId !== removed.stepId) : steps;
+  const nextPanels = removed.kind === 'panel' ? panels.filter((panel) => panel.panelId !== removed.panelId) : panels;
   const stepIds = new Set(nextSteps.map((step) => step.stepId));
   const panelIds = new Set(nextPanels.map((panel) => panel.panelId));
   return {
@@ -60,7 +58,22 @@ export function prerequisiteChoices(
     ...panels.map((panel) => ({ kind: 'panel' as const, panelId: panel.panelId })),
   ];
   if (!exclude) return choices;
-  return choices.filter((item) => !dependencyEquals(item, exclude));
+  // An edge to a dependent of this node would close a cycle.
+  const dependents = new Map<string, string[]>();
+  for (const node of [...steps, ...panels]) {
+    const id = 'stepId' in node ? 'step:' + node.stepId : 'panel:' + node.panelId;
+    for (const edge of node.dependsOn) {
+      const key = dependencyLabel(edge);
+      const targets = dependents.get(key) ?? [];
+      targets.push(id);
+      dependents.set(key, targets);
+    }
+  }
+  const blocked = new Set([dependencyLabel(exclude)]);
+  for (const id of blocked) {
+    for (const dependent of dependents.get(id) ?? []) blocked.add(dependent);
+  }
+  return choices.filter((item) => !blocked.has(dependencyLabel(item)));
 }
 
 const selectStyle =

@@ -120,11 +120,16 @@ it('opens, reads and cancels jobs over the signed session without browser author
 it('rejects job replies that drift from the requested job', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValueOnce(
-      response(
-        toBinary(wire.GetJobResponseSchema, create(wire.GetJobResponseSchema, { job: { ...job('open', 1n), jobId: 'other' } })),
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(
+          toBinary(
+            wire.GetJobResponseSchema,
+            create(wire.GetJobResponseSchema, { job: { ...job('open', 1n), jobId: 'other' } }),
+          ),
+        ),
       ),
-    ),
   );
   await expect(jobClient('verified').getJob(input)).rejects.toMatchObject({ code: Code.DataLoss });
 });

@@ -18,12 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import type { JobClient, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
-import {
-  dependencyLabel,
-  PlanDependencyEdges,
-  prerequisiteChoices,
-  removePlanNode,
-} from './job-plan-dependencies';
+import { dependencyLabel, PlanDependencyEdges, prerequisiteChoices, removePlanNode } from './job-plan-dependencies';
 import type { WorkClient, WorkSnapshot } from './work-client';
 
 export const workRefresh = { intervalMs: 5_000 };
@@ -60,7 +55,8 @@ function parseBudget(value: string): bigint | undefined {
   if (!value.trim()) return 0n;
   if (!/^\d+$/.test(value.trim())) return undefined;
   try {
-    return BigInt(value.trim());
+    const budget = BigInt(value.trim());
+    return budget <= 18446744073709551615n ? budget : undefined;
   } catch {
     return undefined;
   }
@@ -694,7 +690,7 @@ function JobSection({
 
   const snapshot = error || reviewing || !jobId ? undefined : query.data;
   const loading = active && (query.isPending || reviewing);
-  const quorum = Number.parseInt(quorumText, 10);
+  const quorum = /^\d+$/.test(quorumText.trim()) ? Number(quorumText) : NaN;
   const reviewers = reviewersText
     .split(/[\n,]/)
     .map((item) => item.trim())
@@ -872,7 +868,9 @@ function JobSection({
                   disabled={
                     !panelId.trim() ||
                     !reviewers.length ||
-                    !Number.isFinite(quorum) ||
+                    !Number.isSafeInteger(quorum) ||
+                    new Set(reviewers).size !== reviewers.length ||
+                    quorum > reviewers.length ||
                     quorum < 1 ||
                     busy ||
                     panels.some((panel) => panel.panelId === panelId.trim())

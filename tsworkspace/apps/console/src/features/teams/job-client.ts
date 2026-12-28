@@ -7,9 +7,7 @@ const statuses = new Set(['missing', 'open', 'cancelled']);
 const stepStatuses = new Set(['pending', 'active', 'completed']);
 const panelStatuses = new Set(['pending', 'active', 'satisfied']);
 
-export type JobDependency =
-  | { kind: 'step'; stepId: string }
-  | { kind: 'panel'; panelId: string };
+export type JobDependency = { kind: 'step'; stepId: string } | { kind: 'panel'; panelId: string };
 
 export type JobStepDef = {
   stepId: string;

@@ -348,6 +348,9 @@ it('opens a job with step and panel dependency edges from existing IDs', async (
   });
   fireEvent.click(within(review!).getByRole('button', { name: 'Add prerequisite' }));
   expect(within(review!).queryByRole('option', { name: 'panel:review' })).toBeNull();
+  const verify = within(plannedSteps).getByText('verify').closest('li')!;
+  expect(within(verify).queryByRole('option', { name: 'step:ship' })).toBeNull();
+  expect(within(verify).queryByRole('option', { name: 'panel:review' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: /json/i })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Open job' }));
   await waitFor(() => expect(jobs.openJob).toHaveBeenCalledTimes(1));
@@ -418,7 +421,9 @@ it('drops dangling dependency edges when a prerequisite step is removed', async 
   expect(within(review!).getByRole('button', { name: 'Remove step:verify' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Remove step' }));
   expect(screen.queryByRole('list', { name: 'Planned steps' })).toBeNull();
-  expect(within(screen.getByRole('list', { name: 'Planned panels' })).queryByRole('button', { name: 'Remove step:verify' })).toBeNull();
+  expect(
+    within(screen.getByRole('list', { name: 'Planned panels' })).queryByRole('button', { name: 'Remove step:verify' }),
+  ).toBeNull();
   expect(within(screen.getByRole('list', { name: 'Planned panels' })).getByText('No prerequisites.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Open job' }));
   await waitFor(() => expect(jobs.openJob).toHaveBeenCalledTimes(1));
@@ -619,4 +624,19 @@ it('reuses the original open request id after a lost response and refresh', asyn
   await waitFor(() => expect(jobs.openJob).toHaveBeenCalledTimes(2));
   const calls = vi.mocked(jobs.openJob).mock.calls;
   expect(calls[1][0].plan.requestId).toBe(calls[0][0].plan.requestId);
+});
+
+it('requires a reachable quorum with distinct reviewers', () => {
+  render(page());
+  fireEvent.change(screen.getByLabelText('Panel ID'), { target: { value: 'review' } });
+  fireEvent.change(screen.getByLabelText('Required reviewers'), { target: { value: 'remy, remy' } });
+  const add = screen.getByRole('button', { name: 'Add panel' });
+  expect(add).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Required reviewers'), { target: { value: 'remy, quinn' } });
+  for (const value of ['3', '1.5', '2abc']) {
+    fireEvent.change(screen.getByLabelText('Quorum'), { target: { value } });
+    expect(add).toBeDisabled();
+  }
+  fireEvent.change(screen.getByLabelText('Quorum'), { target: { value: '2' } });
+  expect(add).toBeEnabled();
 });

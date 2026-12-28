@@ -33,17 +33,16 @@ it('offers, reads and cancels work over the signed session without browser autho
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      response(toBinary(wire.OfferWorkResponseSchema, create(wire.OfferWorkResponseSchema, { work: work('offered', 1n) }))),
+      response(
+        toBinary(wire.OfferWorkResponseSchema, create(wire.OfferWorkResponseSchema, { work: work('offered', 1n) })),
+      ),
     )
     .mockResolvedValueOnce(
       response(toBinary(wire.GetWorkResponseSchema, create(wire.GetWorkResponseSchema, { work: work('offered', 1n) }))),
     )
     .mockResolvedValueOnce(
       response(
-        toBinary(
-          wire.CancelWorkResponseSchema,
-          create(wire.CancelWorkResponseSchema, { work: work('cancelled', 2n) }),
-        ),
+        toBinary(wire.CancelWorkResponseSchema, create(wire.CancelWorkResponseSchema, { work: work('cancelled', 2n) })),
       ),
     )
     .mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }));
@@ -97,14 +96,16 @@ it('offers, reads and cancels work over the signed session without browser autho
 it('rejects work replies that drift from the requested task', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValueOnce(
-      response(
-        toBinary(
-          wire.GetWorkResponseSchema,
-          create(wire.GetWorkResponseSchema, { work: { ...work('offered', 1n), taskId: 'other' } }),
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(
+          toBinary(
+            wire.GetWorkResponseSchema,
+            create(wire.GetWorkResponseSchema, { work: { ...work('offered', 1n), taskId: 'other' } }),
+          ),
         ),
       ),
-    ),
   );
   await expect(workClient('verified').getWork(input)).rejects.toMatchObject({ code: Code.DataLoss });
 });
