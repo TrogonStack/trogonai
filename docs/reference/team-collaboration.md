@@ -65,6 +65,7 @@ connection carries requests and replies without owning business state.
 | View | Source | Limits and recovery |
 | --- | --- | --- |
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds). A private role worker waits for an eligible assignment. A general worker can wake for any permitted inbox turn | Lease expiry, detach, host that cannot read Peer history |
+| Advertised private role and budget | `GetActivity` returns `private_role_id` and `private_max_budget` together for a ready Session that advertised them. These are the worker’s preferences. Grants and reservations remain separate. | Lease expiry, detach, reattachment or a heartbeat that omits the pair |
 | Console activity list | Peer delivery state, presence, control decisions and verified automatic Work IDs. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Known channel IDs remain readable by direct request |

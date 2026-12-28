@@ -1,5 +1,21 @@
 use super::*;
 
+fn ready_private_role(attachment: &peer::EnrollResponse, role: &str, budget: u64) -> peer::HeartbeatRequest {
+    peer::HeartbeatRequest {
+        attachment_ref: attachment.attachment.attachment_ref.clone(),
+        availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+        delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into()),
+        private_role_id: Some(role.into()),
+        private_max_budget: Some(budget),
+        ..Default::default()
+    }
+}
+
+fn without_private_role(agent: &trogonai_proto::teams::ManagedAgentPresence) {
+    assert!(agent.private_role_id.is_none());
+    assert!(agent.private_max_budget.is_none());
+}
+
 #[tokio::test]
 async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presence() -> Result<()> {
     let broker = Broker::start().await?;
@@ -31,6 +47,7 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
     assert_eq!(agent.availability.as_deref(), Some("blocked"));
     assert_eq!(agent.condition.as_deref(), Some("approval"));
     assert_eq!(agent.delivery_capability.as_deref(), Some("autonomous_idle_wake"));
+    without_private_role(agent);
     assert!(
         agent
             .expires_at_ms
@@ -52,8 +69,9 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
     assert_eq!(agent.expires_at_ms, Some(0));
     assert!(agent.condition.is_none());
     assert!(agent.delivery_capability.is_none());
+    without_private_role(agent);
 
-    remy.enroll(&enrollment("remy", "two")).await?;
+    let rejoined_enrollment = remy.enroll(&enrollment("remy", "two")).await?;
     let rejoined = operator.activity(&setup, &host).await?;
     assert_eq!(rejoined.agents.len(), 1);
     assert_eq!(
@@ -61,10 +79,60 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
         Some("on_user_prompt")
     );
     assert!(rejoined.agents[0].condition.is_none());
+    without_private_role(&rejoined.agents[0]);
+
+    // Observation mirrors a live private_role_worker heartbeat even when the
+    // Project has no matching grant. Presence never grants authority.
+    remy.heartbeat(&ready_private_role(&rejoined_enrollment, "reviewer", 3))
+        .await?;
+    let advertised = operator.activity(&setup, &host).await?;
+    assert_eq!(advertised.agents.len(), 1);
+    let agent = &advertised.agents[0];
+    assert_eq!(agent.availability.as_deref(), Some("ready"));
+    assert_eq!(agent.delivery_capability.as_deref(), Some("private_role_worker"));
+    assert_eq!(agent.private_role_id.as_deref(), Some("reviewer"));
+    assert_eq!(agent.private_max_budget, Some(3));
+    assert!(agent.condition.is_none());
+
+    remy.heartbeat(&peer::HeartbeatRequest {
+        attachment_ref: rejoined_enrollment.attachment.attachment_ref.clone(),
+        availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+        delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+        ..Default::default()
+    })
+    .await?;
+    let switched = operator.activity(&setup, &host).await?;
+    assert_eq!(switched.agents.len(), 1);
+    assert_eq!(
+        switched.agents[0].delivery_capability.as_deref(),
+        Some("autonomous_idle_wake")
+    );
+    without_private_role(&switched.agents[0]);
+
+    remy.heartbeat(&ready_private_role(&rejoined_enrollment, "reviewer", 3))
+        .await?;
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: rejoined_enrollment.attachment.attachment_ref.clone(),
+    })
+    .await?;
+    let detached = operator.activity(&setup, &host).await?;
+    assert_eq!(detached.agents.len(), 1);
+    assert_eq!(detached.agents[0].availability.as_deref(), Some("offline"));
+    assert_eq!(detached.agents[0].expires_at_ms, Some(0));
+    assert!(detached.agents[0].condition.is_none());
+    assert!(detached.agents[0].delivery_capability.is_none());
+    without_private_role(&detached.agents[0]);
+
+    let lease_enrollment = remy.enroll(&enrollment("remy", "three")).await?;
+    remy.heartbeat(&ready_private_role(&lease_enrollment, "reviewer", 3))
+        .await?;
+    let leased = operator.activity(&setup, &host).await?;
+    assert_eq!(leased.agents[0].private_role_id.as_deref(), Some("reviewer"));
+    assert_eq!(leased.agents[0].private_max_budget, Some(3));
     // Let the connection disappear without an explicit detach. Replaying the
     // last attached event after host replacement cannot renew a lease.
     drop(remy);
-    let expiry = rejoined.agents[0]
+    let expiry = leased.agents[0]
         .expires_at_ms
         .ok_or_else(|| anyhow::anyhow!("missing lease"))?;
     let remaining = expiry.saturating_sub(chrono::Utc::now().timestamp_millis()).max(0);
@@ -74,6 +142,7 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
     let host = setup.host().await?;
     let expired = operator.activity(&setup, &host).await?;
     assert_eq!(expired.agents, offline.agents);
+    without_private_role(&expired.agents[0]);
     setup.remove_remy().await?;
     assert!(operator.activity(&setup, &host).await?.agents.is_empty());
     setup

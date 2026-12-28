@@ -490,6 +490,24 @@ pub struct ManagedAgentPresence {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub expires_at_ms: ::core::option::Option<i64>,
+    /// A ready private worker may advertise these together on its heartbeat.
+    /// They expire with the attachment and do not establish a role grant.
+    ///
+    /// Field 7: `private_role_id`
+    #[serde(
+        rename = "privateRoleId",
+        alias = "private_role_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_role_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 8: `private_max_budget`
+    #[serde(
+        rename = "privateMaxBudget",
+        alias = "private_max_budget",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_max_budget: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for ManagedAgentPresence {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -500,6 +518,8 @@ impl ::core::fmt::Debug for ManagedAgentPresence {
             .field("condition", &self.condition)
             .field("delivery_capability", &self.delivery_capability)
             .field("expires_at_ms", &self.expires_at_ms)
+            .field("private_role_id", &self.private_role_id)
+            .field("private_max_budget", &self.private_max_budget)
             .finish()
     }
 }
@@ -565,6 +585,23 @@ impl ManagedAgentPresence {
         self.expires_at_ms = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_role_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_role_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.private_role_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_max_budget`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_max_budget(mut self, value: u64) -> Self {
+        self.private_max_budget = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ManagedAgentPresence);
 impl ::buffa::MessageName for ManagedAgentPresence {
@@ -604,6 +641,12 @@ impl ::buffa::Message for ManagedAgentPresence {
         if let Some(v) = self.expires_at_ms {
             size += 1u64 + ::buffa::types::int64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.private_role_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.private_max_budget {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -630,6 +673,12 @@ impl ::buffa::Message for ManagedAgentPresence {
         }
         if let Some(v) = self.expires_at_ms {
             ::buffa::types::put_int64_field(6u32, v, buf);
+        }
+        if let Some(ref v) = self.private_role_id {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(v) = self.private_max_budget {
+            ::buffa::types::put_uint64_field(8u32, v, buf);
         }
     }
     fn merge_field(
@@ -709,6 +758,27 @@ impl ::buffa::Message for ManagedAgentPresence {
                     ::buffa::types::decode_int64(buf)?,
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .private_role_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.private_max_budget = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -722,6 +792,8 @@ impl ::buffa::Message for ManagedAgentPresence {
         self.condition = ::core::option::Option::None;
         self.delivery_capability = ::core::option::Option::None;
         self.expires_at_ms = ::core::option::Option::None;
+        self.private_role_id = ::core::option::Option::None;
+        self.private_max_budget = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ManagedAgentPresence {

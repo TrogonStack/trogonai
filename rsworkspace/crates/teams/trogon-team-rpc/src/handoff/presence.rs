@@ -18,6 +18,8 @@ pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresen
         condition: None,
         delivery_capability: None,
         expires_at_ms: Some(0),
+        private_role_id: None,
+        private_max_budget: None,
     };
     if state.attachment.status.and_then(|value| value.as_known()) != Some(AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
     {
@@ -53,7 +55,13 @@ pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresen
     observation.delivery_capability = Some(
         match state.delivery_capability.and_then(|value| value.as_known()) {
             Some(DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE) => "autonomous_idle_wake",
-            Some(DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER) => "private_role_worker",
+            Some(DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER) => {
+                // Peer replay validates the pair and clears it when omitted.
+                // Only expose the live Session's own heartbeat observation.
+                observation.private_role_id.clone_from(&state.private_role_id);
+                observation.private_max_budget = state.private_max_budget;
+                "private_role_worker"
+            }
             _ => "on_user_prompt",
         }
         .into(),

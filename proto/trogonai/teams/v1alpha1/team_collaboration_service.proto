@@ -51,6 +51,13 @@ message ManagedAgentPresence {
   string delivery_capability = 5;
   // Host clock expiry. Offline uses zero.
   int64 expires_at_ms = 6;
+  // A ready private worker may advertise these together on its heartbeat.
+  // They expire with the attachment and do not establish a role grant.
+  string private_role_id = 7 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
+  uint64 private_max_budget = 8 [(buf.validate.field).uint64.gt = 0];
 }
 
 message HandoffActivity {

@@ -147,6 +147,25 @@ it('rejects unpinned, unrecognized and contradictory Agent observations', async 
     { availability: 'active' },
     { condition: 'unexpected' },
     { deliveryCapability: 'unverified' },
+    { deliveryCapability: 'private_role_worker', privateRoleId: 'reviewer' },
+    { deliveryCapability: 'private_role_worker', privateMaxBudget: 3n },
+    { deliveryCapability: 'private_role_worker', privateRoleId: 'reviewer', privateMaxBudget: 0n },
+    { deliveryCapability: 'private_role_worker', privateRoleId: '', privateMaxBudget: 0n },
+    { deliveryCapability: 'private_role_worker', privateRoleId: ' reviewer', privateMaxBudget: 3n },
+    { deliveryCapability: 'private_role_worker', privateRoleId: 'é'.repeat(65), privateMaxBudget: 3n },
+    { privateRoleId: 'reviewer', privateMaxBudget: 3n },
+    {
+      deliveryCapability: 'private_role_worker',
+      privateRoleId: 'reviewer',
+      privateMaxBudget: 3n,
+      availability: 'busy',
+    },
+    {
+      deliveryCapability: 'private_role_worker',
+      privateRoleId: 'reviewer',
+      privateMaxBudget: 3n,
+      condition: 'approval',
+    },
     { availability: 'offline' },
     { expiresAtMs: 0n },
     { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n, condition: 'approval' },
@@ -163,6 +182,13 @@ it('rejects unpinned, unrecognized and contradictory Agent observations', async 
 
 it.each([
   { availability: 'ready', deliveryCapability: 'private_role_worker', expiresAtMs: 1_700_000_000_042n },
+  {
+    availability: 'ready',
+    deliveryCapability: 'private_role_worker',
+    expiresAtMs: 1_700_000_000_042n,
+    privateRoleId: 'reviewer',
+    privateMaxBudget: 9_007_199_254_740_995n,
+  },
   { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n },
 ])('decodes $availability role worker presence without granting permissions', async (observation) => {
   const schema = teamCollaboration.GetActivityResponseSchema;
