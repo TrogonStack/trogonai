@@ -574,7 +574,7 @@ model turn or completing the task.
 
 ## Collect independent reviews
 
-1. In **Job progress**, enter a new job ID. Add a step named `test`
+1. In **Job progress**, enter `release` as the job ID. Add a step named `test`
    assigned to `remy`. Use the stable Agent IDs from the Team roster.
 1. Add a review panel named `review` with required reviewers
    `quinn,remy` and quorum `2`. Select `test` as a dependency of
@@ -588,12 +588,43 @@ model turn or completing the task.
    Choose **Refresh job**. Verify that the panel is satisfied only after
    both reviews arrive. A duplicate submission cannot fill a second slot.
 
+Use the `checkout_work` function above on each participant's dedicated
+connection. As Remy, read the job and set `JOB_REVISION` to the returned
+`revision` before submitting the test result.
+
+```sh
+checkout_work get-job --job release
+checkout_work submit-step-result --job release --revision "$JOB_REVISION" \
+  --step-id test --result-id run-1 --evidence-ref report-1
+```
+
+As Quinn, read the new revision and submit the first review.
+
+```sh
+checkout_work get-job --job release
+checkout_work submit-review --job release --revision "$JOB_REVISION" \
+  --panel-id review --review-id opinion-1 --evidence-ref report-2
+```
+
+Remy can now see Quinn's review and an active panel. On Remy's
+connection, read the latest revision and repeat the review command with
+`opinion-2` and `report-3`. If a reply is lost, retry the same submission
+with the original IDs, revision and evidence. The host returns the current
+job without recording another result or review.
+
+For parallel work, make both `implementation` and `test-plan` depend on
+`research`. Make `verification` depend on both parallel steps. Completing
+either one alone leaves verification pending. Completing the other
+activates verification once, even if a worker retries after a host restart.
+
 A plan allows up to 64 steps and panels combined and 128 reviewer slots
 across all panels. Work and job IDs and evidence references must fit in
 128 bytes, without control characters or surrounding whitespace.
 
-The plan is immutable. To change assignments, cancel the job and open
-another with a new ID. A panel counts distinct submissions. It does not
+The job becomes `completed` when every step has a result and every
+panel meets its quorum. Refresh **Job progress** to see the final
+evidence. You can cancel only an open job. To change assignments,
+open a new job with a different ID. A panel counts distinct submissions. It does not
 interpret the contents of the reviews or approve a deployment.
 
 ## Verify the handoff with a local model

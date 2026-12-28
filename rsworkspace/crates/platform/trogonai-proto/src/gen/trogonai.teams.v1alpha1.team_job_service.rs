@@ -1593,7 +1593,7 @@ pub struct JobView {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub revision: ::core::option::Option<u64>,
-    /// missing | open | cancelled
+    /// missing | open | completed | cancelled
     ///
     /// Field 3: `status`
     #[serde(rename = "status", skip_serializing_if = "::core::option::Option::is_none")]

@@ -60,6 +60,60 @@ fn opened_batch() -> Vec<WorkflowEvent> {
     ]
 }
 
+fn completed_history() -> Vec<WorkflowEvent> {
+    let mut history = opened_batch();
+    history.extend([
+        WorkflowEvent::StepResultAccepted(StepResultAccepted {
+            scope: stream().scope().clone(),
+            revision: 3,
+            step_id: StepId::new("fix").unwrap(),
+            agent_id: AgentId::new("remy").unwrap(),
+            result_id: ResultId::new("fix-1").unwrap(),
+            evidence: EvidenceRef::new("ev-fix").unwrap(),
+        }),
+        WorkflowEvent::PanelActivated(PanelActivated {
+            scope: stream().scope().clone(),
+            revision: 4,
+            panel_id: PanelId::new("reviews").unwrap(),
+        }),
+        WorkflowEvent::ReviewRecorded(ReviewRecorded {
+            scope: stream().scope().clone(),
+            revision: 5,
+            panel_id: PanelId::new("reviews").unwrap(),
+            reviewer_id: AgentId::new("ada").unwrap(),
+            review_id: ReviewId::new("r-ada").unwrap(),
+            evidence: EvidenceRef::new("ev-ada").unwrap(),
+        }),
+        WorkflowEvent::ReviewRecorded(ReviewRecorded {
+            scope: stream().scope().clone(),
+            revision: 6,
+            panel_id: PanelId::new("reviews").unwrap(),
+            reviewer_id: AgentId::new("sol").unwrap(),
+            review_id: ReviewId::new("r-sol").unwrap(),
+            evidence: EvidenceRef::new("ev-sol").unwrap(),
+        }),
+        WorkflowEvent::PanelSatisfied(PanelSatisfied {
+            scope: stream().scope().clone(),
+            revision: 7,
+            panel_id: PanelId::new("reviews").unwrap(),
+        }),
+        WorkflowEvent::StepActivated(StepActivated {
+            scope: stream().scope().clone(),
+            revision: 8,
+            step_id: StepId::new("verify").unwrap(),
+        }),
+        WorkflowEvent::StepResultAccepted(StepResultAccepted {
+            scope: stream().scope().clone(),
+            revision: 9,
+            step_id: StepId::new("verify").unwrap(),
+            agent_id: AgentId::new("kit").unwrap(),
+            result_id: ResultId::new("verify-1").unwrap(),
+            evidence: EvidenceRef::new("ev-verify").unwrap(),
+        }),
+    ]);
+    history
+}
+
 #[test]
 fn open_activates_roots_and_rejects_cycles_and_unknown_inputs() {
     assert_eq!(OpenJob::WRITE_PRECONDITION, WritePrecondition::StreamUnchanged);
@@ -275,35 +329,7 @@ fn barriers_reviews_quorum_and_fenced_results() {
             }),
         ]);
 
-    let mut ready = after_ada;
-    ready.extend([
-        WorkflowEvent::ReviewRecorded(ReviewRecorded {
-            scope: stream().scope().clone(),
-            revision: 6,
-            panel_id: PanelId::new("reviews").unwrap(),
-            reviewer_id: AgentId::new("sol").unwrap(),
-            review_id: ReviewId::new("r-sol").unwrap(),
-            evidence: EvidenceRef::new("ev-sol").unwrap(),
-        }),
-        WorkflowEvent::PanelSatisfied(PanelSatisfied {
-            scope: stream().scope().clone(),
-            revision: 7,
-            panel_id: PanelId::new("reviews").unwrap(),
-        }),
-        WorkflowEvent::StepActivated(StepActivated {
-            scope: stream().scope().clone(),
-            revision: 8,
-            step_id: StepId::new("verify").unwrap(),
-        }),
-        WorkflowEvent::StepResultAccepted(StepResultAccepted {
-            scope: stream().scope().clone(),
-            revision: 9,
-            step_id: StepId::new("verify").unwrap(),
-            agent_id: AgentId::new("kit").unwrap(),
-            result_id: ResultId::new("verify-1").unwrap(),
-            evidence: EvidenceRef::new("ev-verify").unwrap(),
-        }),
-    ]);
+    let ready = completed_history();
 
     TestCase::<SubmitStepResult>::new()
         .given(ready.clone())
@@ -335,7 +361,7 @@ fn barriers_reviews_quorum_and_fenced_results() {
         history
     };
     TestCase::<SubmitStepResult>::new()
-        .given(before_verify)
+        .given(before_verify.clone())
         .when(SubmitStepResult::new(
             stream(),
             NonZeroU64::new(7).unwrap(),
@@ -347,16 +373,67 @@ fn barriers_reviews_quorum_and_fenced_results() {
         .then_error(WorkflowError::StaleRevision);
 
     TestCase::<CancelJob>::new()
-        .given(ready)
-        .when(CancelJob::new(stream(), NonZeroU64::new(9).unwrap()))
+        .given(before_verify)
+        .when(CancelJob::new(stream(), NonZeroU64::new(8).unwrap()))
         .then([WorkflowEvent::Cancelled(trogon_team::JobCancelled {
             scope: stream().scope().clone(),
-            revision: 10,
+            revision: 9,
         })]);
 }
 
 #[test]
-fn idempotent_open_and_replay_preserve_assignments() {
+fn completed_open_plan_is_derived_and_blocks_cancel_without_rewriting_cancelled_history() {
+    let completed = completed_history();
+    let state = WorkflowState::replay(&stream(), &completed).unwrap();
+    assert!(state.snapshot().is_completed());
+    assert_eq!(state.revision(), Some(9));
+    assert!(matches!(state.phase(), WorkflowPhase::Open { .. }));
+
+    TestCase::<CancelJob>::new()
+        .given(completed.clone())
+        .when(CancelJob::new(stream(), NonZeroU64::new(9).unwrap()))
+        .then_error(WorkflowError::Completed);
+    TestCase::<CancelJob>::new()
+        .given(completed.clone())
+        .when(CancelJob::new(stream(), NonZeroU64::new(1).unwrap()))
+        .then_error(WorkflowError::Completed);
+
+    let mut cancelled_after_progress = completed[..4].to_vec();
+    cancelled_after_progress.push(WorkflowEvent::Cancelled(trogon_team::JobCancelled {
+        scope: stream().scope().clone(),
+        revision: 5,
+    }));
+
+    let cancelled = WorkflowState::replay(&stream(), &cancelled_after_progress).unwrap();
+    assert!(!cancelled.snapshot().is_completed());
+    assert!(matches!(cancelled.phase(), WorkflowPhase::Cancelled { .. }));
+    assert_eq!(cancelled.revision(), Some(5));
+    TestCase::<CancelJob>::new()
+        .given(cancelled_after_progress)
+        .when(CancelJob::new(stream(), NonZeroU64::new(5).unwrap()))
+        .then_error(WorkflowError::Idempotent);
+
+    let mut completed_then_cancelled = completed;
+    completed_then_cancelled.push(WorkflowEvent::Cancelled(trogon_team::JobCancelled {
+        scope: stream().scope().clone(),
+        revision: 10,
+    }));
+    let historical = WorkflowState::replay(&stream(), &completed_then_cancelled).unwrap();
+    assert!(!historical.snapshot().is_completed());
+    assert_eq!(historical.revision(), Some(10));
+    assert!(matches!(historical.phase(), WorkflowPhase::Cancelled { .. }));
+
+    assert!(!WorkflowSnapshot::default().is_completed());
+    assert!(
+        !WorkflowState::replay(&stream(), &opened_batch())
+            .unwrap()
+            .snapshot()
+            .is_completed()
+    );
+}
+
+#[test]
+fn idempotent_open_and_replay_preserve_assignments() -> Result<(), Box<dyn std::error::Error>> {
     TestCase::<OpenJob>::new()
         .given(opened_batch())
         .when(OpenJob::new(stream(), plan()))
@@ -364,7 +441,7 @@ fn idempotent_open_and_replay_preserve_assignments() {
 
     let state = WorkflowState::replay(&stream(), &opened_batch()).unwrap();
     let WorkflowPhase::Open { steps, panels, plan } = state.phase() else {
-        panic!("expected open job");
+        return Err("expected open job".into());
     };
     assert_eq!(plan.steps[0].assignee.as_str(), "remy");
     assert!(matches!(
@@ -379,6 +456,7 @@ fn idempotent_open_and_replay_preserve_assignments() {
         panels.get(&PanelId::new("reviews").unwrap()),
         Some(PanelStatus::Pending)
     ));
+    Ok(())
 }
 
 #[test]
@@ -390,7 +468,7 @@ fn untrusted_history_changed_retries_and_over_limit_writes_are_rejected() {
         plan: plan(),
     });
     assert_eq!(
-        WorkflowState::replay(&stream(), &[foreign_open.clone()]),
+        WorkflowState::replay(&stream(), std::slice::from_ref(&foreign_open)),
         Err(WorkflowError::WrongStream)
     );
     TestCase::<CancelJob>::new()

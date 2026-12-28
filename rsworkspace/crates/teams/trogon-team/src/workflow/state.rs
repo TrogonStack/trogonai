@@ -21,6 +21,27 @@ pub struct WorkflowSnapshot {
     pub phase: WorkflowPhase,
 }
 
+impl WorkflowSnapshot {
+    /// True when replay left a nonempty open plan with every planned step
+    /// completed and every planned panel satisfied. Cancelled history stays
+    /// cancelled even when every node had finished before cancel.
+    pub fn is_completed(&self) -> bool {
+        let WorkflowPhase::Open { plan, steps, panels } = &self.phase else {
+            return false;
+        };
+        if plan.steps.is_empty() && plan.panels.is_empty() {
+            return false;
+        }
+        plan.steps
+            .iter()
+            .all(|step| matches!(steps.get(&step.id), Some(StepStatus::Completed { .. })))
+            && plan
+                .panels
+                .iter()
+                .all(|panel| matches!(panels.get(&panel.id), Some(PanelStatus::Satisfied { .. })))
+    }
+}
+
 /// Lifecycle after replaying the ordered history.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind")]

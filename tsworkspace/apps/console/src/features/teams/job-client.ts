@@ -1,9 +1,10 @@
+import { create, equals } from '@bufbuild/protobuf';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamJob } from '@trogonai/proto';
 
 import { teamTransport } from './team-transport';
 
-const statuses = new Set(['missing', 'open', 'cancelled']);
+const statuses = new Set(['missing', 'open', 'completed', 'cancelled']);
 const stepStatuses = new Set(['pending', 'active', 'completed']);
 const panelStatuses = new Set(['pending', 'active', 'satisfied']);
 
@@ -128,7 +129,12 @@ function snapshot(reply: teamJob.JobView | undefined, jobId: string): JobSnapsho
   const panelsById = new Map(next.panels.map((panel) => [panel.panelId, panel]));
   if (reply.steps.length !== assignments.size || reply.panels.length !== panelsById.size) invalid();
   const steps = reply.steps.map(({ stepId, assigneeAgentId, status, resultId, evidenceRef }) => {
-    if (assignments.get(stepId) !== assigneeAgentId || !stepStatuses.has(status)) invalid();
+    if (
+      assignments.get(stepId) !== assigneeAgentId ||
+      !stepStatuses.has(status) ||
+      (status === 'completed' ? !resultId || !evidenceRef : resultId || evidenceRef)
+    )
+      invalid();
     return { stepId, assigneeAgentId, status, resultId, evidenceRef };
   });
   const panels = reply.panels.map(({ panelId, requiredReviewerIds, quorum, status, reviews }) => {
@@ -162,6 +168,11 @@ function snapshot(reply: teamJob.JobView | undefined, jobId: string): JobSnapsho
   });
   if (new Set(steps.map((step) => step.stepId)).size !== steps.length) invalid();
   if (new Set(panels.map((panel) => panel.panelId)).size !== panels.length) invalid();
+  if (
+    reply.status === 'completed' &&
+    (steps.some((step) => step.status !== 'completed') || panels.some((panel) => panel.status !== 'satisfied'))
+  )
+    invalid();
   return { jobId: reply.jobId, revision: reply.revision, status: reply.status, plan: next, steps, panels };
 }
 
@@ -169,28 +180,28 @@ export function jobClient(tag: string): JobClient {
   const client = createClient(teamJob.TeamJobService, teamTransport(tag));
   return {
     async openJob(input) {
-      const reply = await client.openJob(
-        {
-          ...scope(input),
-          plan: {
-            requestId: input.plan.requestId,
-            steps: input.plan.steps.map(({ stepId, assigneeAgentId, dependsOn }) => ({
-              stepId,
-              assigneeAgentId,
-              dependsOn: dependsOn.map((item) => ({ target: planDependency(item) })),
-            })),
-            panels: input.plan.panels.map(({ panelId, requiredReviewerIds, quorum, dependsOn }) => ({
-              panelId,
-              requiredReviewerIds,
-              quorum,
-              dependsOn: dependsOn.map((item) => ({ target: planDependency(item) })),
-            })),
-          },
-        },
-        { signal: input.signal },
-      );
+      const requested = create(teamJob.JobPlanSchema, {
+        requestId: input.plan.requestId,
+        steps: input.plan.steps.map(({ stepId, assigneeAgentId, dependsOn }) => ({
+          stepId,
+          assigneeAgentId,
+          dependsOn: dependsOn.map((item) => ({ target: planDependency(item) })),
+        })),
+        panels: input.plan.panels.map(({ panelId, requiredReviewerIds, quorum, dependsOn }) => ({
+          panelId,
+          requiredReviewerIds,
+          quorum,
+          dependsOn: dependsOn.map((item) => ({ target: planDependency(item) })),
+        })),
+      });
+      const reply = await client.openJob({ ...scope(input), plan: requested }, { signal: input.signal });
       const job = snapshot(reply.job, input.jobId);
-      if (job.status !== 'open' || job.plan.requestId !== input.plan.requestId) invalid();
+      if (
+        (job.status !== 'open' && job.status !== 'completed') ||
+        !reply.job?.plan ||
+        !equals(teamJob.JobPlanSchema, requested, reply.job.plan)
+      )
+        invalid();
       return job;
     },
     async getJob(input) {

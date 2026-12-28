@@ -559,6 +559,50 @@ it('cancels an open job with the observed revision after confirmation', async ()
   );
 });
 
+it('shows a completed job’s final step and review evidence without a cancel control', async () => {
+  const jobs = mockJobs({
+    getJob: vi.fn(async () =>
+      jobSnapshot({
+        status: 'completed',
+        revision: 9n,
+        steps: [
+          {
+            stepId: 'verify',
+            assigneeAgentId: 'agent:kit',
+            status: 'completed',
+            resultId: 'result-done',
+            evidenceRef: 'ev-done',
+          },
+        ],
+        panels: [
+          {
+            panelId: 'review',
+            requiredReviewerIds: ['agent:ada', 'agent:sol'],
+            quorum: 2,
+            status: 'satisfied',
+            reviews: [
+              { reviewerId: 'agent:ada', reviewId: 'rev-ada', evidenceRef: 'ev-ada' },
+              { reviewerId: 'agent:sol', reviewId: 'rev-sol', evidenceRef: 'ev-sol' },
+            ],
+          },
+        ],
+      }),
+    ),
+  });
+  await viewJob(jobs);
+  expect(screen.getByText('rev 9')).toBeVisible();
+  expect(screen.getAllByText('completed').length).toBeGreaterThanOrEqual(2);
+  const steps = screen.getByRole('list', { name: 'Job steps' });
+  expect(within(steps).getByText('completed')).toBeVisible();
+  expect(within(steps).getByText(/result-done/)).toBeVisible();
+  expect(within(steps).getByText(/ev-done/)).toBeVisible();
+  const panels = screen.getByRole('list', { name: 'Review panels' });
+  expect(within(panels).getByText('satisfied')).toBeVisible();
+  expect(within(panels).getByText('ev-ada')).toBeVisible();
+  expect(within(panels).getByText('ev-sol')).toBeVisible();
+  expect(within(panels).queryByText(/Awaiting/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull();
+});
 it('does not leak work across team selection changes', async () => {
   let release!: (value: WorkSnapshot) => void;
   const pending = new Promise<WorkSnapshot>((resolve) => {

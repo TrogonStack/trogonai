@@ -18,6 +18,7 @@ fn decide(reason: WorkflowError) -> Error {
         WorkflowError::HistoryLimit => Error::HistoryLimit,
         WorkflowError::WrongAssignee | WorkflowError::MismatchedReviewer | WorkflowError::WrongStream => Error::Denied,
         WorkflowError::AlreadyOpened
+        | WorkflowError::Completed
         | WorkflowError::Cancelled
         | WorkflowError::StepInactive
         | WorkflowError::PanelInactive
