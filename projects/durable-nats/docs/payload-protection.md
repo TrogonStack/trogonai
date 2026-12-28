@@ -11,9 +11,10 @@ clients, workers, and replay or inspection tools.
 
 The SDK checks in this contract are guardrails, not a security boundary. They
 prevent accidental clear writes by a correctly configured SDK. They do not
-stop a malicious writer that can send protocol requests directly. Engine-side
-checks are a later phase and still do not authenticate ciphertext without key
-material.
+stop a malicious writer that can send protocol requests directly. The engine
+uses the presence of `durable-nats:key-alias` to prevent ordinary objects
+from sharing [protected actor state](durable-objects.md#deployment-limits).
+It cannot authenticate ciphertext without key material.
 
 ## Threat model
 
@@ -75,6 +76,44 @@ For a protected origin, the SDK must:
   after an encoding failure;
 - apply the same rules to client, worker, replay, local backend, and schedule
   entry points.
+
+Actor invocations follow the same envelope rules. TypeScript, Python and
+Elixir use these bindings so replacement workers can read each other's writes.
+
+| Actor payload | Promise ID | Field |
+| --- | --- | --- |
+| Input | Invocation ID | `param` |
+| Outgoing message | Message ID, which becomes the recipient invocation ID | `param` |
+| Progress, steering, resume value, result | Invocation ID | `value` |
+| State | `actor/{name}/{key}` or `actor-v2/{escapedName}/{escapedKey}` as described below | `value` |
+
+If neither the name nor the key contains `/`, the SDK keeps both strings
+unchanged, including literal `%` characters. If either contains `/`, the SDK
+uses `actor-v2` and escapes each part separately, replacing `%` with `%25`
+and then `/` with `%2F`. For example, name `a/b` and key `c` bind to
+`actor-v2/a%2Fb/c`. Name `a` and key `b/c` bind to `actor-v2/a/b%2Fc`.
+
+Before upgrading workers for actors with `/` in either part, verify the
+owner of any previously protected state and migrate it to the new binding.
+Workers reject the old binding for these actors because a single ID such
+as `actor/a/b/c` can refer to either actor.
+
+New writes use the current key and fresh nonces. Keep each previous alias
+read-only while retained values still use it. After a submission conflict,
+the SDK checks the retained method, attempt limit and authenticated logical
+input. For a message conflict, it reads the recipient's input, authenticates
+it under the message ID and compares the logical payload. On a match it can
+retry once with the original envelope. The engine checks the sender,
+destination and any turn token again. If a checkpoint reply is lost, inspect
+the retained progress before resuming work.
+
+Ordered steering uses a separate receipt. The engine keeps a fingerprint of
+the encoded instruction after acknowledgement. Calling `steer` again with
+the same instruction ID creates a new envelope and can return
+`instruction_conflict`. Only a caller that retained the original encoded
+request can resend it unchanged. High-level steering calls that hide the
+envelope cannot recover a lost reply this way. A new ID queues a separate
+instruction and can repeat the effect.
 
 An empty Value with no application headers is allowed only where the protocol
 uses it to mean no value, such as a pending marker, a timer or sleep outcome,

@@ -588,6 +588,52 @@ async fn an_external_promise_settled_before_the_run_reaches_it_does_not_suspend(
 }
 
 #[tokio::test]
+async fn timed_wait_replays_the_clock_used_for_its_deadline_after_replacement() {
+    let h = Harness::new();
+    let guest = module(
+        "approval",
+        "",
+        "(call $finish (call $timed_wait_until (i32.const 0) (i32.const 8)
+            (i64.add (call $now) (i64.const 60000))))",
+    );
+    let worker = h.worker(&guest);
+    let registry = h.start(&worker, "timed-clock").await;
+    h.run_task(&registry, "timed-clock").await;
+    assert!(h.root("timed-clock").await.is_pending());
+    let flush = h.root("timed-clock/0").await;
+    let batch = Batch::of_promise(&flush).unwrap();
+    let [BatchEntry::Now(now)] = batch.entries() else {
+        panic!("the clock must be recorded before the race");
+    };
+
+    h.promises
+        .resolve("approval", codec::encode(&22i64).unwrap())
+        .await
+        .unwrap();
+    let replacement = h.worker(&guest);
+    h.resume(&Arc::new(replacement.registry("wf")), "timed-clock")
+        .await;
+    let root = h.root("timed-clock").await;
+    assert!(root.is_resolved(), "{root:?}");
+    assert_eq!(int(&root.value), 2);
+    let replay = replacement
+        .execute(h.context("timed-clock").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(
+        replay.trace,
+        vec![
+            HostValue::Now(now.as_i64()),
+            HostValue::TimedWaitUntil {
+                id: PromiseId::new("approval"),
+                deadline: now.as_i64() + 60_000,
+                outcome: Ok("22".into()),
+            }
+        ]
+    );
+}
+
+#[tokio::test]
 async fn timed_wait_reply_wins_and_replays_after_worker_replacement() {
     let h = Harness::new();
     h.promises

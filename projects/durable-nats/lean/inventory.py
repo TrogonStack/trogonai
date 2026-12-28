@@ -1,16 +1,16 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "e1afe94025e90796ef12abb57134dd8036892a37"
+REVISION = "956b3882b51c19680e3f7d6ed6cac7ed35d668ed"
 
 SOURCES = {
     "store": "75427fb4bb16590d2e5d6602892c552c246af6c73991cd89102615fcdf25dbf9",
     "promises": "dfaeb68c7225168ee44b7952f3679d951a2bd071c8906fafa89646a4adc4e0d8",
-    "tasks": "24c2bf4bbe845a9cf5cd73d6c2cf57a5dd0af2a79b5d1fcfe3621cb25ad26d55",
+    "tasks": "c97231066f21c12cd192d66e33581de246f7e951ee1bbe3530319af00c082901",
     "handler": "e66acc77ff6df5796fc708a7d59fde3c956847fe15bbfc64171461ca519f6232",
     "protocol": "614d26f15b466658166531fa2b03e1a11418d58f7094b1040469e687816f288f",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "dcfd6b5d7d59760dae9ef4b311e12b685d4e2fa27bd66cb22c64e262f80b10ab",
+    "pipeline": "0e9b506d597fb518551c1cc3678366dcbf2508ba0a86ebb1829c6b5aa7bbea79",
     "retention": "45828848a042ede5fcbbdf628d5c1f2378cc7cf51d0c94f3dc4e29305f942575",
 }
 

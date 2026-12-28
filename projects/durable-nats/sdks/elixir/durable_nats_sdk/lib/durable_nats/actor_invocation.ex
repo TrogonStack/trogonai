@@ -6,6 +6,7 @@ defmodule DurableNats.ActorInvocation do
   writes and distinguishes a JSON null checkpoint from no checkpoint.
   """
 
+  alias DurableNats.{ActorPayload, Codec}
   alias DurableNats.Object.Wire
 
   @enforce_keys [
@@ -87,24 +88,31 @@ defmodule DurableNats.ActorInvocation do
   @max_u32 4_294_967_295
 
   @doc false
-  def decode(%{"status" => "idle"} = data, %{"action" => "claim"}) when map_size(data) == 1,
-    do: {:ok, :idle}
+  def decode(data, request, opts \\ [])
 
-  def decode(data, request) do
+  def decode(%{"status" => "idle"} = data, %{"action" => "claim"}, _opts)
+      when map_size(data) == 1,
+      do: {:ok, :idle}
+
+  def decode(data, request, opts) when is_map(data) do
+    id = data["invocationId"]
     status = @statuses[data["status"]]
     index = data["checkpointIndex"]
 
     with true <- valid_address?(data, request),
          true <- valid_status?(data, status),
+         {:ok, input} <- ActorPayload.decode(data["input"], id, :param, opts),
          true <- valid_action?(request, data, status),
-         {:ok, instructions} <- instructions(data, request),
+         true <- valid_submission?(request, data, input, opts),
+         {:ok, instructions} <- instructions(data, request, opts),
          true <- index in 0..@max_u32 and Map.has_key?(data, "progress") == (index != 0),
          true <- index == 0 or data["attempt"] > 0,
          true <- Map.has_key?(data, "result") == (status == :succeeded),
-         {:ok, input} <- Wire.decode(data["input"]),
-         {:ok, progress} <- optional(data, "progress"),
-         {:ok, result} <- optional(data, "result"),
-         {:ok, resume_value} <- optional(data, "resumeValue") do
+         {:ok, progress} <- optional(data, "progress", opts),
+         {:ok, result} <- optional(data, "result", opts),
+         {:ok, resume_value} <- optional(data, "resumeValue", opts),
+         {:ok, steering} <- decode_list(data, "steering", opts),
+         {:ok, outbox} <- decode_list(data, "outbox", opts) do
       {:ok,
        %__MODULE__{
          name: data["name"],
@@ -122,14 +130,16 @@ defmodule DurableNats.ActorInvocation do
          wait_id: data["waitId"],
          child: child(data["child"]),
          instructions: instructions,
-         steering: decode_list(data, "steering"),
+         steering: steering,
          resume_value: resume_value,
-         outbox: decode_list(data, "outbox")
+         outbox: outbox
        }}
     else
       _ -> {:error, :invalid_object_reply}
     end
   end
+
+  def decode(_, _, _), do: {:error, :invalid_object_reply}
 
   @page_fields ~w(status name key entries nextSequence)
   @entry_fields ~w(invocationId method sequence attempt maxAttempts checkpointIndex status child waitId pendingInstructions leaseExpirations)
@@ -203,33 +213,44 @@ defmodule DurableNats.ActorInvocation do
   defp child(address),
     do: %{name: address["name"], key: address["key"], invocation_id: address["invocationId"]}
 
-  defp instructions(data, %{"action" => "readsteering"}) do
+  defp instructions(data, %{"action" => "readsteering"}, opts) do
     case data["instructions"] do
-      items when is_list(items) and length(items) <= 100 -> decode_instructions(items, nil, [])
-      _ -> :invalid
+      items when is_list(items) and length(items) <= 100 ->
+        decode_instructions(items, nil, [], fn value ->
+          ActorPayload.decode(value, data["invocationId"], :value, opts)
+        end)
+
+      _ ->
+        :invalid
     end
   end
 
-  defp instructions(data, _),
+  defp instructions(data, _, _),
     do: if(Map.has_key?(data, "instructions"), do: :invalid, else: {:ok, []})
 
-  defp decode_instructions([], _, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode_instructions([], _, acc, _), do: {:ok, Enum.reverse(acc)}
 
   defp decode_instructions(
          [%{"sequence" => n, "instructionId" => id, "instruction" => payload} | rest],
          previous,
-         acc
+         acc,
+         decode
        )
        when n in 1..@max_u32 and (is_nil(previous) or n == previous + 1) do
     with true <- Wire.identifier?(id),
-         {:ok, decoded} <- Wire.decode(payload) do
-      decode_instructions(rest, n, [
-        %{sequence: n, instruction_id: id, instruction: decoded} | acc
-      ])
+         {:ok, decoded} <- decode.(payload) do
+      decode_instructions(
+        rest,
+        n,
+        [
+          %{sequence: n, instruction_id: id, instruction: decoded} | acc
+        ],
+        decode
+      )
     end
   end
 
-  defp decode_instructions(_, _, _), do: :invalid
+  defp decode_instructions(_, _, _, _), do: :invalid
 
   defp valid_address?(data, request) do
     Enum.all?(~w(name key method invocationId), fn field ->
@@ -262,8 +283,7 @@ defmodule DurableNats.ActorInvocation do
     not Map.has_key?(data, "turnToken") and not Map.has_key?(data, "state") and
       case request["action"] do
         "submit" ->
-          data["maxAttempts"] == request["maxAttempts"] and
-            same_value?(data["input"], request["input"])
+          data["maxAttempts"] == request["maxAttempts"]
 
         "get" ->
           true
@@ -315,48 +335,64 @@ defmodule DurableNats.ActorInvocation do
       end
   end
 
+  defp valid_submission?(%{"action" => "submit"} = request, data, input, opts) do
+    same_value?(data["input"], request["input"]) or
+      (Codec.protected?(opts) and
+         ActorPayload.matches?(request["input"], data["invocationId"], input, opts))
+  end
+
+  defp valid_submission?(_, _, _, _), do: true
+
   defp same_value?(%{"data" => bytes} = value, %{"data" => bytes} = sent),
     do: Map.get(value, "headers", %{}) == Map.get(sent, "headers", %{})
 
   defp same_value?(_, _), do: false
 
-  defp decode_list(data, field) do
+  defp decode_list(data, field, opts) do
     case Map.get(data, field, []) do
-      values when is_list(values) ->
-        Enum.flat_map(values, fn value ->
-          case decode_item(field, value) do
-            {:ok, decoded} -> [decoded]
-            _ -> []
+      values when is_list(values) or is_map(values) ->
+        values
+        |> List.wrap()
+        |> Enum.reduce_while({:ok, []}, fn value, {:ok, acc} ->
+          case decode_item(field, value, data["invocationId"], opts) do
+            {:ok, decoded} -> {:cont, {:ok, [decoded | acc]}}
+            _ -> {:halt, :invalid}
           end
         end)
-
-      value when is_map(value) ->
-        case decode_item(field, value) do
-          {:ok, decoded} -> [decoded]
-          _ -> []
+        |> case do
+          {:ok, decoded} -> {:ok, Enum.reverse(decoded)}
+          _ -> :invalid
         end
 
       _ ->
-        []
+        :invalid
     end
   end
 
-  defp decode_item("outbox", value) do
-    with {:ok, %{"payload" => payload} = intent} <- Wire.decode(value),
-         {:ok, decoded_payload} <- Wire.decode(payload) do
-      {:ok, Map.put(intent, "payload", decoded_payload)}
-    else
-      {:ok, decoded} -> {:ok, decoded}
-      error -> error
+  # The local inbox wraps routing metadata around a recipient-bound Value.
+  # Never pass that inner Value back as plaintext when authentication fails.
+  defp decode_item("outbox", value, _id, opts) do
+    case Wire.decode(value) do
+      {:ok, %{"payload" => payload} = intent} when map_size(intent) == 4 ->
+        with true <- Enum.all?(~w(messageId targetName targetKey), &Wire.identifier?(intent[&1])),
+             {:ok, decoded} <- ActorPayload.decode(payload, intent["messageId"], :param, opts) do
+          {:ok, Map.put(intent, "payload", decoded)}
+        end
+
+      {:ok, %{"messageId" => id} = intent} when map_size(intent) == 1 ->
+        if not Codec.protected?(opts) and Wire.identifier?(id), do: {:ok, intent}, else: :invalid
+
+      _ ->
+        :invalid
     end
   end
 
-  defp decode_item(_field, value), do: Wire.decode(value)
+  defp decode_item("steering", value, id, opts), do: ActorPayload.decode(value, id, :value, opts)
 
-  defp optional(data, field) do
+  defp optional(data, field, opts) do
     case Map.fetch(data, field) do
       :error -> {:ok, nil}
-      {:ok, value} -> Wire.decode(value)
+      {:ok, value} -> ActorPayload.decode(value, data["invocationId"], :value, opts)
     end
   end
 end
