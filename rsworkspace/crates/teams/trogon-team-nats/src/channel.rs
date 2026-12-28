@@ -8,5 +8,5 @@ mod subjects;
 
 pub use config::ChannelStoreConfig;
 pub use error::ChannelStoreError;
-pub use store::{ChannelJetStreamStore, ChannelReadError, VisibleChannelPage};
+pub use store::{ChannelJetStreamStore, ChannelListError, ChannelReadError, VisibleChannelPage};
 pub use subjects::ChannelSubjectError;

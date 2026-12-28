@@ -9,7 +9,7 @@ use trogon_team::{
     AdvanceReaderCursor, ChannelPrincipal, ChannelScope, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel,
     LeaveChannel, MessageId, PostToChannel, SealedPayloadRef,
 };
-use trogon_team_nats::{ChannelJetStreamStore, ChannelStoreConfig};
+use trogon_team_nats::{ChannelJetStreamStore, ChannelListError, ChannelStoreConfig};
 use trogonai_proto::teams::TenantId;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -20,6 +20,17 @@ fn tenant() -> TenantId {
 
 fn stream() -> ChannelStreamId {
     ChannelStreamId::try_from(ChannelScope::new("tenant", "shop", "checkout", "reviews").unwrap()).unwrap()
+}
+
+fn channel(project: &str, team: &str, channel: &str) -> ChannelStreamId {
+    ChannelStreamId::try_from(ChannelScope::new("tenant", project, team, channel).unwrap()).unwrap()
+}
+
+async fn create(store: &ChannelJetStreamStore, stream: ChannelStreamId) -> TestResult {
+    CommandExecution::new(store, &CreateChannel::new(stream))
+        .execute()
+        .await?;
+    Ok(())
 }
 
 fn principal(name: &str) -> ChannelPrincipal {
@@ -302,6 +313,85 @@ async fn page_size_never_limits_membership_replay() -> TestResult {
         Err(trogon_team_nats::ChannelReadError::Channel(
             trogon_team::ChannelError::NotMember
         ))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_channels_scopes_pages_and_survives_host_reopen() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    assert!(store.list_channels("shop", "checkout", None, 8).await?.is_empty());
+
+    create(&store, channel("shop", "checkout", "zeta")).await?;
+    create(&store, channel("shop", "checkout", "alpha")).await?;
+    create(&store, channel("shop", "checkout", "mu")).await?;
+    create(&store, channel("shop", "ops", "noise")).await?;
+    create(&store, channel("other", "checkout", "noise")).await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(channel("shop", "checkout", "alpha"), NonZeroU64::MIN, principal("ada")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        &store,
+        &PostToChannel::new(
+            channel("shop", "checkout", "alpha"),
+            NonZeroU64::new(2).unwrap(),
+            principal("ada"),
+            MessageId::new("secret").unwrap(),
+            IdempotencyKey::new("k-secret").unwrap(),
+            payload(9),
+            None,
+            vec![],
+        ),
+    )
+    .execute()
+    .await?;
+    drop(store);
+
+    let reopened = open(&broker).await?;
+    let listed = reopened.list_channels("shop", "checkout", None, 8).await?;
+    assert_eq!(listed, ["alpha", "mu", "zeta"]);
+    assert_eq!(
+        reopened.list_channels("shop", "checkout", Some("alpha"), 8).await?,
+        ["mu", "zeta"]
+    );
+    assert_eq!(
+        reopened.list_channels("shop", "checkout", Some("mu"), 8).await?,
+        ["zeta"]
+    );
+    assert!(
+        reopened
+            .list_channels("shop", "checkout", Some("zeta"), 8)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(reopened.list_channels("shop", "ops", None, 8).await?, ["noise"]);
+    assert!(matches!(
+        reopened.list_channels("shop", "checkout", None, 2).await,
+        Err(ChannelListError::Overflow)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn discovery_rejects_aliases_of_canonical_channel_subjects() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    create(&store, channel("shop", "checkout", "zeta")).await?;
+    let alias = format!(
+        "{}.teams.v1.channel.{}.{}.{}.events",
+        hex::encode(tenant().value),
+        hex::encode("shop"),
+        hex::encode("checkout"),
+        hex::encode_upper("zeta"),
+    );
+    broker.jetstream().await.publish(alias, "invalid".into()).await?.await?;
+    assert!(matches!(
+        store.list_channels("shop", "checkout", None, 8).await,
+        Err(ChannelListError::Subject)
     ));
     Ok(())
 }

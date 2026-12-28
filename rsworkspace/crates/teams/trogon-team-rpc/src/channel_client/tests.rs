@@ -15,6 +15,12 @@ fn account() -> PeerAccount {
 fn channel_grants_stay_scoped_to_channel_methods() {
     let subjects = channel_publish_subjects(&account(), &principal()).unwrap();
     assert_eq!(subjects.len(), TEAM_CHANNEL_AGENT_METHODS.len());
+    assert!(subjects.iter().any(|subject| subject.ends_with(".ListChannels")));
+    assert!(
+        !subjects
+            .iter()
+            .any(|subject| subject.ends_with(".CreateChannel") || subject.ends_with(".ArchiveChannel"))
+    );
     for method in TEAM_CHANNEL_AGENT_METHODS {
         assert!(subjects.iter().any(|subject| subject.ends_with(method)));
     }

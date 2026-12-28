@@ -14,6 +14,7 @@ trogon-session-plan = { path = "../../session/trogon-session-plan" }
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
 aws-lc-rs = { workspace = true }
 bytes = { workspace = true }
+futures = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

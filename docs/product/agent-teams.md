@@ -22,7 +22,7 @@ progress:
     note: The managed worker polls an attached inbox and prompts a dedicated ACP Session. Other connectors may wait for the next user prompt.
   - name: Shared channels
     status: in_progress
-    note: Project members and managed Agents can join a named channel, exchange posts and resume at their own saved cursor. The host requires managed delivery.
+    note: Project members and managed Agents can discover and join Team channels, exchange posts and resume at their own saved cursor. The host requires managed delivery.
   - name: Role assignments
     status: in_progress
     note: Administrators can offer work and open review jobs. Enrolled Agents can claim a known task, submit results and review active panels. Automatic routing to an idle worker is pending.

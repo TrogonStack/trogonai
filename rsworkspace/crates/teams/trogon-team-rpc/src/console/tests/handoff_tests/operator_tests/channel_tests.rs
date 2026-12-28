@@ -34,6 +34,19 @@ fn read() -> ReadChannelRequest {
     }
 }
 
+fn list() -> ListChannelsRequest {
+    ListChannelsRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+    }
+}
+
+async fn listed(app: &Router, operator: &Operator) -> Result<ListChannelsResponse> {
+    Ok(ListChannelsResponse::decode_from_slice(
+        &invoke(app, operator, "ListChannels", &list(), StatusCode::OK).await?,
+    )?)
+}
+
 async fn page(app: &Router, operator: &Operator) -> Result<ReadChannelResponse> {
     Ok(ReadChannelResponse::decode_from_slice(
         &invoke(app, operator, "ReadChannel", &read(), StatusCode::OK).await?,
@@ -248,6 +261,132 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     setup.remove_remy().await?;
     assert!(agent.read_channel(&read()).await.is_err_and(denied));
     assert!(agent.post_to_channel(&reply).await.is_err_and(denied));
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    let app = operator.router(&setup, &host);
+    assert!(listed(&app, &operator).await?.channels.is_empty());
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let create = |channel_id: &str| CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(channel_id.into()),
+    };
+    invoke(&app, &operator, "CreateChannel", &create("zeta"), StatusCode::OK).await?;
+    invoke(&app, &operator, "CreateChannel", &create("alpha"), StatusCode::OK).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    let initial = listed(&app, &operator).await?;
+    assert_eq!(
+        initial
+            .channels
+            .iter()
+            .map(|channel| (
+                channel.channel_id.as_deref(),
+                channel.revision,
+                channel.joined,
+                channel.archived
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Some("alpha"), Some(1), Some(false), Some(false)),
+            (Some("zeta"), Some(1), Some(false), Some(false)),
+        ]
+    );
+    let join = JoinChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some("alpha".into()),
+        expected_revision: Some(1),
+    };
+    invoke(&app, &operator, "JoinChannel", &join, StatusCode::OK).await?;
+    let remy = broker.rpc("remy").await?;
+    let agent = broker.channels("remy").await?;
+    assert!(agent.list_channels(&list()).await.is_err_and(denied));
+    let _reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let mut foreign = list();
+    foreign.project_id = ProjectId { value: "other".into() }.into();
+    assert!(agent.list_channels(&foreign).await.is_err_and(denied));
+    let mut foreign = list();
+    foreign.team_id = TeamId {
+        value: Some("other".into()),
+    }
+    .into();
+    assert!(agent.list_channels(&foreign).await.is_err_and(denied));
+    let agent_view = agent.list_channels(&list()).await?;
+    assert_eq!(
+        agent_view
+            .channels
+            .iter()
+            .map(|channel| (
+                channel.channel_id.as_deref(),
+                channel.revision,
+                channel.joined,
+                channel.archived
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Some("alpha"), Some(2), Some(false), Some(false)),
+            (Some("zeta"), Some(1), Some(false), Some(false)),
+        ]
+    );
+    assert_eq!(
+        listed(&app, &operator)
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .collect::<Vec<_>>(),
+        [(Some("alpha"), Some(true)), (Some("zeta"), Some(false))]
+    );
+    setup.roles.delete(&operator.key).await?;
+    invoke(&app, &operator, "ListChannels", &list(), StatusCode::FORBIDDEN).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let archive = ArchiveChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some("zeta".into()),
+        expected_revision: Some(1),
+    };
+    invoke(&app, &operator, "ArchiveChannel", &archive, StatusCode::OK).await?;
+    assert_eq!(
+        listed(&app, &operator)
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.archived))
+            .collect::<Vec<_>>(),
+        [
+            (Some("alpha"), Some(true), Some(false)),
+            (Some("zeta"), Some(false), Some(true)),
+        ]
+    );
+    setup.remove_remy().await?;
+    assert!(agent.list_channels(&list()).await.is_err_and(denied));
     channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())

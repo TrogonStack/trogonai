@@ -16067,6 +16067,7 @@ dependencies = [
  "aws-lc-rs",
  "buffa",
  "bytes",
+ "futures",
  "hex",
  "serde",
  "serde_json",

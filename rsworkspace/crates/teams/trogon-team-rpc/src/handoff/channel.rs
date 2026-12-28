@@ -52,9 +52,9 @@ impl Host {
         body: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let request = Request::decode(method, body, &self.tenant, &self.project)?;
-        let team = service.get_team(caller, request.query()).await?.team;
+        let team = service.get_team(caller, request.query(&self.project)).await?.team;
         let scope = team.scope.as_option().ok_or(Error::InvalidHistory)?;
-        let operation = if request.action.admin() {
+        let operation = if request.admin() {
             TeamOperation::ManageChannels
         } else {
             TeamOperation::ParticipateInChannels
@@ -64,11 +64,14 @@ impl Host {
             member: ChannelPrincipal::new(format!("person:{}", caller.principal().id().as_str()))
                 .map_err(|_| Error::Denied)?,
         };
-        let _guard = self.channels.gate.lock().await;
+        let _guard = match &request {
+            Request::List { .. } => None,
+            Request::Named { .. } => Some(self.channels.gate.lock().await),
+        };
         self.administrators
             .authorize(caller.principal(), scope, operation)
             .await?;
-        let reply = self.channels.execute(&actor, request.stream, request.action).await?;
+        let reply = self.channels.execute(&actor, request).await?;
         self.administrators
             .authorize(caller.principal(), scope, operation)
             .await?;
@@ -82,12 +85,15 @@ impl Host {
         body: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let request = Request::decode(method, body, &self.tenant, &self.project)?;
-        if request.action.admin() {
+        if request.admin() {
             return Err(Error::Denied);
         }
-        let _guard = self.channels.gate.lock().await;
+        let _guard = match &request {
+            Request::List { .. } => None,
+            Request::Named { .. } => Some(self.channels.gate.lock().await),
+        };
         let binding = self.enrolled_binding(owner).await?;
-        if binding.team != request.stream.scope().team_id {
+        if binding.team != request.team_id() {
             return Err(Error::Denied);
         }
         let actor = Actor {
@@ -97,8 +103,8 @@ impl Host {
             ),
             member: ChannelPrincipal::new(format!("agent:{}", binding.agent)).map_err(|_| Error::Denied)?,
         };
-        let reply = self.channels.execute(&actor, request.stream, request.action).await?;
-        if self.binding(owner).await? != binding {
+        let reply = self.channels.execute(&actor, request).await?;
+        if self.enrolled_binding(owner).await? != binding {
             return Err(Error::Denied);
         }
         Ok(reply)

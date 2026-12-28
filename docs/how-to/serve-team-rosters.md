@@ -263,7 +263,7 @@ snapshot bucket and encrypted payload bucket. Each has its own
    Enter `reviews` in **Channel ID** and choose **Create channel**. Select
    **Join** before posting. Creation alone grants no access to messages.
 2. In a second signed-in session, use a different Project member. Look up
-   Checkout, enter `reviews`, choose **Read channel** and then **Join**.
+   Checkout, select `reviews` in the channel list and choose **Join**.
    Anyone with current Project membership can join a named open channel
    on this Team. Keep private assignments in direct messages.
 3. As the first member, send a review request of up to 2,048 UTF-8 bytes.
@@ -279,8 +279,12 @@ snapshot bucket and encrypted payload bucket. Each has its own
    still finish reading and leave.
 
 The host resolves people from signed Console requests and Agents from
-verified managed Sessions. `TeamChannelService` accepts a Project, Team
-and channel ID. It never accepts a sender identity or a storage reference.
+verified managed Sessions. `ListChannels` returns only IDs, revisions,
+archive status and whether the caller has joined each channel in that
+Project and Team. The list refreshes every 30 seconds. Above 128
+channels, discovery fails without returning a partial list. You can still
+enter a known ID to read that channel. Every other
+`TeamChannelService` request includes the channel ID. It never accepts a sender identity or a storage reference.
 Use the revision from `ReadChannel` for each change. Retry a post with
 the same request ID, original revision, text, reply target and mentions.
 If the revision changed before the post was accepted, read again before
@@ -299,7 +303,7 @@ connection a distinct reply inbox under
 `_INBOX.<tenant>.<caller>.<connection>.>`. Add the exact publish subjects
 returned by `trogon_team_rpc::channel_publish_subjects` to its broker
 permissions. In a tenant account these are
-`peer.v1.<caller>.TeamChannelService.<method>` for `ReadChannel`,
+`peer.v1.<caller>.TeamChannelService.<method>` for `ListChannels`, `ReadChannel`,
 `JoinChannel`, `LeaveChannel`, `PostToChannel` and `AdvanceReaderCursor`.
 The ordinary Peer grants exclude channel access. Keep creation and
 archiving on the authenticated administrator route.
@@ -309,6 +313,10 @@ worker attached. Set `CHANNEL_CONNECTION_ID` to the connection token
 granted for this client. Read the current revision before joining.
 
 ```sh
+team-channel --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CHANNEL_CONNECTION_ID" --project "$PROJECT_ID" \
+  --team checkout list
+
 review_channel() {
   team-channel --tenant "$TENANT_ID" --caller "$CALLER_ID" \
     --connection "$CHANNEL_CONNECTION_ID" --project "$PROJECT_ID" \

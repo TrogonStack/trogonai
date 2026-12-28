@@ -23,6 +23,13 @@ export type ChannelSnapshot = {
   posts: ChannelPost[];
 };
 
+export type ChannelSummary = {
+  channelId: string;
+  revision: bigint;
+  joined: boolean;
+  archived: boolean;
+};
+
 export type ChannelRef = {
   project: string;
   teamId: string;
@@ -30,6 +37,7 @@ export type ChannelRef = {
 };
 
 export type ChannelClient = {
+  listChannels(input: { project: string; teamId: string; signal?: AbortSignal }): Promise<ChannelSummary[]>;
   readChannel(
     input: ChannelRef & {
       limit?: number;
@@ -121,9 +129,41 @@ function snapshot(reply: teamChannel.ReadChannelResponse): ChannelSnapshot {
   return { revision, joined, archived, cursor, posts };
 }
 
+export function hasControlChar(value: string) {
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    if (code !== undefined && (code <= 0x1f || (code >= 0x7f && code <= 0x9f))) return true;
+  }
+  return false;
+}
+
+function summaries(reply: teamChannel.ListChannelsResponse): ChannelSummary[] {
+  const seen = new Set<string>();
+  return reply.channels.map(({ channelId, revision, joined, archived }) => {
+    if (
+      !channelId ||
+      channelId.trim() !== channelId ||
+      textByteLength(channelId) > 128 ||
+      hasControlChar(channelId) ||
+      !revision ||
+      seen.has(channelId)
+    )
+      invalid();
+    seen.add(channelId);
+    return { channelId, revision, joined, archived };
+  });
+}
+
 export function channelClient(tag: string): ChannelClient {
   const client = createClient(teamChannel.TeamChannelService, teamTransport(tag));
   return {
+    async listChannels(input) {
+      const reply = await client.listChannels(
+        { projectId: { value: input.project }, teamId: { value: input.teamId } },
+        { signal: input.signal },
+      );
+      return summaries(reply);
+    },
     async readChannel(input) {
       const reply = await client.readChannel({ ...scope(input), limit: input.limit }, { signal: input.signal });
       return snapshot(reply);

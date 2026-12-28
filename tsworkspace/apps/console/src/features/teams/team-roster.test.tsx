@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { teamCollaboration, teams } from '@trogonai/proto';
+import { teamChannel, teamCollaboration, teams } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSessionTag } from '@/components/console-session';
@@ -12,6 +12,7 @@ import TeamRoster from './team-roster';
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
 const route = window.location.origin + '/trogonai.teams.v1alpha1.TeamService/GetTeam';
+const channelRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamChannelService/ListChannels';
 const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
 
 function reply({
@@ -45,6 +46,8 @@ function activityReply() {
 function fetchRoster(request: ReturnType<typeof vi.fn<typeof fetch>>) {
   return vi.fn<typeof fetch>(async (path, init) => {
     if (path === activityRoute) return activityReply();
+    if (path === channelRoute)
+      return new Response(new Uint8Array(), { headers: { 'content-type': 'application/proto' } });
     return request(path, init);
   });
 }
@@ -87,6 +90,12 @@ it('sends only the selected IDs over session-bound Connect and preserves the exa
   expect(screen.getByText('Revision 9007199254740993')).toBeVisible();
   expect(screen.getByText('tenant-4')).toBeVisible();
   expect(await screen.findByText('No handoff activity for this team.')).toBeVisible();
+  expect(await screen.findByText('No channels discovered for this team yet.')).toBeVisible();
+  const channelInit = request.mock.calls.find(([path]) => path === channelRoute)?.[1];
+  expect(new Headers(channelInit?.headers).get('trogonai-session')).toBe('current');
+  expect(fromBinary(teamChannel.ListChannelsRequestSchema, channelInit?.body as Uint8Array)).toEqual(
+    create(teamChannel.ListChannelsRequestSchema, { projectId: { value: projectId }, teamId: { value: teamId } }),
+  );
   expect(upstream).toHaveBeenCalledExactlyOnceWith(
     route,
     expect.objectContaining({
@@ -190,6 +199,8 @@ it('checks proxy identity and module access before loading a roster', async () =
     if (path === '/api/capabilities') return Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['teams'] } });
     if (path === route) return reply();
     if (path === activityRoute) return activityReply();
+    if (path === channelRoute)
+      return new Response(new Uint8Array(), { headers: { 'content-type': 'application/proto' } });
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal('fetch', request);

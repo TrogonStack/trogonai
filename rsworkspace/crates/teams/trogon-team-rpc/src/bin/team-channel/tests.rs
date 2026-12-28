@@ -46,3 +46,27 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
         .is_ok()
     );
 }
+
+#[test]
+fn list_discovers_channels_without_requiring_a_channel_id() {
+    let shared = [
+        "team-channel",
+        "--tenant",
+        "demo",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--project",
+        "shop",
+        "--team",
+        "checkout",
+    ];
+    let parse = |args: &[&str]| Options::try_parse_from(shared.iter().chain(args));
+    let list = parse(&["list"]).expect("list does not need --channel");
+    assert!(require_channel_unless_list(&list).is_ok());
+    let read = parse(&["read"]).expect("clap accepts optional --channel");
+    assert!(require_channel_unless_list(&read).is_err());
+    let scoped_list = parse(&["--channel", "reviews", "list"]).expect("clap accepts --channel");
+    assert!(require_channel_unless_list(&scoped_list).is_err());
+}

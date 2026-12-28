@@ -17,6 +17,7 @@ service TeamChannelService {
   rpc PostToChannel(PostToChannelRequest) returns (PostToChannelResponse);
   rpc AdvanceReaderCursor(AdvanceReaderCursorRequest) returns (AdvanceReaderCursorResponse);
   rpc ReadChannel(ReadChannelRequest) returns (ReadChannelResponse);
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
 }
 
 message CreateChannelRequest {
@@ -116,4 +117,20 @@ message ReadChannelResponse {
   bool archived = 3;
   uint64 cursor = 4;
   repeated ChannelPost posts = 5;
+}
+
+message ListChannelsRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+message ChannelSummary {
+  string channel_id = 1 [(buf.validate.field).string.min_len = 1];
+  uint64 revision = 2;
+  bool joined = 3;
+  bool archived = 4;
+}
+
+message ListChannelsResponse {
+  repeated ChannelSummary channels = 1;
 }
