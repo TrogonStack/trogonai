@@ -289,6 +289,19 @@ cursor names the last matching offer returned when more matches exist.
 Each page checks access again. A match never reserves capacity or
 authorizes a claim.
 
+A Peer heartbeat with condition `approval` or `input` suspends fresh
+and cached presentation. An authorized live attachment receives
+`CONTENT_AVAILABILITY_RETRY_UNAVAILABLE` without a batch or messages.
+Intake can continue. A worker filtering for `private_ready` gets no
+match, and a previously discovered offer cannot be claimed through
+`ClaimPrivateWork`. An unfiltered list can still show the offer.
+
+The next heartbeat without either condition clears the wait. A new
+attachment starts without a condition. The wait does not interrupt
+an active turn, acknowledge a batch, extend a deadline or change a
+claim. A busy worker without a wait condition can still prepare its
+assignment. Operator pauses and tool authorization remain independent.
+
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the
 Agent from the authenticated Session and compares the stored offer

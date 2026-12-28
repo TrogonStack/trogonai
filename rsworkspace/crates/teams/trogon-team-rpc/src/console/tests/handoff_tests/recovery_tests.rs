@@ -1,8 +1,10 @@
 mod backpressure_tests;
 mod busy_tests;
+mod human_hold_tests;
 mod intake_tests;
 mod restart_tests;
 mod three_session_tests;
+mod wake_coalescing_tests;
 
 use super::{Broker, Setup, assignment, denied, enrollment, receive};
 use anyhow::{Result, ensure};

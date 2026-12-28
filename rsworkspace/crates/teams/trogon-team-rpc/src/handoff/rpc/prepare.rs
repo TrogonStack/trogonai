@@ -1,5 +1,12 @@
 use super::{Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, fault, peer};
 
+fn withheld() -> peer::PrepareBatchResponse {
+    peer::PrepareBatchResponse {
+        content_availability: Some(peer::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE.into()),
+        ..Default::default()
+    }
+}
+
 impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
     type Response = peer::PrepareBatchResponse;
 
@@ -14,6 +21,15 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
             .target(binding.identity.peer_id().as_str())
             .filter(|m| m.binding == binding)
             .ok_or_else(|| fault(Error::Denied))?;
+        let reference = request.attachment_ref.as_option().ok_or_else(|| fault(Error::Denied))?;
+        let attachment = trogon_peer::AttachmentRef::new(
+            trogon_peer::PeerId::parse(reference.peer_id.as_deref().unwrap_or_default())
+                .map_err(|_| fault(Error::Denied))?,
+            trogon_peer::ConnectorId::new(reference.connector_id.as_deref().unwrap_or_default())
+                .map_err(|_| fault(Error::Denied))?,
+            reference.generation.unwrap_or_default(),
+        )
+        .map_err(|_| fault(Error::Denied))?;
         // A pause after intake must not create an undisplayable prepared batch.
         // Preserve FIFO until the operator resumes or cancellation is settled.
         let replay = member
@@ -45,15 +61,9 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
                     .await
                     .map_err(|_| fault(Error::Unavailable))?;
                 if control.status != "active" {
-                    if request.attachment_ref != member.history.state().attachment.attachment_ref {
-                        return Err(fault(Error::Denied));
-                    }
-                    return Ok(peer::PrepareBatchResponse {
-                        content_availability: Some(
-                            peer::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE.into(),
-                        ),
-                        ..Default::default()
-                    });
+                    trogon_peer::guard_live_attachment(member.history.state(), owner, &attachment, chrono::Utc::now())
+                        .map_err(|_| fault(Error::Denied))?;
+                    return Ok(withheld());
                 }
             }
         }
@@ -61,8 +71,15 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
         if !reply.messages.is_empty() {
             // A cached presentation may have been prepared before revocation or a pause.
             let current = self.direct_directory(&binding).await.map_err(fault)?;
-            if current.target(binding.identity.peer_id().as_str()).map(|m| &m.binding) != Some(&binding) {
-                return Err(fault(Error::Denied));
+            let recipient = current
+                .target(binding.identity.peer_id().as_str())
+                .filter(|m| m.binding == binding)
+                .ok_or_else(|| fault(Error::Denied))?;
+            let state = recipient.history.state();
+            trogon_peer::guard_live_attachment(state, owner, &attachment, chrono::Utc::now())
+                .map_err(|_| fault(Error::Denied))?;
+            if state.awaiting_human() {
+                return Ok(withheld());
             }
             for message in &reply.messages {
                 let sender = message

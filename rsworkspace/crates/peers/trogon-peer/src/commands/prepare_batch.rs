@@ -52,6 +52,9 @@ impl Decider for PrepareBatch {
     }
     fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
+        if state.awaiting_human() {
+            return Err(MessageError::DeferPresentation);
+        }
         if let Some(batch) = state.batches.iter().find(|b| !b.acknowledged_at.is_set()) {
             return Err(MessageError::AlreadyPrepared(Box::new(batch.clone())));
         }

@@ -51,6 +51,9 @@ where
             let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Prepare)?;
             let (state, candidate_position) = self.load_with_position(owner, reference.peer_id()).await?;
             self.live(owner, &reference, &state)?;
+            if state.awaiting_human() {
+                return Ok(retry_unavailable());
+            }
             if let Some(batch) = state.batches.iter().find(|b| !b.acknowledged_at.is_set()) {
                 return self
                     .replay(owner, reference.peer_id(), &state, batch, expected.as_ref())
@@ -99,11 +102,7 @@ where
                 let content = binding(owner, record.content());
                 let Some(text) = self.content.open(&scope, &content).await? else {
                     if messages.is_empty() {
-                        return Ok(response(
-                            None,
-                            Vec::new(),
-                            proto::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE,
-                        ));
+                        return Ok(retry_unavailable());
                     }
                     break;
                 };
@@ -154,6 +153,9 @@ where
                     }
                     let winner = self.load(owner, reference.peer_id()).await?;
                     self.live(owner, &reference, &winner)?;
+                    if winner.awaiting_human() {
+                        return Ok(retry_unavailable());
+                    }
                     let batch = winner
                         .batches
                         .iter()
@@ -161,6 +163,10 @@ where
                         .ok_or(PeerApplicationError::Scope)?;
                     self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
                         .await
+                }
+                Err(PeerApplicationError::Message(CommandError::Decide(MessageError::DeferPresentation))) => {
+                    self.cache.orphan(&key).await?;
+                    Ok(retry_unavailable())
                 }
                 Err(error)
                     if matches!(&error, PeerApplicationError::Message(CommandError::Append(source))
@@ -186,7 +192,10 @@ where
                     {
                         self.cache.orphan(&key).await?;
                     }
-                    if let Some(batch) = winner.batches.iter().find(|batch| !batch.acknowledged_at.is_set()) {
+                    if winner.awaiting_human() {
+                        self.live(owner, &reference, &winner)?;
+                        Ok(retry_unavailable())
+                    } else if let Some(batch) = winner.batches.iter().find(|batch| !batch.acknowledged_at.is_set()) {
                         self.live(owner, &reference, &winner)?;
                         self.replay(owner, reference.peer_id(), &winner, batch, expected.as_ref())
                             .await
@@ -262,6 +271,14 @@ fn idle() -> proto::PrepareBatchResponse {
         None,
         Vec::new(),
         proto::ContentAvailability::CONTENT_AVAILABILITY_AVAILABLE,
+    )
+}
+
+fn retry_unavailable() -> proto::PrepareBatchResponse {
+    response(
+        None,
+        Vec::new(),
+        proto::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE,
     )
 }
 

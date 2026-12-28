@@ -1,8 +1,18 @@
-use trogonai_proto::peers::state_v1alpha1;
+use trogonai_proto::peers::{state_v1alpha1, v1alpha1::PeerCondition};
 
 #[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeerState(state_v1alpha1::PeerState);
+
+impl PeerState {
+    /// A connector-reported wait on this attachment. Check its lease separately.
+    pub fn awaiting_human(&self) -> bool {
+        matches!(
+            self.condition.and_then(|value| value.as_known()),
+            Some(PeerCondition::PEER_CONDITION_APPROVAL | PeerCondition::PEER_CONDITION_INPUT)
+        )
+    }
+}
 
 impl Default for PeerState {
     fn default() -> Self {

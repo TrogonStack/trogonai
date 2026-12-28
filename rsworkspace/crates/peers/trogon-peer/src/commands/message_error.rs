@@ -20,6 +20,8 @@ pub enum MessageError {
     TenantMismatch,
     #[error("recipient pending quota exhausted; intake deferred")]
     DeferIntake,
+    #[error("human approval or input is pending; presentation deferred")]
+    DeferPresentation,
     #[error("recipient disposition is required")]
     RequiresDisposition,
     #[error("message already durably intaken")]

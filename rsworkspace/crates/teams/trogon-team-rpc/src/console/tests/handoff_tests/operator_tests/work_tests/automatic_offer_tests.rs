@@ -1,4 +1,5 @@
 mod exhaustion_tests;
+mod human_hold_tests;
 mod status_tests;
 
 use super::claimed_fixture::PRIVATE;
@@ -6,6 +7,23 @@ use super::*;
 use crate::console::constants::CONTROL;
 use trogon_team_nats::{PrivateOfferPolicies, PrivateOfferPolicy, PrivateOfferScope};
 use trogonai_proto::peers::v1alpha1 as peer;
+
+fn claim_private(task_id: &str, revision: u64, attachment: &peer::AttachmentRef) -> ClaimPrivateWorkRequest {
+    ClaimPrivateWorkRequest {
+        claim: ClaimWorkRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            task_id: Some(task_id.into()),
+            role_id: Some("reviewer".into()),
+            budget: Some(3),
+            expected_revision: Some(revision),
+        }
+        .into(),
+        peer_id: attachment.peer_id.clone(),
+        connector_id: attachment.connector_id.clone(),
+        generation: attachment.generation,
+    }
+}
 
 fn policy(agent: &str) -> Result<PrivateOfferPolicy> {
     let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
