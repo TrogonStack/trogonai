@@ -16,7 +16,6 @@ mod constants;
 mod observations;
 mod queue;
 mod queued_activation;
-mod store;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

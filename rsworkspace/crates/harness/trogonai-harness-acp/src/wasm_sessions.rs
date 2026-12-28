@@ -2,6 +2,10 @@
 //! whole by [`commit_wasm_session`], under the same lock the native arm
 //! takes for a log write.
 
+mod constants;
+mod volatile;
+pub use volatile::VolatileStore;
+
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -35,6 +39,13 @@ use crate::wire::v1::requests::required_session_id;
 struct SessionIdResult<'a> {
     #[serde(rename = "sessionId")]
     session_id: &'a str,
+}
+
+pub(crate) fn session_id_result(id: &SessionId) -> Result<Value, SessionBackendError> {
+    serde_json::to_value(SessionIdResult {
+        session_id: id.as_str(),
+    })
+    .map_err(|error| SessionBackendError::Write(error.to_string()))
 }
 
 /// A turn writer borrowing the existing portable session and its CAS store.
@@ -638,14 +649,7 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             Rc::new(self.clone()) as Rc<dyn HistoryTurnCommitter>,
         ));
         crate::server::restore_saved_provider(state, saved_provider).await;
-        write_response(
-            state,
-            msg,
-            &serde_json::to_value(SessionIdResult {
-                session_id: identity.as_str(),
-            })
-            .unwrap_or_default(),
-        )
+        write_response(state, msg, &session_id_result(identity)?)
     }
 
     /// `handleNewWasmSession`.
