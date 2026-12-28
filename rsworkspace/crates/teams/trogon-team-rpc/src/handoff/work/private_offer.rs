@@ -12,6 +12,7 @@ pub(in crate::handoff) async fn offer_private(
     api: &WorkApi<WorkJetStreamStore>,
     context: &Context,
     body: &[u8],
+    automatic_offers: bool,
 ) -> Result<Vec<u8>, Error> {
     if context.agent_eligibility().is_some() {
         return Err(Error::Denied);
@@ -32,6 +33,17 @@ pub(in crate::handoff) async fn offer_private(
     let recipient = match api.get(&request.stream).await {
         Ok(view) => view.snapshot.private_recipient.ok_or(Error::Conflict)?,
         Err(WorkDispatchError::Decide(WorkError::MissingWork)) => {
+            if automatic_offers
+                && super::has_offer(
+                    api,
+                    &host.project.value,
+                    &context.scope().team_id,
+                    &terms.correlation_id,
+                )
+                .await?
+            {
+                return Err(Error::Conflict);
+            }
             resolve(host, &context.scope().team_id, &terms.correlation_id).await?
         }
         Err(other) => return Err(rejected(other)),

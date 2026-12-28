@@ -3,8 +3,8 @@ use trogon_decider_runtime::{
     StreamAppend, StreamRead, read_stream_for_execution,
 };
 use trogon_team::{
-    CancelWork, CapabilityId, ClaimWork, CompleteWork, FencingToken, OfferWork, RenewWork, RoleId, TaskId,
-    WORK_HISTORY_LIMIT, WorkError, WorkEvent, WorkPhase, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
+    CancelWork, CapabilityId, ClaimWork, CompleteWork, CorrelationId, FencingToken, OfferWork, RenewWork, RoleId,
+    TaskId, WORK_HISTORY_LIMIT, WorkError, WorkEvent, WorkPhase, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
 };
 
 use crate::RoleAssignment;
@@ -110,6 +110,14 @@ where
     }
 
     pub async fn get(&self, stream: &WorkStreamId) -> Result<WorkView, WorkDispatchError> {
+        Ok(self.load_validated(stream).await?.0)
+    }
+
+    /// Full validated replay used by [`Self::get`], plus the original offer correlation.
+    async fn load_validated(
+        &self,
+        stream: &WorkStreamId,
+    ) -> Result<(WorkView, Option<CorrelationId>), WorkDispatchError> {
         let max = WORK_HISTORY_LIMIT.get();
         let read = read_stream_for_execution(
             &self.store,
@@ -126,6 +134,7 @@ where
         }
         let mut previous = None;
         let mut decoded_events = Vec::with_capacity(read.events.len());
+        let mut original_offer_correlation = None;
         for event in read.events {
             if event.stream_id() != stream.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
                 return Err(WorkDispatchError::InvalidHistory);
@@ -136,6 +145,20 @@ where
                 .map_err(|_| WorkDispatchError::InvalidHistory)?
                 .into_decoded()
                 .ok_or(WorkDispatchError::InvalidHistory)?;
+            if original_offer_correlation.is_none() {
+                match &decoded {
+                    WorkEvent::Offered(offered) => {
+                        original_offer_correlation = Some(offered.correlation.clone());
+                    }
+                    WorkEvent::PrivateOffered(private) => {
+                        original_offer_correlation = Some(private.offered.correlation.clone());
+                    }
+                    WorkEvent::Claimed(_)
+                    | WorkEvent::Renewed(_)
+                    | WorkEvent::Completed(_)
+                    | WorkEvent::Cancelled(_) => {}
+                }
+            }
             decoded_events.push(decoded);
         }
         if previous != read.current_position {
@@ -152,10 +175,13 @@ where
             WorkError::HistoryLimit => WorkDispatchError::HistoryLimit,
             other => WorkDispatchError::Decide(other),
         })?;
-        Ok(WorkView {
-            stream: stream.clone(),
-            snapshot: state.snapshot().clone(),
-        })
+        Ok((
+            WorkView {
+                stream: stream.clone(),
+                snapshot: state.snapshot().clone(),
+            },
+            original_offer_correlation,
+        ))
     }
 
     async fn execute<C>(&self, command: &C) -> Result<WorkView, WorkDispatchError>
@@ -204,6 +230,53 @@ impl WorkApi<WorkJetStreamStore> {
         max_tasks: usize,
     ) -> Result<u64, WorkListError> {
         self.inspect_team_work(assignment, now_ms, max_tasks, |_| {}).await
+    }
+
+    /// Whether this team already has work whose original offer correlation matches.
+    ///
+    /// Scans a bounded subject list with the store tenant, then replays each stream
+    /// with the same validation as [`Self::get`]. Matches the correlation from the
+    /// original offered or private-offered event even after cancel or complete, so
+    /// automatic host offers can avoid duplicating a signed manual one. When no
+    /// match is found and the scan is already at `max_tasks`, returns
+    /// [`WorkListError::Overflow`] because another offer cannot be added safely.
+    pub async fn has_offer_for(
+        &self,
+        project: &str,
+        team: &str,
+        correlation: &str,
+        max_tasks: usize,
+    ) -> Result<bool, WorkListError> {
+        let tasks = self.store.list_tasks(project, team, max_tasks).await?;
+        let tenant = self.store.tenant().value.as_str();
+        for task in &tasks {
+            let stream = WorkStreamId::try_from(
+                WorkScope::new(
+                    tenant,
+                    project,
+                    team,
+                    TaskId::new(task.as_str()).map_err(|_| WorkListError::Subject)?,
+                )
+                .map_err(|_| WorkListError::Subject)?,
+            )
+            .map_err(|_| WorkListError::Subject)?;
+            let (view, offer_correlation) = self.load_validated(&stream).await.map_err(work_list_read_error)?;
+            let scope = view.stream.scope();
+            if scope.tenant_id != tenant || scope.project_id != project || scope.team_id != team {
+                return Err(WorkListError::InvalidHistory);
+            }
+            if offer_correlation
+                .as_ref()
+                .is_some_and(|found| found.as_str() == correlation)
+            {
+                return Ok(true);
+            }
+        }
+        if tasks.len() >= max_tasks {
+            Err(WorkListError::Overflow)
+        } else {
+            Ok(false)
+        }
     }
 
     /// Bounded eligible offers for one already-resolved role assignment.

@@ -1,3 +1,4 @@
+mod automatic_offer_tests;
 mod bound_offer_tests;
 mod caller_binding_tests;
 mod capacity_tests;
@@ -5,6 +6,7 @@ mod claimed_cancel_tests;
 mod claimed_fixture;
 mod claimed_peer_tests;
 mod claimed_recovery_tests;
+mod collaboration_tests;
 mod deferred_role_tests;
 mod discovery_pages_tests;
 mod hybrid_review_tests;

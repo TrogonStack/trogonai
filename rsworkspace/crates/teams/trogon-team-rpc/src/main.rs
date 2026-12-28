@@ -35,6 +35,9 @@ struct Options {
     /// Allow Project administrators to inspect, reduce and revoke existing role grants.
     #[arg(long, requires = "managed_work")]
     manage_role_grants: bool,
+    /// Apply preauthorized, revision-bound policies to private role offers.
+    #[arg(long, requires = "managed_work")]
+    automatic_private_offers: bool,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -120,6 +123,11 @@ async fn main() -> Result<()> {
                 options.manage_role_grants,
             )
             .await?
+        } else {
+            host
+        };
+        let host = if options.automatic_private_offers {
+            host.with_private_offers(&js).await?
         } else {
             host
         };

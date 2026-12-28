@@ -60,6 +60,15 @@ fn get(task_id: Option<String>) -> GetWorkRequest {
 
 #[tokio::test]
 async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignment() -> Result<()> {
+    verify_packaged_worker(false).await
+}
+
+#[tokio::test]
+async fn packaged_worker_uses_standing_authority_without_a_human_offer() -> Result<()> {
+    verify_packaged_worker(true).await
+}
+
+async fn verify_packaged_worker(automatic: bool) -> Result<()> {
     let broker = Broker::private_reviewer().await?;
     let Some(_) = broker.peer_process("remy")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
@@ -71,7 +80,10 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
         &[("quinn", "quinn"), ("remy", "review-agent")],
     )
     .await?;
-    let host = setup.work_host().await?;
+    let host = setup.work_host_options(false, automatic).await?;
+    if automatic {
+        super::automatic_offer_tests::allow_review(&setup, "review-agent").await?;
+    }
     let peers = host.register(&service).await?;
     let work = host.register_work(&service).await?;
     let mut scans = service
@@ -176,6 +188,9 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             assert!(!request_id.is_empty());
             assert_eq!(send_by_role().await?, request_id);
 
+            if automatic {
+                return Ok(request_id);
+            }
             let correlated = OfferPrivateWorkRequest {
                 offer: OfferWorkRequest {
                     correlation_id: Some(request_id.clone()),
@@ -206,7 +221,11 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
         &operator,
         WORK,
         "GetWork",
-        &get(offer().task_id.clone()),
+        &get(if automatic {
+            Some(crate::handoff::automatic_task_id(&request_id))
+        } else {
+            offer().task_id
+        }),
         StatusCode::OK,
     )
     .await?;
@@ -214,6 +233,19 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
     assert!(!body.windows(reply.len()).any(|part| part == reply.as_bytes()));
     let read = GetWorkResponse::decode_from_slice(&body)?;
     assert_eq!(read.work.status.as_deref(), Some("completed"));
+    if automatic {
+        let actors = setup
+            .task_actors(&crate::handoff::automatic_task_id(&request_id))
+            .await?;
+        assert_eq!(actors.first(), Some(&("service".into(), "team-private-offers".into())));
+        assert_eq!(actors.iter().filter(|(kind, _)| kind == "service").count(), 1);
+        assert!(
+            actors
+                .iter()
+                .skip(1)
+                .all(|(kind, id)| kind == "agent" && id == "review-agent")
+        );
+    }
     assert!(read.work.acting_agent_id.is_none());
     assert_eq!(read.work.holder_id.as_deref(), Some("review-agent"));
     assert_eq!(read.work.fencing_token, Some(1));

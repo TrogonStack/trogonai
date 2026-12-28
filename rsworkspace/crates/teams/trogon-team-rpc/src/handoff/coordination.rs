@@ -1,4 +1,7 @@
+mod automatic;
 mod recipient;
+#[cfg(test)]
+pub(crate) use automatic::automatic_task_id;
 mod roles;
 
 use std::num::NonZeroU32;
@@ -23,6 +26,7 @@ pub(super) struct Coordination {
     // across task streams. Only retained Work events carry reservations.
     pub(super) admission: tokio::sync::Mutex<()>,
     pub(super) pending: trogon_team_nats::PendingRoleRequests,
+    private_offers: Option<trogon_team_nats::PrivateOfferPolicies>,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
@@ -54,6 +58,7 @@ impl Host {
             admission: tokio::sync::Mutex::new(()),
             roles,
             manages_roles,
+            private_offers: None,
             pending,
             tasks,
             jobs,
@@ -159,8 +164,14 @@ impl Host {
                 let context = work::Context::admin(self.tenant.as_str(), &self.project, team, now_ms()?);
                 let api = owner.tasks.clone().with_headers(headers);
                 if method == "OfferPrivateWork" {
-                    work::offer_private(self, &api, &context, body).await?
+                    work::offer_private(self, &api, &context, body, self.automatic_offers()).await?
                 } else {
+                    // Serialize manual creation with the scheduler's correlation scan.
+                    let _gate = if method == "OfferWork" && self.automatic_offers() {
+                        Some(self.preparation.write().await)
+                    } else {
+                        None
+                    };
                     work::dispatch(&api, &context, method, body).await?
                 }
             }

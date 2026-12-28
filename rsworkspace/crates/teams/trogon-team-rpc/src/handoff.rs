@@ -3,6 +3,8 @@ mod channel;
 mod channel_rpc;
 mod constants;
 mod coordination;
+#[cfg(test)]
+pub(crate) use coordination::automatic_task_id;
 mod directory;
 mod job;
 mod presence;

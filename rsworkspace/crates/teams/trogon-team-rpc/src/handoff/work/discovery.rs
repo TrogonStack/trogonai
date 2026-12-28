@@ -27,6 +27,17 @@ fn scan_error(err: WorkListError) -> Error {
     }
 }
 
+pub(in crate::handoff) async fn has_offer(
+    api: &WorkApi<WorkJetStreamStore>,
+    project: &str,
+    team: &str,
+    id: &str,
+) -> Result<bool, Error> {
+    api.has_offer_for(project, team, id, RESERVATION_SCAN_LIMIT)
+        .await
+        .map_err(scan_error)
+}
+
 pub(in crate::handoff) async fn reserved_budget(
     api: &WorkApi<WorkJetStreamStore>,
     grant: &RoleAssignment,

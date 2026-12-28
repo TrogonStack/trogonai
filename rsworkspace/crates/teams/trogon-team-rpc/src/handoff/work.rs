@@ -28,9 +28,9 @@ use trogon_team_nats::{WorkApi, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::ProjectId;
 
-pub(super) use discovery::{claim_private, list_eligible, reserved_budget};
+pub(super) use discovery::{claim_private, has_offer, list_eligible, reserved_budget};
 use encode::encode_response;
-use error::rejected;
+pub(super) use error::rejected;
 use request::{Action, Request};
 
 use super::constants::MAX_LEASE_MS;

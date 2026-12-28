@@ -47,6 +47,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | Store | Writer | Host use |
 | --- | --- | --- |
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
+| `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
@@ -139,8 +140,9 @@ Peer ID order. It checks the live route, attachment, role revision, up to
 16 required capabilities, free claim capacity and pending deliveries.
 The sender’s outbox records the selector and chosen Peer together.
 An exact retry rechecks access to that Peer. A changed selector conflicts
-with the original request ID. A new Work offer still requires a signed
-administrator command.
+with the original request ID. By default a new Work offer requires a
+signed administrator command. The optional [standing policy](../how-to/serve-team-rosters.md#authorize-private-offers-in-advance)
+can authorize the host to make that offer before delivery.
 
 For an opt-in role send, `SendRequest.queue_for_seconds` sets a maximum
 wait of 1 to 300 seconds when the first selection finds no worker.

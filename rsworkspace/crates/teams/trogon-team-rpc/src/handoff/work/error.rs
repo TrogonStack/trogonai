@@ -2,7 +2,7 @@ use trogon_team::WorkError;
 use trogon_team_nats::WorkDispatchError;
 use trogon_team_service::TeamServiceError as Error;
 
-pub(super) fn rejected(reason: WorkDispatchError) -> Error {
+pub(in crate::handoff) fn rejected(reason: WorkDispatchError) -> Error {
     match reason {
         WorkDispatchError::Decide(reason) => decide(reason),
         WorkDispatchError::Conflict => Error::Conflict,
