@@ -38,6 +38,9 @@ struct Options {
     /// Apply preauthorized, revision-bound policies to private role offers.
     #[arg(long, requires = "managed_work")]
     automatic_private_offers: bool,
+    /// Enable opt-in TeamInputService for protected session review choices.
+    #[arg(long, requires = "managed_peers")]
+    session_input: bool,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -131,6 +134,11 @@ async fn main() -> Result<()> {
         } else {
             host
         };
+        let host = if options.session_input {
+            host.with_session_input(js.clone(), options.max_bytes).await?
+        } else {
+            host
+        };
         Some(Arc::new(host))
     } else {
         None
@@ -144,6 +152,9 @@ async fn main() -> Result<()> {
         if host.work_enabled() {
             registrations.push(("work", host.register_work(&client).await?));
             registrations.push(("job", host.register_jobs(&client).await?));
+        }
+        if host.session_input_enabled() {
+            registrations.push(("session-input", host.register_session_input(&client).await?));
         }
     }
     let registration = serve_team_rpc(&client, tenant, service).await?;

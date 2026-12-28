@@ -12,6 +12,7 @@ mod routes;
 mod rpc;
 mod runtime;
 mod scheduler;
+mod session_input;
 mod work;
 
 use std::{num::NonZeroU32, sync::Arc};
@@ -49,6 +50,7 @@ pub(crate) struct Host {
     vault: PeerVault,
     controls: HandoffControls,
     routes: TeamRoutes,
+    inputs: Option<session_input::Inputs>,
     coordination: Option<coordination::Coordination>,
     channels: channel::Channels,
     // One active host per tenant. Serialize operator decisions with the
@@ -58,6 +60,10 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn session_input_enabled(&self) -> bool {
+        self.inputs.is_some()
+    }
+
     pub(crate) async fn open(
         js: jetstream::Context,
         tenant: TenantId,
@@ -84,6 +90,7 @@ impl Host {
             vault,
             controls,
             routes,
+            inputs: None,
             coordination: None,
             channels,
             preparation: tokio::sync::RwLock::new(()),

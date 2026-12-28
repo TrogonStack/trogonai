@@ -35,6 +35,10 @@ export const teamJobService = 'trogonai.teams.v1alpha1.TeamJobService';
 export const teamJobPaths: ReadonlySet<string> = new Set(
   ['OpenJob', 'CancelJob', 'GetJob'].map((method) => '/' + teamJobService + '/' + method),
 );
+export const teamInputService = 'trogonai.teams.v1alpha1.TeamInputService';
+export const teamInputPaths: ReadonlySet<string> = new Set(
+  ['GetSessionInput', 'AnswerSessionInput'].map((method) => '/' + teamInputService + '/' + method),
+);
 export const workflowService = 'trogonai.workflow_management.v1alpha1.WorkflowManagementService';
 export const workflowPaths: ReadonlySet<string> = new Set(
   ['ListWorkflows', 'SaveWorkflow', 'DeleteWorkflow', 'StartRun', 'ListRuns', 'GetRun', 'ControlRun'].map(
@@ -57,7 +61,8 @@ export function rpcPort(target: string, workflows?: number, teams?: number) {
     teamChannelPaths.has(target) ||
     teamRolePaths.has(target) ||
     teamWorkPaths.has(target) ||
-    teamJobPaths.has(target)
+    teamJobPaths.has(target) ||
+    teamInputPaths.has(target)
   )
     return teams;
   if (workflowPaths.has(target)) return workflows;

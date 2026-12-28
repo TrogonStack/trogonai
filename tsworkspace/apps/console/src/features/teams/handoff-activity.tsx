@@ -35,6 +35,8 @@ import { jobClient } from './job-client';
 import { canOpenReviewCycle, hasReviewCycle, ReviewCyclePanel } from './review-cycle';
 import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
+import { sessionInputClient } from './session-input-client';
+import { eligibleSessionInputHandoffs, SessionInputPanel } from './session-input-panel';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
 
@@ -520,11 +522,13 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       clearTransient();
       queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
       queries.removeQueries({ queryKey: ['handoff-review-cycle', tag, project, teamId] });
+      queries.removeQueries({ queryKey: ['team-session-input', tag, project, teamId] });
     };
   }, [tag, project, teamId, queries, expired, denied, query.error, activityPrefix, clearTransient]);
   const grants = useMemo(() => roleGrantClient(tag), [tag]);
   const [grantEpoch, setGrantEpoch] = useState(0);
   const clearInspection = useCallback(() => setGrantEpoch((epoch) => epoch + 1), []);
+  const inputs = useMemo(() => sessionInputClient(tag), [tag]);
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   const activity = error || reviewing || expired ? undefined : query.data;
@@ -796,6 +800,19 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
         </div>
         {!loading && error !== Code.PermissionDenied && pagingControls}
       </Card>
+      {activity?.canControl &&
+        activity.sessionInputEnabled &&
+        eligibleSessionInputHandoffs(activity.entries).length > 0 && (
+          <SessionInputPanel
+            key={JSON.stringify([tag, project, teamId, 'session-input'])}
+            tag={tag}
+            project={project}
+            teamId={teamId}
+            entries={activity.entries}
+            client={inputs}
+            onUnauthenticated={onUnauthenticated}
+          />
+        )}
       {activity?.canControl && memberIds && (
         <DirectRoutesPanel
           key={tag}

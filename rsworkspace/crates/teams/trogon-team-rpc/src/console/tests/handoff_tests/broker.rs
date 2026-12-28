@@ -57,6 +57,7 @@ impl Broker {
             if private_worker == Some(caller.as_str()) {
                 publish.extend(trogon_team_rpc::private_role_publish_subjects(&account()?, &principal)?);
             } else {
+                publish.extend(trogon_team_rpc::input_publish_subjects(&account()?, &principal)?);
                 publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
             }
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);

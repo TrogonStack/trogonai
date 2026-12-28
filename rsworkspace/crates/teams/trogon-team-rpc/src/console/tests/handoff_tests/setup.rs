@@ -250,17 +250,28 @@ impl Setup {
             .arg(self.capacity.to_string());
     }
 
+    async fn open_host(&self) -> Result<Host> {
+        Host::open(
+            self.js.clone(),
+            tenant(),
+            project(),
+            self.registry.clone(),
+            self.capacity,
+            self.key,
+        )
+        .await
+    }
+
     pub async fn host(&self) -> Result<Arc<Host>> {
+        Ok(Arc::new(self.open_host().await?))
+    }
+
+    pub async fn input_host(&self) -> Result<Arc<Host>> {
         Ok(Arc::new(
-            Host::open(
-                self.js.clone(),
-                tenant(),
-                project(),
-                self.registry.clone(),
-                self.capacity,
-                self.key,
-            )
-            .await?,
+            self.open_host()
+                .await?
+                .with_session_input(self.js.clone(), self.capacity)
+                .await?,
         ))
     }
 

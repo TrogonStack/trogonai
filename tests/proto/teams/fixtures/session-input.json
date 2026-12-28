@@ -1,0 +1,192 @@
+[
+  {
+    "name": "request_session_input_accepts_handoff_and_attachment_proof",
+    "type": "trogonai.teams.v1alpha1.RequestSessionInputRequest",
+    "valid": true,
+    "message": {
+      "handoffId": "handoff_review_1",
+      "peerId": "peer-1",
+      "connectorId": "connector-1",
+      "generation": "7"
+    }
+  },
+  {
+    "name": "request_session_input_rejects_zero_generation",
+    "type": "trogonai.teams.v1alpha1.RequestSessionInputRequest",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "uint64.gt",
+        "fieldPath": [{ "fieldName": "generation" }]
+      }
+    ],
+    "message": {
+      "handoffId": "handoff_review_1",
+      "peerId": "peer-1",
+      "connectorId": "connector-1",
+      "generation": "0"
+    }
+  },
+  {
+    "name": "get_session_input_allows_signed_person_without_attachment",
+    "type": "trogonai.teams.v1alpha1.GetSessionInputRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1"
+    }
+  },
+  {
+    "name": "get_session_input_allows_worker_with_complete_attachment",
+    "type": "trogonai.teams.v1alpha1.GetSessionInputRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1",
+      "peerId": "peer-1",
+      "connectorId": "connector-1",
+      "generation": "7"
+    }
+  },
+  {
+    "name": "get_session_input_rejects_partial_attachment",
+    "type": "trogonai.teams.v1alpha1.GetSessionInputRequest",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "get_session_input.attachment_all_or_nothing",
+        "fieldPath": []
+      }
+    ],
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1",
+      "peerId": "peer-1",
+      "generation": "7"
+    }
+  },
+  {
+    "name": "answer_session_input_accepts_closed_decision",
+    "type": "trogonai.teams.v1alpha1.AnswerSessionInputRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1",
+      "requestId": "input_req_1",
+      "expectedRevision": "1",
+      "decision": "correctness"
+    }
+  },
+  {
+    "name": "answer_session_input_accepts_decline",
+    "type": "trogonai.teams.v1alpha1.AnswerSessionInputRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1",
+      "requestId": "input_req_1",
+      "expectedRevision": "1",
+      "decision": "decline"
+    }
+  },
+  {
+    "name": "answer_session_input_rejects_free_text_decision",
+    "type": "trogonai.teams.v1alpha1.AnswerSessionInputRequest",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.in",
+        "fieldPath": [{ "fieldName": "decision" }]
+      }
+    ],
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "handoffId": "handoff_review_1",
+      "requestId": "input_req_1",
+      "expectedRevision": "1",
+      "decision": "ship-it"
+    }
+  },
+  {
+    "name": "session_input_pending_omits_choice",
+    "type": "trogonai.teams.v1alpha1.SessionInput",
+    "valid": true,
+    "message": {
+      "requestId": "input_req_1",
+      "handoffId": "handoff_review_1",
+      "revision": "1",
+      "expiresAtMs": "1735689600000",
+      "state": "pending"
+    }
+  },
+  {
+    "name": "session_input_answered_requires_closed_choice",
+    "type": "trogonai.teams.v1alpha1.SessionInput",
+    "valid": true,
+    "message": {
+      "requestId": "input_req_1",
+      "handoffId": "handoff_review_1",
+      "revision": "2",
+      "expiresAtMs": "1735689600000",
+      "state": "answered",
+      "choice": "security"
+    }
+  },
+  {
+    "name": "session_input_answered_without_choice_is_rejected",
+    "type": "trogonai.teams.v1alpha1.SessionInput",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "session_input.choice_with_answered",
+        "fieldPath": []
+      }
+    ],
+    "message": {
+      "requestId": "input_req_1",
+      "handoffId": "handoff_review_1",
+      "revision": "2",
+      "expiresAtMs": "1735689600000",
+      "state": "answered"
+    }
+  },
+  {
+    "name": "session_input_pending_with_choice_is_rejected",
+    "type": "trogonai.teams.v1alpha1.SessionInput",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "session_input.choice_with_answered",
+        "fieldPath": []
+      }
+    ],
+    "message": {
+      "requestId": "input_req_1",
+      "handoffId": "handoff_review_1",
+      "revision": "1",
+      "expiresAtMs": "1735689600000",
+      "state": "pending",
+      "choice": "performance"
+    }
+  },
+  {
+    "name": "request_session_input_response_wraps_session_input",
+    "type": "trogonai.teams.v1alpha1.RequestSessionInputResponse",
+    "valid": true,
+    "message": {
+      "input": {
+        "requestId": "input_req_1",
+        "handoffId": "handoff_review_1",
+        "revision": "1",
+        "expiresAtMs": "1735689600000",
+        "state": "pending"
+      }
+    }
+  }
+]

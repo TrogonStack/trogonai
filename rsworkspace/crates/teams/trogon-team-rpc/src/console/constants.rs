@@ -19,3 +19,5 @@ pub(super) const CHANNEL_METHODS: [&str; 8] = [
     "ReadChannel",
     "ListChannels",
 ];
+pub(super) const INPUT: &str = "/trogonai.teams.v1alpha1.TeamInputService/";
+pub(super) use trogon_team_rpc::TEAM_INPUT_PERSON_METHODS as INPUT_METHODS;

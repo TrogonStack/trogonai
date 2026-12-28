@@ -272,7 +272,31 @@ it.each([
   expect(activity.canControl).toBe(false);
   expect(activity.canManageWork).toBe(false);
   expect(activity.canManageRoles).toBeUndefined();
+  expect(activity.sessionInputEnabled).toBeUndefined();
 });
+
+it.each([
+  { sessionInputEnabled: true, expected: true },
+  { sessionInputEnabled: false, expected: undefined },
+  { sessionInputEnabled: undefined, expected: undefined },
+])(
+  'propagates sessionInputEnabled only as an optional true flag ($sessionInputEnabled)',
+  async ({ sessionInputEnabled, expected }) => {
+    const schema = teamCollaboration.GetActivityResponseSchema;
+    const bytes = toBinary(schema, create(schema, sessionInputEnabled === undefined ? {} : { sessionInputEnabled }));
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }),
+        ),
+    );
+
+    const activity = await activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
+    expect(activity.sessionInputEnabled).toBe(expected);
+  },
+);
 
 function workRequest(overrides: Partial<HandoffRequestedWork> = {}): HandoffRequestedWork {
   return {

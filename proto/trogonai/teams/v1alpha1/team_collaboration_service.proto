@@ -39,6 +39,9 @@ message GetActivityResponse {
   bool can_manage_roles = 5;
   // Oldest handoff ID on this page when more entries remain; otherwise absent.
   string next_before_handoff_id = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"];
+  // Observation only: the host exposes session-input review choice for this Team.
+  // Never grants authority.
+  bool session_input_enabled = 7;
 }
 
 // Live observation of one managed Team member. Pins the Agent revision.

@@ -2,6 +2,7 @@
 
 mod channel;
 mod commands;
+pub mod input;
 pub mod work;
 pub mod workflow;
 

@@ -15,7 +15,10 @@ use super::{
     TeamScope, datetime_from_timestamp,
 };
 
-pub(super) fn participants<'a>(directory: &'a Directory, id: &str) -> Result<(&'a Member, &'a Member), Error> {
+pub(in crate::handoff) fn participants<'a>(
+    directory: &'a Directory,
+    id: &str,
+) -> Result<(&'a Member, &'a Member), Error> {
     let mut matches = directory
         .0
         .iter()

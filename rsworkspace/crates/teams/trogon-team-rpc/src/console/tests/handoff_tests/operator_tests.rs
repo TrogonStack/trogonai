@@ -3,6 +3,7 @@ mod channel_tests;
 mod delivery_review_tests;
 mod group_tests;
 mod host_process_tests;
+mod input_tests;
 mod outage_tests;
 mod packaged_channel_tests;
 mod packaged_tests;

@@ -461,6 +461,34 @@ fn discovery_preserves_the_cursor_without_exposing_attachment_details() -> Resul
 }
 
 #[test]
+fn run_review_flags_are_optional_and_paired() {
+    let base = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "run",
+        "--acp-prefix",
+        "checkout_reviewer",
+    ];
+    let parse = |rest: &[&str]| Options::command().try_get_matches_from(base.iter().chain(rest));
+    assert!(parse(&[]).is_ok());
+    assert!(parse(&["--max-turns", "8"]).is_ok());
+    assert!(parse(&["--review-project", "shop"]).is_err());
+    assert!(parse(&["--review-team", "checkout"]).is_err());
+    assert!(parse(&["--review-project", "shop", "--review-team", "checkout"]).is_ok());
+}
+
+#[test]
 fn run_role_requires_scope_budget_and_acp_prefix() {
     let args = [
         "team-peer",

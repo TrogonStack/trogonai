@@ -9,6 +9,7 @@ mod client;
 mod constants;
 mod error;
 mod prompt_text;
+mod review_focus;
 
 #[cfg(test)]
 mod live_tests;
@@ -21,7 +22,8 @@ use agent_client_protocol::v1::schema::{CancelNotification, ContentBlock, Prompt
 use anyhow::{Result, bail};
 use client::TurnClient;
 use error::{AcpTurnError, redact_agent_error};
-use prompt_text::{frame_prompt, prompt_meta};
+use prompt_text::{frame_prompt, frame_prompt_with_review, prompt_meta};
+pub use review_focus::ReviewFocus;
 use std::time::Duration;
 use trogon_peer::MessageId;
 
@@ -93,6 +95,20 @@ impl AcpTurn {
     /// adapter are rejected. Timeouts cancel the Session turn and discard
     /// partial text.
     pub async fn prompt(&mut self, message_id: &str, text: &str) -> Result<String> {
+        self.prompt_framed(message_id, frame_prompt(text)).await
+    }
+
+    /// Prompt with a validated signed review focus ahead of the untrusted frame.
+    ///
+    /// Uses the same message identity `_meta` as [`Self::prompt`]. The focus is
+    /// a trusted host instruction only; it never grants tools or weakens
+    /// approval requirements.
+    pub async fn prompt_with_review(&mut self, message_id: &str, text: &str, focus: ReviewFocus) -> Result<String> {
+        self.prompt_framed(message_id, frame_prompt_with_review(text, focus))
+            .await
+    }
+
+    async fn prompt_framed(&mut self, message_id: &str, body: String) -> Result<String> {
         if self.busy {
             bail!(AcpTurnError::Busy);
         }
@@ -101,14 +117,13 @@ impl AcpTurn {
             bail!(AcpTurnError::ClientStopped);
         }
         self.busy = true;
-        let outcome = self.run_prompt(&message_id, text).await;
+        let outcome = self.run_prompt(&message_id, body).await;
         self.busy = false;
         outcome
     }
 
-    async fn run_prompt(&self, message_id: &MessageId, text: &str) -> Result<String> {
+    async fn run_prompt(&self, message_id: &MessageId, body: String) -> Result<String> {
         self.client.begin_turn();
-        let body = frame_prompt(text);
         let request = PromptRequest::new(
             self.session_id.as_str().to_owned(),
             vec![ContentBlock::Text(TextContent::new(body))],

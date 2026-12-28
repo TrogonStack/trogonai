@@ -262,6 +262,16 @@ pub struct GetActivityResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub next_before_handoff_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Observation only: the host exposes session-input review choice for this Team.
+    /// Never grants authority.
+    ///
+    /// Field 7: `session_input_enabled`
+    #[serde(
+        rename = "sessionInputEnabled",
+        alias = "session_input_enabled",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub session_input_enabled: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for GetActivityResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -272,6 +282,7 @@ impl ::core::fmt::Debug for GetActivityResponse {
             .field("agents", &self.agents)
             .field("can_manage_roles", &self.can_manage_roles)
             .field("next_before_handoff_id", &self.next_before_handoff_id)
+            .field("session_input_enabled", &self.session_input_enabled)
             .finish()
     }
 }
@@ -312,6 +323,13 @@ impl GetActivityResponse {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.next_before_handoff_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::session_input_enabled`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_session_input_enabled(mut self, value: bool) -> Self {
+        self.session_input_enabled = Some(value);
         self
     }
 }
@@ -363,6 +381,9 @@ impl ::buffa::Message for GetActivityResponse {
         if let Some(ref v) = self.next_before_handoff_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.session_input_enabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -399,6 +420,9 @@ impl ::buffa::Message for GetActivityResponse {
         }
         if let Some(ref v) = self.next_before_handoff_id {
             ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        if let Some(v) = self.session_input_enabled {
+            ::buffa::types::put_bool_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -475,6 +499,15 @@ impl ::buffa::Message for GetActivityResponse {
                     buf,
                 )?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.session_input_enabled = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -488,6 +521,7 @@ impl ::buffa::Message for GetActivityResponse {
         self.agents.clear();
         self.can_manage_roles = ::core::option::Option::None;
         self.next_before_handoff_id = ::core::option::Option::None;
+        self.session_input_enabled = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetActivityResponse {
