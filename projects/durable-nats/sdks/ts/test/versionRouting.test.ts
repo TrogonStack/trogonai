@@ -12,6 +12,7 @@ import {
   NatsNetwork,
   versionedQueueGroup,
   versionedWorkerSubject,
+  workerSubject,
   type Network,
   type NetworkRequestOptions,
   type NetworkSubscribeOptions,
@@ -77,7 +78,8 @@ async function createReleasedTask(
   network: Network,
   id: string,
   functionName: string,
-  group: string,
+  target: string,
+  version?: string,
 ): Promise<void> {
   const action = {
     kind: "promise.create",
@@ -86,7 +88,11 @@ async function createReleasedTask(
       id,
       timeoutAt: Date.now() + 60_000,
       param: defaultCodec.encode([]),
-      tags: { "workflow:fn": functionName, "workflow:target": `workers.${group}` },
+      tags: {
+        "workflow:fn": functionName,
+        "workflow:target": target,
+        ...(version !== undefined ? { "workflow:fn-version": version } : {}),
+      },
     },
   };
   const response = await network.send<unknown, { task: { version: number } }>({
@@ -478,6 +484,75 @@ describe("version mismatch is not mine", () => {
   });
 });
 
+describe("local versioned delivery", () => {
+  it("rotates released tasks between matching replicas on plain and NATS worker targets", async () => {
+    const network = new RecordingNetwork();
+    const group = "orders/eu";
+    const target = workerSubject(group);
+    const runs: string[] = [];
+    const legacy = Worker.createLocal(network, group, "legacy");
+    legacy.register("work", () => runs.push("legacy"));
+    const collision = Worker.createLocal(network, `${group}.v2`, "collision");
+    collision.register("work", () => runs.push("collision"));
+    const other = Worker.createLocal(network, group, "other");
+    other.register("other", () => runs.push("other"), { version: "v2" });
+    const replicas = ["one", "two"].map((pid) => {
+      const worker = Worker.createLocal(network, group, pid);
+      worker.register("work", () => runs.push(pid), { version: "v2" });
+      return worker;
+    });
+    const workers = [legacy, collision, other, ...replicas];
+    try {
+      for (const worker of workers) await worker.start();
+      await createReleasedTask(network, "first", "work", target, "v2");
+      await createReleasedTask(network, "second", "work", `nats://${target}`, "v2");
+      await vi.waitFor(() => expect(runs).toEqual(["one", "two"]));
+      const acquires = network.sent.filter((env) => env.kind === "task.acquire");
+      expect(acquires.map((env) => (env.data as { pid: string }).pid).sort())
+        .toEqual(["collision", "collision", "one", "other", "other", "two"]);
+    } finally {
+      await Promise.all(workers.map((worker) => worker.stop()));
+    }
+  });
+
+  it("refuses mismatched declarations without advancing the lease", async () => {
+    const network = new LocalNetwork();
+    const acquire = (fn?: string, version?: string) => network.send({
+      kind: "task.acquire",
+      head: HEAD,
+      data: {
+        id: "versioned", version: 1, pid: "replica", ttl: 30_000,
+        ...(fn ? { declaration: [{ function: fn, version }] } : {}),
+      },
+    });
+    try {
+      await createReleasedTask(network, "versioned", "work", "workers.orders", "v2");
+      await expect(acquire()).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("other", "v2")).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("work", "v1")).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire("work", "v2")).resolves.toMatchObject({
+        data: { task: { state: "acquired", version: 2 } },
+      });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it("preserves non-worker targets and malformed version tokens", async () => {
+    const network = new LocalNetwork();
+    const receive = vi.fn();
+    try {
+      await network.subscribe("custom.orders", receive);
+      await network.subscribe("workers.orders", receive);
+      await createReleasedTask(network, "custom", "work", "custom.orders", "v2");
+      await createReleasedTask(network, "invalid", "work", "workers.orders", "bad.token");
+      expect(receive).toHaveBeenCalledTimes(2);
+    } finally {
+      await network.close();
+    }
+  });
+});
+
 describe("duplicate delivery across subscriptions", () => {
   it("executes at most once per task id and lease version", async () => {
     const network = new RecordingNetwork();
@@ -492,7 +567,7 @@ describe("duplicate delivery across subscriptions", () => {
       target.register("work", handler, { version: "v1" });
     });
     await worker.start();
-    await createReleasedTask(network, "dup", "work", "dedup-version");
+    await createReleasedTask(network, "dup", "work", "workers.dedup-version");
 
     network.publish("workers.dedup-version", executeMessage("dup", 1));
     network.publish("workers.dedup-version.v1", executeMessage("dup", 1));
