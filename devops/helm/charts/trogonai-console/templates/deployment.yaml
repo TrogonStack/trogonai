@@ -131,6 +131,9 @@ spec:
             {{- else }}
             - {{ printf "--proxy-audience=%s" .Values.relay.oidc.proxyAudience | replace "$" "$$" | quote }}
             {{- end }}
+            {{- if .Values.relay.oidc.issuerCASecret }}
+            - --issuer-ca-file=/var/run/console/issuer-ca/ca.crt
+            {{- end }}
             - --tenant
             - {{ required "relay.tenant is required" .Values.relay.tenant | quote }}
             {{- with .Values.relay.providerOAuth }}
@@ -162,6 +165,11 @@ spec:
             - name: TROGONAI_HEALTHCHECK_TARGET
               value: relay
           volumeMounts:
+            {{- if .Values.relay.oidc.issuerCASecret }}
+            - name: issuer-ca
+              mountPath: /var/run/console/issuer-ca
+              readOnly: true
+            {{- end }}
             {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
             - name: nats-credentials
               mountPath: /var/run/console/nats
@@ -201,6 +209,15 @@ spec:
         - name: proxy-ca
           secret:
             secretName: {{ required "console.tls.proxyCASecret is required for an external proxy" .Values.console.tls.proxyCASecret | quote }}
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- with .Values.relay.oidc.issuerCASecret }}
+        - name: issuer-ca
+          secret:
+            secretName: {{ . | quote }}
             defaultMode: 288
             items:
               - key: ca.crt

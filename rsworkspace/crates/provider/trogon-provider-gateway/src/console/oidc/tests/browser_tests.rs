@@ -601,6 +601,15 @@ mod enrollment;
         reason = "keep browser scenarios grouped under the OIDC browser-test directory"
     )
 )]
+#[path = "browser_tests/issuer_ca.rs"]
+mod issuer_ca;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
 #[path = "browser_tests/oauth_tests.rs"]
 mod oauth_tests;
 #[cfg_attr(

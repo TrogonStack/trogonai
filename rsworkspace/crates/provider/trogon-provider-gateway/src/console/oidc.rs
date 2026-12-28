@@ -117,8 +117,10 @@ impl Oidc {
         let mut builder = transport();
         if let Some(pem) = ca_pem {
             let roots = otlp_reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
-            let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
-            builder = builder.tls_certs_only([root]);
+            if roots.is_empty() {
+                return Err(OidcError::Configuration);
+            }
+            builder = builder.tls_certs_only(roots);
         }
         let http = builder.build().map_err(|_| OidcError::Configuration)?;
         let client = OidcClient::discover_with_client(http, issuer)

@@ -103,7 +103,7 @@ assert_manifest '
   (.volumes[] | select(.name == "nats-credentials") |
     (.secret.secretName == "existing-console-nats" and .secret.defaultMode == 288 and
     .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
-  ([.volumes[] | select(.name == "nats-tls" or .name == "provider-oauth")] | length) == 0)
+  ([.volumes[] | select(.name == "nats-tls" or .name == "provider-oauth" or .name == "issuer-ca")] | length) == 0)
 ' "${work}/default.yaml"
 
 assert_manifest '
@@ -136,16 +136,33 @@ direct=(-f "${chart}/values.example.yaml" -f "${work}/image.yaml")
 check_console "${work}/direct.yaml" "${direct[@]}"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
-  ([.volumes[] | select(.name == "proxy-ca")] | length) == 0 and
+  ([.volumes[] | select(.name == "proxy-ca" or .name == "issuer-ca")] | length) == 0 and
   ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_PROXY_CA_FILE")] | length) == 0 and
   (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
   (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com --auth-mode direct-oidc --client-id=console --tenant TENANT_ACCOUNT --port 8316")
 ' "${work}/direct.yaml"
+
+assert_issuer_ca() {
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec | (
+    (.volumes[] | select(.name == "issuer-ca") | .secret | (
+      .secretName == "existing-issuer-ca" and .defaultMode == 288 and (.items | length) == 1 and
+      .items[0].key == "ca.crt" and .items[0].path == "ca.crt")) and
+    ([.containers[0].volumeMounts[] | select(.name == "issuer-ca")] | length) == 0 and
+    (.containers[1].volumeMounts[] | select(.name == "issuer-ca") |
+      (.mountPath == "/var/run/console/issuer-ca" and .readOnly == true)) and
+    ([.containers[1].args[] | select(test("^--issuer-ca-file"))] | join(",")) ==
+      "--issuer-ca-file=/var/run/console/issuer-ca/ca.crt")
+  ' "$1"
+}
+
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
+  --set-string relay.oidc.issuerCASecret=existing-issuer-ca \
   --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
   --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
   --set relay.oidc.requireVerifiedEmail=true > "${work}/direct-ingress.yaml"
 kubeconform -strict -summary "${work}/direct-ingress.yaml"
+assert_issuer_ca "${work}/direct-ingress.yaml"
 assert_manifest '
   select(.kind == "Ingress") | .spec | (
     .ingressClassName == "traefik" and .tls[0].secretName == "console-tls" and .tls[0].hosts[0] == "console.example.com" and
@@ -231,7 +248,8 @@ extraEnvFrom:
   - configMapRef:
       name: existing-console-overrides
 VALUES
-helm template ci "${chart}" -f "${values}" -f "${work}/extras.yaml" > "${work}/extras-rendered.yaml"
+helm template ci "${chart}" -f "${values}" -f "${work}/extras.yaml" \
+  --set-string relay.oidc.issuerCASecret=existing-issuer-ca > "${work}/extras-rendered.yaml"
 kubeconform -strict -summary "${work}/extras-rendered.yaml"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template | (
@@ -244,6 +262,7 @@ assert_manifest '
   .spec.containers[0].envFrom[1].configMapRef.name == "ci-trogonai-console")
 ' "${work}/extras-rendered.yaml"
 assert_trusted_proxy "${work}/extras-rendered.yaml"
+assert_issuer_ca "${work}/extras-rendered.yaml"
 
 helm template ci "${chart}" -f "${values}" --set ingress.enabled=false \
   --set serviceAccount.create=false --set serviceAccount.name=existing-console > "${work}/no-ingress.yaml"
@@ -311,6 +330,8 @@ reject_values --set console.listenPort=8316
 reject_values --set-string relay.tenant=
 reject_values --set-string relay.oidc.issuer=
 reject_values --set-string relay.oidc.issuer=http://id.example.invalid
+reject_values --set relay.oidc.issuerCASecret=true
+reject_values --set-string relay.oidc.issuerCASecret=invalid..name
 reject_values --set-string relay.oidc.proxyAudience=
 reject_values --set-string relay.nats.url=
 reject_values --set-string relay.nats.url=nats://nats.example.invalid:4222

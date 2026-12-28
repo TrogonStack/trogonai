@@ -10,8 +10,10 @@ mod oidc_tests;
 mod relay;
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use a2a_auth_callout::credentials::oidc::OidcRoots;
 use axum::{
     Json, Router,
     extract::{Query, Request, State},
@@ -45,10 +47,18 @@ pub(crate) enum ConsoleError {
     Configuration,
     #[error("Console requires authenticated TLS to NATS")]
     Connection,
+    #[error("cannot read the OIDC issuer CA file")]
+    IssuerCa(#[source] std::io::Error),
     #[error("Console OIDC initialization failed")]
     Discovery,
     #[error(transparent)]
     Server(#[from] server::ServerError),
+}
+
+pub(crate) struct ConsoleAuth {
+    pub(crate) config: AuthConfig,
+    pub(crate) claim_policy: ClaimPolicy,
+    pub(crate) issuer_ca_file: Option<PathBuf>,
 }
 
 struct Console {
@@ -255,11 +265,10 @@ fn provider_router(
 
 pub(crate) async fn run(
     origin: &str,
-    auth: AuthConfig,
-    claim_policy: ClaimPolicy,
+    auth: ConsoleAuth,
     tenant: &str,
     port: u16,
-    provider_oauth: Option<&std::path::Path>,
+    provider_oauth: Option<&Path>,
 ) -> Result<(), ConsoleError> {
     let public = public_origin(origin)?;
     let tenant = TenantAccount::parse(tenant).map_err(|_| ConsoleError::Configuration)?;
@@ -269,7 +278,7 @@ pub(crate) async fn run(
     let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     serve_console(
         socket,
-        initialize(origin, auth, claim_policy, provider_oauth, public, relay),
+        initialize(origin, auth, provider_oauth, public, relay),
         trogon_std::signal::shutdown_signal(),
     )
     .await
@@ -300,12 +309,19 @@ async fn serve_console(
 
 async fn initialize(
     origin: &str,
-    auth: AuthConfig,
-    claim_policy: ClaimPolicy,
-    provider_oauth: Option<&std::path::Path>,
+    ConsoleAuth {
+        config: auth,
+        claim_policy,
+        issuer_ca_file,
+    }: ConsoleAuth,
+    provider_oauth: Option<&Path>,
     public: HeaderValue,
     relay: Relay,
 ) -> Result<Router, ConsoleError> {
+    let issuer_ca = match issuer_ca_file {
+        Some(path) => Some(tokio::fs::read(path).await.map_err(ConsoleError::IssuerCa)?),
+        None => None,
+    };
     let load_oauth = async || match provider_oauth {
         Some(path) => oauth::Personal::load(path, origin, &relay.tenant, &relay.nats)
             .await
@@ -313,12 +329,13 @@ async fn initialize(
         None => Ok(None),
     };
     if let (Some(BrowserAuth::DirectOidc(config)), None) = (auth.browser(), auth.bearer()) {
-        let sessions = ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, claim_policy, None)
-            .await
-            .map_err(|error| match error {
-                OidcError::Configuration => ConsoleError::Configuration,
-                _ => ConsoleError::Discovery,
-            })?;
+        let sessions =
+            ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, claim_policy, issuer_ca.as_deref())
+                .await
+                .map_err(|error| match error {
+                    OidcError::Configuration => ConsoleError::Configuration,
+                    _ => ConsoleError::Discovery,
+                })?;
         return Ok(router(
             Console {
                 origin: public,
@@ -332,7 +349,11 @@ async fn initialize(
         return Err(ConsoleError::Configuration);
     }
     let dashboard = bearer_contract(&auth, origin)?;
-    let proxy = TrustedProxy::discover(&dashboard, relay.tenant.as_str())
+    let roots = match issuer_ca {
+        Some(pem) => OidcRoots::only_from_pem(&pem).map_err(|_| ConsoleError::Configuration)?,
+        None => OidcRoots::default(),
+    };
+    let proxy = TrustedProxy::discover_trusting(&dashboard, relay.tenant.as_str(), &roots)
         .await
         .map_err(|_| ConsoleError::Discovery)?;
     let oauth = load_oauth().await?;

@@ -6,7 +6,7 @@ use trogon_decider_runtime::CommandId;
 use trogon_oidc::{AuthConfig, ClaimMatcher, ClaimPolicy, TokenHeader};
 use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
 
-use crate::console::ConsoleError;
+use crate::console::{ConsoleAuth, ConsoleError};
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
 pub(crate) enum ConsoleAuthMode {
@@ -23,6 +23,9 @@ pub(crate) struct ConsoleAuthArgs {
     /// OIDC issuer URL used for discovery and token verification.
     #[arg(long)]
     issuer: String,
+    /// Trust only the CA certificates in this PEM file for the OIDC issuer.
+    #[arg(long, value_name = "PATH")]
+    issuer_ca_file: Option<PathBuf>,
     /// Authentication boundary for the Console.
     #[arg(long, value_enum)]
     auth_mode: ConsoleAuthMode,
@@ -51,7 +54,7 @@ pub(crate) struct ConsoleAuthArgs {
 }
 
 impl ConsoleAuthArgs {
-    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, ClaimPolicy), ConsoleError> {
+    pub(crate) fn config(self, origin: &str) -> Result<ConsoleAuth, ConsoleError> {
         let mut claim_policy = self
             .claim_matchers
             .into_iter()
@@ -79,7 +82,11 @@ impl ConsoleAuthArgs {
             }
             _ => Err(ConsoleError::Configuration),
         }?;
-        Ok((auth, claim_policy))
+        Ok(ConsoleAuth {
+            config: auth,
+            claim_policy,
+            issuer_ca_file: self.issuer_ca_file,
+        })
     }
 }
 

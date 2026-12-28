@@ -38,6 +38,8 @@ relay:
   oidc:
     # Must be the issuer the Board trusts (board.oidc.issuer in the trogonai-board chart).
     issuer: ""
+    # Optional existing Secret with ca.crt for the relay's HTTPS requests to the issuer.
+    issuerCASecret: ""
     # Set clientId for direct OIDC sign-in or proxyAudience for a separately deployed proxy.
     # Board must accept the selected audience.
     clientId: ""
