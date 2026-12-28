@@ -1,4 +1,5 @@
 use super::*;
+use crate::nats::subjects::McpRole;
 use trogon_identity_types::SubjectPrincipal;
 
 fn caller() -> SubjectPrincipal {
@@ -11,6 +12,41 @@ fn other_caller() -> SubjectPrincipal {
 
 fn confined_inbox() -> &'static str {
     "_INBOX.person.ana.nuid.1"
+}
+
+fn server_principal_scope() -> TransportScope {
+    TransportScope::Principal {
+        local_role: McpRole::Server,
+        local_peer_id: McpPeerId::new("filesystem").unwrap(),
+        caller: caller(),
+    }
+}
+
+#[test]
+fn inbound_method_accepts_the_bound_caller_and_rejects_a_foreign_caller() {
+    let prefix = McpPrefix::new("mcp").unwrap();
+    let inbound_prefix = "mcp.v1.server.filesystem.person.ana.";
+    let scope = server_principal_scope();
+
+    assert_eq!(
+        inbound_method(
+            "mcp.v1.server.filesystem.person.ana.ping",
+            &prefix,
+            inbound_prefix,
+            &scope,
+        )
+        .unwrap(),
+        "ping"
+    );
+    assert!(matches!(
+        inbound_method(
+            "mcp.v1.server.filesystem.person.bea.ping",
+            &prefix,
+            inbound_prefix,
+            &scope,
+        ),
+        Err(NatsTransportError::PrincipalRouteMismatch)
+    ));
 }
 
 #[tokio::test]
