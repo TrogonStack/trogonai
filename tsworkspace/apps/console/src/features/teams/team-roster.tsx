@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useExternalSession, usePublicAuthConfig } from '@/lib/auth-config';
 
+import { TeamChannelPanel } from './channel-panel';
 import { HandoffActivityPanel } from './handoff-activity';
 import { rosterClient, type Roster } from './roster-client';
 
@@ -167,6 +168,12 @@ function Lookup({ tag }: { tag: string }) {
                   tag={tag}
                   onUnauthenticated={() => setSignedOut(true)}
                 />
+                <TeamChannelPanel
+                  project={query.data.project}
+                  teamId={query.data.teamId}
+                  tag={tag}
+                  onUnauthenticated={() => setSignedOut(true)}
+                />
               </>
             )
           ))}
@@ -199,7 +206,7 @@ function Connected({ tag, actions }: { tag: string; actions: ReactNode }) {
       <PageHeader
         eyebrow="TrogonAI Console"
         title="Agent teams"
-        description="Enter the project ID and team ID to see membership and handoff activity."
+        description="Enter the project ID and team ID to see the roster, handoffs and shared channels."
         actions={actions}
       />
       <Lookup tag={tag} />

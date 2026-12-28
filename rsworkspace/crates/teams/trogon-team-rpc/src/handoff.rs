@@ -1,4 +1,6 @@
 mod activity;
+mod channel;
+mod channel_rpc;
 mod constants;
 mod directory;
 mod rpc;
@@ -38,6 +40,7 @@ pub(crate) struct Host {
     access: ManagedTeamAccess,
     vault: PeerVault,
     controls: HandoffControls,
+    channels: channel::Channels,
     // One active host per tenant. Serialize operator decisions with the
     // check and append of each preparation. Authority lives in JetStream.
     preparation: tokio::sync::RwLock<()>,
@@ -60,6 +63,7 @@ impl Host {
         let administrators = ProjectTeamPolicy::open(tenant.clone(), &js, hierarchy).await?;
         let access = ManagedTeamAccess::open(js.clone(), tenant.clone(), project.clone(), registry, capacity).await?;
         let vault = PeerVault::open(js.clone(), &tenant.value, key, capacity).await?;
+        let channels = channel::Channels::open(js.clone(), &tenant, capacity, key).await?;
         let controls = HandoffControls::open(js, &tenant.value, capacity).await?;
         Ok(Self {
             tenant: account,
@@ -68,6 +72,7 @@ impl Host {
             access,
             vault,
             controls,
+            channels,
             preparation: tokio::sync::RwLock::new(()),
             administrators,
         })

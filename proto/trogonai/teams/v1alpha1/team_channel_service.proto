@@ -1,0 +1,119 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Hosted Console and Agent operations for team multicast channels.
+// The authenticated context supplies the caller and tenant. Requests never
+// carry actor, membership, sealed payload references, or tenant.
+service TeamChannelService {
+  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
+  rpc JoinChannel(JoinChannelRequest) returns (JoinChannelResponse);
+  rpc LeaveChannel(LeaveChannelRequest) returns (LeaveChannelResponse);
+  rpc ArchiveChannel(ArchiveChannelRequest) returns (ArchiveChannelResponse);
+  rpc PostToChannel(PostToChannelRequest) returns (PostToChannelResponse);
+  rpc AdvanceReaderCursor(AdvanceReaderCursorRequest) returns (AdvanceReaderCursorResponse);
+  rpc ReadChannel(ReadChannelRequest) returns (ReadChannelResponse);
+}
+
+message CreateChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+message CreateChannelResponse {
+  uint64 revision = 1;
+}
+
+message JoinChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message JoinChannelResponse {
+  uint64 revision = 1;
+}
+
+message LeaveChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message LeaveChannelResponse {
+  uint64 revision = 1;
+}
+
+message ArchiveChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message ArchiveChannelResponse {
+  uint64 revision = 1;
+}
+
+message PostToChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // Preserve this ID and the expected revision on retry.
+  string request_id = 5 [(buf.validate.field).string.min_len = 1];
+  string text = 6 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 2048
+  }];
+  string reply_to = 7;
+  repeated string mentions = 8;
+}
+
+message PostToChannelResponse {
+  uint64 revision = 1;
+  string message_id = 2;
+}
+
+message AdvanceReaderCursorRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 cursor = 5;
+}
+
+message AdvanceReaderCursorResponse {
+  uint64 revision = 1;
+}
+
+message ReadChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint32 limit = 4;
+}
+
+message ChannelPost {
+  uint64 revision = 1;
+  string message_id = 2;
+  string sender = 3;
+  string text = 4;
+  string reply_to = 5;
+  repeated string mentions = 6;
+}
+
+message ReadChannelResponse {
+  uint64 revision = 1;
+  bool joined = 2;
+  bool archived = 3;
+  uint64 cursor = 4;
+  repeated ChannelPost posts = 5;
+}

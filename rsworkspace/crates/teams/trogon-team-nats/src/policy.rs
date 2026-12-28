@@ -68,7 +68,7 @@ impl<H: TeamHierarchy> TeamPolicy for ProjectTeamPolicy<H> {
             .await?
             .and_then(|entry| ProjectRole::from_bucket_value(&entry.value))
             .ok_or(TeamServiceError::Denied)?;
-        if operation == TeamOperation::Get {
+        if matches!(operation, TeamOperation::Get | TeamOperation::ParticipateInChannels) {
             return Ok(());
         }
         if !role.is_administrator() {

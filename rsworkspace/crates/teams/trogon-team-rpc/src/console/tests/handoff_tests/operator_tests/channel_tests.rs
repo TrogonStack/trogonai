@@ -1,0 +1,254 @@
+use super::super::denied;
+use super::*;
+use crate::console::constants::CHANNEL;
+
+async fn invoke(
+    app: &Router,
+    operator: &Operator,
+    method: &str,
+    request: &impl Message,
+    status: StatusCode,
+) -> Result<Vec<u8>> {
+    let path = format!("{CHANNEL}{method}");
+    let response = app
+        .clone()
+        .oneshot(operator.post(&path, request.encode_to_vec())?)
+        .await?;
+    assert_eq!(response.status(), status, "{method}");
+    if status == StatusCode::OK {
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    let bytes = to_bytes(response.into_body(), 65536).await?;
+    if status != StatusCode::OK {
+        assert!(!String::from_utf8_lossy(&bytes).contains("Retry released"));
+    }
+    Ok(bytes.to_vec())
+}
+
+fn read() -> ReadChannelRequest {
+    ReadChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some("release".into()),
+        limit: Some(1),
+    }
+}
+
+async fn page(app: &Router, operator: &Operator) -> Result<ReadChannelResponse> {
+    Ok(ReadChannelResponse::decode_from_slice(
+        &invoke(app, operator, "ReadChannel", &read(), StatusCode::OK).await?,
+    )?)
+}
+
+#[tokio::test]
+async fn signed_channel_access_is_rechecked_and_retries_survive_replacement() -> Result<()> {
+    let broker = Broker::start().await?;
+    let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
+    let host = setup.host().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    let create = CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+    };
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    invoke(&app, &operator, "CreateChannel", &create, StatusCode::FORBIDDEN).await?;
+    invoke(&app, &operator, "ReadChannel", &read(), StatusCode::NOT_FOUND).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    invoke(&app, &operator, "CreateChannel", &create, StatusCode::OK).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    let initial = page(&app, &operator).await?;
+    assert_eq!((initial.revision, initial.joined), (Some(1), Some(false)));
+    let join = JoinChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: initial.revision,
+    };
+    let mut post = PostToChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(2),
+        request_id: Some("release-approval".into()),
+        text: Some("Retry released".into()),
+        ..Default::default()
+    };
+    invoke(&app, &operator, "PostToChannel", &post, StatusCode::FORBIDDEN).await?;
+    invoke(&app, &operator, "JoinChannel", &join, StatusCode::OK).await?;
+    let receipt = invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
+    drop(app);
+    drop(host);
+    let host = setup.host().await?;
+    let app = operator.router(&setup, &host);
+    assert_eq!(
+        invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?,
+        receipt
+    );
+    post.text = Some("changed".into());
+    invoke(&app, &operator, "PostToChannel", &post, StatusCode::CONFLICT).await?;
+    let result = page(&app, &operator).await?;
+    assert_eq!(result.revision, Some(3));
+    assert_eq!(result.posts.len(), 1);
+    assert!(
+        result.posts[0]
+            .sender
+            .as_deref()
+            .is_some_and(|id| id.starts_with("person:"))
+    );
+    assert_eq!(result.posts[0].text.as_deref(), Some("Retry released"));
+    assert_eq!(
+        result.posts[0].message_id,
+        PostToChannelResponse::decode_from_slice(&receipt)?.message_id
+    );
+    setup.roles.delete(&operator.key).await?;
+    invoke(&app, &operator, "ReadChannel", &read(), StatusCode::FORBIDDEN).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    let archive = ArchiveChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: result.revision,
+    };
+    invoke(&app, &operator, "ArchiveChannel", &archive, StatusCode::FORBIDDEN).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    invoke(&app, &operator, "ArchiveChannel", &archive, StatusCode::OK).await?;
+    let advance = AdvanceReaderCursorRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(4),
+        cursor: result.posts[0].revision,
+    };
+    invoke(&app, &operator, "AdvanceReaderCursor", &advance, StatusCode::OK).await?;
+    let result = page(&app, &operator).await?;
+    assert_eq!((result.archived, result.cursor), (Some(true), Some(3)));
+    assert!(result.posts.is_empty());
+    let leave = LeaveChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: result.revision,
+    };
+    invoke(&app, &operator, "LeaveChannel", &leave, StatusCode::OK).await?;
+    assert_eq!(page(&app, &operator).await?.joined, Some(false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let app = operator.router(&setup, &host);
+    let create = CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+    };
+    invoke(&app, &operator, "CreateChannel", &create, StatusCode::OK).await?;
+    let join = |revision| JoinChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(revision),
+    };
+    invoke(&app, &operator, "JoinChannel", &join(1), StatusCode::OK).await?;
+    let remy = broker.rpc("remy").await?;
+    let agent = broker.channels("remy").await?;
+    assert!(agent.read_channel(&read()).await.is_err_and(denied));
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let mut foreign = read();
+    foreign.project_id = ProjectId { value: "other".into() }.into();
+    assert!(agent.read_channel(&foreign).await.is_err_and(denied));
+    let mut foreign = read();
+    foreign.team_id = TeamId {
+        value: Some("other".into()),
+    }
+    .into();
+    assert!(agent.read_channel(&foreign).await.is_err_and(denied));
+    assert_eq!(agent.read_channel(&read()).await?.joined, Some(false));
+    assert_eq!(agent.join_channel(&join(2)).await?.revision, Some(3));
+    let person = PostToChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(3),
+        request_id: Some("review".into()),
+        text: Some("Can we retry?".into()),
+        mentions: vec!["agent:remy".into()],
+        reply_to: None,
+    };
+    let accepted = invoke(&app, &operator, "PostToChannel", &person, StatusCode::OK).await?;
+    let receipt = PostToChannelResponse::decode_from_slice(&accepted)?;
+    drop(agent);
+    let agent = broker.channels("remy").await?;
+    let view = agent.read_channel(&read()).await?;
+    assert_eq!(view.posts.len(), 1);
+    assert_eq!(view.posts[0].message_id, receipt.message_id);
+    assert_eq!(view.posts[0].mentions, ["agent:remy"]);
+    assert_eq!(view.posts[0].text.as_deref(), Some("Can we retry?"));
+    let reply = PostToChannelRequest {
+        expected_revision: view.revision,
+        text: Some("Retry released".into()),
+        mentions: vec![],
+        reply_to: receipt.message_id.clone(),
+        ..person.clone()
+    };
+    let response = agent.post_to_channel(&reply).await?;
+    assert_ne!(response.message_id, receipt.message_id);
+    assert_eq!(response.revision, Some(5));
+    assert_eq!(agent.post_to_channel(&reply).await?, response);
+    let mark = AdvanceReaderCursorRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(5),
+        cursor: receipt.revision,
+    };
+    invoke(&app, &operator, "AdvanceReaderCursor", &mark, StatusCode::OK).await?;
+    let visible = page(&app, &operator).await?;
+    assert_eq!(visible.posts.len(), 1);
+    assert_eq!(visible.posts[0].sender.as_deref(), Some("agent:remy"));
+    assert_eq!(visible.posts[0].reply_to, receipt.message_id);
+    assert_eq!(visible.posts[0].text, reply.text);
+    assert_eq!(agent.read_channel(&read()).await?.posts, view.posts);
+    let batch = remy
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: reviewer.attachment.attachment_ref.clone(),
+            prompt_id: None,
+        })
+        .await?;
+    assert!(!batch.batch.is_set());
+    setup.remove_remy().await?;
+    assert!(agent.read_channel(&read()).await.is_err_and(denied));
+    assert!(agent.post_to_channel(&reply).await.is_err_and(denied));
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}

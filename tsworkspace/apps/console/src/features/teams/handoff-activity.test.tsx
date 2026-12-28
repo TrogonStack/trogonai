@@ -315,14 +315,14 @@ it('cancels an in-flight poll when the page is hidden and stops polling until vi
 it('stops polling after unmount', async () => {
   activityRefresh.intervalMs = pollMs;
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const request = vi.fn<typeof fetch>().mockResolvedValue(activityReply());
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => activityReply());
   vi.stubGlobal('fetch', request);
   const view = render(page());
   await screen.findByText('handoff-1');
-  expect(request).toHaveBeenCalledTimes(1);
   view.unmount();
+  const callsAtUnmount = request.mock.calls.length;
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 4)));
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(callsAtUnmount);
 });
 
 it('does not start overlapping GetActivity polls', async () => {

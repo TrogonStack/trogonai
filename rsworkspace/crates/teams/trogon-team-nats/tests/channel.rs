@@ -1,0 +1,307 @@
+#![allow(clippy::unwrap_used)]
+
+use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
+
+use trogon_decider_runtime::CommandExecution;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_team::{
+    AdvanceReaderCursor, ChannelPrincipal, ChannelScope, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel,
+    LeaveChannel, MessageId, PostToChannel, SealedPayloadRef,
+};
+use trogon_team_nats::{ChannelJetStreamStore, ChannelStoreConfig};
+use trogonai_proto::teams::TenantId;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn tenant() -> TenantId {
+    TenantId { value: "tenant".into() }
+}
+
+fn stream() -> ChannelStreamId {
+    ChannelStreamId::try_from(ChannelScope::new("tenant", "shop", "checkout", "reviews").unwrap()).unwrap()
+}
+
+fn principal(name: &str) -> ChannelPrincipal {
+    ChannelPrincipal::new(name).unwrap()
+}
+
+fn payload(tag: u8) -> SealedPayloadRef {
+    SealedPayloadRef::new(format!("sealed/{tag}"), [tag; 32]).unwrap()
+}
+
+fn config() -> TestResult<ChannelStoreConfig> {
+    Ok(ChannelStoreConfig::new(
+        tenant(),
+        NonZeroU32::new(1_048_576).ok_or("budget")?,
+    )?)
+}
+
+async fn open(broker: &JetStreamTestServer) -> TestResult<ChannelJetStreamStore> {
+    Ok(ChannelJetStreamStore::open(broker.jetstream().await, &config()?).await?)
+}
+
+#[tokio::test]
+async fn concurrent_posts_serialize_and_restart_preserves_cursors() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    let channel = stream();
+    CommandExecution::new(&store, &CreateChannel::new(channel.clone()))
+        .execute()
+        .await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(channel.clone(), NonZeroU64::MIN, principal("ada")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(channel.clone(), NonZeroU64::new(2).unwrap(), principal("sol")),
+    )
+    .execute()
+    .await?;
+
+    let left = store.clone();
+    let right = store.clone();
+    let channel_left = channel.clone();
+    let channel_right = channel.clone();
+    let (a, b) = tokio::join!(
+        async move {
+            CommandExecution::new(
+                &left,
+                &PostToChannel::new(
+                    channel_left,
+                    NonZeroU64::new(3).unwrap(),
+                    principal("ada"),
+                    MessageId::new("m-ada").unwrap(),
+                    IdempotencyKey::new("k-ada").unwrap(),
+                    payload(1),
+                    None,
+                    vec![],
+                ),
+            )
+            .execute()
+            .await
+        },
+        async move {
+            CommandExecution::new(
+                &right,
+                &PostToChannel::new(
+                    channel_right,
+                    NonZeroU64::new(3).unwrap(),
+                    principal("sol"),
+                    MessageId::new("m-sol").unwrap(),
+                    IdempotencyKey::new("k-sol").unwrap(),
+                    payload(2),
+                    None,
+                    vec![],
+                ),
+            )
+            .execute()
+            .await
+        }
+    );
+    let wins = match (a.is_ok(), b.is_ok()) {
+        (true, false) | (false, true) => 1,
+        (true, true) => 2,
+        (false, false) => 0,
+    };
+    assert_eq!(wins, 1, "exactly one concurrent writer must commit at the shared tip");
+    let loser_revision = NonZeroU64::new(4).unwrap();
+    if a.is_err() {
+        CommandExecution::new(
+            &store,
+            &PostToChannel::new(
+                channel.clone(),
+                loser_revision,
+                principal("ada"),
+                MessageId::new("m-ada").unwrap(),
+                IdempotencyKey::new("k-ada").unwrap(),
+                payload(1),
+                None,
+                vec![],
+            ),
+        )
+        .execute()
+        .await?;
+    } else {
+        CommandExecution::new(
+            &store,
+            &PostToChannel::new(
+                channel.clone(),
+                loser_revision,
+                principal("sol"),
+                MessageId::new("m-sol").unwrap(),
+                IdempotencyKey::new("k-sol").unwrap(),
+                payload(2),
+                None,
+                vec![],
+            ),
+        )
+        .execute()
+        .await?;
+    }
+
+    CommandExecution::new(
+        &store,
+        &AdvanceReaderCursor::new(channel.clone(), NonZeroU64::new(5).unwrap(), principal("ada"), 5),
+    )
+    .execute()
+    .await?;
+    drop(store);
+
+    let reopened = open(&broker).await?;
+    let page = reopened
+        .read_visible(&channel, &principal("ada"), NonZeroU64::new(16).unwrap())
+        .await?;
+    assert!(page.posts.is_empty(), "cursor advanced through the tip hides posts");
+    assert_eq!(page.cursor, 5);
+    assert_eq!(page.revision, 6);
+    let other = reopened
+        .read_visible(&channel, &principal("sol"), NonZeroU64::MIN)
+        .await?;
+    assert_eq!(other.posts.len(), 1);
+    assert_eq!((other.cursor, other.posts[0].revision), (3, 4));
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejoin_never_sees_pre_join_or_absence_gap() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = Arc::new(open(&broker).await?);
+    let channel = stream();
+    CommandExecution::new(store.as_ref(), &CreateChannel::new(channel.clone()))
+        .execute()
+        .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &JoinChannel::new(channel.clone(), NonZeroU64::MIN, principal("ada")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &JoinChannel::new(channel.clone(), NonZeroU64::new(2).unwrap(), principal("sol")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &PostToChannel::new(
+            channel.clone(),
+            NonZeroU64::new(3).unwrap(),
+            principal("sol"),
+            MessageId::new("before-leave").unwrap(),
+            IdempotencyKey::new("k-before").unwrap(),
+            payload(3),
+            None,
+            vec![],
+        ),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &LeaveChannel::new(channel.clone(), NonZeroU64::new(4).unwrap(), principal("ada")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &PostToChannel::new(
+            channel.clone(),
+            NonZeroU64::new(5).unwrap(),
+            principal("sol"),
+            MessageId::new("during-absence").unwrap(),
+            IdempotencyKey::new("k-gap").unwrap(),
+            payload(4),
+            None,
+            vec![],
+        ),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &JoinChannel::new(channel.clone(), NonZeroU64::new(6).unwrap(), principal("ada")),
+    )
+    .execute()
+    .await?;
+    CommandExecution::new(
+        store.as_ref(),
+        &PostToChannel::new(
+            channel.clone(),
+            NonZeroU64::new(7).unwrap(),
+            principal("sol"),
+            MessageId::new("after-rejoin").unwrap(),
+            IdempotencyKey::new("k-after").unwrap(),
+            payload(5),
+            None,
+            vec![principal("ada")],
+        ),
+    )
+    .execute()
+    .await?;
+    drop(store);
+
+    let reopened = open(&broker).await?;
+    let page = reopened
+        .read_visible(&channel, &principal("ada"), NonZeroU64::new(16).unwrap())
+        .await?;
+    assert_eq!(
+        page.posts
+            .iter()
+            .map(|post| post.message_id.as_str())
+            .collect::<Vec<_>>(),
+        ["after-rejoin"]
+    );
+    assert_eq!(page.posts[0].sender.as_str(), "sol");
+    assert_eq!(page.posts[0].mentions, [principal("ada")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_size_never_limits_membership_replay() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    let channel = stream();
+    let reader = principal("ada");
+    CommandExecution::new(&store, &CreateChannel::new(channel.clone()))
+        .execute()
+        .await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(channel.clone(), NonZeroU64::MIN, reader.clone()),
+    )
+    .execute()
+    .await?;
+    for revision in 2..67 {
+        let post = PostToChannel::new(
+            channel.clone(),
+            NonZeroU64::new(revision).unwrap(),
+            reader.clone(),
+            MessageId::new(format!("message-{revision}"))?,
+            IdempotencyKey::new(format!("key-{revision}"))?,
+            payload(revision as u8),
+            None,
+            vec![],
+        );
+        CommandExecution::new(&store, &post).execute().await?;
+    }
+    let first = store.read_visible(&channel, &reader, NonZeroU64::MIN).await?;
+    assert_eq!((first.revision, first.posts.len()), (67, 1));
+    CommandExecution::new(
+        &store,
+        &LeaveChannel::new(channel.clone(), NonZeroU64::new(67).unwrap(), reader.clone()),
+    )
+    .execute()
+    .await?;
+    assert!(matches!(
+        store.read_visible(&channel, &reader, NonZeroU64::MIN).await,
+        Err(trogon_team_nats::ChannelReadError::Channel(
+            trogon_team::ChannelError::NotMember
+        ))
+    ));
+    Ok(())
+}

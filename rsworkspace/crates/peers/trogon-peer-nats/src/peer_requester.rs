@@ -1,6 +1,4 @@
-use crate::{
-    PeerIngress, PeerMethod, PeerPrincipal, PeerReplySubject, PeerRequestError, PeerRequesterConfig, PeerRoute,
-};
+use crate::{PeerIngress, PeerMethod, PeerPrincipal, PeerReplySubject, PeerRequestError, PeerRequesterConfig};
 
 #[derive(Clone)]
 pub struct PeerRequester {
@@ -28,9 +26,20 @@ impl PeerRequester {
         headers: async_nats::HeaderMap,
         payload: Vec<u8>,
     ) -> Result<async_nats::Message, PeerRequestError> {
+        self.request_bound(crate::constants::RPC_SERVICE_NAME, method.as_str(), headers, payload)
+            .await
+    }
+
+    /// Request a bound peer-grammar service method with an exact authenticated reply inbox.
+    pub async fn request_bound(
+        &self,
+        service: &str,
+        method: &str,
+        headers: async_nats::HeaderMap,
+        payload: Vec<u8>,
+    ) -> Result<async_nats::Message, PeerRequestError> {
         let principal = PeerPrincipal::new(self.config.account().tenant().clone(), self.config.caller().clone());
-        let route = PeerRoute::new(principal.clone(), method);
-        let subject = PeerIngress::new(self.config.account().clone()).subject(&route)?;
+        let subject = PeerIngress::new(self.config.account().clone()).subject_bound(&principal, service, method)?;
         let generated_inbox = self.client.new_inbox();
         let nonce = generated_inbox.rsplit('.').next().unwrap_or_default();
         let reply = PeerReplySubject::parse_for(

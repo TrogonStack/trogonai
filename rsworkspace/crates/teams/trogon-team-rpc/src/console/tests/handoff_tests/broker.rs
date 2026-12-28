@@ -31,6 +31,7 @@ impl Broker {
             let principal = PeerPrincipal::new(PeerTenant::new("demo")?, PeerCaller::new(caller)?);
             let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
             let mut publish = grants.publish_allow().to_vec();
+            publish.extend(trogon_team_rpc::channel_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
             let prefix = if caller == "remy" {
                 "checkout_reviewer"
@@ -96,7 +97,7 @@ impl Broker {
     pub async fn service(&self) -> Result<async_nats::Client> {
         self.connect(&self.service).await
     }
-    pub async fn rpc(&self, caller: &str) -> Result<PeerRpcClient> {
+    async fn requester(&self, caller: &str) -> Result<(async_nats::Client, PeerRequesterConfig)> {
         let (_, key) = self
             .agents
             .iter()
@@ -108,8 +109,16 @@ impl Broker {
             PeerConnectionId::new("conn")?,
             PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
         );
+        Ok((self.connect(key).await?, config))
+    }
+    pub async fn channels(&self, caller: &str) -> Result<trogon_team_rpc::ChannelRpcClient> {
+        let (client, config) = self.requester(caller).await?;
+        Ok(trogon_team_rpc::ChannelRpcClient::new(client, config))
+    }
+    pub async fn rpc(&self, caller: &str) -> Result<PeerRpcClient> {
+        let (client, config) = self.requester(caller).await?;
         Ok(PeerRpcClient::new(
-            PeerRequester::new(self.connect(key).await?, config),
+            PeerRequester::new(client, config),
             grpc_nats_micro::ContentType::Protobuf,
         ))
     }

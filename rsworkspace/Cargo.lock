@@ -16050,6 +16050,8 @@ name = "trogon-team"
 version = "0.1.0"
 dependencies = [
  "buffa",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "trogon-decider",
@@ -16062,10 +16064,13 @@ name = "trogon-team-nats"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "aws-lc-rs",
  "buffa",
+ "bytes",
  "hex",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "trogon-decider-nats",
@@ -16077,6 +16082,7 @@ dependencies = [
  "trogon-team-service",
  "trogonai-proto",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -16102,6 +16108,7 @@ dependencies = [
  "opentelemetry",
  "rand_core 0.6.4",
  "rsa",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
