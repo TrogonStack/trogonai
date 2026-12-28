@@ -3,6 +3,7 @@ mod broker;
 mod operator_tests;
 mod recovery_tests;
 mod setup;
+mod watch_tests;
 
 use std::time::Duration;
 

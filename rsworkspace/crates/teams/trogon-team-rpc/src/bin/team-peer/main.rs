@@ -1,8 +1,10 @@
 mod discover;
+mod watch;
 
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Write};
+use std::num::NonZeroU32;
 use trogon_peer::{IdempotencyKey, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::{
@@ -61,6 +63,14 @@ enum Operation {
         page_size: Option<u32>,
         #[arg(long)]
         page_token: Option<String>,
+    },
+    /// Stream complete live roster snapshots as JSON lines while remaining attached.
+    Watch {
+        #[arg(long)]
+        page_size: Option<u32>,
+        /// Stop after this many emitted snapshots, including the initial empty roster.
+        #[arg(long)]
+        max_snapshots: Option<NonZeroU32>,
     },
 }
 
@@ -129,6 +139,12 @@ async fn execute(
         Operation::Discover { page_size, page_token } => {
             let document = discover::discover(rpc, reference, page_size, page_token).await?;
             writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
+        }
+        Operation::Watch {
+            page_size,
+            max_snapshots,
+        } => {
+            watch::watch(rpc, reference, page_size, max_snapshots, std::io::stdout().lock()).await?;
         }
     }
     Ok(())

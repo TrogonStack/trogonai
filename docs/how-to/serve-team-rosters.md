@@ -142,8 +142,9 @@ preparation within that process. Keep the host and worker credentials separate.
    ```
 
    The host checks current membership, placement and Agent lifecycle
-   when reading a binding. A pinned revision does not keep an archived
-   Agent active.
+   when reading a binding. Activating a newer Agent revision leaves the
+   Session on its pinned revision. Archiving the Agent blocks the Session
+   and removes it from live activity.
 1. Grant each worker only its own Peer methods on
    `peer.v1.<caller>.PeerService.<method>` and replies under
    `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with
@@ -201,6 +202,30 @@ Pass
 intermediate page is empty. A missing row cannot distinguish a detached
 Agent from one outside the caller's scope. Use a previously verified Peer
 ID to contact a detached Agent.
+
+To follow changes from an idle Session, use `watch` in place of
+`discover`. The watcher owns the connector until it exits.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  watch --page-size 32 --max-snapshots 5
+```
+
+The first JSON line contains the complete visible roster, even when it
+is empty. Replace the previous list with each new `peers` array. The
+watcher polls once a second, follows every page, omits itself and drops
+expired leases. Rows include the reported `condition`, such as `approval`,
+and wake capability. Lease renewals alone produce no output.
+
+`--max-snapshots` counts emitted lists, including the initial list.
+An unchanged roster can leave the command waiting indefinitely. The watcher
+renews its own lease every three seconds against the same Peer history
+limit as a worker. On a lost lease or roster failure it reports
+`{"state":"unavailable","peers":[]}` and exits with an error. Clear cached
+rows on failure or end of stream. After reconnecting, start from the
+first fresh snapshot. Presence alone never authorizes a send.
 
 1. As Remy, enroll and detach. Record the returned Peer ID as
    `REMY_PEER_ID` for Quinn.
