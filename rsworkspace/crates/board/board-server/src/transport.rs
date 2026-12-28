@@ -6,6 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
 use board_client::trogonai::board::v1alpha1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
@@ -263,11 +264,31 @@ struct MicroCall<'a> {
     request: &'a NatsRequest,
 }
 
+#[cfg(test)]
+mod fault_tests;
+
+fn status_detail(detail: connectrpc::ErrorDetail) -> Option<buffa_types::google::protobuf::Any> {
+    let Ok(value) = STANDARD_PAD_INDIFFERENT.decode(detail.value.unwrap_or_default()) else {
+        tracing::warn!("invalid base64 in Board error detail");
+        return None;
+    };
+    let type_url = if detail.type_url.contains('/') {
+        detail.type_url
+    } else {
+        format!("type.googleapis.com/{}", detail.type_url)
+    };
+    Some(buffa_types::google::protobuf::Any {
+        type_url,
+        value: value.into(),
+        ..Default::default()
+    })
+}
+
 fn fault(error: ConnectError) -> ServiceFault {
     ServiceFault::new(Status {
         code: error.code.grpc_code() as i32,
         message: error.message.unwrap_or_default(),
-        details: vec![],
+        details: error.details.into_iter().filter_map(status_detail).collect(),
     })
     .unwrap_or_else(|_| ServiceFault::internal("internal service error"))
 }
@@ -280,21 +301,26 @@ impl EndpointHandler for MicroCall<'_> {
     ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, ServiceFault>> + Send + 'a>> {
         Box::pin(async move {
             let mut metadata = HeaderMap::new();
-            for name in ["authorization", "board-profile", "board-watcher", "idempotency-key"] {
-                if let Some(v) = self
+            for name in [
+                "authorization",
+                crate::trusted_proxy::SESSION_TAG_HEADER,
+                "board-profile",
+                "board-watcher",
+                "idempotency-key",
+            ] {
+                // Preserve duplicate values so the trusted proxy can reject ambiguous session tags.
+                for value in self
                     .request
                     .message
                     .headers
-                    .as_ref()
-                    .and_then(|h| {
-                        h.iter()
-                            .find(|(k, _)| AsRef::<str>::as_ref(k).eq_ignore_ascii_case(name))
-                    })
-                    .and_then(|(_, values)| values.first())
+                    .iter()
+                    .flat_map(|headers| headers.iter())
+                    .filter(|(key, _)| AsRef::<str>::as_ref(key).eq_ignore_ascii_case(name))
+                    .flat_map(|(_, values)| values)
                 {
-                    metadata.insert(
+                    metadata.append(
                         name,
-                        http::HeaderValue::from_str(v.as_str())
+                        http::HeaderValue::from_str(value.as_str())
                             .map_err(|_| ServiceFault::invalid_argument("invalid credential metadata"))?,
                     );
                 }
@@ -329,6 +355,18 @@ impl EndpointHandler for MicroCall<'_> {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod stream_tests;
+
+fn mark_stream_end(method: &str, headers: &mut async_nats::HeaderMap) {
+    if method == "Tail" {
+        headers.insert("Board-Stream-End", "true");
+        if headers.get(grpc_nats_micro::constants::HEADER_ERROR_CODE).is_none() {
+            headers.insert("grpc-status", "0");
+        }
     }
 }
 
@@ -376,9 +414,7 @@ impl Gateway {
                             .await
                             {
                                 Ok(mut reply) => {
-                                    if method == "Tail" {
-                                        reply.headers.insert("Board-Stream-End", "true");
-                                    }
+                                    mark_stream_end(method, &mut reply.headers);
                                     if let Err(error) =
                                         request.respond_with_headers(Ok(reply.body), reply.headers).await
                                     {

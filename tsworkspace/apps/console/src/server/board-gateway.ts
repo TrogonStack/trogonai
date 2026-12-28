@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
 
+import type { BoardNats } from './board-nats-config.ts';
 import {
   boardTerminalTarget,
   forwardTerminalUpgrade,
@@ -463,6 +464,7 @@ export function mintSandboxSession(upstream: URL, apiKey: string): Promise<Sandb
 
 export type BoardGatewayOptions = {
   upstream?: URL;
+  nats?: BoardNats;
   // Serves the terminal WebSocket only. Defaults to `upstream` when unset.
   terminalUpstream?: URL;
   credentials: BoardCredentials;
@@ -629,6 +631,23 @@ export function boardGateway(options: BoardGatewayOptions) {
     route: BoardRoute,
     headers: Record<string, string>,
   ) {
+    function unauthorized() {
+      if (expired === undefined) return;
+      res.setHeader('TrogonAI-Board-State', expired);
+      if (credentials === 'oidc') refusedToken = headers.authorization?.slice('Bearer '.length);
+      if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
+    }
+    let refused = false;
+    const fail = () => {
+      if (refused || res.destroyed) return;
+      if (res.headersSent) res.destroy();
+      else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
+    };
+    const rpc = options.nats?.routes.get(route.path);
+    if (rpc) {
+      void rpc(req, res, headers, unauthorized).catch(fail);
+      return;
+    }
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     const call = send({
       hostname: target.hostname.replace(/^\[|\]$/g, ''),
@@ -639,12 +658,6 @@ export function boardGateway(options: BoardGatewayOptions) {
       agent: false,
       signal: route.longLived ? undefined : AbortSignal.timeout(75_000),
     });
-    let refused = false;
-    const fail = () => {
-      if (refused) return;
-      if (res.headersSent) res.destroy();
-      else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
-    };
     req.once('error', () => call.destroy());
     res.once('close', () => call.destroy());
     call.once('error', fail);
@@ -655,12 +668,7 @@ export function boardGateway(options: BoardGatewayOptions) {
         const value = reply.headers[name];
         if (value !== undefined) res.setHeader(name, value);
       }
-      if (reply.statusCode === 401 && expired !== undefined) {
-        res.setHeader('TrogonAI-Board-State', expired);
-        if (credentials === 'oidc') refusedToken = headers.authorization?.slice('Bearer '.length);
-        // A pasted token Board refuses is useless; drop it so the page asks for a new one.
-        if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
-      }
+      if (reply.statusCode === 401) unauthorized();
       // Relays the upstream status only; the response headers are the fixed set chosen above.
       res.statusCode = reply.statusCode ?? 502;
       reply.pipe(res);
@@ -833,7 +841,7 @@ export function consolePageRequest(origin: string) {
 
 // The local Compose Console forwards with one static token from its own environment. The token never reaches
 // the page, and the Console only calls this after its own session check and for same-origin requests.
-export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
+export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string, nats?: BoardNats) {
   const devToken = env.TROGONAI_BOARD_DEV_TOKEN || undefined;
   if (devToken !== undefined && !/^[\x21-\x7e]{16,}$/.test(devToken)) {
     throw new RelayStartupError('TROGONAI_BOARD_DEV_TOKEN must be at least 16 printable characters.');
@@ -847,6 +855,7 @@ export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
   }
   return boardGateway({
     upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
+    nats,
     terminalUpstream: boardTerminalUpstream(env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     credentials: entry === undefined ? 'dev-token' : 'token-entry',
     devToken,
