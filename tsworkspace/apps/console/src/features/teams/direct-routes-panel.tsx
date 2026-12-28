@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 
+import { DirectRouteTopology } from './direct-route-topology';
 import {
   directRoutesClient,
   type DirectRoutes,
@@ -281,6 +282,13 @@ function DirectRoutesView({
                   The authorized supervisor is not in the current Team membership. Pick a lead from the members below
                   before changing routes.
                 </p>
+              )}
+              {!query.isFetching && !save.isPending && (
+                <DirectRouteTopology
+                  mode={current.mode}
+                  supervisorAgentId={current.supervisorAgentId}
+                  memberIds={members}
+                />
               )}
             </section>
 
