@@ -1075,7 +1075,7 @@ pub enum AttemptTransition {
     ClaimCallback(v1::ClaimOAuthCallback),
     StartExchange(v1::StartCodeExchange),
     RecordExchangeUnknown(v1::RecordExchangeUnknown),
-    RecordCredentialStaged(v1::RecordAuthorizationCredentialStaged),
+    StageAuthorizationCredential(v1::StageAuthorizationCredential),
     CaptureAuthority(v1::CaptureGrantedAuthority),
     Complete(v1::CompleteAuthorization),
     Fail(v1::FailAuthorization),
@@ -1089,7 +1089,7 @@ impl AttemptTransition {
             Self::ClaimCallback(command) => &command.attempt_id,
             Self::StartExchange(command) => &command.attempt_id,
             Self::RecordExchangeUnknown(command) => &command.attempt_id,
-            Self::RecordCredentialStaged(command) => &command.attempt_id,
+            Self::StageAuthorizationCredential(command) => &command.attempt_id,
             Self::CaptureAuthority(command) => &command.attempt_id,
             Self::Complete(command) => &command.attempt_id,
             Self::Fail(command) => &command.attempt_id,
@@ -1104,7 +1104,7 @@ impl AttemptTransition {
             Self::ClaimCallback(command) => command.resource_parent.as_option(),
             Self::StartExchange(command) => command.resource_parent.as_option(),
             Self::RecordExchangeUnknown(command) => command.resource_parent.as_option(),
-            Self::RecordCredentialStaged(command) => command.resource_parent.as_option(),
+            Self::StageAuthorizationCredential(command) => command.resource_parent.as_option(),
             Self::CaptureAuthority(command) => command.resource_parent.as_option(),
             Self::Complete(command) => command.resource_parent.as_option(),
             Self::Fail(command) => command.resource_parent.as_option(),
@@ -1132,7 +1132,7 @@ impl Decider for AttemptTransition {
             Self::ClaimCallback(command) => command.attempt_id.as_option(),
             Self::StartExchange(command) => command.attempt_id.as_option(),
             Self::RecordExchangeUnknown(command) => command.attempt_id.as_option(),
-            Self::RecordCredentialStaged(command) => command.attempt_id.as_option(),
+            Self::StageAuthorizationCredential(command) => command.attempt_id.as_option(),
             Self::CaptureAuthority(command) => command.attempt_id.as_option(),
             Self::Complete(command) => command.attempt_id.as_option(),
             Self::Fail(command) => command.attempt_id.as_option(),
@@ -1152,7 +1152,7 @@ impl Decider for AttemptTransition {
             Self::ClaimCallback(claim) => decide_claim(attempt, phase, claim),
             Self::StartExchange(start) => decide_start_exchange(attempt, phase, start),
             Self::RecordExchangeUnknown(record) => decide_exchange_unknown(phase, record),
-            Self::RecordCredentialStaged(staged) => decide_credential_staged(phase, staged),
+            Self::StageAuthorizationCredential(staged) => decide_credential_staged(phase, staged),
             Self::CaptureAuthority(capture) => decide_capture(attempt, phase, capture),
             Self::Complete(complete) => decide_complete(attempt, phase, complete),
             Self::Fail(fail) => decide_fail(attempt, phase, fail),
@@ -1239,7 +1239,7 @@ fn decide_exchange_unknown(
 
 fn decide_credential_staged(
     phase: v1::AuthorizationAttemptPhase,
-    staged: &v1::RecordAuthorizationCredentialStaged,
+    staged: &v1::StageAuthorizationCredential,
 ) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
     if !matches!(
         phase,

@@ -1085,7 +1085,7 @@ pub const __RECORD_EXCHANGE_UNKNOWN_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct RecordAuthorizationCredentialStaged {
+pub struct StageAuthorizationCredential {
     /// Field 1: `attempt_id`
     #[serde(rename = "attemptId", alias = "attempt_id")]
     pub attempt_id: ::buffa::MessageField<
@@ -1111,9 +1111,9 @@ pub struct RecordAuthorizationCredentialStaged {
         ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
     >,
 }
-impl ::core::fmt::Debug for RecordAuthorizationCredentialStaged {
+impl ::core::fmt::Debug for StageAuthorizationCredential {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("RecordAuthorizationCredentialStaged")
+        f.debug_struct("StageAuthorizationCredential")
             .field("attempt_id", &self.attempt_id)
             .field("staged_bundle_ref", &self.staged_bundle_ref)
             .field("initiating_principal", &self.initiating_principal)
@@ -1121,21 +1121,21 @@ impl ::core::fmt::Debug for RecordAuthorizationCredentialStaged {
             .finish()
     }
 }
-impl RecordAuthorizationCredentialStaged {
+impl StageAuthorizationCredential {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.StageAuthorizationCredential";
 }
-::buffa::impl_default_instance!(RecordAuthorizationCredentialStaged);
-impl ::buffa::MessageName for RecordAuthorizationCredentialStaged {
+::buffa::impl_default_instance!(StageAuthorizationCredential);
+impl ::buffa::MessageName for StageAuthorizationCredential {
     const PACKAGE: &'static str = "trogonai.connections.authorization_attempts.v1alpha1";
-    const NAME: &'static str = "RecordAuthorizationCredentialStaged";
-    const FULL_NAME: &'static str = "trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
-    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged";
+    const NAME: &'static str = "StageAuthorizationCredential";
+    const FULL_NAME: &'static str = "trogonai.connections.authorization_attempts.v1alpha1.StageAuthorizationCredential";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.StageAuthorizationCredential";
 }
-impl ::buffa::Message for RecordAuthorizationCredentialStaged {
+impl ::buffa::Message for StageAuthorizationCredential {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -1290,7 +1290,7 @@ impl ::buffa::Message for RecordAuthorizationCredentialStaged {
         self.resource_parent = ::buffa::MessageField::none();
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for RecordAuthorizationCredentialStaged {
+impl ::buffa::json_helpers::ProtoElemJson for StageAuthorizationCredential {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -1305,10 +1305,10 @@ impl ::buffa::json_helpers::ProtoElemJson for RecordAuthorizationCredentialStage
 }
 #[doc(hidden)]
 pub const __RECORD_AUTHORIZATION_CREDENTIAL_STAGED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.RecordAuthorizationCredentialStaged",
-    to_json: ::buffa::type_registry::any_to_json::<RecordAuthorizationCredentialStaged>,
+    type_url: "type.googleapis.com/trogonai.connections.authorization_attempts.v1alpha1.StageAuthorizationCredential",
+    to_json: ::buffa::type_registry::any_to_json::<StageAuthorizationCredential>,
     from_json: ::buffa::type_registry::any_from_json::<
-        RecordAuthorizationCredentialStaged,
+        StageAuthorizationCredential,
     >,
     is_wkt: false,
 };

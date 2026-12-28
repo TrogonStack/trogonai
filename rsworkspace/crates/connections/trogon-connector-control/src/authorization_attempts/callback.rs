@@ -833,7 +833,7 @@ where
                     (Some(staged_secret_ref), Some(staged_bundle_ref))
                         if staged_bundle_ref.secret.as_option() == Some(&staged_secret_ref) =>
                     {
-                        let staged = attempts_v1::RecordAuthorizationCredentialStaged {
+                        let staged = attempts_v1::StageAuthorizationCredential {
                             attempt_id: attempt_id.clone().into(),
                             staged_bundle_ref: staged_bundle_ref.clone().into(),
                             initiating_principal: types::PrincipalId {
@@ -847,7 +847,7 @@ where
                             .store
                             .transition_attempt(
                                 command_id,
-                                AttemptTransition::RecordCredentialStaged(staged),
+                                AttemptTransition::StageAuthorizationCredential(staged),
                                 started_revision,
                             )
                             .await
