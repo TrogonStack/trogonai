@@ -1,6 +1,9 @@
+mod assigned_binding;
+pub(super) use assigned_binding::EndBinding;
 mod grants;
 mod native;
 mod personal_tests;
+mod team_membership;
 mod team_publication;
 
 use std::time::Instant;

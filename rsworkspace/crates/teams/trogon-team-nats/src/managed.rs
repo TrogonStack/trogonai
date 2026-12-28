@@ -6,11 +6,13 @@ use async_nats::jetstream;
 
 use trogon_session_plan::{
     AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader,
+    wire::agent::AgentConfigurationRef,
 };
 use trogon_team::TeamStreamId;
 use trogon_team_service::{TeamServiceError, replay_team};
 use trogonai_proto::teams::{AgentId, ProjectId, TeamId, TeamScope, TenantId};
 
+use crate::publisher::TeamSessionAssignmentPublisher;
 use crate::publisher::{SessionOwnerRecord as SessionOwner, binding_key};
 use crate::{
     LiveTeamHierarchy, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig, TeamStoreError, authority::Authority,
@@ -36,6 +38,7 @@ pub struct ManagedSession {
 pub struct ManagedTeamAccess {
     tenant: TenantId,
     project: ProjectId,
+    js: jetstream::Context,
     sessions: Authority,
     hierarchy: LiveTeamHierarchy,
     store: TeamJetStreamStore,
@@ -68,10 +71,14 @@ impl ManagedTeamAccess {
             hierarchy,
             store,
             revisions,
+            js,
         })
     }
 
     /// Recheck the trusted Session binding, placement, pinned revision and membership.
+    ///
+    /// Version 2 bindings also recheck the live assignment revision and content.
+    /// Version 1 stays available when the assignment bucket is absent.
     pub async fn resolve(&self, caller: &str) -> Result<ManagedSession, TeamServiceError> {
         if caller.is_empty() {
             return Err(TeamServiceError::InvalidInput);
@@ -85,6 +92,13 @@ impl ManagedTeamAccess {
         if owner.tenant_id != self.tenant.value || owner.project_id != self.project.value {
             return Err(TeamServiceError::Denied);
         }
+        let assignments = if owner.assignment.is_some() {
+            let inventory = TeamSessionAssignmentPublisher::open(&self.js).await?;
+            inventory.check_binding(&owner).await?;
+            Some(inventory)
+        } else {
+            None
+        };
         if !self.hierarchy.project_is_live(&self.tenant, &self.project).await? {
             return Err(TeamServiceError::Denied);
         }
@@ -98,12 +112,17 @@ impl ManagedTeamAccess {
         {
             return Err(TeamServiceError::Denied);
         }
-        self.revisions
+        let revision = self
+            .revisions
             .resolve(&owner.agent_id, owner.agent_revision)
             .await
-            .map_err(revision_read_error)?
-            .require_active()
             .map_err(revision_read_error)?;
+        revision.require_active().map_err(revision_read_error)?;
+        if let Some(pin) = &owner.assignment
+            && !matches_live_configuration(&pin.configuration_digest, revision.configuration())
+        {
+            return Err(TeamServiceError::Denied);
+        }
         let stream = TeamStreamId::try_from(TeamScope {
             tenant_id: self.tenant.clone().into(),
             project_id: self.project.clone().into(),
@@ -121,6 +140,9 @@ impl ManagedTeamAccess {
         if self.sessions.read(&key).await?.map(|e| e.revision) != Some(entry.revision) {
             return Err(TeamServiceError::Denied);
         }
+        if let Some(inventory) = assignments {
+            inventory.check_binding(&owner).await?;
+        }
         Ok(ManagedSession {
             tenant_id: owner.tenant_id,
             project_id: owner.project_id,
@@ -134,6 +156,13 @@ impl ManagedTeamAccess {
             caller_id: owner.caller_id,
         })
     }
+}
+
+fn matches_live_configuration(pinned_hex: &str, configuration: &AgentConfigurationRef) -> bool {
+    let Some(digest) = configuration.configuration_digest.as_option() else {
+        return false;
+    };
+    digest.algorithm == "sha256" && hex::encode(&digest.value) == pinned_hex
 }
 
 fn store_error(error: TeamStoreError) -> TeamServiceError {
