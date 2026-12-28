@@ -1,3 +1,4 @@
+mod backpressure_tests;
 mod busy_tests;
 mod intake_tests;
 mod restart_tests;
