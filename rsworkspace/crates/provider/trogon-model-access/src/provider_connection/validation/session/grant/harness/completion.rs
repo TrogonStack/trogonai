@@ -2,7 +2,7 @@ use buffa::Message as _;
 use trogon_decider_runtime::{StreamAppend, StreamPosition};
 use trogon_session_store::{AssistantOutcomeAuthority, AssistantOutcomeCommand, SessionError};
 use trogon_std::time::EpochClock;
-use trogonai_harness_types::{FinishReason, ProviderCompletion};
+use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage};
 
 use zeroize::Zeroizing;
 
@@ -19,6 +19,44 @@ fn revalidation_error(error: GrantError) -> SessionError {
     } else {
         SessionError::SourceChanged
     }
+}
+
+/// Record trusted provider counters and billed amount into Session usage.
+///
+/// Absent counters stay absent. An explicit zero charge is recorded as zero USD
+/// with no fabricated rate. Cache and reasoning counts are copied as reported
+/// and never added again into input or output.
+fn session_token_usage(reported: &ProviderUsage) -> Result<Option<wire::TokenUsage>, SessionError> {
+    if *reported == ProviderUsage::default() {
+        return Ok(None);
+    }
+    // Managed adapters normalize cache hits and writes into input, and
+    // reasoning into output. A missing total is unknown, never zero.
+    let cached = reported
+        .cache_read_tokens
+        .unwrap_or_default()
+        .checked_add(reported.cache_write_tokens.unwrap_or_default())
+        .ok_or(SessionError::MalformedWire)?;
+    if reported.input_tokens.is_some_and(|input| cached > input)
+        || matches!((reported.reasoning_tokens, reported.output_tokens), (Some(reasoning), Some(output)) if reasoning > output)
+    {
+        return Err(SessionError::MalformedWire);
+    }
+    let mut usage = wire::TokenUsage {
+        input_tokens: reported.input_tokens,
+        output_tokens: reported.output_tokens,
+        cache_creation_tokens: reported.cache_write_tokens,
+        cache_read_tokens: reported.cache_read_tokens,
+        reasoning_tokens: reported.reasoning_tokens,
+        ..Default::default()
+    };
+    if let Some(micros) = reported.charged_micros {
+        let amount_micros = i64::try_from(micros).map_err(|_| SessionError::MalformedWire)?;
+        let cost = usage.cost.get_or_insert_default();
+        cost.amount_micros = amount_micros;
+        cost.currency_code = "USD".into();
+    }
+    Ok(Some(usage))
 }
 
 /// A stream may be dropped while the Session write is in flight. Retain
@@ -124,10 +162,8 @@ where
         let created = message.created_at.get_or_insert_default();
         created.seconds = i64::try_from(now.as_secs()).map_err(|_| SessionError::MalformedWire)?;
         created.nanos = now.subsec_nanos() as i32;
-        if done.usage.input_tokens.is_some() || done.usage.output_tokens.is_some() {
-            let usage = message.usage.get_or_insert_default();
-            usage.input_tokens = done.usage.input_tokens;
-            usage.output_tokens = done.usage.output_tokens;
+        if let Some(usage) = session_token_usage(&done.usage)? {
+            message.usage = usage.into();
         }
         let command = wire::CompleteAssistantMessage {
             session_id: self.scope.key.session_id().into(),
@@ -245,3 +281,6 @@ where
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

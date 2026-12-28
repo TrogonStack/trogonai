@@ -203,6 +203,13 @@ impl ManagedOutcomeWriter for Owners {
             trogon_session_store::AssistantOutcomeCommand::Complete(bytes) => {
                 let result = wire::CompleteAssistantMessage::decode_from_slice(bytes).unwrap();
                 assert_eq!(result.message.usage.input_tokens, Some(3));
+                assert!(!result.message.usage.cost.is_set());
+                let messages_model =
+                    super::provider_wire::ProviderWire(super::Endpoint::AnthropicMessages).model_name();
+                if result.message.model.as_deref() == Some(messages_model.as_str()) {
+                    assert_eq!(result.message.usage.cache_creation_tokens, Some(1));
+                    assert_eq!(result.message.usage.cache_read_tokens, Some(1));
+                }
                 let (expected, tokens) = match material.start.turn_id.as_str() {
                     "complete" => (format!("hi{}", "x".repeat(64 * 1024 - 2)), 4096),
                     "host" | "recover" | "restart" => ("hi".to_owned(), 1),
