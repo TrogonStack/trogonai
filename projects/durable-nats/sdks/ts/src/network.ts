@@ -19,13 +19,14 @@ import {
 } from "@nats-io/transport-node";
 import { actorBarrier, dispatchActorMessages, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
 import { createHash } from "node:crypto";
-import { decodeTaskRetryDecision, VERSION } from "./wire.js";
+import { decodeTaskRetryDecision, validateFunctionVersion, VERSION } from "./wire.js";
 import {
   KNOWN_ERROR_STATUSES,
   NetworkError,
   canonicalJson,
   PayloadTooLargeError,
   RETRY_POLICY_MISMATCH_CODE,
+  VERSION_MISMATCH_CODE,
   UnrecognizedReplyError,
   parseStatePayloadLimit,
 } from "./errors.js";
@@ -62,6 +63,7 @@ import type {
   TaskSuspendData,
   TaskFulfillData,
   TaskHeartbeatData,
+  TaskAcquireData,
   TaskCreateData,
   TaskReleaseData,
   ScheduleCreateData,
@@ -871,6 +873,19 @@ function cloneCompensation(record: CompensationRecord): CompensationRecord {
   return JSON.parse(JSON.stringify(record)) as CompensationRecord;
 }
 
+function localExecuteSubject(target: string, tags: Tags): string {
+  const subject = target.startsWith("nats://") ? target.slice(7) : target;
+  const version = tags["workflow:fn-version"];
+  if (!tags["workflow:fn"] || version === undefined ||
+      !subject.startsWith("workers.") || subject.endsWith(".")) return subject;
+  try {
+    validateFunctionVersion(version);
+  } catch {
+    return subject;
+  }
+  return `${subject}.${version}`;
+}
+
 interface LocalSubscription {
   readonly queueGroup: string | undefined;
   readonly receive: (raw: Uint8Array) => void;
@@ -1356,8 +1371,10 @@ export class LocalNetwork implements Network {
       }
 
       case "task.acquire": {
-        const req = data as { id: string; version: number; pid: string; ttl: number };
+        const req = data as TaskAcquireData;
         let st = this.tasks.get(req.id);
+        // Inline local compensation creates its own lease without a worker declaration.
+        const inlineLease = !st && req.declaration === undefined;
         if (!st) {
           const sp = this.promises.get(req.id);
           if (sp && sp.state === "pending" && sp.timeoutAt > now && this.hasTarget(sp)) {
@@ -1376,7 +1393,6 @@ export class LocalNetwork implements Network {
               failureClass: undefined,
               nextRetryAt: undefined,
             };
-            this.tasks.set(st.id, st);
           }
         }
         if (!st) {
@@ -1395,6 +1411,17 @@ export class LocalNetwork implements Network {
         if (st.state !== "pending" || st.version !== req.version) {
           throw this.statusError(409, "conflict");
         }
+        const promise = this.promises.get(req.id)!;
+        const version = promise.tags["workflow:fn-version"];
+        const fn = promise.tags["workflow:fn"];
+        if (version !== undefined && !inlineLease &&
+            !req.declaration?.some((pair) => pair.function === fn && pair.version === version)) {
+          throw Object.assign(this.statusError(409, VERSION_MISMATCH_CODE), {
+            response: {
+              data: { code: VERSION_MISMATCH_CODE, reason: VERSION_MISMATCH_CODE, function: fn, version },
+            },
+          });
+        }
         st.state = "acquired";
         st.version += 1;
         st.resumes = [];
@@ -1402,10 +1429,10 @@ export class LocalNetwork implements Network {
         st.pid = req.pid;
         st.leaseExpiresAt = now + req.ttl;
         beginAttempt(st);
-        const sp2 = this.promises.get(req.id)!;
+        this.tasks.set(st.id, st);
         return this.ok<R>("task.acquire", {
           task: toWireTask(st),
-          promise: toWirePromise(sp2),
+          promise: toWirePromise(promise),
           preload: [],
         } as unknown as R);
       }
@@ -3255,15 +3282,11 @@ export class LocalNetwork implements Network {
   }
 
   private notifyWorkerExecute(taskId: string, _version: number): void {
-    // The task was suspended; it is now pending. If a worker is subscribed
-    // to the workers.<group> subject (via the promise's workflow:target tag),
-    // send it an execute message. We look up the target from the promise tags.
     const sp = this.promises.get(taskId);
     if (!sp) return;
     const rawTarget = sp.tags["workflow:target"];
     if (!rawTarget) return;
-    // Strip nats:// prefix if present; local subscriptions use plain subjects.
-    const target = rawTarget.startsWith("nats://") ? rawTarget.slice(7) : rawTarget;
+    const target = localExecuteSubject(rawTarget, sp.tags);
 
     const st = this.tasks.get(taskId);
     if (!st) return;
