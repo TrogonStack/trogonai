@@ -48,7 +48,7 @@ async fn same_add_member_recovers_once_after_disconnect_at_append() -> TestResul
     let committed = recovered.add_member(&admin, edit.clone()).await?.team;
     assert_eq!(committed.revision, Some(2));
     assert_eq!(committed.member_ids, [AgentId { value: "sol".into() }]);
-    let mut stream = js.get_stream(config.stream_name()).await?;
+    let stream = js.get_stream(config.stream_name()).await?;
     assert_eq!(stream.get_info().await?.state.messages, 2);
     assert_eq!(
         recovered.add_member(&admin, edit).await,
