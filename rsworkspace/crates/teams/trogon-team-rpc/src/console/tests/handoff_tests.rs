@@ -64,6 +64,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     let host = setup.host().await?;
     let server = host.register(&service).await?;
     js.query_account().await?;
+    let operator = operator::Operator::new().await?;
     let quinn = broker.rpc("quinn").await?;
     let remy = broker.rpc("remy").await?;
     assert!(quinn.enroll(&enrollment("remy", "one")).await.is_err_and(denied));
@@ -122,6 +123,8 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         async |id, prompt| turn.prompt(id, prompt).await,
     );
     tokio::time::timeout(Duration::from_secs(15), worker).await??;
+    // Quinn can reconnect after the original lease expires during the review.
+    let lead = quinn.enroll(&enrollment("quinn", "two")).await?;
     let replies = receive(&quinn, &lead).await?;
     let expected = agent.await??;
     assert_eq!(replies.messages.len(), 1);
@@ -131,7 +134,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         replies.messages[0].metadata.reply_to_message_id,
         accepted.message.message_id
     );
-    let activity = setup.activity(&host).await?;
+    let activity = operator.activity(&setup, &host).await?;
     assert_eq!(activity.entries.len(), 2);
     assert!(
         activity
@@ -148,6 +151,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .any(|e| e.handoff_id == accepted.message.message_id && e.status.as_deref() == Some("acknowledged"))
     );
     setup.remove_remy().await?;
+    assert!(operator.activity(&setup, &host).await?.entries.is_empty());
     assert!(
         quinn
             .send(&assignment(&lead, &offline, "checkout-2"))
