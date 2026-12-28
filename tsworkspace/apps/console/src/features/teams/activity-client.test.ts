@@ -1,4 +1,4 @@
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, isFieldSet, toBinary } from '@bufbuild/protobuf';
 import { Code } from '@connectrpc/connect';
 import { teamCollaboration } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -494,4 +494,117 @@ it('allows retire only for an exhausted original retirement_ready handoff withou
   expect(canRetireHandoff({ ...eligible, automaticTaskId, requestedWork: workRequest() })).toBe(false);
   const { reservedTurns: _reserved, turnLimit: _limit, ...withoutTurns } = eligible;
   expect(canRetireHandoff(withoutTurns)).toBe(false);
+});
+
+function activityEntries(count: number, id = (i: number) => `msg-${i}`) {
+  return Array.from({ length: count }, (_, i) =>
+    privateRequest({
+      handoffId: id(i),
+      timestampMs: 1_700_000_000_000n - BigInt(i),
+    }),
+  );
+}
+
+function activityResponse(entries: ReturnType<typeof privateRequest>[], nextBeforeHandoffId?: string) {
+  const schema = teamCollaboration.GetActivityResponseSchema;
+  return new Response(
+    Uint8Array.from(
+      toBinary(
+        schema,
+        create(schema, {
+          entries,
+          ...(nextBeforeHandoffId !== undefined ? { nextBeforeHandoffId } : {}),
+        }),
+      ),
+    ),
+    { headers: { 'content-type': 'application/proto' } },
+  );
+}
+
+it('omits a continuation cursor on the initial page for older hosts', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(activityResponse(activityEntries(3)));
+  vi.stubGlobal('fetch', request);
+  const activity = await activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
+  expect(activity.entries).toHaveLength(3);
+  expect(activity).not.toHaveProperty('nextBeforeHandoffId');
+  const [url, init] = request.mock.calls[0]!;
+  expect(url).toBe(window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity');
+  expect(init?.cache).toBe('no-store');
+  const headers = new Headers(init?.headers);
+  expect(headers.get('trogonai-session')).toBe('current');
+  expect(headers.has('authorization')).toBe(false);
+  const wire = fromBinary(teamCollaboration.GetActivityRequestSchema, init?.body as Uint8Array);
+  expect(wire).toMatchObject({
+    projectId: { value: 'shop' },
+    teamId: { value: 'checkout' },
+  });
+  expect(isFieldSet(wire, teamCollaboration.GetActivityRequestSchema.field.beforeHandoffId)).toBe(false);
+});
+
+it('sends the exclusive cursor and preserves a verified full-page continuation', async () => {
+  const entries = activityEntries(100);
+  const nextBeforeHandoffId = entries.at(-1)!.handoffId;
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(activityResponse(entries, nextBeforeHandoffId));
+  vi.stubGlobal('fetch', request);
+  const beforeHandoffId = 'msg-visible';
+  const activity = await activityClient('current').getActivity(
+    'shop',
+    'checkout',
+    new AbortController().signal,
+    beforeHandoffId,
+  );
+  expect(activity.nextBeforeHandoffId).toBe(nextBeforeHandoffId);
+  expect(activity.entries).toHaveLength(100);
+  const wire = fromBinary(teamCollaboration.GetActivityRequestSchema, request.mock.calls[0]![1]?.body as Uint8Array);
+  expect(wire.beforeHandoffId).toBe(beforeHandoffId);
+  expect(isFieldSet(wire, teamCollaboration.GetActivityRequestSchema.field.beforeHandoffId)).toBe(true);
+});
+
+it('rejects empty or oversized activity cursors before calling the host', async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  const client = activityClient('current');
+  const signal = new AbortController().signal;
+  await expect(client.getActivity('shop', 'checkout', signal, '')).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+  });
+  for (const cursor of ['a'.repeat(129), 'space here', 'é', 'line\nbreak']) {
+    await expect(client.getActivity('shop', 'checkout', signal, cursor)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+    });
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('discards oversized pages, short pages with a cursor, mismatched cursors, repeats and duplicates', async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  const client = activityClient('current');
+  const signal = new AbortController().signal;
+  const full = activityEntries(100);
+  const oldest = full.at(-1)!.handoffId;
+  for (const reply of [
+    activityResponse(activityEntries(101)),
+    activityResponse(activityEntries(3), 'msg-2'),
+    activityResponse(full, 'msg-other'),
+    activityResponse([...full.slice(0, 99), privateRequest({ handoffId: 'invalid token' })], 'invalid token'),
+    activityResponse(full, ''),
+    activityResponse([...full.slice(0, 99), privateRequest({ handoffId: 'msg-visible' })], 'msg-visible'),
+    activityResponse([...activityEntries(99), privateRequest({ handoffId: 'msg-0' })]),
+  ]) {
+    request.mockResolvedValueOnce(reply);
+    await expect(client.getActivity('shop', 'checkout', signal, 'msg-visible')).rejects.toMatchObject({
+      code: Code.DataLoss,
+    });
+  }
+  // A full page without a cursor stays valid for hosts that have exactly 100 rows.
+  request.mockResolvedValueOnce(activityResponse(full));
+  const exactPage = await client.getActivity('shop', 'checkout', signal);
+  expect(exactPage.entries).toHaveLength(100);
+  expect(exactPage).not.toHaveProperty('nextBeforeHandoffId');
+  // A matching exclusive cursor on a full page is accepted.
+  request.mockResolvedValueOnce(activityResponse(full, oldest));
+  await expect(client.getActivity('shop', 'checkout', signal, 'msg-visible')).resolves.toMatchObject({
+    nextBeforeHandoffId: oldest,
+  });
 });

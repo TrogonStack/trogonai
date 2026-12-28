@@ -20,10 +20,13 @@ service TeamCollaborationService {
 message GetActivityRequest {
   trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
   TeamId team_id = 2 [(buf.validate.field).required = true];
+  // Exclusive last visible handoff ID. Absent means the latest page.
+  string before_handoff_id = 3 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"];
 }
 
 message GetActivityResponse {
-  // Newest first. No private message body or sealed content reference.
+  // Newest first by timestamp_ms then handoff_id descending. At most 100
+  // entries. No private message body or sealed content reference.
   repeated HandoffActivity entries = 1;
   bool can_control = 2;
   // The Project administrator may manage role offers and review jobs on this host.
@@ -32,6 +35,8 @@ message GetActivityResponse {
   repeated ManagedAgentPresence agents = 4;
   // An administrator can inspect, reduce or revoke existing grants on this host.
   bool can_manage_roles = 5;
+  // Oldest handoff ID on this page when more entries remain; otherwise absent.
+  string next_before_handoff_id = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"];
 }
 
 // Live observation of one managed Team member. Pins the Agent revision.

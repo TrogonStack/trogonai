@@ -285,6 +285,10 @@ first fresh snapshot. Presence alone never authorizes a send.
    and recipient, with replies counted in their own direction. Choose
    a pair to open the latest handoff's decision history. The eight most
    recent pairs appear here. The list below shows every returned handoff.
+   If the assignment is missing, choose **Older handoffs** to move back
+   through pages of up to 100 messages. **Refresh activity** updates the
+   current page. Choose **Latest handoffs** to see new arrivals or to
+   start over after a membership change.
 1. To hold the assignment, choose **Pause**, supply a reason
    and confirm. A paused assignment stays at its position in the inbox.
    Choose **Resume** before continuing. **Cancel** ends pending delivery
@@ -359,7 +363,8 @@ host can check for prior offers.
    qualify. After a crash, reconnect the same Session and detach it
    cleanly. The packaged worker attempts to detach on exit.
 3. As a Project administrator, refresh Team activity. Choose **Retire**
-   only on the blocked assignment. The host requires three reservations,
+   only on the blocked assignment. Both participants must still be
+   visible in this Team. The host requires three reservations,
    a single original direct message, no committed reply and no correlated
    Work offer. Role assignments and replies stay under their existing
    recovery rules.

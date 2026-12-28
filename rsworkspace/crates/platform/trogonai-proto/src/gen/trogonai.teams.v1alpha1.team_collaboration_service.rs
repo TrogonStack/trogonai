@@ -22,12 +22,22 @@ pub struct GetActivityRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Exclusive last visible handoff ID. Absent means the latest page.
+    ///
+    /// Field 3: `before_handoff_id`
+    #[serde(
+        rename = "beforeHandoffId",
+        alias = "before_handoff_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub before_handoff_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for GetActivityRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("GetActivityRequest")
             .field("project_id", &self.project_id)
             .field("team_id", &self.team_id)
+            .field("before_handoff_id", &self.before_handoff_id)
             .finish()
     }
 }
@@ -37,6 +47,18 @@ impl GetActivityRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetActivityRequest";
+}
+impl GetActivityRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::before_handoff_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_before_handoff_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.before_handoff_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(GetActivityRequest);
 impl ::buffa::MessageName for GetActivityRequest {
@@ -74,6 +96,9 @@ impl ::buffa::Message for GetActivityRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.before_handoff_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -98,6 +123,9 @@ impl ::buffa::Message for GetActivityRequest {
                 buf,
             );
             self.team_id.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.before_handoff_id {
+            ::buffa::types::put_string_field(3u32, v, buf);
         }
     }
     fn merge_field(
@@ -133,6 +161,18 @@ impl ::buffa::Message for GetActivityRequest {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .before_handoff_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -142,6 +182,7 @@ impl ::buffa::Message for GetActivityRequest {
     fn clear(&mut self) {
         self.project_id = ::buffa::MessageField::none();
         self.team_id = ::buffa::MessageField::none();
+        self.before_handoff_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetActivityRequest {
@@ -168,7 +209,8 @@ pub const __GET_ACTIVITY_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct GetActivityResponse {
-    /// Newest first. No private message body or sealed content reference.
+    /// Newest first by timestamp_ms then handoff_id descending. At most 100
+    /// entries. No private message body or sealed content reference.
     ///
     /// Field 1: `entries`
     #[serde(
@@ -211,6 +253,15 @@ pub struct GetActivityResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub can_manage_roles: ::core::option::Option<bool>,
+    /// Oldest handoff ID on this page when more entries remain; otherwise absent.
+    ///
+    /// Field 6: `next_before_handoff_id`
+    #[serde(
+        rename = "nextBeforeHandoffId",
+        alias = "next_before_handoff_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub next_before_handoff_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for GetActivityResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -220,6 +271,7 @@ impl ::core::fmt::Debug for GetActivityResponse {
             .field("can_manage_work", &self.can_manage_work)
             .field("agents", &self.agents)
             .field("can_manage_roles", &self.can_manage_roles)
+            .field("next_before_handoff_id", &self.next_before_handoff_id)
             .finish()
     }
 }
@@ -250,6 +302,16 @@ impl GetActivityResponse {
     ///Sets [`Self::can_manage_roles`] to `Some(value)`, consuming and returning `self`.
     pub fn with_can_manage_roles(mut self, value: bool) -> Self {
         self.can_manage_roles = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::next_before_handoff_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_next_before_handoff_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.next_before_handoff_id = Some(value.into());
         self
     }
 }
@@ -298,6 +360,9 @@ impl ::buffa::Message for GetActivityResponse {
         if self.can_manage_roles.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(ref v) = self.next_before_handoff_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -331,6 +396,9 @@ impl ::buffa::Message for GetActivityResponse {
         }
         if let Some(v) = self.can_manage_roles {
             ::buffa::types::put_bool_field(5u32, v, buf);
+        }
+        if let Some(ref v) = self.next_before_handoff_id {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -395,6 +463,18 @@ impl ::buffa::Message for GetActivityResponse {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .next_before_handoff_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -407,6 +487,7 @@ impl ::buffa::Message for GetActivityResponse {
         self.can_manage_work = ::core::option::Option::None;
         self.agents.clear();
         self.can_manage_roles = ::core::option::Option::None;
+        self.next_before_handoff_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetActivityResponse {

@@ -1,3 +1,4 @@
+mod activity_page_tests;
 mod channel_tests;
 mod delivery_review_tests;
 mod group_tests;
@@ -64,6 +65,7 @@ async fn run_command_within(mut command: Command, input: Option<&str>, limit: Du
 
 fn query() -> GetActivityRequest {
     GetActivityRequest {
+        before_handoff_id: None,
         project_id: setup::project().into(),
         team_id: setup::team().into(),
     }

@@ -20,6 +20,11 @@ use trogonai_proto::teams::{
 
 use crate::{Membership, handoff::Host};
 
+enum Operation {
+    Activity(Option<String>),
+    Control(ControlHandoffRequest),
+}
+
 struct Gateway {
     service: Arc<Membership>,
     proxy: TrustedProxy,
@@ -182,7 +187,7 @@ impl Gateway {
                 .await?
                 .encode_to_vec());
         }
-        let (query, command) = match path {
+        let (query, operation) = match path {
             constants::ACTIVITY => {
                 let request = GetActivityRequest::decode_from_slice(body).map_err(invalid)?;
                 (
@@ -190,7 +195,7 @@ impl Gateway {
                         project_id: request.project_id,
                         team_id: request.team_id,
                     },
-                    None,
+                    Operation::Activity(request.before_handoff_id),
                 )
             }
             constants::CONTROL => {
@@ -200,17 +205,16 @@ impl Gateway {
                         project_id: command.project_id.clone(),
                         team_id: command.team_id.clone(),
                     },
-                    Some(command),
+                    Operation::Control(command),
                 )
             }
             _ => return Err(TeamServiceError::NotFound),
         };
         let team = self.service.get_team(caller, query).await?.team;
         let scope = team.scope.as_option().ok_or(TeamServiceError::InvalidHistory)?;
-        if let Some(command) = command {
-            Ok(peers.control(caller, scope, command).await?.encode_to_vec())
-        } else {
-            Ok(peers.activity(caller, scope).await?.encode_to_vec())
+        match operation {
+            Operation::Control(command) => Ok(peers.control(caller, scope, command).await?.encode_to_vec()),
+            Operation::Activity(before) => Ok(peers.activity(caller, scope, before.as_deref()).await?.encode_to_vec()),
         }
     }
 }

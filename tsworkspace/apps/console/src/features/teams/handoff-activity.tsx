@@ -48,8 +48,10 @@ const labels = {
   retire: 'Retire',
 } as const;
 
-function activityKey(tag: string, project: string, teamId: string) {
-  return ['handoff-activity', tag, project, teamId] as const;
+function activityKey(tag: string, project: string, teamId: string, beforeHandoffId?: string) {
+  return beforeHandoffId === undefined
+    ? (['handoff-activity', tag, project, teamId] as const)
+    : (['handoff-activity', tag, project, teamId, beforeHandoffId] as const);
 }
 
 function historyKey(tag: string, project: string, teamId: string, handoffId: string) {
@@ -152,7 +154,8 @@ function Controls({
   client: ActivityClient;
 }) {
   const queries = useQueryClient();
-  const key = activityKey(tag, project, teamId);
+  // Prefix covers the latest page and every exclusive cursor page for this team.
+  const activityPrefix = activityKey(tag, project, teamId);
   const history = historyKey(tag, project, teamId, entry.handoffId);
   const [pending, setPending] = useState<{ action: HandoffAction; requestId: string; revision: bigint }>();
   const [reason, setReason] = useState('');
@@ -180,20 +183,20 @@ function Controls({
     onError: (error) => {
       const code = ConnectError.from(error).code;
       if (code === Code.Unauthenticated) {
-        queries.removeQueries({ queryKey: key });
+        queries.removeQueries({ queryKey: activityPrefix });
         queries.removeQueries({ queryKey: history });
         onUnauthenticated();
       } else if (code === Code.PermissionDenied) {
         setPending(undefined);
         onDenied();
-        queries.removeQueries({ queryKey: key });
+        queries.removeQueries({ queryKey: activityPrefix });
         queries.removeQueries({ queryKey: history });
       }
     },
     onSuccess: () => {
       setPending(undefined);
       setReason('');
-      void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: activityPrefix });
       void queries.invalidateQueries({ queryKey: history });
     },
   });
@@ -426,24 +429,26 @@ function DecisionHistory({
   );
 }
 
-export function HandoffActivityPanel({
-  project,
-  memberIds,
-  teamId,
-  tag,
-  onUnauthenticated,
-  client: injected,
-}: {
+type ActivityPanelProps = {
   project: string;
   memberIds?: readonly string[];
   teamId: string;
   tag: string;
   onUnauthenticated: () => void;
   client?: ActivityClient;
-}) {
+};
+
+export function HandoffActivityPanel(props: ActivityPanelProps) {
+  // Start on the latest page before any request can carry another scope's cursor.
+  return <ScopedActivity key={JSON.stringify([props.tag, props.project, props.teamId])} {...props} />;
+}
+
+function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, client: injected }: ActivityPanelProps) {
   const queries = useQueryClient();
   const client = useMemo(() => injected ?? activityClient(tag), [injected, tag]);
-  const key = activityKey(tag, project, teamId);
+  const [beforeHandoffId, setBeforeHandoffId] = useState<string>();
+  const key = activityKey(tag, project, teamId, beforeHandoffId);
+  const activityPrefix = useMemo(() => activityKey(tag, project, teamId), [tag, project, teamId]);
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -455,9 +460,16 @@ export function HandoffActivityPanel({
   }
   const [inspectTaskId, setInspectTaskId] = useState<string>();
   const workPanelId = useId();
+  const clearTransient = useCallback(() => {
+    setSelectedId(undefined);
+    setInspectTaskId(undefined);
+  }, []);
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
+    queryFn: ({ signal }) =>
+      beforeHandoffId === undefined
+        ? client.getActivity(project, teamId, signal)
+        : client.getActivity(project, teamId, signal, beforeHandoffId),
     retry: false,
     enabled: !expired && !denied,
     refetchOnWindowFocus: false,
@@ -466,6 +478,8 @@ export function HandoffActivityPanel({
     refetchInterval: (current) => {
       if (typeof document === 'undefined' || document.visibilityState === 'hidden') return false;
       if (!authorized(current.state.error)) return false;
+      if (beforeHandoffId && current.state.error && ConnectError.from(current.state.error).code === Code.NotFound)
+        return false;
       return activityRefresh.intervalMs;
     },
     refetchIntervalInBackground: false,
@@ -474,37 +488,34 @@ export function HandoffActivityPanel({
   useEffect(() => {
     if (error === Code.Unauthenticated) {
       setExpired(true);
-      setSelectedId(undefined);
+      clearTransient();
       onUnauthenticated();
     } else if (error === Code.PermissionDenied) {
-      setSelectedId(undefined);
+      clearTransient();
     }
-  }, [error, onUnauthenticated]);
+  }, [error, onUnauthenticated, clearTransient]);
   useEffect(() => {
-    setSelectedId(undefined);
-  }, [tag, project, teamId]);
-  useEffect(() => {
-    const queryKey = activityKey(tag, project, teamId);
     const stop = () => {
-      void queries.cancelQueries({ queryKey });
+      void queries.cancelQueries({ queryKey: activityPrefix });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        setSelectedId(undefined);
+        clearTransient();
         stop();
       } else if (!expired && !denied && authorized(query.error)) {
         setReviewing(true);
-        void queries.invalidateQueries({ queryKey }).finally(() => setReviewing(false));
+        // Prefix refresh: keep the active exclusive cursor page without depending on it here.
+        void queries.invalidateQueries({ queryKey: activityPrefix }).finally(() => setReviewing(false));
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
-      setSelectedId(undefined);
+      clearTransient();
       queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
     };
-  }, [tag, project, teamId, queries, expired, denied, query.error]);
+  }, [tag, project, teamId, queries, expired, denied, query.error, activityPrefix, clearTransient]);
   const grants = useMemo(() => roleGrantClient(tag), [tag]);
   const [grantEpoch, setGrantEpoch] = useState(0);
   const clearInspection = useCallback(() => setGrantEpoch((epoch) => epoch + 1), []);
@@ -524,7 +535,27 @@ export function HandoffActivityPanel({
       setSelectedId(undefined);
     }
   }, [selectedId, activity]);
+  function changePage(cursor?: string) {
+    clearTransient();
+    setBeforeHandoffId(cursor);
+  }
   if (expired || error === Code.Unauthenticated) return null;
+  const next = activity?.nextBeforeHandoffId;
+  const pagingControls =
+    beforeHandoffId !== undefined || next ? (
+      <div className="flex flex-wrap gap-2 p-4 pt-0">
+        {beforeHandoffId !== undefined && (
+          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => changePage()}>
+            Latest handoffs
+          </Button>
+        )}
+        {next && (
+          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => changePage(next)}>
+            Older handoffs
+          </Button>
+        )}
+      </div>
+    ) : null;
   return (
     <>
       <Card>
@@ -541,7 +572,7 @@ export function HandoffActivityPanel({
             onClick={() => {
               setReviewing(true);
               setDenied(false);
-              setSelectedId(undefined);
+              clearTransient();
               void query.refetch().finally(() => setReviewing(false));
             }}
           >
@@ -576,7 +607,9 @@ export function HandoffActivityPanel({
             </p>
           ) : error ? (
             <p role="alert" className="text-danger-ink p-4">
-              {failure(error)}
+              {beforeHandoffId && error === Code.NotFound
+                ? 'This page is no longer available. Return to the latest handoffs.'
+                : failure(error)}
             </p>
           ) : activity?.entries.length ? (
             <ul className="divide-y" aria-label="Handoff activity">
@@ -668,11 +701,11 @@ export function HandoffActivityPanel({
                       client={client}
                       onDenied={() => {
                         setDenied(true);
-                        setSelectedId(undefined);
+                        clearTransient();
                       }}
                       onUnauthenticated={() => {
                         setExpired(true);
-                        setSelectedId(undefined);
+                        clearTransient();
                         onUnauthenticated();
                       }}
                     />
@@ -693,11 +726,11 @@ export function HandoffActivityPanel({
                         client={client}
                         onDenied={() => {
                           setDenied(true);
-                          setSelectedId(undefined);
+                          clearTransient();
                         }}
                         onUnauthenticated={() => {
                           setExpired(true);
-                          setSelectedId(undefined);
+                          clearTransient();
                           onUnauthenticated();
                         }}
                       />
@@ -707,9 +740,12 @@ export function HandoffActivityPanel({
               ))}
             </ul>
           ) : (
-            <p className="text-muted-foreground p-6 text-center text-sm">No handoff activity for this team.</p>
+            <p className="text-muted-foreground p-6 text-center text-sm">
+              {beforeHandoffId ? 'No older handoffs are available.' : 'No handoff activity for this team.'}
+            </p>
           )}
         </div>
+        {!loading && error !== Code.PermissionDenied && pagingControls}
       </Card>
       {activity?.canControl && memberIds && (
         <DirectRoutesPanel
