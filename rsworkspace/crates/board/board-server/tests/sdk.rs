@@ -17,6 +17,8 @@ mod agents_tests;
 mod configured_identity_tests;
 #[path = "sdk/configured_projects.rs"]
 mod configured_projects_tests;
+#[path = "sdk/connect_nats.rs"]
+mod connect_nats_tests;
 #[path = "sdk/connector_sources.rs"]
 mod connector_sources_tests;
 #[path = "sdk/connector_sync_access.rs"]

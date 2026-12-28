@@ -38,6 +38,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@nats-io/nats-core':
+        specifier: 3.5.0
+        version: 3.5.0
       '@nats-io/transport-node':
         specifier: 3.5.0
         version: 3.5.0
@@ -83,6 +86,9 @@ importers:
       '@trogonai/proto':
         specifier: workspace:*
         version: link:../../packages/proto
+      '@trogonstack/connect-nats':
+        specifier: workspace:*
+        version: file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -140,6 +146,9 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    dependenciesMeta:
+      '@trogonstack/connect-nats':
+        injected: true
     devDependencies:
       '@tanstack/devtools-vite':
         specifier: 0.8.1
@@ -174,6 +183,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.0.3
         version: 6.0.3(vite@8.4.2(@types/node@22.20.0)(jiti@2.7.0)(yaml@2.9.1))
+      jiti:
+        specifier: 2.7.0
+        version: 2.7.0
       jsdom:
         specifier: 28.1.0
         version: 28.1.0
@@ -2135,6 +2147,13 @@ packages:
     engines: {node: '>=26.15.1'}
     peerDependencies:
       '@vercel/board': 0.57.0
+
+  '@trogonstack/connect-nats@file:packages/connect-nats':
+    resolution: {directory: packages/connect-nats, type: directory}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
+      '@connectrpc/connect': ^2.4.1
+      '@nats-io/nats-core': ^3.5.0
 
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
@@ -6004,6 +6023,15 @@ snapshots:
     dependencies:
       '@vercel/board': 0.57.0(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@vercel/connect@2.3.4(@chat-adapter/slack@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(ai@6.0.322(zod@4.6.7)))(chat@4.41.1(ai@6.0.322(zod@4.6.7))(zod@4.6.7))
       zod: 4.6.7
+
+  '@trogonstack/connect-nats@file:packages/connect-nats(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.4.1(@bufbuild/protobuf@2.16.0))(@nats-io/nats-core@3.5.0)':
+    dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es': 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
+      '@buf/trogonstack_trogon-proto.bufbuild_es': 2.16.0-00000000000000-3d9d1cf818cd.1(@bufbuild/protobuf@2.16.0)
+      '@bufbuild/protobuf': 2.16.0
+      '@connectrpc/connect': 2.4.1(@bufbuild/protobuf@2.16.0)
+      '@nats-io/nats-core': 3.5.0
+      '@nats-io/services': 3.5.0
 
   '@ts-morph/common@0.27.0':
     dependencies:
