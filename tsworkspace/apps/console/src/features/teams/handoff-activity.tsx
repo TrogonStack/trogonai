@@ -593,7 +593,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
           <>
             <AgentPresenceList
               key={grantEpoch}
-              agents={activity.agents}
+              agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
               grants={
                 activity.canManageRoles && activity.canManageWork
                   ? {
