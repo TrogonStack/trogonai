@@ -121,7 +121,7 @@ impl Channels {
                 AdvanceReaderCursor::new(stream, expected, actor.member.clone(), cursor)
             ),
             Action::Read(limit) => self.read(&stream, &actor.member, limit).await?.encode_to_vec(),
-            Action::Post(expected, request) => self.post(actor, stream, expected, request).await?.encode_to_vec(),
+            Action::Post(expected, request) => self.post(actor, stream, expected, *request).await?.encode_to_vec(),
         })
     }
 

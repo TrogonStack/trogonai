@@ -10,7 +10,7 @@ pub(super) enum Action {
     Join(NonZeroU64),
     Leave(NonZeroU64),
     Archive(NonZeroU64),
-    Post(NonZeroU64, wire::PostToChannelRequest),
+    Post(NonZeroU64, Box<wire::PostToChannelRequest>),
     Advance(NonZeroU64, u64),
     Read(usize),
 }
@@ -114,7 +114,7 @@ impl Request {
                 project,
                 PostToChannelRequest,
                 r,
-                Action::Post(revision(r.expected_revision)?, r)
+                Action::Post(revision(r.expected_revision)?, Box::new(r))
             ),
             "AdvanceReaderCursor" => decode!(
                 body,
