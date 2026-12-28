@@ -65,7 +65,7 @@ connection carries requests and replies without owning business state.
 | --- | --- | --- |
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds) | Lease expiry, detach, host that cannot read Peer history |
 | Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
-| Eligible work list | Live role grant folded with Work histories. Discovery scans at most 128 tasks. A private readiness flag matches the calling Session’s next request without returning its ID or content | Above the discovery limit, use a known task ID |
+| Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel histories for one Project and Team. Fails closed above 128 channels | Known channel IDs remain readable by direct request |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
 | Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |
@@ -107,7 +107,7 @@ protect tools with their own idempotency.
 | Peer, channel, route and handoff-control history | 4,096 events |
 | Retained Peer histories per host | 128 |
 | Channel discovery per Team | 128. Overflow returns no partial list |
-| Work discovery scan | 128 tasks. Reservation and capacity scan 4,096 |
+| Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 offers |
 | Claim-next candidates per scan | 8 |
 | Private or channel post size | 2,048 UTF-8 bytes |
 | Work or job opaque IDs and evidence refs | 128 bytes, no control characters or surrounding whitespace |

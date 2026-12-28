@@ -43,8 +43,10 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         "team_work_list" => Some(tool::<WorkListInput>(
             "team_work_list",
             "List eligible Team work offers for this authenticated Agent in the configured Project and Team. Returns \
-             task_id, revision, role_id and offer_budget only. Call with no arguments. Does not claim work or start \
-             a turn.",
+             task_id, revision, role_id and offer_budget only; next_after_task_id appears only when another page \
+             exists. Omit page_size for the legacy full list. Pass page_size (1..=128) to page; after_task_id is an \
+             exclusive cursor from a prior next_after_task_id and requires page_size. Does not claim work or start a \
+             turn.",
         )),
         "team_work_get" => Some(tool::<WorkGetInput>(
             "team_work_get",

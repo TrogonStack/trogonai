@@ -27,3 +27,7 @@ pub const TEAM_JOB_AGENT_METHODS: [&str; 3] = ["GetJob", "SubmitReview", "Submit
 
 /// One scan bounds contention retries per worker invocation.
 pub(crate) const MAX_CLAIM_ATTEMPTS: usize = 8;
+
+/// One pass can traverse all 4,096 retained tasks, with at most 128 offers per page.
+pub(crate) const WORK_PAGE_SIZE: u32 = 128;
+pub(crate) const WORK_PAGE_LIMIT: usize = 32;

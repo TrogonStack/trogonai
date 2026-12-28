@@ -1,7 +1,11 @@
+mod paging_tests;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use trogonai_proto::teams::{ClaimWorkRequest, ClaimWorkResponse, EligibleWork, ProjectId, TeamId, WorkView};
+use trogonai_proto::teams::{
+    ClaimWorkRequest, ClaimWorkResponse, EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId,
+    TeamId, WorkView,
+};
 
 use super::{
     ClaimNextError, MAX_CLAIM_ATTEMPTS, OfferKind, PoolFault, WorkPoolRpc, assignment_from_claim,
@@ -56,6 +60,7 @@ fn claimed(task_id: &str, revision: u64, budget: u64) -> ClaimWorkResponse {
 }
 
 struct ScriptedPool {
+    pages: Mutex<std::collections::VecDeque<ListEligibleWorkResponse>>,
     offers: Mutex<Result<Vec<EligibleWork>, PoolFault>>,
     claims: Mutex<Vec<Result<ClaimWorkResponse, PoolFault>>>,
     claim_requests: Mutex<Vec<ClaimWorkRequest>>,
@@ -65,6 +70,7 @@ struct ScriptedPool {
 impl Default for ScriptedPool {
     fn default() -> Self {
         Self {
+            pages: Mutex::default(),
             offers: Mutex::new(Ok(Vec::new())),
             claims: Mutex::new(Vec::new()),
             claim_requests: Mutex::new(Vec::new()),
@@ -123,19 +129,28 @@ impl ScriptedPool {
 
 #[async_trait]
 impl WorkPoolRpc for ScriptedPool {
-    async fn list_eligible_work(
-        &self,
-        _project_id: &ProjectId,
-        _team_id: &TeamId,
-    ) -> Result<Vec<EligibleWork>, PoolFault> {
+    async fn list_page(&self, request: &ListEligibleWorkRequest) -> Result<ListEligibleWorkResponse, PoolFault> {
+        assert_eq!(request.page_size, Some(128));
         *self
             .list_calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        if let Some(page) = self
+            .pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front()
+        {
+            return Ok(page);
+        }
         self.offers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+            .map(|offers| ListEligibleWorkResponse {
+                offers,
+                next_after_task_id: None,
+            })
     }
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
@@ -152,7 +167,16 @@ impl WorkPoolRpc for ScriptedPool {
 }
 
 async fn run(pool: &ScriptedPool, role_id: &str, maximum_budget: u64) -> Result<Option<WorkView>, ClaimNextError> {
-    claim_next_for_role_with(pool, project(), team(), role_id, maximum_budget, OfferKind::Any).await
+    claim_next_for_role_with(
+        pool,
+        project(),
+        team(),
+        role_id,
+        maximum_budget,
+        OfferKind::Any,
+        async || Ok(()),
+    )
+    .await
 }
 
 async fn run_private(
@@ -167,6 +191,7 @@ async fn run_private(
         role_id,
         maximum_budget,
         OfferKind::PrivateReady,
+        async || Ok(()),
     )
     .await
 }
@@ -201,7 +226,7 @@ async fn claims_the_first_matching_offer_with_full_budget() {
 
 #[tokio::test]
 async fn skips_offers_above_the_caller_budget_bound() {
-    let pool = ScriptedPool::with_offers(vec![offer("too-big", 1, "builder", 11), offer("fits", 2, "builder", 5)]);
+    let pool = ScriptedPool::with_offers(vec![offer("big", 1, "builder", 11), offer("fits", 2, "builder", 5)]);
     pool.push_claim(Ok(claimed("fits", 3, 5)));
 
     let result = run(&pool, "builder", 10).await;
@@ -244,7 +269,7 @@ async fn fails_closed_on_claim_timeout_without_a_second_attempt() {
 
 #[tokio::test]
 async fn fails_closed_on_ambiguous_claim_outcome_with_task_identity() {
-    let pool = ScriptedPool::with_offers(vec![offer("maybe", 4, "builder", 1), offer("later", 5, "builder", 1)]);
+    let pool = ScriptedPool::with_offers(vec![offer("maybe", 4, "builder", 1), offer("next", 5, "builder", 1)]);
     pool.push_claim(Err(PoolFault::Ambiguous));
 
     assert_eq!(
@@ -338,7 +363,7 @@ async fn fails_closed_when_discovery_reports_corruption() {
 #[tokio::test]
 async fn scans_once_and_caps_claim_attempts_at_eight() {
     let offers = (1..=12)
-        .map(|index| offer(&format!("task-{index}"), index, "builder", 1))
+        .map(|index| offer(&format!("task-{index:02}"), index, "builder", 1))
         .collect();
     let pool = ScriptedPool::with_offers(offers);
     for _ in 0..MAX_CLAIM_ATTEMPTS {
@@ -350,7 +375,9 @@ async fn scans_once_and_caps_claim_attempts_at_eight() {
     assert_eq!(pool.claim_count(), MAX_CLAIM_ATTEMPTS);
     assert_eq!(
         pool.claim_task_ids(),
-        (1..=8).map(|index| Some(format!("task-{index}"))).collect::<Vec<_>>()
+        (1..=8)
+            .map(|index| Some(format!("task-{index:02}")))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -443,7 +470,7 @@ async fn private_ready_skips_offers_that_are_not_marked_ready() {
         offer("plain", 1, "builder", 2),
         EligibleWork {
             private_request_ready: Some(false),
-            ..offer("false", 2, "builder", 2)
+            ..offer("quiet", 2, "builder", 2)
         },
         private_offer("ready", 3, "builder", 2),
     ]);

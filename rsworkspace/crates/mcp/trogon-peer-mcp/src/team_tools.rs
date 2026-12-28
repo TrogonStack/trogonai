@@ -195,14 +195,49 @@ pub(crate) async fn work_list<B: TeamWorkBackend>(
     scope: &TeamProjectScope,
     request: CallToolRequestParams,
 ) -> Result<CallToolResult, PeerMcpError> {
-    let _: WorkListInput = parse_input(request, &WORK_LIST)?;
+    let input: WorkListInput = parse_input(request, &WORK_LIST)?;
+    let page_size = match input.page_size {
+        None => None,
+        Some(size) if (1..=128).contains(&size) => Some(size),
+        Some(_) => {
+            return Err(invalid_value(
+                &WORK_LIST,
+                "page_size",
+                "is an offer page size from 1 through 128",
+            ));
+        }
+    };
+    let after_task_id = match (&page_size, input.after_task_id) {
+        (None, Some(_)) => {
+            return Err(invalid_value(
+                &WORK_LIST,
+                "after_task_id",
+                "requires page_size from 1 through 128",
+            ));
+        }
+        (_, None) => None,
+        (Some(_), Some(value)) => Some(opaque(&WORK_LIST, "after_task_id", value)?.into_string()),
+    };
+    let query = ListEligibleWorkRequest {
+        project_id: project_id(scope),
+        team_id: team_id(scope),
+        page_size,
+        after_task_id,
+    };
     let response = backend
-        .list_eligible_work(&ListEligibleWorkRequest {
-            project_id: project_id(scope),
-            team_id: team_id(scope),
-        })
+        .list_eligible_work(&query)
         .await
         .map_err(|error| PeerMcpError::TeamWork(Box::new(error)))?;
+    if page_size.is_some_and(|size| response.offers.len() > size as usize)
+        || query.after_task_id.as_ref().is_some_and(|after| {
+            response
+                .offers
+                .iter()
+                .any(|offer| offer.task_id.as_ref().is_none_or(|id| id <= after))
+        })
+    {
+        return Err(PeerMcpError::InvalidMetadata);
+    }
     json_result(offers_page(response)?)
 }
 

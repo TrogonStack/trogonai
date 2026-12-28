@@ -3242,12 +3242,34 @@ pub struct ListEligibleWorkRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Opt in to pages of eligible offers ordered by task ID. Without a size,
+    /// return the entire list or fail when more than 128 offers qualify.
+    ///
+    /// Field 3: `page_size`
+    #[serde(
+        rename = "pageSize",
+        alias = "page_size",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub page_size: ::core::option::Option<u32>,
+    /// Exclusive lower bound. Requires page_size. Every page rechecks access.
+    ///
+    /// Field 4: `after_task_id`
+    #[serde(
+        rename = "afterTaskId",
+        alias = "after_task_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub after_task_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ListEligibleWorkRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ListEligibleWorkRequest")
             .field("project_id", &self.project_id)
             .field("team_id", &self.team_id)
+            .field("page_size", &self.page_size)
+            .field("after_task_id", &self.after_task_id)
             .finish()
     }
 }
@@ -3257,6 +3279,25 @@ impl ListEligibleWorkRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ListEligibleWorkRequest";
+}
+impl ListEligibleWorkRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::page_size`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_page_size(mut self, value: u32) -> Self {
+        self.page_size = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::after_task_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_after_task_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.after_task_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListEligibleWorkRequest);
 impl ::buffa::MessageName for ListEligibleWorkRequest {
@@ -3294,6 +3335,12 @@ impl ::buffa::Message for ListEligibleWorkRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.page_size {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.after_task_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3318,6 +3365,12 @@ impl ::buffa::Message for ListEligibleWorkRequest {
                 buf,
             );
             self.team_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.page_size {
+            ::buffa::types::put_uint32_field(3u32, v, buf);
+        }
+        if let Some(ref v) = self.after_task_id {
+            ::buffa::types::put_string_field(4u32, v, buf);
         }
     }
     fn merge_field(
@@ -3353,6 +3406,27 @@ impl ::buffa::Message for ListEligibleWorkRequest {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.page_size = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .after_task_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3362,6 +3436,8 @@ impl ::buffa::Message for ListEligibleWorkRequest {
     fn clear(&mut self) {
         self.project_id = ::buffa::MessageField::none();
         self.team_id = ::buffa::MessageField::none();
+        self.page_size = ::core::option::Option::None;
+        self.after_task_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListEligibleWorkRequest {
@@ -3654,10 +3730,22 @@ pub struct ListEligibleWorkResponse {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub offers: ::buffa::alloc::vec::Vec<EligibleWork>,
+    /// Last visible task on this page when more eligible offers exist.
+    ///
+    /// Field 2: `next_after_task_id`
+    #[serde(
+        rename = "nextAfterTaskId",
+        alias = "next_after_task_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub next_after_task_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ListEligibleWorkResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ListEligibleWorkResponse").field("offers", &self.offers).finish()
+        f.debug_struct("ListEligibleWorkResponse")
+            .field("offers", &self.offers)
+            .field("next_after_task_id", &self.next_after_task_id)
+            .finish()
     }
 }
 impl ListEligibleWorkResponse {
@@ -3666,6 +3754,18 @@ impl ListEligibleWorkResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ListEligibleWorkResponse";
+}
+impl ListEligibleWorkResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::next_after_task_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_next_after_task_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.next_after_task_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListEligibleWorkResponse);
 impl ::buffa::MessageName for ListEligibleWorkResponse {
@@ -3695,6 +3795,9 @@ impl ::buffa::Message for ListEligibleWorkResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.next_after_task_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3711,6 +3814,9 @@ impl ::buffa::Message for ListEligibleWorkResponse {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.next_after_task_id {
+            ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
     fn merge_field(
@@ -3736,6 +3842,18 @@ impl ::buffa::Message for ListEligibleWorkResponse {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.offers.push(elem);
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .next_after_task_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3744,6 +3862,7 @@ impl ::buffa::Message for ListEligibleWorkResponse {
     }
     fn clear(&mut self) {
         self.offers.clear();
+        self.next_after_task_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListEligibleWorkResponse {

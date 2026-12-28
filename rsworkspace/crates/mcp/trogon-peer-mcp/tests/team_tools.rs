@@ -406,6 +406,17 @@ fn default_work_list() -> ListEligibleWorkResponse {
             role_id: Some("reviewer".into()),
             offer_budget: Some(3),
         }],
+        next_after_task_id: None,
+    }
+}
+
+fn offer(task_id: &str, revision: u64) -> EligibleWork {
+    EligibleWork {
+        private_request_ready: None,
+        task_id: Some(task_id.into()),
+        revision: Some(revision),
+        role_id: Some("reviewer".into()),
+        offer_budget: Some(3),
     }
 }
 
@@ -639,6 +650,7 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     assert_eq!(listed["offers"][0]["task_id"], "verify-retry");
     assert_eq!(listed["offers"][0]["role_id"], "reviewer");
     assert_eq!(listed["offers"][0]["offer_budget"], 3);
+    assert!(listed.get("next_after_task_id").is_none());
     assert!(listed["offers"][0].get("correlation_id").is_none());
     assert!(listed["offers"][0].get("evidence_ref").is_none());
     assert!(listed["offers"][0].get("text").is_none());
@@ -729,6 +741,8 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
         list.team_id.as_option().and_then(|id| id.value.as_deref()),
         Some("checkout")
     );
+    assert_eq!(list.page_size, None);
+    assert_eq!(list.after_task_id, None);
     let WorkCall::Claim(claim) = &recorded[2] else {
         panic!("expected claim");
     };
@@ -740,6 +754,102 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     assert_eq!(claim.task_id.as_deref(), Some("verify-retry"));
     assert_eq!(claim.role_id.as_deref(), Some("reviewer"));
     assert_eq!(claim.budget, Some(3));
+}
+
+#[tokio::test]
+async fn work_list_pages_opt_in_and_rejects_cursor_without_size() {
+    let work = work_backend(ListEligibleWorkResponse {
+        offers: vec![offer("task-a", 1), offer("task-b", 2)],
+        next_after_task_id: Some("task-b".into()),
+    });
+    let calls = work.calls.clone();
+    let list_response = work.list_response.clone();
+    let adapter = team_adapter(None, Some(work), None);
+    bind(&adapter).await;
+
+    let first = result_json(
+        adapter
+            .invoke(request("team_work_list", json!({"page_size":2})))
+            .await
+            .expect("first page"),
+    );
+    assert_eq!(first["offers"].as_array().expect("offers").len(), 2);
+    assert_eq!(first["next_after_task_id"], "task-b");
+
+    *list_response.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![offer("task-c", 3)],
+        next_after_task_id: None,
+    };
+    let second = result_json(
+        adapter
+            .invoke(request(
+                "team_work_list",
+                json!({"page_size":2,"after_task_id":"task-b"}),
+            ))
+            .await
+            .expect("second page"),
+    );
+    assert_eq!(second["offers"].as_array().expect("offers").len(), 1);
+    assert_eq!(second["offers"][0]["task_id"], "task-c");
+    assert!(second.get("next_after_task_id").is_none());
+
+    {
+        let recorded = calls.lock().expect("calls");
+        assert_eq!(recorded.len(), 2);
+        let WorkCall::List(first_req) = &recorded[0] else {
+            panic!("expected list");
+        };
+        assert_eq!(first_req.page_size, Some(2));
+        assert_eq!(first_req.after_task_id, None);
+        let WorkCall::List(second_req) = &recorded[1] else {
+            panic!("expected list");
+        };
+        assert_eq!(second_req.page_size, Some(2));
+        assert_eq!(second_req.after_task_id.as_deref(), Some("task-b"));
+    }
+
+    for (args, label) in [
+        (json!({"after_task_id":"task-b"}), "cursor without size"),
+        (json!({"page_size":0}), "zero page"),
+        (json!({"page_size":129}), "oversized page"),
+        (json!({"page_size":2,"after_task_id":"bad\nid"}), "opaque cursor"),
+    ] {
+        let error = adapter.invoke(request("team_work_list", args)).await.expect_err(label);
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidArguments, "{label}");
+    }
+    assert_eq!(calls.lock().expect("calls").len(), 2);
+
+    *list_response.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![offer("task-a", 1)],
+        next_after_task_id: Some("task-z".into()),
+    };
+    let mismatched = adapter
+        .invoke(request("team_work_list", json!({"page_size":1})))
+        .await
+        .expect_err("mismatched cursor");
+    assert_eq!(mismatched.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    *list_response.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![],
+        next_after_task_id: Some("task-a".into()),
+    };
+    let empty_with_next = adapter
+        .invoke(request("team_work_list", json!({"page_size":1})))
+        .await
+        .expect_err("empty with next");
+    assert_eq!(empty_with_next.code(), PeerMcpErrorCode::InvalidMetadata);
+    *list_response.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![offer("task-a", 1), offer("task-b", 2)],
+        next_after_task_id: Some("task-b".into()),
+    };
+    for args in [json!({"page_size":1}), json!({"page_size":2,"after_task_id":"task-b"})] {
+        let error = adapter
+            .invoke(request("team_work_list", args))
+            .await
+            .expect_err("page bounds ignored");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
+    assert_eq!(calls.lock().expect("calls").len(), 6);
 }
 
 #[tokio::test]
@@ -793,6 +903,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
             role_id: Some("reviewer".into()),
             offer_budget: Some(1),
         }],
+        next_after_task_id: None,
     };
     let invalid = adapter
         .invoke(request("team_work_list", json!({})))

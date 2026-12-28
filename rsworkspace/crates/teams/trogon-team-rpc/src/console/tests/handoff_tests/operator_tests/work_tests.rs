@@ -4,6 +4,7 @@ mod claimed_cancel_tests;
 mod claimed_fixture;
 mod claimed_peer_tests;
 mod claimed_recovery_tests;
+mod discovery_pages_tests;
 mod hybrid_review_tests;
 mod hybrid_tests;
 mod packaged_job_tests;
@@ -56,6 +57,8 @@ fn offer() -> OfferWorkRequest {
 
 fn list() -> ListEligibleWorkRequest {
     ListEligibleWorkRequest {
+        page_size: None,
+        after_task_id: None,
         project_id: setup::project().into(),
         team_id: setup::team().into(),
     }
@@ -63,6 +66,7 @@ fn list() -> ListEligibleWorkRequest {
 
 fn expected_offers(revision: u64) -> ListEligibleWorkResponse {
     ListEligibleWorkResponse {
+        next_after_task_id: None,
         offers: vec![EligibleWork {
             private_request_ready: None,
             task_id: Some("task-1".into()),

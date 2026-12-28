@@ -134,6 +134,17 @@ message GetWorkResponse {
 message ListEligibleWorkRequest {
   trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
   TeamId team_id = 2 [(buf.validate.field).required = true];
+  // Opt in to pages of eligible offers ordered by task ID. Without a size,
+  // return the entire list or fail when more than 128 offers qualify.
+  uint32 page_size = 3 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 128
+  }];
+  // Exclusive lower bound. Requires page_size. Every page rechecks access.
+  string after_task_id = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
 }
 
 // One currently offered role task the caller may attempt to claim.
@@ -150,4 +161,9 @@ message EligibleWork {
 
 message ListEligibleWorkResponse {
   repeated EligibleWork offers = 1;
+  // Last visible task on this page when more eligible offers exist.
+  string next_after_task_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
 }

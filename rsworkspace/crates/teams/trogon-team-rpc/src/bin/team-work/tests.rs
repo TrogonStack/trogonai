@@ -70,6 +70,12 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
     ];
     let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
     assert!(parse(&["list"]).is_ok());
+    assert!(parse(&["list", "--page-size", "1"]).is_ok());
+    assert!(parse(&["list", "--page-size", "128"]).is_ok());
+    assert!(parse(&["list", "--page-size", "0"]).is_err());
+    assert!(parse(&["list", "--page-size", "129"]).is_err());
+    assert!(parse(&["list", "--after-task-id", "task-1"]).is_err());
+    assert!(parse(&["list", "--page-size", "1", "--after-task-id", "task-1"]).is_ok());
     assert!(parse(&["claim-next", "--role", "reviewer", "--max-budget", "3"]).is_ok());
     assert!(parse(&["claim-next", "--role", "reviewer"]).is_err());
     assert!(parse(&["claim-next", "--max-budget", "3"]).is_err());
@@ -182,7 +188,7 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
 }
 
 #[test]
-fn offers_page_prints_only_safe_eligible_offer_metadata() {
+fn offers_page_prints_only_safe_eligible_offer_metadata() -> anyhow::Result<()> {
     let page = offers_page(ListEligibleWorkResponse {
         offers: vec![
             EligibleWork {
@@ -200,7 +206,8 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() {
                 offer_budget: None,
             },
         ],
-    });
+        next_after_task_id: None,
+    })?;
     assert_eq!(page["offers"][0]["task_id"], "task-1");
     assert_eq!(page["offers"][0]["revision"], 2);
     assert_eq!(page["offers"][0]["role_id"], "implementer");
@@ -211,7 +218,55 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() {
     assert!(page["offers"][0].get("holder_id").is_none());
     assert!(page["offers"][0].get("fencing_token").is_none());
     assert!(page["offers"][0].get("correlation_id").is_none());
+    assert!(page.get("next_after_task_id").is_none());
     assert_eq!(page.as_object().map(Map::len), Some(1));
+    Ok(())
+}
+
+#[test]
+fn offers_page_prints_continuation_only_when_cursor_matches_last_offer() -> anyhow::Result<()> {
+    let page = offers_page(ListEligibleWorkResponse {
+        offers: vec![EligibleWork {
+            private_request_ready: None,
+            task_id: Some("task-2".into()),
+            revision: Some(1),
+            role_id: Some("reviewer".into()),
+            offer_budget: Some(10),
+        }],
+        next_after_task_id: Some("task-2".into()),
+    })?;
+    assert_eq!(page["next_after_task_id"], "task-2");
+    assert_eq!(page.as_object().map(Map::len), Some(2));
+
+    for next_after_task_id in [
+        Some("task-1".into()),
+        Some(String::new()),
+        Some(" leading".into()),
+        Some("bad\nid".into()),
+        Some("a".repeat(129)),
+    ] {
+        assert!(
+            offers_page(ListEligibleWorkResponse {
+                offers: vec![EligibleWork {
+                    private_request_ready: None,
+                    task_id: Some("task-2".into()),
+                    revision: Some(1),
+                    role_id: Some("reviewer".into()),
+                    offer_budget: Some(10),
+                }],
+                next_after_task_id,
+            })
+            .is_err()
+        );
+    }
+    assert!(
+        offers_page(ListEligibleWorkResponse {
+            offers: vec![],
+            next_after_task_id: Some("task-2".into()),
+        })
+        .is_err()
+    );
+    Ok(())
 }
 
 #[test]

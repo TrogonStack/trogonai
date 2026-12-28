@@ -133,8 +133,21 @@ pub(crate) const CHANNEL_POST: ModelToolSpec = ModelToolSpec {
 
 pub(crate) const WORK_LIST: ModelToolSpec = ModelToolSpec {
     name: "team_work_list",
-    fields: &[],
-    example: "{}",
+    fields: &[
+        FieldSpec {
+            name: "page_size",
+            required: false,
+            kind: FieldKind::Count,
+            aliases: &["limit"],
+        },
+        FieldSpec {
+            name: "after_task_id",
+            required: false,
+            kind: FieldKind::Text,
+            aliases: &["after", "cursor"],
+        },
+    ],
+    example: r#"{"page_size":32}"#,
 };
 
 pub(crate) const WORK_GET: ModelToolSpec = ModelToolSpec {
