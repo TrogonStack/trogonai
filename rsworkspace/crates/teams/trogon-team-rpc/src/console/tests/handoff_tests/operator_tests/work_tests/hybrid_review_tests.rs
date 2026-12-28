@@ -238,8 +238,28 @@ async fn three_agents_hybrid_review_keeps_private_acp_turns_off_channel() -> Res
     assert_eq!(read.work.result_correlation_id.as_deref(), Some(check_id.as_str()));
     assert_eq!(read.work.result_id, read.work.result_evidence_ref);
     assert_eq!(read.work.holder_id.as_deref(), Some("sage"));
-    host.reconcile(2).await?;
+
+    // Stop before delivering the verification result. The new host must
+    // recover the completed Work and the outstanding private reply separately.
     drop(remy);
+    drop(app);
+    work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    drop(host);
+    service.drain().await?;
+    let replacement = broker.service().await?;
+    let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&replacement).await?;
+    let channels = host.register_channels(&replacement).await?;
+    let work = host.register_work(&replacement).await?;
+    setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
+    let recovered = send(&app, &operator, WORK, "GetWork", &held.task, StatusCode::OK).await?;
+    assert_eq!(GetWorkResponse::decode_from_slice(&recovered)?, read);
+    host.reconcile(0).await?;
+    host.reconcile(1).await?;
     let remy = broker.rpc("remy").await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     let (mut revise, revised) = agent::reviewer(
@@ -287,6 +307,20 @@ async fn three_agents_hybrid_review_keeps_private_acp_turns_off_channel() -> Res
     tokio::time::timeout(Duration::from_secs(115), quinn_worker).await??;
     received.await??;
     host.reconcile(4).await?;
+
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let receipt = quinn
+        .status(&peer::StatusRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+            idempotency_key: send_private.idempotency_key.clone(),
+        })
+        .await?;
+    assert_eq!(receipt.message.message_id.as_deref(), Some(request_id.as_str()));
+    assert_eq!(
+        receipt.status.and_then(|status| status.as_known()),
+        Some(peer::MessageStatus::MESSAGE_STATUS_APPLICATION_ACKNOWLEDGED)
+    );
+    assert!(receipt.queued_until_ms.is_none());
 
     let activity = operator.activity(&setup, &host).await?;
     without_private(&activity.encode_to_vec(), &private);

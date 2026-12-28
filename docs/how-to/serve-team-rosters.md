@@ -1062,9 +1062,24 @@ membership and verifies access ends.
 Other recovery tests replace the host while Remy is offline, after inbox intake
 and after a batch has been prepared. The latter checks that the replacement
 connector receives the same content and the old attachment cannot
-acknowledge it. A separate three-Agent scenario uses scripted RPC
-calls to correlate a private request, a shared channel post, a role
-claim, review evidence and a private reply.
+acknowledge it.
+
+### Verify a three-Agent review across host replacement
+
+Run the same command with `--test_arg=hybrid_review_tests` in place of
+`--test_arg=handoff_tests`. Quinn sends a private assignment to Remy.
+Remy posts a separate public note and asks Sage to verify a specific
+point. Sage completes the Work claim. The test stops the host before
+it can deliver Sage’s private reply.
+
+The replacement host reads the same completed task and retries delivery
+from JetStream. Remy reconnects, processes Sage’s answer and replies to
+Quinn. Check for four acknowledged messages and one shared channel post.
+The post contains no private assignment, verification response or final
+reply. Quinn checks the original request ID separately from the Work
+result. The test supplies the verification question and the order of
+the calls.
+
 The nested review test routes a separate question from Remy to Sage.
 Remy's client reconnects, consumes Sage's answer through the inbox
 and prompts the bound Session before replying to Quinn. The test
