@@ -171,7 +171,20 @@ pub(crate) async fn status<B: ReadPeerMessageStatus>(
         })
         .await
         .map_err(|error| PeerMcpError::Status(Box::new(error)))?;
-    let message = message_metadata(response.message.as_option(), attachment, config)?;
+    metadata_result(status_metadata(response, attachment, config)?)
+}
+
+/// Projects an accepted message receipt or a deferred role-queue receipt.
+///
+/// Queued receipts require a missing message, a positive `queued_until_ms`, no
+/// `request_batch`, a valid `observed_at`, and either
+/// `MESSAGE_STATUS_UNRESOLVED` or `MESSAGE_STATUS_EXPIRED`. Mixed or incomplete
+/// shapes are rejected; accepted message output stays metadata-only.
+fn status_metadata(
+    response: v1::StatusResponse,
+    attachment: &AttachmentRef,
+    config: &ConnectorConfig,
+) -> Result<StatusMetadataProjection, PeerMcpError> {
     let status = response
         .status
         .as_ref()
@@ -180,12 +193,32 @@ pub(crate) async fn status<B: ReadPeerMessageStatus>(
     if status == v1::MessageStatus::MESSAGE_STATUS_UNSPECIFIED {
         return Err(PeerMcpError::InvalidMetadata);
     }
-    let output = StatusMetadataProjection {
-        message,
-        status,
-        observed_at: timestamp_metadata(response.observed_at.as_option())?,
+    let queued_until_ms = match response.queued_until_ms {
+        Some(deadline) if deadline > 0 => Some(deadline),
+        Some(_) => return Err(PeerMcpError::InvalidMetadata),
+        None => None,
     };
-    metadata_result(output)
+    let has_message = response.message.is_set();
+    let has_batch = response.request_batch.is_set();
+    match (has_message, queued_until_ms, has_batch) {
+        (false, Some(queued_until_ms), false) => {
+            match status {
+                v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED | v1::MessageStatus::MESSAGE_STATUS_EXPIRED => {}
+                _ => return Err(PeerMcpError::InvalidMetadata),
+            }
+            Ok(StatusMetadataProjection::Queued {
+                status,
+                queued_until_ms,
+                observed_at: timestamp_metadata(response.observed_at.as_option())?,
+            })
+        }
+        (true, None, _) => Ok(StatusMetadataProjection::Accepted {
+            message: message_metadata(response.message.as_option(), attachment, config)?,
+            status,
+            observed_at: timestamp_metadata(response.observed_at.as_option())?,
+        }),
+        _ => Err(PeerMcpError::InvalidMetadata),
+    }
 }
 
 /// `pending` is the batch this connector last delivered and has not seen acknowledged.

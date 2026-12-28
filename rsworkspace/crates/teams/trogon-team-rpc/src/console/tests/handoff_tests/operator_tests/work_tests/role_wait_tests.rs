@@ -2,7 +2,7 @@ use super::super::super::{denied, receive};
 use super::claimed_fixture::PRIVATE;
 use super::*;
 use anyhow::ensure;
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use std::{process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, time::timeout};
 use trogonai_proto::peers::v1alpha1 as peer;
@@ -68,6 +68,7 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
     let peers = host.register(&service).await?;
     let mut renewals = service.subscribe("peer.v1.quinn.PeerService.Heartbeat").await?;
     let mut sends = service.subscribe("peer.v1.quinn.PeerService.Send").await?;
+    let mut lookups = service.subscribe("peer.v1.quinn.PeerService.Status").await?;
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
     operator.activity(&setup, &host).await?;
@@ -102,12 +103,23 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
         Ok::<_, anyhow::Error>(request_id)
     };
     let advertise = async {
-        // Observe retries spanning a sender heartbeat before advertising readiness.
-        let attempts = if wait_flag == "--queue-for-seconds" { 3 } else { 5 };
-        for _ in 0..attempts {
+        // The private body is sent once after durable admission. Ordinary
+        // selection misses still require another send with the same terms.
+        let durable = wait_flag == "--queue-for-seconds";
+        for _ in 0..if durable { 1 } else { 5 } {
             timeout(Duration::from_secs(5), sends.next())
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("missing role send attempt"))?;
+        }
+        if durable {
+            for _ in 0..2 {
+                let lookup = timeout(Duration::from_secs(5), lookups.next())
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("missing status request"))?;
+                without_private(&lookup.payload);
+                let request = peer::StatusRequest::decode_from_slice(&lookup.payload)?;
+                assert_eq!(request.idempotency_key.as_deref(), Some("role-wait-1"));
+            }
         }
         timeout(Duration::from_secs(2), renewals.next())
             .await?
@@ -122,6 +134,20 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
         Ok::<_, anyhow::Error>(())
     };
     let (request_id, ()) = tokio::try_join!(waiting, advertise)?;
+    if wait_flag == "--queue-for-seconds" {
+        assert!(sends.next().now_or_never().is_none(), "queued body sent more than once");
+    }
+    let mut command = broker
+        .peer_process("quinn")?
+        .ok_or_else(|| anyhow::anyhow!("missing sender"))?;
+    command.args(["status", "--request-id", "role-wait-1"]);
+    let receipt = super::super::packaged_tests::invoke(command, None).await?;
+    without_private(receipt.as_bytes());
+    let receipt: serde_json::Value = serde_json::from_str(&receipt)?;
+    assert_eq!(
+        receipt,
+        serde_json::json!({"status":"accepted", "message_id":request_id})
+    );
     assert_eq!(invoke_send(&broker, "role-wait-1", wait_flag).await?, request_id);
 
     let remy_id = reviewer

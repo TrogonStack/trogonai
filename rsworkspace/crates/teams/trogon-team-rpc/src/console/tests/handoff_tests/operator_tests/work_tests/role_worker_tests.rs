@@ -138,6 +138,16 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
                 attachment_ref: lead.attachment.attachment_ref.clone(),
             })
             .await?;
+        let mut sender = broker
+            .peer_process("quinn")?
+            .ok_or_else(|| anyhow::anyhow!("missing sender"))?;
+        sender.args(["status", "--request-id", "role-worker-1"]);
+        let receipt = super::super::packaged_tests::invoke(sender, None).await?;
+        without_private(receipt.as_bytes());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&receipt)?,
+            serde_json::json!({"status":"queued", "queued_until_ms": pending.queued_until_ms})
+        );
     }
 
     let mut process = broker

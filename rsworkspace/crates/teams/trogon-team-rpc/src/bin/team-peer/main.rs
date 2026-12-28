@@ -1,5 +1,6 @@
 mod constants;
 mod discover;
+mod status;
 mod watch;
 
 use anyhow::{Result, anyhow, ensure};
@@ -148,6 +149,12 @@ enum Operation {
         #[arg(long)]
         max_snapshots: Option<NonZeroU32>,
     },
+    /// Look up an original sender receipt by request ID. Prints JSON status.
+    Status {
+        /// Reuse the original send key. Never a managed-reply prefix.
+        #[arg(long = "request-id", alias = "key", value_parser = status::request_key)]
+        key: IdempotencyKey,
+    },
 }
 
 fn opaque(label: &str, value: impl Into<String>) -> Result<String> {
@@ -201,8 +208,7 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
     else {
         return Ok(None);
     };
-    let key = IdempotencyKey::new(key)?;
-    ensure!(!key.as_str().starts_with("managed-reply-"), "reserved request ID");
+    let key = status::request_key(key)?;
     let text = read_private_body(input)?;
     match (to.as_deref(), role.as_deref(), *budget, require_capability.as_slice()) {
         (Some(to), None, None, []) => {
@@ -253,31 +259,38 @@ fn unconfirmed() -> anyhow::Error {
     anyhow!("assignment unconfirmed, retry with the same request ID")
 }
 
-/// Reuse the same request bytes and key until acceptance, an absolute deadline,
-/// a lost lease, cancellation, or any non-retryable fault.
+/// Retry an explicit selection miss with identical terms. Once the host
+/// confirms durable queuing, poll by key without sending the private body.
 async fn wait_for_role_worker(
     rpc: &PeerRpcClient,
     reference: &AttachmentRef,
     request: &SendRequest,
     wait: Duration,
-) -> Result<SendResponse> {
+) -> Result<trogon_peer::MessageId> {
     let deadline = Instant::now() + wait;
     let queued = request.queue_for_seconds.is_some();
     let backoff = if queued { QUEUE_BACKOFF } else { WORKER_BACKOFF };
     let mut receipt_deadline = None;
     let mut renew_at = Instant::now() + SENDER_HEARTBEAT;
     loop {
-        // A timeout during a write is ambiguous. Never retry it automatically.
-        match timeout_at(deadline, rpc.send(request)).await {
-            Ok(Ok(response)) if !queued_receipt(&response)? => return Ok(response),
-            Ok(Ok(response)) if queued => {
-                if receipt_deadline.is_some() && receipt_deadline != response.queued_until_ms {
-                    return Err(unconfirmed());
+        if let Some(until) = receipt_deadline {
+            let key = request.idempotency_key.as_deref().ok_or_else(unconfirmed)?;
+            match timeout_at(deadline, status::lookup(rpc, reference, key)).await {
+                Ok(Ok(status::Receipt::Message { id, .. })) => return Ok(id),
+                Ok(Ok(status::Receipt::Queued(observed))) if observed == until => {}
+                Ok(Ok(status::Receipt::QueueExpired(observed))) if observed == until => {
+                    return Err(anyhow!("assignment expired before acceptance"));
                 }
-                receipt_deadline = response.queued_until_ms;
+                _ => return Err(unconfirmed()),
             }
-            Ok(Err(error)) if !queued && no_eligible_worker(&error) => {}
-            _ => return Err(unconfirmed()),
+        } else {
+            // A timeout during a write is ambiguous. Never retry it automatically.
+            match timeout_at(deadline, rpc.send(request)).await {
+                Ok(Ok(response)) if !queued_receipt(&response)? => return accepted_id(&response),
+                Ok(Ok(response)) if queued => receipt_deadline = response.queued_until_ms,
+                Ok(Err(error)) if !queued && no_eligible_worker(&error) => {}
+                _ => return Err(unconfirmed()),
+            }
         }
         sleep_until(deadline.min(Instant::now() + backoff)).await;
         if Instant::now() >= deadline {
@@ -320,24 +333,18 @@ async fn send_assignment(
     wait_for_worker_seconds: Option<u64>,
 ) -> Result<()> {
     request.attachment_ref = reference.clone().into();
-    let accepted = match wait_for_worker_seconds.or(request.queue_for_seconds.map(u64::from)) {
-        None => rpc.send(&request).await.map_err(|_| unconfirmed())?,
+    let id = match wait_for_worker_seconds.or(request.queue_for_seconds.map(u64::from)) {
+        None => accepted_id(&rpc.send(&request).await.map_err(|_| unconfirmed())?)?,
         Some(seconds) => wait_for_role_worker(rpc, reference, &request, Duration::from_secs(seconds)).await?,
     };
-    if accepted.queued_until_ms.is_some() {
-        return Err(unconfirmed());
-    }
-    let id = accepted
-        .message
-        .message_id
-        .as_deref()
-        .ok_or_else(|| anyhow!("missing assignment ID"))?;
-    writeln!(
-        std::io::stdout().lock(),
-        "{}",
-        trogon_peer::MessageId::new(id)?.as_str()
-    )?;
+    writeln!(std::io::stdout().lock(), "{}", id.as_str())?;
     Ok(())
+}
+
+fn accepted_id(response: &SendResponse) -> Result<trogon_peer::MessageId> {
+    ensure!(response.queued_until_ms.is_none(), unconfirmed());
+    let id = response.message.message_id.as_deref().ok_or_else(unconfirmed)?;
+    trogon_peer::MessageId::new(id).map_err(|_| unconfirmed())
 }
 
 async fn execute(
@@ -436,6 +443,10 @@ async fn execute(
             max_snapshots,
         } => {
             watch::watch(rpc, reference, page_size, max_snapshots, std::io::stdout().lock()).await?;
+        }
+        Operation::Status { key } => {
+            let document = status::lookup(rpc, reference, key.as_str()).await?.document();
+            writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
         }
     }
     Ok(())

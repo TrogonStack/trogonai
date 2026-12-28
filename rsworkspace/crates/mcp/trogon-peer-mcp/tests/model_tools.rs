@@ -712,6 +712,106 @@ async fn unspecified_or_unknown_message_status_is_not_presented_as_a_known_outco
     }
 }
 
+fn queued_status(status: v1::MessageStatus, queued_until_ms: Option<u64>) -> v1::StatusResponse {
+    v1::StatusResponse {
+        status: Some(status.into()),
+        queued_until_ms,
+        observed_at: backend().status_response.observed_at,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn queued_role_receipts_project_status_deadline_and_observation_only() {
+    let until = 1_700_000_000_000;
+    for (status, label) in [
+        (
+            v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED,
+            "MESSAGE_STATUS_UNRESOLVED",
+        ),
+        (v1::MessageStatus::MESSAGE_STATUS_EXPIRED, "MESSAGE_STATUS_EXPIRED"),
+    ] {
+        let mut backend = backend();
+        backend.status_response = queued_status(status, Some(until));
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        let output = result_json(
+            adapter
+                .invoke(request("peer_status", json!({"idempotency_key":"queued_1"})))
+                .await
+                .expect("queued status"),
+        );
+        assert_eq!(output["status"], label);
+        assert_eq!(output["queued_until_ms"], until);
+        assert_eq!(output["observed_at"], "2026-11-03T12:00:01Z");
+        assert_eq!(output.as_object().map(|row| row.len()), Some(3));
+        assert!(output.get("message_id").is_none());
+        assert_metadata_only(&output);
+    }
+}
+
+#[tokio::test]
+async fn accepted_status_output_omits_queue_deadline_fields() {
+    let backend = backend();
+    let adapter = PeerMcp::new(backend, config()).expect("config");
+    bind(&adapter).await;
+    let status = result_json(
+        adapter
+            .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+            .await
+            .expect("accepted status"),
+    );
+    assert_eq!(status["message_id"], "outgoing_1");
+    assert_eq!(status["status"], "MESSAGE_STATUS_BATCH_PREPARED");
+    assert!(status.get("queued_until_ms").is_none());
+    assert_metadata_only(&status);
+}
+
+#[tokio::test]
+async fn mixed_or_incomplete_queued_status_shapes_are_rejected() {
+    let until = 1_700_000_000_000;
+    for mutation in 0..7 {
+        let mut backend = backend();
+        backend.status_response = match mutation {
+            0 => {
+                // Message and queue deadline together.
+                let mut response = backend.status_response;
+                response.queued_until_ms = Some(until);
+                response
+            }
+            1 => queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(0)),
+            2 => queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, None),
+            3 => queued_status(v1::MessageStatus::MESSAGE_STATUS_ACCEPTED, Some(until)),
+            4 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(until));
+                response.request_batch = v1::PeerBatch {
+                    batch_id: Some("batch_1".into()),
+                    ..Default::default()
+                }
+                .into();
+                response
+            }
+            5 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(until));
+                response.observed_at = Default::default();
+                response
+            }
+            _ => v1::StatusResponse::default(),
+        };
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        assert!(
+            matches!(
+                adapter
+                    .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+                    .await,
+                Err(PeerMcpError::InvalidMetadata)
+            ),
+            "accepted mutation {mutation}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn malformed_service_metadata_has_a_safe_public_jsonrpc_diagnostic() {
     for invalid_encoding in [false, true] {
@@ -1114,6 +1214,13 @@ fn model_tool_descriptions_say_how_to_address_and_receive_peers() {
         send.input_schema["properties"]["recipient_peer_id"]["description"]
             .as_str()
             .is_some_and(|text| text.contains("not a display name"))
+    );
+    let status = ServerHandler::get_tool(&adapter, "peer_status").expect("status tool");
+    assert!(
+        status
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("queued_until_ms"))
     );
     let acknowledge = ServerHandler::get_tool(&adapter, "peer_acknowledge_batch").expect("acknowledge tool");
     assert!(

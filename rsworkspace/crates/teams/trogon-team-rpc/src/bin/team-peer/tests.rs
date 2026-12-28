@@ -502,3 +502,28 @@ fn opaque_inputs_reject_control_or_oversized_values() -> Result<()> {
     assert!(opaque("role", "bad\n").is_err());
     Ok(())
 }
+
+#[test]
+fn status_requires_a_request_id() {
+    let base = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "status",
+    ];
+    let parse = |rest: &[&str]| Options::command().try_get_matches_from(base.iter().chain(rest));
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["--request-id", "checkout-1"]).is_ok());
+    assert!(parse(&["--key", "checkout-1"]).is_ok());
+    assert!(parse(&["--request-id", "managed-reply-parent"]).is_err());
+}

@@ -160,6 +160,23 @@ and collaboration. The host checks the live attachment again before
 sending. The accepted Peer outbox is authoritative if the host stops
 between accepting a message and closing its queue entry.
 
+`PeerService.Status` looks up the sender's original idempotency key.
+The host verifies the live attachment and checks the sender's outbox
+first. Only a confirmed miss permits a queue lookup scoped to the same
+Project, Team, Peer, Agent revision and collaboration. A storage error
+or a denied recipient read cannot fall back to queue history.
+
+| Queue decision | `StatusResponse.status` | Other returned fields |
+| --- | --- | --- |
+| Awaiting a decision, even past the deadline | `MESSAGE_STATUS_UNRESOLVED` | `queued_until_ms`, `observed_at` |
+| Expired before acceptance | `MESSAGE_STATUS_EXPIRED` | `queued_until_ms`, `observed_at` |
+| Accepted in the Peer outbox | Current message delivery status | `message`, `observed_at` |
+
+An expired message with a message ID reached acceptance before expiry.
+An expired queue receipt has no message ID. The MCP `peer_status` tool
+returns only the status, deadline and observation time for queue receipts.
+See [Check an assignment after disconnecting](../how-to/serve-team-rosters.md#check-an-assignment-after-disconnecting).
+
 The tenant stream `PENDING_ROLE_<hex-tenant>` retains sealed references,
 request terms and decisions. The host provisions the matching
 `PENDING_ROLE_SNAPSHOTS_<hex-tenant>` bucket and replays the event stream
