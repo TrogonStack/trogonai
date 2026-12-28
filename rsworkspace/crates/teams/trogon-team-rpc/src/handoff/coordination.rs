@@ -36,6 +36,7 @@ pub(super) struct Coordination {
     pub(super) pending_scheduler: std::sync::Mutex<PendingRoleScheduler>,
     private_offers: Option<trogon_team_nats::PrivateOfferPolicies>,
     limits: Option<trogon_team_nats::WorkLimits>,
+    pub(super) direct_limits: bool,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
@@ -92,6 +93,7 @@ impl Host {
             manages_roles,
             private_offers: None,
             limits: None,
+            direct_limits: false,
             pending,
             // Restart starts with a clean cursor and no terminal hints.
             pending_scheduler: std::sync::Mutex::new(PendingRoleScheduler::default()),
@@ -108,6 +110,16 @@ impl Host {
             value: self.tenant.as_str().into(),
         };
         owner.limits = Some(trogon_team_nats::WorkLimits::open(&js, tenant, self.project.clone()).await?);
+        Ok(self)
+    }
+
+    pub(crate) fn with_direct_limits(mut self) -> Result<Self, Error> {
+        let owner = self
+            .coordination
+            .as_mut()
+            .filter(|owner| owner.limits.is_some())
+            .ok_or(Error::InvalidInput)?;
+        owner.direct_limits = true;
         Ok(self)
     }
 

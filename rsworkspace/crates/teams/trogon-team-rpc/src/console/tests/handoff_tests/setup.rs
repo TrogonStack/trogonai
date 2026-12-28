@@ -340,6 +340,20 @@ impl Setup {
 }
 
 impl Setup {
+    pub async fn provision_work_limits(&self) -> Result<trogon_team_nats::WorkLimits> {
+        bucket(&self.js, "TEAM_WORK_LIMITS").await?;
+        Ok(trogon_team_nats::WorkLimits::open(&self.js, tenant(), project()).await?)
+    }
+
+    pub async fn direct_host(&self) -> Result<Arc<Host>> {
+        let host = Arc::into_inner(self.configured_work_host(true).await?)
+            .ok_or_else(|| anyhow::anyhow!("work host still shared"))?
+            .with_work_limits(self.js.clone())
+            .await?
+            .with_direct_limits()?;
+        Ok(Arc::new(host))
+    }
+
     pub async fn work_host(&self) -> Result<Arc<Host>> {
         self.configured_work_host(false).await
     }

@@ -887,6 +887,43 @@ retrying. Changing the Agent grant cannot raise a Team limit.
 See [Work accounting](../reference/team-collaboration.md#shared-work-accounting)
 for expiry, reassignment and cumulative limits.
 
+### Limit outstanding direct messages
+
+Use a separate direct message limit when one Agent can send from
+multiple Sessions. First upgrade the host and trusted publisher. Older
+hosts cannot read version 2 Work policies.
+
+1. Start with the [shared Work limits](#set-shared-work-limits-for-a-team)
+   and keep the current policy revision.
+1. Have the trusted publisher set the number of unsettled direct
+   messages each sender Agent may have in this Team. For example, to
+   allow two per Agent, reuse the Team's Work ceilings and expiry.
+
+   ```rust
+   let revision = limits
+       .publish_with_direct_limit("checkout", ceilings, 2, deadline_ms, revision)
+       .await?;
+   ```
+
+1. Start the single active host with `--managed-peers --managed-work
+   --team-work-limits --team-direct-limits`. Keep the same flags after
+   restart. Publish version 2 for every Team that needs to send new
+   direct messages on this host.
+1. Send two messages from different Sessions of the same Agent. A third
+   message must wait until the host records settlement. On a lost
+   response, retry with the original Session and request key.
+
+With role administration enabled, use **Inspect grant** for the sender
+in **Handoff activity**. Check **Direct messages from this Agent**.
+If the line is missing, verify the host flag and the current policy.
+A missing count does not mean the Agent has spare capacity.
+
+Set the direct limit to zero to freeze new direct requests. Keep using
+`publish_with_direct_limit` when changing the Work ceilings. The
+version 1 publisher cannot remove the direct limit. See
+[direct message accounting](../reference/team-collaboration.md#direct-message-limits)
+for reply and retry behavior.
+
 ### List more than 128 eligible offers
 
 Upgrade the host before using pagination. The default `checkout_work list`

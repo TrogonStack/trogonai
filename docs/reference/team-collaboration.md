@@ -292,6 +292,7 @@ deadline.
 | `active_claims`, `claim_limit` | Active claims across the Team |
 | `completed_units`, `cumulative_limit` | Add completed and reserved units before comparing with the limit |
 | `outstanding_delegations`, `delegation_limit` | Private role requests from this Agent across its authorized Sessions |
+| `outstanding_direct_messages`, `direct_message_limit` | Unsettled direct sends from this Agent across authorized Sessions. Both fields are absent unless the host can observe and enforce [direct message limits](#direct-message-limits). |
 | `policy_revision`, `expires_at_ms` | The observed Team policy revision and exclusive deadline, independent of the Agent grant |
 
 A zero ceiling blocks new admissions for that resource. Usage can exceed
@@ -303,7 +304,7 @@ request still goes through admission.
 ### Shared Work accounting
 
 With [shared limits](../how-to/serve-team-rosters.md#set-shared-work-limits-for-a-team)
-enabled, the host reads the version 1 policy at
+enabled, the host reads the version 1 or version 2 policy at
 `<hex project>.<hex team>` in `TEAM_WORK_LIMITS`. Each segment is
 lowercase hexadecimal of the UTF-8 ID. The record must match the tenant,
 Project and Team. The exclusive `expires_at` deadline bounds new and
@@ -347,6 +348,33 @@ expiry. A queued request that becomes an accepted message keeps its slot
 until settlement. Direct messages, replies and Work completion use
 separate rules. A failed scan of the retained directory or Project queue
 blocks new delegations.
+
+### Direct message limits
+
+Version 2 of the protected Work policy adds a required
+`direct_messages_per_agent` ceiling. Version 1 has no such field.
+The host applies this ceiling only with `--team-direct-limits`. In that
+mode, a missing, unreadable, expired or version 1 policy blocks new direct
+messages. A disabled direct limit leaves the existing Peer checks in place.
+
+The host counts unsettled named sends across the sender Agent's currently
+authorized Sessions in this Team, including offline Sessions and Sessions
+hidden by the current routing policy. A full allowance returns
+`RESOURCE_EXHAUSTED`. Recording sender settlement releases a slot. A restart
+rebuilds the count from retained outboxes.
+
+Exact retries and canonical managed replies can proceed even when the
+Work policy is unavailable. They still require live Peer authority and
+retained history. The sender Decider handles existing keys and
+checks the original request terms. The canonical `managed-reply-<message-id>`
+response to a prepared message can return even when the sender has no
+slots left. The reply must pass the original parent, recipient, attachment
+and control checks. A custom reply key uses an ordinary direct slot.
+Private role sends use their own delegation allowance.
+
+On a single active host, direct sends share the admission lock with Work
+claims and private role selection through the sender append. A slow claim
+can delay a reply or retry.
 
 ### Private role selection
 
