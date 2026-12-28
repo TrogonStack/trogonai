@@ -251,9 +251,19 @@ caps expiry at the earliest authorization deadline. A competing start
 cannot adopt an existing assignment. A failed binding retires the new
 assignment without replacing the caller's existing binding. Once the owner
 has written an assignment, even a failed start consumes the attempt.
-Use a new attempt and caller for the next launch. Keep the
-handle alive and await `stop()` on shutdown to confirm removal of both
-records. A crash can leave access active until expiry.
+Use a new attempt and caller for the next launch.
+
+Pass a cancellation-safe worker future to `binding.supervise(worker)`.
+When the owner detects withdrawal or expiry, the supervisor drops the
+worker and waits for cleanup. On normal completion it returns the worker's
+result only after both records have been retired. Handle the outer binding
+error separately from any error returned by the worker.
+
+Keep the worker's work inside the future. Dropping a detached task handle
+does not stop its task. Reconcile any in-flight external effects before
+retrying. Dropping the supervisor requests cleanup without confirming it.
+If you manage the worker separately, keep the binding alive and await
+`stop()` on shutdown. A crash can leave access active until expiry.
 
 If a write times out, keep the worker stopped and inspect both protected
 records. Confirm withdrawal before starting a new attempt with a new caller.

@@ -2,6 +2,10 @@
 //! The Session owner holds its own JetStream credentials. Neither the Peer
 //! connector nor the Team host can supply a runtime assignment here.
 
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,6 +27,8 @@ use super::{
 #[must_use = "keep the binding alive until the Session stops"]
 pub struct TeamBinding {
     stop: tokio_util::sync::DropGuard,
+    /// Fires when the owner leaves the live monitor, before revoke/cleanup.
+    ended: CancellationToken,
     task: tokio::task::JoinHandle<Result<(), TeamBindingError>>,
 }
 
@@ -45,6 +51,28 @@ impl TeamBinding {
     /// Observe withdrawal or authority loss without waiting for the owner to stop.
     pub async fn wait(self) -> Result<(), TeamBindingError> {
         self.task.await.map_err(|_| TeamBindingError::Teardown)?
+    }
+
+    /// Poll a cancellation-safe worker until it finishes or the owner detects
+    /// authority loss. The worker is dropped before waiting for teardown.
+    /// A teardown error takes precedence over any worker result.
+    ///
+    /// Dropping this future requests detached cleanup. Neither cancellation
+    /// nor withdrawal can undo external effects or stop detached worker tasks.
+    pub async fn supervise<T>(mut self, worker: impl Future<Output = T>) -> Result<T, TeamBindingError> {
+        // Move the worker into select so it is dropped on exit, even if
+        // revoking the binding subsequently blocks on the broker.
+        let output = tokio::select! {
+            biased;
+            () = self.ended.cancelled() => None,
+            joined = &mut self.task => {
+                joined.map_err(|_| TeamBindingError::Teardown)??;
+                return Err(TeamBindingError::Assignment);
+            }
+            output = worker => Some(output),
+        };
+        self.stop().await?;
+        output.ok_or(TeamBindingError::Assignment)
     }
 }
 
@@ -129,6 +157,8 @@ where
         let routes = self.clone();
         let token = CancellationToken::new();
         let stop = token.clone().drop_guard();
+        let ended = CancellationToken::new();
+        let signal_ended = ended.clone();
         let (started, admitted) = oneshot::channel();
         // Once publication begins, finish the CAS and retain the receipt
         // even if the caller abandons the startup future.
@@ -198,12 +228,14 @@ where
                 };
                 let result = tokio::select! {
                     biased;
-                    () = token.cancelled() => Ok(()),
                     () = lease.withdrawn() => Err(TeamBindingError::Assignment),
                     () = tokio::time::sleep_until(deadline.into()) => Err(TeamBindingError::Assignment),
                     () = tokio::time::sleep(remaining) => Err(TeamBindingError::Assignment),
+                    () = token.cancelled() => Ok(()),
                     outcome = monitor => outcome,
                 };
+                // Wake the supervisor before the first cleanup await.
+                signal_ended.cancel();
                 publisher
                     .revoke_assigned(&receipt)
                     .await
@@ -223,7 +255,7 @@ where
             task.await.map_err(|_| TeamBindingError::Teardown)??;
             return Err(TeamBindingError::Assignment);
         }
-        Ok(TeamBinding { stop, task })
+        Ok(TeamBinding { stop, ended, task })
     }
 }
 
