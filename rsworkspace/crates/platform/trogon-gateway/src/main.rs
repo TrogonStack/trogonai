@@ -786,31 +786,31 @@ async fn wait_for_sources_with_shutdown<E: std::error::Error>(
     let task_count = join_set.len();
     info!(count = task_count, "tasks spawned");
 
-    let mut failed: usize = 0;
+    // The health endpoints answer for the whole process, so a dead source stays invisible to the
+    // orchestrator unless it ends the process.
+    let mut outcome = Ok(());
     while let Some(result) = join_set.join_next().await {
         match result {
             Ok((name, Ok(()))) => info!(source = name, "task stopped"),
             Ok((name, Err(e))) => {
                 error!(source = name, error = %e, "task failed");
-                failed += 1;
+                outcome = Err(e.context(format!("source {name} failed")));
+                break;
             }
             Err(e) => {
                 error!(error = %e, "task panicked");
-                failed += 1;
+                outcome = Err(anyhow::Error::new(e).context("source panicked"));
+                break;
             }
         }
     }
 
-    info!("all tasks stopped, shutting down");
+    info!("shutting down");
     if let Err(e) = shutdown_telemetry() {
         error!(error = %e, "OpenTelemetry shutdown failed");
     }
 
-    if failed == task_count {
-        anyhow::bail!("all {task_count} task(s) failed");
-    }
-
-    Ok(())
+    outcome
 }
 
 async fn refresh_credential_runtime_projection(
