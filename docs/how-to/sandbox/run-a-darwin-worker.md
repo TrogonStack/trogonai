@@ -4,6 +4,32 @@ Run ARM64 Darwin guests on Apple Silicon using Virtualization.framework. The wor
 
 For Darwin guests executed by Wasmtime, follow [Configure a Darwin worker with Wasmtime](./run-a-wasm-darwin-worker.md). That backend uses its own guest startup helper and control transport. Real guest startup and complete SDK/CLI acceptance remain unverified for the Wasmtime backend.
 
+## Optional host account setup
+
+Skip this step if you already have a dedicated worker account. This helper creates one local macOS account for the host worker. It leaves guest accounts, service startup and sudo rules unchanged.
+
+Choose an unused numeric user ID from 400 through 499 under your site's allocation policy. Check for files that still belong to that ID. The example uses 479. Run these commands from a trusted repository checkout with the Xcode command line tools installed.
+
+```sh
+work="$(mktemp -d)"
+swiftc -parse-as-library devops/macos/WorkerAccount.swift -o "$work/worker-account"
+"$work/worker-account" --preview 479
+```
+
+Review the preview. Run the next command only if the name, ID and home are available. Avoid concurrent account changes during setup.
+
+```sh
+sudo "$work/worker-account" --create 479
+id _trogonsandbox
+ls -lde /Users/trogonsandbox
+```
+
+Check that the hidden account belongs to staff and has no admin membership. The helper sets the shell to `/usr/bin/false` and the password field to `*`. Check that the worker owns its home with mode `0700` and no additional access grants.
+
+The helper refuses an existing name, ID or home. If setup fails, inspect the directory record and home before retrying. The helper never deletes them. Keep the worker stopped until you verify both.
+
+Configure your service manager to run the worker as `_trogonsandbox`. Use a private directory under its home for `TROGON_SANDBOX_DARWIN_STATE_DIR`. Keep the worker executable and service configuration under administrator control.
+
 ## Prepare the host and guest
 
 Use an Apple Silicon Mac with virtualization available, a dedicated worker account, a private persistent state directory and operator-approved kernel, initrd and writable root-disk inputs. Obtain guest assets separately from worker executables. The guest must support the selected kernel arguments, VirtIO devices, and the guest agent's dynamic libraries and system calls.
