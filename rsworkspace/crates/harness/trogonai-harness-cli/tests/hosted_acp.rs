@@ -325,7 +325,8 @@ fn hosted_checkpoints_fail_closed() {
             "_libtrogonai/before_model_call" | "_libtrogonai/before_tool_call" => json!({}),
             _ => panic!("unexpected {method}"),
         });
-        assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+        let expected = if before_model { "refusal" } else { "cancelled" };
+        assert_eq!(response["result"]["stopReason"], expected, "{response}");
         assert!(response.get("error").is_none(), "{response}");
         assert_eq!(provider.request_count(), usize::from(!before_model));
     }

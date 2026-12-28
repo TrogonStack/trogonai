@@ -428,7 +428,7 @@ fn a_continuation_spends_the_step_limit_and_needs_its_own_approval() {
             json!({})
         }
     });
-    assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+    assert_eq!(response["result"]["stopReason"], "refusal", "{response}");
     assert_eq!(provider.request_count(), 1, "an unapproved continuation is not sent");
 }
 

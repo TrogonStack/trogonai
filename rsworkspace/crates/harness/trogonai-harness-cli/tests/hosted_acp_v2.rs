@@ -67,6 +67,9 @@ fn hosted_v2_one_session_survives_close_without_authorizing_another_turn() {
     let id = connect(&mut client);
     let session = json!({"sessionId":id});
     let prompt = json!({"sessionId":id,"prompt":[{"type":"text","text":"/compact"}],"idempotencyKey":"key"});
+    let mut blank = prompt.clone();
+    blank["prompt"][0]["text"] = json!(" ");
+    assert_eq!(client.call("session/prompt", blank)["error"]["code"], -32602);
     let accepted = client.call("session/prompt", prompt.clone());
     assert!(accepted["result"]["messageId"].is_string(), "{accepted}");
     let echo = next(&client);
@@ -373,6 +376,21 @@ fn hosted_v2_tool_permissions_bind_the_subject_and_close_cancels_the_wait() {
         }
         assert_eq!(provider.request_count(), 1);
     }
+}
+
+#[test]
+fn hosted_v2_refused_checkpoint_ends_the_accepted_message_without_a_model_call() {
+    let provider = Provider::hosted(vec![]);
+    let home = tempfile::tempdir().expect("empty home");
+    let mut client = launch(&provider, home.path());
+    let id = connect(&mut client);
+    let pending = checkpoint(&mut client, &id);
+    answer(&mut client, &pending, json!({}));
+    let ended = idle(&client);
+    assert_eq!(ended["stopReason"], "refusal", "{ended}");
+    assert!(ended.get("error").is_none());
+    assert_eq!(ended["_meta"]["libtrogonai/hosted"]["calls"], json!([]));
+    assert_eq!(provider.request_count(), 0);
 }
 
 #[test]

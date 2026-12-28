@@ -80,7 +80,7 @@ fn conflicting_message_identity_cannot_authorize_a_request() {
         assert_eq!(method, "_libtrogonai/before_model_call");
         json!({"messages":[{"id":"id","text":"one"},{"id":"id","text":"two"}]})
     });
-    assert_ne!(response["result"]["stopReason"], "end_turn");
+    assert_eq!(response["result"]["stopReason"], "refusal", "{response}");
     assert_eq!(provider.request_count(), 0);
 }
 
@@ -95,6 +95,6 @@ fn missing_after_call_approval_does_not_dispatch_or_retry() {
         "_libtrogonai/after_model_call" => json!({}),
         other => panic!("unexpected {other}"),
     });
-    assert_ne!(response["result"]["stopReason"], "end_turn", "{response}");
+    assert_eq!(response["result"]["stopReason"], "refusal", "{response}");
     assert_eq!(provider.request_count(), 1);
 }

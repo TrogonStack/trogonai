@@ -3253,6 +3253,9 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     let policy = Rc::clone(&handles.session.execution_policy);
     let handler = Rc::clone(handler);
     let lifecycle = handles.lifecycle.clone();
+    if let Some(hosted) = &state.connection.borrow().hosted {
+        hosted.mark_started(operation.clone());
+    }
     let operation_id = operation.as_ref().map(|operation| operation.id.clone());
     let turn_lifecycle = lifecycle.clone();
     let future: Pin<Box<dyn Future<Output = TerminalOutcome>>> = Box::pin(async move {

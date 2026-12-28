@@ -125,6 +125,7 @@ impl HostedRoute {
     /// one HTTP request per approval. Supply an isolated host with no profile and a
     /// dedicated transport. The hosted connection owns its one volatile session
     /// independently of the backend passed to the server loop.
+    /// Pass [`NoSessionBackend`](crate::session_backend::NoSessionBackend) to [`ServerState::serve_async`].
     pub fn server<T>(
         self,
         transport: T,
@@ -415,6 +416,7 @@ pub(crate) struct HostedTurn {
     response_scope: Option<String>,
     result_pictures: Option<pictures::ResultPictures>,
     pub completed: std::sync::atomic::AtomicBool,
+    pub(crate) model_call_refused: std::sync::atomic::AtomicBool,
     protocol_version: ProtocolVersion,
     started: OnceLock<Option<PromptOperation>>,
     pub(crate) accepted_message_id: OnceLock<String>,
@@ -422,6 +424,10 @@ pub(crate) struct HostedTurn {
 }
 
 impl HostedTurn {
+    pub(crate) fn mark_started(&self, operation: Option<PromptOperation>) {
+        let _ = self.started.set(operation);
+    }
+
     pub(crate) fn approve_storage(&self, value: Option<Value>) -> Option<()> {
         if value.is_some() && self.response_scope.is_none() {
             return None;
@@ -430,6 +436,9 @@ impl HostedTurn {
     }
 
     pub(crate) fn tool_restriction(&self, name: &ToolName) -> Option<&'static str> {
+        if self.model_call_refused.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some("The host did not approve this model call.");
+        }
         if self.tool_state.as_ref().is_some_and(|state| state.restricted(name)) {
             return Some("Tool outcome requires reconciliation.");
         }
@@ -506,6 +515,7 @@ impl HostedTurn {
                 approvals: Mutex::default(),
                 corrections: Arc::default(),
                 completed: false.into(),
+                model_call_refused: false.into(),
                 protocol_version: request.protocol_version,
                 started: OnceLock::new(),
                 accepted_message_id: OnceLock::new(),
@@ -574,11 +584,12 @@ pub(crate) fn admit_request<T>(
                     matches!(key.as_str(), "sessionId" | "prompt") || (version_two && key == "idempotencyKey")
                 })
                 && value["prompt"].as_array().is_some_and(|blocks| {
-                    blocks.len() == 1
-                        && blocks[0]["type"] == "text"
-                        && blocks[0]["text"].as_str().is_some_and(|text| !text.trim().is_empty())
+                    blocks.len() == 1 && blocks[0]["type"] == "text" && blocks[0]["text"].is_string()
                 }) =>
         {
+            let Some(started) = hosted.started.get() else {
+                return Ok(None);
+            };
             let session = state.active_session.as_ref().ok_or(invalid)?;
             let settings = session.settings();
             let operation = prompt_operation(
@@ -587,12 +598,10 @@ pub(crate) fn admit_request<T>(
                 &settings.mode,
                 settings.permission_mode,
             )?;
-            if let Err(attempt) = hosted.started.set(operation) {
-                if attempt.is_some() && hosted.started.get() == Some(&attempt) {
-                    return hosted.accepted_message_id.get().cloned().map(Some).ok_or(invalid);
-                }
+            if operation.is_none() || &operation != started {
                 return Err(invalid);
             }
+            return hosted.accepted_message_id.get().cloned().map(Some).ok_or(invalid);
         }
         AcpMethod::SessionCancel if targets_active(state, params) => {}
         AcpMethod::RequestCancel => {}
