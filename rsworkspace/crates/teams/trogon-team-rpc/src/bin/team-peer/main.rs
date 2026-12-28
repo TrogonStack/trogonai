@@ -7,7 +7,7 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
     PeerTenant,
 };
-use trogon_team_rpc::{AcpTurn, authenticated_client, run_attached};
+use trogon_team_rpc::{AcpTurn, authenticated_worker, run_attached};
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, SendRequest};
 use uuid::Uuid;
 
@@ -130,7 +130,7 @@ async fn main() -> Result<()> {
         PeerConnectionId::new(options.connection)?,
         PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
     );
-    let client = authenticated_client().await?;
+    let client = authenticated_worker(&config).await?;
     let rpc = PeerRpcClient::new(
         PeerRequester::new(client.clone(), config),
         grpc_nats_micro::ContentType::Protobuf,

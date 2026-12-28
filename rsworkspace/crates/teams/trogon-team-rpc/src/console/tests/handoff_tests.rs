@@ -115,7 +115,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     );
     let owner = host.clone();
     let scheduler = tokio::spawn(async move { owner.run().await });
-    let (mut turn, agent) = agent::start(broker.service().await?, broker.service().await?).await?;
+    let (mut turn, agent) = agent::start(broker.reviewer().await?, broker.service().await?).await?;
     let worker = trogon_team_rpc::run_attached(
         &remy,
         &current.attachment.attachment_ref,

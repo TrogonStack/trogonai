@@ -47,9 +47,9 @@ impl TurnClient {
 }
 
 fn deny_permission(options: &[agent_client_protocol::v1::schema::PermissionOption]) -> RequestPermissionOutcome {
-    [PermissionOptionKind::RejectOnce]
-        .into_iter()
-        .find_map(|kind| options.iter().find(|option| option.kind == kind))
+    options
+        .iter()
+        .find(|option| option.kind == PermissionOptionKind::RejectOnce)
         .map_or(RequestPermissionOutcome::Cancelled, |option| {
             RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option.option_id.clone()))
         })

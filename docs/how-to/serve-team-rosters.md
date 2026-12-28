@@ -119,8 +119,15 @@ preparation within that process. Keep the host and worker credentials separate.
    `peer.v1.<caller>.PeerService.<method>` and replies under
    `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with
    `PeerPermissions::for_connection`. A running worker also needs its own
-   ACP bridge permissions. Prevent access to other Sessions, Team and Peer
-   histories, authority buckets and encrypted storage.
+   ACP bridge permissions. Dedicate one prefix and its streams to each
+   Session. The worker subscribes to `<prefix>.v1.session.*.client.>`
+   and publishes `agent.prompt` and `agent.cancel` only for its native
+   Session. Grant response-only replies for agent callbacks. Allow stream
+   info, message lookup and pull consumer operations on that prefix's
+   `CLIENT_OPS` and `RESPONSES` streams, plus acknowledgments on
+   `RESPONSES`. The worker uses its own inbox partition for JetStream
+   replies too. Never grant a worker `_INBOX.>`, access to other Sessions,
+   Team or Peer histories, authority buckets or encrypted storage.
 1. Grant the host access to the Peer event stream, snapshots, vault and
    operator decisions, and read access to the Session bindings. Inject
    `TROGONAI_PEER_VAULT_KEY_HEX` from the tenant's secret manager as a random

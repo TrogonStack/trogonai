@@ -15,6 +15,6 @@ mod fault;
 mod server;
 
 pub use acp_turn::AcpTurn;
-pub use connection::authenticated_client;
+pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::run_attached;
 pub use server::{TeamRpcServeError, serve_team_rpc};

@@ -30,8 +30,25 @@ impl Broker {
         for (caller, key) in &agents {
             let principal = PeerPrincipal::new(PeerTenant::new("demo")?, PeerCaller::new(caller)?);
             let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
+            let mut publish = grants.publish_allow().to_vec();
+            let mut subscribe = grants.subscribe_allow().to_vec();
+            if caller == "remy" {
+                publish.push("$JS.API.CONSUMER.CREATE.CHECKOUT_REVIEWER_CLIENT_OPS".to_owned());
+                publish.push("$JS.ACK.CHECKOUT_REVIEWER_RESPONSES.>".to_owned());
+                subscribe.push("checkout_reviewer.v1.session.*.client.>".to_owned());
+                for method in ["prompt", "cancel"] {
+                    publish.push(format!("checkout_reviewer.v1.session.session-remy.agent.{method}"));
+                }
+                for stream in ["CHECKOUT_REVIEWER_CLIENT_OPS", "CHECKOUT_REVIEWER_RESPONSES"] {
+                    publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
+                    publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
+                    for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
+                        publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
+                    }
+                }
+            }
             users.push(json!({"nkey":key.public_key(), "permissions":{
-                "publish":grants.publish_allow(), "subscribe":grants.subscribe_allow()
+                "publish":publish, "subscribe":subscribe
             }}));
         }
         let configuration = format!(
@@ -52,9 +69,21 @@ impl Broker {
             .connect_options(NatsAuth::NKey(seed))
             .await
             .map_err(|_| anyhow::anyhow!("TLS setup failed"))?;
+        let options = if let Some((caller, _)) = self
+            .agents
+            .iter()
+            .find(|(_, agent)| agent.public_key() == key.public_key())
+        {
+            options.custom_inbox_prefix(format!("_INBOX.demo.{caller}.conn"))
+        } else {
+            options
+        };
         let client = options.connect(self.server.address()).await?;
         assert!(client.server_info().tls_required);
         Ok(client)
+    }
+    pub async fn reviewer(&self) -> Result<async_nats::Client> {
+        self.connect(&self.agents[1].1).await
     }
     pub async fn service(&self) -> Result<async_nats::Client> {
         self.connect(&self.service).await
