@@ -781,6 +781,12 @@ recovers the original recipient and message ID. If the queue deadline
 passed without acceptance, use a new request ID for a new attempt.
 Avoid starting a second assignment while the first outcome is uncertain.
 
+Allow extra time after a host restart. The scheduler relearns which
+requests have closed by replaying up to 16 histories every two seconds.
+Accepted and expired requests still count toward the Project limit of
+4,096 keys. Restarting the host does not restore queue capacity. Keep
+the histories intact so retries can recover their original outcome.
+
 ### Authorize private offers in advance
 
 By default a Project administrator offers each accepted assignment.

@@ -1,12 +1,19 @@
 use std::num::NonZeroU32;
 
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_team_nats::{PendingRoleError, PendingRoleKey, PendingRoleRequest, PendingRoleRequests, PendingRoleStatus};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+const PROJECT_LIMIT: usize = 4_096;
+
 fn budget() -> TestResult<NonZeroU32> {
     NonZeroU32::new(1_048_576).ok_or_else(|| "budget".into())
+}
+
+fn enumeration_budget() -> TestResult<NonZeroU32> {
+    NonZeroU32::new(64 * 1024 * 1024).ok_or_else(|| "budget".into())
 }
 
 fn key(project: &str, team: &str, sender: &str, request: &str) -> PendingRoleKey {
@@ -219,5 +226,41 @@ async fn stale_revision_conflicts_after_concurrent_progress() -> TestResult {
         reopened.get(&key).await?.ok_or("missing")?.status,
         PendingRoleStatus::Accepted(ref id) if id == "msg-ok"
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_enumerates_retained_keys_across_server_subject_pages() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let queue = PendingRoleRequests::open(broker.jetstream().await, "tenant", enumeration_budget()?).await?;
+
+    // Each key has a real first event. The queue must inspect every subject
+    // even when JetStream splits the listing across server pages.
+    let expected: Vec<_> = (0..PROJECT_LIMIT)
+        .map(|index| key("shop", "checkout", "peer", &format!("r{index:04}")))
+        .collect();
+    stream::iter(&expected)
+        .map(|target| queue.enqueue(target, request(1_000, 10_000, "claims/original", 10)))
+        .buffer_unordered(16)
+        .try_for_each(|_| async { Ok(()) })
+        .await?;
+    let other = key("noise", "checkout", "peer", "r0000");
+    queue
+        .enqueue(&other, request(1_000, 10_000, "claims/other", 11))
+        .await?;
+    assert!(queue.list("shop", PROJECT_LIMIT).await? == expected);
+    assert!(queue.list("noise", 1).await? == [other]);
+
+    // A late insert that sorts before the old first key must not displace
+    // the last retained key and make the scan appear complete.
+    let late = key("shop", "aaa", "peer", "late");
+    queue.enqueue(&late, request(1_000, 10_000, "claims/late", 12)).await?;
+    assert!(matches!(
+        queue.list("shop", PROJECT_LIMIT).await,
+        Err(PendingRoleError::Overflow)
+    ));
+    let expanded = queue.list("shop", PROJECT_LIMIT + 1).await?;
+    assert!(expanded.first() == Some(&late));
+    assert!(expanded[1..] == expected);
     Ok(())
 }

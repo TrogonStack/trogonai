@@ -1,5 +1,6 @@
 mod automatic;
 mod recipient;
+mod scheduler;
 #[cfg(test)]
 pub(crate) use automatic::automatic_task_id;
 mod roles;
@@ -10,6 +11,7 @@ use super::{Host, job, work};
 use crate::Membership;
 use async_nats::jetstream;
 use buffa::Message;
+use scheduler::PendingRoleScheduler;
 use trogon_decider_runtime::{Headers, PrincipalKind};
 use trogon_peer::TrustedPeerOwner;
 use trogon_session_plan::AgentRevisionHistoryConfig;
@@ -26,6 +28,8 @@ pub(super) struct Coordination {
     // across task streams. Only retained Work events carry reservations.
     pub(super) admission: tokio::sync::Mutex<()>,
     pub(super) pending: trogon_team_nats::PendingRoleRequests,
+    /// Disposable per-process fairness state for pending role reconcile.
+    pub(super) pending_scheduler: std::sync::Mutex<PendingRoleScheduler>,
     private_offers: Option<trogon_team_nats::PrivateOfferPolicies>,
     roles: ManagedRoleAccess,
     manages_roles: bool,
@@ -60,6 +64,8 @@ impl Host {
             manages_roles,
             private_offers: None,
             pending,
+            // Restart starts with a clean cursor and no terminal hints.
+            pending_scheduler: std::sync::Mutex::new(PendingRoleScheduler::default()),
             tasks,
             jobs,
             roster,

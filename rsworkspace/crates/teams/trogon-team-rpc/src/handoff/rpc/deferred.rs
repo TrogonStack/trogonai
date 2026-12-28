@@ -1,9 +1,6 @@
 //! Deferred role requests remain separate from accepted Peer messages. The
 //! authenticated sender must still have a live attachment at dispatch.
-use super::super::{
-    constants::{MESSAGE_LIMIT, PENDING_SCAN_LIMIT},
-    coordination::now_ms,
-};
+use super::super::{constants::PENDING_SCAN_LIMIT, coordination::now_ms};
 use super::{Application, Binding, Code, Directory, Error, Host, ServiceFault, fault, peer, service_fault};
 use trogon_peer::{AttachmentRef, ConnectorId, PeerId, PrivateRoleTarget, SealedContentRef, guard_live_attachment};
 use trogon_peer_service::{ContentBinding, ContentOpen, PeerAccess, PeerOperation};
@@ -150,32 +147,48 @@ impl Host {
         })
     }
 
-    pub(in crate::handoff) async fn reconcile_roles(&self, directory: &Directory, round: usize) -> Result<(), Error> {
+    pub(in crate::handoff) async fn reconcile_roles(&self, directory: &Directory) -> Result<(), Error> {
         let Some(coordination) = &self.coordination else {
             return Ok(());
         };
+        // Always enumerate the authorized Project listing. Overflow stays fail-closed.
         let keys = coordination
             .pending
             .list(&self.project.value, PENDING_SCAN_LIMIT)
             .await
             .map_err(|_| Error::Unavailable)?;
-        if keys.is_empty() {
-            return Ok(());
-        }
+        let selected = coordination
+            .pending_scheduler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .select(&keys);
         let mut result = Ok(());
-        let start = round.wrapping_mul(MESSAGE_LIMIT) % keys.len();
-        for key in keys.iter().cycle().skip(start).take(MESSAGE_LIMIT.min(keys.len())) {
+        for key in selected {
             let _admission = coordination.admission.lock().await;
-            let view = coordination
-                .pending
-                .get(key)
-                .await
-                .map_err(|_| Error::Unavailable)?
-                .ok_or(Error::InvalidHistory)?;
-            if view.status != PendingRoleStatus::Pending {
-                continue;
+            let view = match coordination.pending.get(&key).await {
+                Ok(Some(view)) => view,
+                // Absent, unreadable, and uncertain records stay eligible; never hint them.
+                Ok(None) => {
+                    result = Err(Error::InvalidHistory);
+                    continue;
+                }
+                Err(_) => {
+                    result = Err(Error::Unavailable);
+                    continue;
+                }
+            };
+            match view.status {
+                PendingRoleStatus::Accepted(_) | PendingRoleStatus::Expired => {
+                    coordination
+                        .pending_scheduler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remember_terminal(&key);
+                    continue;
+                }
+                PendingRoleStatus::Pending => {}
             }
-            if let Err(error) = self.dispatch_pending(directory, key, &view).await {
+            if let Err(error) = self.dispatch_pending(directory, &key, &view).await {
                 result = Err(error);
             }
         }

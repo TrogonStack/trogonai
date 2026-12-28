@@ -1,3 +1,5 @@
+mod fairness_tests;
+
 use super::super::super::{denied, receive};
 use super::claimed_fixture::PRIVATE;
 use super::*;
