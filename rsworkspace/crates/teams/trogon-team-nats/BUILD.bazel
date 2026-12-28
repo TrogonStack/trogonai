@@ -1,0 +1,8 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    unit_test_tags = ["requires-network"],
+    integration_tests = {
+        "membership": {"tags": ["requires-network"]},
+    },
+)

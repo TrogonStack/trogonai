@@ -110,11 +110,35 @@ scope change, an invalid revision sequence or an unrecognized membership
 event. Skipping an unknown revocation could incorrectly retain access.
 A projection can help find a team but cannot independently authorize it.
 
-The existing Peer JetStream adapter demonstrates scoped event appends and
-expected-position checks. Its resolver and retention settings belong to
-Peer. Selecting and qualifying a Team database adapter requires independent
-tests for isolation, conflicting writers, outage recovery and restoration
-on a fresh host. The domain contract leaves the engine open.
+`TeamJetStreamStore` uses a protected JetStream event stream per tenant.
+The subject encodes the tenant, Project and Team IDs separately in hex.
+The store checks the retention settings when it opens and again when it
+resolves a history. At capacity it refuses new writes to preserve earlier
+decisions. The service replays the events for `GetTeam` and membership
+edits. It never authorizes a read from the snapshot bucket.
+
+### Serving a roster
+
+The Rust `serve_team_rpc` registration supports a shared NATS account with
+[caller-specific grants](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md). Each client may publish
+only on its own `{tenant}.teams.v1.{kind}.{id}.TeamService.{method}` subjects
+and subscribe only to its own `_INBOX.{tenant}.{kind}.{id}.{connection}.*`.
+The service rejects a mismatched reply address before dispatch. Only trusted
+services may access the underlying histories and role projection.
+
+The host supplies live Project and Agent placement through `TeamHierarchy`.
+`ProjectTeamPolicy` checks the Project and reads the caller's role from the
+tenant's [membership projection](./0120-project-membership-is-an-event-sourced-policy-plane-capability.md)
+on each request. A person with the member or administrator role can read
+the roster. Only an administrator can create a team or edit membership.
+For additions the policy checks current Agent placement and the directory
+checks the Agent's latest lifecycle. The parent recorded at provisioning
+cannot establish current placement after a move.
+
+If a reply is lost, read `GetTeam` before deciding whether to try again.
+Repeating an accepted creation returns `ALREADY_EXISTS`. Repeating an edit
+with an outdated revision returns `ABORTED` when admission still succeeds.
+Never substitute a newer revision automatically.
 
 ## Consequences
 
@@ -122,8 +146,10 @@ A single membership stream serializes concurrent edits to the same team.
 An editor whose change conflicts must reload before submitting a new
 decision. A membership change never requires a new Agent revision.
 
-The first implementation covers membership decisions, event encoding and
-replay. A service still needs to enforce admission, persist the stream,
-bind Sessions to Peers and invalidate access when members leave. The
+The integration tests replace the service against the same database and
+read the same revision from a second authenticated client. They supply a
+test hierarchy. A deployed host still needs a live hierarchy authority,
+broker grants and a fresh-host recovery test. Managed peer admission and
+revocation on delivery remain separate work. The
 [Console preview](../product/agent-teams.md#explore-the-dashboard) uses
-sample data until those paths exist.
+sample data.

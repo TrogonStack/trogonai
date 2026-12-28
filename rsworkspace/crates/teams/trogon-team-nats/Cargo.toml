@@ -1,0 +1,26 @@
+[package]
+name = "trogon-team-nats"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
+trogon-session-plan = { path = "../../session/trogon-session-plan" }
+async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
+hex = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-team = { path = "../trogon-team" }
+trogon-team-service = { path = "../trogon-team-service" }
+trogonai-proto = { workspace = true, features = ["teams-runtime"] }
+
+[dev-dependencies]
+buffa = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+trogon-nats = { path = "../../platform/trogon-nats", features = ["test-support"] }
