@@ -1,7 +1,9 @@
+#[path = "../common/report.rs"]
+mod report;
+
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Map, Value};
-use std::io::Write;
 use std::num::NonZeroU64;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
@@ -477,9 +479,7 @@ async fn main() -> Result<()> {
     let work_rpc = WorkRpcClient::new(client.clone(), config.clone());
     let job_rpc = JobRpcClient::new(client.clone(), config);
     let result = execute(&work_rpc, &job_rpc, &scope, options.operation).await;
-    client.drain().await?;
-    writeln!(std::io::stdout().lock(), "{}", result?)?;
-    Ok(())
+    report::report(result, client.drain().await.map_err(Into::into), std::io::stdout().lock())
 }
 
 #[cfg(test)]
