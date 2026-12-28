@@ -8,6 +8,7 @@
 
 - [Call a service over NATS](how-to/call-a-service.md)
 - [Serve a Connect implementation on NATS](how-to/serve-a-service.md)
+- [Send a stream of requests](how-to/stream-requests.md)
 - [Forward Connect, gRPC and gRPC-Web calls](how-to/forward-http.md)
 - [Run the package tests](how-to/test-the-package.md)
 
@@ -21,4 +22,4 @@
 ## Explanation
 
 - [How an RPC name becomes a NATS subject](explanation/subject-names.md)
-- [When the transport prepares a method](explanation/rpc-lifecycle.md)
+- [How a call reaches a NATS responder](explanation/rpc-lifecycle.md)

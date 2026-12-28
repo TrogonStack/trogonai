@@ -289,11 +289,20 @@ test(
   },
 );
 
-test('registration rejects unsupported methods and colliding routes before subscribing, then frees routes on stop', async (t) => {
+test('registration accepts multi-input methods and rejects colliding routes before subscribing, then frees routes on stop', async (t) => {
   const connection = await startNats(t);
-  await assert.rejects(registerNatsService({ connection }, fixture({ streamingInput: true }), implementation), {
-    code: Code.Unimplemented,
+  const streaming = fixture({ streamingInput: true });
+  const streamingService = await registerNatsService({ connection }, streaming, {
+    async say(requests) {
+      let last = { value: '' };
+      for await (const request of requests) last = request;
+      return last;
+    },
+    async *watch(requests) {
+      for await (const request of requests) yield request;
+    },
   });
+  await streamingService.stop();
   const service = await registerNatsService({ connection }, echo, implementation);
   const other = fixture({ name: 'OtherService', subjects: ['other.say'] });
   await assert.rejects(registerNatsService({ connection }, other, implementation), { code: Code.AlreadyExists });
