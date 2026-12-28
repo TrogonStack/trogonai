@@ -25,7 +25,7 @@ token instead.
 | Work claim | `TEAM_WORK_<hex-tenant>` | `TEAM_WORK_SNAPSHOTS_<hex-tenant>` | 16,384 events per task | Offer, claim, renew, complete and cancel. Fencing token and claim deadline live here. |
 | Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
 | Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
-| Human handoff control | `HANDOFF_CONTROL_<hex-tenant>` | `HANDOFF_CONTROL_SNAPSHOTS_<hex-tenant>` | 4,096 decisions per handoff | Pause, resume and cancel of a pending private delivery, with administrator, reason and handoff revision. Newest-first pages return 20 decisions. |
+| Human handoff control | `HANDOFF_CONTROL_<hex-tenant>` | `HANDOFF_CONTROL_SNAPSHOTS_<hex-tenant>` | 4,096 decisions per handoff | Pause, resume, request review, approve delivery or cancel. Each decision records the administrator, reason and handoff revision. Newest-first pages return 20 decisions. |
 
 Each Team, channel, task, job, Peer and handoff keeps its own subject
 within the tenant stream. Equal IDs in different Project or Team scopes
@@ -76,6 +76,29 @@ Presence never authorizes a send, claim or membership change. A Peer
 receipt records inbox delivery. An ACP turn records Session work.
 Neither completes a Work task or Job step.
 
+## Review a pending delivery
+
+A Project administrator can use `ControlHandoff` before the recipient
+prepares a private message. Each command needs the latest revision, a
+request ID and a reason. The host obtains the actor from the signed
+identity. For a retry, reuse all fields and the same identity.
+
+| Action | Current delivery | Result |
+| --- | --- | --- |
+| `pause` | Accepted or queued | Paused |
+| `resume` | Paused | Return to accepted or queued |
+| `request_review` | Accepted, queued or paused | Awaiting review |
+| `approve_delivery` | Awaiting review | A different Project administrator releases the hold |
+| `cancel` | Accepted, queued, paused or awaiting review | Cancelled permanently |
+
+While the status is `awaiting_review`, ordinary resume cannot release
+the message. The host skips delivery, blocks new private offers, withholds
+preparation and refuses a private claim. Requesting review on a paused
+message replaces that pause. Approval restores the underlying delivery
+stage. Authorization, route checks, expiry and any connector wait still
+apply. Neither administrator receives the message body through review.
+Approval grants no tool permissions and leaves existing Work unchanged.
+
 ## Outage and restore
 
 Replace one Team host against the same JetStream account and vault key.
@@ -87,7 +110,7 @@ boundary.
 | After restore | Expected |
 | --- | --- |
 | Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
-| Pending private deliveries not yet prepared | Paused requests remain paused. Active requests can resume delivery |
+| Pending private deliveries not yet prepared | Pauses and review requests survive replacement. Active requests can resume delivery |
 | Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |

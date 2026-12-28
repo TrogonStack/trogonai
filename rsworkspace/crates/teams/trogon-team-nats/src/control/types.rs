@@ -10,7 +10,7 @@ pub struct ControlCommand {
     /// Caller-stable identity so a retry of the same decision is idempotent.
     /// Console supplies a hyphenated UUID from `crypto.randomUUID()`.
     pub request_id: String,
-    /// One of `pause`, `resume`, or `cancel`.
+    /// One of `pause`, `resume`, `cancel`, `request_review`, or `approve_delivery`.
     pub action: String,
     /// Nonblank human-readable reason recorded with the durable decision.
     pub reason: String,
@@ -21,7 +21,7 @@ pub struct ControlCommand {
 pub struct ControlState {
     /// Monotonic domain revision. Fresh handoffs start at `1`.
     pub revision: u64,
-    /// One of `active`, `paused`, or `cancelled`.
+    /// One of `active`, `paused`, `awaiting_review`, or `cancelled`.
     pub status: String,
 }
 
@@ -30,7 +30,7 @@ pub struct ControlState {
 pub struct ControlDecision {
     /// Domain revision after this decision was applied.
     pub revision: u64,
-    /// One of `pause`, `resume`, or `cancel`.
+    /// One of `pause`, `resume`, `cancel`, `request_review`, or `approve_delivery`.
     pub action: String,
     /// Authenticated actor recorded with the decision.
     pub actor_id: String,

@@ -197,7 +197,7 @@ impl Host {
         let mut entry = entries.pop().ok_or(Error::NotFound)?;
         if !matches!(
             entry.status.as_deref(),
-            Some("accepted" | "queued" | "paused" | "cancelled")
+            Some("accepted" | "queued" | "paused" | "awaiting_review" | "cancelled")
         ) {
             return Err(Error::Conflict);
         }
@@ -220,7 +220,7 @@ impl Host {
             })?;
         entry.revision = Some(state.revision);
         if state.status == "active" {
-            // Resume restores the actual delivery stage rather than inventing an activity status.
+            // Resume and approval restore the actual delivery stage.
             entry = self.entries(team, Some(&id)).await?.pop().ok_or(Error::NotFound)?;
         } else {
             entry.status = Some(state.status);

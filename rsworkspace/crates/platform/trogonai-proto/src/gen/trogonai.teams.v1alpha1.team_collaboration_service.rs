@@ -841,6 +841,7 @@ pub struct HandoffActivity {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub recipient_agent_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// awaiting_review blocks delivery until a different administrator approves.
     /// Acknowledgment records delivery to the application, not task completion.
     ///
     /// Field 4: `status`
@@ -1493,6 +1494,9 @@ pub struct ControlHandoffRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub expected_revision: ::core::option::Option<u64>,
+    /// request_review holds pending delivery. A different administrator can
+    /// approve_delivery. Neither action grants permission to execute tools.
+    ///
     /// Field 5: `action`
     #[serde(rename = "action", skip_serializing_if = "::core::option::Option::is_none")]
     pub action: ::core::option::Option<::buffa::alloc::string::String>,

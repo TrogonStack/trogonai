@@ -289,6 +289,12 @@ first fresh snapshot. Presence alone never authorizes a send.
    and confirm. A paused assignment stays at its position in the inbox.
    Choose **Resume** before continuing. **Cancel** ends pending delivery
    permanently. Once the batch is prepared, these controls are unavailable.
+1. To require a second administrator, choose **Request review** on a
+   pending or paused delivery. Record what needs checking without copying
+   message text. Sign in as a different Project administrator, open
+   **Decision history** and check the request, sender and recipient.
+   Choose **Approve delivery** to release it or **Cancel** to stop it.
+   The requesting administrator can cancel but cannot approve or resume.
 1. Choose **Decision history** on that assignment. Check the action,
    revision, time, administrator ID and reason. Decisions appear newest
    first. Use **Load earlier decisions** to retrieve the next 20 when
@@ -728,7 +734,7 @@ team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
    the pending private request, choose the role `reviewer` and offer the
    task with a budget of 3 or less.
 1. The worker waits for a matching offer at the front of its own inbox.
-   A paused request blocks later messages. Offers for other Sessions and
+   A paused request or one awaiting review blocks later messages. Offers for other Sessions and
    ordinary tasks stay unclaimed by this worker. A host that omits
    `private_request_ready` cannot start an automatic claim.
 1. Refresh the task to verify completion. The result ID identifies the
@@ -743,7 +749,7 @@ The wait limit applies to starting discovery scans. It does not cancel
 an in-flight claim or set a deadline for the model turn. The readiness
 flag is a hint. Before reserving capacity, the host checks that the
 worker still owns the same attachment and the offer still matches the
-active request at the front of its inbox. A pause or cancellation
+active request at the front of its inbox. A pause, review request or cancellation
 between discovery and claim prevents the reservation. The worker checks
 the claim, request ID and lease again before processing a message. An Agent
 with the same role cannot read another Session’s private request.

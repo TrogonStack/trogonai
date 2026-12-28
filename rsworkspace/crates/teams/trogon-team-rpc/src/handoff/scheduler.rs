@@ -97,7 +97,7 @@ impl Host {
                 .await
                 .map_err(|_| Error::Unavailable)?;
             let delivered = match control.status.as_str() {
-                "paused" => continue,
+                "paused" | "awaiting_review" => continue,
                 "cancelled" => app.cancel_pending(owner, member.id(), &id).await.map(|_| ()),
                 // A blocked route suspends delivery. Cancellation above must still
                 // settle the obligation without opening the encrypted message.

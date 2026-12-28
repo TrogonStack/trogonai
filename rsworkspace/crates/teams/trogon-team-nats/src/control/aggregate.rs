@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use trogon_decider_runtime::Evolve;
 
+use super::constants::REQUEST_REVIEW;
 use super::event::ControlEvent;
 use super::types::{ControlCommand, ControlDecision, ControlState};
 use super::{ControlError, action};
@@ -27,6 +28,13 @@ impl Default for ControlAggregate {
 }
 
 impl ControlAggregate {
+    pub(super) fn review_requester(&self) -> Option<&str> {
+        self.history
+            .last()
+            .filter(|item| item.action == REQUEST_REVIEW)
+            .map(|item| item.actor_id.as_str())
+    }
+
     pub(crate) fn view(&self) -> ControlState {
         ControlState {
             revision: self.revision,
@@ -46,6 +54,9 @@ impl Evolve<ControlEvent> for ControlAggregate {
         if action::next_status(&self.status, &event.action)? != event.status || event.at_unix_ms == 0 {
             return Err(ControlError::Invalid);
         }
+        // Replay rejects a same-actor approval the same way decide refuses to write one.
+        action::require_distinct_approver(&event.action, &event.actor, self.review_requester())
+            .map_err(|_| ControlError::Invalid)?;
         let command = ControlCommand {
             expected_revision: self.revision,
             request_id: event.request_id.clone(),

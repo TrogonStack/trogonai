@@ -1,0 +1,101 @@
+use trogon_decider_runtime::Evolve;
+
+use super::ControlError;
+use super::action::{next_status, require_action, require_distinct_approver};
+use super::aggregate::ControlAggregate;
+use super::constants::{
+    ACTIVE, APPROVE_DELIVERY, AWAITING_REVIEW, CANCEL, CANCELLED, PAUSE, PAUSED, REQUEST_REVIEW, RESUME,
+};
+use super::event::ControlEvent;
+
+fn event(revision: u64, status: &str, action: &str, actor: &str, request: &str) -> ControlEvent {
+    ControlEvent {
+        revision,
+        status: status.into(),
+        action: action.into(),
+        actor: actor.into(),
+        reason: "operator review".into(),
+        request_id: request.into(),
+        at_unix_ms: 1,
+    }
+}
+
+#[test]
+fn review_actions_and_statuses_are_admitted() {
+    assert_eq!(require_action(REQUEST_REVIEW), Ok(REQUEST_REVIEW));
+    assert_eq!(require_action(APPROVE_DELIVERY), Ok(APPROVE_DELIVERY));
+    assert_eq!(next_status(ACTIVE, REQUEST_REVIEW), Ok(AWAITING_REVIEW));
+    assert_eq!(next_status(PAUSED, REQUEST_REVIEW), Ok(AWAITING_REVIEW));
+    assert_eq!(next_status(AWAITING_REVIEW, APPROVE_DELIVERY), Ok(ACTIVE));
+    assert_eq!(next_status(AWAITING_REVIEW, CANCEL), Ok(CANCELLED));
+    assert_eq!(next_status(AWAITING_REVIEW, PAUSE), Err(ControlError::Invalid));
+    assert_eq!(next_status(AWAITING_REVIEW, RESUME), Err(ControlError::Invalid));
+    assert_eq!(next_status(ACTIVE, APPROVE_DELIVERY), Err(ControlError::Invalid));
+    assert_eq!(
+        require_distinct_approver(APPROVE_DELIVERY, "admin", Some("admin")),
+        Err(ControlError::Conflict)
+    );
+    assert_eq!(
+        require_distinct_approver(APPROVE_DELIVERY, "reviewer", Some("admin")),
+        Ok(())
+    );
+    assert_eq!(
+        require_distinct_approver(APPROVE_DELIVERY, "reviewer", None),
+        Err(ControlError::Invalid)
+    );
+    assert_eq!(
+        require_distinct_approver(REQUEST_REVIEW, "admin", Some("admin")),
+        Ok(())
+    );
+}
+
+#[test]
+fn replay_requires_a_second_administrator_and_records_both_actors() -> Result<(), ControlError> {
+    let requested = event(2, AWAITING_REVIEW, REQUEST_REVIEW, "admin", "req-1");
+    let state = ControlAggregate::default().evolve(&requested)?;
+    assert_eq!(state.status, AWAITING_REVIEW);
+    assert_eq!(state.review_requester(), Some("admin"));
+    assert_eq!(state.history.len(), 1);
+
+    let same_actor = event(3, ACTIVE, APPROVE_DELIVERY, "admin", "req-2");
+    assert_eq!(state.clone().evolve(&same_actor), Err(ControlError::Invalid));
+    assert!(!state.decisions.contains_key("req-2"));
+
+    let approved = event(3, ACTIVE, APPROVE_DELIVERY, "reviewer", "req-2");
+    let state = state.evolve(&approved)?;
+    assert_eq!(state.status, ACTIVE);
+    assert_eq!(state.revision, 3);
+    assert_eq!(
+        state
+            .history
+            .iter()
+            .map(|decision| (decision.action.as_str(), decision.actor_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(REQUEST_REVIEW, "admin"), (APPROVE_DELIVERY, "reviewer")]
+    );
+    Ok(())
+}
+
+#[test]
+fn replay_rejects_pause_or_resume_while_awaiting_review_but_allows_cancel() -> Result<(), ControlError> {
+    let paused = event(2, PAUSED, PAUSE, "admin", "pause-1");
+    let requested = event(3, AWAITING_REVIEW, REQUEST_REVIEW, "admin", "req-1");
+    let state = ControlAggregate::default()
+        .evolve(&paused)
+        .and_then(|state| state.evolve(&requested))?;
+
+    assert_eq!(
+        state.clone().evolve(&event(4, ACTIVE, RESUME, "admin", "resume-1")),
+        Err(ControlError::Invalid)
+    );
+    assert_eq!(
+        state.clone().evolve(&event(4, PAUSED, PAUSE, "admin", "pause-2")),
+        Err(ControlError::Invalid)
+    );
+
+    let cancelled = event(4, CANCELLED, CANCEL, "admin", "cancel-1");
+    let state = state.evolve(&cancelled)?;
+    assert_eq!(state.status, CANCELLED);
+    assert_eq!(state.revision, 4);
+    Ok(())
+}

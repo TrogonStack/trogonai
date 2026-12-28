@@ -1,4 +1,5 @@
 mod channel_tests;
+mod delivery_review_tests;
 mod group_tests;
 mod host_process_tests;
 mod outage_tests;
@@ -11,7 +12,7 @@ mod supervised_tests;
 use route_tests::enable_supervisor;
 mod work_tests;
 
-use super::super::{router, viewer};
+use super::super::{router, viewer, viewers};
 use super::{Broker, Setup, assignment, enrollment, setup};
 use crate::console::constants::{ACTIVITY, CONTROL, HISTORY};
 use crate::handoff::Host;
@@ -66,6 +67,19 @@ pub(super) struct Operator {
 impl Operator {
     pub(super) async fn new() -> Result<Self> {
         let (proxy, headers) = viewer(ORIGIN)?;
+        Self::from_proxy(proxy, headers).await
+    }
+
+    /// Two distinct Project-admin subjects that share one TrustedProxy JWKS.
+    pub(super) async fn pair() -> Result<(Self, Self)> {
+        let (proxy, [requester, approver]) = viewers(ORIGIN, ["viewer", "approver"])?;
+        let requester = Self::from_proxy(proxy.clone(), requester).await?;
+        let approver = Self::from_proxy(proxy, approver).await?;
+        assert_ne!(requester.key, approver.key);
+        Ok((requester, approver))
+    }
+
+    async fn from_proxy(proxy: TrustedProxy, headers: HeaderMap) -> Result<Self> {
         let actor = proxy
             .authenticate(&headers)
             .await?

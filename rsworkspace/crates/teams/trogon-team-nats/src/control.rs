@@ -17,6 +17,9 @@ mod stream_id;
 mod subjects;
 mod types;
 
+#[cfg(test)]
+mod tests;
+
 pub use controls::HandoffControls;
 pub use error::ControlError;
 pub use types::{ControlCommand, ControlDecision, ControlHistoryPage, ControlState};

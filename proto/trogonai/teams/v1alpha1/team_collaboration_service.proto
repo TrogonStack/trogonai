@@ -64,6 +64,7 @@ message HandoffActivity {
   string handoff_id = 1;
   string sender_agent_id = 2;
   string recipient_agent_id = 3;
+  // awaiting_review blocks delivery until a different administrator approves.
   // Acknowledgment records delivery to the application, not task completion.
   string status = 4;
   string reply_to = 5;
@@ -102,10 +103,14 @@ message ControlHandoffRequest {
   TeamId team_id = 2 [(buf.validate.field).required = true];
   string handoff_id = 3 [(buf.validate.field).string.min_len = 1];
   uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // request_review holds pending delivery. A different administrator can
+  // approve_delivery. Neither action grants permission to execute tools.
   string action = 5 [(buf.validate.field).string = {
     in: [
       "pause",
       "resume",
+      "request_review",
+      "approve_delivery",
       "cancel"
     ]
   }];
