@@ -1213,7 +1213,10 @@ export class Client {
         data,
       };
       const { data: { promise } } = await this.network.send<PromiseCreateData, { promise: DurablePromise }>(createEnv);
-      if (promise.state === "pending" && !this.activeLocalRuns.has(promise.id)) {
+      const requiredVersion = promise.tags["workflow:fn-version"];
+      const serves = requiredVersion === undefined ||
+        (promise.tags["workflow:fn"] === name && requiredVersion === version);
+      if (promise.state === "pending" && serves && !this.activeLocalRuns.has(promise.id)) {
         this.activeLocalRuns.add(promise.id);
         void (async () => {
           try {
@@ -1268,7 +1271,7 @@ export class Client {
 
     const promiseId = promise.id;
     const { Context } = await import("./context.js");
-    const { runCoroutine } = await import("./coroutine.js");
+    const { runCoroutineWithRegistration } = await import("./coroutine.js");
     const contextFor = (retryAttempt: number): Context => new Context({
       corrId: promiseId,
       attempt: retryAttempt,
@@ -1328,10 +1331,10 @@ export class Client {
         }
         const ctx = contextFor(retryAttempt);
         const gen = (fn as (ctx: unknown, ...args: unknown[]) => Generator<unknown, unknown, unknown>)(ctx, ...inputArgs);
-        let result: Awaited<ReturnType<typeof runCoroutine>>;
+        let result: Awaited<ReturnType<typeof runCoroutineWithRegistration>>;
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- dynamic import
-          result = await runCoroutine(promiseId, gen as any, {
+          result = await runCoroutineWithRegistration(promiseId, gen as any, {
             network: this.network,
             codec: this.codec,
             pid: this.pid,
@@ -1340,7 +1343,7 @@ export class Client {
             registry: this.registry,
             preload: [],
             trace: this.trace,
-          });
+          }, registered);
         } catch (err) {
           if (err instanceof ValueDecodeError) {
             state = "rejected";
