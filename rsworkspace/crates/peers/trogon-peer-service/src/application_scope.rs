@@ -99,12 +99,12 @@ where
     where
         Cmd: Decider<StreamId = PeerId, State = PeerState, Event = proto::PeerEvent, DecideError = MessageError> + Sync,
         P: CommandAuthorizer<Cmd>,
-        Build: FnMut(DateTime<Utc>) -> Cmd,
+        Build: FnMut(DateTime<Utc>) -> ApplicationResult<Cmd, S>,
     {
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         let mut validated_position = None;
         loop {
-            let command = build(authorized_at);
+            let command = build(authorized_at)?;
             let principal = self.principal(owner)?;
             self.policy
                 .authorize_execution(Some(&principal), &command)
@@ -117,7 +117,7 @@ where
                         .1
                 }
             };
-            let command = build(self.clock.now());
+            let command = build(self.clock.now())?;
             let result = CommandExecution::new(&self.store, &command)
                 .with_expected_revision(position)
                 .with_principal(principal)

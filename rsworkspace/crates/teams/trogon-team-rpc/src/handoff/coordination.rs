@@ -22,6 +22,7 @@ pub(super) struct Coordination {
     // One active host owns this tenant. Serialize increases and extensions
     // across task streams. Only retained Work events carry reservations.
     pub(super) admission: tokio::sync::Mutex<()>,
+    pub(super) pending: trogon_team_nats::PendingRoleRequests,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
@@ -47,11 +48,13 @@ impl Host {
         let jobs = WorkflowApi::new(
             WorkflowJetStreamStore::open(js.clone(), &WorkflowStoreConfig::new(tenant.clone(), capacity)?).await?,
         );
+        let pending = trogon_team_nats::PendingRoleRequests::open(js.clone(), &tenant.value, capacity).await?;
         let roster = TeamJetStreamStore::open(js, &TeamStoreConfig::new(tenant, capacity)?).await?;
         self.coordination = Some(Coordination {
             admission: tokio::sync::Mutex::new(()),
             roles,
             manages_roles,
+            pending,
             tasks,
             jobs,
             roster,
@@ -74,7 +77,7 @@ fn audit(kind: PrincipalKind, id: &str) -> Result<Headers, Error> {
     Headers::from_entries([("actor-kind", kind.as_str()), ("actor-id", id)]).map_err(|_| Error::Denied)
 }
 
-fn now_ms() -> Result<u64, Error> {
+pub(super) fn now_ms() -> Result<u64, Error> {
     chrono::Utc::now()
         .timestamp_millis()
         .try_into()

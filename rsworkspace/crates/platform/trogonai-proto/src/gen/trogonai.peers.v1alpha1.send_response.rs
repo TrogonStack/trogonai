@@ -14,10 +14,24 @@ pub struct SendResponse {
         MessageMetadata,
         ::buffa::Inline<MessageMetadata>,
     >,
+    /// Only while deferred. Mutually exclusive with message; never proof of
+    /// message acceptance.
+    ///
+    /// Field 2: `queued_until_ms`
+    #[serde(
+        rename = "queuedUntilMs",
+        alias = "queued_until_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub queued_until_ms: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for SendResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("SendResponse").field("message", &self.message).finish()
+        f.debug_struct("SendResponse")
+            .field("message", &self.message)
+            .field("queued_until_ms", &self.queued_until_ms)
+            .finish()
     }
 }
 impl SendResponse {
@@ -26,6 +40,15 @@ impl SendResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.peers.v1alpha1.SendResponse";
+}
+impl SendResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::queued_until_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_queued_until_ms(mut self, value: u64) -> Self {
+        self.queued_until_ms = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(SendResponse);
 impl ::buffa::MessageName for SendResponse {
@@ -55,6 +78,9 @@ impl ::buffa::Message for SendResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.queued_until_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -71,6 +97,9 @@ impl ::buffa::Message for SendResponse {
                 buf,
             );
             self.message.write_to(__cache, buf);
+        }
+        if let Some(v) = self.queued_until_ms {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
         }
     }
     fn merge_field(
@@ -95,6 +124,15 @@ impl ::buffa::Message for SendResponse {
                     ctx,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.queued_until_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -103,6 +141,7 @@ impl ::buffa::Message for SendResponse {
     }
     fn clear(&mut self) {
         self.message = ::buffa::MessageField::none();
+        self.queued_until_ms = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SendResponse {

@@ -8,7 +8,12 @@ impl Host {
         request: peer::SendRequest,
     ) -> Result<peer::SendResponse, ServiceFault> {
         let invalid = || service_fault(Code::INVALID_ARGUMENT, "invalid private assignment");
-        if request.recipient_peer_id.is_some() || request.reply_to_message_id.is_some() {
+        if request
+            .queue_for_seconds
+            .is_some_and(|seconds| !(1..=300).contains(&seconds))
+            || request.recipient_peer_id.is_some()
+            || request.reply_to_message_id.is_some()
+        {
             return Err(invalid());
         }
         let target = PrivateRoleTarget::try_from(request.private_role.as_option().ok_or_else(invalid)?.clone())
@@ -39,6 +44,19 @@ impl Host {
             .ok_or_else(|| fault(Error::Denied))?;
         let state = member.history.state();
         guard_live_attachment(state, owner, &attachment, chrono::Utc::now()).map_err(|_| fault(Error::Denied))?;
+        let queue_key = super::deferred::queue_key(self, &sender, key.as_str());
+        let queued = coordination
+            .pending
+            .get(&queue_key)
+            .await
+            .map_err(|_| fault(Error::Unavailable))?;
+        if let Some(view) = &queued
+            && (view.request.expires_at_ms.checked_sub(view.request.created_at_ms)
+                != request.queue_for_seconds.map(|s| u64::from(s) * 1000)
+                || !super::deferred::matches_sender(&view.request, &sender))
+        {
+            return Err(service_fault(Code::ABORTED, "assignment key conflict"));
+        }
         if let Some(accepted) = state
             .outbox
             .iter()
@@ -60,20 +78,38 @@ impl Host {
             return application.send_to_role(owner, request, recipient).await;
         }
 
-        let selected = self
-            .select_private_recipient(&sender, &directory, &target)
-            .await
-            .map_err(|error| match error {
-                // Only a fresh, authorized selection with no match may
-                // invite another attempt. Do not disclose candidate details.
-                Error::NotFound => service_fault(Code::NOT_FOUND, "no eligible worker"),
-                other => fault(other),
-            })?;
+        let selected = if queued.is_some() {
+            None
+        } else {
+            match self.select_private_recipient(&sender, &directory, &target).await {
+                Ok(selection) => Some(selection),
+                Err(Error::NotFound) if request.queue_for_seconds.is_some() => None,
+                Err(Error::NotFound) => return Err(service_fault(Code::NOT_FOUND, "no eligible worker")),
+                Err(other) => return Err(fault(other)),
+            }
+        };
         let _gate = self.preparation.write().await;
         let (current, fresh, application) = self.permit(owner).await?;
         if current != sender {
             return Err(fault(Error::Denied));
         }
+        let Some(selected) = selected else {
+            let member = fresh
+                .target(&queue_key.sender_peer_id)
+                .ok_or_else(|| fault(Error::Denied))?;
+            let state = member.history.state();
+            guard_live_attachment(state, owner, &attachment, chrono::Utc::now()).map_err(|_| fault(Error::Denied))?;
+            if state
+                .outbox
+                .iter()
+                .any(|entry| entry.idempotency_key.as_deref() == Some(key.as_str()))
+            {
+                return Err(service_fault(Code::ABORTED, "assignment key conflict"));
+            }
+            return self
+                .defer_role(&sender, &application, &queue_key, &request, &target, queued)
+                .await;
+        };
         selected.recheck(coordination, &fresh, &target).await.map_err(fault)?;
         application.send_to_role(owner, request, selected.id).await
     }

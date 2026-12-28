@@ -1,3 +1,4 @@
+mod deferred;
 mod prepare;
 mod role_send;
 mod status;
@@ -161,6 +162,24 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         }
         let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
+        if request.queue_for_seconds.is_some() {
+            return Err(service_fault(Code::INVALID_ARGUMENT, "queue requires a role"));
+        }
+        if let (Some(coordination), Some(id)) = (&self.coordination, request.idempotency_key.as_deref())
+            && !id.starts_with("managed-reply-")
+        {
+            trogon_peer::IdempotencyKey::new(id)
+                .map_err(|_| service_fault(Code::INVALID_ARGUMENT, "invalid request key"))?;
+            if coordination
+                .pending
+                .get(&deferred::queue_key(self, &binding, id))
+                .await
+                .map_err(|_| fault(Error::Unavailable))?
+                .is_some()
+            {
+                return Err(service_fault(Code::ABORTED, "assignment key conflict"));
+            }
+        }
         if let Some(id) = request
             .idempotency_key
             .as_deref()

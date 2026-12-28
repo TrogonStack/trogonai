@@ -17,4 +17,7 @@ message SendRequest {
   string reply_to_message_id = 5;
   // Managed private assignments only. Omit recipient_peer_id and reply_to_message_id.
   PrivateRoleTarget private_role = 6;
+  // Managed private_role only. 1..300; queues encrypted content for a matching
+  // worker. Never on direct or reply.
+  uint32 queue_for_seconds = 7;
 }

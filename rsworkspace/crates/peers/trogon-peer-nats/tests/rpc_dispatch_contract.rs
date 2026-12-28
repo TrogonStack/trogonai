@@ -215,6 +215,7 @@ fn roster_response() -> proto::RosterResponse {
 
 fn send_response() -> proto::SendResponse {
     proto::SendResponse {
+        queued_until_ms: None,
         message: metadata("accepted_send_key", 0x11, 0xa1),
     }
 }

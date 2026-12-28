@@ -28,7 +28,8 @@ use trogonai_proto::teams::{GetWorkRequest, ProjectId, TeamId};
 use uuid::Uuid;
 
 use constants::{
-    MAX_OPAQUE_BYTES, MAX_REQUIRED_CAPABILITIES, MAX_WAIT_SECONDS, NO_ELIGIBLE_WORKER, SENDER_HEARTBEAT, WORKER_BACKOFF,
+    MAX_OPAQUE_BYTES, MAX_REQUIRED_CAPABILITIES, MAX_WAIT_SECONDS, NO_ELIGIBLE_WORKER, QUEUE_BACKOFF, SENDER_HEARTBEAT,
+    WORKER_BACKOFF,
 };
 
 /// Connect a managed Agent to its existing ACP Session and process private assignments.
@@ -61,7 +62,7 @@ enum Operation {
     #[command(group(ArgGroup::new("address").required(true).args(["to", "role"])))]
     Send {
         /// Direct peer recipient. Exclusive with `--role`.
-        #[arg(long, conflicts_with_all = ["role", "budget", "require_capability", "wait_for_worker_seconds"])]
+        #[arg(long, conflicts_with_all = ["role", "budget", "require_capability", "wait_for_worker_seconds", "queue_for_seconds"])]
         to: Option<String>,
         /// Private role target. Exclusive with `--to`; requires `--budget`.
         #[arg(long, requires = "budget", conflicts_with = "to")]
@@ -79,10 +80,18 @@ enum Operation {
         #[arg(
             long = "wait-for-worker-seconds",
             requires = "role",
-            conflicts_with = "to",
+            conflicts_with_all = ["to", "queue_for_seconds"],
             value_parser = clap::value_parser!(u64).range(1..=MAX_WAIT_SECONDS)
         )]
         wait_for_worker_seconds: Option<u64>,
+        /// Queue the encrypted role request until a worker accepts or the deadline passes.
+        #[arg(
+            long = "queue-for-seconds",
+            requires = "role",
+            conflicts_with_all = ["to", "wait_for_worker_seconds"],
+            value_parser = clap::value_parser!(u32).range(1..=300)
+        )]
+        queue_for_seconds: Option<u32>,
     },
     /// Deliver assignments and correlated replies to this dedicated ACP Session.
     Run {
@@ -187,6 +196,7 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
         require_capability,
         key,
         wait_for_worker_seconds: _,
+        queue_for_seconds,
     } = operation
     else {
         return Ok(None);
@@ -216,6 +226,7 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
                     required_capabilities,
                 }
                 .into(),
+                queue_for_seconds: *queue_for_seconds,
                 ..Default::default()
             }))
         }
@@ -251,25 +262,54 @@ async fn wait_for_role_worker(
     wait: Duration,
 ) -> Result<SendResponse> {
     let deadline = Instant::now() + wait;
+    let queued = request.queue_for_seconds.is_some();
+    let backoff = if queued { QUEUE_BACKOFF } else { WORKER_BACKOFF };
+    let mut receipt_deadline = None;
     let mut renew_at = Instant::now() + SENDER_HEARTBEAT;
     loop {
         // A timeout during a write is ambiguous. Never retry it automatically.
         match timeout_at(deadline, rpc.send(request)).await {
-            Ok(Ok(accepted)) => return Ok(accepted),
-            Ok(Err(error)) if no_eligible_worker(&error) => {}
+            Ok(Ok(response)) if !queued_receipt(&response)? => return Ok(response),
+            Ok(Ok(response)) if queued => {
+                if receipt_deadline.is_some() && receipt_deadline != response.queued_until_ms {
+                    return Err(unconfirmed());
+                }
+                receipt_deadline = response.queued_until_ms;
+            }
+            Ok(Err(error)) if !queued && no_eligible_worker(&error) => {}
             _ => return Err(unconfirmed()),
         }
-        sleep_until(deadline.min(Instant::now() + WORKER_BACKOFF)).await;
+        sleep_until(deadline.min(Instant::now() + backoff)).await;
         if Instant::now() >= deadline {
-            return Err(anyhow!(NO_ELIGIBLE_WORKER));
+            return Err(if queued {
+                unconfirmed()
+            } else {
+                anyhow!(NO_ELIGIBLE_WORKER)
+            });
         }
         // Heartbeats and sends append to the same Peer. Serialize them.
         if Instant::now() >= renew_at {
             timeout_at(deadline, watch::heartbeat(rpc, reference))
                 .await
-                .map_err(|_| anyhow!(NO_ELIGIBLE_WORKER))??;
+                .map_err(|_| unconfirmed())??;
             renew_at = Instant::now() + SENDER_HEARTBEAT;
         }
+    }
+}
+
+/// True only for a durable queue receipt: no accepted message and a positive
+/// `queued_until_ms`. Both fields together, neither field, or a non-positive
+/// deadline are rejected and must not be retried as success.
+fn queued_receipt(response: &SendResponse) -> Result<bool> {
+    let queued = match response.queued_until_ms {
+        Some(deadline) if deadline > 0 => true,
+        Some(_) => return Err(unconfirmed()),
+        None => false,
+    };
+    match (response.message.is_set(), queued) {
+        (false, true) => Ok(true),
+        (true, false) => Ok(false),
+        _ => Err(unconfirmed()),
     }
 }
 
@@ -280,10 +320,13 @@ async fn send_assignment(
     wait_for_worker_seconds: Option<u64>,
 ) -> Result<()> {
     request.attachment_ref = reference.clone().into();
-    let accepted = match wait_for_worker_seconds {
+    let accepted = match wait_for_worker_seconds.or(request.queue_for_seconds.map(u64::from)) {
         None => rpc.send(&request).await.map_err(|_| unconfirmed())?,
         Some(seconds) => wait_for_role_worker(rpc, reference, &request, Duration::from_secs(seconds)).await?,
     };
+    if accepted.queued_until_ms.is_some() {
+        return Err(unconfirmed());
+    }
     let id = accepted
         .message
         .message_id

@@ -27,7 +27,12 @@ where
         self.authorize(owner, reference.peer_id(), PeerOperation::Acknowledge)?;
         let batch = match self
             .execute_message_with_builder(owner, self.clock.now(), |now| {
-                AcknowledgeBatch::new(owner.clone(), reference.clone(), batch_id.clone(), now)
+                Ok(AcknowledgeBatch::new(
+                    owner.clone(),
+                    reference.clone(),
+                    batch_id.clone(),
+                    now,
+                ))
             })
             .await
         {

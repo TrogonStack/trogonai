@@ -111,6 +111,8 @@ async fn packaged_run_claimed_replies_with_private_evidence_and_replays_silently
     assert_ne!(reply_id, request_id);
 
     // Replaying a completed claim must leave the next request under operator control.
+    // The reviewer can spend longer than Quinn's idle lease in the model turn.
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
     let next = quinn.send(&assignment(&lead, &reviewer, "next-review")).await?;
     host.reconcile(1).await?;
     let next_status = async || -> Result<String> {

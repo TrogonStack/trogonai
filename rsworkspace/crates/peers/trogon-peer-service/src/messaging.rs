@@ -1,7 +1,8 @@
 use crate::{
     attachment_input::attachment,
     constants::{MAX_BATCH_ID_BYTES, MAX_TIMESTAMP_NANOS},
-    content_ports::ContentSeal,
+    content_binding::ContentBinding,
+    content_ports::{ContentOpen, ContentSeal},
     identity_ports::MessageIdGenerator,
     message_text::MessageText,
     peer_access::PeerAccess,
@@ -9,15 +10,40 @@ use crate::{
     peer_application_error::PeerApplicationError,
     peer_clock::PeerClock,
     peer_operation::PeerOperation,
+    scoped_peer_history::ScopedPeerHistory,
     scoped_peer_store::ScopedPeerStore,
 };
 use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
 use trogon_peer::{
-    BatchId, IdempotencyKey, MessageError, MessageId, PeerId, PrivateRoleTarget, SendMessage, TrustedPeerOwner,
+    AttachmentRef, BatchId, CollaborationRef, IdempotencyKey, MessageError, MessageId, PeerId, PrivateRoleTarget,
+    SendMessage, TrustedPeerOwner,
 };
 use trogon_peer_context::PeerContext;
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
+
+struct RenderAdmission<'a> {
+    reference: &'a AttachmentRef,
+    recipient: &'a PeerId,
+    collaboration: &'a CollaborationRef,
+    text: &'a MessageText,
+    message_id: &'a MessageId,
+    key: &'a IdempotencyKey,
+    sender: &'a ScopedPeerHistory,
+}
+
+struct SealedAcceptance {
+    reference: AttachmentRef,
+    key: IdempotencyKey,
+    message_id: MessageId,
+    recipient: PeerId,
+    collaboration: CollaborationRef,
+    binding: ContentBinding,
+    reply: Option<MessageId>,
+    private_role: Option<PrivateRoleTarget>,
+    deadline_ms: Option<u64>,
+}
+
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,
@@ -31,7 +57,7 @@ where
         owner: &TrustedPeerOwner,
         request: proto::SendRequest,
     ) -> ApplicationResult<proto::SendResponse, S> {
-        if request.private_role.is_set() {
+        if request.private_role.is_set() || request.queue_for_seconds.is_some() {
             return Err(PeerApplicationError::Input);
         }
         let recipient = PeerId::parse(
@@ -49,18 +75,30 @@ where
         request: proto::SendRequest,
         recipient: PeerId,
     ) -> ApplicationResult<proto::SendResponse, S> {
-        if request.recipient_peer_id.is_some() || request.reply_to_message_id.is_some() {
-            return Err(PeerApplicationError::Input);
-        }
-        let private_role = PrivateRoleTarget::try_from(
-            request
-                .private_role
-                .as_option()
-                .ok_or(PeerApplicationError::Input)?
-                .clone(),
-        )?;
+        let private_role = Self::role_send_target(&request)?;
         self.send_authorized(owner, request, recipient, Some(private_role))
             .await
+    }
+
+    /// Seal role-send content for a later authenticated Team-host delivery.
+    /// Callers must not expose the returned binding to an RPC client.
+    pub async fn seal_pending_role(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: &proto::SendRequest,
+    ) -> ApplicationResult<ContentBinding, S> {
+        let _private_role = Self::role_send_target(request)?;
+        let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
+        let _key = IdempotencyKey::new(request.idempotency_key.clone().ok_or(PeerApplicationError::Input)?)?;
+        let text = MessageText::new(request.text.clone().ok_or(PeerApplicationError::Input)?)?;
+        let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
+        let sender = self.load(owner, reference.peer_id()).await?;
+        self.live(owner, &reference, &sender)?;
+        let binding = self.content.seal(&scope, &text).await?;
+        Self::binding_matches_owner_text(owner, &binding, &text)?;
+        let sender = self.load(owner, reference.peer_id()).await?;
+        self.live(owner, &reference, &sender)?;
+        Ok(binding)
     }
 
     async fn send_authorized(
@@ -74,80 +112,224 @@ where
         let key = IdempotencyKey::new(request.idempotency_key.ok_or(PeerApplicationError::Input)?)?;
         let text = MessageText::new(request.text.ok_or(PeerApplicationError::Input)?)?;
         let reply = request.reply_to_message_id.map(MessageId::new).transpose()?;
-        let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
-        self.authorize(owner, &recipient, PeerOperation::ReadPeer)?;
-        let sender = self.load(owner, reference.peer_id()).await?;
-        self.live(owner, &reference, &sender)?;
-        let collaboration = sender.collaboration();
-        let target = self.load(owner, &recipient).await?;
-        if target.collaboration() != collaboration {
-            return Err(PeerApplicationError::Scope);
-        }
+        let (scope, collaboration, sender) = self.authorize_live_send_route(owner, &reference, &recipient).await?;
         let message_id = self.ids.message_id()?;
-        if !sender
-            .outbox
-            .iter()
-            .any(|entry| entry.idempotency_key.as_deref() == Some(key.as_str()))
-        {
-            let batch_id = BatchId::new("b".repeat(MAX_BATCH_ID_BYTES))?;
-            let admission_time = self.clock.now();
-            if admission_time.timestamp_subsec_nanos() >= 1_000_000_000 {
-                return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                    trogon_peer::EvolveError::TimestampRange { field: "accepted_at" },
-                )));
-            }
-            let mut admission_at = timestamp_from_datetime(&admission_time);
-            admission_at.nanos = MAX_TIMESTAMP_NANOS;
-            let batch = proto::PeerBatch {
-                batch_id: Some(batch_id.as_str().to_owned()),
-                message_ids: vec![message_id.as_str().to_owned()],
-                prepared_at: MessageField::some(admission_at.clone()),
-                ..Default::default()
-            };
-            let message = proto::PreparedMessage {
-                metadata: MessageField::some(proto::MessageMetadata {
-                    message_id: Some(message_id.as_str().to_owned()),
-                    sender_peer_id: Some(reference.peer_id().to_string()),
-                    recipient_peer_id: Some(recipient.to_string()),
-                    collaboration_ref: Some(collaboration.as_str().to_owned()),
-                    content_size_bytes: Some(text.as_str().len() as u32),
-                    accepted_at: MessageField::some(admission_at),
-                    ..Default::default()
-                }),
-                text: Some(text.as_str().to_owned()),
-            };
-            PeerContext::render(&batch, &[message])?;
-        }
+        self.admit_new_send_render(RenderAdmission {
+            reference: &reference,
+            recipient: &recipient,
+            collaboration: &collaboration,
+            text: &text,
+            message_id: &message_id,
+            key: &key,
+            sender: &sender,
+        })?;
         let binding = self.content.seal(&scope, &text).await?;
+        Self::binding_matches_owner_text(owner, &binding, &text)?;
+        self.accept_sealed_send(
+            owner,
+            SealedAcceptance {
+                reference,
+                key,
+                message_id,
+                recipient,
+                collaboration,
+                binding,
+                reply,
+                private_role,
+                deadline_ms: None,
+            },
+        )
+        .await
+    }
+}
+
+impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
+where
+    S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,
+    P: CommandAuthorizer<PeerAccess> + CommandAuthorizer<SendMessage> + Send + Sync,
+    C: PeerClock,
+    Content: ContentOpen,
+    Ids: MessageIdGenerator,
+{
+    /// Accept a previously sealed role-send binding for an authenticated Team host.
+    /// The binding is an internal host value; RPC callers must not supply one.
+    pub async fn send_sealed_to_role(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::SendRequest,
+        recipient: PeerId,
+        binding: ContentBinding,
+        deadline_ms: u64,
+    ) -> ApplicationResult<proto::SendResponse, S> {
+        if request.text.is_some() {
+            return Err(PeerApplicationError::Input);
+        }
+        let private_role = Self::role_send_target(&request)?;
+        let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
+        let key = IdempotencyKey::new(request.idempotency_key.ok_or(PeerApplicationError::Input)?)?;
+        let (scope, collaboration, sender) = self.authorize_live_send_route(owner, &reference, &recipient).await?;
+        let text = self
+            .content
+            .open(&scope, &binding)
+            .await?
+            .ok_or(PeerApplicationError::Scope)?;
+        Self::binding_matches_owner_text(owner, &binding, &text)?;
+        let message_id = self.ids.message_id()?;
+        self.admit_new_send_render(RenderAdmission {
+            reference: &reference,
+            recipient: &recipient,
+            collaboration: &collaboration,
+            text: &text,
+            message_id: &message_id,
+            key: &key,
+            sender: &sender,
+        })?;
+        self.accept_sealed_send(
+            owner,
+            SealedAcceptance {
+                reference,
+                key,
+                message_id,
+                recipient,
+                collaboration,
+                binding,
+                reply: None,
+                private_role: Some(private_role),
+                deadline_ms: Some(deadline_ms),
+            },
+        )
+        .await
+    }
+}
+
+impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
+where
+    S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,
+    P: CommandAuthorizer<PeerAccess> + CommandAuthorizer<SendMessage> + Send + Sync,
+    C: PeerClock,
+    Ids: MessageIdGenerator,
+{
+    fn role_send_target(request: &proto::SendRequest) -> ApplicationResult<PrivateRoleTarget, S> {
+        if request.recipient_peer_id.is_some() || request.reply_to_message_id.is_some() {
+            return Err(PeerApplicationError::Input);
+        }
+        Ok(PrivateRoleTarget::try_from(
+            request
+                .private_role
+                .as_option()
+                .ok_or(PeerApplicationError::Input)?
+                .clone(),
+        )?)
+    }
+
+    fn binding_matches_owner_text(
+        owner: &TrustedPeerOwner,
+        binding: &ContentBinding,
+        text: &MessageText,
+    ) -> ApplicationResult<(), S> {
         if binding.tenant() != owner.tenant() || binding.content().size() as usize != text.as_str().len() {
             return Err(PeerApplicationError::Scope);
         }
+        Ok(())
+    }
+
+    async fn authorize_live_send_route(
+        &self,
+        owner: &TrustedPeerOwner,
+        reference: &AttachmentRef,
+        recipient: &PeerId,
+    ) -> ApplicationResult<(PeerAccess, CollaborationRef, ScopedPeerHistory), S> {
+        let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
+        self.authorize(owner, recipient, PeerOperation::ReadPeer)?;
         let sender = self.load(owner, reference.peer_id()).await?;
-        let authorized_at = self.live(owner, &reference, &sender)?;
+        self.live(owner, reference, &sender)?;
+        let collaboration = sender.collaboration().clone();
+        let target = self.load(owner, recipient).await?;
+        if target.collaboration() != &collaboration {
+            return Err(PeerApplicationError::Scope);
+        }
+        Ok((scope, collaboration, sender))
+    }
+
+    fn admit_new_send_render(&self, admission: RenderAdmission<'_>) -> ApplicationResult<(), S> {
+        if admission
+            .sender
+            .outbox
+            .iter()
+            .any(|entry| entry.idempotency_key.as_deref() == Some(admission.key.as_str()))
+        {
+            return Ok(());
+        }
+        let batch_id = BatchId::new("b".repeat(MAX_BATCH_ID_BYTES))?;
+        let admission_time = self.clock.now();
+        if admission_time.timestamp_subsec_nanos() >= 1_000_000_000 {
+            return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
+                trogon_peer::EvolveError::TimestampRange { field: "accepted_at" },
+            )));
+        }
+        let mut admission_at = timestamp_from_datetime(&admission_time);
+        admission_at.nanos = MAX_TIMESTAMP_NANOS;
+        let batch = proto::PeerBatch {
+            batch_id: Some(batch_id.as_str().to_owned()),
+            message_ids: vec![admission.message_id.as_str().to_owned()],
+            prepared_at: MessageField::some(admission_at.clone()),
+            ..Default::default()
+        };
+        let message = proto::PreparedMessage {
+            metadata: MessageField::some(proto::MessageMetadata {
+                message_id: Some(admission.message_id.as_str().to_owned()),
+                sender_peer_id: Some(admission.reference.peer_id().to_string()),
+                recipient_peer_id: Some(admission.recipient.to_string()),
+                collaboration_ref: Some(admission.collaboration.as_str().to_owned()),
+                content_size_bytes: Some(admission.text.as_str().len() as u32),
+                accepted_at: MessageField::some(admission_at),
+                ..Default::default()
+            }),
+            text: Some(admission.text.as_str().to_owned()),
+        };
+        PeerContext::render(&batch, &[message])?;
+        Ok(())
+    }
+
+    async fn accept_sealed_send(
+        &self,
+        owner: &TrustedPeerOwner,
+        acceptance: SealedAcceptance,
+    ) -> ApplicationResult<proto::SendResponse, S> {
+        let sender = self.load(owner, acceptance.reference.peer_id()).await?;
+        let authorized_at = self.live(owner, &acceptance.reference, &sender)?;
         let message = match self
             .execute_message_with_builder(owner, authorized_at, |accepted_at| {
+                // Use the actual acceptance timestamp on every attempt, including
+                // retries after a concurrent heartbeat or a slow vault read.
+                if let Some(deadline) = acceptance.deadline_ms
+                    && u64::try_from(accepted_at.timestamp_millis()).map_err(|_| PeerApplicationError::Scope)?
+                        >= deadline
+                {
+                    return Err(PeerApplicationError::Scope);
+                }
                 let command = SendMessage::new(
                     owner.clone(),
-                    reference.clone(),
-                    key.clone(),
-                    message_id.clone(),
-                    recipient.clone(),
-                    collaboration.clone(),
-                    binding.content().clone(),
-                    reply.clone(),
+                    acceptance.reference.clone(),
+                    acceptance.key.clone(),
+                    acceptance.message_id.clone(),
+                    acceptance.recipient.clone(),
+                    acceptance.collaboration.clone(),
+                    acceptance.binding.content().clone(),
+                    acceptance.reply.clone(),
                     accepted_at,
                 );
-                match private_role.clone() {
+                Ok(match acceptance.private_role.clone() {
                     Some(role) => command.with_private_role(role),
                     None => command,
-                }
+                })
             })
             .await
         {
             Ok(state) => state
                 .outbox
                 .iter()
-                .find(|e| e.idempotency_key.as_deref() == Some(key.as_str()))
+                .find(|e| e.idempotency_key.as_deref() == Some(acceptance.key.as_str()))
                 .and_then(|e| e.message.as_option())
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
@@ -157,10 +339,20 @@ where
             Err(error) => return Err(error),
         };
         Ok(proto::SendResponse {
+            queued_until_ms: None,
             message: MessageField::some(message),
         })
     }
+}
 
+impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
+where
+    S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,
+    P: CommandAuthorizer<PeerAccess> + CommandAuthorizer<SendMessage> + Send + Sync,
+    C: PeerClock,
+    Content: ContentSeal,
+    Ids: MessageIdGenerator,
+{
     pub async fn status(
         &self,
         owner: &TrustedPeerOwner,

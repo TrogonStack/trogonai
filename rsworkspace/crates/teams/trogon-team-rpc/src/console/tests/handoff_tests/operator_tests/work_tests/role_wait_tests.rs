@@ -22,7 +22,7 @@ fn ready_role(attachment: &peer::EnrollResponse, role: &str, budget: u64) -> pee
     }
 }
 
-fn send_args(request_id: &str) -> Vec<String> {
+fn send_args(request_id: &str, wait_flag: &str) -> Vec<String> {
     vec![
         "send".into(),
         "--role".into(),
@@ -33,21 +33,30 @@ fn send_args(request_id: &str) -> Vec<String> {
         "verify".into(),
         "--request-id".into(),
         request_id.into(),
-        "--wait-for-worker-seconds".into(),
+        wait_flag.into(),
         "15".into(),
     ]
 }
 
-async fn invoke_send(broker: &Broker, request_id: &str) -> Result<String> {
+async fn invoke_send(broker: &Broker, request_id: &str, wait_flag: &str) -> Result<String> {
     let mut sender = broker
         .peer_process("quinn")?
         .ok_or_else(|| anyhow::anyhow!("missing sender"))?;
-    sender.args(send_args(request_id));
+    sender.args(send_args(request_id, wait_flag));
     super::super::packaged_tests::invoke(sender, Some(PRIVATE)).await
 }
 
 #[tokio::test]
 async fn packaged_role_send_waits_for_a_late_private_worker_over_tls() -> Result<()> {
+    verify_late_worker("--wait-for-worker-seconds").await
+}
+
+#[tokio::test]
+async fn packaged_sender_polls_a_durable_request_until_reconciliation_over_tls() -> Result<()> {
+    verify_late_worker("--queue-for-seconds").await
+}
+
+async fn verify_late_worker(wait_flag: &str) -> Result<()> {
     let broker = Broker::with_sage().await?;
     let Some(mut sender) = broker.peer_process("quinn")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
@@ -70,7 +79,7 @@ async fn packaged_role_send_waits_for_a_late_private_worker_over_tls() -> Result
     setup.grant("remy").await?;
 
     sender
-        .args(send_args("role-wait-1"))
+        .args(send_args("role-wait-1", wait_flag))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -93,9 +102,9 @@ async fn packaged_role_send_waits_for_a_late_private_worker_over_tls() -> Result
         Ok::<_, anyhow::Error>(request_id)
     };
     let advertise = async {
-        // Five attempts span a sender heartbeat and prove retry before any
-        // eligible private role worker advertised readiness.
-        for _ in 0..5 {
+        // Observe retries spanning a sender heartbeat before advertising readiness.
+        let attempts = if wait_flag == "--queue-for-seconds" { 3 } else { 5 };
+        for _ in 0..attempts {
             timeout(Duration::from_secs(5), sends.next())
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("missing role send attempt"))?;
@@ -107,10 +116,13 @@ async fn packaged_role_send_waits_for_a_late_private_worker_over_tls() -> Result
         without_private(&idle.encode_to_vec());
         assert!(idle.entries.is_empty());
         remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
+        if wait_flag == "--queue-for-seconds" {
+            host.reconcile(0).await?;
+        }
         Ok::<_, anyhow::Error>(())
     };
     let (request_id, ()) = tokio::try_join!(waiting, advertise)?;
-    assert_eq!(invoke_send(&broker, "role-wait-1").await?, request_id);
+    assert_eq!(invoke_send(&broker, "role-wait-1", wait_flag).await?, request_id);
 
     let remy_id = reviewer
         .peer_id
