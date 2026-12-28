@@ -27,6 +27,7 @@ import {
   type HandoffEntry,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
+import { DeliveryReviews } from './delivery-reviews';
 import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffCorrelation } from './handoff-correlation';
 import { HandoffPaths } from './handoff-paths';
@@ -527,9 +528,9 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   const activity = error || reviewing || expired ? undefined : query.data;
-  const visibleForWork = (item: HandoffEntry) =>
+  const inRoster = (item: HandoffEntry) =>
     !memberIds || (memberIds.includes(item.senderAgentId) && memberIds.includes(item.recipientAgentId));
-  const workEntries = activity?.canManageWork ? activity.entries.filter(visibleForWork) : [];
+  const workEntries = activity?.canManageWork ? activity.entries.filter(inRoster) : [];
   const inspected = inspectTaskId ? workEntries.find((item) => item.automaticTaskId === inspectTaskId) : undefined;
   useEffect(() => {
     if (!inspected) setInspectTaskId(undefined);
@@ -606,6 +607,11 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                   : undefined
               }
             />
+            <DeliveryReviews
+              entries={activity.entries.filter(inRoster)}
+              selectedId={selectedId}
+              onSelect={selectHandoff}
+            />
             <HandoffPaths entries={activity.entries} selectedId={selectedId} onSelect={selectHandoff} />
           </>
         )}
@@ -670,7 +676,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                       Reply to <bdi>{item.replyTo}</bdi>
                     </p>
                   )}
-                  {activity.canManageWork && item.automaticTaskId && visibleForWork(item) && (
+                  {activity.canManageWork && item.automaticTaskId && inRoster(item) && (
                     <AutomaticWorkRow
                       entry={item}
                       onInspect={() => {

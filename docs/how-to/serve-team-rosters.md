@@ -295,8 +295,10 @@ first fresh snapshot. Presence alone never authorizes a send.
    permanently. Once the batch is prepared, these controls are unavailable.
 1. To require a second administrator, choose **Request review** on a
    pending or paused delivery. Record what needs checking without copying
-   message text. Sign in as a different Project administrator, open
-   **Decision history** and check the request, sender and recipient.
+   message text. Sign in as a different Project administrator. In
+   **Delivery reviews**, select the handoff to open **Decision history**.
+   The list covers the current page. Choose **Older handoffs** if needed.
+   Check the request, sender and recipient before taking action.
    Choose **Approve delivery** to release it or **Cancel** to stop it.
    The requesting administrator can cancel but cannot approve or resume.
 1. Choose **Decision history** on that assignment. Check the action,
