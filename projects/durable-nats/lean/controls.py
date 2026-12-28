@@ -113,6 +113,13 @@ CONTROLS = [
     ("fallbackTime", "Clock.conflictAtDeadline",
      "if conflict then reloaded", "if conflict then reloaded.orElse (fun _ => some first)",
      "dispatch 5 4 true none = none"),
+    ("stealLease", "Lease.offerTaken",
+     "acquired (current + 1) owner deadline else t\n  | _ => t",
+     ("acquired (current + 1) owner deadline else t\n"
+      "  | acquired current _ _ => acquired current owner deadline\n  | _ => t"),
+     "acquire (acquire (.pending 0) 0 2 4) 0 3 8 = .acquired 1 2 4"),
+    ("earlyHandoff", "Lease.heldUntilExpiry", "armed ≤ now then", "armed ≤ now + 1 then",
+     "acquire (wake (acquire (.pending 0) 0 2 4) 1 4 3) 0 3 8 = .acquired 1 2 4"),
     ("forgetInFlight", "Conflict.recognized",
      "code == 10071 || code == 10164", "code == 10071",
      "save (.refused 10164) = .conflict"),

@@ -87,8 +87,7 @@ describe("ctx.detached", () => {
     let childCompleted = false;
 
     // Register a slow child that takes a long time.
-    // With LocalNetwork, detached tasks are created as remote (task.create)
-    // but LocalNetwork doesn't auto-dispatch them, so the child stays pending.
+    // No worker serves this group, so the child stays pending.
     // The parent should complete without waiting.
 
     function* parent(ctx: Context): Generator<unknown, string, unknown> {
@@ -104,7 +103,7 @@ describe("ctx.detached", () => {
     // Parent completed.
     expect(result).toBe("parent-result");
 
-    // Child is pending (LocalNetwork never dispatches detached tasks automatically).
+    // Child is pending: nothing subscribed to its target.
     expect(childCompleted).toBe(false);
 
     // The child promise can be retrieved by ID.

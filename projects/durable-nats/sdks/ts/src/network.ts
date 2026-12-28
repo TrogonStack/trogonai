@@ -636,6 +636,24 @@ interface StoredTask {
   nextRetryAt: number | undefined;
 }
 
+function pendingTask(id: string): StoredTask {
+  return {
+    id,
+    state: "pending",
+    version: 0,
+    resumes: [],
+    ttl: undefined,
+    pid: undefined,
+    leaseExpiresAt: undefined,
+    attempt: undefined,
+    attemptEnded: false,
+    attemptCount: undefined,
+    policyId: undefined,
+    failureClass: undefined,
+    nextRetryAt: undefined,
+  };
+}
+
 interface StoredSchedule {
   id: string;
   cron: string;
@@ -1306,7 +1324,10 @@ export class LocalNetwork implements Network {
         if (this.tagsTimerTargeted(req.tags ?? {})) {
           throw this.statusError(400, "bad request");
         }
-        return this.ok<R>("promise.create", { promise: this.applyPromiseCreate(req, now) } as unknown as R);
+        const created = !this.promises.has(req.id);
+        const promise = this.applyPromiseCreate(req, now);
+        if (created) this.offerChildTask(req.id);
+        return this.ok<R>("promise.create", { promise } as unknown as R);
       }
 
       case "promise.settle": {
@@ -1394,21 +1415,7 @@ export class LocalNetwork implements Network {
         if (!st) {
           const sp = this.promises.get(req.id);
           if (sp && sp.state === "pending" && sp.timeoutAt > now && this.hasTarget(sp)) {
-            st = {
-              id: sp.id,
-              state: "pending",
-              version: 0,
-              resumes: [],
-              ttl: undefined,
-              pid: undefined,
-              leaseExpiresAt: undefined,
-              attempt: undefined,
-              attemptEnded: false,
-              attemptCount: undefined,
-              policyId: undefined,
-              failureClass: undefined,
-              nextRetryAt: undefined,
-            };
+            st = pendingTask(sp.id);
           }
         }
         if (!st) {
@@ -3162,6 +3169,18 @@ export class LocalNetwork implements Network {
     };
     this.promises.set(req.id, sp);
     return toWirePromise(sp);
+  }
+
+  /**
+   * Offers a new remote child to its target worker, as the engine does on
+   * `promise.create`. A root is not offered: `Client.local()` runs it inline.
+   */
+  private offerChildTask(id: string): void {
+    const sp = this.promises.get(id);
+    if (!sp || sp.state !== "pending" || !this.hasTarget(sp)) return;
+    if (sp.tags["workflow:parent"] === undefined) return;
+    this.tasks.set(id, pendingTask(id));
+    this.notifyWorkerExecute(id, 0);
   }
 
   private nextSettlementSeq(): number {

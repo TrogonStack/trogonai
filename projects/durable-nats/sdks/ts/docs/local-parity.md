@@ -44,6 +44,9 @@ listener traffic for a write rejected by the limit`) and
 - Local delivery is an in-process subscription. It does not exercise NATS
   reconnects, redelivery timing, broker limits, Connect-RPC, or engine
   admission.
+- `promise.create` offers a remote child to its target worker, but not a root:
+  `Client.local()` runs roots inline. A target with no subscriber leaves the
+  child pending, and a worker that subscribes later is not offered it again.
 - Local timers use `LocalClock`. They do not exercise the engine timer wheel,
   late timer handling, or broker delay.
 - Schedule execution and engine discovery are explicitly unsupported.

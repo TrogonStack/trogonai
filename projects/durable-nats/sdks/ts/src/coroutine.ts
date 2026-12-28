@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { deliverySubject, type Network } from "./network.js";
+import type { Network } from "./network.js";
 import {
   decodeWithCodec,
   encodeFailureWithCodec,
@@ -36,7 +36,6 @@ import type {
   PromiseSettleData,
   Task,
   TaskAcquireData,
-  TaskCreateData,
   TaskCreateResponse,
   TaskSuspendData,
 } from "./wire.js";
@@ -77,7 +76,6 @@ import {
   statusOf,
   isLeaseConflict,
   LeaseLostError,
-  TaskCreateError,
   ValueDecodeError,
   ProtectedFailureError,
   WorkflowInputValidationError,
@@ -379,7 +377,7 @@ export interface CoroutineOptions {
   network: Network;
   /** Codec for encode/decode. */
   codec: Codec;
-  /** Worker process ID (for task.create). */
+  /** Worker process ID. */
   pid: string;
   /** Task lease TTL ms. */
   ttl: number;
@@ -813,14 +811,11 @@ export async function runCoroutineWithRegistration(
 
     const awaiting: string[] = [];
 
-    // Start every remote child before waiting on any branch.
+    // Claiming a remote child already offered its task to the target worker.
     for (let index = 0; index < effect.branches.length; index++) {
       const branch = effect.branches[index]!;
       if (branch.kind === "rpc" && branchPromises[index]!.state === "pending") {
         trace.rpc(branch.id);
-        if (!isVersionedChild(branch.createReq)) {
-          await createTask(branch.id, branch.createReq, opts);
-        }
       }
     }
 
@@ -1080,14 +1075,13 @@ export async function runCoroutineWithRegistration(
           }
           if (opts.replay) haltAtFrontier(call.id);
           trace.rpc(call.id);
-          if (!isVersionedChild(call.createReq)) await createTask(call.id, call.createReq, opts);
           input = trackFuture(call.id, Promise.resolve({ type: "suspended", awaiting: [call.id] }));
           continue;
         }
 
         case "rpc":
         case "sleep": {
-          // Remote: create promise+task on server, then suspend.
+          // Remote: creating the promise offers its task to the target worker.
           const childId = effect.id;
           const childPromise = await claim(effect, effect.kind);
 
@@ -1106,14 +1100,9 @@ export async function runCoroutineWithRegistration(
 
           if (opts.replay) haltAtFrontier(childId);
 
-          // For sleep: the promise IS the timer (no task needed).
-          // For rpc: create the task on the remote target.
-          if (effect.kind === "rpc") {
-            trace.rpc(childId);
-            if (!isVersionedChild(effect.createReq)) {
-              await createTask(childId, effect.createReq, opts);
-            }
-          }
+          // This worker must not take the child's lease: it will suspend, and
+          // the target worker could not acquire the task until the lease expired.
+          if (effect.kind === "rpc") trace.rpc(childId);
 
           return suspend([childId]);
         }
@@ -1130,20 +1119,10 @@ export async function runCoroutineWithRegistration(
         }
 
         case "detached": {
-          // Fire-and-forget: create remote task but don't await.
+          // Fire-and-forget: creating the promise offers the task, don't await it.
           const childId = effect.id;
           trace.spawn(childId, effect.fnName, effect.args);
           await claim(effect, "detached");
-          // Create task if the promise is still pending.
-          const childP = cache.get(childId);
-          if (
-            !opts.replay &&
-            childP &&
-            childP.state === "pending" &&
-            !isVersionedChild(effect.createReq)
-          ) {
-            await createTask(childId, effect.createReq, opts);
-          }
           // Feed undefined back, caller doesn't await.
           input = undefined;
           continue;
@@ -1812,52 +1791,6 @@ async function sendPromiseCreate(
   } catch (error) {
     throw parentCanceledFrom(error, createReq, opts);
   }
-}
-
-async function createTask(
-  id: string,
-  createReq: PromiseCreateData,
-  opts: CoroutineOptions,
-): Promise<void> {
-  const rawTarget = createReq.tags?.["workflow:target"] ?? deliverySubject(opts.group, opts.network);
-  // Normalize target to nats:// URL for NATS backends; LocalNetwork accepts plain subjects.
-  const target = rawTarget.startsWith("nats://") ? rawTarget : `nats://${rawTarget}`;
-  const actionData: PromiseCreateData = {
-    ...createReq,
-    tags: {
-      ...(createReq.tags ?? {}),
-      "workflow:target": target,
-    },
-  };
-  // task.create action must be a full request envelope (server parses it as RawRequest).
-  const taskData: TaskCreateData = {
-    pid: opts.pid,
-    ttl: opts.ttl,
-    action: {
-      kind: "promise.create",
-      head: { corrId: "", version: VERSION },
-      data: actionData,
-    },
-  };
-  const env: RequestEnvelope<TaskCreateData> = {
-    kind: "task.create",
-    head: { corrId: "", version: "" },
-    data: taskData,
-  };
-  try {
-    await opts.network.send(env);
-  } catch (err) {
-    if (isUnrecognizedReply(err)) throw err;
-    const parentCanceled = parentCanceledFrom(err, actionData, opts);
-    if (parentCanceled instanceof ParentCanceledError) throw parentCanceled;
-    if (isInfrastructureError(err)) throw new TaskCreateError(id, err);
-    // Ignore conflicts (409): task may already exist.
-    if (statusOf(err) !== 409) throw err;
-  }
-}
-
-function isVersionedChild(createReq: PromiseCreateData): boolean {
-  return createReq.tags?.["workflow:fn-version"] !== undefined;
 }
 
 async function settleChildPromise(

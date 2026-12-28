@@ -390,27 +390,6 @@ describe("protected local children", () => {
         head: { corrId: "", version: "" },
         data: { id: "run.d0" },
       });
-      expect(child.data.promise.state).toBe("pending");
-    });
-    const childTask = (network as unknown as {
-      tasks: Map<string, { version: number }>;
-    }).tasks.get("run.d0");
-    expect(childTask).toBeDefined();
-    await network.send({
-      kind: "task.release",
-      head: { corrId: "", version: "" },
-      data: { id: "run.d0", version: childTask!.version },
-    });
-    await vi.waitFor(async () => {
-      const child = await network.send<{
-        id: string;
-      }, {
-        promise: { state: string };
-      }>({
-        kind: "promise.get",
-        head: { corrId: "", version: "" },
-        data: { id: "run.d0" },
-      });
       expect(child.data.promise.state).toBe("resolved");
     });
     expect(seen).toHaveLength(1);

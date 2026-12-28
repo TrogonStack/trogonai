@@ -83,4 +83,17 @@ theorem expiredRoot (v owner : Nat) (deadline now : Int) :
     fulfill (acquired v owner deadline) v now now = acquired v owner deadline := by
   simp [fulfill]
 
+-- A pending offer goes to whichever owner asks first. Until that lease ends,
+-- the same offer is worthless to everyone else.
+theorem offerTaken (v holder target : Nat) (deadline later : Int) :
+    acquire (acquire (pending v) v holder deadline) v target later =
+      acquired (v + 1) holder deadline := by
+  simp [acquire]
+
+theorem heldUntilExpiry (v holder target : Nat) (deadline now later : Int)
+    (before : now < deadline) :
+    acquire (wake (acquire (pending v) v holder deadline) (v + 1) deadline now) v target later =
+      acquired (v + 1) holder deadline := by
+  simp [acquire, wake, Int.not_le.mpr before]
+
 end Lease
