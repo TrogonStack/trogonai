@@ -10,8 +10,9 @@ worker, so each value holds for every live worker of the provider.
 | WebSocket gateway, `sandbox_list_capabilities` | `offering` on each provider entry, `null` with no live worker. A gateway that omits the field predates offerings. |
 | `sandbox describe` | `offerings[]`, read from the gateway. |
 
-The broker leaves cordoned workers out, because no new lease lands on them. The gateway
-does not see cordons.
+The broker's `offerings` leave cordoned and draining workers out, because no new lease
+lands on them. `profiles` in the same reply still includes both. The gateway does not see
+cordons or drains.
 
 ## Fields
 
@@ -19,7 +20,7 @@ does not see cordons.
 | --- | --- |
 | `display_name` | The platform's name for the provider. |
 | `isolation_tier` | The weakest default tier. |
-| `image.kinds` | The image kinds every worker states. Empty when any worker states none. |
+| `image.kinds` | The image kinds every worker states. Empty when any worker states none or the workers share no kind. An empty list never means any kind. |
 | `image.default` | The image every worker is configured with: its template, pinned boot image or default image. `null` when they differ or advertise none. Some providers do not advertise a configured image yet. |
 | `network.deny_all` | Whether every worker can deny all egress. |
 | `network.enforcement` | The weakest egress enforcement level. |

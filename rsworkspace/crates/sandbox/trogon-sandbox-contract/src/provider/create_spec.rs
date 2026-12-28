@@ -2,10 +2,8 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::constants::{CREATE_SPEC_CPU_SECONDS, CREATE_SPEC_MEMORY_MIB};
 use crate::{BootMode, GuestTarget, PlatformOptions, ProviderCapabilityProfile, ProviderKind, SandboxImage};
-
-const DEFAULT_CPU_SECONDS: NonZeroU32 = NonZeroU32::new(3600).unwrap();
-const DEFAULT_MEMORY_MIB: u32 = 512;
 
 /// The provider-specific part of a [`SandboxSpec`](crate::SandboxSpec). A client adds its own policy
 /// fields on top, so it needs no rules of its own about any provider.
@@ -23,7 +21,7 @@ impl CreateSpec {
     /// Builds the spec for `image`, sized to what the worker's profile states.
     pub(crate) fn new(kind: ProviderKind, profile: &ProviderCapabilityProfile, image: SandboxImage) -> Option<Self> {
         let placement = &profile.placement;
-        let mut memory_mib = DEFAULT_MEMORY_MIB;
+        let mut memory_mib = CREATE_SPEC_MEMORY_MIB;
         if let Some(range) = profile.resources.memory_mib {
             memory_mib = memory_mib.clamp(range.min(), range.max());
         }
@@ -40,7 +38,7 @@ impl CreateSpec {
         }
         Some(Self {
             image,
-            cpu_seconds: DEFAULT_CPU_SECONDS,
+            cpu_seconds: CREATE_SPEC_CPU_SECONDS,
             memory_mib: NonZeroU32::new(memory_mib)?,
             boot_mode: kind.boot_mode(),
             platform,

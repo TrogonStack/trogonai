@@ -525,12 +525,12 @@ export const providerOfferingSchema = z.object({
   network: z.object({ deny_all: z.boolean(), enforcement: openWireValue }),
   limits: z.object({ max_lifetime_seconds: z.number().int().nonnegative().nullable() }),
   actions: z.object({
-    shell: z.boolean(),
-    files: z.boolean(),
-    terminal: z.boolean(),
-    pause: z.boolean(),
-    snapshot: z.boolean(),
-    expose_ports: z.boolean(),
+    shell: z.boolean().default(false),
+    files: z.boolean().default(false),
+    terminal: z.boolean().default(false),
+    pause: z.boolean().default(false),
+    snapshot: z.boolean().default(false),
+    expose_ports: z.boolean().default(false),
   }),
   /** Passed through: a client copies it into a lease request without reading it. */
   create_spec: z.record(z.string(), z.unknown()).nullable().optional(),
