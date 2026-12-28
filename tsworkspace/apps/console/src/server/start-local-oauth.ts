@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
 import { boardTerminalUpstream, boardUpstream, localBoardGateway } from './board-gateway.ts';
+import { startBoardNats, type BoardNats } from './board-nats-config.ts';
 import { composeGateway, composeTLS } from './compose-demo.ts';
 import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
@@ -13,6 +14,8 @@ import { localhostTLS } from './localhost-tls.ts';
 import { managedLocal } from './managed-local.ts';
 import { loadPlanDeployment } from './plan-config.ts';
 import { providerConsole } from './provider-console.ts';
+
+let boardNats: BoardNats | undefined;
 
 async function start() {
   const { features } = dashboardOptions(process.argv.slice(2));
@@ -48,6 +51,7 @@ async function start() {
     exportTraces ? new OTLPTraceExporter() : undefined,
     config.issuer,
   );
+  boardNats = await startBoardNats(process.env, compose && features.has('provider-settings') && features.has('board'));
   const handler = providerConsole({
     features,
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
@@ -59,13 +63,15 @@ async function start() {
         : undefined,
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
-    board: compose ? localBoardGateway(process.env, origin) : undefined,
+    board: compose ? localBoardGateway(process.env, origin, boardNats) : undefined,
     boardConfigured,
   });
   const { server } = createConsoleServer(compose ? composeTLS(directory) : localhostTLS(), handler);
   server.on('upgrade', handler.upgrade);
+  server.once('close', () => void boardNats?.close());
   server.once('close', backend.close);
   server.on('error', () => {
+    void boardNats?.close();
     backend.close();
     console.error('Cannot listen for local OAuth. Check the local Console port.');
     process.exitCode = 1;
@@ -85,6 +91,7 @@ async function start() {
 try {
   await start();
 } catch (error) {
+  await boardNats?.close();
   // The Compose path parses the saved leaf key, so its errors can quote it.
   console.error(
     error instanceof DashboardConfigError
