@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::{Barrier, Mutex};
 use tempfile::{TempDir, tempdir};
 use trogon_workflows::{
-    activation::{Approval, Envelope, Event},
+    activation::{Approval, ContextRejected, Envelope, Event},
     journal::{Decision, InteractionKind, Journal, QueueDecision, RunState, RunStatus, Start},
     recipe::{self, Recipe, RecipePaths},
     runtime::{Request, Runner},
@@ -401,6 +401,68 @@ fn invalid_watch_config_and_parallel_interactivity_fail_validation() {
             "{node}"
         );
     }
+}
+
+#[test]
+fn permanent_input_failure_settles_the_run_before_terminating_redelivery() -> Result<()> {
+    let case = Case::new(
+        r#"
+name: review
+inputs: {title: prompt}
+on: {source: tracker, inputs: {title: issue.title}}
+steps: [{type: step, id: review, agent: bot, prompt: "Review {{title}}"}]
+"#,
+    )?;
+    let mut event = Event {
+        source: "tracker".into(),
+        id: "invalid".into(),
+        payload: json!({"issue": {}}),
+        approval: None,
+    };
+    let deliver = |event: &Event| {
+        case.open()?.handle(
+            &case.recipe,
+            Start::Delivery {
+                event,
+                approved_revision: None,
+            },
+            "v1",
+            &case,
+            &Envelope,
+        )
+    };
+    let journal = case.open()?;
+    let db = rusqlite::Connection::open(case.dir.path().join("runs"))?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_rejection BEFORE INSERT ON rejected
+         BEGIN SELECT RAISE(ABORT, 'journal unavailable'); END;",
+    )?;
+    let failed_write = deliver(&event).err().context("expected journal failure")?;
+    assert!(failed_write.is::<rusqlite::Error>());
+    assert!(!failed_write.is::<ContextRejected>());
+    assert!(matches!(
+        journal.queue_if_needed(&case.recipe, &event, "v1")?,
+        QueueDecision::Dispatch
+    ));
+    db.execute_batch("DROP TRIGGER fail_rejection")?;
+    drop(journal);
+
+    let error = deliver(&event).err().context("expected invalid input")?;
+    assert!(error.is::<ContextRejected>());
+    let journal = case.open()?;
+    let id: String = db.query_row("SELECT id FROM runs WHERE delivery=?1", [&event.id], |row| row.get(0))?;
+    let state = journal.inspect(&id)?;
+    assert_eq!(state.status, RunStatus::Rejected);
+    assert!(state.pending.is_empty());
+    assert!(journal.resume(&id).is_err());
+    assert!(matches!(
+        journal.queue_if_needed(&case.recipe, &event, "v1")?,
+        QueueDecision::Ignore
+    ));
+    event.payload = json!({"issue": {"title": "changed"}});
+    assert!(journal.queue_if_needed(&case.recipe, &event, "v1").is_err());
+    assert!(case.calls.lock().map_err(|_| anyhow::anyhow!("lock"))?.is_empty());
+    Ok(())
 }
 
 #[test]
