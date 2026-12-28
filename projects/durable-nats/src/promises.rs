@@ -331,13 +331,11 @@ pub(crate) fn get_with_journal(
     if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
         return ordinary;
     }
-    let (parent, separator, suffix) = if let Some((parent, suffix)) = data.id.rsplit_once('/') {
-        (parent, '/', suffix)
-    } else if let Some((parent, suffix)) = data.id.rsplit_once('.') {
-        (parent, '.', suffix)
-    } else {
+    let Some(split) = data.id.rfind(['/', '.']) else {
         return ordinary;
     };
+    let (parent, rest) = data.id.split_at(split);
+    let (separator, suffix) = rest.split_at(1);
     let (detached, numeric) = suffix
         .strip_prefix('d')
         .map_or((false, suffix), |numeric| (true, numeric));

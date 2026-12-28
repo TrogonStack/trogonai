@@ -40,7 +40,7 @@ import type {
   TaskCreateResponse,
   TaskSuspendData,
 } from "./wire.js";
-import { VERSION } from "./wire.js";
+import { JOURNAL_LIMIT, VERSION } from "./wire.js";
 import type {
   SignalBindData,
   SignalBindResponseData,
@@ -133,6 +133,8 @@ export type Effect =
   | RunEffect
   | BeginRunEffect
   | RpcEffect
+  | BeginRpcEffect
+  | AwaitFutureEffect
   | SleepEffect
   | DetachedEffect
   | VersionEffect
@@ -262,6 +264,18 @@ export interface RpcEffect {
   createReq: PromiseCreateData;
 }
 
+export interface BeginRpcEffect {
+  kind: "begin-rpc";
+  seq: number;
+  call: RpcEffect;
+}
+
+export interface AwaitFutureEffect {
+  kind: "await-future";
+  seq?: undefined;
+  future: Pick<Future<unknown>, "id" | "promise">;
+}
+
 export interface SleepEffect {
   kind: "sleep";
   id: string;
@@ -285,7 +299,7 @@ export interface DetachedEffect {
 /**
  * beginRun: fan-out local child. Like RunEffect, but the generator receives
  * a Future<T> sentinel immediately so it can continue without blocking. The
- * engine queues execution in localWork and flushes concurrently when the
+ * engine queues execution in pendingWork and flushes concurrently when the
  * generator returns or suspends.
  */
 export interface BeginRunEffect {
@@ -301,10 +315,10 @@ export interface BeginRunEffect {
 }
 
 /**
- * Future<T>: proxy returned by ctx.beginRun().
+ * Future<T>: proxy returned by ctx.beginStep() and ctx.beginRpc().
  *
  * The coroutine receives this as the yielded value. It can be awaited later
- * via `yield* ctx.awaitFuture(future)` or just ignored (fire-and-forget style).
+ * via `yield* ctx.awaitFuture(future)`. Return also joins outstanding children.
  * The id matches the deterministic child promise ID.
  */
 export class Future<T> {
@@ -429,85 +443,76 @@ export interface Journal {
   ids: ReadonlySet<string>;
 }
 
-/**
- * Loads a parent's journal by probing `<parent>.0`, `<parent>.1`, ... until the
- * first position with no child. A position holds `<parent>.<seq>` or, for a
- * detached call, `<parent>.d<seq>`. Settled and pending children are both kept
- * in the cache. Any failure other than a 404 raises JournalLoadError.
- */
+/** Load contiguous children, probing the detached ID at each gap. */
 export async function loadJournal(
   parentId: string,
   network: Network,
   cache: Map<string, DurablePromise>,
+  codec?: Codec,
 ): Promise<Journal> {
   const ids = new Set<string>();
-  let batchSupport: boolean | undefined;
-  let complete = false;
+  let batch = true;
   for (let seq = 0; ; ) {
-    let hit: string | undefined;
-    let pageLength = 0;
+    let pageSize = 0;
+    let complete = false;
     for (const id of [`${parentId}.${seq}`, `${parentId}.d${seq}`]) {
       let page: PromisePage | undefined;
       try {
         const cached = cache.get(id);
-        page = cached === undefined
-          ? await fetchPromisePageStrict(id, network, batchSupport === false ? undefined : 32)
-          : { promise: cached };
-      } catch (err) {
-        if (isUnrecognizedReply(err)) throw err;
-        if (statusOf(err) === 400) {
-          batchSupport = false;
+        if (cached) {
+          // Consume one preloaded position, then page from the first cache miss.
+          page = { promise: cached };
+        } else if (batch) {
           try {
-            const cached = cache.get(id);
-            page = cached === undefined
-              ? await fetchPromisePageStrict(id, network)
-              : { promise: cached };
-          } catch (fallbackErr) {
-            if (isNotFound(fallbackErr)) continue;
-            if (statusOf(fallbackErr) !== undefined && !isInfrastructureError(fallbackErr)) throw fallbackErr;
-            throw new JournalLoadError(id, fallbackErr);
+            page = await fetchPromisePageStrict(id, network, JOURNAL_LIMIT);
+          } catch (err) {
+            // Older Connect servers reject the unknown journalLimit field.
+            if (statusOf(err) !== 400) throw err;
+            batch = false;
+            page = await fetchPromisePageStrict(id, network);
           }
-        } else if (isNotFound(err)) {
-          continue;
-        } else if (statusOf(err) !== undefined && !isInfrastructureError(err)) {
-          throw err;
         } else {
-          throw new JournalLoadError(id, err);
+          page = await fetchPromisePageStrict(id, network);
         }
+      } catch (err) {
+        if (isUnrecognizedReply(err) || isProtectionError(err)) throw err;
+        if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
+        throw new JournalLoadError(id, err);
       }
-      if (page?.promise) {
-        if (page.journalTail !== undefined) batchSupport = true;
-        // Older servers can trim the tail to fit a broker limit but leave the flag set.
-        complete = page.journalComplete === true && (page.journalTail?.length ?? 0) > 0;
-        cache.set(id, page.promise);
-        ids.add(id);
-        const tail = page.journalTail ?? [];
-        pageLength = tail.length;
+      if (page) {
+        const { promise, journalTail: tail = [] } = page;
+        if (!promise || !isPromiseRecord(promise) || promise.id !== id ||
+            !Array.isArray(tail) || tail.length >= JOURNAL_LIMIT) {
+          throw new JournalLoadError(id, new Error("invalid journal page"));
+        }
         for (const [offset, child] of tail.entries()) {
           const expected = seq + offset + 1;
-          const expectedIds = new Set([
-            `${parentId}.${expected}`,
-            `${parentId}.d${expected}`,
-          ]);
-          if (!expectedIds.has(child.id)) {
-            throw new JournalLoadError(
-              id,
-              new Error(`journal tail id ${child.id} does not match position ${expected}`),
-            );
+          if (!isPromiseRecord(child) ||
+              (child.id !== `${parentId}.${expected}` && child.id !== `${parentId}.d${expected}`)) {
+            throw new JournalLoadError(id, new Error(`invalid journal child at position ${expected}`));
           }
-          if (!isPromiseRecord(child)) {
-            throw new JournalLoadError(id, new Error(`invalid journal tail promise ${child.id}`));
-          }
+        }
+        // Validate the entire page before exposing any of it to replay.
+        const children = [promise, ...tail];
+        try {
+          for (const child of children) codec?.validateTags?.(child.tags);
+        } catch (err) {
+          if (isProtectionError(err)) throw err;
+          throw new JournalLoadError(id, err);
+        }
+        pageSize = children.length;
+        // A missing flag still leaves the whole page usable. Older servers can
+        // trim the tail to fit a broker limit but leave the flag set.
+        complete = page.journalComplete === true && tail.length > 0;
+        for (const child of children) {
           cache.set(child.id, child);
           ids.add(child.id);
         }
-        hit = id;
         break;
       }
     }
-    if (!hit) break;
-    if (complete) break;
-    seq += 1 + pageLength;
+    if (pageSize === 0 || complete) break;
+    seq += pageSize;
   }
   return { length: ids.size, ids };
 }
@@ -629,17 +634,33 @@ export async function runCoroutineWithRegistration(
   for (const p of opts.preload ?? []) {
     cache.set(p.id, p);
   }
-  const journal = await loadJournal(promiseId, opts.network, cache);
+  const journal = await loadJournal(promiseId, opts.network, cache, opts.codec);
   if (opts.observeReplay !== undefined) {
     replayObserved = journal.length > 0;
   }
 
-  // In-flight local work: childId -> { promise, future }
-  // Each entry holds the execution Promise and the Future proxy given to the generator.
-  const localWork = new Map<string, { exec: Promise<CoroutineResult>; future: Future<unknown> }>();
+  const pendingWork = new Map<AwaitFutureEffect["future"], Promise<CoroutineResult>>();
+  const joins = new WeakMap<AwaitFutureEffect["future"], Promise<CoroutineResult>>();
 
-  // Pending remote suspensions: IDs this coroutine is waiting on.
-  const remoteAwaiting: string[] = [];
+  function trackFuture(id: string, execution: Promise<CoroutineResult>): Future<unknown> {
+    const future = new Future<unknown>(id);
+    // A child can fail while the generator is still dispatching other children.
+    void future.promise.catch(() => {});
+    void execution.then((result) => {
+      if (result.type === "done") future._settle(result.value);
+      if (result.type === "error") future._fail(result.error);
+    }, (error) => future._fail(error));
+    pendingWork.set(future, execution);
+    joins.set(future, execution);
+    return future;
+  }
+
+  async function suspend(awaiting: string[]): Promise<CoroutineResult> {
+    const rest = await flushWork(pendingWork);
+    const ids = dedupeIds([...awaiting, ...rest.suspended]);
+    trace.suspend(promiseId, ids);
+    return { type: "suspended", awaiting: ids };
+  }
 
   let claimed = 0;
 
@@ -657,11 +678,11 @@ export async function runCoroutineWithRegistration(
         err instanceof ReplayHalt ||
         err instanceof ValueDecodeError
       ) {
-        await Promise.allSettled([...localWork.values()].map((w) => w.exec));
+        await Promise.allSettled(pendingWork.values());
         throw err;
       }
       if (opts.replay || !isInfrastructureError(err)) throw err;
-      await Promise.allSettled([...localWork.values()].map((w) => w.exec));
+      await Promise.allSettled(pendingWork.values());
       throw new InfrastructureError(promiseId, err);
     }
   } finally {
@@ -868,9 +889,8 @@ export async function runCoroutineWithRegistration(
       };
     }
 
-    const flushResult = await flushLocalWork(localWork, opts, cache);
+    const flushResult = await flushWork(pendingWork);
     const allAwaiting = dedupeIds([
-      ...remoteAwaiting,
       ...awaiting,
       ...flushResult.suspended,
     ]);
@@ -904,7 +924,7 @@ export async function runCoroutineWithRegistration(
       } catch (err) {
         assertJournalConsumed();
         // Generator threw: flush and report error.
-        await flushLocalWork(localWork, opts, cache);
+        await flushWork(pendingWork);
         trace.reject(promiseId, err);
         return {
           type: "error",
@@ -915,18 +935,17 @@ export async function runCoroutineWithRegistration(
 
       if (iteration.done) {
         assertJournalConsumed();
-        // Generator returned: flush local work.
-        const flushResult = await flushLocalWork(localWork, opts, cache);
+        const flushResult = await flushWork(pendingWork);
         if (flushResult.suspended.length > 0) {
-          const allAwaiting = [...remoteAwaiting, ...flushResult.suspended];
+          const allAwaiting = dedupeIds(flushResult.suspended);
           trace.suspend(promiseId, allAwaiting);
           return { type: "suspended", awaiting: allAwaiting };
         }
-        if (flushResult.error !== undefined) {
-          trace.reject(promiseId, flushResult.error);
+        if (flushResult.failure) {
+          trace.reject(promiseId, flushResult.failure.error);
           return {
             type: "error",
-            error: flushResult.error,
+            error: flushResult.failure.error,
             ...(settledByCompensation ? { settledByCompensation: true } : {}),
           };
         }
@@ -982,8 +1001,7 @@ export async function runCoroutineWithRegistration(
           if (childResult.type === "suspended") {
             // Child generator suspended (has remote dependencies).
             // Propagate suspension upward.
-            trace.suspend(promiseId, childResult.awaiting);
-            return { type: "suspended", awaiting: [...remoteAwaiting, ...childResult.awaiting] };
+            return suspend(childResult.awaiting);
           }
 
           if (childResult.type === "error") {
@@ -999,61 +1017,71 @@ export async function runCoroutineWithRegistration(
         }
 
         case "begin-run": {
-          // Fan-out: queue child execution in localWork, feed Future back immediately.
           const childId = effect.id;
           trace.spawn(childId, effect.fnName, effect.args);
-          const childPromise = await claim(effect, "step");
-
-          const future = new Future<unknown>(childId);
-
-          if (childPromise.state !== "pending") {
-            // Replay: settle future immediately.
-            if (childPromise.state === "resolved") {
-              future._settle(await decodePromiseValue(childPromise, opts));
+          const child = await claim(effect, "step");
+          if (child.state !== "pending") {
+            const value = await decodeOutcome(child, opts);
+            if (child.state === "resolved") {
+              input = trackFuture(child.id, Promise.resolve({ type: "done", value }));
+              isError = false;
             } else {
-              future.promise.catch(() => {});
-              future._fail(await decodeOutcome(childPromise, opts));
+              input = value;
+              isError = true;
             }
-          } else if (opts.replay) {
-            haltAtFrontier(childId);
-          } else {
-            const interrupted = await interruptIfNeeded(effect, childPromise);
-            if (interrupted) {
-              trace.reject(childId, interrupted);
-              future.promise.catch(() => {});
-              future._fail(interrupted);
-              input = future;
-              continue;
-            }
-            // Start execution concurrently.
-            const runEffect: RunEffect = {
-              kind: "run",
-              id: childId,
-              seq: effect.seq,
-              fn: effect.fn,
-              fnName: effect.fnName,
-              args: effect.args,
-              createReq: effect.createReq,
-            };
-            trace.run(childId);
-            const execPromise = executeLocalChild(runEffect, childPromise.timeoutAt, opts, cache).then(
-              (result) => {
-                if (result.type === "done") {
-                  trace.return(childId, result.value);
-                  future._settle(result.value);
-                } else if (result.type === "error") {
-                  trace.reject(childId, result.error);
-                  future._fail(result.error);
-                }
-                // suspended: future stays pending; caller can handle via flush
-                return result;
-              },
-            );
-            localWork.set(childId, { exec: execPromise, future });
+            continue;
           }
+          if (opts.replay) haltAtFrontier(childId);
+          const interrupted = await interruptIfNeeded(effect, child);
+          if (interrupted) {
+            trace.reject(childId, interrupted);
+            input = trackFuture(childId, Promise.resolve({ type: "error", error: interrupted }));
+            continue;
+          }
+          trace.run(childId);
+          input = trackFuture(childId, executeLocalChild(
+            { ...effect, kind: "run" }, child.timeoutAt, opts, cache,
+          ).then((result) => {
+            if (result.type === "done") trace.return(childId, result.value);
+            if (result.type === "error") trace.reject(childId, result.error);
+            return result;
+          }));
+          continue;
+        }
 
-          // Feed the future proxy back to the generator, it continues immediately.
-          input = future;
+        case "await-future": {
+          const execution = joins.get(effect.future);
+          if (!execution) {
+            input = new TypeError("ctx.awaitFuture() requires a future created by this generator attempt");
+            isError = true;
+            continue;
+          }
+          const result = await execution;
+          pendingWork.delete(effect.future);
+          if (result.type === "suspended") return suspend(result.awaiting);
+          isError = result.type === "error";
+          input = result.type === "error" ? result.error : result.value;
+          continue;
+        }
+
+        case "begin-rpc": {
+          const { call } = effect;
+          const child = await claim(call, "rpc");
+          if (child.state !== "pending") {
+            const value = await decodeOutcome(child, opts);
+            if (child.state === "resolved") {
+              input = trackFuture(child.id, Promise.resolve({ type: "done", value }));
+              isError = false;
+            } else {
+              input = value;
+              isError = true;
+            }
+            continue;
+          }
+          if (opts.replay) haltAtFrontier(call.id);
+          trace.rpc(call.id);
+          if (!isVersionedChild(call.createReq)) await createTask(call.id, call.createReq, opts);
+          input = trackFuture(call.id, Promise.resolve({ type: "suspended", awaiting: [call.id] }));
           continue;
         }
 
@@ -1087,12 +1115,7 @@ export async function runCoroutineWithRegistration(
             }
           }
 
-          remoteAwaiting.push(childId);
-          // Must flush local work and suspend.
-          const flushResult = await flushLocalWork(localWork, opts, cache);
-          const allAwaiting = [...remoteAwaiting, ...flushResult.suspended];
-          trace.suspend(promiseId, allAwaiting);
-          return { type: "suspended", awaiting: allAwaiting };
+          return suspend([childId]);
         }
 
         case "race": {
@@ -1665,49 +1688,29 @@ async function executeLocalChild(
 }
 
 // ---------------------------------------------------------------------------
-// Flush all in-flight local work entries.
+// Collect the outstanding children at a return or suspension boundary.
 // ---------------------------------------------------------------------------
 
 interface FlushResult {
   suspended: string[];
-  error?: unknown;
+  failure: Extract<CoroutineResult, { type: "error" }> | undefined;
 }
 
-async function flushLocalWork(
-  localWork: Map<string, { exec: Promise<CoroutineResult>; future: Future<unknown> }>,
-  _opts: CoroutineOptions,
-  _cache: Map<string, DurablePromise>,
+async function flushWork(
+  pendingWork: Map<AwaitFutureEffect["future"], Promise<CoroutineResult>>,
 ): Promise<FlushResult> {
-  if (localWork.size === 0) {
-    return { suspended: [] };
-  }
-
-  const entries = [...localWork.entries()];
-  localWork.clear();
-
-  const settled = await Promise.allSettled(
-    entries.map(async ([id, { exec }]) => ({ id, result: await exec })),
-  );
-  const rejected = settled.find((entry) => entry.status === "rejected");
-  if (rejected !== undefined) throw rejected.reason;
-  const results = settled.map((entry) => (
-    entry as PromiseFulfilledResult<{ id: string; result: CoroutineResult }>
-  ).value);
-
+  const work = [...pendingWork.values()];
+  pendingWork.clear();
+  const settled = await Promise.allSettled(work);
   const suspended: string[] = [];
-  let firstError: unknown;
-
-  for (const { id, result } of results) {
-    if (result.type === "suspended") {
-      suspended.push(...result.awaiting);
-    } else if (result.type === "error" && firstError === undefined) {
-      firstError = result.error;
-      // Child promise was already settled as rejected in executeLocalChild.
-      void id;
-    }
+  let failure: FlushResult["failure"];
+  for (const entry of settled) {
+    if (entry.status === "rejected") throw entry.reason;
+    const result = entry.value;
+    if (result.type === "suspended") suspended.push(...result.awaiting);
+    if (result.type === "error") failure ??= result;
   }
-
-  return { suspended, error: firstError };
+  return { suspended, failure };
 }
 
 // ---------------------------------------------------------------------------

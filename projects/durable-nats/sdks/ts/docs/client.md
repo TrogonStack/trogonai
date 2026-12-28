@@ -211,15 +211,15 @@ const p = await client.workflows.get("order-42");
 
 ```ts
 const value = await handle.result();
-const bounded = await handle.result({ timeoutMs: 10_000 });
+const bounded = await handle.result({ timeoutMs: 10_000, pollIntervalMs: 250 });
 ```
 
-Subscribes to an inbox and sends `promise.register_listener` to the server
-while concurrently running a polling loop. The push notification provides
-low-latency notification; polling every 500 ms for up to 60 seconds (120
-attempts) is the authoritative backstop. Whichever leg settles first wins.
-Subscribe or registration failures are remembered but do not end the wait
-early.
+The client subscribes to an inbox and registers a listener while reading the
+current result. If a notification is lost, the client can observe completion
+on the next poll. The default delay between reads is 500 ms, with a 60-second
+wait budget. Set `pollIntervalMs` to a positive integer in milliseconds.
+A shorter delay increases engine reads for pending results. Subscribe or
+registration failures are remembered but do not end the wait early.
 
 `handle.result()` throws if the promise settles as `"rejected"` or if the
 polling timeout expires. `timeoutMs` replaces the caller-side budget, and
