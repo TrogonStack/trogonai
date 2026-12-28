@@ -1,5 +1,13 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+exports_files(
+    [
+        "src/console/tests/handoff_tests/agent/model.rs",
+        "src/console/tests/handoff_tests/issuer.rs",
+    ],
+    visibility = ["//rsworkspace/crates/provider/trogon-model-access:__pkg__"],
+)
+
 workspace_crate(
     env = {
         "TROGONAI_TEAM_TEST_CHANNEL": "$(rootpath :team-channel)",

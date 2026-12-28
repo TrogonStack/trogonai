@@ -320,10 +320,10 @@ async fn managed_session_delivers_through_bound_guest() {
 }
 
 /// What happens in an activated Session before its connection is revoked for good.
-enum Check {
+enum Check<'a> {
     AssignedBinding(managed::EndBinding),
     ReadyOwner(managed::ReadyOwner),
-    ReadyPair,
+    ReadyPair(Option<&'a managed::Broker>),
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -337,11 +337,19 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoin
     Box::pin(run_managed_session(guest, endpoint, Check::Lifecycle)).await;
 }
 
-async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint, check: Check) {
+async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: Endpoint, check: Check<'_>) {
     let row = provider_wire::ProviderWire(endpoint);
     let (model, host) = (row.model(), row.host());
-    let server = JetStreamTestServer::start_with_atomic_batches().await;
-    let js = server.jetstream().await;
+    let server;
+    let (js, custody_client) = if let Check::ReadyPair(Some(broker)) = &check {
+        (
+            async_nats::jetstream::new(broker.service().await),
+            broker.service().await,
+        )
+    } else {
+        server = JetStreamTestServer::start_with_atomic_batches().await;
+        (server.jetstream().await, server.client().await)
+    };
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let stream = "MANAGED_SESSION_ROUTE";
     let prefix = "model-access.events.provider-connections";
@@ -371,7 +379,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let project = &registration.configuration.parent.value;
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = &registration.initial_binding;
-    let custody = SessionCustody::for_host(server.client().await, &tenant, project, host).await;
+    let custody = SessionCustody::for_host(custody_client, &tenant, project, host).await;
     let credential = &custody.key;
     let revision = management
         .register(&tenant, CommandId::new(Uuid::new_v4()), register_command(&registration))
@@ -532,8 +540,8 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
-        Check::ReadyPair => {
-            Box::pin(session.check_ready_pair(&routes, model, route)).await;
+        Check::ReadyPair(broker) => {
+            Box::pin(session.check_ready_pair(&routes, model, route, broker)).await;
             revoke.await;
         }
         Check::ReadyOwner(case) => {

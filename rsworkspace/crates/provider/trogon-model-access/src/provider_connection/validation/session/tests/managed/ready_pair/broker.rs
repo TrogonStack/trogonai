@@ -1,0 +1,198 @@
+use nkeys::KeyPair;
+use serde_json::json;
+use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
+use trogon_peer_nats::{
+    PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
+    PeerRequesterConfig, PeerRpcClient, PeerTenant,
+};
+use trogon_std::env::{ReadEnv, SystemEnv};
+
+/// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
+pub(crate) struct Broker {
+    server: TlsTestServer,
+    service: KeyPair,
+    host: KeyPair,
+    agents: Vec<(String, KeyPair)>,
+}
+
+fn account() -> PeerAccount {
+    PeerAccount::TenantAccount {
+        tenant: PeerTenant::new("demo").expect("demo tenant"),
+    }
+}
+
+fn acp_prefix(caller: &str) -> &'static str {
+    match caller {
+        "remy" => "checkout_reviewer",
+        _ => "checkout_lead",
+    }
+}
+
+/// Only the launch owner may publish Session bindings and assignment inventory.
+fn host_denied_kv_writes() -> Vec<&'static str> {
+    vec![
+        "$KV.TEAM_SESSIONS.>",
+        "$KV.TEAM_SESSION_ASSIGNMENTS.>",
+        "$KV.RESOURCE_HIERARCHY.>",
+        "$KV.TEAM_ROLE_ASSIGNMENTS.>",
+        "$KV.TEAM_PRIVATE_OFFER_POLICIES.>",
+        "$KV.TEAM_INPUT_GRANTS.>",
+        "$KV.TEAM_WORK_LIMITS.>",
+    ]
+}
+
+fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<String>) {
+    let prefix = acp_prefix(caller);
+    if caller == "remy" {
+        publish.push(format!("_INBOX.demo.acp.{prefix}.>"));
+    }
+    let stream_prefix = prefix.to_ascii_uppercase();
+    publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
+    publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
+    subscribe.push(format!("{prefix}.v1.session.*.client.>"));
+    for method in ["prompt", "cancel"] {
+        publish.push(format!("{prefix}.v1.session.session-{caller}.agent.{method}"));
+    }
+    for kind in ["CLIENT_OPS", "RESPONSES"] {
+        let stream = format!("{stream_prefix}_{kind}");
+        publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
+        publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
+        for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
+            publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
+        }
+    }
+}
+
+impl Broker {
+    pub(crate) async fn start() -> Self {
+        let service = KeyPair::new_user();
+        let host = KeyPair::new_user();
+        let agents: Vec<_> = ["quinn", "remy"]
+            .into_iter()
+            .map(|name| (name.to_owned(), KeyPair::new_user()))
+            .collect();
+
+        let mut users = vec![
+            json!({
+                "nkey": service.public_key(),
+                "permissions": {"publish": [">"], "subscribe": [">"]}
+            }),
+            json!({
+                "nkey": host.public_key(),
+                "permissions": {
+                    "publish": {
+                        "allow": [">"],
+                        "deny": host_denied_kv_writes(),
+                    },
+                    "subscribe": [">"],
+                }
+            }),
+        ];
+
+        for (caller, key) in &agents {
+            let principal = PeerPrincipal::new(
+                PeerTenant::new("demo").expect("demo tenant"),
+                PeerCaller::new(caller).expect("peer caller"),
+            );
+            let grants = PeerPermissions::for_connection(
+                &account(),
+                &principal,
+                &PeerConnectionId::new("conn").expect("peer connection"),
+            )
+            .expect("peer permissions");
+            let mut publish = grants.publish_allow().to_vec();
+            let mut subscribe = grants.subscribe_allow().to_vec();
+            peer_acp_grants(caller, &mut publish, &mut subscribe);
+            users.push(json!({
+                "nkey": key.public_key(),
+                "permissions": {
+                    "publish": publish,
+                    "subscribe": subscribe,
+                }
+            }));
+        }
+
+        let configuration = format!(
+            "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {}}}",
+            serde_json::to_string(&users).expect("broker authorization")
+        );
+        let server = TlsTestServer::start_with_configuration(&configuration).await;
+        Self {
+            server,
+            service,
+            host,
+            agents,
+        }
+    }
+
+    pub(crate) async fn service(&self) -> async_nats::Client {
+        self.connect(&self.service, None).await
+    }
+
+    async fn connect(&self, key: &KeyPair, caller: Option<&str>) -> async_nats::Client {
+        let seed = NKeySeed::parse(&key.seed().expect("nkey seed")).expect("nkey seed");
+        let options = self
+            .server
+            .connect_options(NatsAuth::NKey(seed))
+            .await
+            .expect("TLS setup");
+        let options = match caller {
+            Some(caller) => options.custom_inbox_prefix(format!("_INBOX.demo.{caller}.conn")),
+            None => options,
+        };
+        let client = options.connect(self.server.address()).await.expect("broker connect");
+        assert!(client.server_info().tls_required);
+        client
+    }
+
+    fn worker_key(&self, caller: &str) -> &KeyPair {
+        &self.agents.iter().find(|(id, _)| id == caller).expect("known Peer").1
+    }
+
+    pub(super) async fn rpc(&self, caller: &str) -> PeerRpcClient {
+        let config = PeerRequesterConfig::new(
+            account(),
+            PeerCaller::new(caller).unwrap(),
+            PeerConnectionId::new("conn").unwrap(),
+            PeerRequestTimeout::new(PeerRequestTimeout::MAX).unwrap(),
+        );
+        let client = self.connect(self.worker_key(caller), Some(caller)).await;
+        PeerRpcClient::new(
+            PeerRequester::new(client, config),
+            grpc_nats_micro::ContentType::Protobuf,
+        )
+    }
+
+    fn process(&self, executable: &str, key: &KeyPair) -> tokio::process::Command {
+        let path = SystemEnv.var_os(executable).expect("packaged Team executable");
+        let mut command = tokio::process::Command::new(path);
+        command
+            .env_clear()
+            .envs(
+                SystemEnv
+                    .var_os("LLVM_PROFILE_FILE")
+                    .map(|path| ("LLVM_PROFILE_FILE", path)),
+            )
+            .env("NATS_CA", self.server.ca())
+            .env("NATS_URL", self.server.address())
+            .env("NATS_NKEY", key.seed().expect("fixture credential"))
+            .kill_on_drop(true);
+        command
+    }
+
+    pub(super) fn host(&self) -> tokio::process::Command {
+        self.process("TROGONAI_TEAM_TEST_HOST", &self.host)
+    }
+
+    pub(super) fn peer(&self, caller: &str) -> tokio::process::Command {
+        let mut command = self.process("TROGONAI_TEAM_TEST_PEER", self.worker_key(caller));
+        command
+            .args(["--tenant", "demo", "--caller", caller, "--connection", "conn"])
+            .args(["--collaboration", "checkout"])
+            .arg("--installation")
+            .arg(format!("installation-{caller}"))
+            .arg("--session")
+            .arg(format!("session-{caller}"));
+        command
+    }
+}

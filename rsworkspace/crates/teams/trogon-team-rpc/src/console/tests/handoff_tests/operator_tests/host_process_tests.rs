@@ -100,7 +100,7 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
     let Some(command) = broker.host_process()? else {
         return Ok(());
     };
-    let issuer = Issuer::start().await?;
+    let issuer = Issuer::start(&setup::project().value).await?;
     let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
     setup
         .roles

@@ -65,6 +65,16 @@ webpki-roots = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+a2a-auth-callout = { workspace = true }
+trogon-dashboard-auth = { workspace = true }
+acp-nats = { workspace = true }
+agent-client-protocol = { workspace = true }
+anyhow = { workspace = true }
+axum-server = { workspace = true }
+jsonwebtoken = { workspace = true }
+rsa = { workspace = true }
+trogon-peer-context = { path = "../../peers/trogon-peer-context" }
+trogon-peer-nats = { path = "../../peers/trogon-peer-nats" }
 trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
 trogon-team-service = { path = "../../teams/trogon-team-service" }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }

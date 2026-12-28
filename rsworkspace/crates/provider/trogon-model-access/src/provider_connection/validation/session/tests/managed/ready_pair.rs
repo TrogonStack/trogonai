@@ -1,11 +1,19 @@
 //! Two independently attested Sessions share a Team and a broker account.
 
+mod broker;
+mod host;
+mod peer;
+
+pub(in super::super) use broker::Broker;
+use host::Host;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream::kv;
+use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
 use trogon_team_nats::TrustedTeamSessionRuntime;
 use trogon_team_service::TeamServiceError;
+use trogonai_proto::peers::v1alpha1::{DetachRequest, EnrollRequest, PrepareBatchRequest};
 
 use super::super::{Check, Endpoint, ResolvedModelRoute, TeamBindingError, run_managed_session};
 use super::{ManagedSession, Routes, grants, team_membership, team_publication::fixture_runtime};
@@ -13,7 +21,7 @@ use super::{ManagedSession, Routes, grants, team_membership, team_publication::f
 fn mapping(caller: &str) -> TrustedTeamSessionRuntime {
     TrustedTeamSessionRuntime {
         caller_id: caller.into(),
-        native_session_id: format!("native-{caller}"),
+        native_session_id: format!("session-{caller}"),
         installation_id: format!("installation-{caller}"),
         ..fixture_runtime()
     }
@@ -21,7 +29,7 @@ fn mapping(caller: &str) -> TrustedTeamSessionRuntime {
 
 #[tokio::test]
 async fn ready_pair_withdrawing_one_agent_preserves_the_other_session() {
-    Box::pin(run_managed_session(None, Endpoint::OpenAi, Check::ReadyPair)).await;
+    Box::pin(run_managed_session(None, Endpoint::OpenAi, Check::ReadyPair(None))).await;
 }
 
 impl ManagedSession {
@@ -30,6 +38,7 @@ impl ManagedSession {
         routes: &Arc<Routes>,
         model: &str,
         route: ResolvedModelRoute,
+        broker: Option<&Broker>,
     ) {
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
@@ -96,12 +105,23 @@ impl ManagedSession {
         assert_eq!(sender.team_id, recipient.team_id);
         assert_eq!(sender.agent_id, author.identity().agent_revision().agent_id);
         assert_eq!(sender.session_id, self.history.key.session_id());
-        assert_eq!(sender.native_session_id, "native-quinn");
+        assert_eq!(sender.native_session_id, "session-quinn");
         assert_eq!(recipient.agent_id, "review-agent");
         assert_eq!(recipient.session_id, "review-session");
-        assert_eq!(recipient.native_session_id, "native-remy");
+        assert_eq!(recipient.native_session_id, "session-remy");
         assert_eq!(access.resolve(&recipient.agent_id).await, Err(TeamServiceError::Denied));
 
+        let host = if let Some(broker) = broker {
+            let host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+            Box::pin(handoff(broker, &host, &sender.agent_id, &recipient.agent_id))
+                .await
+                .unwrap();
+            let rpc = broker.rpc("remy").await;
+            let (request, prepare) = attach_reviewer(&rpc, "before-withdrawal").await.unwrap();
+            Some((host, rpc, request, prepare))
+        } else {
+            None
+        };
         review_grant.send_replace(false);
         let closed = tokio::time::timeout(Duration::from_secs(20), review.wait())
             .await
@@ -110,7 +130,99 @@ impl ManagedSession {
         assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
         assert_eq!(access.resolve("quinn").await.unwrap(), sender);
 
+        if let (Some((host, rpc, request, prepare)), Some(broker)) = (host, broker) {
+            // The same host must observe withdrawal without restarting.
+            let denied = |error| matches!(error, PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)) if fault.status().code == 7);
+            assert!(rpc.prepare_batch(&prepare).await.is_err_and(denied));
+            assert!(rpc.enroll(&request).await.is_err_and(denied));
+            let withdrawn = host.activity().await.unwrap();
+            assert!(withdrawn.entries.is_empty());
+            assert_eq!(withdrawn.agents.len(), 1);
+            assert_eq!(withdrawn.agents[0].agent_id.as_deref(), Some(sender.agent_id.as_str()));
+            let mut allowed = broker.peer("quinn");
+            allowed.arg("enroll");
+            assert!(!peer::invoke(allowed, None).await.unwrap().is_empty());
+            host.stop().await.unwrap();
+        }
         lead.stop().await.unwrap();
         assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
     }
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_delivers_an_operator_released_assignment_over_tls() {
+    let broker = Broker::start().await;
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::ReadyPair(Some(&broker)),
+    ))
+    .await;
+}
+
+async fn handoff(broker: &Broker, host: &Host, author: &str, reviewer: &str) -> anyhow::Result<()> {
+    let mut enroll = broker.peer("remy");
+    enroll.arg("enroll");
+    let target = peer::invoke(enroll, None).await?;
+    let task = peer::assignment_text().await?;
+    let send = async || {
+        let mut process = broker.peer("quinn");
+        process.args(["send", "--to", &target, "--request-id", "ready-review"]);
+        peer::invoke(process, Some(&task)).await
+    };
+    let id = send().await?;
+    assert!(!id.is_empty());
+    host.control(&id, "pause", 1).await?;
+    assert_eq!(send().await?, id);
+    let paused = host.activity().await?;
+    assert_eq!(paused.entries.len(), 1);
+    assert_eq!(paused.entries[0].handoff_id.as_deref(), Some(id.as_str()));
+    assert_eq!(paused.entries[0].status.as_deref(), Some("paused"));
+    // Exercise the worker admission path while the operator holds delivery.
+    let rpc = broker.rpc("remy").await;
+    let (_, prepare) = attach_reviewer(&rpc, "while-paused").await?;
+    rpc.detach(&DetachRequest {
+        attachment_ref: prepare.attachment_ref,
+    })
+    .await?;
+    host.control(&id, "resume", 2).await?;
+
+    let reply = peer::turn(broker.service().await, broker.peer("remy"), "remy", task).await?;
+    peer::turn(broker.service().await, broker.peer("quinn"), "quinn", reply).await?;
+    let activity = host.activity().await?;
+    assert_eq!(activity.entries.len(), 2);
+    let mut replies = 0;
+    for entry in activity.entries {
+        assert_eq!(entry.status.as_deref(), Some("acknowledged"));
+        let (from, to) = if entry.reply_to.as_deref() == Some(&id) {
+            replies += 1;
+            (reviewer, author)
+        } else {
+            assert_eq!(entry.handoff_id.as_deref(), Some(id.as_str()));
+            (author, reviewer)
+        };
+        assert_eq!(entry.sender_agent_id.as_deref(), Some(from));
+        assert_eq!(entry.recipient_agent_id.as_deref(), Some(to));
+    }
+    assert_eq!(replies, 1);
+    Ok(())
+}
+
+async fn attach_reviewer(rpc: &PeerRpcClient, connector: &str) -> anyhow::Result<(EnrollRequest, PrepareBatchRequest)> {
+    let reviewer = mapping("remy");
+    let request = EnrollRequest {
+        installation_id: Some(reviewer.installation_id),
+        native_session_id: Some(reviewer.native_session_id),
+        connector_id: Some(connector.into()),
+        collaboration_ref: Some(reviewer.collaboration_ref),
+        display_name: Some(reviewer.caller_id),
+    };
+    let attached = rpc.enroll(&request).await?;
+    let prepare = PrepareBatchRequest {
+        attachment_ref: attached.attachment.attachment_ref.clone(),
+        ..Default::default()
+    };
+    assert!(!rpc.prepare_batch(&prepare).await?.batch.is_set());
+    Ok((request, prepare))
 }
