@@ -367,3 +367,40 @@ async fn zero_budget_offer_never_reaches_claim() {
     );
     assert_eq!(pool.claim_count(), 0);
 }
+
+#[tokio::test]
+async fn waiting_stops_on_uncertain_claim_or_lost_authority() {
+    for failure in [
+        ClaimNextError::ClaimTimedOut {
+            task_id: "review".into(),
+        },
+        ClaimNextError::DiscoveryDenied,
+    ] {
+        let mut calls = 0;
+        let result = super::poll_until_claim(std::time::Duration::from_secs(5), async || {
+            calls += 1;
+            Err(failure.clone())
+        })
+        .await;
+        assert_eq!(result, Err(failure));
+        assert_eq!(calls, 1);
+    }
+}
+
+#[tokio::test]
+async fn zero_wait_scans_once_and_keeps_a_claim_returned_after_the_deadline() {
+    let mut calls = 0;
+    let empty = super::poll_until_claim(std::time::Duration::ZERO, async || {
+        calls += 1;
+        Ok(None)
+    })
+    .await;
+    assert_eq!(empty, Ok(None));
+    assert_eq!(calls, 1);
+    let result = super::poll_until_claim(std::time::Duration::from_millis(1), async || {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        Ok(claimed("review", 2, 3).work.into_option())
+    })
+    .await;
+    assert_eq!(result, Ok(claimed("review", 2, 3).work.into_option()));
+}

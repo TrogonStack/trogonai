@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeftIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ import {
   type HandoffDecision,
   type HandoffEntry,
 } from './activity-client';
+import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
@@ -378,6 +379,7 @@ export function HandoffActivityPanel({
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const listId = useId();
   const [selectedId, setSelectedId] = useState<string>();
   const query = useQuery({
     queryKey: key,
@@ -462,6 +464,16 @@ export function HandoffActivityPanel({
             <RefreshCwIcon aria-hidden /> Refresh activity
           </Button>
         </CardHeader>
+        {!loading && activity && (
+          <HandoffPaths
+            entries={activity.entries}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              setSelectedId(id);
+              document.getElementById(listId + id)?.focus();
+            }}
+          />
+        )}
         <div aria-live="polite">
           {loading ? (
             <p role="status" className="p-4">
@@ -474,7 +486,12 @@ export function HandoffActivityPanel({
           ) : activity?.entries.length ? (
             <ul className="divide-y" aria-label="Handoff activity">
               {activity.entries.map((item) => (
-                <li key={item.handoffId} className="grid gap-3 px-4 py-3">
+                <li
+                  key={item.handoffId}
+                  id={listId + item.handoffId}
+                  tabIndex={-1}
+                  className="focus-visible:ring-ring grid gap-3 px-4 py-3 focus-visible:ring-2"
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="secondary">{item.status}</Badge>
                     <bdi className="font-mono text-xs wrap-anywhere">{item.handoffId}</bdi>

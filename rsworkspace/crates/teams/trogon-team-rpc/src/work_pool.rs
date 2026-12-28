@@ -1,8 +1,10 @@
 //! Opt-in bounded Agent claim helper over eligible role offers.
 //!
-//! One discovery scan, then at most eight ClaimWork attempts under the caller's
+//! Each discovery scan makes at most eight ClaimWork attempts under the caller's
 //! budget bound. The helper never executes work, renews leases, stores state,
 //! or prompts a model.
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 use grpc_nats_micro::ReplyError;
@@ -101,6 +103,43 @@ pub async fn claim_next_for_role(
     maximum_budget: u64,
 ) -> Result<Option<WorkView>, ClaimNextError> {
     claim_next_for_role_with(client, project_id, team_id, role_id, maximum_budget).await
+}
+
+/// Poll after empty scans for up to `wait`. A zero duration scans once.
+/// Never cancel a started scan at the deadline: a claim may already have
+/// committed. Any error, including an uncertain result, ends the wait.
+pub async fn wait_for_role(
+    client: &WorkRpcClient,
+    project_id: ProjectId,
+    team_id: TeamId,
+    role_id: &str,
+    maximum_budget: u64,
+    wait: Duration,
+) -> Result<Option<WorkView>, ClaimNextError> {
+    poll_until_claim(wait, async || {
+        claim_next_for_role(client, project_id.clone(), team_id.clone(), role_id, maximum_budget).await
+    })
+    .await
+}
+
+async fn poll_until_claim(
+    wait: Duration,
+    mut scan: impl AsyncFnMut() -> Result<Option<WorkView>, ClaimNextError>,
+) -> Result<Option<WorkView>, ClaimNextError> {
+    let started = tokio::time::Instant::now();
+    loop {
+        if let Some(work) = scan().await? {
+            return Ok(Some(work));
+        }
+        let remaining = wait.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        tokio::time::sleep(crate::constants::POLL.min(remaining)).await;
+        if started.elapsed() >= wait {
+            return Ok(None);
+        }
+    }
 }
 
 async fn claim_next_for_role_with<C: WorkPoolRpc>(

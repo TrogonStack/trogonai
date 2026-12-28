@@ -1,7 +1,10 @@
+#[path = "../common/report.rs"]
+mod report;
+
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Map, Value};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::num::NonZeroU64;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
@@ -232,9 +235,11 @@ async fn main() -> Result<()> {
     let client = authenticated_worker(&config).await?;
     let rpc = ChannelRpcClient::new(client.clone(), config);
     let result = execute(&rpc, options).await;
-    client.drain().await?;
-    writeln!(std::io::stdout().lock(), "{}", result?)?;
-    Ok(())
+    report::report(
+        result,
+        client.drain().await.map_err(Into::into),
+        std::io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]

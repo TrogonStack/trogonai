@@ -250,6 +250,7 @@ it('removes activity while a refresh rechecks access', async () => {
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   respond(Response.json({ code: 'permission_denied' }, { status: 403 }));
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
 });
 
 it('clears activity and ends the session immediately on a rejected operator credential', async () => {
@@ -280,7 +281,8 @@ it('polls GetActivity while visible and keeps showing the latest handoffs', asyn
     );
   vi.stubGlobal('fetch', request);
   render(page());
-  expect(await screen.findByText('accepted')).toBeVisible();
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(await within(activity).findByText('accepted')).toBeVisible();
   expect(screen.queryByText('queued')).toBeNull();
   expect(request.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(request.mock.calls.every(([path]) => path === activityRoute)).toBe(true);
@@ -310,7 +312,7 @@ it('cancels an in-flight poll when the page is hidden and stops polling until vi
   respond(activityReply({ entries: [entry({ status: 'accepted' })] }));
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
   expect(request).toHaveBeenCalledTimes(2);
-  expect(screen.getByText('queued')).toBeVisible();
+  expect(within(screen.getByRole('list', { name: 'Handoff activity' })).getByText('queued')).toBeVisible();
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
   await waitFor(() => expect(request.mock.calls.length).toBeGreaterThanOrEqual(3));
@@ -348,7 +350,7 @@ it('does not start overlapping GetActivity polls', async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
   expect(request).toHaveBeenCalledTimes(2);
   release(activityReply({ entries: [entry({ status: 'paused' })] }));
-  expect(await screen.findByText('paused')).toBeVisible();
+  expect(await within(screen.getByRole('list', { name: 'Handoff activity' })).findByText('paused')).toBeVisible();
   await waitFor(() => expect(request.mock.calls.length).toBeGreaterThanOrEqual(3));
 });
 
@@ -363,6 +365,7 @@ it('clears handoff metadata immediately when a poll is unauthorized', async () =
   render(page());
   await screen.findByText('handoff-1');
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
   expect(screen.queryByText('handoff-1')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
@@ -447,6 +450,7 @@ it('hides activity immediately when control access is revoked', async () => {
   fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Review' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
   expect(screen.queryByText('handoff-1')).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
@@ -654,6 +658,7 @@ it('clears history and activity when decision history access is revoked', async 
   await screen.findByText('handoff-1');
   fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
   expect(screen.queryByText('handoff-1')).toBeNull();
   expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
 });
@@ -704,4 +709,24 @@ it('preserves pause and cancel actions while decision history is open', async ()
   expect(screen.getByRole('button', { name: 'Resume' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+});
+
+it('opens the latest matching decision history from an observed pair and tracks the row selection', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [entry(), entry({ handoffId: 'latest', timestampMs: 1_700_000_000_100n })],
+      canControl: true,
+      canManageWork: false,
+    })),
+  });
+  render(panel({ client }));
+  const path = await screen.findByRole('button', { name: /agent:quinn to agent:remy, 2 exchanges/ });
+  fireEvent.click(path);
+  expect(await screen.findByText('Hold for review')).toBeVisible();
+  expect(client.getHandoffHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ handoffId: 'latest' }));
+  expect(path).toHaveAttribute('aria-pressed', 'true');
+  expect(document.activeElement).toContainElement(screen.getByRole('button', { name: 'Hide history' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide history' }));
+  expect(path).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByText('Hold for review')).toBeNull();
 });

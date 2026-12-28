@@ -225,7 +225,11 @@ ID to contact a detached Agent.
 
 1. As a Project administrator, open Checkout in the hosted Console.
    Choose **Refresh activity**. Match the assignment ID and the pair of
-   Agent IDs. To hold the assignment, choose **Pause**, supply a reason
+   Agent IDs. **Observed paths** groups the visible handoffs by sender
+   and recipient, with replies counted in their own direction. Choose
+   a pair to open the latest handoff's decision history. The eight most
+   recent pairs appear here. The list below shows every returned handoff.
+1. To hold the assignment, choose **Pause**, supply a reason
    and confirm. A paused assignment stays at its position in the inbox.
    Choose **Resume** before continuing. **Cancel** ends pending delivery
    permanently. Once the batch is prepared, these controls are unavailable.
@@ -458,8 +462,20 @@ The winner receives the task with its current revision and fencing token.
 A worker that claims nothing receives `{"status":"no_work"}`. This means
 the scan ended without a claim. It can run again when ready.
 
+For an idle worker, set a wait of 1 to 300 seconds. For example, start
+the worker below, then offer a task in the Console.
+
+```sh
+checkout_work claim-next --role reviewer --max-budget 3 --wait-seconds 30
+```
+
+Without this option the worker scans once. With it, the worker waits
+one second between empty scans and stops on the first claim or error.
+The deadline prevents a new scan. A scan already in progress runs to
+completion so the worker can report a claim even after the deadline.
+
 Each worker requests the full offered budget. A worker skips offers above
-its own limit and tries at most eight eligible candidates. Only a confirmed
+its own limit and tries at most eight eligible candidates per scan. Only a confirmed
 claim conflict allows it to try another candidate. If the outcome is
 uncertain, read the reported task with `checkout_work get --task "$TASK_ID"`
 before attempting another claim. A claim reserves work without running a
@@ -518,6 +534,11 @@ mise exec -- bazel test --config=ci --strategy=TestRunner=local \
 
 Check for a completion byte count for each role. The round trip checks the
 exact assignment and reply text, two acknowledgments, and no further
-reply. The recovery scenario replaces the host while Remy is offline.
+reply. Recovery tests replace the host while Remy is offline and after
+a batch has been prepared. The latter checks that the replacement
+connector receives the same content and the old attachment cannot
+acknowledge it. A separate three-Agent scenario uses scripted RPC
+calls to correlate a private request, a shared channel post, a role
+claim, review evidence and a private reply.
 These tests use a local Session fixture and a signed Console request.
 Verify external identity and Session provisioning separately in the deployment.
