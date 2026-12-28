@@ -327,6 +327,56 @@ async fn resolve_denies_removed_moved_spoofed_cross_scope_and_invalid_records() 
 }
 
 #[tokio::test]
+async fn strict_mode_denies_unpinned_v1_owners_even_without_an_assignment_bucket() -> TestResult {
+    let fixture = Fixture::open().await?;
+    // Default still admits legacy v1 owners when TEAM_SESSION_ASSIGNMENTS is absent.
+    assert!(fixture.access.resolve("sol").await.is_ok());
+    let access = fixture.access.with_required_session_assignments();
+    assert_eq!(access.resolve("sol").await, Err(TeamServiceError::Denied));
+    assert_eq!(access.resolve("kit").await, Err(TeamServiceError::Denied));
+    Ok(())
+}
+
+#[tokio::test]
+async fn assignment_bucket_replacement_cannot_restore_a_revoked_session() -> TestResult {
+    use crate::constants::TEAM_SESSION_ASSIGNMENTS;
+
+    let fixture = Fixture::open().await?;
+    let access = fixture.access.with_required_session_assignments();
+    let assignments = bucket(&fixture.js, TEAM_SESSION_ASSIGNMENTS).await?;
+    let mut owner = session_record("sol");
+    let mut pin = json!({
+        "broker_account": "broker", "namespace": "acp", "attempt_id": "first",
+        "start_digest": "33".repeat(32), "plan_digest": "11".repeat(32),
+        "configuration_digest": "01".repeat(32), "expires_at_ms": 4_102_444_800_000_u64
+    });
+    let key = ["broker", "acp", "managed-sol", "first"].map(hex::encode).join(".");
+    let mut record = owner.clone();
+    record
+        .as_object_mut()
+        .ok_or("owner")?
+        .extend(pin.as_object().ok_or("pin")?.clone());
+    let value = serde_json::to_vec(&record)?;
+    let revision = assignments.create(&key, value.clone().into()).await?;
+    pin["revision"] = json!(revision);
+    owner["version"] = json!(2);
+    owner["assignment"] = pin;
+    fixture
+        .sessions
+        .put(session_key("sol"), serde_json::to_vec(&owner)?.into())
+        .await?;
+    assert_eq!(access.resolve("sol").await?.agent_id, "sol");
+    assignments.delete(&key).await?;
+    assert_eq!(access.resolve("sol").await, Err(TeamServiceError::Denied));
+
+    fixture.js.delete_key_value(TEAM_SESSION_ASSIGNMENTS).await?;
+    let replacement = bucket(&fixture.js, TEAM_SESSION_ASSIGNMENTS).await?;
+    assert_eq!(replacement.create(&key, value.into()).await?, revision);
+    assert_eq!(access.resolve("sol").await, Err(TeamServiceError::Unavailable));
+    Ok(())
+}
+
+#[tokio::test]
 async fn resolve_denies_a_stale_pinned_revision() -> TestResult {
     let fixture = Fixture::open().await?;
     let mut stale = session_record("sol");

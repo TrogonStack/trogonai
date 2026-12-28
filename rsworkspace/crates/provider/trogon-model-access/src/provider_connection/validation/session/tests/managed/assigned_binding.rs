@@ -39,7 +39,9 @@ impl ManagedSession {
             hex::encode(&runtime.caller_id)
         );
         let assignments = TeamSessionAssignmentPublisher::open(js).await.unwrap();
-        let access = team_membership::team_access(js, plan).await;
+        let access = team_membership::team_access(js, plan)
+            .await
+            .with_required_session_assignments();
         let (approval, policy) = grants::approve(self, routes, model);
         let bind = || routes.bind_team_session(self.history.runtime.clone(), &policy, js);
 

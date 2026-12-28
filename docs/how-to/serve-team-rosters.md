@@ -164,10 +164,12 @@ launch authority and dedicated ACP Sessions.
    revision with the original plan, broker account, attempt and runtime.
    The Team host checks the assignment during each authorization,
    including after reading membership. An expired, changed or missing
-   assignment blocks access even if the owner crashed. A crash alone
-   does not revoke access before expiry.
+   assignment blocks access even if the owner crashed. After revocation,
+   refresh Team activity. The Session and its handoffs disappear from
+   the live view. The history remains in JetStream. A crash alone does
+   not revoke access before expiry.
 
-   Existing version 1 bindings remain readable without the inventory.
+   By default, version 1 bindings remain readable without the inventory.
    They require explicit revocation by the original publisher and have
    no assignment expiry. For migration, revoke the old binding and issue
    a fresh caller. A version 1 record for Quinn under the lowercase hex
@@ -214,6 +216,14 @@ launch authority and dedicated ACP Sessions.
    makes pending messages unreadable.
 1. Add `--managed-peers` to the Team host command above. Keep the hosted
    Console upstream unchanged.
+1. To require a live assignment for every managed Session, first drain
+   workers using version 1 bindings and settle their pending deliveries.
+   Revoke those bindings and issue new callers through the runtime.
+   Start the host with `--managed-peers --require-session-assignments`.
+   Keep both flags on replacement hosts. A legacy caller can no longer
+   enroll or use an existing attachment, even if the Agent remains a
+   Team member. Removing the flag restores legacy admission for any
+   version 1 bindings that have not been revoked.
 
 The host accepts up to 128 retained Peer histories. Monitor storage and
 history length before enabling long-running workers. Each heartbeat consumes
@@ -1580,6 +1590,12 @@ still have revision one.
 This test uses a local mock sandbox backend. It checks broker recovery
 after a successful create. A provider that loses its reply before the
 broker records success still needs its own recovery test.
+
+To check assignment enforcement, replace `--test_arg=handoff_tests` with
+`--test_arg=assigned_session_tests`. The test uses synthetic Session
+records and a live JetStream inventory. Check for two acknowledged
+messages and refusal of the reviewer after assignment revocation.
+Verify external Session provisioning separately.
 
 To exercise [signed retry approval](#recover-an-uncertain-turn), replace
 `--test_arg=handoff_tests` with `--test_arg=turn_retry_tests`. The test
