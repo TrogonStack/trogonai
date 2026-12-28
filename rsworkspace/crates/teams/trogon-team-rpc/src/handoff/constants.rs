@@ -1,0 +1,7 @@
+use std::time::Duration;
+
+// A deployable single-Project host has an explicit upper bound on global enumeration.
+pub(super) const PEER_LIMIT: usize = 128;
+pub(super) const MESSAGE_LIMIT: usize = 16;
+pub(super) const ACTIVITY_LIMIT: usize = 100;
+pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);

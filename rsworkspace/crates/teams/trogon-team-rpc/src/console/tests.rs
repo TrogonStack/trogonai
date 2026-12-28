@@ -1,3 +1,5 @@
+mod handoff_tests;
+
 use std::{num::NonZeroU32, sync::Arc, time::UNIX_EPOCH};
 
 use a2a_auth_callout::credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl};
@@ -119,7 +121,7 @@ async fn console_reads_only_as_the_verified_bus_principal_and_rechecks_revocatio
             },
         )
         .await?;
-    let app = router(service, proxy, origin.into(), tenant);
+    let app = router(service, proxy, origin.into(), tenant, None);
     let request = |path: &str| {
         Request::post(path)
             .header(header::ORIGIN, origin)

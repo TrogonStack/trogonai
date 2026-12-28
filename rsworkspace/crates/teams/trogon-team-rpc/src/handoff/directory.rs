@@ -1,0 +1,89 @@
+use trogon_peer::{
+    CollaborationRef, EnrollmentIdentity, InstallationId, NativeSessionId, PeerHistory, PeerId, TrustedPeerOwner,
+};
+use trogon_peer_service::ManagedPeerPolicy;
+use trogon_team_service::TeamServiceError as Error;
+
+use super::{Host, constants::PEER_LIMIT};
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Binding {
+    pub identity: EnrollmentIdentity,
+    pub team: String,
+    pub agent: String,
+    pub collaboration: CollaborationRef,
+}
+
+pub(super) struct Member {
+    pub binding: Binding,
+    pub history: PeerHistory,
+}
+
+impl Member {
+    pub fn id(&self) -> &PeerId {
+        self.binding.identity.peer_id()
+    }
+}
+
+pub(super) struct Directory(pub Vec<Member>);
+
+impl Directory {
+    pub fn target(&self, peer: &str) -> Option<&Member> {
+        self.0.iter().find(|m| m.id().as_str() == peer)
+    }
+
+    pub fn policy(&self, binding: &Binding) -> Result<ManagedPeerPolicy, Error> {
+        let visible = self
+            .0
+            .iter()
+            .filter(|m| m.binding.team == binding.team && m.binding.collaboration == binding.collaboration)
+            .map(|m| m.id().clone())
+            .collect();
+        ManagedPeerPolicy::new(binding.identity.clone(), binding.collaboration.clone(), visible)
+            .map_err(|_| Error::Denied)
+    }
+}
+
+impl Host {
+    pub(super) async fn binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {
+        if owner.tenant().as_str() != self.tenant.as_str() {
+            return Err(Error::Denied);
+        }
+        let session = self.access.resolve(owner.caller().as_str()).await?;
+        let identity = EnrollmentIdentity::new(
+            owner.clone(),
+            InstallationId::new(session.installation_id).map_err(|_| Error::Denied)?,
+            NativeSessionId::new(session.native_session_id).map_err(|_| Error::Denied)?,
+        );
+        Ok(Binding {
+            identity,
+            team: session.team_id,
+            agent: session.agent_id,
+            collaboration: CollaborationRef::new(session.collaboration_ref).map_err(|_| Error::Denied)?,
+        })
+    }
+
+    // Enumerate retained histories, including offline peers. A display name or a current
+    // attachment is never evidence that a Session still has access.
+    pub(super) async fn directory(&self, team: Option<&str>) -> Result<Directory, Error> {
+        let ids = self.store.enrolled(PEER_LIMIT).await.map_err(|_| Error::Unavailable)?;
+        let mut members = Vec::new();
+        for id in ids {
+            let history = self.store.history(&id).await.map_err(|_| Error::Unavailable)?;
+            let facts = history.enrollment().ok_or(Error::InvalidHistory)?;
+            let binding = match self.binding(facts.identity().owner()).await {
+                Ok(value) => value,
+                Err(Error::Denied | Error::AgentUnavailable | Error::NotFound) => continue,
+                Err(error) => return Err(error),
+            };
+            if team.is_some_and(|team| team != binding.team)
+                || &binding.identity != facts.identity()
+                || &binding.collaboration != facts.collaboration()
+            {
+                continue;
+            }
+            members.push(Member { binding, history });
+        }
+        Ok(Directory(members))
+    }
+}

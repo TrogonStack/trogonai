@@ -7,8 +7,12 @@
 //! the caller, and replies cannot be redirected to another principal.
 
 mod admission;
+mod connection;
+mod connector;
 mod constants;
 mod fault;
 mod server;
 
+pub use connection::authenticated_client;
+pub use connector::run_attached;
 pub use server::{TeamRpcServeError, serve_team_rpc};

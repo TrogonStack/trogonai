@@ -9,6 +9,17 @@ publish = false
 workspace = true
 
 [dependencies]
+acp-nats.workspace = true
+agent-client-protocol.workspace = true
+trogon-peer-context = { path = "../../peers/trogon-peer-context" }
+chrono.workspace = true
+tracing.workspace = true
+hex.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+trogon-peer = { path = "../../peers/trogon-peer" }
+trogon-peer-service = { path = "../../peers/trogon-peer-service" }
+trogon-peer-nats = { path = "../../peers/trogon-peer-nats" }
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
@@ -26,7 +37,7 @@ trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }
-trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro"] }
+trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
 a2a-auth-callout.workspace = true

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, MatchedPath, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
@@ -14,26 +14,39 @@ use buffa::Message;
 use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_decider_runtime::{CommandPrincipal, PrincipalKind};
 use trogon_team_service::{TeamCaller, TeamServiceError};
-use trogonai_proto::teams::{GetTeamRequest, TenantId};
+use trogonai_proto::teams::{ControlHandoffRequest, GetActivityRequest, GetTeamRequest, TenantId};
 
-use crate::Membership;
+use crate::{Membership, handoff::Host};
 
 struct Gateway {
     service: Arc<Membership>,
     proxy: TrustedProxy,
     origin: String,
     tenant: TenantId,
+    peers: Option<Arc<Host>>,
 }
 
-pub(super) fn router(service: Arc<Membership>, proxy: TrustedProxy, origin: String, tenant: TenantId) -> Router {
-    Router::new()
-        .route(constants::GET_TEAM, post(roster))
+pub(super) fn router(
+    service: Arc<Membership>,
+    proxy: TrustedProxy,
+    origin: String,
+    tenant: TenantId,
+    peers: Option<Arc<Host>>,
+) -> Router {
+    let mut routes = Router::new().route(constants::GET_TEAM, post(handle));
+    if peers.is_some() {
+        routes = routes
+            .route(constants::ACTIVITY, post(handle))
+            .route(constants::CONTROL, post(handle));
+    }
+    routes
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(Arc::new(Gateway {
             service,
             proxy,
             origin,
             tenant,
+            peers,
         }))
 }
 
@@ -50,6 +63,7 @@ fn refused(reason: TeamServiceError) -> Response {
     match reason {
         TeamServiceError::Denied => error(StatusCode::FORBIDDEN, "permission_denied"),
         TeamServiceError::InvalidInput => error(StatusCode::BAD_REQUEST, "invalid_argument"),
+        TeamServiceError::Conflict => error(StatusCode::CONFLICT, "aborted"),
         TeamServiceError::NotFound => error(StatusCode::NOT_FOUND, "not_found"),
         TeamServiceError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         TeamServiceError::HistoryLimit => error(StatusCode::TOO_MANY_REQUESTS, "resource_exhausted"),
@@ -57,7 +71,7 @@ fn refused(reason: TeamServiceError) -> Response {
     }
 }
 
-async fn roster(State(gateway): State<Arc<Gateway>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle(State(gateway): State<Arc<Gateway>>, route: MatchedPath, headers: HeaderMap, body: Bytes) -> Response {
     if !exact(&headers, "origin", &gateway.origin) {
         return refused(TeamServiceError::Denied);
     }
@@ -81,10 +95,7 @@ async fn roster(State(gateway): State<Arc<Gateway>>, headers: HeaderMap, body: B
         gateway.tenant.clone(),
         CommandPrincipal::new(actor.kind(), actor.principal_id()),
     );
-    let Ok(request) = GetTeamRequest::decode_from_slice(&body) else {
-        return refused(TeamServiceError::InvalidInput);
-    };
-    let result = gateway.service.get_team(&caller, request).await;
+    let result = gateway.dispatch(&caller, route.as_str(), &body).await;
     if !identity.is_live() {
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     }
@@ -94,10 +105,51 @@ async fn roster(State(gateway): State<Arc<Gateway>>, headers: HeaderMap, body: B
                 (header::CONTENT_TYPE, "application/proto"),
                 (header::CACHE_CONTROL, "no-store"),
             ],
-            reply.encode_to_vec(),
+            reply,
         )
             .into_response(),
         Err(reason) => refused(reason),
+    }
+}
+
+impl Gateway {
+    async fn dispatch(&self, caller: &TeamCaller, path: &str, body: &[u8]) -> Result<Vec<u8>, TeamServiceError> {
+        let invalid = |_| TeamServiceError::InvalidInput;
+        if path == constants::GET_TEAM {
+            let request = GetTeamRequest::decode_from_slice(body).map_err(invalid)?;
+            return Ok(self.service.get_team(caller, request).await?.encode_to_vec());
+        }
+        let peers = self.peers.as_ref().ok_or(TeamServiceError::NotFound)?;
+        let (query, command) = match path {
+            constants::ACTIVITY => {
+                let request = GetActivityRequest::decode_from_slice(body).map_err(invalid)?;
+                (
+                    GetTeamRequest {
+                        project_id: request.project_id,
+                        team_id: request.team_id,
+                    },
+                    None,
+                )
+            }
+            constants::CONTROL => {
+                let command = ControlHandoffRequest::decode_from_slice(body).map_err(invalid)?;
+                (
+                    GetTeamRequest {
+                        project_id: command.project_id.clone(),
+                        team_id: command.team_id.clone(),
+                    },
+                    Some(command),
+                )
+            }
+            _ => return Err(TeamServiceError::NotFound),
+        };
+        let team = self.service.get_team(caller, query).await?.team;
+        let scope = team.scope.as_option().ok_or(TeamServiceError::InvalidHistory)?;
+        if let Some(command) = command {
+            Ok(peers.control(caller, scope, command).await?.encode_to_vec())
+        } else {
+            Ok(peers.activity(caller, scope).await?.encode_to_vec())
+        }
     }
 }
 

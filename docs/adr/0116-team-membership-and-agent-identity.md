@@ -151,7 +151,9 @@ tenant account. The NATS subscription identifies the tenant and caller
 but carries no Project ID. Two hosts for different Projects in that
 account could answer the same request.
 
-The hosted Console exposes only `GetTeam`. The host verifies the signed
+The hosted Console exposes `GetTeam` to Project members. With managed
+delivery enabled it also exposes `GetActivity` and `ControlHandoff` to
+Project administrators. The host verifies the signed
 credential and derives the same person principal used for NATS admission.
 The local [Checkout preview](../product/agent-teams.md#explore-the-dashboard)
 uses sample data.
@@ -159,5 +161,18 @@ uses sample data.
 Integration tests replace the service against the same database, read
 the same revision from a second authenticated client and change the
 hierarchy in JetStream. Deployment still needs an external hierarchy
-publisher, broker grants and a fresh-host recovery test. Managed peer
-admission and revocation on delivery remain separate work.
+publisher, broker grants and a fresh-host recovery test.
+
+The managed host reads Session bindings from a protected projection and
+rechecks Team membership, Agent placement and lifecycle for delivery.
+The Session owner must keep the projection current. The Peer Decider owns
+private delivery evidence. The operator decision history records the
+administrator, reason and handoff revision. A pause can hold queued work,
+and a cancellation must settle the pending obligation before later work can
+advance. Neither action can recall a body already released to a Session.
+
+For this deployment use one active host per account. The host serializes
+preparation with operator decisions locally. The database retains the
+decisions and pending deliveries across host replacement. Concurrent
+active hosts would require a shared ordering boundary for preparation
+and intervention.
