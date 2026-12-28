@@ -5,6 +5,8 @@ console:
   tls:
     # kubernetes.io/tls Secret for the loopback listener, issued for console.example.com.
     existingSecret: console-loopback-tls
+    # Secret containing ca.crt for the authenticating proxy's client certificate.
+    proxyCASecret: console-proxy-ca
   board:
     # The trogonai-board Service in the same namespace.
     upstreamUrl: http://trogonai-board:8080
@@ -39,8 +41,6 @@ natsAdministration:
     mountPath: /var/run/console/nats-administration-tls
   accessSecret:
     name: console-nats-administration
-  # The dashboard TOML must also enable both provider-settings and nats-administration
-  # in consoleFeatures. natsAdministration.enabled only starts the backend container.
 # For a client certificate instead of a credentials file, clear relay.nats.credentialsSecret.name
 # and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
 natsTLS:

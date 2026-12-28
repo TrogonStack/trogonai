@@ -5,6 +5,7 @@ console:
   publicUrl: https://console.example.invalid
   tls:
     existingSecret: existing-console-loopback-tls
+    proxyCASecret: existing-console-proxy-ca
   board:
     upstreamUrl: http://trogonai-board:8080
 relay:

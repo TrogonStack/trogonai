@@ -121,12 +121,17 @@ spec:
             # extraEnvFrom cannot change it.
             - name: TROGONAI_CONSOLE_AUTH_MODE
               value: trusted-proxy
+            - name: TROGONAI_CONSOLE_PROXY_CA_FILE
+              value: /var/run/console/proxy-ca/ca.crt
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
             - name: console-tls
               mountPath: /var/run/console/tls
+              readOnly: true
+            - name: proxy-ca
+              mountPath: /var/run/console/proxy-ca
               readOnly: true
             - name: dashboard-config
               mountPath: /app/dashboard.toml
@@ -287,6 +292,13 @@ spec:
                 path: tls.crt
               - key: tls.key
                 path: tls.key
+        - name: proxy-ca
+          secret:
+            secretName: {{ required "console.tls.proxyCASecret is required: trusted-proxy client CA" .Values.console.tls.proxyCASecret | quote }}
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
         - name: nats-credentials
           secret:

@@ -88,10 +88,16 @@
               "type": "string",
               "maxLength": 253,
               "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            },
+            "proxyCASecret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
             }
           },
           "required": [
-            "existingSecret"
+            "existingSecret",
+            "proxyCASecret"
           ]
         },
         "board": {

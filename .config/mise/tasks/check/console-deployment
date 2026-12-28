@@ -51,7 +51,9 @@ assert_manifest '
   (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   (.livenessProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   .envFrom[0].configMapRef.name == "ci-trogonai-console" and
-  (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)))
+  (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)) and
+  (.env[] | select(.name == "TROGONAI_CONSOLE_PROXY_CA_FILE") | .value == "/var/run/console/proxy-ca/ca.crt") and
+  (.volumeMounts[] | select(.name == "proxy-ca") | (.mountPath == "/var/run/console/proxy-ca" and .readOnly == true)))
 ' "${work}/default.yaml"
 
 # A deployed Console always trusts the proxy in its pod. The explicit entry outranks envFrom.
@@ -91,6 +93,9 @@ assert_manifest '
   (.volumes[] | select(.name == "console-tls") |
     (.secret.secretName == "existing-console-loopback-tls" and .secret.defaultMode == 288 and
     ([.secret.items[].key] | join(",")) == "tls.crt,tls.key")) and
+  (.volumes[] | select(.name == "proxy-ca") |
+    (.secret.secretName == "existing-console-proxy-ca" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "ca.crt" and .secret.items[0].path == "ca.crt")) and
   (.volumes[] | select(.name == "nats-credentials") |
     (.secret.secretName == "existing-console-nats" and .secret.defaultMode == 288 and
     .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
@@ -112,6 +117,9 @@ assert_manifest '
   .TROGONAI_PROVIDER_TLS_CERT_FILE == "/var/run/console/tls/tls.crt" and
   .TROGONAI_PROVIDER_TLS_KEY_FILE == "/var/run/console/tls/tls.key" and
   .TROGONAI_BOARD_UPSTREAM_URL == "http://trogonai-board:8080" and
+  ((.DASHBOARD_TOML | contains("provider-settings")) and
+   (.DASHBOARD_TOML | contains("board")) and
+   (.DASHBOARD_TOML | contains("nats-administration"))) and
   .NATS_URL == "tls://nats.example.invalid:4222" and
   .NATS_CREDS == "/var/run/console/nats/credentials.creds" and
   (has("TROGONAI_BOARD_TERMINAL_UPSTREAM_URL") or has("TROGONAI_CONSOLE_AUTH_MODE") or
@@ -237,6 +245,7 @@ reject_values --set-string console.publicUrl=https://console.example.invalid/
 reject_values --set-string console.publicUrl=https://console.example.invalid/console
 reject_values --set-string console.publicUrl=https://other.example.invalid
 reject_values --set-string console.tls.existingSecret=
+reject_values --set-string console.tls.proxyCASecret=
 reject_values --set-string console.board.upstreamUrl=http://trogonai-board:8080/board
 reject_values --set-string console.board.terminalUpstreamUrl=ws://trogonai-board:8080
 reject_values --set console.listenPort=8316

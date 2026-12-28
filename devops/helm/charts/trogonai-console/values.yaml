@@ -19,6 +19,8 @@ console:
     # Existing kubernetes.io/tls Secret for the loopback listener. The proxy connects to
     # 127.0.0.1 with the public host name, so the certificate may be private to the pod.
     existingSecret: ""
+    # CA Secret containing ca.crt for the authenticating proxy's client certificate.
+    proxyCASecret: ""
   board:
     # Board gateway origin, such as http://trogonai-board:8080. Empty leaves the Board area off.
     upstreamUrl: ""
