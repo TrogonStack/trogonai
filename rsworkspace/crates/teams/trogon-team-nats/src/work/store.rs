@@ -1,10 +1,11 @@
 use async_nats::jetstream;
+use futures::StreamExt as _;
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket, ensure_stream};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadStreamRequest, ReadStreamResponse, StreamAppend,
     StreamRead,
 };
-use trogon_team::WorkStreamId;
+use trogon_team::{TaskId, WorkScope, WorkStreamId};
 use trogonai_proto::teams::TenantId;
 
 use super::{
@@ -16,6 +17,26 @@ use super::{
 #[derive(Clone)]
 pub struct WorkJetStreamStore {
     inner: JetStreamStore<super::subjects::WorkSubjects>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkListError {
+    #[error("cannot inspect work subjects")]
+    StreamInfo(#[from] jetstream::stream::InfoError),
+    #[error("work event history no longer satisfies the required storage profile")]
+    UnsafeHistory(#[source] Box<WorkStoreError>),
+    #[error("work list subject is invalid")]
+    Subject,
+    #[error("work list scope is invalid")]
+    InvalidScope,
+    #[error("work listing exceeds the caller bound")]
+    Overflow,
+    #[error("work history exceeds the replay limit")]
+    HistoryLimit,
+    #[error("work history is invalid")]
+    InvalidHistory,
+    #[error("work store is unavailable")]
+    Unavailable,
 }
 
 impl WorkJetStreamStore {
@@ -33,6 +54,45 @@ impl WorkJetStreamStore {
 
     pub fn tenant(&self) -> &TenantId {
         &self.inner.subject_resolver().tenant
+    }
+
+    /// Enumerates task IDs under one project/team subject filter.
+    ///
+    /// Fails closed when more subjects exist than `max_tasks`. Returned IDs are sorted.
+    pub(crate) async fn list_tasks(
+        &self,
+        project: &str,
+        team: &str,
+        max_tasks: usize,
+    ) -> Result<Vec<String>, WorkListError> {
+        WorkScope::new(
+            self.tenant().value.as_str(),
+            project,
+            team,
+            TaskId::new("task").map_err(|_| WorkListError::InvalidScope)?,
+        )
+        .map_err(|_| WorkListError::InvalidScope)?;
+        let events = self.inner.events_stream();
+        let current = events.get_info().await?;
+        validate_history(&events.cached_info().config, &current.config)
+            .map_err(|error| WorkListError::UnsafeHistory(Box::new(error)))?;
+        let filter = self.inner.subject_resolver().team_filter(project, team);
+        let mut subjects = events.info_with_subjects(filter).await?;
+        let mut tasks = Vec::new();
+        while let Some(entry) = subjects.next().await {
+            let (subject, _) = entry?;
+            if tasks.len() >= max_tasks {
+                return Err(WorkListError::Overflow);
+            }
+            let task = self
+                .inner
+                .subject_resolver()
+                .task_from_subject(&subject, project, team)
+                .map_err(|_| WorkListError::Subject)?;
+            tasks.push(task);
+        }
+        tasks.sort();
+        Ok(tasks)
     }
 }
 
