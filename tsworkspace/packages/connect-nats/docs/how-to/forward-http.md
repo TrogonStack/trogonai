@@ -27,7 +27,10 @@ const handler = connectNodeAdapter({
 The gateway prepares the selected methods at registration. It rejects
 duplicate HTTP paths and checks for NATS subject collisions across
 registrations on the same router and connection. New methods stay private
-until added to the list.
+until added to the list. Unary, server-streaming, client-streaming and
+bidirectional methods use the same registration. For [streaming input](stream-requests.md),
+the client passes an async iterable of request messages. Grant the gateway
+publish access to the method subject and `{methodSubject}._rpc.*`.
 
 ## Mount the handler
 
@@ -36,9 +39,12 @@ Keep session cookies and bearer tokens at the gateway. Review
 [`allowedHeaders`](../reference/wire.md#metadata) in both directions before
 deploying. Listing `Authorization` or `Cookie` forwards those fields to NATS.
 
-Mount `handler` on an HTTP/2 server for gRPC. The Connect adapter handles
-HTTP framing, trailers and stream completion. The gateway releases the
-inbox on HTTP cancellation.
+Mount `handler` on an HTTP/2 server for gRPC. Bidirectional calls also need
+HTTP/2. Node HTTP/2 clients for Connect, gRPC and gRPC-Web can call every
+RPC kind the gateway exposes. Browser `fetch` clients typically support
+unary and server streaming only. The Connect adapter handles HTTP framing,
+trailers and stream completion. The gateway releases the inbox on HTTP
+cancellation.
 
 Set `timeoutMs` to cap the remaining client deadline. Without a configured
 cap, the gateway limits client deadlines to 2,147,483,647 ms, the maximum
