@@ -11,6 +11,13 @@ use crate::RoleAssignment;
 
 use super::store::{WorkJetStreamStore, WorkListError};
 
+// Only the first validated event can establish who originated the offer.
+// Keep this internal to avoid exposing event headers in WorkView.
+struct OfferOrigin {
+    correlation: CorrelationId,
+    automatic: bool,
+}
+
 /// Host-facing view of one work stream after a command or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkView {
@@ -113,11 +120,27 @@ where
         Ok(self.load_validated(stream).await?.0)
     }
 
+    /// Return the original private recipient only for a matching, host-issued
+    /// offer. A deterministic task ID alone is insufficient evidence.
+    pub async fn automatic_recipient(
+        &self,
+        stream: &WorkStreamId,
+        correlation: &str,
+    ) -> Result<Option<trogon_team::PrivateRecipient>, WorkDispatchError> {
+        match self.load_validated(stream).await {
+            Ok((view, Some(origin))) if origin.automatic && origin.correlation.as_str() == correlation => {
+                Ok(view.snapshot.private_recipient)
+            }
+            Ok(_) | Err(WorkDispatchError::Decide(WorkError::MissingWork)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Full validated replay used by [`Self::get`], plus the original offer correlation.
     async fn load_validated(
         &self,
         stream: &WorkStreamId,
-    ) -> Result<(WorkView, Option<CorrelationId>), WorkDispatchError> {
+    ) -> Result<(WorkView, Option<OfferOrigin>), WorkDispatchError> {
         let max = WORK_HISTORY_LIMIT.get();
         let read = read_stream_for_execution(
             &self.store,
@@ -134,24 +157,38 @@ where
         }
         let mut previous = None;
         let mut decoded_events = Vec::with_capacity(read.events.len());
-        let mut original_offer_correlation = None;
+        let mut origin = None;
         for event in read.events {
             if event.stream_id() != stream.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
                 return Err(WorkDispatchError::InvalidHistory);
             }
             previous = Some(event.stream_position);
+            let headers = &event.event.headers;
+            let automatic = decoded_events.is_empty()
+                && headers.get_str("actor-kind") == Some("service")
+                && headers.get_str("actor-id") == Some("team-private-offers")
+                && headers
+                    .get_str("policy-revision")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .is_some_and(|v| v > 0);
             let decoded = event
                 .decode::<WorkEvent>()
                 .map_err(|_| WorkDispatchError::InvalidHistory)?
                 .into_decoded()
                 .ok_or(WorkDispatchError::InvalidHistory)?;
-            if original_offer_correlation.is_none() {
+            if decoded_events.is_empty() {
                 match &decoded {
                     WorkEvent::Offered(offered) => {
-                        original_offer_correlation = Some(offered.correlation.clone());
+                        origin = Some(OfferOrigin {
+                            correlation: offered.correlation.clone(),
+                            automatic: false,
+                        });
                     }
                     WorkEvent::PrivateOffered(private) => {
-                        original_offer_correlation = Some(private.offered.correlation.clone());
+                        origin = Some(OfferOrigin {
+                            correlation: private.offered.correlation.clone(),
+                            automatic,
+                        });
                     }
                     WorkEvent::Claimed(_)
                     | WorkEvent::Renewed(_)
@@ -180,7 +217,7 @@ where
                 stream: stream.clone(),
                 snapshot: state.snapshot().clone(),
             },
-            original_offer_correlation,
+            origin,
         ))
     }
 
@@ -267,7 +304,7 @@ impl WorkApi<WorkJetStreamStore> {
             }
             if offer_correlation
                 .as_ref()
-                .is_some_and(|found| found.as_str() == correlation)
+                .is_some_and(|found| found.correlation.as_str() == correlation)
             {
                 return Ok(true);
             }

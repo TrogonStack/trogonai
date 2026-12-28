@@ -576,6 +576,55 @@ it('keeps manual correlation on the general offerWork route with stable retries'
   expect(screen.queryByText('Private recipient')).toBeNull();
 });
 
+it('requires another confirmation if a worker claims the offer while the dialog is open', async () => {
+  const queries = new QueryClient();
+  const work = mockWork();
+  render(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={work}
+        jobs={mockJobs()}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: taskId } });
+  fireEvent.click(screen.getByRole('button', { name: 'View work' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel work' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/revision 9007199254740993/)).toBeVisible();
+
+  act(() => {
+    queries.setQueryData(
+      ['team-work', projectId, teamId, taskId],
+      workSnapshot({
+        revision: 9007199254740994n,
+        status: 'claimed',
+        holderId: 'agent:remy',
+        fencingToken: 3n,
+        claimBudget: 2n,
+        claimExpiresAtMs: BigInt(Date.now() + 60_000),
+      }),
+    );
+  });
+  expect(await dialog.findByRole('alert')).toHaveTextContent(/changed/);
+  expect(dialog.getByRole('button', { name: 'Confirm cancel' })).toBeDisabled();
+  expect(work.cancelWork).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Back' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel work' }));
+  const current = within(await screen.findByRole('dialog'));
+  expect(current.getByText(/revision 9007199254740994/)).toBeVisible();
+  fireEvent.click(current.getByRole('button', { name: 'Confirm cancel' }));
+  await waitFor(() =>
+    expect(work.cancelWork).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId, expectedRevision: 9007199254740994n, fencingToken: 3n }),
+    ),
+  );
+});
+
 it('cancels claimed work with the observed revision and fencing token', async () => {
   const work = mockWork({
     getWork: vi
@@ -911,6 +960,33 @@ it('shows job step and panel progress for the selected team', async () => {
   expect(within(panels).getByText(/ev-ada/)).toBeVisible();
   expect(within(panels).getByText('1 of 2 reviews received. Awaiting agent:sol')).toBeVisible();
   expect(within(panels).getByRole('list', { name: 'Reviews for review' })).toHaveTextContent('agent:ada');
+});
+
+it('does not cancel the next revision of a job during confirmation', async () => {
+  const queries = new QueryClient();
+  const jobs = mockJobs();
+  render(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={mockWork()}
+        jobs={jobs}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Job ID'), { target: { value: jobId } });
+  fireEvent.click(screen.getByRole('button', { name: 'View job' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel job' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  act(() => {
+    queries.setQueryData(['team-job', projectId, teamId, jobId], jobSnapshot({ revision: 8n }));
+  });
+  expect(await dialog.findByRole('alert')).toHaveTextContent(/changed/);
+  expect(dialog.getByRole('button', { name: 'Confirm cancel' })).toBeDisabled();
+  expect(jobs.cancelJob).not.toHaveBeenCalled();
 });
 
 it('cancels an open job with the observed revision after confirmation', async () => {

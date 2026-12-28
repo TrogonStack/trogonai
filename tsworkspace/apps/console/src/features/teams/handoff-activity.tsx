@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeftIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
+import { ArrowRightLeftIcon, BriefcaseIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -386,6 +386,8 @@ export function HandoffActivityPanel({
   const [reviewing, setReviewing] = useState(false);
   const listId = useId();
   const [selectedId, setSelectedId] = useState<string>();
+  const [inspectTaskId, setInspectTaskId] = useState<string>();
+  const workPanelId = useId();
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => client.getActivity(project, teamId, signal),
@@ -439,6 +441,13 @@ export function HandoffActivityPanel({
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   const activity = error || reviewing || expired ? undefined : query.data;
+  const visibleForWork = (item: HandoffEntry) =>
+    !memberIds || (memberIds.includes(item.senderAgentId) && memberIds.includes(item.recipientAgentId));
+  const workEntries = activity?.canManageWork ? activity.entries.filter(visibleForWork) : [];
+  const inspected = inspectTaskId ? workEntries.find((item) => item.automaticTaskId === inspectTaskId) : undefined;
+  useEffect(() => {
+    if (!inspected) setInspectTaskId(undefined);
+  }, [inspected]);
   const loading = (!denied && !expired && query.isPending) || reviewing;
   useEffect(() => {
     if (selectedId && activity && !activity.entries.some((item) => item.handoffId === selectedId)) {
@@ -514,6 +523,24 @@ export function HandoffActivityPanel({
                     <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
                       Reply to <bdi>{item.replyTo}</bdi>
                     </p>
+                  )}
+                  {activity.canManageWork && item.automaticTaskId && visibleForWork(item) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p aria-label="Automatic task ID" className="text-muted-foreground text-xs wrap-anywhere">
+                        Automatic task <bdi className="font-mono">{item.automaticTaskId}</bdi>
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setInspectTaskId(item.automaticTaskId);
+                          document.getElementById(workPanelId)?.focus();
+                        }}
+                      >
+                        <BriefcaseIcon aria-hidden /> Inspect work
+                      </Button>
+                    </div>
                   )}
                   <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
                     {when(item.timestampMs)}
@@ -597,19 +624,20 @@ export function HandoffActivityPanel({
         />
       )}
       {activity?.canManageWork && (
-        <TeamWorkPanel
-          key={tag}
-          project={project}
-          teamId={teamId}
-          admin
-          work={work}
-          jobs={jobs}
-          activityEntries={activity.entries.filter(
-            (item) =>
-              !memberIds || (memberIds.includes(item.senderAgentId) && memberIds.includes(item.recipientAgentId)),
-          )}
-          onUnauthenticated={onUnauthenticated}
-        />
+        <div id={workPanelId} tabIndex={-1} className="focus-visible:ring-ring rounded-lg focus-visible:ring-2">
+          <TeamWorkPanel
+            key={tag}
+            project={project}
+            teamId={teamId}
+            admin
+            work={work}
+            jobs={jobs}
+            activityEntries={workEntries}
+            inspection={inspected}
+            onCloseInspection={() => setInspectTaskId(undefined)}
+            onUnauthenticated={onUnauthenticated}
+          />
+        </div>
       )}
     </>
   );

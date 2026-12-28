@@ -63,8 +63,11 @@ message HandoffActivity {
   // Revision of the operator decisions for this handoff.
   uint64 revision = 6;
   int64 timestamp_ms = 7;
-  // Sender-specified role requirements. The operator must still approve an offer.
+  // Requested role terms. Work needs a signed offer or a matching standing policy.
   HandoffWorkRequest requested_work = 8;
+  // Task ID only for verified host-issued private Work. Absent for named,
+  // unoffered, manual or unverified.
+  string automatic_task_id = 9 [(buf.validate.field).string.pattern = "^[0-9a-f]{32}$"];
 }
 
 // Safe routing metadata for a signed administrator. No message body,

@@ -782,6 +782,24 @@ A missing or mismatched policy leaves the signed manual flow available.
 A policy read failure suspends automatic processing until the store recovers.
 The policy does not authorize tools or change their approval requirements.
 
+### Inspect an automatic offer
+
+As a Project administrator, choose **Refresh activity**. Find the accepted
+message ID in **Handoff activity** and choose **Inspect work**. The Console
+opens **Automatic private work** without replacing your manual offer draft.
+The host verifies the original service offer before showing the link.
+The request no longer appears under **Pending private request**.
+
+For an active task, compare **Correlation** with the message ID and **Private recipient**
+with the intended Agent. Check the holder and lease for a claimed task.
+For completed work, follow the result ID to the reply in **Handoff activity**.
+The Console does not display the private request or reply text.
+
+To stop an offered or claimed task, choose **Cancel work**, check the
+task ID and revision, then choose **Confirm cancel**. If the revision
+changes, go back and review the new state. This cancels only the Work
+task. Check delivery separately before sending a replacement.
+
 ### Approve the accepted assignment
 
 The command prints the accepted message ID. As a Project administrator,
@@ -812,7 +830,8 @@ active and its role grant is current.
 Use a dedicated Session when one accepted private assignment is also a
 role task. Keep the ordinary `run` worker stopped on that Session.
 
-1. Select the pending private request in **Work offers** and submit it
+1. If the host already issued a private offer, use that task. Otherwise,
+   select the pending private request in **Work offers** and submit it
    as described above. Start `run-role` on the recipient Session. It
    claims the task and runs the turn. If it finishes, skip to the
    final step. A generic `checkout_work claim` cannot claim a private offer.
