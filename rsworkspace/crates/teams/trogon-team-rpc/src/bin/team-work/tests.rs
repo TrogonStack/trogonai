@@ -67,6 +67,8 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
         "checkout",
     ];
     let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
+    assert!(parse(&["list"]).is_ok());
+    assert!(parse(&["list", "--task", "task-1"]).is_err());
     assert!(parse(&["get", "--task", "task-1"]).is_ok());
     assert!(parse(&["claim", "--task", "task-1", "--revision", "2", "--role", "implementer"]).is_ok());
     assert!(
@@ -144,6 +146,37 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
     assert!(parse(&["get", "--task", "task-1", "--browser", "1"]).is_err());
     assert!(parse(&["get", "--task", "task-1", "--sender", "quinn"]).is_err());
     assert!(parse(&["get", "--task", "task-1", "--session", "sess"]).is_err());
+}
+
+#[test]
+fn offers_page_prints_only_safe_eligible_offer_metadata() {
+    let page = offers_page(ListEligibleWorkResponse {
+        offers: vec![
+            EligibleWork {
+                task_id: Some("task-1".into()),
+                revision: Some(2),
+                role_id: Some("implementer".into()),
+                offer_budget: Some(30),
+            },
+            EligibleWork {
+                task_id: Some("task-2".into()),
+                revision: Some(1),
+                role_id: Some("reviewer".into()),
+                offer_budget: None,
+            },
+        ],
+    });
+    assert_eq!(page["offers"][0]["task_id"], "task-1");
+    assert_eq!(page["offers"][0]["revision"], 2);
+    assert_eq!(page["offers"][0]["role_id"], "implementer");
+    assert_eq!(page["offers"][0]["offer_budget"], 30);
+    assert_eq!(page["offers"][1]["task_id"], "task-2");
+    assert_eq!(page["offers"][1]["offer_budget"], Value::Null);
+    assert!(page["offers"][0].get("evidence_ref").is_none());
+    assert!(page["offers"][0].get("holder_id").is_none());
+    assert!(page["offers"][0].get("fencing_token").is_none());
+    assert!(page["offers"][0].get("correlation_id").is_none());
+    assert_eq!(page.as_object().unwrap().len(), 1);
 }
 
 #[test]

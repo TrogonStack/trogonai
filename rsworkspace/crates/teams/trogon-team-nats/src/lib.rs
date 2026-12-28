@@ -38,7 +38,8 @@ pub use role_authority::{
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
 pub use work::{
-    WorkApi, WorkDispatchError, WorkJetStreamStore, WorkStoreConfig, WorkStoreError, WorkSubjectError, WorkView,
+    WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig, WorkStoreError, WorkSubjectError,
+    WorkView,
 };
 pub use workflow::{
     WorkflowApi, WorkflowDispatchError, WorkflowJetStreamStore, WorkflowStoreConfig, WorkflowStoreError,

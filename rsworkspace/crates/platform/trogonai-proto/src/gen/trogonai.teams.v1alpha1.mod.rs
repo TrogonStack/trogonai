@@ -98,6 +98,9 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_WORK_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_WORK_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__LIST_ELIGIBLE_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__ELIGIBLE_WORK_JSON_ANY);
+        reg.register_json_any(super::__LIST_ELIGIBLE_WORK_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]

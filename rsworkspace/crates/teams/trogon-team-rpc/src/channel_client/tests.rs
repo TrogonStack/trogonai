@@ -47,4 +47,8 @@ fn work_and_job_grants_are_opt_in_and_service_scoped() {
     assert!(job.iter().all(|subject| subject.contains(TEAM_JOB_SERVICE_NAME)));
     assert!(work.iter().all(|subject| !subject.contains(TEAM_CHANNEL_SERVICE_NAME)));
     assert!(job.iter().all(|subject| !subject.contains(TEAM_CHANNEL_SERVICE_NAME)));
+    assert!(
+        work.iter().any(|subject| subject.ends_with("ListEligibleWork")),
+        "ListEligibleWork stays an opt-in TeamWorkService grant"
+    );
 }

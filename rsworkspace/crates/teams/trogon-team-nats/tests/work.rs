@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_team::{
-    Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams, CorrelationId,
-    EvidenceRef, FencingToken, OfferId, OfferWork, ResultId, RoleId, TaskId, UnixMillis, WorkError, WorkPhase,
-    WorkScope, WorkStreamId,
+    Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
+    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, ResultId, RoleId, TaskId, UnixMillis, WorkError,
+    WorkPhase, WorkScope, WorkStreamId,
 };
-use trogon_team_nats::{WorkApi, WorkDispatchError, WorkJetStreamStore, WorkStoreConfig};
+use trogon_team_nats::{
+    RoleAssignment, WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -187,5 +189,188 @@ async fn opaque_task_scopes_stay_independent_across_reopen() -> TestResult {
         )?)?)
         .await?;
     assert_eq!(kept.revision(), Some(1));
+    Ok(())
+}
+
+fn work(project: &str, team: &str, task: &str) -> WorkStreamId {
+    WorkStreamId::try_from(WorkScope::new("tenant", project, team, TaskId::new(task).unwrap()).unwrap()).unwrap()
+}
+
+fn offer_for(stream: WorkStreamId, offer: &str, role: &str, caps: &[&str], budget: u64) -> OfferWork {
+    OfferWork::new(
+        stream,
+        OfferId::new(offer).unwrap(),
+        RoleId::new(role).unwrap(),
+        CorrelationId::new("corr").unwrap(),
+        EvidenceRef::new("ev").unwrap(),
+        caps.iter().map(|cap| CapabilityId::new(*cap).unwrap()).collect(),
+        Budget::new(budget),
+    )
+}
+
+fn assignment(roles: &[&str], caps: &[&str], capacity: u64, expires_at: u64) -> RoleAssignment {
+    RoleAssignment {
+        tenant_id: "tenant".into(),
+        project_id: "shop".into(),
+        team_id: "checkout".into(),
+        agent_id: "kit".into(),
+        agent_revision: 1,
+        roles: roles.iter().map(|role| (*role).into()).collect(),
+        capabilities: caps.iter().map(|cap| (*cap).into()).collect(),
+        claim_capacity: capacity,
+        expires_at,
+    }
+}
+
+#[tokio::test]
+async fn list_eligible_filters_visibility_cross_team_overflow_and_expiry() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config()?;
+    let api = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    let grant = assignment(&["tester"], &["payments.test"], 20, 1_000);
+
+    assert!(api.list_eligible(&grant, 100, 8).await?.is_empty());
+
+    let visible = work("shop", "checkout", "alpha");
+    let wrong_role = work("shop", "checkout", "beta");
+    let missing_cap = work("shop", "checkout", "gamma");
+    let unaffordable = work("shop", "checkout", "delta");
+    let zero_budget = work("shop", "checkout", "epsilon");
+    let cancelled = work("shop", "checkout", "zeta");
+    let completed = work("shop", "checkout", "eta");
+    let live_claim = work("shop", "checkout", "theta");
+    let expired_claim = work("shop", "checkout", "iota");
+    let other_team = work("shop", "ops", "noise");
+    let other_project = work("other", "checkout", "noise");
+
+    api.offer(offer_for(visible.clone(), "o-alpha", "tester", &["payments.test"], 10))
+        .await?;
+    api.offer(offer_for(wrong_role, "o-beta", "reviewer", &["payments.test"], 10))
+        .await?;
+    api.offer(offer_for(missing_cap, "o-gamma", "tester", &["payments.admin"], 10))
+        .await?;
+    api.offer(offer_for(unaffordable, "o-delta", "tester", &["payments.test"], 25))
+        .await?;
+    api.offer(offer_for(zero_budget, "o-epsilon", "tester", &["payments.test"], 0))
+        .await?;
+    let cancelled_view = api
+        .offer(offer_for(cancelled.clone(), "o-zeta", "tester", &["payments.test"], 10))
+        .await?;
+    api.cancel(CancelWork::offered(
+        cancelled,
+        NonZeroU64::new(cancelled_view.revision().unwrap()).unwrap(),
+        UnixMillis::new(50),
+    ))
+    .await?;
+    let completed_view = api
+        .offer(offer_for(completed.clone(), "o-eta", "tester", &["payments.test"], 10))
+        .await?;
+    let completed_claim = api
+        .claim(ClaimWork::new(ClaimWorkParams {
+            stream: completed.clone(),
+            expected_revision: NonZeroU64::new(completed_view.revision().unwrap()).unwrap(),
+            caller: CallerId::new("kit").unwrap(),
+            role: RoleId::new("tester").unwrap(),
+            live_roles: [RoleId::new("tester").unwrap()].into(),
+            capabilities: [CapabilityId::new("payments.test").unwrap()].into(),
+            capacity: Budget::new(20),
+            budget: Budget::new(5),
+            now: UnixMillis::new(50),
+            expires_at: UnixMillis::new(200),
+        }))
+        .await?;
+    api.complete(CompleteWork::new(CompleteWorkParams {
+        stream: completed,
+        expected_revision: NonZeroU64::new(completed_claim.revision().unwrap()).unwrap(),
+        fencing_token: completed_claim.fencing_token().unwrap(),
+        caller: CallerId::new("kit").unwrap(),
+        result_id: ResultId::new("done").unwrap(),
+        correlation: CorrelationId::new("corr-done").unwrap(),
+        evidence: EvidenceRef::new("ev-done").unwrap(),
+        now: UnixMillis::new(60),
+    }))
+    .await?;
+    let live_offered = api
+        .offer(offer_for(
+            live_claim.clone(),
+            "o-theta",
+            "tester",
+            &["payments.test"],
+            10,
+        ))
+        .await?;
+    api.claim(ClaimWork::new(ClaimWorkParams {
+        stream: live_claim,
+        expected_revision: NonZeroU64::new(live_offered.revision().unwrap()).unwrap(),
+        caller: CallerId::new("sol").unwrap(),
+        role: RoleId::new("tester").unwrap(),
+        live_roles: [RoleId::new("tester").unwrap()].into(),
+        capabilities: [CapabilityId::new("payments.test").unwrap()].into(),
+        capacity: Budget::new(20),
+        budget: Budget::new(5),
+        now: UnixMillis::new(50),
+        expires_at: UnixMillis::new(500),
+    }))
+    .await?;
+    let expired_offered = api
+        .offer(offer_for(
+            expired_claim.clone(),
+            "o-iota",
+            "tester",
+            &["payments.test"],
+            10,
+        ))
+        .await?;
+    api.claim(ClaimWork::new(ClaimWorkParams {
+        stream: expired_claim.clone(),
+        expected_revision: NonZeroU64::new(expired_offered.revision().unwrap()).unwrap(),
+        caller: CallerId::new("sol").unwrap(),
+        role: RoleId::new("tester").unwrap(),
+        live_roles: [RoleId::new("tester").unwrap()].into(),
+        capabilities: [CapabilityId::new("payments.test").unwrap()].into(),
+        capacity: Budget::new(20),
+        budget: Budget::new(5),
+        now: UnixMillis::new(50),
+        expires_at: UnixMillis::new(80),
+    }))
+    .await?;
+    api.offer(offer_for(other_team, "o-ops", "tester", &["payments.test"], 10))
+        .await?;
+    api.offer(offer_for(other_project, "o-other", "tester", &["payments.test"], 10))
+        .await?;
+
+    drop(api);
+    let reopened = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    let listed = reopened.list_eligible(&grant, 100, 16).await?;
+    let listed_ids: Vec<_> = listed
+        .iter()
+        .map(|view| view.stream.scope().task_id.as_str().to_string())
+        .collect();
+    assert_eq!(listed_ids, ["alpha", "iota"]);
+    assert!(matches!(listed[0].phase(), WorkPhase::Offered { .. }));
+    assert!(matches!(listed[1].phase(), WorkPhase::Claimed { .. }));
+
+    assert!(
+        reopened.list_eligible(&grant, 1_000, 16).await?.is_empty(),
+        "expired grants expose no work"
+    );
+    assert!(matches!(
+        reopened.list_eligible(&grant, 100, 8).await,
+        Err(WorkListError::Overflow)
+    ));
+
+    let ops = RoleAssignment {
+        team_id: "ops".into(),
+        ..grant.clone()
+    };
+    assert_eq!(
+        reopened
+            .list_eligible(&ops, 100, 8)
+            .await?
+            .iter()
+            .map(|view| view.stream.scope().task_id.as_str())
+            .collect::<Vec<_>>(),
+        ["noise"]
+    );
     Ok(())
 }

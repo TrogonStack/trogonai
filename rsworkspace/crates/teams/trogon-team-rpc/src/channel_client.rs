@@ -6,8 +6,9 @@ use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
     CompleteWorkResponse, GetJobRequest, GetJobResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
     JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
-    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
-    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse,
+    SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
 use crate::constants::{
@@ -152,6 +153,13 @@ impl WorkRpcClient {
         Self {
             inner: BoundRpcClient::new(client, config, TEAM_WORK_SERVICE_NAME),
         }
+    }
+
+    pub async fn list_eligible_work(
+        &self,
+        request: &ListEligibleWorkRequest,
+    ) -> Result<ListEligibleWorkResponse, PeerRpcClientError> {
+        self.inner.call("ListEligibleWork", request).await
     }
 
     pub async fn get_work(&self, request: &GetWorkRequest) -> Result<GetWorkResponse, PeerRpcClientError> {

@@ -10,5 +10,5 @@ mod subjects;
 pub use api::{WorkApi, WorkDispatchError, WorkView};
 pub use config::WorkStoreConfig;
 pub use error::WorkStoreError;
-pub use store::WorkJetStreamStore;
+pub use store::{WorkJetStreamStore, WorkListError};
 pub use subjects::WorkSubjectError;

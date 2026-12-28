@@ -18,6 +18,10 @@ service TeamWorkService {
   rpc CompleteWork(CompleteWorkRequest) returns (CompleteWorkResponse);
   rpc CancelWork(CancelWorkRequest) returns (CancelWorkResponse);
   rpc GetWork(GetWorkRequest) returns (GetWorkResponse);
+  // Bounded eligible-only discovery for the authenticated Agent. Fail closed:
+  // omit any offer the caller is not eligible to claim. Listing never grants a
+  // claim; ClaimWork is still required.
+  rpc ListEligibleWork(ListEligibleWorkRequest) returns (ListEligibleWorkResponse);
 }
 
 // Safe status for one task. Evidence and correlation stay opaque IDs.
@@ -122,4 +126,21 @@ message GetWorkRequest {
 
 message GetWorkResponse {
   WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message ListEligibleWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+// One currently offered role task the caller may attempt to claim.
+message EligibleWork {
+  string task_id = 1 [(buf.validate.field).string.min_len = 1];
+  uint64 revision = 2;
+  string role_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 offer_budget = 4;
+}
+
+message ListEligibleWorkResponse {
+  repeated EligibleWork offers = 1;
 }

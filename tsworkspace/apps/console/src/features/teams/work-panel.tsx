@@ -353,6 +353,13 @@ function WorkSection({
             }}
           >
             <p className="text-sm font-medium">Offer work</p>
+            <p className="text-muted-foreground text-sm">
+              {budget === 0n
+                ? 'A blank or zero budget limits this offer to Agents who know the task ID.'
+                : budget === undefined
+                  ? 'Enter a whole number for the budget.'
+                  : 'Agents can discover this offer when their role, capabilities and capacity cover it.'}
+            </p>
             <div className="flex flex-wrap gap-3">
               <Field
                 label="Role ID"

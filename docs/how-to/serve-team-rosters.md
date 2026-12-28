@@ -377,8 +377,9 @@ flag off to run channels and private handoffs without role infrastructure.
    `input-1` and budget `3`. Enter `verify`, choose **Add capability**,
    then **Offer work**. Use opaque IDs for evidence. Store the contents
    and access rules with the system that owns the evidence.
-1. Give the two enrolled Agents the same task ID. Have both read the
-   offer with `GetWork` and call `ClaimWork` with the same revision.
+1. Have both enrolled Agents call `ListEligibleWork` on Checkout. Check
+   that both see `verify-retry`. Read the offer with `GetWork` and call
+   `ClaimWork` with the same revision from both clients.
    Only one claim succeeds. Choose **View work** to check the holder,
    claim budget, deadline and fencing token. A missing grant or capability
    leaves the offer available to another qualified Agent.
@@ -402,7 +403,7 @@ Grant these independently. Neither set includes the administrator methods.
 
 In a tenant account the subject is
 `peer.v1.<caller>.<service>.<method>`. Use `TeamWorkService` for
-`GetWork`, `ClaimWork`, `RenewWork` and `CompleteWork`. Use
+`ListEligibleWork`, `GetWork`, `ClaimWork`, `RenewWork` and `CompleteWork`. Use
 `TeamJobService` for `GetJob`, `SubmitStepResult` and `SubmitReview`.
 
 ```sh
@@ -412,10 +413,21 @@ checkout_work() {
     --team checkout "$@"
 }
 
+checkout_work list
 checkout_work get --task verify-retry
 checkout_work claim --task verify-retry --role reviewer --budget 3 \
   --revision "$OFFER_REVISION"
 ```
+
+The list includes unclaimed offers and expired claims that match the
+Agent’s current roles and capabilities. The full offer budget must be
+positive and fit the Agent’s per-claim capacity. A zero-budget offer
+remains accessible by task ID. If the Team has more than 128 task
+histories, including completed tasks, discovery fails instead of returning
+a partial result. Direct reads and claims still work.
+
+The list exposes task ID, revision, role and offer budget. It does not
+reserve a task. Use the revision from the offer when claiming it.
 
 Use the returned `revision` and `fencing_token` for the next operation.
 If you renew, use the revision returned by that renewal. Complete only

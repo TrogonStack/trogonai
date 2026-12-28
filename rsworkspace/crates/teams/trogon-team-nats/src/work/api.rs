@@ -3,9 +3,13 @@ use trogon_decider_runtime::{
     StreamAppend, StreamRead, read_stream_for_execution,
 };
 use trogon_team::{
-    CancelWork, ClaimWork, CompleteWork, FencingToken, OfferWork, RenewWork, WORK_HISTORY_LIMIT, WorkError, WorkEvent,
-    WorkPhase, WorkSnapshot, WorkState, WorkStreamId,
+    Budget, CancelWork, CapabilityId, ClaimWork, CompleteWork, FencingToken, OfferWork, RenewWork, RoleId, TaskId,
+    WORK_HISTORY_LIMIT, WorkError, WorkEvent, WorkPhase, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
 };
+
+use crate::RoleAssignment;
+
+use super::store::{WorkJetStreamStore, WorkListError};
 
 /// Host-facing view of one work stream after a command or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,4 +189,104 @@ where
             Err(_) => Err(WorkDispatchError::InvalidHistory),
         }
     }
+}
+
+impl WorkApi<WorkJetStreamStore> {
+    /// Bounded eligible offers for one already-resolved role assignment.
+    ///
+    /// Enumerates team-scoped work subjects with a hard scan cap, then returns only
+    /// claimable [`WorkView`]s. Never mutates work and never trusts caller-supplied
+    /// task IDs. Fails closed when more subjects exist than `max_tasks`.
+    pub async fn list_eligible(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+    ) -> Result<Vec<WorkView>, WorkListError> {
+        if assignment.tenant_id != self.store.tenant().value {
+            return Err(WorkListError::InvalidScope);
+        }
+        if assignment.expires_at <= now_ms {
+            return Ok(Vec::new());
+        }
+        let tasks = self
+            .store
+            .list_tasks(&assignment.project_id, &assignment.team_id, max_tasks)
+            .await?;
+        let mut eligible = Vec::new();
+        for task in tasks {
+            let stream = WorkStreamId::try_from(
+                WorkScope::new(
+                    assignment.tenant_id.as_str(),
+                    assignment.project_id.as_str(),
+                    assignment.team_id.as_str(),
+                    TaskId::new(task).map_err(|_| WorkListError::Subject)?,
+                )
+                .map_err(|_| WorkListError::Subject)?,
+            )
+            .map_err(|_| WorkListError::Subject)?;
+            let view = self.get(&stream).await.map_err(work_list_read_error)?;
+            if is_eligible(&view, assignment, now_ms) {
+                eligible.push(view);
+            }
+        }
+        Ok(eligible)
+    }
+}
+
+fn work_list_read_error(error: WorkDispatchError) -> WorkListError {
+    match error {
+        WorkDispatchError::HistoryLimit => WorkListError::HistoryLimit,
+        WorkDispatchError::InvalidHistory | WorkDispatchError::Decide(WorkError::MissingWork) => {
+            WorkListError::InvalidHistory
+        }
+        WorkDispatchError::Unavailable | WorkDispatchError::Conflict | WorkDispatchError::Decide(_) => {
+            WorkListError::Unavailable
+        }
+    }
+}
+
+fn is_eligible(view: &WorkView, assignment: &RoleAssignment, now_ms: u64) -> bool {
+    let scope = view.stream.scope();
+    if scope.tenant_id != assignment.tenant_id
+        || scope.project_id != assignment.project_id
+        || scope.team_id != assignment.team_id
+    {
+        return false;
+    }
+    match view.phase() {
+        WorkPhase::Offered {
+            role,
+            required_capabilities,
+            budget,
+            ..
+        } => matches_offer(role, required_capabilities, *budget, assignment),
+        WorkPhase::Claimed {
+            role,
+            required_capabilities,
+            offer_budget,
+            expires_at,
+            ..
+        } if expires_at.get() <= now_ms => matches_offer(role, required_capabilities, *offer_budget, assignment),
+        WorkPhase::Missing | WorkPhase::Claimed { .. } | WorkPhase::Completed { .. } | WorkPhase::Cancelled { .. } => {
+            false
+        }
+    }
+}
+
+fn matches_offer(
+    role: &RoleId,
+    required_capabilities: &[CapabilityId],
+    budget: Budget,
+    assignment: &RoleAssignment,
+) -> bool {
+    if budget.get() == 0 || budget.get() > assignment.claim_capacity {
+        return false;
+    }
+    if !assignment.roles.iter().any(|held| held == role.as_str()) {
+        return false;
+    }
+    required_capabilities
+        .iter()
+        .all(|required| assignment.capabilities.iter().any(|held| held == required.as_str()))
 }
