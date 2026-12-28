@@ -22,7 +22,14 @@ fn encode_view(view: &WorkflowView) -> Result<wire::JobView, Error> {
     let scope = view.snapshot.scope.as_ref().ok_or(Error::InvalidHistory)?;
     let (status, plan, steps, panels) = match &view.snapshot.phase {
         WorkflowPhase::Missing => return Err(Error::NotFound),
-        WorkflowPhase::Open { plan, steps, panels } => ("open", plan, steps, panels),
+        WorkflowPhase::Open { plan, steps, panels } => {
+            let status = if view.snapshot.is_completed() {
+                "completed"
+            } else {
+                "open"
+            };
+            (status, plan, steps, panels)
+        }
         WorkflowPhase::Cancelled { plan, steps, panels } => ("cancelled", plan, steps, panels),
     };
 

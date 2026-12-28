@@ -1,7 +1,10 @@
 mod capacity_tests;
 mod hybrid_tests;
+mod packaged_job_tests;
 mod packaged_tests;
+mod pipeline_tests;
 mod recovery_tests;
+mod review_panel_tests;
 
 use super::super::denied;
 use super::*;
@@ -168,19 +171,8 @@ async fn an_operator_offer_has_one_eligible_holder_and_a_correlated_result() -> 
     Ok(())
 }
 
-#[tokio::test]
-async fn an_operator_panel_requires_independent_current_reviewers() -> Result<()> {
-    let broker = Broker::start().await?;
-    let service = broker.service().await?;
-    let setup = Setup::new(jetstream::new(service.clone())).await?;
-    let host = setup.work_host().await?;
-    let peers = host.register(&service).await?;
-    let jobs = host.register_jobs(&service).await?;
-    setup.js.query_account().await?;
-    let operator = Operator::new().await?;
-    let app = operator.router(&setup, &host);
-    operator.activity(&setup, &host).await?;
-    let open = OpenJobRequest {
+fn release_job() -> OpenJobRequest {
+    OpenJobRequest {
         project_id: setup::project().into(),
         team_id: setup::team().into(),
         job_id: Some("release".into()),
@@ -201,7 +193,22 @@ async fn an_operator_panel_requires_independent_current_reviewers() -> Result<()
             }],
         }
         .into(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn an_operator_panel_requires_independent_current_reviewers() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    let jobs = host.register_jobs(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    operator.activity(&setup, &host).await?;
+    let open = release_job();
     let body = send(&app, &operator, JOB, "OpenJob", &open, StatusCode::OK).await?;
     let opened = OpenJobResponse::decode_from_slice(&body)?;
     assert_eq!(opened.job.panels[0].status.as_deref(), Some("pending"));

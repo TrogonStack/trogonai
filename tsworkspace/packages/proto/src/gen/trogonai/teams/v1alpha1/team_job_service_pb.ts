@@ -256,7 +256,7 @@ export type JobView = Message<"trogonai.teams.v1alpha1.JobView"> & {
   revision: bigint;
 
   /**
-   * missing | open | cancelled
+   * missing | open | completed | cancelled
    *
    * @generated from field: string status = 3;
    */

@@ -74,7 +74,7 @@ message JobPanelView {
 message JobView {
   string job_id = 1;
   uint64 revision = 2;
-  // missing | open | cancelled
+  // missing | open | completed | cancelled
   string status = 3;
   JobPlan plan = 4;
   repeated JobStepView steps = 5;

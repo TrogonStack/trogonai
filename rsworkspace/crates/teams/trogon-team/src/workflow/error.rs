@@ -19,6 +19,8 @@ pub enum WorkflowError {
     AlreadyOpened,
     #[error("job is cancelled")]
     Cancelled,
+    #[error("job is completed")]
+    Completed,
     #[error("step is not active")]
     StepInactive,
     #[error("panel is not active")]

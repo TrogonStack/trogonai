@@ -11,9 +11,13 @@ use trogon_team_nats::{WorkflowApi, WorkflowDispatchError, WorkflowJetStreamStor
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn stream() -> WorkflowStreamId {
-    WorkflowStreamId::try_from(JobScope::new("tenant", "shop", "checkout", JobId::new("r17-verify").unwrap()).unwrap())
-        .unwrap()
+fn stream() -> TestResult<WorkflowStreamId> {
+    Ok(WorkflowStreamId::try_from(JobScope::new(
+        "tenant",
+        "shop",
+        "checkout",
+        JobId::new("r17-verify")?,
+    )?)?)
 }
 
 fn config() -> TestResult<WorkflowStoreConfig> {
@@ -23,32 +27,112 @@ fn config() -> TestResult<WorkflowStoreConfig> {
     )?)
 }
 
-fn plan() -> JobPlan {
-    JobPlan::new(
-        RequestId::new("req-1").unwrap(),
+fn plan() -> TestResult<JobPlan> {
+    Ok(JobPlan::new(
+        RequestId::new("req-1")?,
         vec![
             StepDef {
-                id: StepId::new("fix").unwrap(),
-                assignee: AgentId::new("remy").unwrap(),
+                id: StepId::new("fix")?,
+                assignee: AgentId::new("remy")?,
                 depends_on: vec![],
             },
             StepDef {
-                id: StepId::new("verify").unwrap(),
-                assignee: AgentId::new("kit").unwrap(),
+                id: StepId::new("verify")?,
+                assignee: AgentId::new("kit")?,
                 depends_on: vec![
-                    Dependency::Step(StepId::new("fix").unwrap()),
-                    Dependency::Panel(PanelId::new("reviews").unwrap()),
+                    Dependency::Step(StepId::new("fix")?),
+                    Dependency::Panel(PanelId::new("reviews")?),
                 ],
             },
         ],
         vec![PanelDef {
-            id: PanelId::new("reviews").unwrap(),
-            required_reviewers: vec![AgentId::new("ada").unwrap(), AgentId::new("sol").unwrap()],
-            quorum: NonZeroU32::new(2).unwrap(),
-            depends_on: vec![Dependency::Step(StepId::new("fix").unwrap())],
+            id: PanelId::new("reviews")?,
+            required_reviewers: vec![AgentId::new("ada")?, AgentId::new("sol")?],
+            quorum: NonZeroU32::new(2).ok_or("zero revision or quorum")?,
+            depends_on: vec![Dependency::Step(StepId::new("fix")?)],
         }],
-    )
-    .unwrap()
+    )?)
+}
+
+fn review(revision: u64, reviewer: &str) -> TestResult<SubmitReview> {
+    Ok(SubmitReview::new(
+        stream()?,
+        NonZeroU64::new(revision).ok_or("zero revision")?,
+        PanelId::new("reviews")?,
+        AgentId::new(reviewer)?,
+        ReviewId::new(format!("r-{reviewer}"))?,
+        EvidenceRef::new(format!("ev-{reviewer}"))?,
+    ))
+}
+
+async fn drive_to_completion(api: &WorkflowApi<WorkflowJetStreamStore>) -> TestResult {
+    api.open(OpenJob::new(stream()?, plan()?)).await?;
+    api.submit_result(SubmitStepResult::new(
+        stream()?,
+        NonZeroU64::new(2).ok_or("zero revision or quorum")?,
+        StepId::new("fix")?,
+        AgentId::new("remy")?,
+        ResultId::new("fix-1")?,
+        EvidenceRef::new("ev-fix")?,
+    ))
+    .await?;
+    for (revision, reviewer) in [(4, "ada"), (5, "sol")] {
+        api.submit_review(review(revision, reviewer)?).await?;
+    }
+    api.submit_result(SubmitStepResult::new(
+        stream()?,
+        NonZeroU64::new(8).ok_or("zero revision or quorum")?,
+        StepId::new("verify")?,
+        AgentId::new("kit")?,
+        ResultId::new("verify-1")?,
+        EvidenceRef::new("ev-verify")?,
+    ))
+    .await?;
+    Ok(())
+}
+
+fn assert_preserved_completion_evidence(view: &trogon_team_nats::WorkflowView) -> TestResult {
+    assert!(view.snapshot.is_completed());
+    assert_eq!(view.revision(), Some(9));
+    let WorkflowPhase::Open { steps, panels, .. } = view.phase() else {
+        return Err("expected open completed workflow".into());
+    };
+    assert!(matches!(
+        steps.get(&StepId::new("fix")?),
+        Some(StepStatus::Completed {
+            result_id,
+            evidence,
+            ..
+        }) if result_id.as_str() == "fix-1" && evidence.as_str() == "ev-fix"
+    ));
+    assert!(matches!(
+        steps.get(&StepId::new("verify")?),
+        Some(StepStatus::Completed {
+            result_id,
+            evidence,
+            ..
+        }) if result_id.as_str() == "verify-1" && evidence.as_str() == "ev-verify"
+    ));
+    let Some(PanelStatus::Satisfied { reviews }) = panels.get(&PanelId::new("reviews")?) else {
+        return Err("expected satisfied reviews panel".into());
+    };
+    assert_eq!(
+        reviews
+            .get(&AgentId::new("ada")?)
+            .ok_or("missing reviewer")?
+            .evidence
+            .as_str(),
+        "ev-ada"
+    );
+    assert_eq!(
+        reviews
+            .get(&AgentId::new("sol")?)
+            .ok_or("missing reviewer")?
+            .evidence
+            .as_str(),
+        "ev-sol"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -57,28 +141,28 @@ async fn durable_pipeline_survives_reopen_and_fences_duplicate_results() -> Test
     let config = config()?;
     let api = WorkflowApi::new(WorkflowJetStreamStore::open(broker.jetstream().await, &config).await?);
 
-    let opened = api.open(OpenJob::new(stream(), plan())).await?;
+    let opened = api.open(OpenJob::new(stream()?, plan()?)).await?;
     assert_eq!(opened.revision(), Some(2));
-    assert_eq!(api.open(OpenJob::new(stream(), plan())).await?.revision(), Some(2));
+    assert_eq!(api.open(OpenJob::new(stream()?, plan()?)).await?.revision(), Some(2));
 
     let left = api.clone();
     let right = api.clone();
     let (first, second) = tokio::join!(
         left.submit_result(SubmitStepResult::new(
-            stream(),
-            NonZeroU64::new(2).unwrap(),
-            StepId::new("fix").unwrap(),
-            AgentId::new("remy").unwrap(),
-            ResultId::new("fix-1").unwrap(),
-            EvidenceRef::new("ev-fix").unwrap(),
+            stream()?,
+            NonZeroU64::new(2).ok_or("zero revision or quorum")?,
+            StepId::new("fix")?,
+            AgentId::new("remy")?,
+            ResultId::new("fix-1")?,
+            EvidenceRef::new("ev-fix")?,
         )),
         right.submit_result(SubmitStepResult::new(
-            stream(),
-            NonZeroU64::new(2).unwrap(),
-            StepId::new("fix").unwrap(),
-            AgentId::new("remy").unwrap(),
-            ResultId::new("fix-race").unwrap(),
-            EvidenceRef::new("ev-race").unwrap(),
+            stream()?,
+            NonZeroU64::new(2).ok_or("zero revision or quorum")?,
+            StepId::new("fix")?,
+            AgentId::new("remy")?,
+            ResultId::new("fix-race")?,
+            EvidenceRef::new("ev-race")?,
         ))
     );
     let mut outcomes = [first, second];
@@ -87,40 +171,22 @@ async fn durable_pipeline_survives_reopen_and_fences_duplicate_results() -> Test
         Err(WorkflowDispatchError::Conflict) => 1,
         Err(_) => 2,
     });
-    let fixed = outcomes[0].as_ref().expect("one result must win");
+    let fixed = outcomes[0].as_ref().map_err(|_| "one result must win")?;
     assert!(matches!(
         outcomes[1],
         Err(WorkflowDispatchError::Conflict | WorkflowDispatchError::Decide(WorkflowError::DuplicateResult))
     ));
     assert_eq!(fixed.revision(), Some(4));
 
-    let after_ada = api
-        .submit_review(SubmitReview::new(
-            stream(),
-            NonZeroU64::new(4).unwrap(),
-            PanelId::new("reviews").unwrap(),
-            AgentId::new("ada").unwrap(),
-            ReviewId::new("r-ada").unwrap(),
-            EvidenceRef::new("ev-ada").unwrap(),
-        ))
-        .await?;
+    let after_ada = api.submit_review(review(4, "ada")?).await?;
     assert_eq!(after_ada.revision(), Some(5));
 
     drop(api);
     let recovered = WorkflowApi::new(WorkflowJetStreamStore::open(broker.jetstream().await, &config).await?);
-    let live = recovered.get(&stream()).await?;
+    let live = recovered.get(&stream()?).await?;
     assert_eq!(live.revision(), Some(5));
 
-    let satisfied = recovered
-        .submit_review(SubmitReview::new(
-            stream(),
-            NonZeroU64::new(5).unwrap(),
-            PanelId::new("reviews").unwrap(),
-            AgentId::new("sol").unwrap(),
-            ReviewId::new("r-sol").unwrap(),
-            EvidenceRef::new("ev-sol").unwrap(),
-        ))
-        .await?;
+    let satisfied = recovered.submit_review(review(5, "sol")?).await?;
     assert_eq!(satisfied.revision(), Some(8));
     let WorkflowPhase::Open { steps, panels, .. } = satisfied.phase() else {
         return Err("expected open workflow".into());
@@ -130,27 +196,43 @@ async fn durable_pipeline_survives_reopen_and_fences_duplicate_results() -> Test
         Some(PanelStatus::Satisfied { .. })
     ));
     assert!(matches!(steps.get(&StepId::new("verify")?), Some(StepStatus::Active)));
+    assert!(!satisfied.snapshot.is_completed());
 
-    let done = recovered
-        .submit_result(SubmitStepResult::new(
-            stream(),
-            NonZeroU64::new(8).unwrap(),
-            StepId::new("verify").unwrap(),
-            AgentId::new("kit").unwrap(),
-            ResultId::new("verify-1").unwrap(),
-            EvidenceRef::new("ev-verify").unwrap(),
+    let cancelled = recovered
+        .cancel(CancelJob::new(
+            stream()?,
+            NonZeroU64::new(8).ok_or("zero revision or quorum")?,
         ))
         .await?;
-    assert_eq!(done.revision(), Some(9));
+    assert!(matches!(cancelled.phase(), WorkflowPhase::Cancelled { .. }));
+    assert!(!cancelled.snapshot.is_completed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_completed_job_survives_reopen_retries_exact_result_and_rejects_cancel() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config()?;
+    let api = WorkflowApi::new(WorkflowJetStreamStore::open(broker.jetstream().await, &config).await?);
+    drive_to_completion(&api).await?;
+
+    let done = api.get(&stream()?).await?;
+    assert_preserved_completion_evidence(&done)?;
+
+    drop(api);
+    let recovered = WorkflowApi::new(WorkflowJetStreamStore::open(broker.jetstream().await, &config).await?);
+    let live = recovered.get(&stream()?).await?;
+    assert_preserved_completion_evidence(&live)?;
+
     assert_eq!(
         recovered
             .submit_result(SubmitStepResult::new(
-                stream(),
-                NonZeroU64::new(9).unwrap(),
-                StepId::new("verify").unwrap(),
-                AgentId::new("kit").unwrap(),
-                ResultId::new("verify-1").unwrap(),
-                EvidenceRef::new("ev-verify").unwrap(),
+                stream()?,
+                NonZeroU64::new(8).ok_or("zero revision")?,
+                StepId::new("verify")?,
+                AgentId::new("kit")?,
+                ResultId::new("verify-1")?,
+                EvidenceRef::new("ev-verify")?,
             ))
             .await?
             .revision(),
@@ -159,21 +241,30 @@ async fn durable_pipeline_survives_reopen_and_fences_duplicate_results() -> Test
     assert_eq!(
         recovered
             .submit_result(SubmitStepResult::new(
-                stream(),
-                NonZeroU64::new(9).unwrap(),
-                StepId::new("verify").unwrap(),
-                AgentId::new("kit").unwrap(),
-                ResultId::new("other").unwrap(),
-                EvidenceRef::new("ev-other").unwrap(),
+                stream()?,
+                NonZeroU64::new(9).ok_or("zero revision or quorum")?,
+                StepId::new("verify")?,
+                AgentId::new("kit")?,
+                ResultId::new("other")?,
+                EvidenceRef::new("ev-other")?,
             ))
             .await,
         Err(WorkflowDispatchError::Decide(WorkflowError::DuplicateResult))
     );
 
-    let cancelled = recovered
-        .cancel(CancelJob::new(stream(), NonZeroU64::new(9).unwrap()))
-        .await?;
-    assert!(matches!(cancelled.phase(), WorkflowPhase::Cancelled { .. }));
+    assert_eq!(
+        recovered
+            .cancel(CancelJob::new(
+                stream()?,
+                NonZeroU64::new(9).ok_or("zero revision or quorum")?
+            ))
+            .await,
+        Err(WorkflowDispatchError::Decide(WorkflowError::Completed))
+    );
+
+    let after_cancel = recovered.get(&stream()?).await?;
+    assert_preserved_completion_evidence(&after_cancel)?;
+    assert!(matches!(after_cancel.phase(), WorkflowPhase::Open { .. }));
     Ok(())
 }
 
@@ -192,8 +283,8 @@ async fn opaque_job_scopes_stay_independent_across_reopen() -> TestResult {
                 JobPlan::new(
                     RequestId::new(format!("req-{job}"))?,
                     vec![StepDef {
-                        id: StepId::new("only").unwrap(),
-                        assignee: AgentId::new("remy").unwrap(),
+                        id: StepId::new("only")?,
+                        assignee: AgentId::new("remy")?,
                         depends_on: vec![],
                     }],
                     vec![],

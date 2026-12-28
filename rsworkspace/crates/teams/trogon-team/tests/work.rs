@@ -273,7 +273,7 @@ fn untrusted_history_changed_retries_limits_and_stale_lease_are_rejected() {
         budget: Budget::new(10),
     });
     assert_eq!(
-        WorkState::replay(&stream(), &[foreign_offer.clone()]),
+        WorkState::replay(&stream(), std::slice::from_ref(&foreign_offer)),
         Err(WorkError::WrongStream)
     );
     TestCase::<ClaimWork>::new()

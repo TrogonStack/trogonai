@@ -240,16 +240,28 @@ fn retry_matches_original_sender_and_mentions_require_current_membership() {
         )
     };
     let state = ChannelState::replay(&stream(), &base).unwrap();
-    assert_eq!(
-        PostToChannel::decide(&state, &post("ada", "m1", 3, vec![])).err(),
-        Some(ChannelError::AlreadyAccepted)
-    );
-    assert!(PostToChannel::decide(&state, &post("sol", "m2", 4, vec![principal("ada")])).is_ok());
+    TestCase::<PostToChannel>::new()
+        .given(base.clone())
+        .when(post("ada", "m1", 3, vec![]))
+        .then_error(ChannelError::AlreadyAccepted);
+    TestCase::<PostToChannel>::new()
+        .given(base.clone())
+        .when(post("sol", "m2", 4, vec![principal("ada")]))
+        .then([ChannelEvent::Posted(MessagePosted {
+            scope: scope(),
+            revision: 5,
+            message_id: MessageId::new("m2").unwrap(),
+            sender: principal("sol"),
+            payload: payload(4),
+            reply_to: None,
+            mentions: vec![principal("ada")],
+            dedup_key: IdempotencyKey::new("dedup-m1").unwrap(),
+        })]);
     for mentions in [vec![principal("unknown")], vec![principal("ada"), principal("ada")]] {
-        assert_eq!(
-            PostToChannel::decide(&state, &post("sol", "m2", 4, mentions)).err(),
-            Some(ChannelError::InvalidMention)
-        );
+        TestCase::<PostToChannel>::new()
+            .given(base.clone())
+            .when(post("sol", "m2", 4, mentions))
+            .then_error(ChannelError::InvalidMention);
     }
     assert!(
         filter_visible_events(&state, &principal("sol"), &base, None, 0)
@@ -265,11 +277,10 @@ fn bounded_history_never_commits_an_unreadable_revision() {
     for revision in 2..=max.get() {
         history.push(joined(&format!("reader-{revision}"), revision));
     }
-    let state = ChannelState::replay(&stream(), &history).unwrap();
-    assert!(matches!(
-        ArchiveChannel::decide(&state, &ArchiveChannel::new(stream(), max)),
-        Err(ChannelError::HistoryLimit)
-    ));
+    TestCase::<ArchiveChannel>::new()
+        .given(history.iter().cloned())
+        .when(ArchiveChannel::new(stream(), max))
+        .then_error(ChannelError::HistoryLimit);
     history.push(joined("overflow", max.get() + 1));
     assert_eq!(
         ChannelState::replay(&stream(), &history),

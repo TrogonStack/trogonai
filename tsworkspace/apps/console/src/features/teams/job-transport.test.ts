@@ -53,6 +53,22 @@ function job(status: string, revision: bigint) {
   });
 }
 
+function completed(revision: bigint) {
+  const view = job('completed', revision);
+  view.steps[0].status = 'completed';
+  view.steps[0].resultId = 'result-1';
+  view.steps[0].evidenceRef = 'ev-result';
+  view.panels[0].status = 'satisfied';
+  view.panels[0].reviews = [
+    create(wire.JobReviewViewSchema, {
+      reviewerId: 'agent:quinn',
+      reviewId: 'rev-1',
+      evidenceRef: 'ev-review',
+    }),
+  ];
+  return view;
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 it('opens, reads and cancels jobs over the signed session without browser authority', async () => {
@@ -166,4 +182,93 @@ it('rejects inconsistent assignments and invalid review counts before showing pr
   await show(repeated);
   panel.reviews[1].reviewerId = 'other';
   await show(repeated);
+});
+
+it('reads a completed job with step and panel evidence over the signed session', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(toBinary(wire.GetJobResponseSchema, create(wire.GetJobResponseSchema, { job: completed(4n) }))),
+      ),
+  );
+  await expect(jobClient('verified').getJob(input)).resolves.toMatchObject({
+    status: 'completed',
+    revision: 4n,
+    steps: [{ stepId: 'implement', status: 'completed', resultId: 'result-1', evidenceRef: 'ev-result' }],
+    panels: [
+      {
+        panelId: 'review',
+        status: 'satisfied',
+        reviews: [{ reviewerId: 'agent:quinn', reviewId: 'rev-1', evidenceRef: 'ev-review' }],
+      },
+    ],
+  });
+});
+
+it('rejects completed replies that are missing results, evidence or panel quorum', async () => {
+  const show = async (view: wire.JobView) => {
+    const body = toBinary(wire.GetJobResponseSchema, create(wire.GetJobResponseSchema, { job: view }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(body)));
+    await expect(jobClient('verified').getJob(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  };
+  const pendingStep = completed(5n);
+  pendingStep.steps[0].status = 'pending';
+  pendingStep.steps[0].resultId = '';
+  pendingStep.steps[0].evidenceRef = '';
+  await show(pendingStep);
+  const missingEvidence = completed(5n);
+  missingEvidence.steps[0].evidenceRef = '';
+  await show(missingEvidence);
+  const unsatisfied = completed(5n);
+  unsatisfied.panels[0].status = 'active';
+  unsatisfied.panels[0].reviews = [];
+  await show(unsatisfied);
+  const resultWithoutCompletion = job('open', 5n);
+  resultWithoutCompletion.steps[0].resultId = 'result-1';
+  resultWithoutCompletion.steps[0].evidenceRef = 'ev-result';
+  await show(resultWithoutCompletion);
+  resultWithoutCompletion.steps[0].resultId = '';
+  await show(resultWithoutCompletion);
+});
+
+it('accepts an exact OpenJob retry that returns the completed job', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(toBinary(wire.OpenJobResponseSchema, create(wire.OpenJobResponseSchema, { job: completed(4n) }))),
+      ),
+  );
+  await expect(jobClient('verified').openJob({ ...input, plan })).resolves.toMatchObject({
+    status: 'completed',
+    revision: 4n,
+    plan: { requestId: plan.requestId },
+    steps: [{ resultId: 'result-1', evidenceRef: 'ev-result' }],
+    panels: [{ status: 'satisfied', reviews: [{ evidenceRef: 'ev-review' }] }],
+  });
+});
+
+it('rejects OpenJob completed replies that drift from the requested plan', async () => {
+  const drifted = completed(4n);
+  drifted.plan!.requestId = 'other-request';
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(toBinary(wire.OpenJobResponseSchema, create(wire.OpenJobResponseSchema, { job: drifted }))),
+      ),
+  );
+  await expect(jobClient('verified').openJob({ ...input, plan })).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it('rejects a completed retry with the same request ID and a changed dependency', async () => {
+  const drifted = completed(4n);
+  drifted.plan!.panels[0].dependsOn = [];
+  const body = toBinary(wire.OpenJobResponseSchema, create(wire.OpenJobResponseSchema, { job: drifted }));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(body)));
+  await expect(jobClient('verified').openJob({ ...input, plan })).rejects.toMatchObject({ code: Code.DataLoss });
 });

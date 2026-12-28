@@ -34,7 +34,11 @@ impl Decider for CancelJob {
 
     fn decide(state: &WorkflowState, command: &Self) -> Result<Decision<Self>, WorkflowError> {
         match state.phase() {
-            WorkflowPhase::Open { .. } => {}
+            WorkflowPhase::Open { .. } => {
+                if state.snapshot().is_completed() {
+                    return Err(WorkflowError::Completed);
+                }
+            }
             WorkflowPhase::Cancelled { .. } => return Err(WorkflowError::Idempotent),
             WorkflowPhase::Missing => return Err(WorkflowError::MissingJob),
         }
