@@ -28,6 +28,8 @@ pub(super) struct Coordination {
     // One active host owns this tenant. Serialize increases and extensions
     // across task streams. Only retained Work events carry reservations.
     pub(super) admission: tokio::sync::Mutex<()>,
+    // A polling Console must not queue full Work replays behind other readers.
+    reservation_observation: tokio::sync::Mutex<()>,
     pub(super) pending: trogon_team_nats::PendingRoleRequests,
     /// Disposable per-process fairness state for pending role reconcile.
     pub(super) pending_scheduler: std::sync::Mutex<PendingRoleScheduler>,
@@ -74,6 +76,7 @@ impl Host {
         let roster = TeamJetStreamStore::open(js, &TeamStoreConfig::new(tenant, capacity)?).await?;
         self.coordination = Some(Coordination {
             admission: tokio::sync::Mutex::new(()),
+            reservation_observation: tokio::sync::Mutex::new(()),
             roles,
             manages_roles,
             private_offers: None,

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { AgentPresence } from './activity-client';
-import type { RoleGrant, RoleGrantClient } from './role-grant-client';
+import type { RoleGrantClient, RoleGrantRead } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 
 const projectId = 'shop.eu';
@@ -13,6 +13,7 @@ const teamId = 'checkout.*';
 const agentRevision = 9007199254740993n;
 const grantRevision = 9007199254740993n;
 const expiresAtMs = 4_102_444_800_000n;
+const observedAtMs = 1_704_067_200_000n;
 const maxTimer = 2_147_483_647;
 
 function presence(overrides: Partial<AgentPresence> = {}): AgentPresence {
@@ -27,7 +28,7 @@ function presence(overrides: Partial<AgentPresence> = {}): AgentPresence {
   };
 }
 
-function grant(overrides: Partial<RoleGrant> = {}): RoleGrant {
+function grant(overrides: Partial<RoleGrantRead> = {}): RoleGrantRead {
   return {
     agentId: 'agent:remy',
     agentRevision,
@@ -423,4 +424,145 @@ it('notifies the parent when permission is denied for a loaded grant', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
   await waitFor(() => expect(invalidated).toHaveBeenCalledOnce());
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+});
+
+it('shows observed reserved units, remaining capacity, and observation time without inventing zeros', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        claimCapacity: 8n,
+        reservations: { reservedClaimBudget: 3n, observedAtMs },
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const observation = screen.getByLabelText('Active claim reservations');
+  expect(observation).toHaveTextContent('3 of 8 units reserved');
+  expect(observation).toHaveTextContent('5 remaining');
+  expect(observation).toHaveTextContent('as of 2024-01-01T00:00:00.000Z');
+  expect(observation).not.toHaveTextContent('provider');
+  expect(observation).not.toHaveTextContent('authority');
+  expect(observation).not.toHaveTextContent('billing');
+});
+
+it('keeps an exact zero reserved observation and reports remaining capacity', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        claimCapacity: 9007199254740993n,
+        reservations: { reservedClaimBudget: 0n, observedAtMs: 9007199254740993n },
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const observation = screen.getByLabelText('Active claim reservations');
+  expect(observation).toHaveTextContent('0 of 9007199254740993 units reserved');
+  expect(observation).toHaveTextContent('9007199254740993 remaining');
+  expect(observation).toHaveTextContent('as of 9007199254740993 ms UTC');
+  expect(observation).not.toHaveTextContent('unavailable');
+});
+
+it('reports over-capacity when observed reserved exceeds the grant capacity, including zero capacity', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        claimCapacity: 0n,
+        reservations: { reservedClaimBudget: 5n, observedAtMs },
+      }),
+    ),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent(
+    '5 of 0 units reserved · over capacity by 5',
+  );
+});
+
+it('warns in the reduce dialog when the proposed capacity falls below observed reserved', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        claimCapacity: 8n,
+        reservations: { reservedClaimBudget: 5n, observedAtMs },
+      }),
+    ),
+  });
+  await loadRemy(client);
+  fireEvent.change(screen.getByLabelText('Claim capacity'), { target: { value: '3' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review reduction' }));
+  const warning = within(await screen.findByRole('dialog')).getByLabelText('Reduction over capacity');
+  expect(warning).toHaveTextContent('5 units are already reserved');
+  expect(warning).toHaveTextContent('This exceeds the proposed capacity of 3 by 2');
+  expect(warning).toHaveTextContent('as of 2024-01-01T00:00:00.000Z');
+  expect(warning).toHaveTextContent('New claims may be blocked');
+  expect(warning).not.toHaveTextContent('authority');
+  expect(warning).not.toHaveTextContent('provider');
+});
+
+it('is honest when reservation observation is unavailable and still allows reduce', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(grant())
+      .mockResolvedValueOnce(grant({ revision: grantRevision + 1n, claimCapacity: 3n, roles: ['author'] })),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent(
+    'Claim reservations are unavailable right now',
+  );
+  expect(screen.getByLabelText('Active claim reservations')).not.toHaveTextContent('0 of');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove reviewer' }));
+  fireEvent.change(screen.getByLabelText('Claim capacity'), { target: { value: '3' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review reduction' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm reduce' }));
+  await waitFor(() => expect(client.reduceRoleGrant).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText('Revision 9007199254740994')).toBeVisible();
+});
+
+it('clears reservation observation when the selected Agent revision changes', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 4n, observedAtMs },
+        }),
+      )
+      .mockResolvedValueOnce(
+        grant({
+          agentId: 'agent:sage',
+          agentRevision: 2n,
+          claimCapacity: 1n,
+        }),
+      ),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('4 of 8 units reserved');
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:sage', '2']) },
+  });
+  expect(screen.queryByLabelText('Active claim reservations')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByLabelText('Active claim reservations')).toHaveTextContent(
+    'Claim reservations are unavailable right now',
+  );
+  expect(screen.getByLabelText('Active claim reservations')).not.toHaveTextContent('4 of 8');
+});
+
+it('clears reservation observation when access is denied after load', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 2n, observedAtMs },
+        }),
+      )
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('2 of 8 units reserved');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByLabelText('Active claim reservations')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
 });

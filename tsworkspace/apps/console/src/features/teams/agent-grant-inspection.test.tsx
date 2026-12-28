@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { AgentGrantInspection, grantInspectionRefresh } from './agent-grant-inspection';
-import type { RoleGrant, RoleGrantClient, RoleGrantRef } from './role-grant-client';
+import type { RoleGrantClient, RoleGrantRead, RoleGrantRef } from './role-grant-client';
 
 const maxTimer = 2_147_483_647;
 const projectId = 'shop.eu';
@@ -12,6 +12,7 @@ const teamId = 'checkout.*';
 const agentRevision = 9007199254740993n;
 const grantRevision = 9007199254740993n;
 const expiresAtMs = 4_102_444_800_000n;
+const observedAtMs = 1_704_067_200_000n;
 const pollMs = 40;
 
 function scope(overrides: Partial<RoleGrantRef> = {}): RoleGrantRef {
@@ -24,7 +25,7 @@ function scope(overrides: Partial<RoleGrantRef> = {}): RoleGrantRef {
   };
 }
 
-function grant(overrides: Partial<RoleGrant> = {}): RoleGrant {
+function grant(overrides: Partial<RoleGrantRead> = {}): RoleGrantRead {
   return {
     agentId: 'agent:remy',
     agentRevision,
@@ -106,8 +107,8 @@ it('loads the scoped grant on demand and labels granted terms apart from adverti
 });
 
 it('hides previous grant details while a refresh is pending', async () => {
-  let release!: (value: RoleGrant) => void;
-  const held = new Promise<RoleGrant>((resolve) => {
+  let release!: (value: RoleGrantRead) => void;
+  const held = new Promise<RoleGrantRead>((resolve) => {
     release = resolve;
   });
   const client = mockClient({
@@ -127,6 +128,60 @@ it('hides previous grant details while a refresh is pending', async () => {
   expect(await screen.findByText((grantRevision + 1n).toString())).toBeVisible();
   expect(screen.getByRole('list', { name: 'Granted roles' })).toHaveTextContent('author');
   expect(screen.queryByText('reviewer')).toBeNull();
+});
+
+it('refreshes reserved units and keeps an exact zero distinct from unavailable', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          claimCapacity: 8n,
+          reservations: { reservedClaimBudget: 3n, observedAtMs },
+        }),
+      )
+      .mockResolvedValueOnce(
+        grant({
+          claimCapacity: 0n,
+          reservations: { reservedClaimBudget: 0n, observedAtMs },
+        }),
+      )
+      .mockResolvedValueOnce(grant({ claimCapacity: 4n })),
+  });
+  render(page({ client }));
+  expect(await screen.findByLabelText('Active claim reservations')).toHaveTextContent('3 of 8 units reserved');
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('5 remaining');
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('as of 2024-01-01T00:00:00.000Z');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByLabelText('Active claim reservations')).toHaveTextContent('0 of 0 units reserved');
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('0 remaining');
+  expect(screen.getByLabelText('Active claim reservations')).not.toHaveTextContent('unavailable');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByLabelText('Active claim reservations')).toHaveTextContent(
+    'Claim reservations are unavailable right now',
+  );
+  expect(screen.getByLabelText('Active claim reservations')).not.toHaveTextContent('0 of');
+});
+
+it('clears reservation observation when refresh is denied', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 2n, observedAtMs },
+        }),
+      )
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  render(page({ client }));
+  expect(await screen.findByLabelText('Active claim reservations')).toHaveTextContent('2 of 8 units reserved');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByLabelText('Active claim reservations')).toBeNull();
+  expect(screen.queryByText('Claim capacity')).toBeNull();
 });
 
 it('clears grant details when the inspected Agent revision changes', async () => {
@@ -238,7 +293,7 @@ it('fails closed on denial and signs out without leaving grant details', async (
 
 it('aborts an in-flight grant read on unmount', async () => {
   let signal: AbortSignal | undefined;
-  const held = new Promise<RoleGrant>(() => undefined);
+  const held = new Promise<RoleGrantRead>(() => undefined);
   const client = mockClient({
     getRoleGrant: vi.fn(async (input) => {
       signal = input.signal;

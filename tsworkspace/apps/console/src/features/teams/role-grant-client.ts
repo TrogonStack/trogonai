@@ -1,3 +1,4 @@
+import { isFieldSet } from '@bufbuild/protobuf';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamRole } from '@trogonai/proto';
 
@@ -15,6 +16,21 @@ export type RoleGrant = {
   expiresAtMs: bigint;
 };
 
+/**
+ * Point-in-time observation of active unexpired claim reservations for one
+ * Agent on this Team. Absent when the host could not scan. Zero reserved is
+ * meaningful. Reserved may exceed claim capacity after a reduction. This is
+ * not authority and is not provider spend.
+ */
+export type ClaimReservationsObservation = {
+  reservedClaimBudget: bigint;
+  observedAtMs: bigint;
+};
+
+export type RoleGrantRead = RoleGrant & {
+  reservations?: ClaimReservationsObservation;
+};
+
 export type RoleGrantRef = {
   projectId: string;
   teamId: string;
@@ -23,7 +39,7 @@ export type RoleGrantRef = {
 };
 
 export type RoleGrantClient = {
-  getRoleGrant(input: RoleGrantRef & { signal?: AbortSignal }): Promise<RoleGrant>;
+  getRoleGrant(input: RoleGrantRef & { signal?: AbortSignal }): Promise<RoleGrantRead>;
   reduceRoleGrant(
     input: RoleGrantRef & {
       expectedRevision: bigint;
@@ -93,6 +109,25 @@ function grant(view: teamRole.RoleGrantView | undefined, expected: RoleGrantRef)
   };
 }
 
+/**
+ * Paired reservation observation on GetRoleGrantResponse. Both absent means
+ * unavailable; half-pairs and non-positive timestamps are rejected. Explicit
+ * zero reserved is kept with the exact bigint.
+ */
+function reservations(response: teamRole.GetRoleGrantResponse): ClaimReservationsObservation | undefined {
+  const fields = teamRole.GetRoleGrantResponseSchema.field;
+  const hasReserved = isFieldSet(response, fields.reservedClaimBudget);
+  const hasObserved = isFieldSet(response, fields.reservationsObservedAtMs);
+  if (!hasReserved && !hasObserved) return undefined;
+  if (!hasReserved || !hasObserved) invalid();
+  const observedAtMs = response.reservationsObservedAtMs;
+  if (observedAtMs <= 0n || observedAtMs > maxTimestampMs) invalid();
+  return {
+    reservedClaimBudget: response.reservedClaimBudget,
+    observedAtMs,
+  };
+}
+
 export function roleGrantClient(tag: string): RoleGrantClient {
   const client = createClient(teamRole.TeamRoleService, teamTransport(tag));
   return {
@@ -100,7 +135,9 @@ export function roleGrantClient(tag: string): RoleGrantClient {
       if (!input.projectId.trim() || !input.teamId.trim() || !input.agentId.trim()) invalidRequest();
       if (input.agentRevision <= 0n) invalidRequest();
       const response = await client.getRoleGrant(scope(input), { signal: input.signal });
-      return grant(response.grant, input);
+      const verified = grant(response.grant, input);
+      const observed = reservations(response);
+      return observed ? { ...verified, reservations: observed } : verified;
     },
 
     async reduceRoleGrant(input) {

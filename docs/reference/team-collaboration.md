@@ -205,6 +205,19 @@ the Session. Workers compare that ID with the claim holder. Operator
 responses omit the acting Agent ID. A broker caller ID can change
 between Sessions without changing the Agent’s claim capacity.
 
+For a signed administrator, `GetRoleGrant` reports `reserved_claim_budget`
+and `reservations_observed_at_ms` together. The host sums unexpired claims
+for this Agent across all roles and Sessions in this Team. The timestamp
+is the expiry cutoff at the start of the scan. Claims can change during
+the read. A reduction can leave the total above the current capacity.
+
+Zero means the scan found no active reservations. The host allows
+one observation scan at a time, with a five-second deadline. If the host
+is already scanning, Work history is unavailable, or the scan exceeds
+4,096 tasks or its deadline, the host omits both fields.
+The total measures claim reservations only. It cannot authorize a claim
+or measure provider charges.
+
 For a role-addressed private send, `SendRequest.private_role` replaces
 `recipient_peer_id`. Replies always use a named recipient. A ready worker
 advertises one role and a positive budget in its heartbeat. A missing
