@@ -1,6 +1,7 @@
 mod grants;
 mod native;
 mod personal_tests;
+mod team_publication;
 
 use std::time::Instant;
 
