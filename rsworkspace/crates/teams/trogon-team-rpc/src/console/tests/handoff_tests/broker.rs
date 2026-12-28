@@ -32,19 +32,24 @@ impl Broker {
             let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
             let mut publish = grants.publish_allow().to_vec();
             let mut subscribe = grants.subscribe_allow().to_vec();
-            if caller == "remy" {
-                publish.push("$JS.API.CONSUMER.CREATE.CHECKOUT_REVIEWER_CLIENT_OPS".to_owned());
-                publish.push("$JS.ACK.CHECKOUT_REVIEWER_RESPONSES.>".to_owned());
-                subscribe.push("checkout_reviewer.v1.session.*.client.>".to_owned());
-                for method in ["prompt", "cancel"] {
-                    publish.push(format!("checkout_reviewer.v1.session.session-remy.agent.{method}"));
-                }
-                for stream in ["CHECKOUT_REVIEWER_CLIENT_OPS", "CHECKOUT_REVIEWER_RESPONSES"] {
-                    publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
-                    publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
-                    for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
-                        publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
-                    }
+            let prefix = if caller == "remy" {
+                "checkout_reviewer"
+            } else {
+                "checkout_lead"
+            };
+            let stream_prefix = prefix.to_ascii_uppercase();
+            publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
+            publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
+            subscribe.push(format!("{prefix}.v1.session.*.client.>"));
+            for method in ["prompt", "cancel"] {
+                publish.push(format!("{prefix}.v1.session.session-{caller}.agent.{method}"));
+            }
+            for kind in ["CLIENT_OPS", "RESPONSES"] {
+                let stream = format!("{stream_prefix}_{kind}");
+                publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
+                publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
+                for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
+                    publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
                 }
             }
             users.push(json!({"nkey":key.public_key(), "permissions":{
@@ -81,6 +86,9 @@ impl Broker {
         let client = options.connect(self.server.address()).await?;
         assert!(client.server_info().tls_required);
         Ok(client)
+    }
+    pub async fn lead(&self) -> Result<async_nats::Client> {
+        self.connect(&self.agents[0].1).await
     }
     pub async fn reviewer(&self) -> Result<async_nats::Client> {
         self.connect(&self.agents[1].1).await

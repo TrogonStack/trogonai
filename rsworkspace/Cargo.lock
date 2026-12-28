@@ -16076,6 +16076,7 @@ dependencies = [
  "trogon-team",
  "trogon-team-service",
  "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]

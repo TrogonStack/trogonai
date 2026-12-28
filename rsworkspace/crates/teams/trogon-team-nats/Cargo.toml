@@ -22,6 +22,7 @@ trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams-runtime"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
 buffa = { workspace = true }

@@ -4,6 +4,7 @@ mod agent_directory;
 mod authority;
 mod config;
 mod constants;
+mod control;
 mod error;
 mod hierarchy;
 mod managed;
@@ -15,6 +16,7 @@ mod subjects;
 
 pub use agent_directory::ProjectAgentDirectory;
 pub use config::TeamStoreConfig;
+pub use control::{ControlCommand, ControlError, ControlState, HandoffControls};
 pub use error::TeamStoreError;
 pub use hierarchy::LiveTeamHierarchy;
 pub use managed::{ManagedSession, ManagedTeamAccess};

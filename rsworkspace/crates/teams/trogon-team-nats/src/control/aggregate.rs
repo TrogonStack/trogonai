@@ -1,0 +1,61 @@
+use std::collections::HashMap;
+use trogon_decider_runtime::Evolve;
+
+use super::event::ControlEvent;
+use super::types::{ControlCommand, ControlState};
+use super::{ControlError, action};
+
+/// Replay of one handoff's control history. Default is an untouched active handoff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControlAggregate {
+    pub revision: u64,
+    pub status: String,
+    pub decisions: HashMap<String, ControlCommand>,
+}
+
+impl Default for ControlAggregate {
+    fn default() -> Self {
+        Self {
+            revision: 1,
+            status: action::ACTIVE.into(),
+            decisions: HashMap::new(),
+        }
+    }
+}
+
+impl ControlAggregate {
+    pub(crate) fn view(&self) -> ControlState {
+        ControlState {
+            revision: self.revision,
+            status: self.status.clone(),
+        }
+    }
+}
+
+impl Evolve<ControlEvent> for ControlAggregate {
+    type Error = ControlError;
+
+    fn evolve(mut self, event: &ControlEvent) -> Result<Self, Self::Error> {
+        let next = self.revision.checked_add(1).ok_or(ControlError::Invalid)?;
+        if event.revision != next {
+            return Err(ControlError::Invalid);
+        }
+        if action::next_status(&self.status, &event.action)? != event.status || event.at_unix_ms == 0 {
+            return Err(ControlError::Invalid);
+        }
+        let command = ControlCommand {
+            expected_revision: self.revision,
+            request_id: event.request_id.clone(),
+            actor: event.actor.clone(),
+            action: event.action.clone(),
+            reason: event.reason.clone(),
+        };
+        command.validate()?;
+        if self.decisions.insert(event.request_id.clone(), command).is_some() {
+            return Err(ControlError::Invalid);
+        }
+        self.revision = event.revision;
+        self.status = event.status.clone();
+        Ok(self)
+    }
+}

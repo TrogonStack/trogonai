@@ -92,6 +92,11 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     let work = assignment(&lead, &offline, "checkout-1");
     let accepted = quinn.send(&work).await?;
     assert_eq!(quinn.send(&work).await?, accepted);
+    quinn
+        .detach(&peer::DetachRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+        })
+        .await?;
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     drop(host);
     service.drain().await?;
@@ -123,7 +128,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         async |id, prompt| turn.prompt(id, prompt).await,
     );
     tokio::time::timeout(Duration::from_secs(15), worker).await??;
-    // Quinn can reconnect after the original lease expires during the review.
+    // Quinn can reconnect after detaching once the assignment was accepted.
     let lead = quinn.enroll(&enrollment("quinn", "two")).await?;
     let replies = receive(&quinn, &lead).await?;
     let expected = agent.await??;

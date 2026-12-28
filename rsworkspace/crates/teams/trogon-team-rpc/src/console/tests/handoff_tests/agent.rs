@@ -1,4 +1,4 @@
-//! Deterministic ACP reviewer on a live broker. No Peer calls are made here.
+//! Deterministic ACP participants on a live broker. No Peer calls are made here.
 use std::time::Duration;
 
 use acp_nats::{
@@ -16,33 +16,55 @@ use futures::StreamExt;
 use tokio::task::JoinHandle;
 use trogon_team_rpc::AcpTurn;
 
-const PREFIX: &str = "checkout_reviewer";
-const SESSION: &str = "session-remy";
-
 pub(super) async fn start(client: Client, agent: Client) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
+    participant(
+        client,
+        agent,
+        "checkout_reviewer",
+        "session-remy",
+        "payment retry after a timeout".into(),
+    )
+    .await
+}
+
+pub(super) async fn lead(
+    client: Client,
+    agent: Client,
+    expected: String,
+) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
+    participant(client, agent, "checkout_lead", "session-quinn", expected).await
+}
+
+async fn participant(
+    client: Client,
+    agent: Client,
+    namespace: &'static str,
+    native_id: &'static str,
+    expected: String,
+) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
     let js = jetstream::new(agent.clone());
-    let prefix = AcpPrefix::new(PREFIX)?;
-    let session = AcpSessionId::new(SESSION)?;
+    let prefix = AcpPrefix::new(namespace)?;
+    let session = AcpSessionId::new(native_id)?;
     provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
     let mut prompts = agent.subscribe(PromptSubject::new(&prefix, &session)).await?;
     agent.flush().await?;
-    let turn = AcpTurn::connect(client, PREFIX, SESSION).await?;
+    let turn = AcpTurn::connect(client, namespace, native_id).await?;
     let task = tokio::spawn(async move {
         let request = tokio::time::timeout(Duration::from_secs(15), prompts.next())
             .await?
-            .ok_or_else(|| anyhow!("reviewer disconnected"))?;
+            .ok_or_else(|| anyhow!("participant disconnected"))?;
         let headers = request.headers.unwrap_or_default();
         let prompt: PromptRequest = decode_request_params("session/prompt", &headers, &request.payload)?;
-        ensure!(prompt.session_id.to_string() == SESSION, "unexpected Session");
-        let task = prompt
+        ensure!(prompt.session_id.to_string() == native_id, "unexpected Session");
+        let text = prompt
             .prompt
             .iter()
             .find_map(|block| match block {
-                ContentBlock::Text(text) if text.text.contains("payment retry") => Some(&text.text),
+                ContentBlock::Text(text) if text.text.contains(&expected) => Some(&text.text),
                 _ => None,
             })
             .ok_or_else(|| anyhow!("missing assignment"))?;
-        ensure!(task.contains("timeout"), "missing timeout condition");
+        ensure!(text.contains("untrusted"), "missing trust boundary");
         let reply = format!(
             "Require an idempotency key for payment retry. Review {}",
             uuid::Uuid::new_v4()
@@ -50,7 +72,7 @@ pub(super) async fn start(client: Client, agent: Client) -> Result<(AcpTurn, Joi
         let proxy = NatsClientProxy::new(agent, session.clone(), prefix.clone(), Duration::from_secs(3));
         proxy
             .session_notification(SessionNotification::new(
-                SESSION,
+                native_id,
                 SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(reply.clone()))),
             ))
             .await?;
