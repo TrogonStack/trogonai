@@ -3,9 +3,14 @@
 mod codec;
 mod crypto;
 mod error;
+mod profile;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
+use trogon_nats::{
+    NatsToken,
+    jetstream::{NativeKvScope, StrictNativeKvStore},
+};
 
 use async_nats::jetstream::{self, kv, stream};
 use bytes::Bytes;
@@ -39,7 +44,8 @@ pub struct PeerVault {
 struct PeerVaultInner {
     tenant: TenantId,
     keys: VaultKeys,
-    bucket: kv::Store,
+    bucket: StrictNativeKvStore,
+    config: kv::Config,
 }
 
 impl PeerVault {
@@ -57,7 +63,7 @@ impl PeerVault {
 
         let bucket_name = format!("{BUCKET_PREFIX}{}", tenant.as_str());
         let config = kv::Config {
-            bucket: bucket_name,
+            bucket: bucket_name.clone(),
             history: 1,
             max_bytes: i64::from(max_bytes.get()),
             max_value_size: i32::try_from(max_bytes.get()).unwrap_or(i32::MAX),
@@ -65,9 +71,23 @@ impl PeerVault {
             storage: stream::StorageType::File,
             ..Default::default()
         };
-        let bucket = ensure_bucket(&js, config).await.map_err(PeerVaultError::bucket)?;
+        let scope = NativeKvScope::new(NatsToken::new(&bucket_name).map_err(|_| PeerVaultError::Tenant)?)
+            .map_err(|_| PeerVaultError::Tenant)?;
+        ensure_bucket(&js, config.clone())
+            .await
+            .map_err(PeerVaultError::bucket)?;
+        let bound = NonZeroUsize::new(65536).ok_or(PeerVaultError::Profile)?;
+        let bucket = StrictNativeKvStore::new(js, scope, bound, std::time::Duration::from_secs(2))
+            .await
+            .map_err(PeerVaultError::bucket)?;
+        profile::validate(&config, &bucket.bucket().stream.cached_info().config)?;
         Ok(Self {
-            inner: Arc::new(PeerVaultInner { tenant, keys, bucket }),
+            inner: Arc::new(PeerVaultInner {
+                tenant,
+                keys,
+                bucket,
+                config,
+            }),
         })
     }
 
@@ -90,14 +110,27 @@ impl PeerVault {
         format!("{ORPHAN_PREFIX}{}.{}", key.peer().as_str(), key.batch().as_str())
     }
 
+    async fn verify(&self) -> Result<(), PeerPortError> {
+        let current = self
+            .inner
+            .bucket
+            .bucket()
+            .stream
+            .get_info()
+            .await
+            .map_err(|source| PeerPortError::Backend(Box::new(source)))?;
+        profile::validate(&self.inner.config, &current.config).map_err(PeerVaultError::into_port)
+    }
+
     async fn put_create(&self, key: &str, value: Bytes) -> Result<Result<(), ExistingValue>, PeerPortError> {
-        match self.inner.bucket.create(key, value).await {
+        self.verify().await?;
+        match self.inner.bucket.bucket().create(key, value).await {
             Ok(_) => Ok(Ok(())),
             Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => {
                 let entry = self
                     .inner
                     .bucket
-                    .entry(key.to_owned())
+                    .read_entry(key)
                     .await
                     .map_err(|source| PeerPortError::Backend(Box::new(source)))?
                     .ok_or(PeerPortError::Unavailable)?;
@@ -108,7 +141,8 @@ impl PeerVault {
     }
 
     async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, PeerPortError> {
-        match self.inner.bucket.entry(key.to_owned()).await {
+        self.verify().await?;
+        match self.inner.bucket.read_entry(key).await {
             Ok(Some(entry)) if entry.operation == kv::Operation::Put => Ok(Some(entry.value.to_vec())),
             Ok(_) => Ok(None),
             Err(source) => Err(PeerPortError::Backend(Box::new(source))),
@@ -218,7 +252,7 @@ impl PresentationRead for PeerVault {
 impl PresentationInsert for PeerVault {
     async fn insert(&self, key: &PresentationKey, record: &PreparedPresentation) -> Result<(), PeerPortError> {
         self.require_vault_tenant(key.tenant())?;
-        let plaintext = encode_presentation(record).map_err(PeerVaultError::into_port)?;
+        let plaintext = Zeroizing::new(encode_presentation(record).map_err(PeerVaultError::into_port)?);
         let envelope = self
             .inner
             .keys

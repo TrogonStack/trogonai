@@ -4,6 +4,8 @@ use trogon_peer_service::PeerPortError;
 pub enum PeerVaultError {
     #[error("peer vault tenant is invalid")]
     Tenant,
+    #[error("peer vault bucket has incompatible retention or isolation")]
+    Profile,
     #[error("peer vault cryptographic material was rejected")]
     Crypto,
     #[error("peer vault JetStream bucket failed")]
@@ -17,7 +19,7 @@ impl PeerVaultError {
 
     pub(super) fn into_port(self) -> PeerPortError {
         match self {
-            Self::Tenant | Self::Crypto => PeerPortError::Integrity,
+            Self::Tenant | Self::Crypto | Self::Profile => PeerPortError::Integrity,
             Self::Bucket(source) => PeerPortError::Backend(source),
         }
     }

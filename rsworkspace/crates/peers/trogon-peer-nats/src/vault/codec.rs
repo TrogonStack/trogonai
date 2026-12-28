@@ -25,7 +25,10 @@ pub(super) fn decode_presentation(bytes: &[u8]) -> Result<PreparedPresentation, 
     let batch_bytes = take_bytes(bytes, &mut cursor)?;
     let batch = PeerBatch::decode_from_slice(batch_bytes).map_err(|_| PeerVaultError::Crypto)?;
     let count = take_u32(bytes, &mut cursor)? as usize;
-    let mut messages = Vec::with_capacity(count);
+    if count > bytes.len() / 4 {
+        return Err(PeerVaultError::Crypto);
+    }
+    let mut messages = Vec::new();
     for _ in 0..count {
         let message_bytes = take_bytes(bytes, &mut cursor)?;
         messages.push(PreparedMessage::decode_from_slice(message_bytes).map_err(|_| PeerVaultError::Crypto)?);

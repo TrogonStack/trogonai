@@ -211,3 +211,22 @@ async fn presentation_survives_vault_reopen() -> TestResult {
     assert_eq!(restored.batch().batch_id, record.batch().batch_id);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_bucket_with_an_expiry_cannot_receive_claim_checks() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let vault = open_vault(js.clone()).await?;
+    let bucket = js.get_key_value(format!("PEER_VAULT_{TENANT}")).await?;
+    let mut config = bucket.stream.get_info().await?.config;
+    config.max_age = std::time::Duration::from_secs(300);
+    js.update_stream(config).await?;
+    let access = scope(TENANT)?;
+    let text = MessageText::new("delivery must survive".into())?;
+    assert!(matches!(
+        vault.seal(&access, &text).await,
+        Err(PeerPortError::Integrity)
+    ));
+    assert!(open_vault(js).await.is_err());
+    Ok(())
+}
